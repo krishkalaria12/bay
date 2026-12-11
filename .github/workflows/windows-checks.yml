@@ -7,7 +7,9 @@ on:
     paths:
       - "packages/rust/**"
       - "packages/adblock/**"
-      - "packages/mobile-core/crates/bay-core/**"
+      - "packages/mobile-core/**"
+      - "packages/platform/src/desktop-shortcuts.json"
+      - "packages/platform/src/desktop-shortcuts-cases.json"
       - "packages/import/**"
       - "packages/sync/**"
       - "engine/**"
@@ -21,7 +23,9 @@ on:
     paths:
       - "packages/rust/**"
       - "packages/adblock/**"
-      - "packages/mobile-core/crates/bay-core/**"
+      - "packages/mobile-core/**"
+      - "packages/platform/src/desktop-shortcuts.json"
+      - "packages/platform/src/desktop-shortcuts-cases.json"
       - "packages/import/**"
       - "packages/sync/**"
       - "engine/**"
@@ -66,9 +70,9 @@ jobs:
       - name: Desktop Rust workspace (Windows)
         working-directory: packages/rust
         run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo nextest run --locked --workspace --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
+          cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   windows-tooling:

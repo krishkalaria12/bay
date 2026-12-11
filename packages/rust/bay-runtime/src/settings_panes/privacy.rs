@@ -299,6 +299,9 @@ pub fn site_setting_rows(settings: &Value) -> Vec<SiteSettingRow> {
 
 /// What Clear Site Data says it did (nn_site_data_clear's answer).
 pub fn cleared_text(answer: &Value) -> String {
+    if answer.get("error").is_some_and(|error| !error.is_null()) {
+        return "Couldn't clear site data. Try again.".to_owned();
+    }
     match answer.get("cookies").and_then(Value::as_f64) {
         Some(n) => {
             let n = n as u64;
@@ -635,6 +638,12 @@ mod tests {
             cleared_text(&json!({"cookies": false})),
             "Site data cleared."
         );
+        for error in [json!({"code": "failed"}), json!("no answer")] {
+            assert_eq!(
+                cleared_text(&json!({"error": error})),
+                "Couldn't clear site data. Try again."
+            );
+        }
     }
 
     #[test]

@@ -542,8 +542,19 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
                 let split=b.splits.values().find(|s|entry.item.ids.first().is_some_and(|id|s.tab_ids.contains(id)));
                 if entry.item.pane && split.is_none(){return false;}
                 if !entry.item.local && !entry.item.pane && (entry.item.ids.len()>1 && split.is_none_or(|s|s.tab_ids!=entry.item.ids) || entry.item.ids.len()==1 && split.is_some()){return false;}
-                if !entry.item.local && let Some(group) = entry.item.group.as_ref().and_then(|id| b.groups.get(id)) {
-                    return !group.collapsed || active.is_some_and(|id| entry.item.ids.iter().any(|item_id| item_id == id));
+                if !entry.item.local && !entry.item.pane {
+                    let Some(tab) = entry.item.ids.first().and_then(|id| b.tabs.get(id)) else { return false; };
+                    let group = b.group_of(&tab.id);
+                    let group_id = group.map(|group| group.id.as_str());
+                    if group_id != entry.item.group.as_deref()
+                        || tab.pinned != entry.item.pinned
+                        || entry.item.row != row(view, tab.pinned, group_id, cx)
+                    {
+                        return false;
+                    }
+                    if let Some(group) = group {
+                        return !group.collapsed || active.is_some_and(|id| entry.item.ids.iter().any(|item_id| item_id == id));
+                    }
                 }
                 true
             });

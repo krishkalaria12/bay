@@ -1,7 +1,7 @@
 //! Where Windows's and Linux's browsers keep their data, how a profile's secrets open on each desktop, and one profile
 //! read whole for the import window. macOS finds its browsers with browsers.rs and opens them with the Keychain's key.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -568,10 +568,16 @@ pub fn engine_passwords(
     unlock: &mut Unlock<'_>,
     cancel: Cancel<'_>,
 ) -> Result<Value> {
-    if !["Login Data", "Login Data For Account"]
-        .iter()
-        .any(|name| profile.join(name).exists())
-    {
+    let mut present = false;
+    for name in ["Login Data", "Login Data For Account"] {
+        present |= profile.join(name).try_exists().map_err(|error| {
+            Failure::new(
+                "unreadable",
+                format!("Couldn't inspect saved passwords: {error}"),
+            )
+        })?;
+    }
+    if !present {
         return Ok(json!([]));
     }
     let mut answer = crate::chromium_logins(profile, unlock, cancel)?;
@@ -585,6 +591,7 @@ pub fn engine_passwords(
         .map(|items| {
             items
                 .iter_mut()
+                .filter(|item| item["httpAuth"] != true)
                 .map(|item| {
                     let origin = item
                         .get("realm")
@@ -604,6 +611,42 @@ pub fn engine_passwords(
         .unwrap_or_default();
     crate::wipe(&mut items);
     Ok(Value::Array(passwords))
+}
+
+/// Batches at most `size` cookies without splitting a domain: each native call replaces that domain's cookies.
+/// Refuses the entire cookie plan when a domain cannot fit, before any native writes can run.
+pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>> {
+    let mut order = Vec::new();
+    let mut by_domain: HashMap<String, Vec<&Value>> = HashMap::new();
+    for cookie in cookies {
+        let domain = cookie["domain"].as_str().unwrap_or_default().to_lowercase();
+        if !by_domain.contains_key(&domain) {
+            order.push(domain.clone());
+        }
+        by_domain.entry(domain).or_default().push(cookie);
+    }
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    for domain in order {
+        let group = by_domain.remove(&domain).unwrap_or_default();
+        if group.len() > size {
+            return Err(Failure::new(
+                "tooLarge",
+                format!(
+                    "A site's {} cookies exceed the import limit of {size}",
+                    group.len()
+                ),
+            ));
+        }
+        if !current.is_empty() && current.len() + group.len() > size {
+            batches.push(std::mem::take(&mut current));
+        }
+        current.extend(group);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    Ok(batches)
 }
 
 /// Cookie values, addresses and card numbers read for writing into the engine, wiped when they go.
@@ -1169,6 +1212,73 @@ mod tests {
     }
 
     #[test]
+    fn cookie_batches_preserve_whole_domains_and_refuse_oversized_sites() {
+        let cookie = |domain: &str| json!({"domain": domain});
+        let cookies = [
+            cookie("a"),
+            cookie("b"),
+            cookie("A"),
+            cookie("b"),
+            cookie("c"),
+        ];
+        let batches = cookie_batches(&cookies, 4).unwrap();
+        let domains: Vec<Vec<&str>> = batches
+            .iter()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .map(|cookie| cookie["domain"].as_str().unwrap())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(domains, [vec!["a", "A", "b", "b"], vec!["c"]]);
+        // More than the old 500-cookie batch must stay in one native call.
+        let mut many = vec![cookie("large.example"); 1000];
+        assert_eq!(cookie_batches(&many, 1000).unwrap()[0].len(), 1000);
+        many.insert(0, cookie("first.example"));
+        assert_eq!(
+            cookie_batches(&many, 1000)
+                .unwrap()
+                .iter()
+                .map(Vec::len)
+                .collect::<Vec<_>>(),
+            [1, 1000]
+        );
+        many.push(cookie("large.example"));
+        assert_eq!(cookie_batches(&many, 1000).unwrap_err().code, "tooLarge");
+    }
+
+    #[test]
+    fn a_missing_safe_storage_key_preserves_an_encrypted_snapshot_as_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let mut unlock = Unlock {
+            key: None,
+            unsealed_is_plain: true,
+            opener: None,
+        };
+        assert_eq!(
+            engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
+            json!([])
+        );
+        let db = rusqlite::Connection::open(dir.path().join("Login Data")).unwrap();
+        db.execute_batch("CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB);").unwrap();
+        assert_eq!(
+            engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
+            json!([])
+        );
+        db.execute(
+            "INSERT INTO logins VALUES ('https://a.example/', 'https://a.example/', 'me', ?1)",
+            [b"v10encrypted".as_slice()],
+        )
+        .unwrap();
+        assert_eq!(
+            engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
+            Value::Null
+        );
+    }
+
+    #[test]
     fn engine_passwords_are_none_saved_all_opened_or_null() {
         let dir = tempfile::tempdir().unwrap();
         let stop = AtomicBool::new(false);
@@ -1203,6 +1313,40 @@ mod tests {
         assert_eq!(
             engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
             Value::Null
+        );
+    }
+
+    #[test]
+    fn engine_password_sync_excludes_http_auth_without_losing_matching_html_logins() {
+        let profile = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let db = rusqlite::Connection::open(profile.path().join("Login Data")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT,
+                password_value BLOB, scheme INTEGER);
+             INSERT INTO logins VALUES ('https://router.example/', 'https://router.example/',
+                'admin', CAST('fixture-basic-auth' AS BLOB), 1);
+             INSERT INTO logins VALUES ('https://router.example/login', 'https://router.example/',
+                'admin', CAST('fixture-html' AS BLOB), 0);
+             INSERT INTO logins VALUES ('https://digest.example/', 'https://digest.example/Realm',
+                'admin', CAST('fixture-digest-auth' AS BLOB), 2);",
+        )
+        .unwrap();
+        let mut unlock = Unlock {
+            key: None,
+            unsealed_is_plain: true,
+            opener: None,
+        };
+        let passwords = engine_passwords(profile.path(), &mut unlock, Cancel(&stop)).unwrap();
+        assert_eq!(
+            passwords,
+            json!([{
+                "origin": "https://router.example/",
+                "url": "https://router.example/login",
+                "username": "admin",
+                "password": "fixture-html",
+                "created": 0.0,
+            }])
         );
     }
 }

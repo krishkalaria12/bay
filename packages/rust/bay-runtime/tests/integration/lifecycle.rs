@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason};
+use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason, sleep_allowed};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
 
@@ -87,6 +87,45 @@ fn busy_kept_and_shown_tabs_stay_awake() {
     assert!(
         !sleepy.contains(&tabs[0]) && !sleepy.contains(&tabs[1]) && !sleepy.contains(&shown),
         "{sleepy:?}"
+    );
+}
+
+#[test]
+fn pending_automatic_sleep_rechecks_keep_awake_protection() {
+    let (mut b, w, tabs) = setup();
+    let id = &tabs[0];
+    assert!(sleep_allowed(&b, id, true, Pressure::Normal));
+    b.update_tab(
+        id,
+        bay_state::store::TabPatch {
+            kept: Some(Some(true)),
+            ..Default::default()
+        },
+        None,
+    );
+    assert!(!sleep_allowed(&b, id, true, Pressure::Normal));
+    assert!(
+        sleep_allowed(&b, id, false, Pressure::Normal),
+        "an explicit request overrides Keep Tab Awake"
+    );
+    b.update_tab(
+        id,
+        bay_state::store::TabPatch {
+            kept: Some(None),
+            ..Default::default()
+        },
+        None,
+    );
+    b.update_settings([("awakeSites".into(), serde_json::json!(["0.com"]))]);
+    assert!(!sleep_allowed(&b, id, true, Pressure::Normal));
+    assert!(sleep_allowed(&b, id, true, Pressure::Critical));
+    assert!(sleep_allowed(&b, id, false, Pressure::Normal));
+    b.pin_tabs(std::slice::from_ref(id), true);
+    assert!(!sleep_allowed(&b, id, true, Pressure::Critical));
+    b.activate(id, Some(&w));
+    assert!(
+        !sleep_allowed(&b, id, false, Pressure::Critical),
+        "shown pages never sleep"
     );
 }
 

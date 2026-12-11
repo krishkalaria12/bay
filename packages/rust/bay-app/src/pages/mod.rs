@@ -558,6 +558,32 @@ pub fn window_menu(
     });
 }
 
+/// As `window_menu`, but missing/closed parents and menu failures complete as cancellation.
+pub(crate) fn window_menu_result(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    items: Vec<MenuItem>,
+    cx: &mut App,
+    chosen: impl FnOnce(&Entity<Shell>, &str, Option<&str>, &mut App) + 'static,
+) {
+    let origin = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id);
+    let (shell, window_id) = (shell.clone(), window_id.to_owned());
+    let finish = move |answer: crate::platform::menus::MenuResult, cx: &mut App| {
+        let choice = answer.ok().flatten();
+        let current = shell.read(cx).store.windows.contains_key(&window_id);
+        chosen(
+            &shell,
+            &window_id,
+            choice.as_deref().filter(|_| current),
+            cx,
+        );
+    };
+    match origin {
+        Some(origin) => origin.show(items, cx, finish),
+        None => finish(Ok(None), cx),
+    }
+}
+
 /// Opens `url` from a page as the click's modifiers ask (bookmarks/actions.ts openModeFor, openUrl).
 pub fn open_from_page(
     shell: &Entity<Shell>,

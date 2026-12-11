@@ -11,7 +11,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::number;
-use crate::host::{Host, on_store};
+use crate::host::Host;
 
 const PREFIX: &str = "boost:";
 const DOC: &str = "boosts.json";
@@ -260,7 +260,7 @@ impl Adapter for BoostsAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _base: &dyn Fn(&str) -> Option<Value>,
+        base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
         let mut upserts = Vec::new();
         let mut removed = Vec::new();
@@ -282,12 +282,23 @@ impl Adapter for BoostsAdapter {
         if upserts.is_empty() && removed.is_empty() {
             return true;
         }
-        let dir = self.dir.clone();
-        on_store(&self.host, move |_| {
-            let Some(mut doc) = read(&dir) else {
-                return false;
+        let previous: IndexMap<String, Option<Value>> =
+            changed.iter().map(|key| (key.clone(), base(key))).collect();
+        self.host.change_boosts(Box::new(move |doc| {
+            let mut boosts = boosts_of(doc);
+            let unchanged = |id: &str| {
+                let current = boosts.get(id).map(|boost| {
+                    let mut record = boost.clone();
+                    record.remove("id");
+                    Value::Object(record)
+                });
+                previous.get(&format!("{PREFIX}{id}")) == Some(&current)
             };
-            let mut boosts = boosts_of(&doc);
+            let upserts: Vec<_> = upserts
+                .into_iter()
+                .filter(|b| unchanged(b["id"].as_str().unwrap_or_default()))
+                .collect();
+            let removed: Vec<_> = removed.into_iter().filter(|id| unchanged(id)).collect();
             let mut scripts = doc
                 .get("scripts")
                 .and_then(Value::as_object)
@@ -317,9 +328,8 @@ impl Adapter for BoostsAdapter {
             doc.insert("scripts".into(), Value::Object(scripts));
             doc.entry("scriptsAcknowledged")
                 .or_insert(Value::Bool(false));
-            dir.write(DOC, &Value::Object(doc).to_string()).is_ok()
-        })
-        .unwrap_or(false)
+            true
+        }))
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {

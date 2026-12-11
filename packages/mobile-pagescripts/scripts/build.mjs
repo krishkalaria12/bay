@@ -4,7 +4,7 @@
 // arguments reads them from `args`, which the app declares ahead of it as `const args = <JSON>;` (withArgs).
 //
 // Run after changing a page script: node packages/mobile-pagescripts/scripts/build.mjs
-// --check fails instead of writing when the file is out of date (tests/resources.test.ts runs it).
+// --check fails instead of writing when the file is out of date (the package's test command runs it).
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

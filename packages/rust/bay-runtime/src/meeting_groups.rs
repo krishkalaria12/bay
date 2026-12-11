@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use bay_state::store::{Browser, NewTab};
+use bay_state::store::{Browser, NewTab, is_incognito_space};
 
 use crate::live_doc::{MeetingGroup, MeetingGroups};
 use crate::meetings::{CalendarEvent, event_for_call, is_calendar_url, meeting_of, related_links};
@@ -15,6 +15,19 @@ pub const FALLBACK_TITLE: &str = "Meeting";
 pub const CLEANUP_IDLE_MS: f64 = 30. * 60_000.;
 /// How often the ended groups are looked at.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
+
+/// Only regular, existing tab groups belong in the live document.
+pub fn regular_groups(b: &Browser, groups: &MeetingGroups) -> MeetingGroups {
+    groups
+        .iter()
+        .filter(|(_, meeting)| {
+            b.groups
+                .get(&meeting.group_id)
+                .is_some_and(|group| !is_incognito_space(&group.space_id))
+        })
+        .map(|(id, meeting)| (id.clone(), meeting.clone()))
+        .collect()
+}
 
 /// Where a call's tab belongs: a group (`add`: it isn't in it yet), none, or a new one to make.
 enum Target {
@@ -41,7 +54,7 @@ fn target(
         return none;
     };
     // A pinned page never joins a group.
-    if tab.pinned_page() {
+    if tab.pinned_page() || is_incognito_space(&tab.space_id) {
         return none;
     }
     if let Some(current) = b.group_of(tab_id) {
@@ -247,6 +260,12 @@ pub fn follow(
     let mut out = Followed::default();
     let before_groups = groups.clone();
     for (id, url, pinned, was) in &changed {
+        if b.tabs
+            .get(id)
+            .is_none_or(|tab| is_incognito_space(&tab.space_id))
+        {
+            continue;
+        }
         if auto
             && !*pinned
             && meeting_of(url).is_some()
@@ -367,6 +386,50 @@ mod tests {
     }
 
     const CALL: &str = "https://meet.google.com/abc-defg-hij";
+
+    #[test]
+    fn private_calls_never_create_or_persist_meeting_metadata() {
+        let (mut b, _) = browser();
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        let (mut groups, mut seen) = (MeetingGroups::new(), None);
+        follow(&mut b, &mut groups, &mut seen, &[], false);
+        let tab = open(&mut b, &private, CALL, None);
+        let event = CalendarEvent {
+            occurrence: "private@1".into(),
+            title: "Private meeting".into(),
+            ..Default::default()
+        };
+        let now = b.now();
+        assert!(group_call(&mut b, &mut groups, &tab, Some(&event), &[], now).is_empty());
+        assert!(!follow(&mut b, &mut groups, &mut seen, &[event], false).groups);
+        assert!(b.group_of(&tab).is_none());
+        assert!(groups.is_empty());
+
+        // Old private records cannot cross the persistence boundary either.
+        let id = b
+            .create_group(
+                std::slice::from_ref(&tab),
+                Some("Private meeting"),
+                None,
+                None,
+            )
+            .unwrap();
+        groups.insert(
+            id.clone(),
+            MeetingGroup {
+                group_id: id,
+                call_tab_id: tab,
+                ..Default::default()
+            },
+        );
+        let persisted = regular_groups(&b, &groups);
+        let doc = crate::live_doc::with_meeting_groups(None, &persisted);
+        assert!(crate::live_doc::meeting_groups(Some(&doc)).is_empty());
+        assert!(!doc.contains("Private meeting"));
+    }
 
     #[test]
     fn groups_a_call_and_reuses_its_group() {

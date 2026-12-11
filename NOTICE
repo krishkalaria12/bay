@@ -17,12 +17,14 @@ Bay builds on and ships third-party software under its own licenses, including:
 - Sparkle (MIT)
 - React Native, React Native macOS and React Native Web (MIT)
 - Project Nayuki QR Code generator (MIT; recovery kit QR codes)
-- Zen Browser (MPL-2.0): Boosts' element selector builder (apps/browser/src/components/boosts/pickerScript.ts ›
-  selectorFor) and Focus rules (apps/browser/src/lib/boosts.ts › focusCss) follow Zen's ZenSelectorComponent and
+- Zen Browser (MPL-2.0): Boosts' element selector builder (packages/rust/bay-runtime/assets/pickerScript.ts ›
+  selectorFor; also packages/mobile-pagescripts/src/selectorFor.ts) and Focus rules
+  (packages/rust/bay-runtime/src/boosts/css.rs) follow Zen's ZenSelectorComponent and
   ZenBoostStyles (https://github.com/zen-browser/desktop); those parts stay under the MPL-2.0
 - Cra (MIT, Copyright (c) 2026 Victor Kildahl, https://github.com/VictorKildahl/cra): Tidy Tabs' and Tidy Downloads'
-  prompts and answer checks (packages/core/src/tidyTabs.ts, packages/core/src/tidyDownloads.ts,
-  packages/desktop/ios/TidyTabsModule.swift, packages/desktop/ios/TidyNamesModule.swift) and the sidebar's squiggle
+  prompts and answer checks (packages/rust/bay-runtime/src/tidy_tabs.rs,
+  packages/mobile-core/crates/bay-core/src/tidy_downloads.rs, packages/desktop/ios/TidyTabs.swift,
+  packages/desktop/ios/TidyNames.swift) and the sidebar's squiggle (packages/rust/bay-app/src/tidy/divider.rs)
   follow Cra's TidyTabs, TidyDownloads and SquiggleLayer; the phone apps' layout and motion rules
   (packages/mobile-core/design/tokens.json) are ported from Cra's CraCore/Mobile
 - Yab (Apache-2.0, Copyright 2026 Serafim Korablev, https://github.com/yetanotherbrowser/yab): the phone app's

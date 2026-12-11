@@ -203,6 +203,40 @@ TEST_F(HostSessionTest, FilePromptsCannotBorrowAWindow) {
               "unsupported_method");
 }
 
+TEST_F(HostSessionTest, FileDropsGrantOnlyTheOriginatingWindowsLatestRecordOnce) {
+  testing::NiceMock<MockBrowserWindowInterface> window;
+  base::WeakPtrFactory<BrowserWindowInterface> weak_window(&window);
+  ON_CALL(window, GetProfile()).WillByDefault(testing::Return(&profile_));
+  ON_CALL(window, GetWeakPtr())
+      .WillByDefault(testing::Return(weak_window.GetWeakPtr()));
+  HostSession session(HostContext::ForWindow(window));
+  const auto root = base::MakeAbsoluteFilePath(
+      base::PathService::CheckedGet(chrome::DIR_USER_DATA));
+  const auto first = root.AppendASCII("drop-first.txt");
+  const auto last = root.AppendASCII("drop-last.txt");
+  ASSERT_TRUE(base::WriteFile(first, "first"));
+  ASSERT_TRUE(base::WriteFile(last, "last"));
+  auto accept = [&] {
+    base::test::TestFuture<const std::string&> result;
+    session.Invoke("BayLocalFiles", "acceptDrop", "[]", result.GetCallback());
+    return std::string(result.Get());
+  };
+  session_->RecordFileDrop({first});
+  ExpectError(Invoke("BayLocalFiles", "acceptDrop", "[]"), "drop_unavailable");
+  ExpectError(accept(), "drop_unavailable");
+  session.RecordFileDrop({first});
+  session.RecordFileDrop({last});
+  const auto result = base::JSONReader::ReadDict(accept(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(result);
+  const auto* files = result->FindListByDottedPath("value.files");
+  ASSERT_TRUE(files);
+  ASSERT_EQ(files->size(), 1u);
+  EXPECT_EQ(*(*files)[0].GetDict().FindString("path"), last.AsUTF8Unsafe());
+  const auto ungranted = LocalFileGrants::Get().Inspect(first.AsUTF8Unsafe(), "");
+  EXPECT_EQ(*ungranted.FindString("status"), "inaccessible");
+  ExpectError(accept(), "drop_unavailable");
+}
+
 TEST_F(HostSessionTest, FolderAndFileRepliesCancelOnceOnSessionTeardown) {
   int replies = 0;
   auto cancelled = base::BindLambdaForTesting([&](const std::string& result) {

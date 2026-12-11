@@ -135,6 +135,28 @@ fn a_read_shows_chromes_tree() {
 }
 
 #[test]
+fn invalid_move_destinations_leave_bookmarks_in_their_original_folder() {
+    let (mut b, space) = browser();
+    let source = b.add_bookmark(
+        &space,
+        "https://source.example/",
+        "Source",
+        None,
+        None,
+        None,
+    );
+    let other = b.add_bookmark(&space, "https://other.example/", "Other", None, None, None);
+    let folder = b.add_bookmark_folder(&space, "Removed destination", None, None);
+    b.remove_bookmark(&folder);
+    let before = b.bookmarks.clone();
+    for destination in [&folder, &other] {
+        b.move_bookmark(&source, destination, None);
+        assert_eq!(b.bookmarks, before);
+        assert_eq!(b.bookmarks.rev(), before.rev());
+    }
+}
+
+#[test]
 fn the_stores_edits_go_to_chrome_and_an_extensions_come_back() {
     let (mut b, space) = browser();
     let profile = b.engine_profile(&space);
@@ -259,6 +281,110 @@ fn the_cache_shows_until_chromes_tree_loads_and_isnt_written_back() {
 }
 
 #[test]
+fn a_conflicting_update_does_not_discard_later_local_additions() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    let a = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
+    chrome.run(&mut sync, &mut b, &profile);
+
+    b.update_bookmark(&a, Some("Renamed locally".into()), None, None);
+    let y = b.add_bookmark(&space, "https://y.example/", "Y", None, None, Some(1));
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[
+            serde_json::from_value(json!({"op": "remove", "id": a})).unwrap(),
+            serde_json::from_value(json!({"op": "add", "id": "external", "k": "u", "t": "External", "u": "https://external.example/", "a": 1, "parent": "bar"})).unwrap(),
+        ],
+        &profile,
+    );
+    sync.changed(&profile);
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(
+        !b.bookmarks.nodes.contains_key(&a),
+        "external deletion wins over a stale rename"
+    );
+    assert!(
+        b.bookmarks.nodes.contains_key(&y),
+        "the unrelated local addition survives"
+    );
+    assert!(b.bookmarks.nodes.contains_key("external"));
+    same(&chrome, &b, &profile);
+}
+
+#[test]
+fn a_local_addition_restores_only_its_missing_parent_folders() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    let folder = b.add_bookmark_folder(&space, "Folder", None, None);
+    let old = b.add_bookmark(
+        &space,
+        "https://old.example/",
+        "Old",
+        None,
+        Some(&folder),
+        None,
+    );
+    chrome.run(&mut sync, &mut b, &profile);
+    let added = b.add_bookmark(
+        &space,
+        "https://new.example/",
+        "New",
+        None,
+        Some(&folder),
+        None,
+    );
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(json!({"op": "remove", "id": folder})).unwrap()],
+        &profile,
+    );
+    sync.changed(&profile);
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(b.bookmarks.nodes.contains_key(&folder));
+    assert!(b.bookmarks.nodes.contains_key(&added));
+    assert!(
+        !b.bookmarks.nodes.contains_key(&old),
+        "unmodified remotely deleted children stay deleted"
+    );
+    same(&chrome, &b, &profile);
+}
+
+#[test]
+fn external_moves_cannot_make_a_local_folder_removal_delete_retained_bookmarks() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    let kept = b.add_bookmark(&space, "https://kept.example/", "Kept", None, None, None);
+    let folder = b.add_bookmark_folder(&space, "Empty locally", None, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    b.remove_bookmark(&folder);
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[
+            serde_json::from_value(json!({"op": "move", "id": kept, "parent": folder, "index": 0}))
+                .unwrap(),
+        ],
+        &profile,
+    );
+    sync.changed(&profile);
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(b.bookmarks.nodes.contains_key(&kept));
+    assert!(chrome.tree.nodes.contains_key(&kept));
+    same(&chrome, &b, &profile);
+}
+
+#[test]
 fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
     let (mut b, space) = browser();
     let profile = b.engine_profile(&space);
@@ -281,6 +407,14 @@ fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
         &profile,
     );
     b.move_bookmark(&a, &bf, Some(0));
+    let added = b.add_bookmark(
+        &space,
+        "https://unrelated.example/",
+        "Unrelated",
+        None,
+        None,
+        None,
+    );
     b.remove_bookmark(&f);
     chrome.run(&mut sync, &mut b, &profile);
     sync.changed(&profile);
@@ -288,6 +422,10 @@ fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
     assert!(
         chrome.tree.nodes.contains_key(&a) && chrome.tree.nodes.contains_key(&bf),
         "A and B are still in Chrome"
+    );
+    assert!(
+        chrome.tree.nodes.contains_key(&added),
+        "an unrelated addition survives the move conflict"
     );
     same(&chrome, &b, &profile);
 }

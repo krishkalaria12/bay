@@ -46,36 +46,93 @@ pub fn is_store_page(url: &str) -> bool {
     url.starts_with("https://chromewebstore.google.com/")
 }
 
-/// The store pages with the script waiting in them, by tab: the address each was at.
+/// The document and profiles that own a store script's Remove request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreContext {
+    pub tab_id: String,
+    pub window_id: String,
+    pub profile: String,
+    pub page_profile: String,
+    pub document: (u64, u64),
+    url: String,
+}
+
+impl StoreContext {
+    pub fn capture(b: &Browser, tab_id: &str, document: (u64, u64)) -> Option<Self> {
+        let tab = b.tabs.get(tab_id)?;
+        let window = b.windows.get(&tab.window_id)?;
+        // A window may now show another space while the old tab still belongs to it.
+        if window.space_id != tab.space_id {
+            return None;
+        }
+        Some(Self {
+            tab_id: tab_id.to_owned(),
+            window_id: tab.window_id.clone(),
+            profile: super::extension_profile(b, Some(&tab.window_id)),
+            page_profile: super::page_profile(b, &tab.window_id),
+            document,
+            url: tab.url.clone(),
+        })
+    }
+}
+
+/// One evaluation of the store script. Reinjection always gets a new listener identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreRequest {
+    pub context: StoreContext,
+    generation: u64,
+}
+
+/// The store pages with a script waiting in their current document.
 #[derive(Debug, Default)]
 pub struct StorePages {
-    listening: HashMap<String, String>,
+    listening: HashMap<String, StoreRequest>,
+    generation: u64,
 }
 
 impl StorePages {
-    /// The tabs to run the script in now: loaded store pages not waiting yet. A tab that left its page or loads it
-    /// again is forgotten, for the script to run anew.
-    pub fn follow(&mut self, b: &Browser) -> Vec<String> {
-        let loading = |id: &str| b.live.get(id).is_some_and(|l| l.is_loading);
+    pub fn follow(
+        &mut self,
+        b: &Browser,
+        document: impl Fn(&str) -> Option<(u64, u64)>,
+    ) -> Vec<StoreRequest> {
+        let context = |id: &str| {
+            if b.live.get(id).is_some_and(|l| l.is_loading) {
+                return None;
+            }
+            StoreContext::capture(b, id, document(id)?)
+        };
         self.listening
-            .retain(|id, url| b.tabs.get(id).is_some_and(|t| t.url == *url) && !loading(id));
-        let mut due: Vec<String> = b
+            .retain(|id, request| context(id).as_ref() == Some(&request.context));
+        let mut due: Vec<_> = b
             .tabs
             .values()
-            .filter(|t| is_store_page(&t.url) && t.unloaded != Some(true) && !loading(&t.id))
+            .filter(|t| is_store_page(&t.url) && t.unloaded != Some(true))
             .filter(|t| !self.listening.contains_key(&t.id))
-            .map(|t| t.id.clone())
+            .filter_map(|t| context(&t.id))
             .collect();
-        due.sort();
-        for id in &due {
-            self.listening.insert(id.clone(), b.tabs[id].url.clone());
-        }
-        due
+        due.sort_by(|a, b| a.tab_id.cmp(&b.tab_id));
+        due.into_iter()
+            .map(|context| {
+                self.generation += 1;
+                let request = StoreRequest {
+                    context,
+                    generation: self.generation,
+                };
+                self.listening
+                    .insert(request.context.tab_id.clone(), request.clone());
+                request
+            })
+            .collect()
     }
 
-    /// The script answered for a tab (or its page went): whether it still counts, and the script may run again.
-    pub fn answered(&mut self, tab_id: &str) -> bool {
-        self.listening.remove(tab_id).is_some()
+    /// An old callback must not consume a newer listener, even for the same tab and URL.
+    pub fn answered(&mut self, request: &StoreRequest, current: Option<&StoreContext>) -> bool {
+        if self.listening.get(&request.context.tab_id) != Some(request) {
+            return false;
+        }
+        self.listening.remove(&request.context.tab_id);
+        current == Some(&request.context)
     }
 }
 

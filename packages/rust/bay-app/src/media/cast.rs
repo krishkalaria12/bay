@@ -446,7 +446,7 @@ pub fn cast_button(
                                 .iter()
                                 .any(|r| r.id == route)
                             {
-                                super::stop_route(shell, route);
+                                super::stop_route(shell, &window, route);
                             }
                         }
                         None => super::toggle_cast(shell, Some(&window)),

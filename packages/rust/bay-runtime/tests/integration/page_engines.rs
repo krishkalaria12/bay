@@ -49,7 +49,12 @@ fn a_webkit_visit_is_recorded_for_the_committed_page_with_its_own_title() {
     assert_eq!(v.take(1.), []);
     v.note("t", Some(""), page("https://b.com/", "B's title", true), 2.);
     v.note("t", Some(""), page("https://b.com/", "B again", false), 2.);
+    assert!(
+        v.next_due().is_some_and(|due| due <= 2.),
+        "the app's tick must drain the completed visit"
+    );
     assert_eq!(v.take(2.), [visit("", "https://b.com/", "B's title", 1.)]);
+    assert_eq!(v.next_due(), None);
 }
 
 #[test]
@@ -97,6 +102,7 @@ fn private_visits_and_reloads_arent_written_and_a_closed_tab_is_forgotten() {
     v.note("t", Some(""), page("https://b.com/", "Old", true), 9000.);
     v.close("t");
     v.close("p");
+    assert!(v.next_due().is_some_and(|due| due <= 9000.));
     assert_eq!(v.take(9000.), [visit("", "https://b.com/", "Old", 9000.)]);
     assert!(v.tabs().is_empty());
 }

@@ -28,9 +28,14 @@ impl<T> Default for Slot<T> {
 }
 
 impl<T> Slot<T> {
+    /// Whether an answer still belongs to this slot's current profile.
+    pub fn is_for(&self, key: &str) -> bool {
+        self.key.as_deref() == Some(key)
+    }
+
     /// Whether `key` needs asking for: the first time, or a different key (the old value goes).
     pub fn want(&mut self, key: &str) -> bool {
-        if self.key.as_deref() == Some(key) {
+        if self.is_for(key) {
             return false;
         }
         self.key = Some(key.to_owned());
@@ -45,7 +50,7 @@ impl<T> Slot<T> {
 
     /// Keeps an answer for `key`, unless the slot has moved on.
     pub fn answer(&mut self, key: &str, value: T) {
-        if self.key.as_deref() == Some(key) {
+        if self.is_for(key) {
             self.value = Some(value);
         }
     }

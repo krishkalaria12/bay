@@ -113,11 +113,13 @@ impl Visits {
         self.open.keys().chain(self.done.keys()).cloned().collect()
     }
 
-    /// When the next page settles.
+    /// When a completed visit can be written, or the next page settles.
     pub fn next_due(&self) -> Option<f64> {
-        self.open
-            .values()
-            .filter_map(|v| v.settles_at)
+        self.written
+            .first()
+            .map(|v| v.at)
+            .into_iter()
+            .chain(self.open.values().filter_map(|v| v.settles_at))
             .min_by(f64::total_cmp)
     }
 

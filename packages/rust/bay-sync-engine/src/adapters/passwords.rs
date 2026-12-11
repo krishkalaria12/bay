@@ -149,19 +149,21 @@ impl Adapter for PasswordsAdapter {
                 .is_none()
         };
         let mut ok = true;
+        let mut applying = IndexSet::new();
         for key in changed {
             let Some((origin, username)) = key[PREFIX.len()..].split_once('\n') else {
                 continue;
             };
             let have = local.get(key).map(|(record, _)| record);
             // One changed here since it last synced stays: the next cycle publishes it.
-            if have.is_some() && password(base(key).as_ref()) != password(have) {
+            if password(base(key).as_ref()) != password(have) {
                 continue;
             }
             let wanted = visible.get(key);
             if have.is_some() && password(wanted) == password(have) {
                 continue;
             }
+            applying.insert(key);
             let login = json!({ "origin": origin, "username": username });
             if have.is_some() {
                 ok &= change("nn_passwords_remove", login);
@@ -175,8 +177,8 @@ impl Adapter for PasswordsAdapter {
         }
         for _ in 0..WRITE_CHECKS {
             let written = self.read(&profile).is_some_and(|now| {
-                changed.iter().all(|key| {
-                    password(visible.get(key)) == password(now.get(key).map(|(record, _)| record))
+                applying.iter().all(|key| {
+                    password(visible.get(*key)) == password(now.get(*key).map(|(record, _)| record))
                 })
             });
             if written {

@@ -92,10 +92,36 @@ impl Browser {
             .map(|g| (*g, synced.ordered(|pin| pin.group.as_ref() == Some(*g))))
             .collect();
 
-        self.drop_synced_pins(&synced.gone_pins);
+        self.drop_synced_pins(space_id, &synced.gone_pins);
         for id in &synced.gone_groups {
-            self.groups.shift_remove(id);
-            self.pinned_folders.shift_remove(id);
+            if self.groups.get(id).is_some_and(|g| g.space_id == space_id) {
+                self.groups.shift_remove(id);
+            }
+            if self
+                .pinned_folders
+                .get(id)
+                .is_some_and(|f| f.space_id == space_id)
+            {
+                self.pinned_folders.shift_remove(id);
+            }
+        }
+        // A space move keeps the pin's id. Move its existing page and list ownership before rebuilding groups,
+        // since leaving a source group can remove it. Receiving another space's tombstone must not undo this move.
+        let moved_windows: Vec<String> = self
+            .windows
+            .values()
+            .filter(|w| {
+                w.space_id != space_id
+                    && w.active_tab_ids
+                        .get(&w.space_id)
+                        .is_some_and(|id| synced.pins.contains_key(id))
+            })
+            .map(|w| w.id.clone())
+            .collect();
+        for id in synced.pins.keys() {
+            if self.tabs.get(id).is_some_and(|t| t.space_id != space_id) {
+                self.relocate_tab_to_space(id, space_id);
+            }
         }
         self.take_synced_groups(space_id, synced, &group_order);
         let added = self.take_synced_tabs(space_id, &synced.pins);
@@ -106,7 +132,7 @@ impl Browser {
             g.tab_ids = match members.get(&g.id).filter(|_| g.pinned) {
                 Some(ids) => ids
                     .iter()
-                    .filter(|id| tabs.contains_key(*id))
+                    .filter(|id| tabs.get(*id).is_some_and(|t| t.space_id == space_id))
                     .cloned()
                     .collect(),
                 None => g
@@ -166,15 +192,29 @@ impl Browser {
         sync_group_order(&mut self.groups, &list);
         self.set_list(list);
         self.prune_pinned_folders();
+        // The window stays in its source space. Its replacement page may be another saved pin.
+        for window_id in moved_windows {
+            let Some(w) = self.windows.get(&window_id) else {
+                continue;
+            };
+            let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
+                continue;
+            };
+            if self.tabs.get(&id).is_some_and(|t| {
+                !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none()
+            }) {
+                self.activate_in(&id, Some(&window_id));
+            }
+        }
         true
     }
 
     /// Pins removed elsewhere go; one whose page is open here stays, as a page.
-    fn drop_synced_pins(&mut self, gone: &[String]) {
+    fn drop_synced_pins(&mut self, space_id: &str, gone: &[String]) {
         let open = |t: &crate::model::Tab| t.navigation.is_some() || t.adopt_id.is_some();
         let (kept, closed): (Vec<String>, Vec<String>) = gone
             .iter()
-            .filter(|id| self.tabs.contains_key(*id))
+            .filter(|id| self.tabs.get(*id).is_some_and(|t| t.space_id == space_id))
             .cloned()
             .partition(|id| open(&self.tabs[id]));
         self.remove_tabs(&closed, false);
@@ -228,6 +268,7 @@ impl Browser {
                 pinned_opener_id: None,
                 extra: Default::default(),
             });
+            group.space_id = space_id.to_owned();
             group.name.clone_from(&value.name);
             group.icon.clone_from(&value.icon);
             group.color.clone_from(&value.color);
@@ -253,14 +294,16 @@ impl Browser {
             let in_group = pin
                 .group
                 .as_ref()
-                .is_some_and(|g| self.groups.contains_key(g));
-            let folder = pin
-                .group
-                .clone()
-                .filter(|g| self.pinned_folders.contains_key(g));
+                .is_some_and(|g| self.groups.get(g).is_some_and(|g| g.space_id == space_id));
+            let folder = pin.group.clone().filter(|g| {
+                self.pinned_folders
+                    .get(g)
+                    .is_some_and(|f| f.space_id == space_id)
+            });
             let row = folder.is_some() || (pin.row && !in_group);
             let mut tab = match self.tabs.get(id) {
-                Some(old) => old.clone(),
+                Some(old) if old.space_id == space_id => old.clone(),
+                Some(_) => continue,
                 None => {
                     let mut tab = self.make_tab("", space_id, &pin.url, None, false);
                     tab.id.clone_from(id);

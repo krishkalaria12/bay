@@ -12,7 +12,7 @@ use bay_runtime::history_page::host_label;
 use bay_runtime::open::{
     FOLDER_CONFIRM_OVER, FolderMode, OpenMode, folder_urls, open_folder, open_mode_for,
 };
-use bay_state::store::BookmarkNode;
+use bay_state::store::{BookmarkNode, Roots};
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::text_input::{TextChanged, TextInput};
@@ -57,6 +57,7 @@ pub struct BookmarksPage {
     search: Entity<TextInput>,
     /// The folder shown; the bar until one is picked.
     folder: Option<String>,
+    roots: Option<Roots>,
     expanded: Option<std::collections::HashSet<String>>,
     selected: Vec<String>,
     anchor: Option<String>,
@@ -90,6 +91,7 @@ impl BookmarksPage {
             window_id: window_id.to_owned(),
             search,
             folder: None,
+            roots: None,
             expanded: None,
             selected: Vec::new(),
             anchor: None,
@@ -479,6 +481,18 @@ impl Render for BookmarksPage {
                 ))
                 .into_any_element();
         };
+        if self.roots.as_ref() != Some(&roots) {
+            self.roots = Some(roots.clone());
+            self.folder = None;
+            self.expanded = None;
+            self.selected.clear();
+            self.anchor = None;
+            self.drop = None;
+            self.slide = None;
+            self.undo = None;
+            self.scroll.scroll_to_item(0);
+            self.tree_scroll.scroll_to_item(0);
+        }
         // The folder shown is the bar until one is picked, and again when it goes.
         let b = &self.shell.read(cx).store;
         if self.folder.as_ref().is_none_or(|f| {

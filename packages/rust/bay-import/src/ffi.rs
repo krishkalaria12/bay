@@ -28,13 +28,14 @@ pub type BayImportOpener = Option<
 >;
 
 fn text(raw: *const c_char) -> Option<PathBuf> {
+    if raw.is_null() {
+        return None;
+    }
     // SAFETY: as the caller's: null or a valid string.
-    (!raw.is_null()).then(|| {
-        unsafe { CStr::from_ptr(raw) }
-            .to_string_lossy()
-            .into_owned()
-            .into()
-    })
+    unsafe { CStr::from_ptr(raw) }
+        .to_str()
+        .ok()
+        .map(PathBuf::from)
 }
 
 /// Bay's own saved passwords in the engine profile folder `profile`, as JSON: `[{origin, url, username, password,
@@ -158,5 +159,22 @@ mod tests {
             serde_json::json!([])
         );
         assert_eq!(passwords(profile.path(), None), Value::Null);
+    }
+
+    #[test]
+    fn an_invalid_utf8_profile_is_unreadable_instead_of_an_empty_snapshot() {
+        let profile = CString::new(b"/invalid-profile-\xff".as_slice()).unwrap();
+        // SAFETY: a valid C string and an opener that ignores its context.
+        let answer = unsafe {
+            bay_import_engine_passwords(
+                profile.as_ptr(),
+                std::ptr::null(),
+                Some(refuse),
+                std::ptr::null_mut(),
+            )
+        };
+        // SAFETY: an answer this library gave, freed once.
+        assert_eq!(unsafe { CStr::from_ptr(answer) }.to_bytes(), b"null");
+        unsafe { bay_import_string_free(answer) };
     }
 }

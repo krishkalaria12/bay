@@ -44,6 +44,24 @@ TEST(GpuiInputTest, ModifiersMapAltGrAsTypingNotAlt) {
   EXPECT_EQ(ModifiersFromEventFlags(ui::EF_LEFT_MOUSE_BUTTON), 0u);
 }
 
+TEST(GpuiInputTest, CompositionKeysReachImeWhileShortcutsStillReachGpui) {
+  for (int key : {ui::VKEY_RETURN, ui::VKEY_ESCAPE, ui::VKEY_BACK,
+                  ui::VKEY_LEFT, ui::VKEY_RIGHT, ui::VKEY_F10, ui::VKEY_A}) {
+    EXPECT_TRUE(ImeOwnsKey(true, key, 0));
+    EXPECT_TRUE(ImeOwnsKey(true, key, NNCORE_GPUI_MOD_SHIFT));
+    EXPECT_FALSE(ImeOwnsKey(false, key, 0));
+    EXPECT_FALSE(ImeOwnsKey(true, key, NNCORE_GPUI_MOD_CONTROL));
+    EXPECT_FALSE(ImeOwnsKey(true, key, NNCORE_GPUI_MOD_ALT));
+    EXPECT_FALSE(ImeOwnsKey(true, key, NNCORE_GPUI_MOD_PLATFORM));
+    EXPECT_FALSE(ImeOwnsKey(true, key, NNCORE_GPUI_MOD_FUNCTION));
+  }
+  EXPECT_FALSE(ImeOwnsKey(true, ui::VKEY_SHIFT, NNCORE_GPUI_MOD_SHIFT));
+  EXPECT_TRUE(ImeOwnsKey(true, ui::VKEY_A,
+                        ModifiersFromEventFlags(ui::EF_CONTROL_DOWN |
+                                                ui::EF_ALT_DOWN |
+                                                ui::EF_ALTGR_DOWN)));
+}
+
 TEST(GpuiInputTest, ButtonsPreferLeftThenMiddleThenRight) {
   EXPECT_EQ(ButtonFromEventFlags(0), U(NNCORE_GPUI_BUTTON_NONE));
   EXPECT_EQ(ButtonFromEventFlags(ui::EF_RIGHT_MOUSE_BUTTON),

@@ -9,6 +9,7 @@ use bay_live::{LiveConfig, LiveError};
 use gpui::{App, AsyncApp, ClipboardItem, Entity};
 use serde_json::{Value, json};
 
+use super::connection::{Attempt, SecretCommit, prepare_secret};
 use super::http::{self, EngineHttp};
 use super::{now, with};
 use crate::app::{Shell, update_store};
@@ -51,39 +52,126 @@ fn set_config(config: &mut LiveConfig, key: &str, value: String) {
 async fn keep(
     source: &str,
     generation: u64,
+    attempt: &Attempt,
     connected: Connected,
     cx: &AsyncApp,
 ) -> Result<(), String> {
     let secret = connected.secret;
     let config = connected.config;
     let account = connected.account;
+    let (prepared, ready) = futures::channel::oneshot::channel();
+    let (decide, decision) = std::sync::mpsc::channel();
     let write = cx.update(|cx| {
-        let current = with(|m| m.account_gen(source)) == Some(generation);
-        current
-            .then(|| super::queue_secret_write(source, Some(secret), cx))
-            .flatten()
+        let (secrets, account, queue) = with(|m| {
+            (m.account_gen(source) == generation && attempt.active() && m.load_error.is_none())
+                .then(|| {
+                    (
+                        m.secrets.clone(),
+                        m.endpoints.secret_account(source),
+                        m.secret_jobs.clone(),
+                    )
+                })
+        })
+        .flatten()?;
+        let attempt = attempt.clone();
+        Some(queue.run(cx.background_executor(), move || {
+            prepare_secret(
+                &attempt,
+                &secret,
+                || secrets.try_account(&account).map_err(|_| ()),
+                |value| secrets.set_account(&account, value),
+                || prepared.send(()).is_ok(),
+                decision,
+            )
+        }))
     });
     let Some(write) = write else {
         return Err(CANCELLED.to_owned());
     };
-    if write.await != Ok(true) {
-        return Err(format!("Couldn't write to {}", secret_store()));
+    if ready.await.is_err() {
+        return match write.await {
+            Ok(SecretCommit::Cancelled) => Err(CANCELLED.to_owned()),
+            _ => Err(format!("Couldn't write to {}", secret_store())),
+        };
     }
-    cx.update(|cx| {
+    let kept = cx.update(|cx| {
         let kept = with(|m| {
-            if m.account_gen(source) != generation {
+            if m.account_gen(source) != generation || m.load_error.is_some() || !attempt.active() {
                 return Err(CANCELLED.to_owned());
             }
+            let mut next = m.state.clone();
             for (key, value) in config {
-                set_config(&mut m.state.config, key, value);
+                set_config(&mut next.config, key, value);
             }
-            m.state.set_account(source, Some(account));
+            next.set_account(source, Some(account));
+            super::save_state(&next)?;
+            if !attempt.commit() {
+                return Err(CANCELLED.to_owned());
+            }
+            m.state = next;
+            m.dirty_since = None;
+            m.blocked_secrets.remove(source);
+            m.bump_account(source);
             Ok(())
         })
         .unwrap_or_else(|| Err(CANCELLED.to_owned()));
-        super::change(cx, |_| ());
+        if kept.is_ok() {
+            super::cancel_source_refreshes(source);
+            http::cancel_source(source);
+            cx.refresh_windows();
+        }
+        let _ = decide.send(kept.is_ok());
         kept
+    });
+    match write.await {
+        Ok(SecretCommit::Committed | SecretCommit::Cancelled) => kept,
+        Ok(SecretCommit::RollbackFailed) => {
+            let blocked = with(|m| {
+                if m.account_gen(source) != generation {
+                    return false;
+                }
+                m.blocked_secrets.insert(source.to_owned());
+                m.bump_account(source);
+                true
+            });
+            if blocked == Some(true) {
+                super::cancel_source_refreshes(source);
+                http::cancel_source(source);
+            }
+            Err(format!(
+                "Couldn't restore the previous secret in {}",
+                secret_store()
+            ))
+        }
+        _ => Err(CANCELLED.to_owned()),
+    }
+}
+
+fn begin(source: &str) -> Option<(u64, bay_live::net::Endpoints, Attempt)> {
+    http::cancel_sign_in(source);
+    with(|m| {
+        if m.load_error.is_some() {
+            return None;
+        }
+        if let Some(old) = m.connections.remove(source) {
+            old.cancel();
+        }
+        let attempt = Attempt::default();
+        m.connections.insert(source.to_owned(), attempt.clone());
+        Some((m.account_gen(source), m.endpoints.clone(), attempt))
     })
+    .flatten()
+}
+
+fn finish(source: &str, attempt: &Attempt) {
+    with(|m| {
+        if m.connections
+            .get(source)
+            .is_some_and(|current| current.same(attempt))
+        {
+            m.connections.remove(source);
+        }
+    });
 }
 
 fn secret_store() -> &'static str {
@@ -97,13 +185,12 @@ pub fn connect(
     cx: &mut App,
     done: impl FnOnce(Result<(), String>, &mut App) + 'static,
 ) {
-    let Some((generation, endpoints)) = with(|m| (m.account_gen(source), m.endpoints.clone()))
-    else {
+    let Some((generation, endpoints, attempt)) = begin(source) else {
         return done(Err("Live folders aren't running".into()), cx);
     };
     let source = source.to_owned();
     cx.spawn(async move |cx| {
-        let http = EngineHttp::account(&source);
+        let http = EngineHttp::account(&source, &attempt);
         let f = |i: usize| fields.get(i).map_or("", String::as_str);
         let at = now();
         let result: Result<Connected, LiveError> = match source.as_str() {
@@ -116,10 +203,15 @@ pub fn connect(
             }
             _ => Err(LiveError::other("Sign in with Google in its own sheet")),
         };
-        let answer = match result {
-            Ok(connected) => keep(&source, generation, connected, cx).await,
-            Err(error) => Err(error.message),
+        let answer = if !attempt.active() {
+            Err(CANCELLED.to_owned())
+        } else {
+            match result {
+                Ok(connected) => keep(&source, generation, &attempt, connected, cx).await,
+                Err(error) => Err(error.message),
+            }
         };
+        finish(&source, &attempt);
         cx.update(|cx| done(answer, cx));
     })
     .detach();
@@ -129,6 +221,9 @@ pub fn connect(
 pub fn disconnect(source: &str, cx: &mut App) {
     with(|m| {
         m.bump_account(source);
+        if let Some(attempt) = m.connections.remove(source) {
+            attempt.cancel();
+        }
         if m.flow.as_ref().is_some_and(|f| f.source == source) {
             m.flow = None;
         }
@@ -154,6 +249,9 @@ pub fn disconnect(source: &str, cx: &mut App) {
 /// Ends the sign-in a source is having (cancelFlow): its wait stops, and a Google tab closes.
 pub fn cancel_flow(shell: &Entity<Shell>, source: &str, cx: &mut App) {
     let tab = with(|m| {
+        if let Some(attempt) = m.connections.remove(source) {
+            attempt.cancel();
+        }
         let flow = m.flow.take_if(|f| f.source == source)?;
         flow.tab
     })
@@ -212,28 +310,40 @@ fn open_tab(shell: &Entity<Shell>, url: &str, cx: &mut App) -> Option<String> {
 /// clipboard.
 pub fn start_device_flow(shell: &Entity<Shell>, client_id: &str, cx: &mut App, done: Done) {
     let client_id = client_id.trim().to_owned();
-    let Some((generation, endpoints, id)) = with(|m| {
+    cancel_flow(shell, "github", cx);
+    let Some((generation, endpoints, attempt)) = begin("github") else {
+        return done(Err("Live folders aren't available for saving".into()), cx);
+    };
+    let Some(id) = with(|m| {
         m.state.config.github_client_id = client_id.clone();
-        m.flow = None;
         m.next_id += 1;
-        (m.account_gen("github"), m.endpoints.clone(), m.next_id)
+        m.next_id
     }) else {
         return done(Err("Live folders aren't running".into()), cx);
     };
     super::change(cx, |_| ());
     let shell = shell.clone();
     cx.spawn(async move |cx| {
-        let http = EngineHttp::account("github");
+        let http = EngineHttp::account("github", &attempt);
         let code = match connect::device_code(&http, &endpoints, &client_id).await {
             Ok(code) => code,
             Err(error) => {
-                cx.update(|cx| done(Err(error.message), cx));
+                finish("github", &attempt);
+                let error = if attempt.active() {
+                    error.message
+                } else {
+                    CANCELLED.to_owned()
+                };
+                cx.update(|cx| done(Err(error), cx));
                 return;
             }
         };
         let started = now();
         let mock = endpoints.mock.is_some();
-        cx.update(|cx| {
+        let begun = cx.update(|cx| {
+            if !attempt.active() || with(|m| m.account_gen("github")) != Some(generation) {
+                return false;
+            }
             with(|m| {
                 m.flow = Some(Flow {
                     id,
@@ -249,7 +359,13 @@ pub fn start_device_flow(shell: &Entity<Shell>, client_id: &str, cx: &mut App, d
             }
             open_tab(&shell, &code.verification_uri, cx);
             cx.refresh_windows();
+            true
         });
+        if !begun {
+            finish("github", &attempt);
+            cx.update(|cx| done(Err(CANCELLED.into()), cx));
+            return;
+        }
         let mut interval = code.interval.max(1);
         let expires = started + code.expires_in as i64 * 1000;
         let outcome: Result<(), String> = loop {
@@ -259,22 +375,29 @@ pub fn start_device_flow(shell: &Entity<Shell>, client_id: &str, cx: &mut App, d
             cx.background_executor()
                 .timer(Duration::from_secs(interval))
                 .await;
-            if !flow_current(id) {
+            if !attempt.active() || !flow_current(id) {
                 break Err(CANCELLED.into());
             }
             match connect::poll_device(&http, &endpoints, &client_id, &code, interval).await {
                 Poll::Wait(pace) => interval = pace.unwrap_or(interval),
-                Poll::Failed(error) => break Err(error.message),
+                Poll::Failed(error) => {
+                    break Err(if attempt.active() {
+                        error.message
+                    } else {
+                        CANCELLED.to_owned()
+                    });
+                }
                 Poll::Token(token) => {
                     let connected = connect::connect_github(&http, &endpoints, &token, now()).await;
                     break match connected {
-                        Ok(connected) => keep("github", generation, connected, cx).await,
+                        Ok(connected) => keep("github", generation, &attempt, connected, cx).await,
                         Err(error) => Err(error.message),
                     };
                 }
             }
         };
         end_flow(id);
+        finish("github", &attempt);
         cx.update(|cx| {
             cx.refresh_windows();
             done(outcome, cx);
@@ -294,9 +417,12 @@ pub fn sign_in_with_google(
 ) {
     let (client_id, client_secret) = (client_id.trim().to_owned(), client_secret.trim().to_owned());
     cancel_flow(shell, "gdrive", cx);
-    let Some((generation, endpoints, id)) = with(|m| {
+    let Some((generation, endpoints, attempt)) = begin("gdrive") else {
+        return done(Err("Live folders aren't available for saving".into()), cx);
+    };
+    let Some(id) = with(|m| {
         m.next_id += 1;
-        (m.account_gen("gdrive"), m.endpoints.clone(), m.next_id)
+        m.next_id
     }) else {
         return done(Err("Live folders aren't running".into()), cx);
     };
@@ -304,6 +430,7 @@ pub fn sign_in_with_google(
     let state = connect::random(24);
     let url = connect::google_auth_url(&endpoints, &client_id, &verifier, &state);
     let Some(tab) = open_tab(shell, &url, cx) else {
+        finish("gdrive", &attempt);
         return done(Err("Open a browser window first".into()), cx);
     };
     with(|m| {
@@ -322,7 +449,7 @@ pub fn sign_in_with_google(
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            if !flow_current(id) {
+            if !attempt.active() || !flow_current(id) {
                 break Err(CANCELLED.into());
             }
             let url = cx.update(|cx| shell.read(cx).store.tabs.get(&tab).map(|t| t.url.clone()));
@@ -342,7 +469,7 @@ pub fn sign_in_with_google(
         let outcome = match code {
             Err(error) => Err(error),
             Ok(code) => {
-                let http = EngineHttp::account("gdrive");
+                let http = EngineHttp::account("gdrive", &attempt);
                 match connect::connect_google(
                     &http,
                     &endpoints,
@@ -354,11 +481,12 @@ pub fn sign_in_with_google(
                 )
                 .await
                 {
-                    Ok(connected) => keep("gdrive", generation, connected, cx).await,
+                    Ok(connected) => keep("gdrive", generation, &attempt, connected, cx).await,
                     Err(error) => Err(error.message),
                 }
             }
         };
+        finish("gdrive", &attempt);
         cx.update(|cx| done(outcome, cx));
     })
     .detach();

@@ -76,7 +76,8 @@ extern "C" void bay_extensions_call(const char *method, const char *profile, con
                                     BayExtensionsDone done) {
   NSString *name = Text(method);
   NSString *p = Text(profile);
-  NSDictionary *a = [Parse(args) isKindOfClass:NSDictionary.class] ? Parse(args) : @{};
+  id parsed = Parse(args);
+  NSDictionary *a = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
   NNCoreResult reply = ^(NSDictionary *result) {
     done(context, Json(result ?: @{}).UTF8String);
   };
@@ -103,7 +104,8 @@ extern "C" void bay_extensions_resolve_prompt(const char *request_id, bool accep
 
 // The tab's action states for these extensions (a JSON array of ids): {id: ActionState}; malloc'd.
 extern "C" char *bay_extensions_action_states(int browser_id, const char *ids) {
-  NSArray *list = [Parse(ids) isKindOfClass:NSArray.class] ? Parse(ids) : @[];
+  id parsed = Parse(ids);
+  NSArray *list = [parsed isKindOfClass:NSArray.class] ? parsed : @[];
   return Copy(Json([NNCoreHost actionStates:browser_id extensions:list]));
 }
 

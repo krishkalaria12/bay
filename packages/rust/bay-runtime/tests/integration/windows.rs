@@ -135,6 +135,36 @@ fn a_space_switch_shows_its_profile() {
 }
 
 #[test]
+fn an_unreadable_session_never_enables_the_saver() {
+    for original in [
+        b"{\"version\":2,\"tabs\":[".as_slice(),
+        b"{\"version\":2,\"tabs\":[{}]}".as_slice(),
+        b"\xff".as_slice(),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(scratch.path());
+        let path = dir.path("session.json").unwrap();
+        std::fs::write(&path, original).unwrap();
+        let mut b = browser();
+        assert!(Saver::launch(&mut b, dir).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let mut b = browser();
+    let mut saver = Saver::launch(&mut b, dir.clone()).unwrap();
+    window(&mut b, "https://new-session.example/");
+    assert!(saver.flush(&b).unwrap());
+    assert!(
+        dir.read("session.json")
+            .unwrap()
+            .unwrap()
+            .contains("https://new-session.example/")
+    );
+}
+
+#[test]
 fn the_session_saves_once_the_store_is_quiet() {
     let dir = tempfile::tempdir().unwrap();
     let mut b = browser();
@@ -162,6 +192,15 @@ fn a_background_saver_writes_off_the_thread_and_quitting_waits_for_it() {
     saver.changed(&b);
     b.advance(800.0);
     assert!(saver.tick(&b).unwrap(), "handed to the writer");
+    assert!(
+        !saver.flush(&b).unwrap(),
+        "the queued session hasn't changed"
+    );
+    let saved = std::fs::read_to_string(dir.path().join("session.json")).unwrap();
+    assert!(
+        saved.contains("https://a.com"),
+        "quitting waits for the queued save"
+    );
     window(&mut b, "https://b.com");
     assert!(
         saver.flush(&b).unwrap(),

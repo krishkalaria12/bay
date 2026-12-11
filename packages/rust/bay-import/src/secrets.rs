@@ -140,8 +140,10 @@ pub fn chromium_logins(
                 origin
             };
             let username = named_text(row, "username_value");
+            // PasswordForm::Scheme is persisted: HTML = 0; basic, digest and other schemes are nonzero.
+            let scheme = named_integer(row, "scheme");
             let identity = format!(
-                "{}\0{username}",
+                "{scheme}\0{}\0{username}",
                 if realm.is_empty() { &url } else { &realm }
             );
             if !seen.insert(identity) {
@@ -151,6 +153,9 @@ pub fn chromium_logins(
             credential.insert("url".into(), json!(url));
             credential.insert("username".into(), json!(username));
             credential.insert("password".into(), json!(String::from_utf8_lossy(&password)));
+            if scheme != 0 {
+                credential.insert("httpAuth".into(), json!(true));
+            }
             if !realm.is_empty() {
                 credential.insert("realm".into(), json!(realm));
             }
@@ -934,6 +939,46 @@ mod fixture_tests {
             first["created"],
             json!((1788220800_i64 - 86400 * 30) as f64 * 1000.0)
         );
+    }
+
+    #[test]
+    fn non_html_login_schemes_are_marked_without_shadowing_html_credentials() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(profile.path().join("Login Data")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT,
+                password_value BLOB, scheme INTEGER);",
+        )
+        .unwrap();
+        for scheme in 0..=4 {
+            db.execute(
+                "INSERT INTO logins VALUES (?1, ?2, 'admin', ?3, ?4)",
+                rusqlite::params![
+                    "https://router.example/login",
+                    "https://router.example/",
+                    b"fixture-password".as_slice(),
+                    scheme
+                ],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO logins VALUES (?1, ?1, 'admin', ?2, 0)",
+            rusqlite::params![
+                "android://hash@com.example.app/",
+                b"fixture-android".as_slice()
+            ],
+        )
+        .unwrap();
+        let result =
+            chromium_logins(profile.path(), &mut mac(None), Cancel(&NOT_CANCELLED)).unwrap();
+        let credentials = result["credentials"].as_array().unwrap();
+        assert_eq!(credentials.len(), 6);
+        assert!(credentials[0].get("httpAuth").is_none());
+        assert!(credentials[1..5].iter().all(|row| row["httpAuth"] == true));
+        assert!(credentials[5].get("httpAuth").is_none());
+        assert_eq!(credentials[5]["url"], "android://hash@com.example.app/");
+        assert_eq!(result["blocked"], 0);
     }
 
     #[test]

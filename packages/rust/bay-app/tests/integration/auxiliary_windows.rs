@@ -4,7 +4,6 @@
 
 #[path = "../../src/platform/chromium/host.rs"]
 mod adapter;
-use crate::hosted;
 
 use bay_engine::chromium::{self as engine, ffi, shell};
 use gpui::{HostedFrame, HostedRenderer, PlatformWindow};

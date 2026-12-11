@@ -111,6 +111,24 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     cx.refresh_windows();
 }
 
+/// Commits a synced edit before exposing it to local editors and the engine.
+pub fn sync_boosts(cx: &mut App, edit: bay_sync_engine::BoostsWork) -> bool {
+    start(cx);
+    let Some(dir) = data_dir() else { return false };
+    let state = cx.global_mut::<LibraryState>();
+    if state.boosts_error.is_some() {
+        return false;
+    }
+    let mut next = state.boosts.clone();
+    if !edit(&mut next.0) || next.save(&dir).is_err() {
+        return false;
+    }
+    state.boosts = next;
+    crate::platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
+    cx.refresh_windows();
+    true
+}
+
 /// The window a Library command acts in: the one given, else the frontmost; never a private one, which says so
 /// (libraryWindow).
 fn library_window(shell: &Entity<Shell>, window_id: Option<&str>, cx: &mut App) -> Option<String> {
@@ -346,7 +364,13 @@ pub(crate) fn downloads_dir() -> Option<PathBuf> {
 pub(crate) fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
     let stem: String = name
         .chars()
-        .map(|c| if matches!(c, '/' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let stem = if stem.trim().is_empty() {
         "Image".to_owned()
@@ -583,6 +607,16 @@ fn run_media_menu(shell: &Entity<Shell>, window_id: &str, media: &LibraryMedia, 
 
 /// Add to Easel…: a new Easel or one of them, the image put on it and the Easel opened (chooseEasel).
 pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &str, cx: &mut App) {
+    choose_easel_then(shell, window_id, media_id, cx, |_, _| {});
+}
+
+pub(crate) fn choose_easel_then(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    media_id: &str,
+    cx: &mut App,
+    done: impl FnOnce(bool, &mut App) + 'static,
+) {
     let mut docs: Vec<(String, String, f64)> = state(cx)
         .map(|s| {
             s.data
@@ -608,7 +642,7 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
         )
     }));
     let media_id = media_id.to_owned();
-    crate::pages::window_menu(
+    crate::pages::window_menu_result(
         shell,
         window_id,
         items,
@@ -616,7 +650,7 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
         move |shell, window_id, choice, cx| {
             let media_id = media_id.as_str();
             if !state(cx).is_some_and(|s| s.data.media.contains_key(media_id)) {
-                return;
+                return done(false, cx);
             };
             let easel = match choice {
                 Some("new") => {
@@ -626,24 +660,28 @@ pub(crate) fn choose_easel(shell: &Entity<Shell>, window_id: &str, media_id: &st
                         .within(window_id);
                     let (shell, window, media) =
                         (shell.clone(), window_id.to_owned(), media_id.to_owned());
-                    return prompt(options, cx, move |title, cx| {
+                    return crate::prompts::prompt_result(options, cx, move |title, cx| {
+                        let Some(title) = title else {
+                            return done(false, cx);
+                        };
                         let title = if title.is_empty() {
                             "Untitled Easel"
                         } else {
                             &title
                         };
-                        if let Some(id) = create_easel_in(&shell, &window, title, cx) {
-                            place_in_easel(&shell, &window, &id, &media, cx);
-                        }
+                        let placed = create_easel_in(&shell, &window, title, cx)
+                            .is_some_and(|id| place_in_easel(&shell, &window, &id, &media, cx));
+                        done(placed, cx);
                     });
                 }
                 Some(choice) => match choice.strip_prefix("easel:") {
                     Some(id) => id.to_owned(),
-                    None => return,
+                    None => return done(false, cx),
                 },
-                None => return,
+                None => return done(false, cx),
             };
-            place_in_easel(shell, window_id, &easel, media_id, cx);
+            let placed = place_in_easel(shell, window_id, &easel, media_id, cx);
+            done(placed, cx);
         },
     );
 }
@@ -671,10 +709,13 @@ fn place_in_easel(
     easel: &str,
     media_id: &str,
     cx: &mut App,
-) {
+) -> bool {
     let (item, at) = (new_id(shell, "item", cx), now(shell, cx));
     if change(cx, |d| d.add_media_to_easel(easel, media_id, item, at)) {
         open_easel(shell, window_id, easel, cx);
+        true
+    } else {
+        false
     }
 }
 

@@ -91,11 +91,11 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                         }
                     });
                 }
-                let saved = passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
+                let (saved, expected) = passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
                 if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, _| {
                     f.counts.passwords += saved;
-                    if saved < import_apply::password_rows(&result["credentials"]).len() { failure(f, "passwords", &name); }
+                    if saved < expected { failure(f, "passwords", &name); }
                 });
                 for ext in result["extensions"].as_array().into_iter().flatten() {
                     if !active(&this, cx, &job, &cancel) { break }
@@ -175,9 +175,19 @@ async fn passwords(
     profile: &str,
     rows: &Value,
     cancel: &AtomicBool,
-) -> usize {
+) -> (usize, usize) {
+    let passwords = import_apply::password_import(rows);
+    let expected = passwords.expected();
+    if passwords.unsupported > 0 {
+        let _ = this.update(cx, |f, _| {
+            let note = "HTTP authentication passwords weren't imported because their authentication realms aren't supported.";
+            if f.job == job && !cancel.load(Ordering::Relaxed) && !f.notes.iter().any(|n| n == note) {
+                f.notes.push(note.into());
+            }
+        });
+    }
     let mut saved = 0;
-    for (origin, username, password) in import_apply::password_rows(rows) {
+    for (origin, username, password) in passwords.rows {
         if !active(this, cx, job, cancel) {
             break;
         }
@@ -204,7 +214,7 @@ async fn passwords(
             saved += 1;
         }
     }
-    saved
+    (saved, expected)
 }
 
 async fn destinations(
@@ -245,9 +255,9 @@ async fn destinations(
         if *index > 0 && clash.is_some() {
             let (tx, rx) = futures::channel::oneshot::channel();
             cx.update(|cx| {
-                let mut options = bay_runtime::prompts::dialog::ConfirmOptions::new("Import as new Space?", "Import this data as a new Space to avoid data loss. If you replace a Space, your passwords, cookies, and payment info will be replaced, while your bookmarks and history will be combined.", "Import as new Space");
-                options.cancel_title = Some("Replace this Space".into());
-                crate::prompts::confirm(options, cx, move |new, _, _| { let _ = tx.send(!new); });
+                crate::prompts::confirm(logic::space_clash_prompt(), cx, move |replace, _, _| {
+                    let _ = tx.send(replace);
+                });
             });
             reuse = rx.await.unwrap_or(false);
             if !active(this, cx, job, cancel) {
@@ -322,9 +332,9 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
                     let profile = this
                         .update(cx, |f, cx| f.shell.read(cx).store.engine_profile(space))
                         .unwrap_or_default();
-                    let count =
+                    let (count, expected) =
                         passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
-                    writes.push((p.id.clone(), import_apply::password_rows(&result["credentials"]).len(), count));
+                    writes.push((p.id.clone(), expected, count));
                     let _ = this.update(cx, |f, _| {
                         if f.job == job && f.choice == choice && !cancel.load(Ordering::Relaxed) { f.counts.passwords += count; }
                     });
@@ -411,7 +421,8 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 }
             });
         }
-        let saved = passwords(&this, cx, &job, &profile, &data["credentials"], &cancel).await;
+        let (saved, expected) =
+            passwords(&this, cx, &job, &profile, &data["credentials"], &cancel).await;
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if data.get("error").is_some() {
@@ -421,7 +432,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
                 return;
             }
             f.counts.passwords += saved;
-            if saved < import_apply::password_rows(&data["credentials"]).len() {
+            if saved < expected {
                 failure(f, "passwords", "Safari");
             }
             f.notes.extend(logic::warning_notes(&data));

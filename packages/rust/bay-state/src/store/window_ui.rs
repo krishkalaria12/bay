@@ -26,7 +26,7 @@ pub fn download_visible_in(d: &Download, window: Option<&crate::model::BrowserWi
     };
     let private = d.profile.as_deref().is_some_and(is_incognito_space);
     if w.incognito {
-        d.profile.as_deref() == Some(w.space_id.as_str())
+        d.profile.as_deref() == Some(w.private_context.as_deref().unwrap_or(&w.space_id))
     } else {
         !private
     }
@@ -175,7 +175,10 @@ impl Browser {
         }
         // A private window's downloads leave with it; the engine's late "cancelled" mustn't bring one back.
         if let Some(profile) = d.profile.as_deref().filter(|p| is_incognito_space(p))
-            && !self.windows.values().any(|w| w.space_id == profile)
+            && !self
+                .windows
+                .values()
+                .any(|w| w.incognito && self.engine_profile(&w.space_id) == profile)
         {
             return;
         }

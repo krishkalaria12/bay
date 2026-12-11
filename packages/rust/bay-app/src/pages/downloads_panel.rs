@@ -114,6 +114,8 @@ pub struct DownloadsPanel {
     scroll: ScrollHandle,
     /// ⌘K's or ⌘P's menu, drawn in the palette.
     menu: Option<menu::PaletteMenu>,
+    /// The download named by the current Actions menu, independent of row insertions.
+    action_download: Option<String>,
     /// How many times it has opened: each opening plays its entrance again.
     opened: usize,
 }
@@ -147,6 +149,7 @@ impl DownloadsPanel {
             ask_where: None,
             scroll: ScrollHandle::new(),
             menu: None,
+            action_download: None,
         }
     }
 
@@ -359,12 +362,24 @@ impl DownloadsPanel {
             .map(|d| d.filename.clone())
             .filter(|f| !f.is_empty())
             .unwrap_or_else(|| "Downloads".into());
+        self.action_download = d.as_ref().map(|d| d.id.clone());
         self.open_menu(menu::MenuKind::Actions, title, actions, window, cx);
     }
 
     /// An action of ⌘K's menu, on the download it was opened for.
     fn run_action(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let d = self.current(cx);
+        let d = self.action_download.as_deref().and_then(|id| {
+            self.shell
+                .read(cx)
+                .store
+                .downloads_in(&self.window_id)
+                .into_iter()
+                .find(|download| download.id == id)
+                .cloned()
+        });
+        if d.is_none() && !matches!(choice, "folder" | "ask" | "clear") {
+            return self.action_failed("This download is no longer available.", cx);
+        }
         let (path, url, id) = d
             .as_ref()
             .map(|d| (d.path.clone(), d.url.clone(), d.id.clone()))
@@ -373,7 +388,14 @@ impl DownloadsPanel {
             "pause" | "resume" | "cancel" => {
                 let profile = d
                     .as_ref()
-                    .and_then(|download| download.profile.clone())
+                    .and_then(|download| {
+                        download
+                            .extra
+                            .get("engineProfile")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .or_else(|| download.profile.clone())
+                    })
                     .unwrap_or_default();
                 return self.engine_action(
                     &format!("nn_downloads_{choice}"),

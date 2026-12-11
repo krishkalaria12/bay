@@ -61,6 +61,12 @@ bool IsModifierKey(int keyboard_code) {
   }
 }
 
+bool ImeOwnsKey(bool composing, int keyboard_code, uint32_t modifiers) {
+  return composing && !IsModifierKey(keyboard_code) &&
+         !(modifiers & (NNCORE_GPUI_MOD_CONTROL | NNCORE_GPUI_MOD_ALT |
+                        NNCORE_GPUI_MOD_PLATFORM | NNCORE_GPUI_MOD_FUNCTION));
+}
+
 std::string KeyName(int code) {
   if (code >= ui::VKEY_A && code <= ui::VKEY_Z)
     return std::string(1, static_cast<char>('a' + (code - ui::VKEY_A)));

@@ -288,6 +288,12 @@ impl Browser {
         let touches_folders = moving
             .iter()
             .any(|id| self.tabs.get(id).is_some_and(|t| t.folder_id.is_some()));
+        let targets_folder =
+            !placement.pinned && placement.row == Some(true) && placement.folder_id.is_some();
+        if !touches_folders && !targets_folder {
+            self.placing(&moving, &placement);
+            return;
+        }
         let before_tabs: Vec<(String, PinState)> = moving
             .iter()
             .filter_map(|id| self.pin_state(id).map(|p| (id.clone(), p)))

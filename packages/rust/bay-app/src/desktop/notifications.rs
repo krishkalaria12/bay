@@ -102,6 +102,10 @@ pub fn page_event(
 
 /// Whether the app may show notifications, asking macOS (or the user, once, about System Settings) if it may not.
 pub async fn ensure_permission(window_id: Option<String>, cx: &mut AsyncApp) -> bool {
+    // Linux has no app notification permission API; native posting checks daemon availability.
+    if cfg!(target_os = "linux") {
+        return true;
+    }
     let status = ask("notifications.permission", json!({})).await;
     let status = Permission::parse(status.as_str().unwrap_or_default());
     match SHOWN.with_borrow_mut(|s| permission_step(status, &mut s.asked)) {

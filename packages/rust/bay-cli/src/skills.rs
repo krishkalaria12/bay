@@ -51,6 +51,13 @@ pub fn destination(target: &str, project: bool) -> PathBuf {
 }
 
 pub fn install_into(folder: &Path) -> Result<(), String> {
+    install_into_with(folder, |from, to| std::fs::rename(from, to))
+}
+
+fn install_into_with(
+    folder: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     if let Some(parent) = folder.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -67,25 +74,49 @@ pub fn install_into(folder: &Path) -> Result<(), String> {
     let parent = folder
         .parent()
         .ok_or_else(|| format!("{} has no parent folder", folder.display()))?;
-    let staging = unique_folder(parent);
-    std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".bay-skill-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let staging = builder
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+    let old = staging.path().join("old");
 
     let result = (|| -> Result<(), String> {
-        let fresh = staging.join(SKILL_NAME);
+        let fresh = staging.path().join(SKILL_NAME);
         std::fs::create_dir_all(fresh.join("references")).map_err(|error| error.to_string())?;
         std::fs::write(fresh.join("SKILL.md"), SKILL_MD).map_err(|error| error.to_string())?;
         std::fs::write(fresh.join("references").join("api.md"), API_MD)
             .map_err(|error| error.to_string())?;
 
         if std::fs::symlink_metadata(folder).is_ok() {
-            let old = staging.join("old");
-            std::fs::rename(folder, old).map_err(|error| error.to_string())?;
+            rename(folder, &old).map_err(|error| error.to_string())?;
         }
 
-        std::fs::rename(&fresh, folder).map_err(|error| error.to_string())
+        if let Err(error) = rename(&fresh, folder) {
+            if old.try_exists().unwrap_or(true) {
+                // Another installation may now own the destination; never overwrite it during rollback.
+                if folder.try_exists().unwrap_or(true) || rename(&old, folder).is_err() {
+                    return Err(format!(
+                        "couldn't update {}: {error}; the previous skill remains at {}",
+                        folder.display(),
+                        old.display()
+                    ));
+                }
+            }
+            return Err(error.to_string());
+        }
+        Ok(())
     })();
 
-    let _ = std::fs::remove_dir_all(&staging);
+    if result.is_err() && old.try_exists().unwrap_or(true) {
+        // Retain the recovery copy if restoring it failed, rather than deleting the last good installation.
+        let _ = staging.keep();
+    }
 
     result
 }
@@ -124,11 +155,66 @@ pub fn install(targets: &[String], project: bool) -> i32 {
     status
 }
 
-fn unique_folder(parent: &Path) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let count = COUNTER.fetch_add(1, Ordering::SeqCst);
+    fn old_skill(folder: &Path) {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), "---\nname: bay\nold installation").unwrap();
+    }
 
-    parent.join(format!(".bay-skill-{}-{count}", std::process::id()))
+    #[test]
+    fn a_failed_update_restores_the_previous_skill() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("bay");
+        old_skill(&folder);
+        let mut calls = 0;
+        let result = install_into_with(&folder, |from, to| {
+            calls += 1;
+            if calls == 2 {
+                return Err(std::io::Error::other("fixture replacement failure"));
+            }
+            std::fs::rename(from, to)
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            "---\nname: bay\nold installation"
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_rollback_keeps_the_recovery_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("bay");
+        old_skill(&folder);
+        let mut calls = 0;
+        let result = install_into_with(&folder, |from, to| {
+            calls += 1;
+            if calls > 1 {
+                return Err(std::io::Error::other(
+                    "fixture replacement and rollback failure",
+                ));
+            }
+            std::fs::rename(from, to)
+        });
+        let recovery = std::fs::read_dir(root.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("old");
+        assert!(
+            result
+                .unwrap_err()
+                .contains(&recovery.display().to_string())
+        );
+        assert_eq!(
+            std::fs::read_to_string(recovery.join("SKILL.md")).unwrap(),
+            "---\nname: bay\nold installation"
+        );
+    }
 }

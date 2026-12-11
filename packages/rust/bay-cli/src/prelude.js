@@ -544,10 +544,13 @@ class Tab {
     const waitUntil = options.waitUntil || "load";
     this.loaded = false;
     await this.send("Page.enable", {});
+    await this.send("Page.setLifecycleEventsEnabled", { enabled: true });
     const sessionId = await this.attach();
-
-    const remove = this.cdp.addListener((method, _params, session) => {
-      if (session === sessionId && method === "Page.loadEventFired") this.loaded = true;
+    const loaded = new Set();
+    const remove = this.cdp.addListener((method, params, session) => {
+      if (session === sessionId && method === "Page.lifecycleEvent" && params.name === "load") {
+        loaded.add(JSON.stringify([params.frameId, params.loaderId]));
+      }
     });
 
     try {
@@ -556,12 +559,19 @@ class Tab {
 
       if (typeof errorText === "string" && errorText) throw new NavigationError(`couldn't open ${url}: ${errorText}`);
 
-      if (waitUntil === "none") return;
+      // A same-document navigation has no loader and needs no new document load.
+      if (waitUntil === "none" || !reply.loaderId) return;
+      if (!reply.frameId) throw new NavigationError("Page.navigate returned no frameId");
 
       const deadline = Date.now() + timeout;
+      const document = JSON.stringify([reply.frameId, reply.loaderId]);
 
       while (Date.now() < deadline) {
-        if (this.loaded || (await this.evaluate("document.readyState", { timeoutMs: 3000 })) === "complete") return;
+        if (loaded.has(document)) {
+          this.loaded = true;
+          return;
+        }
+        if (this.cdp.closed) throw new ConnectionLost();
 
         await sleep(100);
       }
@@ -588,16 +598,25 @@ class Tab {
 
   async expectNavigation(action, timeout = NAVIGATION_TIMEOUT) {
     await this.send("Page.enable", {});
-    let started = false;
-    let loaded = false;
+    await this.send("Page.setLifecycleEventsEnabled", { enabled: true });
+    const initial = (await this.send("Page.getFrameTree", {})).frameTree?.frame;
+    if (!initial || typeof initial.id !== "string") throw new NavigationError("Page.getFrameTree returned no main frame");
+    let loader = null;
+    let sameDocument = false;
+    const loaded = new Set();
     const sessionId = await this.attach();
 
-    const remove = this.cdp.addListener((method, _params, session) => {
+    const remove = this.cdp.addListener((method, params, session) => {
       if (session !== sessionId) return;
 
-      if (method === "Page.frameStartedLoading" || method === "Page.frameNavigated") started = true;
-
-      if (method === "Page.loadEventFired") loaded = true;
+      if (method === "Page.frameNavigated" && params.frame?.id === initial.id && params.frame.loaderId !== initial.loaderId) {
+        loader = params.frame.loaderId;
+        sameDocument = false;
+      } else if (method === "Page.navigatedWithinDocument" && params.frameId === initial.id) {
+        sameDocument = loader === null;
+      } else if (method === "Page.lifecycleEvent" && params.frameId === initial.id && params.name === "load") {
+        loaded.add(params.loaderId);
+      }
     });
 
     try {
@@ -605,9 +624,8 @@ class Tab {
       const deadline = Date.now() + timeout;
 
       while (Date.now() < deadline) {
-        if (loaded && started) return;
-
-        if (loaded) return;
+        if (sameDocument || (loader && loaded.has(loader))) return;
+        if (this.cdp.closed) throw new ConnectionLost();
 
         await sleep(100);
       }

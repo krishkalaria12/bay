@@ -1108,6 +1108,9 @@ pub fn serialize_a11y_tree_update(update: &accesskit::TreeUpdate, scale_factor: 
         if let Some(value) = node.max_numeric_value() {
             entry.insert("maxNumericValue".into(), json!(value));
         }
+        if let Some(value) = node.numeric_value_step() {
+            entry.insert("numericValueStep".into(), json!(value));
+        }
         if let Some(level) = node.level() {
             entry.insert("level".into(), json!(level));
         }
@@ -1123,6 +1126,8 @@ pub fn serialize_a11y_tree_update(update: &accesskit::TreeUpdate, scale_factor: 
             (accesskit::Action::Focus, "focus"),
             (accesskit::Action::Blur, "blur"),
             (accesskit::Action::SetValue, "setValue"),
+            (accesskit::Action::Increment, "increment"),
+            (accesskit::Action::Decrement, "decrement"),
         ] {
             if node.supports_action(action) {
                 actions.push(Value::String(name.to_owned()));
@@ -1155,6 +1160,8 @@ pub fn decode_a11y_action(node_id: u64, action_json: &str) -> Option<accesskit::
         "click" => (accesskit::Action::Click, None),
         "focus" => (accesskit::Action::Focus, None),
         "blur" => (accesskit::Action::Blur, None),
+        "increment" => (accesskit::Action::Increment, None),
+        "decrement" => (accesskit::Action::Decrement, None),
         "setValue" => {
             let value = payload["value"].as_str()?;
             (

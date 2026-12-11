@@ -274,9 +274,10 @@ void CaptureImage(content::WebContents* contents,
                         base::DictValue()
                             .Set("x", 0)
                             .Set("y", 0)
-                            .Set("width", std::min(*width, 16384.0))
-                            .Set("height", std::min(*height, 16384.0))
-                            .Set("scale", 1),
+                            .Set("width", *width)
+                            .Set("height", *height)
+                            .Set("scale", std::min({1.0, 16384.0 / *width,
+                                                    16384.0 / *height})),
                         true, std::move(callback));
             },
             contents->GetWeakPtr(), std::move(callback)));

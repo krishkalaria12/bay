@@ -19,6 +19,10 @@ class LibraryFiles {
 
   // A page's picture (base64 PNG) in the cache: {path, width, height}.
   static void StoreCapture(std::string base64, StoredImage done);
+
+  // An internally produced capture could not reach its requester. Deletes only
+  // this writer's UUID-named PNGs directly inside the capture cache.
+  static void DiscardCapture(const base::DictValue& image);
 };
 
 }  // namespace bay
