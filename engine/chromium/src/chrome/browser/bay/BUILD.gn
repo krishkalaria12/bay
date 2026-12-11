@@ -17,6 +17,8 @@ assert(is_mac || is_win || is_linux)
 
 source_set("bay") {
   sources = [
+    "nn_adaptive_dark.cc",
+    "nn_adaptive_dark.h",
     "nn_autofill.cc",
     "nn_autofill.h",
     "nn_bookmarks.cc",
@@ -83,6 +85,7 @@ source_set("bay") {
   ]
 
   deps = [
+    ":adaptive_dark_policy",
     ":search_suggestions_policy",
     "//base",
     "//cc/paint",
@@ -255,6 +258,19 @@ if (is_linux) {
       "//url",
     ]
   }
+}
+
+source_set("adaptive_dark_policy") {
+  sources = [ "nn_adaptive_dark_policy.h" ]
+}
+
+test("adaptive_dark_policy_unittests") {
+  sources = [ "nn_adaptive_dark_policy_unittest.cc" ]
+  deps = [
+    ":adaptive_dark_policy",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+  ]
 }
 
 source_set("search_suggestions_policy") {

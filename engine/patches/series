@@ -115,6 +115,9 @@ chromium win,linux chromium-bay-page-activation.patch
 chromium win,linux chromium-webui-tests-ungoogled.patch
 # Chrome's test support, for what CEF and ungoogled-chromium change under it: neither builds it.
 chromium win,linux chromium-test-support-upstream-api.patch
+# Adaptive Dark Mode: chrome/browser/bay/nn_adaptive_dark.cc's hook darkens a page at paint time (Blink's
+# DarkModeFilter) and makes it prefer dark, so a page with its own dark style shows that instead.
+chromium all chromium-adaptive-dark-web-content.patch
 
 layer mac,win,linux,android engine/shared
 layer all engine/chromium

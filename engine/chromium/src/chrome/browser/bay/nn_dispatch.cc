@@ -2,6 +2,7 @@
 #include "chrome/browser/bay/nn_dispatch.h"
 #include "chrome/browser/bay/nn_engine.h"
 
+NN_ENGINE_CALL(nn_adaptive_dark_set);
 NN_ENGINE_CALL(nn_autofill_addresses);
 NN_ENGINE_CALL(nn_autofill_card_number);
 NN_ENGINE_CALL(nn_autofill_cards);
@@ -75,6 +76,7 @@ bool DispatchEngineCall(std::string_view name,
     nn_engine_call_t call;
   };
   static constexpr Entry calls[] = {
+      {"nn_adaptive_dark_set", &nn_adaptive_dark_set},
       {"nn_autofill_addresses", &nn_autofill_addresses},
       {"nn_autofill_card_number", &nn_autofill_card_number},
       {"nn_autofill_cards", &nn_autofill_cards},
@@ -147,6 +149,7 @@ bool DispatchEngineCall(std::string_view name,
 }
 bool IsAppEngineCall(std::string_view name) {
   static constexpr std::string_view names[] = {
+      "nn_adaptive_dark_set",
       "nn_autofill_addresses",
       "nn_autofill_card_number",
       "nn_autofill_cards",

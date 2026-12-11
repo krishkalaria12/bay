@@ -16,6 +16,7 @@ import time
 # Every Bay test target both builds (bay/core/BUILD.gn, chrome/browser/bay/BUILD.gn and webui/BUILD.gn). Those on Chrome's
 # test support build Chrome's own WebUI tests too, which chromium-webui-tests-ungoogled.patch keeps compiling.
 SHARED_TESTS = [
+    "adaptive_dark_policy_unittests",
     "bay_core_unittests",
     "content_blocker_rules_unittests",
     "default_browser_unittests",
