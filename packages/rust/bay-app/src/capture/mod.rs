@@ -40,40 +40,118 @@ const ICON: &str = "camera.viewfinder";
 pub struct CaptureState {
     pub captures: Captures,
     layers: HashMap<String, Entity<layer::CaptureLayer>>,
+    documents: HashMap<String, Document>,
+    placing: HashMap<String, u64>,
 }
 
 impl Global for CaptureState {}
+
+#[derive(Clone)]
+pub struct Document {
+    stamp: (u64, u64),
+    title: String,
+    url: String,
+    profile: String,
+    window: String,
+}
+
+impl Document {
+    fn of(shell: &Shell, tab: &str) -> Option<Self> {
+        let page = shell.live(tab)?;
+        let t = shell.store.tabs.get(tab)?;
+        Some(Self {
+            stamp: page.document_stamp(),
+            title: title_of(shell, tab).0,
+            url: t.url.clone(),
+            profile: shell.store.engine_profile(&t.space_id),
+            window: t.window_id.clone(),
+        })
+    }
+
+    fn current(&self, shell: &Shell, tab: &str) -> bool {
+        shell.store.tabs.contains_key(tab)
+            && shell
+                .live(tab)
+                .is_some_and(|live| live.document_stamp() == self.stamp)
+    }
+
+    fn name(&self, kind: CaptureKind) -> String {
+        capture_name(
+            &self.title,
+            &self.url,
+            bay_runtime::capture::local_now(),
+            kind,
+        )
+    }
+
+    fn source(&self, area: Option<&CaptureArea>) -> Option<CaptureSource> {
+        web_link(&self.url).then(|| CaptureSource {
+            url: self.url.clone(),
+            title: self.title.clone(),
+            clip: area.map(|a| {
+                [
+                    a.x.unwrap_or(a.left),
+                    a.y.unwrap_or(a.top),
+                    a.width,
+                    a.height,
+                ]
+                .into_iter()
+                .map(Into::into)
+                .collect()
+            }),
+            viewport_width: area.map(|a| a.viewport_width.into()),
+            viewport_height: area.map(|a| a.viewport_height.into()),
+            profile_id: Some(self.profile.clone()),
+        })
+    }
+}
+
+fn owned_image(value: Option<Value>) -> Option<CapturedImage> {
+    value
+        .as_ref()
+        .and_then(CapturedImage::from_json)
+        .map(CapturedImage::own_file)
+}
 
 /// An engine's answer for a capture, queued back to the shell.
 pub enum Reply {
     /// The selection's script went in (`"true"`), or the page couldn't run it.
     Installed {
         tab_id: String,
+        document: Document,
         generation: u64,
         answer: Option<String>,
     },
     /// The picture of an area, or of what the page shows.
     Shot {
         tab_id: String,
+        document: Document,
         generation: u64,
-        image: Option<Value>,
+        image: Option<CapturedImage>,
         area: Option<CaptureArea>,
     },
     /// The whole page's picture, for Downloads.
     FullPage {
         tab_id: String,
-        image: Option<Value>,
+        document: Document,
+        image: Option<CapturedImage>,
     },
     /// The page at 2×, for Portrait's frame.
     Portrait {
         tab_id: String,
-        image: Option<Value>,
+        document: Document,
+        image: Option<CapturedImage>,
     },
     /// The page as it's shown, a base64 PNG, for the developer's screenshot.
-    Screenshot { tab_id: String, png: Option<String> },
+    Screenshot {
+        tab_id: String,
+        document: Document,
+        png: Option<String>,
+    },
     /// The selection and the text round it, for a quote card.
     Quote {
         tab_id: String,
+        document: Document,
         url: String,
         answer: Option<String>,
     },
@@ -132,10 +210,17 @@ pub fn begin(shell: &Shell, tab_id: &str, start: Option<(f64, f64)>, cx: &mut Ap
         return;
     };
     let generation = state(cx).captures.start_selecting(tab_id, &url);
+    let Some(document) = Document::of(shell, tab_id) else {
+        return;
+    };
+    state(cx)
+        .documents
+        .insert(tab_id.to_owned(), document.clone());
     let (queue, tab) = (shell.queue(), tab_id.to_owned());
     shell.evaluate_in(tab_id, &capture_script(true, start), move |answer| {
         let _ = queue.unbounded_send(Inbound::Capture(Reply::Installed {
             tab_id: tab,
+            document,
             generation,
             answer,
         }));
@@ -149,6 +234,8 @@ pub fn cancel(shell: &Shell, tab_id: &str, cx: &mut App) {
         shell.evaluate_in(tab_id, &capture_script(false, None), |_| {});
     }
     state(cx).layers.remove(tab_id);
+    state(cx).documents.remove(tab_id);
+    state(cx).placing.remove(tab_id);
     cx.refresh_windows();
 }
 
@@ -163,8 +250,7 @@ pub fn close(shell: &Shell, tab_id: &str, cx: &mut App) {
 
 /// Takes the picture again.
 pub fn retake(shell: &Shell, tab_id: &str, cx: &mut App) {
-    state(cx).captures.cancel(tab_id);
-    state(cx).layers.remove(tab_id);
+    cancel(shell, tab_id, cx);
     begin(shell, tab_id, None, cx);
 }
 
@@ -191,14 +277,18 @@ fn shoot(shell: &Shell, tab_id: &str, generation: u64, shot: Shot, area: Option<
         return;
     };
     let (queue, tab) = (shell.queue(), tab_id.to_owned());
+    let Some(document) = Document::of(shell, tab_id) else {
+        return;
+    };
     engine::page_image(
         live.page(),
         &shot.options(pixel_ratio(shell, tab_id)),
         move |image| {
             let _ = queue.unbounded_send(Inbound::Capture(Reply::Shot {
                 tab_id: tab,
+                document,
                 generation,
-                image,
+                image: owned_image(image),
                 area,
             }));
         },
@@ -222,11 +312,6 @@ fn title_of(shell: &Shell, tab_id: &str) -> (String, String) {
         })
 }
 
-fn name_for(shell: &Shell, tab_id: &str, kind: CaptureKind) -> String {
-    let (title, url) = title_of(shell, tab_id);
-    capture_name(&title, &url, bay_runtime::capture::local_now(), kind)
-}
-
 fn window_of(shell: &Shell, tab_id: &str) -> Option<String> {
     shell.store.tabs.get(tab_id).map(|t| t.window_id.clone())
 }
@@ -248,6 +333,8 @@ pub fn page_message(shell: &Shell, tab_id: &str, payload: &Value, cx: &mut App) 
             Message::Ignored => {}
             Message::Cancelled | Message::Dropped => {
                 state(cx).layers.remove(tab_id);
+                state(cx).documents.remove(tab_id);
+                state(cx).placing.remove(tab_id);
                 cx.refresh_windows();
             }
             Message::FullPage { portrait: true } => portrait(shell, tab_id, cx),
@@ -282,9 +369,13 @@ pub fn reply(shell: &Shell, reply: Reply, cx: &mut App) {
     match reply {
         Reply::Installed {
             tab_id,
+            document,
             generation,
             answer,
         } => {
+            if !document.current(shell, &tab_id) {
+                return;
+            }
             let installed = answer.as_deref() == Some("true");
             match state(cx).captures.installed(&tab_id, generation, installed) {
                 Installed::Stale => {}
@@ -294,15 +385,21 @@ pub fn reply(shell: &Shell, reply: Reply, cx: &mut App) {
         }
         Reply::Shot {
             tab_id,
+            document,
             generation,
             image,
             area,
         } => {
-            let image = image.as_ref().and_then(CapturedImage::from_json);
-            let name = name_for(shell, &tab_id, CaptureKind::Area);
+            if !document.current(shell, &tab_id) {
+                return;
+            }
+            let name = document.name(CaptureKind::Area);
             let taken = state(cx)
                 .captures
                 .shot(&tab_id, generation, image, area, name);
+            if taken == Taken::Ready {
+                state(cx).documents.insert(tab_id.clone(), document);
+            }
             if taken == Taken::Failed
                 && let Some(window) = window_of(shell, &tab_id)
             {
@@ -310,26 +407,48 @@ pub fn reply(shell: &Shell, reply: Reply, cx: &mut App) {
             }
             cx.refresh_windows();
         }
-        Reply::FullPage { tab_id, image } => {
-            let Some(window) = window_of(shell, &tab_id) else {
+        Reply::FullPage {
+            tab_id,
+            document,
+            image,
+        } => {
+            if !document.current(shell, &tab_id) {
                 return;
-            };
-            let Some(image) = image.as_ref().and_then(CapturedImage::from_json) else {
+            }
+            let window = document.window.clone();
+            let Some(image) = image else {
                 return failed_to_paint(cx, &window);
             };
-            let saved = save_to_downloads(
-                &image.path,
-                &name_for(shell, &tab_id, CaptureKind::FullPage),
-            );
+            let saved = save_to_downloads(&image.path, &document.name(CaptureKind::FullPage));
             saved_toast(cx, &window, saved, "Saved Full Page Capture");
         }
-        Reply::Portrait { tab_id, image } => framed(shell, &tab_id, image, cx),
-        Reply::Screenshot { tab_id, png } => screenshot_taken(shell, &tab_id, png, cx),
+        Reply::Portrait {
+            tab_id,
+            document,
+            image,
+        } => {
+            if document.current(shell, &tab_id) {
+                framed(shell, &tab_id, &document, image, cx);
+            }
+        }
+        Reply::Screenshot {
+            tab_id,
+            document,
+            png,
+        } => {
+            if document.current(shell, &tab_id) {
+                screenshot_taken(shell, &tab_id, png, cx);
+            }
+        }
         Reply::Quote {
             tab_id,
+            document,
             url,
             answer,
         } => {
+            if !document.current(shell, &tab_id) {
+                return;
+            }
             let copied = quote::selection_read(shell, &tab_id, &url, answer.as_deref(), cx);
             crate::site::quoted(&tab_id, copied, cx);
         }
@@ -342,11 +461,22 @@ pub fn follow(shell: &Shell, cx: &mut App) {
         return;
     };
     for tab_id in tabs {
+        if cx
+            .global::<CaptureState>()
+            .documents
+            .get(&tab_id)
+            .is_some_and(|document| !document.current(shell, &tab_id))
+        {
+            cancel(shell, &tab_id, cx);
+            continue;
+        }
         let url = shell.store.tabs.get(&tab_id).map(|t| t.url.as_str());
         match state(cx).captures.page_changed(&tab_id, url) {
             PageChange::Kept => {}
             PageChange::Closed => {
                 state(cx).layers.remove(&tab_id);
+                state(cx).documents.remove(&tab_id);
+                state(cx).placing.remove(&tab_id);
                 cx.refresh_windows();
             }
             PageChange::Left => cancel(shell, &tab_id, cx),
@@ -423,6 +553,7 @@ pub fn copy(shell: &Shell, tab_id: &str, cx: &mut App) {
     ) else {
         return;
     };
+    let clipboard = session.image.clone();
     close(shell, tab_id, cx);
     crate::platform::answer(
         cx,
@@ -431,6 +562,7 @@ pub fn copy(shell: &Shell, tab_id: &str, cx: &mut App) {
             None => done(false),
         },
         move |copied, cx| {
+            drop(clipboard);
             let shown = if copied {
                 toast::Toast::new("doc.on.doc", "Copied Capture")
             } else {
@@ -458,8 +590,15 @@ fn screenshot(shell: &Shell, tab_id: &str) {
         return;
     };
     let (queue, tab) = (shell.queue(), tab_id.to_owned());
+    let Some(document) = Document::of(shell, tab_id) else {
+        return;
+    };
     engine::page_screenshot(live.page(), move |png| {
-        let _ = queue.unbounded_send(Inbound::Capture(Reply::Screenshot { tab_id: tab, png }));
+        let _ = queue.unbounded_send(Inbound::Capture(Reply::Screenshot {
+            tab_id: tab,
+            document,
+            png,
+        }));
     });
 }
 
@@ -508,37 +647,6 @@ pub fn save(shell: &Shell, tab_id: &str, cx: &mut App) {
     saved_toast(cx, &window, saved, "Saved Capture");
 }
 
-/// The page the picture came from, for the Library: a web page only, and the part of it that was taken (sourceOf).
-fn source_of(
-    shell: &Shell,
-    tab_id: &str,
-    url: &str,
-    area: Option<&CaptureArea>,
-) -> Option<CaptureSource> {
-    let tab = shell.store.tabs.get(tab_id)?;
-    web_link(url).then(|| {
-        let profile = shell.store.engine_profile(&tab.space_id);
-        CaptureSource {
-            url: url.to_owned(),
-            title: title_of(shell, tab_id).0,
-            clip: area.map(|a| {
-                [
-                    a.x.unwrap_or(a.left),
-                    a.y.unwrap_or(a.top),
-                    a.width,
-                    a.height,
-                ]
-                .into_iter()
-                .map(Into::into)
-                .collect()
-            }),
-            viewport_width: area.map(|a| a.viewport_width.into()),
-            viewport_height: area.map(|a| a.viewport_height.into()),
-            profile_id: (!profile.is_empty()).then_some(profile),
-        }
-    })
-}
-
 /// Keeps a picture in the Library: a copy outside the temporary captures (saveMedia). Its media, or None in a private
 /// window or when the Library couldn't take it.
 fn keep_in_library(
@@ -573,24 +681,23 @@ fn keep_in_library(
 
 /// Save to Library, or Add to Easel (`to_easel`: the Easel menu, then the capture goes once it's on one).
 pub fn to_library(shell: &Entity<Shell>, tab_id: &str, to_easel: bool, cx: &mut App) {
+    if state(cx).placing.contains_key(tab_id) {
+        return;
+    }
     let Some(session) = state(cx).captures.ready(tab_id).cloned() else {
         return;
     };
     let Some(image) = session.image.clone() else {
         return;
     };
-    let (media, window) = {
-        let s = shell.read(cx);
-        let source = source_of(s, tab_id, &session.url, session.area.as_ref());
-        let window = window_of(s, tab_id);
-        let s = shell.clone();
-        (
-            s.update(cx, |s, cx| {
-                keep_in_library(s, tab_id, &image, &session.name, source, cx)
-            }),
-            window,
-        )
-    };
+    let document = state(cx).documents.get(tab_id).cloned();
+    let source = document
+        .as_ref()
+        .and_then(|document| document.source(session.area.as_ref()));
+    let window = window_of(shell.read(cx), tab_id);
+    let media = shell.update(cx, |s, cx| {
+        keep_in_library(s, tab_id, &image, &session.name, source, cx)
+    });
     let Some(window) = window else {
         return;
     };
@@ -610,21 +717,42 @@ pub fn to_library(shell: &Entity<Shell>, tab_id: &str, to_easel: bool, cx: &mut 
             toast::Toast::new("books.vertical", "Saved to Library"),
         );
     }
-    let on_easels = |cx: &App| {
-        crate::library::state(cx).map_or(0, |s| {
-            s.data
-                .easels
-                .values()
-                .flat_map(|e| &e.items)
-                .filter(|i| i.path.as_deref() == Some(media.path.as_str()))
-                .count()
-        })
-    };
-    let before = on_easels(cx);
-    crate::library::choose_easel(shell, &window, &media.id, cx);
-    if on_easels(cx) > before {
-        shell.update(cx, |s, cx| close(s, tab_id, cx));
-    }
+    let generation = state(cx).captures.generation(tab_id);
+    state(cx).placing.insert(tab_id.to_owned(), generation);
+    let (owner, tab) = (shell.clone(), tab_id.to_owned());
+    let id = media.id.clone();
+    crate::library::choose_easel_then(shell, &window, &id, cx, move |placed, cx| {
+        if state(cx).placing.get(&tab) == Some(&generation) {
+            state(cx).placing.remove(&tab);
+        }
+        if placed {
+            if state(cx).captures.current(&tab, generation)
+                && state(cx)
+                    .captures
+                    .ready(&tab)
+                    .and_then(|session| session.image.as_ref())
+                    .is_some_and(|current| current.path == image.path)
+            {
+                owner.update(cx, |shell, cx| close(shell, &tab, cx));
+            }
+        } else {
+            // A canceled menu never leaves its provisional Library copy behind.
+            let removed = crate::library::change(cx, |data| {
+                if data.easels.values().any(|easel| {
+                    easel
+                        .items
+                        .iter()
+                        .any(|item| item.path.as_deref() == Some(media.path.as_str()))
+                }) {
+                    return false;
+                }
+                data.media.shift_remove(&media.id).is_some()
+            });
+            if removed {
+                let _ = std::fs::remove_file(&media.path);
+            }
+        }
+    });
 }
 
 /// A picture of the whole page, a sticky toast saying so until it comes back as `reply`.
@@ -633,7 +761,7 @@ fn page_shot(
     tab_id: &str,
     title: &str,
     options: Value,
-    reply: fn(String, Option<Value>) -> Reply,
+    reply: fn(String, Document, Option<CapturedImage>) -> Reply,
     cx: &mut App,
 ) {
     let Some(_) = capturable(shell, tab_id, cx) else {
@@ -644,8 +772,11 @@ fn page_shot(
     };
     toast::show(cx, &window, toast::Toast::new(ICON, title).sticky());
     let (queue, tab) = (shell.queue(), tab_id.to_owned());
+    let Some(document) = Document::of(shell, tab_id) else {
+        return;
+    };
     engine::page_image(live.page(), &options, move |image| {
-        let _ = queue.unbounded_send(Inbound::Capture(reply(tab, image)));
+        let _ = queue.unbounded_send(Inbound::Capture(reply(tab, document, owned_image(image))));
     });
 }
 
@@ -656,7 +787,11 @@ fn full_page(shell: &Shell, tab_id: &str, cx: &mut App) {
         ..Default::default()
     };
     let options = shot.options(pixel_ratio(shell, tab_id));
-    let reply = |tab_id, image| Reply::FullPage { tab_id, image };
+    let reply = |tab_id, document, image| Reply::FullPage {
+        tab_id,
+        document,
+        image,
+    };
     page_shot(shell, tab_id, "Capturing Full Page…", options, reply, cx);
 }
 
@@ -669,7 +804,11 @@ fn portrait(shell: &Shell, tab_id: &str, cx: &mut App) {
         .map_or(1., |t| t.zoom.0)
         .max(0.25);
     let options = Shot::default().options(PORTRAIT_SCALE * zoom);
-    let reply = |tab_id, image| Reply::Portrait { tab_id, image };
+    let reply = |tab_id, document, image| Reply::Portrait {
+        tab_id,
+        document,
+        image,
+    };
     page_shot(shell, tab_id, "Capturing in Portrait…", options, reply, cx);
 }
 
@@ -693,11 +832,17 @@ fn theme_of(shell: &Shell, tab_id: &str, cx: &App) -> bay_theme::Theme {
 }
 
 /// Portrait's shot came back: framed, copied, kept in the Library and saved to Downloads.
-fn framed(shell: &Shell, tab_id: &str, image: Option<Value>, cx: &mut App) {
+fn framed(
+    shell: &Shell,
+    tab_id: &str,
+    document: &Document,
+    image: Option<CapturedImage>,
+    cx: &mut App,
+) {
     let Some(window) = window_of(shell, tab_id) else {
         return;
     };
-    let Some(shot) = image.as_ref().and_then(CapturedImage::from_json) else {
+    let Some(shot) = image else {
         return failed_to_paint(cx, &window);
     };
     let theme = theme_of(shell, tab_id, cx);
@@ -710,16 +855,15 @@ fn framed(shell: &Shell, tab_id: &str, image: Option<Value>, cx: &mut App) {
         .map(|t| t.colors)
         .unwrap_or_default();
     let colors = portrait_colors(&own, &theme.accent, &theme.window_tint[1]);
-    let Some(framed) = engine::portrait(&shot.path, &colors, theme.dark)
-        .as_ref()
-        .and_then(CapturedImage::from_json)
-    else {
+    let Some(framed) = owned_image(engine::portrait(&shot.path, &colors, theme.dark)) else {
         return failed_to_paint(cx, &window);
     };
-    let name = name_for(shell, tab_id, CaptureKind::Portrait);
-    copy_to_clipboard(&framed.path, None, |_| ());
-    let url = title_of(shell, tab_id).1;
-    let source = source_of(shell, tab_id, &url, None);
+    let name = document.name(CaptureKind::Portrait);
+    let clipboard = framed.clone();
+    copy_to_clipboard(&framed.path, None, move |_| {
+        drop(clipboard);
+    });
+    let source = document.source(None);
     keep_in_library(shell, tab_id, &framed, &name, source, cx);
     let saved = save_to_downloads(&framed.path, &name);
     saved_toast(cx, &window, saved, "Copied Portrait Capture");
@@ -743,10 +887,7 @@ pub fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut A
     else {
         return;
     };
-    match engine::markup(&path, marks, pixels_per_point)
-        .as_ref()
-        .and_then(CapturedImage::from_json)
-    {
+    match owned_image(engine::markup(&path, marks, pixels_per_point)) {
         Some(image) => state(cx).captures.apply_markup(tab_id, image),
         None => state(cx).captures.set_markup(tab_id, false),
     }
@@ -819,6 +960,9 @@ pub fn dev(shell: &Shell, dev: &Value, cx: &mut gpui::Context<Shell>) {
         captures.shot(tab, generation, Some(image), None, "Parity Capture".into());
         if fixture["markup"] == true {
             captures.set_markup(tab, true);
+        }
+        if let Some(document) = Document::of(shell, tab) {
+            state(cx).documents.insert(tab.to_owned(), document);
         }
         cx.refresh_windows();
         return;

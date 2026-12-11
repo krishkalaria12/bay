@@ -85,6 +85,7 @@ const BUTTONS: [BarButton; 7] = [
 
 /// The capture's view for one tab.
 pub struct CaptureLayer {
+    image: Option<bay_runtime::capture::session::CapturedImage>,
     shell: Entity<Shell>,
     tab_id: String,
     /// The pane's size under its toolbar, in points.
@@ -134,6 +135,7 @@ pub fn layer(
         None => {
             let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
             let entity = cx.new(|cx| CaptureLayer {
+                image: None,
                 shell,
                 tab_id: tab,
                 pane,
@@ -485,17 +487,14 @@ impl Render for CaptureLayer {
         let Some(session) = super::session(&self.tab_id, cx).filter(|s| s.is_ready()) else {
             return div().into_any_element();
         };
+        self.image = session.image.clone();
         let theme = self.theme(window, cx);
         if session.phase == Phase::Markup {
             let editor = match self.editor.clone() {
                 Some(editor) => editor,
                 None => {
                     let image = session.image.clone().unwrap_or_else(|| {
-                        bay_runtime::capture::session::CapturedImage {
-                            path: String::new(),
-                            width: 1.,
-                            height: 1.,
-                        }
+                        bay_runtime::capture::session::CapturedImage::new(String::new(), 1., 1.)
                     });
                     let editor = cx.new(|cx| Editor::new(self.tab_id.clone(), image, cx));
                     self.editor = Some(editor.clone());
