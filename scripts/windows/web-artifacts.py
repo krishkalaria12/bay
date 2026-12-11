@@ -75,7 +75,7 @@ def stage_content_blocker(repository, destination):
     package = repository / "packages/chromium"
     target = destination / "ContentBlocker"
     target.mkdir(parents=True)
-    shutil.copy2(package / "ios/filter_lists.json", target)
+    shutil.copy2(package / "macos/filter_lists.json", target)
     resources = package / "vendor/blocker-resources"
     if resources.is_dir():
         for path in resources.iterdir():
