@@ -88,48 +88,46 @@ pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
 /// synchronized, this device only, after first unlock.
 pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
     let data = CFData::from_buffer(secret).as_CFType();
-    let add = |label: &str| {
-        let mut a = query(item, account);
-        // SAFETY: Security's constants.
-        unsafe {
-            a.add(&key(kSecValueData), &data);
-            a.add(&key(kSecAttrLabel), &CFString::new(label).as_CFType());
+    let label = match item {
+        Kind::SyncKey => item.service().to_owned(),
+        Kind::ConnectedAccount => format!("Bay: {account}"),
+    };
+    let mut update = CFMutableDictionary::<CFType, CFType>::new();
+    // SAFETY: Security's constants, and dictionaries it reads during each call.
+    unsafe {
+        update.add(&key(kSecValueData), &data);
+        update.add(&key(kSecAttrLabel), &CFString::new(&label).as_CFType());
+        if item == Kind::SyncKey {
+            update.add(
+                &key(kSecAttrAccessible),
+                &key(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
+            );
+        }
+        let status = SecItemUpdate(
+            query(item, account).as_concrete_TypeRef(),
+            update.as_concrete_TypeRef(),
+        );
+        finish_save(status, || {
+            let mut add = query(item, account);
+            add.add(&key(kSecValueData), &data);
+            add.add(&key(kSecAttrLabel), &CFString::new(&label).as_CFType());
             if item == Kind::SyncKey {
-                a.add(
+                add.add(
                     &key(kSecAttrAccessible),
                     &key(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
                 );
             }
-            SecItemAdd(a.as_concrete_TypeRef(), std::ptr::null_mut())
-        }
-    };
-    match item {
-        // As SyncKeyStore.save: the old item goes, the new one is added.
-        Kind::SyncKey => {
-            delete(item, account);
-            add(item.service()) == ERR_SEC_SUCCESS
-        }
-        // As Keychain.swift's set: an update, else an add, else a delete and an add.
-        Kind::ConnectedAccount => {
-            let mut update = CFMutableDictionary::<CFType, CFType>::new();
-            // SAFETY: Security's constant, and dictionaries it reads during the call.
-            let status = unsafe {
-                update.add(&key(kSecValueData), &data);
-                SecItemUpdate(
-                    query(item, account).as_concrete_TypeRef(),
-                    update.as_concrete_TypeRef(),
-                )
-            };
-            let status = match status {
-                ERR_SEC_SUCCESS => status,
-                ERR_SEC_ITEM_NOT_FOUND => add(&format!("Bay: {account}")),
-                _ => {
-                    delete(item, account);
-                    add(&format!("Bay: {account}"))
-                }
-            };
-            status == ERR_SEC_SUCCESS
-        }
+            SecItemAdd(add.as_concrete_TypeRef(), std::ptr::null_mut())
+        })
+    }
+}
+
+fn finish_save(status: i32, add: impl FnOnce() -> i32) -> bool {
+    match status {
+        ERR_SEC_SUCCESS => true,
+        ERR_SEC_ITEM_NOT_FOUND => add() == ERR_SEC_SUCCESS,
+        // A failed replacement must leave the previous secret recoverable.
+        _ => false,
     }
 }
 
@@ -172,4 +170,31 @@ pub fn browser_safe_storage(service: &str, account: &str) -> Result<Option<Vec<u
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_adds_only_a_positively_missing_item() {
+        for status in [
+            ERR_SEC_AUTH_FAILED,
+            ERR_SEC_INTERACTION_NOT_ALLOWED,
+            ERR_SEC_USER_CANCELED,
+            -50,
+        ] {
+            assert!(!finish_save(status, || panic!(
+                "must preserve the existing item"
+            )));
+        }
+        assert!(finish_save(ERR_SEC_SUCCESS, || panic!("already updated")));
+        let mut added = false;
+        assert!(finish_save(ERR_SEC_ITEM_NOT_FOUND, || {
+            added = true;
+            ERR_SEC_SUCCESS
+        }));
+        assert!(added);
+        assert!(!finish_save(ERR_SEC_ITEM_NOT_FOUND, || ERR_SEC_AUTH_FAILED));
+    }
 }
