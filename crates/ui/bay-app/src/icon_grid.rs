@@ -15,7 +15,7 @@ use gpui::{
     div, point, prelude::FluentBuilder, px,
 };
 
-use crate::space_icons::SYMBOL_PREFIX;
+use bay_runtime::space_icons::SYMBOL_PREFIX;
 
 const HEADER: f32 = 24.;
 
@@ -189,7 +189,7 @@ fn cell(
 ) -> gpui::Stateful<gpui::Div> {
     let body: AnyElement = match icon.strip_prefix(SYMBOL_PREFIX) {
         Some(symbol) => {
-            let tint = crate::symbol_colors::icon_color(Some(icon), theme.dark)
+            let tint = bay_runtime::symbol_colors::icon_color(Some(icon), theme.dark)
                 .map_or(color(&theme.icon), gpui::rgb);
             let icon = Icon::new(symbol).size((size * 0.48).round()).color(tint);
             if bold { icon.weight(600) } else { icon }.into_any_element()

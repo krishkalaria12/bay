@@ -127,3 +127,27 @@ pub fn space_icon_title(icon: Option<&str>) -> String {
         None => "Initial".to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::symbol_colors::icon_color;
+
+    #[test]
+    fn titles_name_symbols_emoji_and_initials() {
+        assert_eq!(space_icon_title(Some("symbol:globe")), "Web");
+        assert_eq!(space_icon_title(Some("symbol:not-a-symbol")), "Symbol");
+        assert_eq!(space_icon_title(Some("🌊")), "🌊");
+        assert_eq!(space_icon_title(None), "Initial");
+    }
+
+    #[test]
+    fn every_space_symbol_has_a_colour_in_both_appearances() {
+        for (name, _, _) in SPACE_SYMBOLS {
+            let icon = format!("{SYMBOL_PREFIX}{name}");
+            assert!(icon_color(Some(&icon), false).is_some(), "{name} (light)");
+            assert!(icon_color(Some(&icon), true).is_some(), "{name} (dark)");
+        }
+        assert_eq!(icon_color(Some("🌊"), false), None);
+    }
+}

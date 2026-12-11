@@ -96,7 +96,11 @@ pub fn marquee(lines: Vec<Line>, background: Rgba) -> impl IntoElement {
                 // Drawn again when its rest is over, and at 30 frames a second while it slides.
                 let elapsed = elapsed_ms(&key);
                 let next = marquee_next_frame(longest, elapsed);
-                crate::frames::redraw_after(Duration::from_secs_f64(next / 1000.), window, cx);
+                bay_widgets::frames::redraw_after(
+                    Duration::from_secs_f64(next / 1000.),
+                    window,
+                    cx,
+                );
                 marquee_progress(longest, elapsed)
             } else {
                 0.

@@ -130,7 +130,7 @@ const SYMBOL_COLORS: &[(&str, u32, u32)] = &[
 
 /// A "symbol:" icon's colour (`house.fill` takes `house`'s); None for an emoji, an initial, or a symbol outside the sets.
 pub fn icon_color(icon: Option<&str>, dark: bool) -> Option<u32> {
-    let symbol = icon?.strip_prefix("symbol:")?;
+    let symbol = icon?.strip_prefix(crate::space_icons::SYMBOL_PREFIX)?;
     let plain = symbol.strip_suffix(".fill").unwrap_or(symbol);
     SYMBOL_COLORS
         .iter()

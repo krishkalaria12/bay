@@ -852,7 +852,7 @@ pub fn icon_window(count: usize, current: Option<usize>, room: f32) -> Vec<bool>
 pub fn space_glyph(icon: Option<&str>, name: &str, size: f32, theme: &Theme) -> AnyElement {
     let ink = if theme.dark { 0xffffff } else { 0x000000 };
     if let Some(symbol) = icon.and_then(|i| i.strip_prefix("symbol:")) {
-        let tint = crate::symbol_colors::icon_color(icon, theme.dark).unwrap_or(ink);
+        let tint = bay_runtime::symbol_colors::icon_color(icon, theme.dark).unwrap_or(ink);
         return Icon::new(symbol)
             .size(size - 2.)
             .weight(600)

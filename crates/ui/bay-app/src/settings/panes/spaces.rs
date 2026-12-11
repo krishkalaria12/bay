@@ -443,7 +443,7 @@ pub(super) fn space_details(
                     let icon_row = row(
                         theme,
                         "Icon",
-                        Some(&crate::space_icons::space_icon_title(
+                        Some(&bay_runtime::space_icons::space_icon_title(
                             profile.icon.as_deref(),
                         )),
                         Some(

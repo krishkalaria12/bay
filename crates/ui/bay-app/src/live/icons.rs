@@ -21,7 +21,7 @@ pub fn open(shell: &Entity<Shell>, window_id: &str, folder: &str, cx: &mut App) 
                 IconGrid::new(
                     shell,
                     Some(window_id),
-                    &crate::space_icons::SPACE_SYMBOLS,
+                    &bay_runtime::space_icons::SPACE_SYMBOLS,
                     current,
                     (12, 30., 5),
                     false,

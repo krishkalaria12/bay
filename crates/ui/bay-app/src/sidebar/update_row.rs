@@ -17,7 +17,7 @@ pub const HEIGHT: f32 = 40.;
 fn spinner(dark: bool, window: &mut Window, cx: &mut gpui::App) -> AnyElement {
     let now = crate::motion::now();
     let next_step = ((now * 8.).floor() + 1.) / 8. - now;
-    crate::frames::redraw_after(std::time::Duration::from_secs_f64(next_step), window, cx);
+    bay_widgets::frames::redraw_after(std::time::Duration::from_secs_f64(next_step), window, cx);
     let ink = if dark { gpui::white() } else { gpui::black() };
     canvas(
         |_, _, _| (),

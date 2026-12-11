@@ -2,6 +2,7 @@
 //! field with IME, and the theme's colours (bay-theme) as GPUI's.
 
 pub mod a11y;
+pub mod frames;
 
 mod backdrop;
 mod color_field;

@@ -626,7 +626,7 @@ impl SettingsWindow {
             crate::icon_grid::IconGrid::new(
                 shell,
                 None,
-                &crate::space_icons::SPACE_SYMBOLS,
+                &bay_runtime::space_icons::SPACE_SYMBOLS,
                 current,
                 (12, 30., 4),
                 true,

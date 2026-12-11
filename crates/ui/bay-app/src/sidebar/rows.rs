@@ -1444,7 +1444,7 @@ fn custom_icon(icon: &str, size: f32, ink: Option<gpui::Rgba>, theme: &Theme) ->
     if let Some(symbol) = icon.strip_prefix("symbol:") {
         let own = ink
             .is_none()
-            .then(|| crate::symbol_colors::icon_color(Some(icon), theme.dark))
+            .then(|| bay_runtime::symbol_colors::icon_color(Some(icon), theme.dark))
             .flatten();
         let tint = own.map_or_else(|| ink.unwrap_or_else(|| color(&theme.icon)), rgb);
         return boxed
