@@ -447,23 +447,24 @@ pub struct Shell {
 
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
-        let data = data_dir().map(|dir| dir.root().to_path_buf());
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
-        if let Some(dir) = &data
-            && let Err(error) = store.launch(&DataDir::new(dir), false)
-        {
-            eprintln!("bay: the saved session couldn't be read: {error}");
-        }
+        let saver = data_dir().and_then(|dir| match Saver::launch(&mut store, dir) {
+            Ok(saver) => Some(saver),
+            Err(error) => {
+                eprintln!(
+                    "bay: the saved session couldn't be loaded; session saving is disabled: {error}"
+                );
+                None
+            }
+        });
         Self {
             store,
             windows: Windows::default(),
             pages: Pages::default(),
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
-            saver: data
-                .as_ref()
-                .map(|dir| Saver::in_background(DataDir::new(dir))),
+            saver,
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),

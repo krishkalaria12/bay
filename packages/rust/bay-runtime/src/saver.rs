@@ -21,6 +21,12 @@ pub struct Saver {
 }
 
 impl Saver {
+    /// Loads the session before enabling background saves. On failure, the original document stays untouched.
+    pub fn launch(b: &mut Browser, dir: DataDir) -> Result<Self, bay_state::DocumentError> {
+        b.launch(&dir, false)?;
+        Ok(Self::in_background(dir))
+    }
+
     /// A saver that writes on the caller's thread.
     pub fn new(dir: DataDir) -> Self {
         Self {
