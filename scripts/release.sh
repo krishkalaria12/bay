@@ -5,15 +5,15 @@
 #   scripts/release.sh <version> --rc                dist/<version>-rc/: a candidate from the working tree, never published
 #   … --phase build|sign|check                       one of CI's three steps (docs/releasing.md › CI)
 #
-# Archives the Release configuration of apps/browser/macos (arm64), exports it with Developer ID, signs Chrome's
-# framework inside out the way Chrome signs its own (chrome/installer/mac/signing/parts.py), checks the signatures and
-# what an in-place update from an earlier copy depends on, launches the app once hidden and checks its bundle is still
-# sealed, notarizes and staples the app and the DMG, and writes Bay-<version>.dmg, Bay-<version>.zip
-# (Sparkle's update archive), appcast.xml (signed with the Sparkle EdDSA key) and release-notes.md (the GitHub
-# release's notes). scripts/release/publish.sh publishes them.
+# Builds the GPUI app's Release bundle (arm64; scripts/release/gpui-archive.sh), exports it with Developer ID, signs
+# Chrome's framework inside out the way Chrome signs its own (chrome/installer/mac/signing/parts.py), checks the
+# signatures and what an in-place update from an earlier copy depends on, launches the app once hidden and checks its
+# bundle is still sealed, notarizes and staples the app and the DMG, and writes Bay-<version>.dmg, Bay-<version>.zip
+# (Sparkle's update archive), appcast.xml (signed with the Sparkle EdDSA key) and release-notes.md (the GitHub release's
+# notes). scripts/release/publish.sh publishes them.
 #
 # A stable release needs release-notes/mac/<version>.md, MARKETING_VERSION set to <version> (and CURRENT_PROJECT_VERSION
-# bumped) and a clean tree under apps/browser, packages and engine. A nightly needs none of the version bump: it builds
+# bumped) and a clean tree under crates, packages and engine. A nightly needs none of the version bump: it builds
 # HEAD as <version>, build <newest stable build in the feed>.<n>, so it sorts after that stable and before the next
 # (42 < 42.1 < 42.2 < 43), with notes from the commits since the previous release unless release-notes/mac/<version>.md
 # exists. Its appcast item is on Sparkle's nightly channel, which only copies on Nightly read. A candidate builds the
@@ -31,7 +31,7 @@
 # SPARKLE_BIN           Sparkle's tools (default the pod's)
 # NNCORE_FRAMEWORK      another Chromium Framework.framework than out/Release_GN_arm64's (a prebuilt engine:
 #                       packages/chromium/scripts/fetch-engine.sh), with NNCORE_FRAMEWORK_ENGINE the engine/ tree it was built from
-# RELEASE_BUILD_DIR     the derived data folder (default apps/browser/build-release)
+# RELEASE_BUILD_DIR     the build folder (default target/release-build)
 # RELEASE_BUILD_SETTINGS more xcodebuild settings (CI's compilation cache)
 # RELEASE_PROVISIONING_PROFILE  the Developer ID profile: export by hand (scripts/lib/export-developer-id.sh) instead of Xcode
 # APPCAST_BASE          the published feed this one builds on (URL, file, or none for the very first)
@@ -265,7 +265,7 @@ fi
 
 # A release ships a commit: anything uncommitted in the app's sources would ship with it (another agent's work in
 # progress, say). A candidate builds the working tree and records what it included.
-dirty="$(git -C "$root" status --porcelain -- apps/cli packages packaging engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml || true)"
+dirty="$(git -C "$root" status --porcelain -- apps/cli crates third_party Cargo.toml Cargo.lock rust-toolchain.toml .cargo packages packaging engine scripts/gpui scripts/release scripts/release.sh .github/workflows/release.yml || true)"
 if [ -n "$dirty" ]; then
   [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in release sources (above)"; }
   echo "warning: the candidate includes uncommitted changes:" >&2
@@ -333,7 +333,7 @@ if [ "$phase" != sign ]; then
   build_cli
 
   echo "==> Content blocker"
-  # The default filter lists, which embed.sh copies into the app (the blocker itself builds with the BayNNCore pod).
+  # The default filter lists, which scripts/gpui/build-app.sh copies into the app.
   "$nncore/scripts/filter-lists.sh" --strict
   "$nncore/scripts/blocker-resources.sh"
 

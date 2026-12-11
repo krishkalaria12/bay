@@ -8,7 +8,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 since="${1:-$(git -C "$root" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)}"
 range="${since:+$since..}HEAD"
-subjects="$(git -C "$root" log --no-merges --format='%s' "$range" -- apps/browser packages engine)"
+subjects="$(git -C "$root" log --no-merges --format='%s' "$range" -- crates third_party packages engine)"
 
 section() {
   local title="$1" type="$2" lines
