@@ -42,6 +42,7 @@ TESTS = {
     ]),
 }
 OUTPUT_DIRECTORY = "out/Release_GN_x64"
+INCOMPLETE_EXIT_CODE = 124
 
 
 def main(argv=None):
@@ -68,19 +69,22 @@ def main(argv=None):
         built = subprocess.run([str(ninja), "-C", str(out), "-k", "0", "-j", str(args.jobs), *tests], cwd=src,
                                timeout=max(60.0, deadline - time.monotonic())).returncode == 0
     except subprocess.TimeoutExpired:
-        # Ninja keeps what it built: the saved tree carries it to the next run.
-        print("Bay's unit tests didn't finish building in the time left; the next run goes on from here")
-        return 0
+        print("Incomplete: Bay's unit tests didn't finish building in the time left")
+        print("Unrun: " + ", ".join(tests))
+        if failed:
+            print("Failed: " + ", ".join(failed))
+        return INCOMPLETE_EXIT_CODE
     if not built:
         failed.append("the build (its errors are above)")
-    for test in tests:
+    unrun = []
+    for index, test in enumerate(tests):
         binary = out / (f"{test}.exe" if windows else test)
         if not binary.exists():
             failed.append(f"{test} (didn't build)")
             continue
         left = deadline - time.monotonic()
         if left <= 0:
-            print(f"Out of time before {test}")
+            unrun = tests[index:]
             break
         print(f"::group::{test}", flush=True)
         try:
@@ -99,7 +103,13 @@ def main(argv=None):
             failed.append(f"{test} ({code})")
     if failed:
         print("Failed: " + ", ".join(failed))
+    if unrun:
+        print("Incomplete: the unit-test deadline expired")
+        print("Unrun: " + ", ".join(unrun))
+    if failed:
         return 1
+    if unrun:
+        return INCOMPLETE_EXIT_CODE
     print(f"Bay's {'Windows' if windows else 'Linux'} unit tests passed: {', '.join(tests)}")
     return 0
 
