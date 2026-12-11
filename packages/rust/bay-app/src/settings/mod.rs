@@ -304,6 +304,10 @@ impl SettingsWindow {
     }
 
     fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|view, cx| {
+            view.cancel_live_connection(cx);
+        })
+        .detach();
         window.set_hover_suppression_on_keyboard(false);
         // The app's appearance lands on the window after the setting changes; GPUI doesn't redraw for it on its own.
         window
@@ -350,10 +354,12 @@ impl SettingsWindow {
         cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
             .detach();
         let shell_for_close = shell.clone();
+        let settings_for_close = cx.entity().downgrade();
         let id = window.window_handle().window_id();
         let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
             let current = shell_for_close.read(cx).settings_window;
             if current.is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id) {
+                let _ = settings_for_close.update(cx, |view, cx| view.cancel_live_connection(cx));
                 shell_for_close.update(cx, |shell, _| shell.settings_window = None);
                 crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
             }
@@ -384,6 +390,13 @@ impl SettingsWindow {
             asked_engine: false,
             data: Default::default(),
             pane_state: panes::PaneState::default(),
+        }
+    }
+
+    /// Closing the window ends the connection just as dismissing its sheet does.
+    fn cancel_live_connection(&mut self, cx: &mut App) {
+        if let Some(sheet) = self.pane_state.live_sheet.take() {
+            crate::live::accounts::cancel_flow(&self.shell, &sheet.source, cx);
         }
     }
 

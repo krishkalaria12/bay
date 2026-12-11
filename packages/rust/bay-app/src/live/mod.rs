@@ -7,6 +7,7 @@ pub mod accounts;
 mod avatars;
 pub mod block;
 pub mod card;
+mod connection;
 mod http;
 pub mod icons;
 pub mod keyboard;
@@ -15,6 +16,8 @@ pub mod motion;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bay_live::net::Endpoints;
@@ -48,9 +51,14 @@ type SecretJob = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 pub(crate) struct SecretQueue(Option<UnboundedSender<SecretJob>>);
 
+impl gpui::Global for SecretQueue {}
+
 impl SecretQueue {
     /// Starts the queue's worker on the app's executor.
     pub(crate) fn start(cx: &mut App) -> Self {
+        if let Some(queue) = cx.try_global::<Self>() {
+            return queue.clone();
+        }
         let (tx, mut jobs) = unbounded::<SecretJob>();
         cx.spawn(async move |cx| {
             while let Some(job) = jobs.next().await {
@@ -58,7 +66,9 @@ impl SecretQueue {
             }
         })
         .detach();
-        Self(Some(tx))
+        let queue = Self(Some(tx));
+        cx.set_global(queue.clone());
+        queue
     }
 
     /// Runs `job` in its turn (at once, off the UI thread, before the queue starts). The answer is cancelled when the
@@ -94,7 +104,9 @@ pub struct Model {
     /// The sources each folder heard from last, so an item that arrives quietly is not shown as new.
     fetched_sources: HashMap<String, HashSet<String>>,
     /// Each account's generation: a disconnect moves it, so a late answer cannot bring the account back.
-    account_gens: HashMap<String, u64>,
+    account_gens: HashMap<String, Arc<AtomicU64>>,
+    connections: HashMap<String, connection::Attempt>,
+    blocked_secrets: HashSet<String>,
     /// A failed initial load must never be saved back as empty defaults.
     load_error: Option<String>,
     dirty_since: Option<Instant>,
@@ -209,11 +221,26 @@ impl Model {
     }
 
     pub fn account_gen(&self, source: &str) -> u64 {
-        self.account_gens.get(source).copied().unwrap_or(0)
+        self.account_gens
+            .get(source)
+            .map_or(0, |epoch| epoch.load(Ordering::SeqCst))
     }
 
     pub fn bump_account(&mut self, source: &str) {
-        *self.account_gens.entry(source.to_owned()).or_default() += 1;
+        self.account_epoch(source).fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn account_epoch(&mut self, source: &str) -> Arc<AtomicU64> {
+        self.account_gens
+            .entry(source.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    fn account_current(&self, source: &str, generation: u64) -> bool {
+        self.account_gen(source) == generation
+            && self.state.accounts.contains_key(source)
+            && !self.blocked_secrets.contains(source)
     }
 }
 
@@ -243,6 +270,8 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
             account_gens: HashMap::new(),
+            connections: HashMap::new(),
+            blocked_secrets: HashSet::new(),
             load_error: loaded.err(),
             dirty_since: None,
             completed_open: HashSet::new(),
@@ -431,16 +460,27 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
 }
 
 /// Reads an account's secret off the UI thread through the FIFO secret queue.
-async fn read_secret(source: &str, cx: &AsyncApp) -> Option<String> {
-    let (secrets, account, queue) = with(|m| {
-        (
-            m.secrets.clone(),
-            m.endpoints.secret_account(source),
-            m.secret_jobs.clone(),
-        )
-    })?;
+async fn read_secret(source: &str, generation: u64, cx: &AsyncApp) -> Option<String> {
+    let (secrets, account, queue, epoch) = with(|m| {
+        m.account_current(source, generation).then(|| {
+            (
+                m.secrets.clone(),
+                m.endpoints.secret_account(source),
+                m.secret_jobs.clone(),
+                m.account_epoch(source),
+            )
+        })
+    })??;
     queue
-        .run(cx.background_executor(), move || secrets.account(&account))
+        .run(cx.background_executor(), move || {
+            if epoch.load(Ordering::SeqCst) != generation {
+                return None;
+            }
+            let secret = secrets.account(&account);
+            (epoch.load(Ordering::SeqCst) == generation)
+                .then_some(secret)
+                .flatten()
+        })
         .await
         .ok()
         .flatten()
@@ -467,33 +507,49 @@ pub(super) fn queue_secret_write(
 /// What a source's fetch reaches: its secret, refreshed for Google Drive.
 async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> Option<String> {
     let (generation, endpoints, client) = with(|m| {
-        (
-            m.account_gen(source),
-            m.endpoints.clone(),
-            m.state.config.google_client_id.clone(),
-        )
-    })?;
-    let secret = read_secret(source, cx).await?;
+        m.account_current(source, m.account_gen(source)).then(|| {
+            (
+                m.account_gen(source),
+                m.endpoints.clone(),
+                m.state.config.google_client_id.clone(),
+            )
+        })
+    })??;
+    let secret = read_secret(source, generation, cx).await?;
+    if with(|m| m.account_current(source, generation)) != Some(true) {
+        return None;
+    }
     if source != "gdrive" {
         return Some(secret);
     }
-    if with(|m| m.account_gen(source)) != Some(generation) {
-        return None;
-    }
     match bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await {
         Ok((token, kept)) => {
+            if with(|m| m.account_current(source, generation)) != Some(true) {
+                return None;
+            }
             if let Some(kept) = kept {
                 let write = cx.update(|cx| {
-                    let current = with(|m| m.account_gen(source)) == Some(generation);
-                    current
-                        .then(|| queue_secret_write(source, Some(kept), cx))
-                        .flatten()
+                    let (secrets, account, queue, epoch) = with(|m| {
+                        m.account_current(source, generation).then(|| {
+                            (
+                                m.secrets.clone(),
+                                m.endpoints.secret_account(source),
+                                m.secret_jobs.clone(),
+                                m.account_epoch(source),
+                            )
+                        })
+                    })
+                    .flatten()?;
+                    Some(queue.run(cx.background_executor(), move || {
+                        epoch.load(Ordering::SeqCst) == generation
+                            && secrets.set_account(&account, Some(&kept))
+                    }))
                 });
                 if let Some(write) = write {
                     let _ = write.await;
                 }
             }
-            Some(token)
+            (with(|m| m.account_current(source, generation)) == Some(true)).then_some(token)
         }
         Err(_) => None,
     }
@@ -585,7 +641,13 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                     )
                 })
                 .unwrap_or_default();
-                let generations = with(|m| m.account_gens.clone()).unwrap_or_default();
+                let generations = with(|m| {
+                    m.account_gens
+                        .iter()
+                        .map(|(source, epoch)| (source.clone(), epoch.load(Ordering::SeqCst)))
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default();
                 let asks = folder.sources.iter().map(|source| {
                     let (endpoints, accounts, config, folder) =
                         (&endpoints, &accounts, &config, &folder);
