@@ -65,6 +65,10 @@ impl Saver {
 
     /// Saves now (quitting), if anything changed since the last save.
     pub fn flush(&mut self, b: &Browser) -> Result<bool, bay_state::DocumentError> {
+        // The matching hash may still be queued; observe its completion and any failure before deduplicating.
+        if let Some(writer) = &self.writer {
+            writer.wait();
+        }
         self.save(b, true)
     }
 
