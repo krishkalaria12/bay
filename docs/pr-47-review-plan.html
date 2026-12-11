@@ -401,6 +401,82 @@
       </p>
     </details>
 
+    <details>
+      <summary>Pass 6 report: input, text, accessibility and shared widgets</summary>
+      <p>Committed locally: <code>34fd3c6f3</code>, <code>8925cd055</code>, <code>867d08b7b</code>. Not pushed.</p>
+      <ul>
+        <li>
+          Hosted Windows/Linux composition keys now reach native IME before GPUI editing shortcuts. Enter, Escape, arrows and Backspace can operate on the
+          active composition; modified application shortcuts and queued focus checks remain in place.
+        </li>
+        <li>Multiline selection and delete-to-start shortcuts use the current line boundaries, preserving other paragraphs.</li>
+        <li>
+          The color field has separate focusable hue and lightness controls with arrow/Home/End keys and accessibility adjustment actions. Hosted accessibility
+          now carries increment/decrement actions and numeric steps into the native AX bridge.
+        </li>
+      </ul>
+      <p>
+        Added a native composition-routing policy regression. It was not run because the native Chromium build is unavailable. Real IME confirmation, pointer
+        behavior and VoiceOver/NVDA/Narrator/Orca acceptance remain open.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 7 report: app startup, windows, sidebar and tabs</summary>
+      <p>Committed locally: <code>dcbe7404c</code>, <code>ace227b6e</code>, <code>0e373f41f</code>, <code>b1feaa99b</code>. Not pushed.</p>
+      <ul>
+        <li>
+          Failed native/GPUI window opening settles both store and planner state, closes the native window on every platform, and preserves regular tabs
+          unloaded so Reopen can recover.
+        </li>
+        <li>
+          Async window completion checks current focus and rejects closed/quitting windows. Peek focus retries stop when a command panel opens or focus moves
+          away.
+        </li>
+        <li>
+          Authenticated site previews belong to a live page and navigation generation. Old account/document results cannot appear after navigation, clear a
+          newer request, or recreate a closed tab's cache.
+        </li>
+        <li>Strip drag geometry is invalidated when grouping, pinned status or row changes, including tabs moved into collapsed groups.</li>
+        <li>Sidebar drag startup reads only the required rectangles instead of cloning all retained geometry.</li>
+      </ul>
+      <p>
+        Added regressions for failed ordinary window opening and stale private preview results. Native window/focus/drag acceptance still needs a running app.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 8 report: settings, onboarding and permission prompts</summary>
+      <p>
+        Committed locally: <code>3aac1d841</code>, <code>1fb945032</code>, <code>3188502d1</code>, <code>2395a9590</code>, <code>bd7fb3b53</code>. Not pushed.
+      </p>
+      <ul>
+        <li>
+          Password and card reveal replies are bound to the originating sheet opening. Late replies cannot fill a replacement sheet, and late save/delete
+          callbacks cannot dismiss it.
+        </li>
+        <li>Autofill switches reset immediately on profile changes and reject obsolete address/preference replies.</li>
+        <li>
+          Settings requests received during async opening are replayed in order. Import keeps the latest requested browser through window opening and source
+          discovery.
+        </li>
+        <li>
+          Device chooser option-list changes clear the old selection before its index can target another device. Signal/paired-only updates preserve the choice.
+        </li>
+        <li>Popup-setting replies are tied to their blocked-popup request and ignored after replacement or dismissal.</li>
+        <li>Failed site-data deletion displays an error, and site-data/settings replies update only their originating site sheet.</li>
+      </ul>
+      <p>
+        Added focused chooser, popup and site-clear error regressions. No additional defensible issues were found in the reviewed onboarding flow. Secret-sheet
+        and auxiliary-window GUI races were checked by source tracing; their runtime acceptance is still open.
+      </p>
+      <p>
+        The integration batch passed app Chromium-host tests, runtime tests, widget/theme tests, strict Clippy for the affected app/runtime/widget/theme
+        targets, Rust formatting, lint, typecheck and repository formatting. The native NNCore framework was not staged; Rust used the no-engine configuration.
+        Native C++ compilation, IME and assistive-technology execution remain unverified. No full-workspace or per-edit test loops were run.
+      </p>
+    </details>
+
     <h2>Review order</h2>
     <p class="quiet">
       Each row is a bounded review topic. Open it for starting files, questions, candidate optimizations and available checks. These checks are references, not
@@ -445,7 +521,7 @@
       </p>
     </details>
     <footer>
-      Passes 1–5 have been reviewed and committed locally. Passes 6 onward, performance measurements and runtime acceptance are still open. Source links stay
+      Passes 1–8 have been reviewed and committed locally. Passes 9 onward, performance measurements and runtime acceptance are still open. Source links stay
       pinned to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
@@ -533,7 +609,7 @@
           [app + "a11y.rs", "app/a11y.rs"],
         ],
         review:
-          "Check UTF-16 ranges, pre-IME keys, stale focus, caret coordinates, pointer hitboxes and overlay occlusion. Then text fields, menus, virtual lists, contrast, reduced motion and keyboard traversal.",
+          "Check UTF-16 ranges, pre-IME keys, stale focus, caret coordinates, pointer hitboxes and overlay occlusion. Then text fields, menus, virtual lists, contrast, reduced motion and keyboard traversal. Completed: see the pass 6 report above.",
         optimize: "Measure list overscan, text shaping, repaint counts and popup scheduling. Keep custom theme values intact.",
         proof: "Native input/menu tests; widget/theme tests; AccessKit audit plus VoiceOver, NVDA/Narrator and Orca acceptance.",
       },
@@ -547,7 +623,7 @@
           [app + "tab_strip", "tab_strip/"],
         ],
         review:
-          "Trace store effects into GPUI. Review async window opens, focus/title/profile updates, Little Bay close, splits, peeks, drag/drop, space switching, tidy and shared row helpers.",
+          "Trace store effects into GPUI. Review async window opens, focus/title/profile updates, Little Bay close, splits, peeks, drag/drop, space switching, tidy and shared row helpers. Completed: see the pass 7 report above.",
         optimize: "Measure row rebuilds, broad notifications and layout recomputation during tab switching and dragging.",
         proof: "App auxiliary_windows/hosted_pointer; runtime sidebar/tab_strip/tidy tests; both layouts and private windows in a running app.",
       },
@@ -561,7 +637,7 @@
           [app + "prompts", "prompts/"],
         ],
         review:
-          "Review one pane at a time, including Site Controls. Check shared form/sheet helpers, capability fallbacks, preference writes and Settings/Import single-window behavior.",
+          "Review one pane at a time, including Site Controls. Check shared form/sheet helpers, capability fallbacks, preference writes and Settings/Import single-window behavior. Completed: see the pass 8 report above.",
         optimize: "Remove remaining duplicated controls only when focus, disabled state, accessibility and layout match.",
         proof: "Settings navigation/onboarding tests; every pane and sheet, DNS and What's Sent on first open; native permission flows.",
       },
@@ -575,7 +651,7 @@
           [runtime + "menu_lists.rs", "menu_lists.rs"],
         ],
         review:
-          "Review History, Bookmarks, Downloads and search separately. Check favicon miss invalidation, history deletion, open-tab icons, query races and cancellation. Follow up from pass 1: downloads use the shared private-context profile, but visibility and late-event filtering still compare individual window space IDs.",
+          "Review History, Bookmarks, Downloads and search separately. Check favicon miss invalidation, history deletion, open-tab icons, query races and cancellation. The private-context download visibility and late-event follow-up from pass 1 was addressed in pass 3.",
         optimize: "Measure filtering/sorting and cache growth; check virtual-list behavior with large libraries.",
         proof: "History/bookmark/download/library/menu integration tests; delayed favicon delivery and deletion in the app.",
       },
