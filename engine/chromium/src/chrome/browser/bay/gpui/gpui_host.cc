@@ -21,6 +21,7 @@
 #include "chrome/browser/bay/public/nn_engine.h"
 #include "chrome/browser/bay/desktop/document_store.h"
 #include "chrome/browser/bay/desktop/host_session.h"
+#include "chrome/browser/bay/desktop/library_files.h"
 #include "chrome/browser/bay/desktop/page_services.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_placement.h"
@@ -238,11 +239,18 @@ void PageCommand(void* host,
   }
   const auto name = Text(command);
   PageResponse done = base::BindOnce(
-      [](base::WeakPtr<Host> host, uint64_t token, const std::string& json) {
-        if (host)
-          host->Complete(token, json);
+      [](base::WeakPtr<Host> host, uint64_t token, bool capture,
+         const std::string& json) {
+        if (host && host->Complete(token, json))
+          return;
+        if (capture) {
+          const auto result = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+          const auto* image = result ? result->FindDict("value") : nullptr;
+          if (image)
+            LibraryFiles::DiscardCapture(*image);
+        }
       },
-      owner.GetWeakPtr(), token);
+      owner.GetWeakPtr(), token, name == "captureImage");
   if (name == "focus") {
     native->FocusPage(lease);
     std::move(done).Run("{\"value\":null}");
@@ -655,13 +663,14 @@ uint64_t Host::AddReply(HostWindow* window,
   replies_.emplace(token, Reply{window, lease, reply, context});
   return token;
 }
-void Host::Complete(uint64_t token, const std::string& json) {
+bool Host::Complete(uint64_t token, const std::string& json) {
   auto it = replies_.find(token);
   if (it == replies_.end())
-    return;
+    return false;
   const auto reply = it->second;
   replies_.erase(it);
   reply.callback(reply.context, Borrow(json));
+  return true;
 }
 void Host::WindowDetached(HostWindow* window) {
   std::vector<uint64_t> cancel;

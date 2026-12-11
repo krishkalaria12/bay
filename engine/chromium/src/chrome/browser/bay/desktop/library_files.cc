@@ -104,4 +104,24 @@ void LibraryFiles::StoreCapture(std::string base64, StoredImage done) {
       std::move(done));
 }
 
+// static
+void LibraryFiles::DiscardCapture(const base::DictValue& image) {
+  const auto* text = image.FindString("path");
+  const auto media = MediaDirectory();
+  if (!text || media.empty())
+    return;
+  const auto path = base::FilePath::FromUTF8Unsafe(*text);
+  const auto cache = media.AppendASCII(kCacheFolder);
+  if (!path.IsAbsolute() || path.ReferencesParent() || path.DirName() != cache ||
+      path.Extension() != FILE_PATH_LITERAL(".png") ||
+      !base::Uuid::ParseLowercase(
+           path.BaseName().RemoveExtension().AsUTF8Unsafe()).is_valid())
+    return;
+  base::ThreadPool::PostTask(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+      base::BindOnce([](base::FilePath path) { base::DeleteFile(path); }, path));
+}
+
 }  // namespace bay
