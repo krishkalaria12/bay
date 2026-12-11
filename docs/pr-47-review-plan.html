@@ -559,6 +559,66 @@
       </p>
     </details>
 
+    <details>
+      <summary>Pass 11 report: browser import and native secrets</summary>
+      <p>Committed locally: <code>c40409b5a</code>, <code>cd1a710c0</code>, <code>9ad262efe</code>, <code>5baa0b4d9</code>. Not pushed.</p>
+      <ul>
+        <li>
+          Arc imports only profiles represented by selected spaces. Replacing an existing space requires affirmative confirmation; Escape imports into a new
+          space.
+        </li>
+        <li>
+          Unsupported authentication types retain explicit metadata and failure counts instead of becoming HTML passwords. Non-HTML credentials stay out of the
+          phone-sync password export.
+        </li>
+        <li>
+          Malformed UTF-8 and unfinished quoted password CSV fail without changing secrets. Safari exports read bounded chunks with cancellation, with limits of
+          512 MiB per archive, 256 MiB per decoded file, 512 MiB decoded total and 8192 entries. Bookmark titles scan tags lazily.
+        </li>
+        <li>
+          A cookie domain stays in one native call, up to 1000 cookies; larger groups fail before cookie writes. Replacement counts reflect successful
+          deletions, and ambiguous deletion replies trigger a scope check before importing.
+        </li>
+        <li>
+          Missing Safe Storage keys and invalid profile-path UTF-8 cannot become empty password snapshots. Keychain replacement updates existing items and adds
+          only when the item is absent, preserving old secrets on failure.
+        </li>
+      </ul>
+      <p>
+        Fixture regressions cover selection, cancellation, malformed credentials, export bounds, cookie batching, locked snapshots, paths and Keychain status
+        handling. Native Chromium compilation and real OS secret-store/import acceptance remain open; no personal profiles or OS secrets were used.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 12 report: sync engine, encryption and mobile compatibility</summary>
+      <p>Committed locally: <code>4f2a48941</code>, <code>1254cc041</code>. Not pushed.</p>
+      <ul>
+        <li>
+          Synced pins move between spaces with their list, group, folder and page-profile ownership intact. Source-space tombstones cannot remove a pin already
+          moved to its destination. Source windows keep their space and load a saved successor when needed.
+        </li>
+        <li>
+          Remote Boost changes commit through the live document, disk and native refresh together. Late local edits and deletions remain available for the next
+          sync cycle.
+        </li>
+        <li>
+          Incoming password changes preserve a local deletion made after extraction. Malformed visible bookmark records reject application before changing the
+          tree.
+        </li>
+        <li>Queued store, engine and network work becomes invalid when quitting begins, including after a canceled quit resumes the worker.</li>
+      </ul>
+      <p>
+        Batched import, runtime, state, secrets, sync-engine and app regressions passed. Strict Clippy, Rust formatting, lint, typecheck and repository
+        formatting passed. Review found no additional confirmed encryption or mobile wire-format defect. Concurrent live pin records claiming different
+        destination spaces retain the existing application-order policy; no protocol winner was introduced.
+      </p>
+      <p>
+        Phone/desktop pairing, native engine writes, platform secret stores, offline reconnect and release acceptance still need platform execution. The Rust
+        app checks use the no-engine configuration.
+      </p>
+    </details>
+
     <h2>Review order</h2>
     <p class="quiet">
       Each row is a bounded review topic. Open it for starting files, questions, candidate optimizations and available checks. These checks are references, not
@@ -603,7 +663,7 @@
       </p>
     </details>
     <footer>
-      Passes 1–10 have been reviewed and committed locally. Passes 11 onward, performance measurements and runtime acceptance are still open. Source links stay
+      Passes 1–12 have been reviewed and committed locally. Passes 13 onward, performance measurements and runtime acceptance are still open. Source links stay
       pinned to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
@@ -760,7 +820,7 @@
           [runtime + "import_apply.rs", "import_apply.rs"],
         ],
         review:
-          "Discovery/read/unlock first, writes second, UI last. Check Keychain/DPAPI/Secret Service/KWallet, Safari/Dia, extension discovery, empty sources, site-preserving cookie batches and rejected UTF-8.",
+          "Discovery/read/unlock first, writes second, UI last. Check Keychain/DPAPI/Secret Service/KWallet, Safari/Dia, extension discovery, empty sources, site-preserving cookie batches and rejected UTF-8. Completed: see the pass 11 report above.",
         optimize: "Measure database snapshots, decryption and batch size. Preserve retry safety, replacement counts and secret redaction.",
         proof: "Import wire/apply and secret tests; fixture profiles, locked/corrupt/empty sources and destination counts on each desktop.",
       },
@@ -774,7 +834,7 @@
           ["packages/mobile-core", "mobile-core/"],
         ],
         review:
-          "Check adapters, mirror/worker ordering, vault/password handling, tombstones, conflict resolution, key/phrase formats and cross-device schema compatibility. Include desktop/sync_passwords.cc and packages/sync changes.",
+          "Check adapters, mirror/worker ordering, vault/password handling, tombstones, conflict resolution, key/phrase formats and cross-device schema compatibility. Include desktop/sync_passwords.cc and packages/sync changes. Completed: see the pass 12 report above.",
         optimize: "Measure repeated document writes, reconciliation scans and transport batching under retries.",
         proof: "Sync mirror/engine tests and mobile-core tests; phone/desktop pairing, offline edits, reconnect and encrypted fixture compatibility.",
       },
