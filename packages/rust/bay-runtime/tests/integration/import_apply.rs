@@ -203,3 +203,28 @@ fn passwords_go_by_the_site_they_sign_in_to() {
         ]
     );
 }
+
+#[test]
+fn http_authentication_realms_are_rejected_without_becoming_html_passwords() {
+    let passwords = password_import(&json!([
+        {"url": "https://router.example/", "realm": "Router", "username": "admin", "password": "fixture-auth"},
+        {"url": "https://router.example/login", "realm": "https://router.example/", "username": "admin", "password": "fixture-html"},
+        {"url": "https://router.example/login", "realm": "https administration", "username": "admin", "password": "fixture-auth-2"},
+        {"url": "https://router.example/", "realm": "", "httpAuth": true, "username": "admin", "password": "fixture-auth-empty"},
+        {"url": "https://router.example/", "realm": "https://router.example/", "httpAuth": true, "username": "admin", "password": "fixture-auth-url"},
+        {"url": "https://router.example/", "httpAuth": true, "username": "admin", "password": "fixture-auth-no-realm"},
+        {"url": "https://empty.example/", "realm": "Router", "username": "admin", "password": ""},
+    ]));
+    assert_eq!(
+        passwords.rows,
+        [(
+            "https://router.example".into(),
+            "admin".into(),
+            "fixture-html".into()
+        )]
+    );
+    assert_eq!(passwords.unsupported, 5);
+    // Saving the one supported HTML credential must still leave the password import failed.
+    assert!(passwords.rows.len() < passwords.expected());
+    assert_eq!(passwords.expected(), 6);
+}

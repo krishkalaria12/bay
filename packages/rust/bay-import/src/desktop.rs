@@ -585,6 +585,7 @@ pub fn engine_passwords(
         .map(|items| {
             items
                 .iter_mut()
+                .filter(|item| item["httpAuth"] != true)
                 .map(|item| {
                     let origin = item
                         .get("realm")
@@ -1203,6 +1204,40 @@ mod tests {
         assert_eq!(
             engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
             Value::Null
+        );
+    }
+
+    #[test]
+    fn engine_password_sync_excludes_http_auth_without_losing_matching_html_logins() {
+        let profile = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let db = rusqlite::Connection::open(profile.path().join("Login Data")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT,
+                password_value BLOB, scheme INTEGER);
+             INSERT INTO logins VALUES ('https://router.example/', 'https://router.example/',
+                'admin', CAST('fixture-basic-auth' AS BLOB), 1);
+             INSERT INTO logins VALUES ('https://router.example/login', 'https://router.example/',
+                'admin', CAST('fixture-html' AS BLOB), 0);
+             INSERT INTO logins VALUES ('https://digest.example/', 'https://digest.example/Realm',
+                'admin', CAST('fixture-digest-auth' AS BLOB), 2);",
+        )
+        .unwrap();
+        let mut unlock = Unlock {
+            key: None,
+            unsealed_is_plain: true,
+            opener: None,
+        };
+        let passwords = engine_passwords(profile.path(), &mut unlock, Cancel(&stop)).unwrap();
+        assert_eq!(
+            passwords,
+            json!([{
+                "origin": "https://router.example/",
+                "url": "https://router.example/login",
+                "username": "admin",
+                "password": "fixture-html",
+                "created": 0.0,
+            }])
         );
     }
 }

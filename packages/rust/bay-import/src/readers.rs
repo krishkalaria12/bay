@@ -305,6 +305,9 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
             let value = get(column);
             if !value.is_empty() {
                 credential.insert(key.into(), json!(value));
+                if key == "realm" {
+                    credential.insert("httpAuth".into(), json!(true));
+                }
             }
         }
         for (key, column) in numbers {
@@ -819,6 +822,18 @@ mod tests {
             "unsupported"
         );
         assert_eq!(parse_passwords_csv("").unwrap_err().code, "unreadable");
+    }
+
+    #[test]
+    fn csv_http_realms_are_marked_even_when_they_look_like_urls() {
+        let rows = parse_passwords_csv(
+            "url,username,password,httpRealm\nhttps://router.example/,admin,fixture-auth,https://router.example/\nhttps://router.example/login,admin,fixture-html,\n",
+        )
+        .unwrap();
+        assert_eq!(rows[0]["realm"], "https://router.example/");
+        assert_eq!(rows[0]["httpAuth"], true);
+        assert!(rows[1].get("realm").is_none());
+        assert!(rows[1].get("httpAuth").is_none());
     }
 
     #[test]
