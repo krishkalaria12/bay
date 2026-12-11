@@ -34,6 +34,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "io-std", "io-util", "net", "time", "process", "signal", "sync", "fs"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+toml_edit = "0.25"
 url = "2"
 
 [target.'cfg(unix)'.dependencies]
