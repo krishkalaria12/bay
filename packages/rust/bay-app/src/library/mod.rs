@@ -111,6 +111,24 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     cx.refresh_windows();
 }
 
+/// Commits a synced edit before exposing it to local editors and the engine.
+pub fn sync_boosts(cx: &mut App, edit: bay_sync_engine::BoostsWork) -> bool {
+    start(cx);
+    let Some(dir) = data_dir() else { return false };
+    let state = cx.global_mut::<LibraryState>();
+    if state.boosts_error.is_some() {
+        return false;
+    }
+    let mut next = state.boosts.clone();
+    if !edit(&mut next.0) || next.save(&dir).is_err() {
+        return false;
+    }
+    state.boosts = next;
+    crate::platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
+    cx.refresh_windows();
+    true
+}
+
 /// The window a Library command acts in: the one given, else the frontmost; never a private one, which says so
 /// (libraryWindow).
 fn library_window(shell: &Entity<Shell>, window_id: Option<&str>, cx: &mut App) -> Option<String> {

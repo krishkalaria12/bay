@@ -13,6 +13,9 @@ mod pinned;
 mod settings;
 mod spaces;
 
+#[cfg(test)]
+mod apply_tests;
+
 use std::sync::Arc;
 
 use bay_state::JsNumber;

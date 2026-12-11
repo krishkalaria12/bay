@@ -28,6 +28,9 @@ mod platform {
 #[path = "../src/platform/menus/wire.rs"]
 mod wire;
 
+#[path = "../src/sync/dispatch.rs"]
+mod sync_dispatch;
+
 #[cfg(any(
     target_os = "windows",
     target_os = "linux",

@@ -47,6 +47,10 @@ impl Host for TestHost {
         self.with(work);
     }
 
+    fn change_boosts(&self, _work: crate::BoostsWork) -> bool {
+        false
+    }
+
     fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
         self.engine_calls
             .lock()
