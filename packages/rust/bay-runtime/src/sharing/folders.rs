@@ -147,7 +147,7 @@ pub fn parse_link(name: &str, text: &str) -> Option<Link> {
     let mut title = title_of(name);
     let url = match format {
         LinkFormat::Webloc => {
-            let lower = text.to_lowercase();
+            let lower = text.to_ascii_lowercase();
             let key = lower.find("<key>")?;
             let after_key = &lower[key..];
             let close = after_key.find("</key>")?;
@@ -554,6 +554,19 @@ mod tests {
                 "{format:?}"
             );
         }
+    }
+
+    #[test]
+    fn webloc_unicode_urls_keep_their_original_byte_offsets() {
+        let url = format!("https://example.com/{}", "İȺ".repeat(40));
+        let link = Link {
+            url,
+            title: "Unicode".into(),
+        };
+        assert_eq!(
+            parse_link("Unicode.webloc", &link_text(&link, LinkFormat::Webloc)),
+            Some(link)
+        );
     }
 
     #[test]
