@@ -12,7 +12,9 @@ use futures::channel::oneshot;
 use gpui::AsyncApp;
 use serde_json::{Value, json};
 
-use super::{Answer, MAX_FETCHES, MODEL, NOTIFY_EVERY, current, save, settings_of, with_live};
+use super::{
+    Answer, MAX_FETCHES, MODEL, NOTIFY_EVERY, change_saved, current, settings_of, with_live,
+};
 
 /// The page a command runs on, as the plugin sees it: `{url, title}` or null.
 pub(super) fn command_page(b: &Browser, window_id: &str, tab_id: Option<&str>) -> Value {
@@ -190,8 +192,8 @@ pub(super) async fn execute(
                 .unwrap_or(Value::Null)
         })),
         Call::StorageSet { key, value } => {
-            let saved = MODEL.with_borrow_mut(|m| {
-                let mut next = m.saved.storage.get(id).cloned().unwrap_or_default();
+            change_saved(|saved| {
+                let mut next = saved.storage.get(id).cloned().unwrap_or_default();
                 if value.is_null() {
                     next.remove(&key);
                 } else {
@@ -203,10 +205,9 @@ pub(super) async fn execute(
                         MAX_STORAGE / 1024 / 1024
                     ));
                 }
-                m.saved.storage.insert(id.to_owned(), next);
-                Ok(m.saved.clone())
+                saved.storage.insert(id.to_owned(), next);
+                Ok(())
             })?;
-            save(&saved);
             Ok(Value::Null)
         }
         Call::Notify { message } => {

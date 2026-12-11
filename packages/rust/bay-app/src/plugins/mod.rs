@@ -69,6 +69,8 @@ struct Running {
 struct Model {
     shell: Option<Entity<Shell>>,
     saved: Saved,
+    /// A failed initial read blocks changes so empty defaults cannot replace the existing document.
+    saved_error: Option<String>,
     loaded: bool,
     entries: Vec<Entry>,
     /// Folders in the plugins folder Bay can't run, and why.
@@ -105,12 +107,25 @@ fn secret_job<T: Send + 'static>(
     queue.run(cx.background_executor(), job)
 }
 
-fn save(saved: &Saved) {
-    let Some(dir) = data_dir() else { return };
-    let text = serde_json::to_string(saved).unwrap_or_default();
-    if let Err(error) = dir.write(host::DOC, &text) {
-        eprintln!("bay: plugins.json couldn't be saved: {error}");
-    }
+fn writable() -> Result<(), String> {
+    MODEL.with_borrow(|m| m.saved_error.clone().map_or(Ok(()), Err))
+}
+
+/// Persist the candidate before exposing it to the plugin, its settings pane or native side effects.
+fn change_saved<R>(edit: impl FnOnce(&mut Saved) -> Result<R, String>) -> Result<R, String> {
+    MODEL.with_borrow_mut(|m| {
+        if let Some(error) = &m.saved_error {
+            return Err(error.clone());
+        }
+        let mut next = m.saved.clone();
+        let value = edit(&mut next)?;
+        let dir = data_dir().ok_or("The plugin data folder isn't available")?;
+        let text = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        dir.write(host::DOC, &text)
+            .map_err(|e| format!("Couldn't save plugins.json: {e}"))?;
+        m.saved = next;
+        Ok(value)
+    })
 }
 
 fn post(id: &str, message: &Value) {
@@ -200,11 +215,15 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         m.generation
     });
     let started = id.clone();
-    services::call("plugins.start", &json!({ "id": id }), move |answer| {
-        if answer != Value::Bool(true) && current(&started, generation) {
-            stop_one(&started, Status::Failed, Some("This Bay can't run plugins"));
-        }
-    });
+    services::call(
+        "plugins.start",
+        &json!({ "id": id, "generation": generation }),
+        move |answer| {
+            if answer != Value::Bool(true) && current(&started, generation) {
+                stop_one(&started, Status::Failed, Some("This Bay can't run plugins"));
+            }
+        },
+    );
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(Duration::from_millis(READY_MS))
@@ -278,12 +297,21 @@ pub fn reload(cx: &mut App) {
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     set_plugin_sources(live_source);
     let saved = data_dir()
-        .and_then(|d| d.read(host::DOC).ok().flatten())
-        .map_or_else(Saved::default, |t| Saved::read(Some(&t)));
+        .ok_or_else(|| "The plugin data folder isn't available".to_owned())
+        .and_then(|d| d.read(host::DOC).map_err(|e| e.to_string()))
+        .and_then(|text| Saved::read(text.as_deref()).map_err(|e| e.to_string()));
+    let (saved, saved_error) = match saved {
+        Ok(saved) => (saved, None),
+        Err(error) => (
+            Saved::default(),
+            Some(format!("Couldn't read plugins.json: {error}")),
+        ),
+    };
     let secret_jobs = crate::live::SecretQueue::start(cx);
     MODEL.with_borrow_mut(|m| {
         m.shell = Some(shell.clone());
         m.saved = saved;
+        m.saved_error = saved_error;
         m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
             || crate::kill_switches::off("plugins");
         m.secret_jobs = secret_jobs;
@@ -314,7 +342,11 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
     let Some(id) = payload.get("id").and_then(Value::as_str) else {
         return;
     };
-    if !MODEL.with_borrow(|m| m.running.contains_key(id)) {
+    if !MODEL.with_borrow(|m| {
+        m.running
+            .get(id)
+            .is_some_and(|p| host::current_event(payload, p.generation))
+    }) {
         return;
     }
     match name {
@@ -500,7 +532,13 @@ pub fn loaded() -> bool {
 
 /// The folders in the plugins folder Bay can't run, and why.
 pub fn problems() -> Vec<(String, String)> {
-    MODEL.with_borrow(|m| m.problems.clone())
+    MODEL.with_borrow(|m| {
+        let mut problems = m.problems.clone();
+        if let Some(error) = &m.saved_error {
+            problems.push((host::DOC.to_owned(), error.clone()));
+        }
+        problems
+    })
 }
 
 /// The plugins whose contributions show: turned on, and not failed (activePlugins).
@@ -554,32 +592,43 @@ fn manifest_of(id: &str) -> Result<Manifest, String> {
 
 /// Turns a plugin on (starting it with its current files, even if its manifest didn't change) or off.
 pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
-    let saved = MODEL.with_borrow_mut(|m| {
-        m.saved.enabled.insert(id.to_owned(), enabled);
-        m.saved.clone()
-    });
-    save(&saved);
+    if let Err(error) = change_saved(|saved| {
+        saved.enabled.insert(id.to_owned(), enabled);
+        Ok(())
+    }) {
+        eprintln!("bay: plugin {id} wasn't changed: {error}");
+        return;
+    }
     stop_one(id, Status::Off, None);
     reload(cx);
 }
 
 /// Removes a plugin, its files, settings, secrets and storage (deletePlugin).
 pub fn delete(id: &str, cx: &mut App) {
-    stop_one(id, Status::Off, None);
-    let (accounts, saved) = MODEL.with_borrow_mut(|m| {
-        let mut keys: BTreeSet<String> = m
-            .saved
+    let keys = MODEL.with_borrow(|m| {
+        m.saved
             .secrets
             .get(id)
             .into_iter()
             .flatten()
             .cloned()
-            .collect();
-        for (plugin_id, key) in m.secret_gens.keys() {
-            if plugin_id == id {
-                keys.insert(key.clone());
-            }
-        }
+            .chain(
+                m.secret_gens
+                    .keys()
+                    .filter(|(plugin, _)| plugin == id)
+                    .map(|(_, key)| key.clone()),
+            )
+            .collect::<BTreeSet<_>>()
+    });
+    if let Err(error) = change_saved(|saved| {
+        saved.forget(id);
+        Ok(())
+    }) {
+        eprintln!("bay: plugin {id} wasn't removed: {error}");
+        return;
+    }
+    stop_one(id, Status::Off, None);
+    let accounts = MODEL.with_borrow_mut(|m| {
         let mut accounts = Vec::with_capacity(keys.len());
         for key in keys {
             *m.secret_gens
@@ -587,8 +636,7 @@ pub fn delete(id: &str, cx: &mut App) {
                 .or_default() += 1;
             accounts.push(secret_account(id, &key));
         }
-        m.saved.forget(id);
-        (accounts, m.saved.clone())
+        accounts
     });
     if !accounts.is_empty() {
         let store = Secrets::for_process();
@@ -601,7 +649,6 @@ pub fn delete(id: &str, cx: &mut App) {
             cx,
         ));
     }
-    save(&saved);
     if let Some(root) = root() {
         bay_plugins::files::remove(&root, id);
     }
@@ -617,21 +664,21 @@ pub fn set_setting(id: &str, key: &str, value: Value, cx: &mut App) -> Result<()
         .find(|s| s.key == key)
         .and_then(|s| protocol::setting_value(s, &value))
         .ok_or("That isn't a value this setting takes")?;
-    let saved = MODEL.with_borrow_mut(|m| {
-        m.saved
+    change_saved(|saved| {
+        saved
             .settings
             .entry(id.to_owned())
             .or_default()
             .insert(key.to_owned(), value);
-        m.saved.clone()
-    });
-    save(&saved);
+        Ok(())
+    })?;
     settings_changed(id, cx);
     Ok(())
 }
 
 /// Keeps a secret setting in the keychain; None forgets it (setPluginSecret).
 pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Result<(), String> {
+    writable()?;
     let manifest = manifest_of(id)?;
     if !manifest
         .settings
@@ -658,18 +705,19 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
             return;
         }
         cx.update(|cx| {
-            let saved = MODEL.with_borrow_mut(|m| {
+            let current = MODEL.with_borrow(|m| {
                 let current = m.secret_gens.get(&(id.clone(), key.clone())) == Some(&generation);
                 let exists = m.entries.iter().any(|e| e.manifest.id == id);
-                if !current || !exists {
-                    return None;
-                }
-                m.saved.mark_secret(&id, &key, has_secret);
-                Some(m.saved.clone())
+                current && exists
             });
-            if let Some(saved) = saved {
-                save(&saved);
-                settings_changed(&id, cx);
+            if current {
+                match change_saved(|saved| {
+                    saved.mark_secret(&id, &key, has_secret);
+                    Ok(())
+                }) {
+                    Ok(()) => settings_changed(&id, cx),
+                    Err(error) => eprintln!("bay: plugin {id}'s {key} wasn't saved: {error}"),
+                }
             }
         });
     })
@@ -945,6 +993,7 @@ pub fn describe() -> Value {
         json!({
             "halted": m.halted,
             "loaded": m.loaded,
+            "savedError": m.saved_error,
             "plugins": m.entries.iter().map(|e| json!({
                 "id": e.manifest.id,
                 "enabled": e.enabled,
