@@ -651,39 +651,56 @@ fn string_array(value: Option<&Value>) -> Vec<String> {
 
 /// A scratch folder for one space's copied database, removed when the read is done.
 struct Work {
-    path: PathBuf,
+    directory: tempfile::TempDir,
 }
 
 impl Work {
     fn new() -> Result<Self, String> {
-        let base =
-            std::env::temp_dir().join(format!("bay-history-{}-{}", std::process::id(), unique()));
-        std::fs::create_dir_all(&base).map_err(|error| error.to_string())?;
-
-        Ok(Self { path: base })
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("bay-history-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let directory = builder.tempdir().map_err(|error| error.to_string())?;
+        Ok(Self { directory })
     }
 
     fn path(&self) -> &Path {
-        &self.path
+        self.directory.path()
     }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn unique() -> u128 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    COUNTER.fetch_add(1, Ordering::SeqCst) as u128
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_work_directories_are_exclusive_private_and_removed_after_use() {
+        let first = Work::new().unwrap();
+        let second = Work::new().unwrap();
+        let path = first.path().to_owned();
+        assert_ne!(path, second.path());
+        assert!(
+            !std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        std::fs::write(path.join("History"), b"private fixture").unwrap();
+        drop(first);
+        assert!(!path.exists());
+        assert!(second.path().is_dir());
+    }
 
     #[test]
     fn history_counts_only_visits_inside_the_requested_window() {
