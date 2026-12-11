@@ -118,6 +118,10 @@ chromium win,linux chromium-test-support-upstream-api.patch
 # Adaptive Dark Mode: chrome/browser/bay/nn_adaptive_dark.cc's hook darkens a page at paint time (Blink's
 # DarkModeFilter) and makes it prefer dark, so a page with its own dark style shows that instead.
 chromium all chromium-adaptive-dark-web-content.patch
+# The PDF viewer as Bay draws it: the document's name opens the viewer's menu, zoom has its own, the sidebar shows
+# thumbnails or the outline under a page count, and the Draw panel floats over the page; all in the browser's light or
+# dark palette. Open in Preview (Open in Default App off the Mac) goes through pdfViewerPrivate.openExternally.
+chromium all chromium-pdf-open-externally.patch
 
 layer mac,win,linux,android engine/shared
 layer all engine/chromium
