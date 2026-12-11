@@ -89,6 +89,15 @@ void DesktopServices::CancelMenu() {
 #endif
 }
 
+void DesktopServices::RecordFileDrop(std::vector<base::FilePath> paths) {
+  dropped_files_.clear();
+  dropped_at_ = base::TimeTicks();
+  if (closing_ || !context_.is_window() || !context_.window())
+    return;
+  dropped_files_ = std::move(paths);
+  dropped_at_ = base::TimeTicks::Now();
+}
+
 DesktopServices::DesktopServices(HostContext context, EventSink events)
     : context_(std::move(context)), events_(std::move(events)) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -261,6 +270,8 @@ base::ListValue DesktopServices::SupportedMethods(bool window) {
   }
 #endif
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  if (window)
+    methods.Append("BayLocalFiles.acceptDrop");
   for (auto& value : LocalFileGrants::SupportedMethods()) {
     if (window || value.GetString() != "BayLocalFiles.reconnect")
       methods.Append(std::move(value));
@@ -427,6 +438,42 @@ void DesktopServices::LocalFilesCall(const std::string& method,
   const std::string relative = Text(args, 1);
   const base::TaskTraits disk = {base::MayBlock(),
                                  base::TaskPriority::USER_VISIBLE};
+  if (method == "acceptDrop") {
+    // Consume before disk work, so retries cannot reuse a trusted gesture.
+    auto files = std::exchange(dropped_files_, {});
+    const auto dropped_at = std::exchange(dropped_at_, base::TimeTicks());
+    if (!context_.is_window() || !context_.window() || files.empty() ||
+        dropped_at.is_null() ||
+        base::TimeTicks::Now() - dropped_at > base::Minutes(2)) {
+      std::move(callback).Run(
+          Failure("drop_unavailable", "No recent file drop belongs to this window"));
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, disk,
+        base::BindOnce(
+            [](std::vector<base::FilePath> paths) {
+              base::ListValue granted;
+              base::ListValue errors;
+              for (const auto& path : paths) {
+                auto file = LocalFileGrants::Get().Grant(path, std::nullopt);
+                if (file)
+                  granted.Append(std::move(*file));
+                else
+                  errors.Append("Couldn't access a dropped file");
+              }
+              return base::Value(base::DictValue()
+                                     .Set("files", std::move(granted))
+                                     .Set("errors", std::move(errors)));
+            },
+            std::move(files)),
+        base::BindOnce(
+            [](Response reply, base::Value result) {
+              std::move(reply).Run(Success(std::move(result)));
+            },
+            std::move(callback)));
+    return;
+  }
   if (method == "reconnect") {
     const auto* kind = args.size() > 1 ? &args[1] : nullptr;
     shell_ui_->PickLocalFileGrant(

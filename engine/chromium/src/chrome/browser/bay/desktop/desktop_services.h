@@ -8,8 +8,10 @@
 #include <string>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "bay/core/nn_shell_menu_types.h"
 #include "build/build_config.h"
@@ -49,6 +51,8 @@ class DesktopServices final {
   // Forwarded to ShellUI, which may be created later, for its popups.
   void SetMenuActionFactory(MenuActionFactory factory);
   void CancelMenu();
+  // Browser-only ingress: paths from an actual OS drop, never service arguments.
+  void RecordFileDrop(std::vector<base::FilePath> paths);
   static base::ListValue SupportedMethods(bool window);
   static bool SupportsMethod(const std::string& module,
                              const std::string& method);
@@ -83,6 +87,8 @@ class DesktopServices final {
   std::vector<base::OnceClosure> ready_callbacks_;
   uint64_t next_request_ = 0;
   std::map<uint64_t, Response> pending_;
+  std::vector<base::FilePath> dropped_files_;
+  base::TimeTicks dropped_at_;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   std::unique_ptr<ShellAccessibility> accessibility_;
   std::unique_ptr<ShellAppearance> appearance_;

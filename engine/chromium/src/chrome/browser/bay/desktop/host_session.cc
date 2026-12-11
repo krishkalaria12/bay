@@ -510,6 +510,10 @@ void HostSession::CancelMenu() {
   if (desktop_services_)
     desktop_services_->CancelMenu();
 }
+void HostSession::RecordFileDrop(std::vector<base::FilePath> paths) {
+  if (context_.is_window() && context_.window())
+    desktop_services().RecordFileDrop(std::move(paths));
+}
 void HostSession::PrepareDesktopServices(base::OnceClosure ready) {
   desktop_services().Prepare(std::move(ready));
 }

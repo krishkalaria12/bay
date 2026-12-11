@@ -394,8 +394,13 @@ pub fn dropped(shell: &Entity<Shell>, window_id: &str, paths: Vec<String>, cx: &
         Some(window) => window.space_id.clone(),
         None => return,
     };
+    let parent = services::ServiceParent::capture(cx, Some(&w));
+    let (to, answer) = futures::channel::oneshot::channel();
+    crate::platform::files::accept_drop(parent, paths, move |result| {
+        let _ = to.send(result);
+    });
     cx.spawn(async move |cx| {
-        let answer = ask("localFiles.grant", json!({ "paths": paths })).await;
+        let answer = answer.await.unwrap_or_default();
         let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
         let granted: Vec<FileDescriptor> = answer["files"]
             .as_array()
