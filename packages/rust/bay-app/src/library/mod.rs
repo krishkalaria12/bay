@@ -346,7 +346,13 @@ pub(crate) fn downloads_dir() -> Option<PathBuf> {
 pub(crate) fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
     let stem: String = name
         .chars()
-        .map(|c| if matches!(c, '/' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let stem = if stem.trim().is_empty() {
         "Image".to_owned()
