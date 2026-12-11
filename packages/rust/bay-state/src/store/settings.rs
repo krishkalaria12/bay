@@ -248,6 +248,7 @@ impl Settings {
             .and_then(normalize_link_destination);
         let value = destination.map_or(Value::Null, |d| link_destination_value(&d));
         self.0.insert("externalLinkDefault".into(), value);
+        super::adaptive_dark::normalize(self);
     }
 }
 

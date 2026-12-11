@@ -46,6 +46,8 @@
   "bookmarksBar": "never",
   "hideBookmarksBarImport": false,
   "appearance": "auto",
+  "adaptiveDarkMode": false,
+  "adaptiveDarkModeSites": {},
   "density": "comfortable",
   "windowMaterial": "solid",
   "addressBar": "sidebar",

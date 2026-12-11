@@ -6,6 +6,7 @@
 //! anything. Maps keep their insertion order, as a JavaScript object's string keys do, and removing keeps the rest in
 //! order, so every "the first group holding this tab" finds the same group.
 
+pub mod adaptive_dark;
 mod bookmarks;
 mod engines;
 mod folders;
@@ -553,8 +554,13 @@ impl Browser {
 
     /// Changes settings, as `updateSettings` does with the fields it's given.
     pub fn update_settings(&mut self, patch: impl IntoIterator<Item = (String, Value)>) {
+        let mut adaptive_dark = false;
         for (key, value) in patch {
+            adaptive_dark |= adaptive_dark::KEYS.contains(&key.as_str());
             self.settings.0.insert(key, value);
+        }
+        if adaptive_dark {
+            adaptive_dark::normalize(&mut self.settings);
         }
     }
 }
