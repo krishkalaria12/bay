@@ -175,9 +175,7 @@ impl Editor {
             MenuItem::separator(),
             MenuItem::action("delete", "Delete Boost…").symbol("trash"),
         ]);
-        let Some(origin) =
-            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window)
-        else {
+        let Some(origin) = self.shell.read(cx).menu_parent(&self.window) else {
             return;
         };
         let this = cx.weak_entity();

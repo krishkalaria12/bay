@@ -149,8 +149,7 @@ pub fn folder_items(folder_id: &str) -> Vec<MenuItem> {
 
 /// Shows a folder's menu at the pointer and runs the choice.
 pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: &mut App) {
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
+    let Some(origin) = shell.read(cx).menu_parent(window_id) else {
         return;
     };
     let weak = shell.downgrade();
@@ -303,8 +302,7 @@ pub fn item_menu(
     tab: Option<&str>,
     cx: &mut App,
 ) {
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
+    let Some(origin) = shell.read(cx).menu_parent(window_id) else {
         return;
     };
     let items = item_items(folder_id, item, tab);

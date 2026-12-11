@@ -94,6 +94,10 @@ pub enum Inbound {
         target_os = "linux",
         feature = "chromium-host-tests"
     ))]
+    #[cfg_attr(
+        all(target_os = "macos", feature = "chromium-host-tests"),
+        allow(dead_code)
+    )]
     BarMenu(crate::platform::menu_bar::MenuReply),
     #[cfg(any(
         target_os = "windows",
@@ -186,6 +190,7 @@ pub fn kick_tick() {
 #[cfg(target_os = "macos")]
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     use_dev_data_dir();
+    crate::host_hooks::install_hooks();
     host::run(args, launch)
 }
 
@@ -262,7 +267,7 @@ pub(crate) fn launch() {
         crate::chrome_tabs::start(&shell, cx);
         crate::window::start_switcher_capture(&shell, cx);
         crate::cli::start(&shell, cx);
-        host::integration::start(&shell, cx);
+        crate::desktop::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
         crate::kill_switches::start(&shell, cx);
         crate::plugins::start(&shell, cx);
@@ -688,6 +693,11 @@ impl Shell {
 
     /// The page view of the tab, if it has one.
     /// A browser window's engine window.
+    /// Where a menu for browser window `window_id` attaches: its GPUI window and native window.
+    pub(crate) fn menu_parent(&self, window_id: &str) -> Option<host::menus::MenuParent> {
+        host::menus::MenuParent::for_browser(self.window_handle(window_id)?, self.chrome(window_id))
+    }
+
     pub fn chrome(&self, window_id: &str) -> Option<&ChromeWindow> {
         self.open.get(window_id).map(|o| &o.chrome)
     }
@@ -961,7 +971,7 @@ impl Shell {
         let Some(tab) = self.store.tabs.get(tab_id) else {
             return;
         };
-        let Some(parent) = crate::platform::menus::MenuParent::for_browser(self, window_id) else {
+        let Some(parent) = self.menu_parent(window_id) else {
             return;
         };
         let Some(origin) = self.window_handle(window_id) else {
@@ -1146,7 +1156,7 @@ impl Shell {
         crate::media::follow(self);
         crate::translate::follow(self, cx);
         crate::prompts::follow(self, cx);
-        host::integration::follow(self, cx);
+        crate::desktop::follow(self, cx);
         crate::profile_cleanup::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self
@@ -1797,7 +1807,7 @@ impl Shell {
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
                 crate::media::page_event(self, &tab_id, &name, &payload, cx);
-                host::integration::page_event(self, &tab_id, &name, &payload, cx);
+                crate::desktop::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
                 let swipe = matches!(event, PageEvent::Swipe { .. });
@@ -1949,7 +1959,7 @@ impl Shell {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
-                host::integration::set_active(active);
+                crate::desktop::set_active(active);
                 if !active {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
@@ -2067,7 +2077,7 @@ impl Shell {
         match event.kind {
             WindowEventKind::Focus => {
                 self.windows.focused(&mut self.store, &id);
-                host::integration::window_focused(cx);
+                crate::desktop::window_focused(cx);
             }
             WindowEventKind::Frame => self.windows.moved(&mut self.store, &id, event.frame),
             WindowEventKind::Close => {
@@ -2186,7 +2196,7 @@ impl Shell {
         // The calendar's reads and alert, and the sweep of the call groups.
         if !self.quitting {
             changed |= crate::calendar::tick(&mut self.store, cx);
-            host::integration::tick();
+            crate::desktop::tick();
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {
@@ -2531,7 +2541,7 @@ impl Shell {
                     "mac" => {
                         let (entity, request) = (cx.entity(), command.clone());
                         cx.defer(move |cx| {
-                            let answer = host::integration::dev(&request, &entity, cx);
+                            let answer = crate::desktop::dev(&request, &entity, cx);
                             eprintln!("bay-dev mac: {answer}");
                         });
                         Some(Ok(serde_json::Value::Null))

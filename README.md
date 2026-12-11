@@ -290,7 +290,8 @@ Some things to know:
 
 - **Desktop UI** lives in `crates/ui/bay-app`, with portable orchestration in `bay-runtime` and
   saved browser state in `bay-state`. The desktop uses GPUI.
-- **Native adapters** live in `crates/platform/bay-engine`, `packages/*/ios` and the Chromium host.
+- **Native adapters** live in `crates/platform/bay-engine`, `crates/ui/bay-platform` (GPUI on each desktop's
+  windows and services), `packages/*/ios` and the Chromium host.
   Rebuild the app after changing Rust, Swift or Objective-C++.
 - **Engine code is mirrored.** Edit `engine/<layer>/src` in this repo, never the Chromium tree:
   `apply.sh` copies the repo's copy in, and `apply.sh --check` fails when the two drift apart.
@@ -309,8 +310,8 @@ tools described in [BUILDING.md](BUILDING.md).
 crates/               One Cargo workspace (root Cargo.toml); layers in ARCHITECTURE.md
   core/               Portable data work: the shared core (bay-core), state, sync, blocker, import, lists, plugins
   app/                The desktop app's headless orchestration: runtime, sync engine, the engine's interface
-  platform/           OS and engine adapters: Chromium/NNCore, GPUI hosting, secrets
-  ui/                 The GPUI desktop app and its widgets
+  platform/           OS and engine adapters: Chromium/NNCore, secrets
+  ui/                 The GPUI desktop app, its widgets, and its host adapters (bay-platform)
   ffi/                The C libraries the native hosts link
   tools/              The bay CLI, the dev harness, UniFFI's generator, xtask
 third_party/          adblock-rust and GPUI crates with Bay's changes

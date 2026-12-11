@@ -216,9 +216,7 @@ impl BookmarksPage {
             MenuItem::separator(),
             MenuItem::action("import", "Import Bookmarks…"),
         ];
-        let Some(origin) =
-            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window_id)
-        else {
+        let Some(origin) = self.shell.read(cx).menu_parent(&self.window_id) else {
             return;
         };
         let this = cx.weak_entity();
@@ -278,9 +276,7 @@ impl BookmarksPage {
             BookmarkNode::Url { url, .. } => Some(url.clone()),
             BookmarkNode::Folder { .. } => None,
         };
-        let Some(origin) =
-            crate::platform::menus::MenuParent::for_browser(self.shell.read(cx), &self.window_id)
-        else {
+        let Some(origin) = self.shell.read(cx).menu_parent(&self.window_id) else {
             return;
         };
         let this = cx.weak_entity();

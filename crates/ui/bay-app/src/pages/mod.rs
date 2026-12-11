@@ -544,8 +544,7 @@ pub fn window_menu(
     cx: &mut App,
     chosen: impl FnOnce(&Entity<Shell>, &str, Option<&str>, &mut App) + 'static,
 ) {
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
+    let Some(origin) = shell.read(cx).menu_parent(window_id) else {
         return;
     };
     let (weak, window_id) = (shell.downgrade(), window_id.to_owned());
@@ -566,7 +565,7 @@ pub(crate) fn window_menu_result(
     cx: &mut App,
     chosen: impl FnOnce(&Entity<Shell>, &str, Option<&str>, &mut App) + 'static,
 ) {
-    let origin = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id);
+    let origin = shell.read(cx).menu_parent(window_id);
     let (shell, window_id) = (shell.clone(), window_id.to_owned());
     let finish = move |answer: crate::platform::menus::MenuResult, cx: &mut App| {
         let choice = answer.ok().flatten();

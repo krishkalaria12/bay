@@ -133,8 +133,7 @@ pub fn split_menu(shell: &Entity<Shell>, window: &str, tab: &str, cx: &mut App) 
         MenuItem::separator(),
         MenuItem::action("close", "Close Pane"),
     ]);
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window)
-    else {
+    let Some(origin) = shell.read(cx).menu_parent(window) else {
         return;
     };
     // A window shows its active tab's whole split, so a partner pane can still name another window as its own.

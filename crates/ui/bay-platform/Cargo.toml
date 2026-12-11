@@ -1,0 +1,43 @@
+[package]
+name = "bay-platform"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The desktop app's host adapters: GPUI attached to the engine's windows and the native services the app's features use, macOS over NNCore and Swift, Windows and Linux over the Chromium host. The app gives its own callbacks through `hooks`."
+
+# Like bay-app, this links Chrome's framework, which loads only from inside the app bundle.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+bay-core.workspace = true
+bay-engine.workspace = true
+bay-runtime.workspace = true
+bay-state.workspace = true
+bay-widgets.workspace = true
+futures = "0.3"
+gpui.workspace = true
+gpui_renderer_wgpu.workspace = true
+raw-window-handle = "0.6"
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bay-secrets.workspace = true
+gpui_platform_linux.workspace = true
+gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+
+[features]
+chromium-host-tests = ["bay-engine/chromium-host-tests"]
+
+[lints]
+workspace = true

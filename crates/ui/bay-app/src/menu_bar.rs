@@ -248,7 +248,12 @@ impl MenuBar {
                 if !self.windows.contains_key(id)
                     && let Some(origin) = handles(id)
                     && let Some(native) =
-                        crate::platform::menu_bar::NativeBar::capture(id, origin, &self.sender)
+                        crate::platform::menu_bar::NativeBar::capture(id, origin, {
+                            let sender = self.sender.clone();
+                            move |reply| {
+                                let _ = sender.unbounded_send(Inbound::BarMenu(reply));
+                            }
+                        })
                 {
                     self.windows
                         .insert(id.clone(), (native, BarState::default()));

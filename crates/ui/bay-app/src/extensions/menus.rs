@@ -35,8 +35,7 @@ fn show_menu(
         return;
     };
     let profile = model::extension_profile(&shell.read(cx).store, Some(window_id));
-    let Some(origin) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
+    let Some(origin) = shell.read(cx).menu_parent(window_id) else {
         return;
     };
     let (weak, window_id) = (shell.downgrade(), window_id.to_owned());

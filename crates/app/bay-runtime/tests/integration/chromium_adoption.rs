@@ -1,6 +1,6 @@
 //! Pure store/plan regressions for the Chromium adapter. No native host is loaded.
 #[allow(dead_code)]
-#[path = "../../../../ui/bay-app/src/platform/adoption.rs"]
+#[path = "../../../../ui/bay-platform/src/adoption.rs"]
 mod adoption;
 use adoption::{Offer, PrivateMove};
 use bay_runtime::{PageOp, Pages};

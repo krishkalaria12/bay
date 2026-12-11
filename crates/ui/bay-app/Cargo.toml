@@ -25,6 +25,7 @@ bay-core.workspace = true
 bay-engine.workspace = true
 bay-import.workspace = true
 bay-live.workspace = true
+bay-platform.workspace = true
 bay-plugins.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true
@@ -60,7 +61,7 @@ gpui_platform_linux.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
 
 [features]
-chromium-host-tests = ["bay-engine/chromium-host-tests"]
+chromium-host-tests = ["bay-engine/chromium-host-tests", "bay-platform/chromium-host-tests"]
 
 [lints]
 workspace = true

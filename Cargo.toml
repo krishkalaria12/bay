@@ -45,6 +45,7 @@ bay-sync-engine = { path = "crates/app/bay-sync-engine" }
 bay-engine = { path = "crates/platform/bay-engine" }
 bay-secrets = { path = "crates/platform/bay-secrets" }
 bay-app = { path = "crates/ui/bay-app" }
+bay-platform = { path = "crates/ui/bay-platform" }
 bay-widgets = { path = "crates/ui/bay-widgets" }
 bay-desktop = { path = "crates/ffi/bay-desktop" }
 bay-dev = { path = "crates/tools/bay-dev" }

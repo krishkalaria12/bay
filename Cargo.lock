@@ -786,6 +786,7 @@ dependencies = [
  "bay-engine",
  "bay-import",
  "bay-live",
+ "bay-platform",
  "bay-plugins",
  "bay-runtime",
  "bay-secrets",
@@ -965,6 +966,27 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bay-core",
+ "bay-engine",
+ "bay-runtime",
+ "bay-secrets",
+ "bay-state",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "gpui_platform_linux",
+ "gpui_renderer_wgpu",
+ "raw-window-handle",
  "serde_json",
 ]
 

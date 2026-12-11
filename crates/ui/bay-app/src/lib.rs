@@ -1,8 +1,9 @@
 //! Bay's existing GPUI app, store and runtime, shared by desktop host entry points.
 //!
 //! The macOS binary calls `run` on the process's main thread. Chromium owns the event loop and
-//! invokes the app after engine startup. Native hosting is isolated in `platform`; UI modules call
-//! capability adapters selected for each desktop.
+//! invokes the app after engine startup. Native hosting is isolated in bay-platform (re-exported as
+//! `platform`); UI modules call capability adapters selected for each desktop, and `host_hooks` gives it the app's
+//! callbacks.
 
 mod a11y;
 mod adaptive_dark;
@@ -24,6 +25,7 @@ mod engine;
 mod extensions;
 mod feedback;
 mod frames;
+mod host_hooks;
 mod icon_grid;
 mod import;
 mod kill_switches;
@@ -62,7 +64,7 @@ mod translate;
 mod updates;
 mod window;
 
-pub mod platform;
+pub use bay_platform as platform;
 
 /// Runs the app on the process's main thread and returns Chromium's exit code after shutdown.
 ///

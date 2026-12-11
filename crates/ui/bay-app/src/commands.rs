@@ -1133,7 +1133,7 @@ fn queue_popup(
     items: Vec<bay_widgets::MenuItem>,
     action: PopupAction,
 ) {
-    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell, window) else {
+    let Some(parent) = shell.menu_parent(window) else {
         return;
     };
     let Some(origin) = shell.window_handle(window) else {

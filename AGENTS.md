@@ -13,7 +13,8 @@ Write logic once for macOS, Windows and Linux (docs/shared-desktop-core-plan.htm
 - Platform-neutral data work in native code (parsing, crypto, file formats, list bookkeeping) goes in a crate in
   `crates/core`, linked through `bay-desktop`; check it against shared fixtures.
 - Desktop UI logic lives in `crates/ui/bay-app` with GPUI; portable state and orchestration live in
-  `bay-state` and `bay-runtime`. The phone apps use their native UI and shared mobile Rust core.
+  `bay-state` and `bay-runtime`. Each desktop's host adapters (macOS over NNCore, Windows/Linux over the Chromium
+  host) live in `crates/ui/bay-platform`, which calls the app back only through `bay_platform::hooks`. The phone apps use their native UI and shared mobile Rust core.
 - Only OS calls (Keychain, DPAPI, Secret Service, pickers) stay per platform, kept thin.
 - Portable data crates receive network results, scheduling, unlocked secrets and the current time from their host.
   App and CLI runtime layers own those effects. A portable crate may read and write its own files in a folder the host names.

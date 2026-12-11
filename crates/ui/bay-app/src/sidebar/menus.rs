@@ -19,8 +19,7 @@ pub(super) fn open_popup(
     cx: &mut App,
     done: impl FnOnce(&Entity<Shell>, &str, String, &mut App) + 'static,
 ) {
-    let Some(parent) = crate::platform::menus::MenuParent::for_browser(shell.read(cx), window_id)
-    else {
+    let Some(parent) = shell.read(cx).menu_parent(window_id) else {
         return;
     };
     let Some(origin) = shell.read(cx).window_handle(window_id) else {
