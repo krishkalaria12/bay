@@ -3,7 +3,6 @@
 #include "chrome/browser/bay/desktop/notifications.h"
 #include "chrome/browser/bay/desktop/shell_appearance.h"
 #include "chrome/browser/bay/desktop/shell_clipboard.h"
-#include "chrome/browser/bay/desktop/shell_ui.h"
 
 #include <windows.h>
 
@@ -236,10 +235,6 @@ bool PlatformServices::DispatchPlatformModule(const std::string& module,
         Failure("initialization_failed", "Bay native services are not ready"));
     return true;
   }
-  if (!shell_ui_)
-    shell_ui_ = std::make_unique<ShellUI>();
-  if (shell_ui_->Dispatch(context_, module, method, args, callback))
-    return true;
   if (module == "BayApp" &&
       Notifications::Get().Dispatch(context_, method, args, callback))
     return true;

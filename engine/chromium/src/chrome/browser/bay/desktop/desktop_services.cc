@@ -328,6 +328,8 @@ bool DesktopServices::DispatchImpl(const std::string& module,
                                    const base::ListValue& args,
                                    Response& response) {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+  if (shell_ui_->Dispatch(context_, module, method, args, response))
+    return true;
   if (module == "BayLocalFiles" || module == "BaySharedFolders") {
     if (context_.is_window() && !context_.window()) {
       std::move(response).Run(
@@ -355,7 +357,6 @@ bool DesktopServices::DispatchImpl(const std::string& module,
   if (default_browser_->Dispatch(module, method, args, response) ||
       autostart_->Dispatch(module, method, args, response) ||
       app_services_->Dispatch(module, method, args, response) ||
-      shell_ui_->Dispatch(context_, module, method, args, response) ||
       ShellAppearance::Dispatch(context_, module, method, args, response) ||
       ShellClipboard::Dispatch(module, method, args, response) ||
       files_->Dispatch(module, method, args, response))
