@@ -13,14 +13,6 @@ pub fn base32(data: &[u8]) -> String {
     BASE32_NOPAD.encode(data).to_ascii_lowercase()
 }
 
-/// A tag: 16 bytes in base32, the length every chain, scope and file name has.
-pub fn is_tag(name: &str) -> bool {
-    name.len() == 26
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
-}
-
 pub fn base64(data: &[u8]) -> String {
     STANDARD.encode(data)
 }
@@ -53,6 +45,7 @@ pub fn from_base64(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bay_sync_protocol::is_tag;
 
     #[test]
     fn base32_is_lowercase_and_unpadded() {

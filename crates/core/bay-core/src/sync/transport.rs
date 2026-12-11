@@ -4,20 +4,21 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::http::{Relay, RelayError};
 use bay_sync::SyncKeys;
 use bay_sync::from_base64;
+use bay_sync_protocol::{self as wire, Health, Ids, ReadAnswer, path};
 
 /// The protocol this code speaks (apps/sync-relay/README.md).
-pub const RELAY_PROTOCOL: u32 = 1;
+pub const RELAY_PROTOCOL: u32 = wire::VERSION;
 
 /// Names asked for in one read.
 const READ_BATCH: usize = 200;
 
-/// Names removed in one request.
-const REMOVE_BATCH: usize = 500;
+/// Names removed in one request: as many as the relay takes.
+const REMOVE_BATCH: usize = wire::MAX_IDS;
 
 /// What a scope holds: the files this device hasn't read yet, and every name there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,40 +50,11 @@ pub trait Transport: Send + Sync {
     async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError>;
 }
 
-#[derive(Deserialize)]
-struct Ids {
-    ids: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct IdsRef<'a> {
-    ids: &'a [String],
-}
-
-#[derive(Deserialize)]
-struct ReadFile {
-    id: String,
-    data: String,
-}
-
-#[derive(Deserialize)]
-struct ReadAnswer {
-    files: Vec<ReadFile>,
-    missing: Vec<String>,
-    later: Vec<String>,
-}
-
 /// A chain's version, which changes with every write, and its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, uniffi::Record)]
 pub struct ChainState {
     pub version: u64,
     pub size: u64,
-}
-
-#[derive(Deserialize)]
-struct Health {
-    ok: bool,
-    v: u32,
 }
 
 pub struct RelayTransport {
@@ -102,16 +74,16 @@ impl RelayTransport {
     }
 
     fn chain(&self) -> String {
-        format!("/v1/chains/{}", self.keys.chain_tag)
+        path::chain(&self.keys.chain_tag)
     }
 
     fn scope_path(&self, scope: &str) -> String {
-        format!("{}/scopes/{}", self.chain(), self.keys.scope_tag(scope))
+        path::scope(&self.keys.chain_tag, &self.keys.scope_tag(scope))
     }
 
     /// Whether the relay answers and speaks this code's protocol.
     pub async fn answers(&self) -> bool {
-        matches!(self.relay.json::<Health>("GET", "/v1/health", &[], None).await, Ok(health) if health.ok && health.v == RELAY_PROTOCOL)
+        matches!(self.relay.json::<Health>("GET", path::HEALTH, &[], None).await, Ok(health) if health.ok && health.v == RELAY_PROTOCOL)
     }
 
     /// Writes a file under a name it already has.
@@ -191,7 +163,10 @@ impl Transport for RelayTransport {
         let mut wanted: Vec<String> = ids.into_iter().filter(|id| !skip.contains(id)).collect();
         while !wanted.is_empty() {
             let rest = wanted.split_off(wanted.len().min(READ_BATCH));
-            let body = serde_json::to_vec(&IdsRef { ids: &wanted }).expect("ids serialize");
+            let body = serde_json::to_vec(&Ids {
+                ids: wanted.clone(),
+            })
+            .expect("ids serialize");
             let answer: ReadAnswer = self
                 .relay
                 .json(
@@ -225,7 +200,10 @@ impl Transport for RelayTransport {
             ("content-type", "application/json"),
         ];
         for batch in ids.chunks(REMOVE_BATCH) {
-            let body = serde_json::to_vec(&IdsRef { ids: batch }).expect("ids serialize");
+            let body = serde_json::to_vec(&Ids {
+                ids: batch.to_vec(),
+            })
+            .expect("ids serialize");
             self.relay
                 .empty(
                     "POST",

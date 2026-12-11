@@ -84,6 +84,7 @@ jobs:
               - ".github/workflows/ci.yml"
             sync_relay:
               - "apps/sync-relay/**"
+              - "crates/core/bay-sync-protocol/**"
               - "Cargo.*"
               - ".github/workflows/ci.yml"
             content_blocker:
@@ -199,9 +200,9 @@ jobs:
           cache-on-failure: true
       - name: Format, lint and tests
         run: |
-          cargo fmt --check -p bay-sync-relay
-          cargo clippy --locked -p bay-sync-relay --all-targets -- -D warnings
-          cargo test --locked -p bay-sync-relay
+          cargo fmt --check -p bay-sync-relay -p bay-sync-protocol
+          cargo clippy --locked -p bay-sync-relay -p bay-sync-protocol --all-targets -- -D warnings
+          cargo test --locked -p bay-sync-relay -p bay-sync-protocol
       - name: Worker target
         run: cargo check --locked -p bay-sync-relay --target wasm32-unknown-unknown
 

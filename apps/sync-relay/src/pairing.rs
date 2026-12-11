@@ -6,11 +6,10 @@
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::json;
 use worker::*;
 
 use crate::chain::{params, text};
-use crate::protocol::{self, Envelope, Wait};
+use crate::protocol::{self, BoxAnswer, Envelope, Wait};
 use crate::util;
 
 /// A box lives this long.
@@ -22,9 +21,6 @@ const MAX_READS: i64 = 20;
 /// One address asking no faster than people pair: a hundred a minute is noise, not a device joining.
 pub const HITS: i64 = 100;
 pub const HITS_WINDOW: i64 = 60 * 1000;
-
-/// The code a device shows, stretched to the box's name.
-const PAIR: &str = "/v1/pair/";
 
 /// A moment, as the storage API's alarm takes it: a timestamp, not an offset from now.
 fn when(millis: i64) -> Result<ScheduledTime> {
@@ -176,7 +172,7 @@ impl DurableObject for Pairing {
         let path = request.path();
 
         // POST /v1/pair {box, pub}: a new device waits under its code. A live box belongs to whoever posted it first.
-        if path == "/v1/pair" {
+        if path == protocol::path::PAIR {
             if request.method() != Method::Post {
                 return util::fail(405, "bad", None);
             }
@@ -218,7 +214,7 @@ impl DurableObject for Pairing {
             return util::empty();
         }
 
-        let boxed = path.strip_prefix(PAIR).unwrap_or("");
+        let boxed = protocol::path::box_of(&path).unwrap_or("");
 
         if !protocol::is_box(boxed) {
             return util::fail(400, "bad", None);
@@ -240,7 +236,10 @@ impl DurableObject for Pairing {
         // GET /v1/pair/{box}: the waiting key, and the envelope once it's there.
         if request.method() == Method::Get {
             if row.envelope.is_none() {
-                return util::json(&json!({ "pub": row.key }));
+                return util::json(&BoxAnswer {
+                    key: row.key,
+                    envelope: None,
+                });
             }
 
             if row.reads >= MAX_READS {
@@ -254,7 +253,10 @@ impl DurableObject for Pairing {
                 params(vec![text(boxed)]),
             )?;
 
-            return util::json(&json!({ "pub": row.key, "envelope": row.envelope }));
+            return util::json(&BoxAnswer {
+                key: row.key,
+                envelope: row.envelope,
+            });
         }
 
         // PUT /v1/pair/{box} {envelope}: the chain's key, sealed to the waiting key. Once.

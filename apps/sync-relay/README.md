@@ -6,14 +6,15 @@ scope, each named by an HMAC. The relay keeps those same files, by those same na
 folder in the cloud. The pairing boxes after Yab's (`sync-server/src/pairing.ts`, Apache-2.0) hand the key to a new
 device.
 
-The Worker is Rust (`workers-rs`), in this directory:
+The Worker is Rust (`workers-rs`), a crate in the repo's Cargo workspace:
 
 - `src/lib.rs`: the router. `GET /v1/health` answers `{"ok":true,"v":1}`.
 - `src/chain.rs`: one Durable Object (SQLite) per chain: its claim, its files in 1 MB parts, a version that changes
   with every write.
 - `src/pairing.rs`: the ten-minute pairing boxes, one object for all of them.
-- `src/protocol.rs`: names, secrets, digests, base64, request bodies and routing, kept apart from the Workers API so
-  `cargo test` runs them on any machine.
+- `src/protocol.rs`: the relay's side of the wire, kept apart from the Workers API so `cargo test` runs it on any
+  machine: secrets, digests and base64 here; paths, names, limits and the request and answer bodies come from
+  `crates/core/bay-sync-protocol`, which the phones' and computers' sync (`bay-core`, `bay-sync`) use too.
 
 Deployed as `bay-sync`: <https://bay-sync.codewithkrish12.workers.dev>.
 

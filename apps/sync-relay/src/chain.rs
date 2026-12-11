@@ -177,7 +177,7 @@ impl Chain {
         self.bump()
     }
 
-    fn read(&self, scope: &str, ids: &[String]) -> Result<serde_json::Value> {
+    fn read(&self, scope: &str, ids: &[String]) -> Result<protocol::ReadAnswer> {
         let sql = self.state.storage().sql();
         let mut files = Vec::with_capacity(ids.len());
         let mut missing = Vec::new();
@@ -223,11 +223,18 @@ impl Chain {
                 }
             }
 
-            files.push(json!({ "id": id, "data": protocol::base64(&data) }));
+            files.push(protocol::ReadFile {
+                id: id.clone(),
+                data: protocol::base64(&data),
+            });
             bytes += size;
         }
 
-        Ok(json!({ "files": files, "missing": missing, "later": later }))
+        Ok(protocol::ReadAnswer {
+            files,
+            missing,
+            later,
+        })
     }
 
     fn remove(&self, scope: &str, ids: &[String]) -> Result<()> {

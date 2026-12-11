@@ -34,6 +34,7 @@ icu_collator.workspace = true
 zip.workspace = true
 bay-adblock = { workspace = true, optional = true }
 bay-sync.workspace = true
+bay-sync-protocol.workspace = true
 
 [features]
 # The content blocker's C functions, linked into this library for iOS (plan D16). Android's engine carries its own.

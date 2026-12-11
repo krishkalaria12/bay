@@ -10,6 +10,7 @@ on:
       - "rust-toolchain.toml"
       - "crates/core/bay-core/**"
       - "crates/core/bay-sync/**"
+      - "crates/core/bay-sync-protocol/**"
       - "crates/core/bay-adblock/**"
       - "crates/tools/uniffi-bindgen/**"
       - "third_party/adblock/**"
@@ -24,6 +25,7 @@ on:
       - "rust-toolchain.toml"
       - "crates/core/bay-core/**"
       - "crates/core/bay-sync/**"
+      - "crates/core/bay-sync-protocol/**"
       - "crates/core/bay-adblock/**"
       - "crates/tools/uniffi-bindgen/**"
       - "third_party/adblock/**"
@@ -64,6 +66,8 @@ jobs:
               - "rust-toolchain.toml"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
+              - "crates/core/bay-sync-protocol/**"
+      - "crates/core/bay-sync-protocol/**"
               - "crates/core/bay-adblock/**"
               - "crates/tools/uniffi-bindgen/**"
               - "third_party/adblock/**"
@@ -74,6 +78,8 @@ jobs:
               - "rust-toolchain.toml"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
+              - "crates/core/bay-sync-protocol/**"
+      - "crates/core/bay-sync-protocol/**"
               - "crates/core/bay-adblock/**"
               - "crates/tools/uniffi-bindgen/**"
               - "third_party/adblock/**"
@@ -86,6 +92,8 @@ jobs:
               - "rust-toolchain.toml"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
+              - "crates/core/bay-sync-protocol/**"
+      - "crates/core/bay-sync-protocol/**"
               - "crates/core/bay-adblock/**"
               - "crates/tools/uniffi-bindgen/**"
               - "third_party/adblock/**"
@@ -115,11 +123,11 @@ jobs:
           shared-key: mobile-core-linux
           cache-on-failure: true
       - name: Format
-        run: cargo fmt --check -p bay-core -p bay-sync -p bay-adblock -p uniffi-bindgen
+        run: cargo fmt --check -p bay-core -p bay-sync -p bay-sync-protocol -p bay-adblock -p uniffi-bindgen
       - name: Lint
-        run: cargo clippy --locked -p bay-core -p bay-sync -p bay-adblock -p uniffi-bindgen --all-targets -- -D warnings
+        run: cargo clippy --locked -p bay-core -p bay-sync -p bay-sync-protocol -p bay-adblock -p uniffi-bindgen --all-targets -- -D warnings
       - name: Tests
-        run: cargo nextest run --locked -p bay-core -p bay-sync -p bay-adblock --no-tests=pass
+        run: cargo nextest run --locked -p bay-core -p bay-sync -p bay-sync-protocol -p bay-adblock --no-tests=pass
       # BayTokens.swift and BayTokens.kt are written from packages/design's tokens.json and icons.json.
       - name: Design tokens are current
         run: node packages/design/scripts/build-design.mjs --check

@@ -849,6 +849,7 @@ dependencies = [
  "async-trait",
  "bay-adblock",
  "bay-sync",
+ "bay-sync-protocol",
  "fancy-regex",
  "getrandom 0.4.3",
  "hex",
@@ -1038,6 +1039,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "bay-sync-protocol",
  "bip39",
  "data-encoding",
  "getrandom 0.4.3",
@@ -1078,10 +1080,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-sync-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bay-sync-relay"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bay-sync-protocol",
  "chrono",
  "futures-util",
  "reqwest",

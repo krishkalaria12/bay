@@ -6,7 +6,6 @@
 //! The relay never sees the code: it's stretched by PBKDF2, and HKDF of that names the box, tags the waiting key (so a
 //! relay that swaps in a key of its own fails the tag) and salts the envelope's key.
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -15,6 +14,7 @@ use zeroize::Zeroizing;
 use super::http::{Relay, RelayError};
 use bay_sync::{NONCE, hkdf32, hmac_sha256, open_gcm, random_bytes, seal_gcm};
 use bay_sync::{base64, from_base64};
+use bay_sync_protocol::{BoxAnswer, Envelope, Wait, path};
 
 /// The code's letters: no 0, O, 1 or I, which read alike.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -97,26 +97,6 @@ fn join_key(shared: &[u8], salt: &[u8; 32], sender: &[u8], receiver: &[u8]) -> Z
     ))
 }
 
-#[derive(Serialize)]
-struct Wait<'a> {
-    #[serde(rename = "box")]
-    box_name: &'a str,
-    #[serde(rename = "pub")]
-    public: String,
-}
-
-#[derive(Deserialize)]
-struct BoxBody {
-    #[serde(rename = "pub")]
-    public: String,
-    envelope: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Envelope {
-    envelope: String,
-}
-
 const JSON: (&str, &str) = ("content-type", "application/json");
 
 /// What a waiting device finds when it looks in its box.
@@ -166,11 +146,11 @@ impl Waiting {
             let stretched = stretch(&code);
             let tag = pub_tag(&stretched.tag_key, public.as_bytes());
             let body = serde_json::to_vec(&Wait {
-                box_name: &stretched.box_name,
-                public: base64(&[public.as_bytes(), &tag[..]].concat()),
+                at: stretched.box_name.clone(),
+                key: base64(&[public.as_bytes(), &tag[..]].concat()),
             })
             .expect("the wait request serializes");
-            let response = relay.send("POST", "/v1/pair", &[JSON], Some(body)).await?;
+            let response = relay.send("POST", path::PAIR, &[JSON], Some(body)).await?;
             if (200..300).contains(&response.status) {
                 let digits = check_digits(&code, public.as_bytes());
                 return Ok(Self {
@@ -193,12 +173,7 @@ impl Waiting {
     pub async fn poll(&self) -> Result<Poll, RelayError> {
         let response = self
             .relay
-            .send(
-                "GET",
-                &format!("/v1/pair/{}", self.stretched.box_name),
-                &[],
-                None,
-            )
+            .send("GET", &path::pair_box(&self.stretched.box_name), &[], None)
             .await?;
         if response.status == 404 {
             return Ok(Poll::Expired);
@@ -210,7 +185,7 @@ impl Waiting {
             status: response.status,
             code: "envelope".into(),
         };
-        let body: BoxBody = serde_json::from_slice(&response.body).map_err(|_| unreadable())?;
+        let body: BoxAnswer = serde_json::from_slice(&response.body).map_err(|_| unreadable())?;
         let Some(envelope) = body.envelope else {
             return Ok(Poll::Waiting);
         };
@@ -260,12 +235,7 @@ impl Joining {
     pub async fn find(code: &str, relay: Relay) -> Result<Result<Self, FindProblem>, RelayError> {
         let stretched = stretch(code);
         let response = relay
-            .send(
-                "GET",
-                &format!("/v1/pair/{}", stretched.box_name),
-                &[],
-                None,
-            )
+            .send("GET", &path::pair_box(&stretched.box_name), &[], None)
             .await?;
         if response.status == 404 {
             return Ok(Err(FindProblem::NotFound));
@@ -273,14 +243,13 @@ impl Joining {
         if !(200..300).contains(&response.status) {
             return Err(Relay::refusal(&response));
         }
-        let Ok(body) = serde_json::from_slice::<BoxBody>(&response.body) else {
+        let Ok(body) = serde_json::from_slice::<BoxAnswer>(&response.body) else {
             return Ok(Err(FindProblem::NotVerified));
         };
         if body.envelope.is_some() {
             return Ok(Err(FindProblem::Taken));
         }
-        let Some(posted) = from_base64(&body.public).filter(|posted| posted.len() == KEY + TAG)
-        else {
+        let Some(posted) = from_base64(&body.key).filter(|posted| posted.len() == KEY + TAG) else {
             return Ok(Err(FindProblem::NotVerified));
         };
         let (public, tag) = posted.split_at(KEY);
@@ -315,7 +284,7 @@ impl Joining {
         self.relay
             .empty(
                 "PUT",
-                &format!("/v1/pair/{}", self.stretched.box_name),
+                &path::pair_box(&self.stretched.box_name),
                 &[JSON],
                 Some(body),
             )

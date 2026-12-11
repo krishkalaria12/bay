@@ -13,9 +13,6 @@ use crate::protocol as wire;
 pub use crate::chain::{MAX_CHAIN, MAX_FILE};
 pub use crate::pairing::{HITS, HITS_WINDOW};
 
-/// The relay's protocol version: a device that speaks another says so instead of syncing.
-pub const PROTOCOL: u64 = 1;
-
 #[event(fetch)]
 pub async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     if request.method() == Method::Options {
@@ -28,15 +25,18 @@ pub async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response
 async fn route(request: Request, env: &Env) -> Result<Response> {
     let path = request.path();
 
-    if path == "/v1/health" && request.method() == Method::Get {
-        return util::json(&serde_json::json!({ "ok": true, "v": PROTOCOL }));
+    if path == wire::path::HEALTH && request.method() == Method::Get {
+        return util::json(&wire::Health {
+            ok: true,
+            v: wire::VERSION,
+        });
     }
 
-    if path == "/v1/pair" || path.starts_with("/v1/pair/") {
+    if path == wire::path::PAIR || wire::path::box_of(&path).is_some() {
         return forward(env, "PAIRING", "pairing", request).await;
     }
 
-    if let Some(chain) = wire::chain_of(&path) {
+    if let Some(chain) = wire::path::chain_of(&path) {
         if !wire::is_tag(chain) {
             return util::fail(400, "bad", Some("chain"));
         }

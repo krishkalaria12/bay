@@ -89,6 +89,7 @@ val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
     sources.from(
         repo.resolve("crates/core/bay-core"),
         repo.resolve("crates/core/bay-sync"),
+        repo.resolve("crates/core/bay-sync-protocol"),
         repo.resolve("crates/tools/uniffi-bindgen"),
         repo.resolve("Cargo.toml"),
         repo.resolve("rust-toolchain.toml"),
