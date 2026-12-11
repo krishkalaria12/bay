@@ -1266,10 +1266,6 @@ impl Shell {
                 WindowOp::Focus { id } => {
                     if let Some(open) = self.open.get(&id) {
                         open.chrome.focus();
-                    } else if let Some(at) = pending(&id, &mut opens) {
-                        opens[at].spec.focus = true;
-                    } else if let Some(late) = self.opening.get_mut(&id) {
-                        late.focus = true;
                     }
                 }
             }
@@ -2772,7 +2768,6 @@ fn log_unhandled(effect: &bay_state::store::Effect) {
 struct Late {
     title: Option<String>,
     profile: Option<(String, Vec<String>)>,
-    focus: bool,
 }
 
 /// A window to open once the shell's update is over, with the profiles to show in it.
@@ -2807,6 +2802,9 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         profile,
         private_moves,
     } = pending;
+    if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
+        return;
+    }
     let chrome = {
         let store = &shell.read(cx).store;
         let tab = spec
@@ -2860,7 +2858,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
 /// Shows a window GPUI has opened (or gives it up), and hands it to the shell.
 fn opened(
     shell: &Entity<Shell>,
-    mut spec: WindowSpec,
+    spec: WindowSpec,
     private_moves: Vec<host::adoption::PrivateMove>,
     chrome: ChromeWindow,
     handle: gpui::Result<gpui::WindowHandle<BrowserWindow>>,
@@ -2869,18 +2867,23 @@ fn opened(
     let late = shell
         .update(cx, |shell, _| shell.opening.remove(&spec.id))
         .unwrap_or_default();
+    if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
+        if let Ok(handle) = handle {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        chrome.close();
+        return;
+    }
     if let Some(title) = &late.title {
         chrome.set_title(title);
     }
     if let Some((profile, neighbours)) = &late.profile {
         chrome.set_profile(profile, neighbours);
     }
-    spec.focus |= late.focus;
     let handle = match handle {
         Ok(handle) => handle,
         Err(error) => {
             eprintln!("bay: GPUI couldn't draw in the engine's window: {error:#}");
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
             chrome.close();
             failed_window(shell, &spec.id, &private_moves, cx);
             return;
@@ -2925,7 +2928,7 @@ fn opened(
         })
         .detach();
     }
-    chrome.show(spec.focus);
+    chrome.show(shell.read(cx).store.ui.focused_window_id.as_deref() == Some(spec.id.as_str()));
     shell.update(cx, |shell, cx| {
         if shell.store.windows.contains_key(&spec.id) {
             shell.open.insert(
