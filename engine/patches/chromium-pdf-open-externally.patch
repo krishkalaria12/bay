@@ -111,7 +111,7 @@
  
  // Check if the current URL is allowed based on a list of allowlisted domains.
  bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
-@@ -386,4 +395,96 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
+@@ -386,4 +395,97 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
    return RespondNow(NoArguments());
  }
  
@@ -158,7 +158,8 @@
 +  if (!process.IsValid()) {
 +    return false;
 +  }
-+  base::EnsureProcessGetsReaped(std::move(process));
++  // `open` hands the file to Launch Services and exits at once; this reaps it.
++  base::EnsureProcessTerminated(std::move(process));
 +  return true;
 +}
 +#endif  // BUILDFLAG(IS_MAC)

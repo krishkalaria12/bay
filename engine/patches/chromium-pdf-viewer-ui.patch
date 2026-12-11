@@ -281,7 +281,7 @@
 +  --bay-pdf-separator: rgba(0, 0, 0, 0.08);
 +  --bay-pdf-field: rgba(0, 0, 0, 0.045);
 +  --bay-pdf-field-border: rgba(0, 0, 0, 0.1);
-+  --bay-pdf-menu: rgba(255, 255, 255, 0.96);
++  --bay-pdf-menu: #fff;
 +  --bay-pdf-panel: rgba(250, 250, 250, 0.94);
 +  --bay-pdf-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1),
 +      0 10px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06);
@@ -305,7 +305,7 @@
 +    --bay-pdf-separator: rgba(255, 255, 255, 0.09);
 +    --bay-pdf-field: rgba(255, 255, 255, 0.07);
 +    --bay-pdf-field-border: rgba(255, 255, 255, 0.12);
-+    --bay-pdf-menu: rgba(44, 44, 46, 0.97);
++    --bay-pdf-menu: #2c2c2e;
 +    --bay-pdf-panel: rgba(40, 40, 42, 0.94);
 +    --bay-pdf-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12),
 +        0 10px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
@@ -2143,3 +2143,71 @@
      // Listen for hash updates from the browser.
      chrome.pdfViewerPrivate.onShouldUpdateViewport.addListener(
          this.handleMaybeUpdateViewport_.bind(this));
+--- a/pdf/draw_utils/shadow.cc
++++ b/pdf/draw_utils/shadow.cc
+@@ -54,7 +54,7 @@
+ }
+ 
+ ShadowMatrix::ShadowMatrix(uint32_t depth, double factor, uint32_t background)
+-    : depth_(depth) {
++    : depth_(depth), background_(background) {
+   DCHECK_GT(depth_, 0U);
+   matrix_.resize(depth_ * depth_);
+ 
+--- a/pdf/draw_utils/shadow.h
++++ b/pdf/draw_utils/shadow.h
+@@ -37,9 +37,11 @@
+   }
+ 
+   uint32_t depth() const { return depth_; }
++  uint32_t background() const { return background_; }
+ 
+  private:
+   const uint32_t depth_;
++  const uint32_t background_;
+   std::vector<uint32_t> matrix_;
+ };
+ 
+--- a/pdf/pdf_view_web_plugin.cc
++++ b/pdf/pdf_view_web_plugin.cc
+@@ -2116,8 +2116,19 @@
+ 
+ void PdfViewWebPlugin::HandleSetBackgroundColorMessage(
+     const base::DictValue& message) {
+-  background_color_ =
++  const SkColor color =
+       base::checked_cast<SkColor>(message.FindDouble("color").value());
++  if (color == background_color_) {
++    return;
++  }
++  background_color_ = color;
++
++  // Bay's viewer follows the system appearance: repaint the canvas around the
++  // pages in the new colour now rather than at the next resize.
++  CalculateBackgroundParts();
++  if (!plugin_rect_.IsEmpty()) {
++    paint_manager_.InvalidateRect(gfx::Rect(plugin_rect_.size()));
++  }
+ }
+ 
+ void PdfViewWebPlugin::HandleSetPresentationModeMessage(
+--- a/pdf/pdfium/pdfium_engine.cc
++++ b/pdf/pdfium/pdfium_engine.cc
+@@ -4621,10 +4621,13 @@
+                              shadow_rect.bottom() - page_rect.bottom()});
+   depth = static_cast<uint32_t>(depth * 1.5) + 1;
+ 
+-  // We need to check depth only to verify our copy of shadow matrix is correct.
+-  if (!page_shadow_ || page_shadow_->depth() != depth) {
+-    page_shadow_ = std::make_unique<draw_utils::ShadowMatrix>(
+-        depth, factor, client_->GetBackgroundColor());
++  // The matrix fades into the background, which follows the system appearance
++  // in Bay, so a new colour needs a new matrix as much as a new depth does.
++  const uint32_t background = client_->GetBackgroundColor();
++  if (!page_shadow_ || page_shadow_->depth() != depth ||
++      page_shadow_->background() != background) {
++    page_shadow_ = std::make_unique<draw_utils::ShadowMatrix>(depth, factor,
++                                                              background);
+   }
+ 
+   DCHECK(!image_data.isNull());
