@@ -316,7 +316,8 @@
         performed.
       </p>
       <p>
-        Unreadable-session saving was addressed in pass 2. Review shared private-context download visibility and late-event filtering with Downloads in pass 9.
+        Unreadable-session saving was addressed in pass 2. Shared private-context download visibility and late-event filtering were addressed in pass 3; pass 9
+        still reviews the rest of Downloads.
       </p>
     </details>
 
@@ -336,6 +337,67 @@
       <p>
         State/runtime tests passed. Strict Clippy checked the app, runtime and state libraries; lint, typecheck and formatting passed. The engine framework was
         not staged, so this does not establish runtime acceptance.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 3 report: engine contracts and macOS adapters</summary>
+      <p>Committed locally: <code>f33a9c118</code> and <code>61f816d3c</code>. Not pushed.</p>
+      <ul>
+        <li>Fixed a P1 privacy defect: Chromium private downloads were attributed to the original regular profile and appeared in normal windows.</li>
+        <li>
+          Native reports now include their source tab ID. The runtime resolves private ownership, retains it after the source tab closes, and rejects unresolved
+          private reports.
+        </li>
+        <li>
+          Private download controls and close-time cancellation retain the original engine manager. Removal events clear rows, and shared private windows use
+          their common context for visibility and late updates.
+        </li>
+        <li>macOS extension adapters decode each JSON argument once instead of twice.</li>
+      </ul>
+      <p>
+        The privacy regression covers regular/private visibility, shared contexts, source-tab closure, cancellation and unresolved ownership. A rebuilt native
+        engine supplies the new source tab field; older engines fail closed for unresolved private downloads.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 4 report: Windows/Linux host and desktop services</summary>
+      <p>
+        Committed locally: <code>74f717cf7</code>, <code>f4d7afa99</code>, <code>5b95f5d5d</code>, <code>8d53bf6d2</code> and <code>98866b9d1</code>. Not
+        pushed.
+      </p>
+      <ul>
+        <li>Queued page events retain their original page identity. Reusing a tab key cannot send an old close or discard event to its replacement page.</li>
+        <li>Windows popup menus now use the configured shared ShellUI, restoring their editing action targets.</li>
+        <li>
+          Engine calls and download discovery resolve actual loaded Chrome profile paths, including names with spaces or Unicode. Unknown identifiers retain
+          strict validation.
+        </li>
+        <li>Detached host windows leave the retained vector after their teardown stack unwinds, reducing retained objects and future scans.</li>
+        <li>Service reply decoding moves the parsed payload instead of cloning its JSON tree.</li>
+      </ul>
+      <p>The stale-event regression failed before the fix and passed afterward. Native Windows/Linux builds and execution remain open.</p>
+    </details>
+
+    <details>
+      <summary>Pass 5 report: rendering, composition and GPUI forks</summary>
+      <p>Committed locally: <code>649e01cf8</code>. Not pushed.</p>
+      <ul>
+        <li>Reviewed Bay changes in all seven GPUI forks against the published 0.3.0 sources, together with Chromium composition and frame handling.</li>
+        <li>
+          Fixed surviving hosted windows remaining blocked after a recoverable page mount failure. Mount completion now releases frame backpressure on both
+          success and failure.
+        </li>
+        <li>No additional defensible rendering defects were found. GPU latency, memory and wakeup improvements still require measurement.</li>
+      </ul>
+      <p>
+        At this integration milestone, targeted engine, engine API, runtime and state suites passed. Strict Clippy checked the app and affected crates including
+        Chromium host test targets; Rust formatting, lint, typecheck and repository formatting passed.
+      </p>
+      <p>
+        The NNCore framework was not staged. These Rust checks use the no-engine configuration and do not prove native C++ compilation, GPU presentation, IME,
+        or runtime acceptance. No repeated full-workspace test runs were added.
       </p>
     </details>
 
@@ -383,8 +445,8 @@
       </p>
     </details>
     <footer>
-      Passes 1 and 2 have been reviewed and committed locally. The remaining passes, performance measurements and runtime acceptance are still open. Source
-      links stay pinned to the original review snapshot; local fixes are identified in the reports above.
+      Passes 1–5 have been reviewed and committed locally. Passes 6 onward, performance measurements and runtime acceptance are still open. Source links stay
+      pinned to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
   <script>
@@ -430,7 +492,7 @@
           ["engine/nncore/src/bay/core/public", "NNCore public ABI/"],
         ],
         review:
-          "Follow a service call and event end to end. Check ABI versions, profile refusal, allowlists, callback lifetimes, panic boundaries, Swift/ObjC++ ownership and Chromium/WebKit parity.",
+          "Follow a service call and event end to end. Check ABI versions, profile refusal, allowlists, callback lifetimes, panic boundaries, Swift/ObjC++ ownership and Chromium/WebKit parity. Completed: see the pass 3 report above.",
         optimize: "Count JSON conversions and UI-thread crossings before combining calls or changing payloads.",
         proof: "Engine API and chromium_host tests; Swift checks; native macOS page/service smoke tests.",
       },
@@ -443,7 +505,7 @@
           [app + "platform", "app/platform/"],
         ],
         review:
-          "Check startup readiness, authoritative page leases, event routing and shutdown. Follow services in desktop/, browser_window, profile windows, permissions, HTTP, notifications and updater adapters.",
+          "Check startup readiness, authoritative page leases, event routing and shutdown. Follow services in desktop/, browser_window, profile windows, permissions, HTTP, notifications and updater adapters. Completed: see the pass 4 report above.",
         optimize: "Measure dispatch queues, redundant snapshots and wakeups. Keep platform-specific ownership explicit.",
         proof: "Host/session and desktop *_unittest.cc tests, app service_routes; native Windows/Linux linking and execution.",
       },
@@ -456,7 +518,7 @@
           [app + "frames.rs", "app/frames.rs"],
         ],
         review:
-          "Diff each of the seven forks against its published GPUI 0.3.0 source. Review Bay changes to native views, hosted windows, Metal display links, WGPU resources and frame reservations.",
+          "Diff each of the seven forks against its published GPUI 0.3.0 source. Review Bay changes to native views, hosted windows, Metal display links, WGPU resources and frame reservations. Completed: see the pass 5 report above.",
         optimize: "Measure presentation latency, idle wakeups, atlas growth and GPU resource reuse. Preserve fallbacks and recovery behavior.",
         proof:
           "Composition C ABI/tests; native occlusion, resize, same-size repaint, GPU recovery and multi-display runs. Workspace checks exclude vendored GPUI.",
