@@ -15,8 +15,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/event.h"
-#include "ui/gfx/font.h"
-#include "ui/gfx/range/range.h"
+#include "ui/gfx/canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
@@ -33,21 +32,33 @@ class BarButton final : public views::MenuButton {
   METADATA_HEADER(BarButton, views::MenuButton)
 
  public:
-  BarButton(PressedCallback callback, const std::u16string& text)
-      : views::MenuButton(std::move(callback), text) {}
+  // The label holds the title in views' accelerator form, "&" before the
+  // mnemonic and "&&" for a literal "&", so the prefix flags can underline it.
+  BarButton(PressedCallback callback,
+            const std::u16string& title,
+            size_t mnemonic_index)
+      : views::MenuButton(std::move(callback),
+                          Prefixed(title, mnemonic_index)) {
+    GetViewAccessibility().SetName(title);
+    SetMnemonicUnderlined(false);
+  }
 
-  void SetMnemonicUnderlined(std::optional<size_t> index) {
-    auto* text_label = label();
-    if (!text_label)
-      return;
-    const size_t length = text_label->GetText().size();
-    if (length == 0)
-      return;
-    text_label->SetTextStyleRange(gfx::Font::NORMAL, gfx::Range(0, length));
-    if (index && *index < length) {
-      text_label->SetTextStyleRange(gfx::Font::UNDERLINE,
-                                    gfx::Range(*index, *index + 1));
+  void SetMnemonicUnderlined(bool underlined) {
+    label()->SetDrawStringsFlags(underlined ? gfx::Canvas::SHOW_PREFIX
+                                            : gfx::Canvas::HIDE_PREFIX);
+  }
+
+ private:
+  static std::u16string Prefixed(const std::u16string& title, size_t index) {
+    std::u16string text;
+    for (size_t i = 0; i < title.size(); ++i) {
+      if (i == index)
+        text += u'&';
+      if (title[i] == u'&')
+        text += u'&';
+      text += title[i];
     }
+    return text;
   }
 };
 
@@ -138,7 +149,7 @@ NativeMenuBar::NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                 bar->Open(index, event.IsKeyEvent());
             },
             weak_factory_.GetWeakPtr(), index),
-        title));
+        title, entry->mnemonic_index));
     entry->button->SetFocusBehavior(FocusBehavior::ALWAYS);
     entry->button->GetViewAccessibility().SetRole(ax::mojom::Role::kMenuItem);
     if (entry->mnemonic)
@@ -184,9 +195,8 @@ bool NativeMenuBar::tracking() const {
 void NativeMenuBar::UpdateMnemonics() {
   const bool show = !fullscreen_ && (entered_ || alt_down_ || tracking());
   for (auto& entry : entries_) {
-    const bool has = show && entry->mnemonic_index != std::u16string::npos;
     entry->button->SetMnemonicUnderlined(
-        has ? std::make_optional(entry->mnemonic_index) : std::nullopt);
+        show && entry->mnemonic_index != std::u16string::npos);
   }
 }
 void NativeMenuBar::Enter() {
