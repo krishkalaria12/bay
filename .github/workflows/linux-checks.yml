@@ -20,6 +20,8 @@ on:
       - "scripts/engine.py"
       - "scripts/windows/engine-state.py"
       - "packages/mobile-core/**"
+      - "packages/platform/src/desktop-shortcuts.json"
+      - "packages/platform/src/desktop-shortcuts-cases.json"
       - ".github/workflows/linux-checks.yml"
   push:
     branches: [main, feat/linux]
@@ -40,6 +42,8 @@ on:
       - "scripts/engine.py"
       - "scripts/windows/engine-state.py"
       - "packages/mobile-core/**"
+      - "packages/platform/src/desktop-shortcuts.json"
+      - "packages/platform/src/desktop-shortcuts-cases.json"
       - ".github/workflows/linux-checks.yml"
   workflow_dispatch:
 

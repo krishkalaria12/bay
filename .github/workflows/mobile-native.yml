@@ -52,16 +52,19 @@ jobs:
             core:
               - "packages/adblock/**"
               - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
               - ".github/workflows/mobile-native.yml"
             android:
               - "packages/adblock/**"
               - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
               - "packages/mobile-pagescripts/**"
               - "apps/android/**"
               - ".github/workflows/mobile-native.yml"
             ios:
               - "packages/adblock/**"
               - "packages/mobile-core/**"
+              - "packages/rust/bay-sync/**"
               - "packages/mobile-pagescripts/**"
               - "apps/ios/**"
               - ".github/workflows/mobile-native.yml"
