@@ -369,7 +369,7 @@ pub struct Live {
     page: PageView,
     pub native: NativeView,
     token: u64,
-    /// Invalidates unsaved-input answers when this view starts or reports another navigation.
+    /// Invalidates document-bound answers when this view starts or reports another navigation.
     sleep_epoch: u64,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
@@ -385,6 +385,11 @@ impl Live {
     /// The engine's token for the page's reports.
     pub fn token(&self) -> u64 {
         self.token
+    }
+
+    /// Identity for asynchronous answers tied to this page and navigation.
+    pub(crate) fn document_stamp(&self) -> (u64, u64) {
+        (self.token, self.sleep_epoch)
     }
 }
 
@@ -2215,6 +2220,7 @@ impl Shell {
             serde_json::Value::Null
         };
         let live_windows = &self.open;
+        let preview_pages = &self.live;
         if waiting && let Some(harness) = &mut self.harness {
             self.harness_at = Some(std::time::Instant::now());
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
@@ -2393,7 +2399,14 @@ impl Shell {
                             .get("answer")
                             .map(|v| v.to_string())
                             .unwrap_or_default();
-                        crate::sidebar::site_preview::prime(tab, site, &answer);
+                        if let Some(live) = preview_pages.get(tab) {
+                            crate::sidebar::site_preview::prime(
+                                tab,
+                                live.document_stamp(),
+                                site,
+                                &answer,
+                            );
+                        }
                         Some(Ok(serde_json::Value::Null))
                     }
                     // An engine call for a test's data: `{"app": "engine", "name": "nn_…", "profile": "", "args": {…}}`;
