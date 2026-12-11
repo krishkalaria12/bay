@@ -683,6 +683,131 @@
       </p>
     </details>
 
+    <details>
+      <summary>Pass 15 report: CLI, scripting, MCP and agent access</summary>
+      <p>
+        Committed locally: <code>9a96a9347</code>, <code>ea82057c4</code>, <code>3473f5b83</code>, <code>003459064</code>, <code>cdabb0382</code>,
+        <code>90cfef1f8</code>, <code>a78a1f5aa</code>. Not pushed.
+      </p>
+      <ul>
+        <li>History snapshots use exclusively created private temporary directories, preventing predictable-path and destination-symlink writes.</li>
+        <li>
+          Scoped agent grants distinguish incoming profile IDs from persisted directory names. macOS mapping preserves default and restricted-empty semantics
+          without widening access.
+        </li>
+        <li>Rust and JavaScript navigation wait for the correct frame and document loader. Navigation expectations ignore old-document and subframe loads.</li>
+        <li>Once-mode hooks launch one command. JSX lowers before import rewriting, with source maps composed back to the original source.</li>
+        <li>
+          MCP installation validates TOML/JSON and preserves unrelated configuration. Result and error strings redact known control tokens before JSON encoding.
+          Failed skill updates restore the previous installation or retain its recovery copy.
+        </li>
+      </ul>
+      <p>
+        CLI unit tests and fake-CDP Rust/QuickJS regressions passed, including private directory permissions, stale navigation events, configuration
+        preservation and recovery paths. Native Chromium grant compilation and packaged CLI smoke checks on every desktop remain open.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 16 report: CI filters and replacement coverage</summary>
+      <p>Committed locally: <code>4ad099f9c</code>. Not pushed.</p>
+      <ul>
+        <li>
+          The standalone relay has a filtered Rust/WASM job. Shared sync edits reach all affected mobile jobs; embedded shortcut, translation and input-data
+          changes reach desktop checks.
+        </li>
+        <li>
+          CI and pre-push checks enable the portable auxiliary-window regressions. Mobile page-script tests verify that bundled resources match their sources.
+        </li>
+      </ul>
+      <p>
+        Workflow YAML parsed and 13 dependency-path scenarios passed locally. The mobile-script freshness gate and 16 retained tests passed. No hosted CI run
+        was started. Native C++ engine tests remain explicitly optional and cannot establish release acceptance.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 17 report: build, packaging and release identity</summary>
+      <p>Committed locally: <code>6bc3f6db2</code>, <code>908c19832</code>, <code>00679ce03</code>. Not pushed.</p>
+      <ul>
+        <li>Engine identities include embedded mobile data, translations and desktop shortcuts, preventing reuse of binaries built from older resources.</li>
+        <li>Native test timeouts and unrun targets return an incomplete failure, list unfinished work and cannot report that the full suite passed.</li>
+        <li>Changing Sparkle framework availability invalidates the app build script's cached rpath output.</li>
+      </ul>
+      <p>
+        Python build, packaging and patch fixtures passed with 19 platform/tool-dependent skips. Source review confirmed private-copy stripping, retained
+        originals, UUID/export comparison, signing order, ULMO/8192 DMG settings and Sparkle verification. Actual native linking, signed candidate execution and
+        update/rollback remain unverified.
+      </p>
+    </details>
+
+    <details open>
+      <summary>Pass 18 report: deletion audit complete; native acceptance pending</summary>
+      <p>Committed locally: <code>09b07d467</code>. Not pushed.</p>
+      <p>
+        The source snapshot <code>09b07d467</code> contains 3,203 changed paths against <code>68368416c</code>: 1,232 added, 1,772 deleted and 199 modified.
+        Renames are listed as separate added and removed paths. This generated inventory is outside that source snapshot. The
+        <a href="pr-47-path-audit.csv">changed-path inventory</a> assigns each path to its review scopes. It records scope coverage, not a claim that every line
+        of upstream vendored code was independently audited.
+      </p>
+      <ul>
+        <li>
+          Current build, release, privacy and tooling guides now match retained commands and source locations. Attribution remains intact, with relocated source
+          pointers updated.
+        </li>
+        <li>
+          Mobile script relocation preserves the original element/selector implementations; the web shared-collection codec retains its implementation. Native
+          onboarding and backdrop paths account for retained shader behavior.
+        </li>
+        <li>
+          Raycast removal was explicit in commit <code>333f36237</code>. No replacement is claimed. Removed benchmark, roundtrip, privacy-inventory and
+          screen-tour harnesses are recorded as coverage gaps rather than successful checks.
+        </li>
+      </ul>
+      <p>
+        Desktop workspace strict Clippy, Cargo unit/integration tests and doc checks passed with <code>bay-app/chromium-host-tests</code>; test execution
+        excluded <code>bay-desktop</code> and <code>bay-desktop-app</code>. Mobile-core stand-in suites passed 137 tests, the blocker passed 82, and mobile page
+        scripts passed 16. Python fixtures passed with 19 platform/tool-dependent skips. The OS secret-store test remains ignored. Lint, typechecking,
+        formatting and workflow path checks passed. Rust app checks used the no-engine configuration.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Acceptance area</th>
+            <th>Remaining evidence</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>macOS native build</td>
+            <td>
+              The staged NNCore framework is absent. Engine tree <code>b4c0442d1b36b76075348adb8ba556932e8c42c9</code> has no prebuilt entry. Compile and stage
+              that engine before native app acceptance.
+            </td>
+          </tr>
+          <tr>
+            <td>Windows and Linux</td>
+            <td>Actual target builds, native unit runs, packaged startup, Windows composition and both X11/Wayland input and presentation.</td>
+          </tr>
+          <tr>
+            <td>Browser behavior and accessibility</td>
+            <td>Scratch-profile migration, sign-in/passkeys, import/sync, native clipping, screen readers and OS integrations.</td>
+          </tr>
+          <tr>
+            <td>Release and performance</td>
+            <td>
+              Signed candidate and Sparkle installation/rollback; comparable latency, memory, CPU and wakeup measurements. The removed harnesses provide no
+              current results.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        The source review is finished. Native acceptance is open; this report does not approve a merge or release. The local relay runner's unassigned stream
+        diagnostic from pass 13 is also retained above.
+      </p>
+    </details>
+
     <h2>Review order</h2>
     <p class="quiet">
       Each row is a bounded review topic. Open it for starting files, questions, candidate optimizations and available checks. These checks are references, not
@@ -727,8 +852,8 @@
       </p>
     </details>
     <footer>
-      Passes 1–14 have been reviewed and committed locally. Passes 15 onward, performance measurements and runtime acceptance are still open. Source links stay
-      pinned to the original review snapshot; local fixes are identified in the reports above.
+      All 18 source-review scopes have been reviewed and committed locally. Native acceptance and performance measurements remain open. Source links stay pinned
+      to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
   <script>
@@ -938,7 +1063,7 @@
           [app + "cli", "app/cli/"],
         ],
         review:
-          "Transport/security first, scripting second, commands last. Check leases, control-file ownership, TLS, redaction, source maps/module bindings, MCP, hooks and bounded signal cleanup.",
+          "Transport/security first, scripting second, commands last. Check leases, control-file ownership, TLS, redaction, source maps/module bindings, MCP, hooks and bounded signal cleanup. Completed: see the pass 15 report above.",
         optimize: "Measure process startup, compilation/cache reuse and request serialization with representative scripts.",
         proof: "CLI integration cli/runtime/transport suites; packaged exec/scripts/skills/MCP/hook smoke tests on every desktop.",
       },
@@ -952,7 +1077,7 @@
           [rust + "bay-state/tests/integration/bug_properties.rs", "seeded properties"],
         ],
         review:
-          "Audit path triggers, skipped required jobs, toolchain/cache identities and nextest exclusions. For removed regression tests, map critical behavior to retained properties, contract tests or native acceptance.",
+          "Audit path triggers, skipped required jobs, toolchain/cache identities and nextest exclusions. For removed regression tests, map critical behavior to retained properties, contract tests or native acceptance. Completed: see the pass 16 report above.",
         optimize: "Compare cold and warm CI wall time and cache correctness. The PR reports local test timing; total CI speedup still needs measurement.",
         proof: "Workflow validation, representative path-change cases, strict lint/types/format and affected Rust/mobile/blocker/engine suites.",
       },
@@ -966,7 +1091,7 @@
           ["docs/releasing.md", "release requirements"],
         ],
         review:
-          "Review Cargo profiles/dependencies, bay-desktop/app archives, bay-dev, engine patches, Windows/Linux scripts and packaging. Check exports, payload hashes, identity/data paths, resource retention and signing order.",
+          "Review Cargo profiles/dependencies, bay-desktop/app archives, bay-dev, engine patches, Windows/Linux scripts and packaging. Check exports, payload hashes, identity/data paths, resource retention and signing order. Source review completed: see the pass 17 report above; native acceptance remains open.",
         optimize:
           "Measure link time and artifact size. Keep locales, codecs and GPU fallbacks; strip only a private release copy with matching retained symbols.",
         proof:
@@ -981,7 +1106,7 @@
           ["docs/gpui-platform-tooling.md", "tooling guide"],
         ],
         review:
-          "Walk every remaining path in the cumulative diff. Audit removed RN/WebUI hosts, TS core/CLI, import/sync services, shaders, Raycast, tests and lint tooling against replacement callers and user-visible behavior. Include mobile scripts, web changes, docs, locks, licenses and configuration.",
+          "Walk every remaining path in the cumulative diff. Audit removed RN/WebUI hosts, TS core/CLI, import/sync services, shaders, Raycast, tests and lint tooling against replacement callers and user-visible behavior. Include mobile scripts, web changes, docs, locks, licenses and configuration. Source audit completed: see the pass 18 report and path inventory above; integrated native acceptance remains open.",
         optimize: "Remove only proven unreachable code or duplicate resources. Refresh guides that still reference deleted tools.",
         proof:
           "Account for every changed path, rerun integrated gates and close the reported native acceptance gaps. No merge or release until evidence is recorded.",
