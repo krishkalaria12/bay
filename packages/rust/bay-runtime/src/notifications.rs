@@ -201,19 +201,22 @@ impl Shown {
 
 /// The notification's options for the native side (postNotification): `icon` an address to fetch, if any.
 pub fn post_options(n: &WebNotification, id: &str, tab_id: &str, window_id: &str) -> Value {
-    json!({
+    let mut options = json!({
         "id": id,
         "title": n.title,
         "body": n.body,
         "subtitle": crate::media::share::origin_host(&n.origin),
         "silent": n.silent,
-        "icon": n.icon.as_deref().filter(|i| !i.is_empty()),
         "tabId": tab_id,
         "windowId": window_id,
         "origin": n.origin,
         "dismissible": true,
         "data": { "engineId": n.id },
-    })
+    });
+    if let Some(icon) = n.icon.as_deref().filter(|icon| !icon.is_empty()) {
+        options["icon"] = Value::String(icon.to_owned());
+    }
+    options
 }
 
 /// A meeting's Notification Center id.
@@ -317,7 +320,7 @@ mod tests {
         assert_eq!(options["title"], "Hello late");
         assert_eq!(options["subtitle"], "chat.example");
         assert_eq!(options["data"]["engineId"], "late");
-        assert!(options["icon"].is_null());
+        assert!(options.get("icon").is_none());
     }
 
     #[test]
