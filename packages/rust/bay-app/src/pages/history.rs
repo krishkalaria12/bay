@@ -246,13 +246,16 @@ impl Render for HistoryPage {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0., |d| d.as_millis() as f64);
             let items = list_items(history, &query, now);
+            let mut by_url = HashMap::with_capacity(history.len());
+            for entry in history {
+                by_url.entry(entry.url.as_str()).or_insert(entry);
+            }
             let entries: HashMap<String, HistoryEntry> = items
                 .iter()
                 .filter_map(|i| match i {
-                    HistoryItem::Page { url, .. } => history
-                        .iter()
-                        .find(|h| &h.url == url)
-                        .map(|h| (url.clone(), h.clone())),
+                    HistoryItem::Page { url, .. } => by_url
+                        .get(url.as_str())
+                        .map(|entry| (url.clone(), (**entry).clone())),
                     HistoryItem::Day { .. } => None,
                 })
                 .collect();
