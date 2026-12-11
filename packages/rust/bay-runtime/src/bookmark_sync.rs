@@ -430,6 +430,81 @@ pub fn apply_ops_counted(tree: &Flat, ops: &[BookmarkOp], engine: &str) -> (Flat
     (flat, true)
 }
 
+/// Replays independent local edits after a concurrent Chrome change. A missing
+/// update/move loses to the external change, but cannot discard later additions.
+fn rebase_ops(tree: &Flat, desired: &Flat, ops: &[BookmarkOp], engine: &str) -> Flat {
+    let (merged, complete) = apply_ops_counted(tree, ops, engine);
+    if complete
+        && tree
+            .nodes
+            .keys()
+            .filter(|id| desired.nodes.contains_key(*id))
+            .all(|id| merged.nodes.contains_key(id))
+    {
+        return merged;
+    }
+    let roots = root_ids_for(engine);
+    fn restore_folder(flat: &mut Flat, desired: &Flat, id: &str, engine: &str) -> bool {
+        if let Some(node) = flat.nodes.get(id) {
+            return node.folder;
+        }
+        let Some(node) = desired.nodes.get(id).filter(|node| node.folder) else {
+            return false;
+        };
+        let Some(parent) = node.parent.as_deref() else {
+            return false;
+        };
+        if !restore_folder(flat, desired, parent, engine) {
+            return false;
+        }
+        let op = BookmarkOp::Add {
+            id: id.to_owned(),
+            k: "f".into(),
+            t: node.title.clone(),
+            u: None,
+            a: node.added_at,
+            key: node.key.clone(),
+            parent: op_parent(&root_ids_for(engine), parent),
+            index: None,
+            if_absent: true,
+        };
+        let (next, applied) = apply_ops_counted(flat, &[op], engine);
+        *flat = next;
+        applied
+    }
+    let mut flat = tree.clone();
+    for op in ops {
+        if let BookmarkOp::Remove { id } = op {
+            let mut descendants = vec![id.as_str()];
+            let mut keeps_local_node = false;
+            while let Some(id) = descendants.pop() {
+                if desired.nodes.contains_key(id) {
+                    keeps_local_node = true;
+                    break;
+                }
+                if let Some(children) = flat.children.get(id) {
+                    descendants.extend(children.iter().map(String::as_str));
+                }
+            }
+            // A conflicting move may have left retained bookmarks in this subtree.
+            if keeps_local_node {
+                continue;
+            }
+        }
+        if let BookmarkOp::Add { parent, .. } = op {
+            let parent = flat_parent(&roots, parent);
+            if !restore_folder(&mut flat, desired, &parent, engine) {
+                continue;
+            }
+        }
+        let (next, applied) = apply_ops_counted(&flat, std::slice::from_ref(op), engine);
+        if applied {
+            flat = next;
+        }
+    }
+    flat
+}
+
 fn spaces_using(b: &Browser, engine: &str) -> Vec<String> {
     b.spaces
         .keys()
@@ -742,26 +817,28 @@ impl BookmarkSync {
                 empty.engine_roots("", profile);
                 flat_from_store(&empty, profile)
             });
-        let edits = bookmark_ops(&base, &flat_from_store(&b.bookmarks, profile), profile);
+        let desired = flat_from_store(&b.bookmarks, profile);
+        let edits = bookmark_ops(&base, &desired, profile);
         let merged = if edits.is_empty() {
             fetched.clone()
         } else {
-            apply_ops(&fetched, &edits, profile)
+            rebase_ops(&fetched, &desired, &edits, profile)
         };
+        let ops = bookmark_ops(&fetched, &merged, profile);
         state.shadow = Some(fetched);
         state.shown = None;
         // Sync may use a tree only once the old file is in Chrome: before, its bookmarks would read as deleted.
         adopt(b, profile, &merged, !matches!(self.moving, Move::Kept));
         self.seen_rev = Some(b.bookmarks.rev());
         self.cache_due = true;
-        if edits.is_empty() {
+        if ops.is_empty() {
             state.busy = false;
             return None;
         }
         state.pending = Some(merged);
         Some(Job::Apply {
             profile: profile.to_owned(),
-            ops: edits,
+            ops,
         })
     }
 
