@@ -619,6 +619,70 @@
       </p>
     </details>
 
+    <details>
+      <summary>Pass 13 report: Rust relay and Protocol v1</summary>
+      <p>Committed locally: <code>77b3c66e5</code>. Not pushed.</p>
+      <ul>
+        <li>
+          Request bodies are bounded while streaming, before JSON parsing or upload accumulation. Endpoint limits accept valid escaped protocol fields and
+          reject oversized padding without side effects.
+        </li>
+        <li>
+          Chain reads, removals and uploads recheck the current owner after body awaits. A delayed request cannot read or mutate a chain claimed or reclaimed
+          under another secret.
+        </li>
+        <li>
+          Pairing envelope writes require the originally observed, unexpired box with an empty envelope. Concurrent writes keep the first envelope and cannot
+          modify a replacement box.
+        </li>
+        <li>Retries of an existing immutable file succeed before applying quota to new bytes, preserving the first file and its version.</li>
+      </ul>
+      <p>
+        Strict Clippy, 11 portable tests, the wasm32 check and the release Worker build passed. All five integration tests passed against an isolated local
+        Wrangler instance, including delayed-body ownership and pairing races. No production relay was accessed. The 512 MiB quota retry was checked in code
+        rather than filling a chain.
+      </p>
+      <p>
+        The local runner logged two anonymous request-stream exceptions around early refusals despite passing HTTP assertions. Reader cancellation was checked
+        in the SDK; the log did not establish their cause. Production runtime acceptance remains open.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 14 report: live folders, plugins, Boosts and extensions</summary>
+      <p>
+        Committed locally: <code>6050d1cb9</code>, <code>dea13eb11</code>, <code>40ff794ee</code>, <code>a7f8a2985</code>, <code>6623c72e3</code>. Not pushed.
+      </p>
+      <ul>
+        <li>
+          Live and plugin documents preserve read failures instead of overwriting existing data with defaults. Live saves retain retries after write failures;
+          plugin edits persist before replacing cached state.
+        </li>
+        <li>
+          Connection attempts have cancellation identities through HTTP, secret writes and sheet callbacks. Prepared secret replacements keep their FIFO slot
+          until the UI accepts or rolls them back. Disconnected accounts cannot use leftover stored tokens.
+        </li>
+        <li>
+          Live folders and plugins share one secret queue. Filter edits restart stale refreshes, and completion timers cannot delete items that returned or
+          began a newer completion.
+        </li>
+        <li>
+          Plugin native events carry their sandbox generation. Events queued before a restart cannot change the replacement sandbox or complete its reused run
+          number.
+        </li>
+        <li>
+          Extension panels retain only authorized matching profiles. Install callbacks belong to their original request; displaced engine prompts receive a
+          refusal. Web Store listeners and toolbar actions validate their originating document, profile and window.
+        </li>
+      </ul>
+      <p>
+        Batched live, plugin, runtime and app regressions, strict Clippy, Rust formatting, lint and typecheck passed. The changed Swift bridge passed syntax
+        parsing. Rust app checks used the no-engine configuration. Review found no additional confirmed Boost defect. Native extension installation, side
+        panels, plugin sandboxes, OS secret-store failures and real account switching still need platform acceptance. Chromium plugin processes remain
+        unsupported.
+      </p>
+    </details>
+
     <h2>Review order</h2>
     <p class="quiet">
       Each row is a bounded review topic. Open it for starting files, questions, candidate optimizations and available checks. These checks are references, not
@@ -663,7 +727,7 @@
       </p>
     </details>
     <footer>
-      Passes 1–12 have been reviewed and committed locally. Passes 13 onward, performance measurements and runtime acceptance are still open. Source links stay
+      Passes 1–14 have been reviewed and committed locally. Passes 15 onward, performance measurements and runtime acceptance are still open. Source links stay
       pinned to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
@@ -847,7 +911,7 @@
           ["apps/sync-relay/wrangler.jsonc", "wrangler.jsonc"],
         ],
         review:
-          "Compare the replaced TypeScript behavior with protocol/router, Chain and Pairing. Check atomic claims, chunked SQLite writes, first-write-wins retries, quotas, rate limits, expiry and CORS.",
+          "Compare the replaced TypeScript behavior with protocol/router, Chain and Pairing. Check atomic claims, chunked SQLite writes, first-write-wins retries, quotas, rate limits, expiry and CORS. Completed: see the pass 13 report above.",
         optimize: "Measure SQL round trips and allocations at read/write limits before changing batching.",
         proof: "Relay cargo test, wasm32 check, worker-build and ignored relay integration tests against isolated local wrangler dev.",
       },
@@ -861,7 +925,7 @@
           [app + "extensions", "app/extensions/"],
         ],
         review:
-          "Review each feature with its runtime and native adapters. Check HTTP cancellation, shared secret queue, account changes, plugin permissions, CSS injection and extension lifecycle/side panels.",
+          "Review each feature with its runtime and native adapters. Check HTTP cancellation, shared secret queue, account changes, plugin permissions, CSS injection and extension lifecycle/side panels. Completed: see the pass 14 report above.",
         optimize: "Measure duplicate fetches, polling/watcher lifetime and document writes. Check caches across account/profile changes.",
         proof: "Live/plugin/runtime extension tests; install/reload/uninstall, side-panel and account-switch flows on native hosts.",
       },
