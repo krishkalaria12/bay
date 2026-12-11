@@ -711,6 +711,46 @@ pub struct Navigation {
     pub theme_color: Option<String>,
     /// The page the view has committed to (WebKit's only): not `url` while a navigation is pending.
     pub committed_url: String,
+    /// Native document starts, when supported. Title/theme reports keep this unchanged.
+    pub document_epoch: Option<u64>,
+}
+
+/// Distinguishes documents without treating every navigation-state report as a new document.
+#[derive(Default)]
+pub struct DocumentEpoch {
+    epoch: u64,
+    native: Option<u64>,
+    url: String,
+    loading: bool,
+}
+
+impl DocumentEpoch {
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// A requested load invalidates work before the engine starts navigating.
+    pub fn requested(&mut self) {
+        self.epoch += 1;
+    }
+
+    pub fn observe(&mut self, report: &Navigation) {
+        // SPA route changes can switch account context without replacing the DOM.
+        let changed_url = !self.url.is_empty()
+            && !report.url.is_empty()
+            && crate::capture::page_key(&self.url) != crate::capture::page_key(&report.url);
+        let changed = changed_url
+            || match report.document_epoch {
+                Some(next) => self.native.is_some_and(|previous| previous != next),
+                None => report.is_loading && !self.loading,
+            };
+        if changed {
+            self.epoch += 1;
+        }
+        self.native = report.document_epoch;
+        self.url.clone_from(&report.url);
+        self.loading = report.is_loading;
+    }
 }
 
 /// A page's request for a new tab or window (NNCoreWebView's "openWindow").

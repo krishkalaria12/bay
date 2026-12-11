@@ -513,3 +513,76 @@ fn a_report_says_how_far_it_reached() {
     assert_eq!(apply(&mut b, "navigation", page), Change::Store);
     assert_eq!(apply(&mut b, "zoom", json!({ "zoom": 1.5 })), Change::Store);
 }
+
+#[test]
+fn document_epochs_ignore_native_title_updates_but_reject_same_url_reloads() {
+    use bay_runtime::pages::{DocumentEpoch, Navigation};
+    let mut epoch = DocumentEpoch::default();
+    let mut report = Navigation {
+        url: "https://example.test/article".into(),
+        document_epoch: Some(7),
+        ..Default::default()
+    };
+    epoch.observe(&report);
+    let first = epoch.epoch();
+    report.title = "A changing title".into();
+    report.is_loading = true;
+    epoch.observe(&report);
+    assert_eq!(
+        epoch.epoch(),
+        first,
+        "state reports preserve native document identity"
+    );
+    report.url.push_str("#section");
+    epoch.observe(&report);
+    assert_eq!(
+        epoch.epoch(),
+        first,
+        "native same-document changes preserve the capture"
+    );
+    report.document_epoch = Some(8);
+    epoch.observe(&report);
+    assert_ne!(
+        epoch.epoch(),
+        first,
+        "a real reload invalidates the old document"
+    );
+    let reloaded = epoch.epoch();
+    report.url = "https://example.test/another-account".into();
+    epoch.observe(&report);
+    assert_ne!(
+        epoch.epoch(),
+        reloaded,
+        "SPA routes cannot reuse the previous account's answers"
+    );
+}
+
+#[test]
+fn older_engine_document_epochs_use_loading_starts_and_document_urls() {
+    use bay_runtime::pages::{DocumentEpoch, Navigation};
+    let mut epoch = DocumentEpoch::default();
+    let mut report = Navigation {
+        url: "https://example.test/article".into(),
+        ..Default::default()
+    };
+    epoch.observe(&report);
+    let first = epoch.epoch();
+    report.title = "New title".into();
+    epoch.observe(&report);
+    report.url.push_str("#part");
+    epoch.observe(&report);
+    assert_eq!(epoch.epoch(), first);
+    report.is_loading = true;
+    epoch.observe(&report);
+    let reload = epoch.epoch();
+    assert_ne!(reload, first, "same-URL reload starts are distinct");
+    report.title = "Loading title".into();
+    epoch.observe(&report);
+    assert_eq!(epoch.epoch(), reload);
+    epoch.requested();
+    assert_ne!(
+        epoch.epoch(),
+        reload,
+        "explicit loads invalidate before any callback"
+    );
+}

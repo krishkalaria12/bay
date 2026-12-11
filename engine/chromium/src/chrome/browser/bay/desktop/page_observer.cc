@@ -120,6 +120,7 @@ base::DictValue TabObserver::NavigationState(const GURL& url) const {
       .Set("url", url.spec())
       .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
       .Set("isLoading", contents->IsLoading())
+      .Set("documentEpoch", document_epoch_)
       .Set("themeColor", has_theme
                              ? base::Value(base::StringPrintf(
                                    "#%02x%02x%02x", SkColorGetR(*theme),
@@ -197,8 +198,11 @@ void TabObserver::LoadProgressChanged(double progress) {
          base::DictValue().Set("progress", std::clamp(progress, 0.0, 1.0)));
 }
 void TabObserver::DidStartNavigation(content::NavigationHandle* handle) {
-  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument())
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    document_epoch_ = document_epoch_ == 0x7fffffff ? 0 : document_epoch_ + 1;
     last_load_error_.reset();
+    State();
+  }
 }
 void TabObserver::DidFinishNavigation(content::NavigationHandle* handle) {
   if (!handle->IsInPrimaryMainFrame() || !CanEmit())

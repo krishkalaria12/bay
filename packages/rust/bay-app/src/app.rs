@@ -369,8 +369,9 @@ pub struct Live {
     page: PageView,
     pub native: NativeView,
     token: u64,
-    /// Invalidates document-bound answers when this view starts or reports another navigation.
+    /// Conservatively invalidates unsaved-input checks on every navigation report.
     sleep_epoch: u64,
+    document: bay_runtime::pages::DocumentEpoch,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
     last_visible: std::cell::Cell<Option<bool>>,
@@ -389,7 +390,7 @@ impl Live {
 
     /// Identity for asynchronous answers tied to this page and navigation.
     pub(crate) fn document_stamp(&self) -> (u64, u64) {
-        (self.token, self.sleep_epoch)
+        (self.token, self.document.epoch())
     }
 }
 
@@ -1345,6 +1346,7 @@ impl Shell {
             } => {
                 if let Some(live) = self.live.get_mut(&tab_id) {
                     live.sleep_epoch += 1;
+                    live.document.requested();
                     live.page.load(&url, user_initiated);
                 }
             }
@@ -1425,6 +1427,7 @@ impl Shell {
                         native,
                         token,
                         sleep_epoch: 0,
+                        document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
                         last_swipe: std::cell::Cell::new(None),
@@ -1750,10 +1753,11 @@ impl Shell {
                 }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
-                if matches!(event, PageEvent::Navigation(_))
+                if let PageEvent::Navigation(report) = &event
                     && let Some(live) = self.live.get_mut(&tab_id)
                 {
                     live.sleep_epoch += 1;
+                    live.document.observe(report);
                 }
                 let pane = pane_report(&event);
                 // A new page can drop the mute it was made with before its first load.
