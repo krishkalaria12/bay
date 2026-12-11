@@ -316,6 +316,13 @@ class GpuiVirtualView final : public views::AXVirtualView {
     } else {
       data_.RemoveFloatAttribute(ax::mojom::FloatAttribute::kMaxValueForRange);
     }
+    if (const auto step = node.FindDouble("numericValueStep");
+        step && std::isfinite(*step) && *step > 0) {
+      data_.AddFloatAttribute(ax::mojom::FloatAttribute::kStepValueForRange,
+                             static_cast<float>(*step));
+    } else {
+      data_.RemoveFloatAttribute(ax::mojom::FloatAttribute::kStepValueForRange);
+    }
 
     if (const auto level = node.FindInt("level"); level && *level > 0) {
       SetHierarchicalLevel(*level);
@@ -338,6 +345,8 @@ class GpuiVirtualView final : public views::AXVirtualView {
     bool can_focus = focusable;
     bool can_blur = focusable;
     bool can_set_value = false;
+    bool can_increment = false;
+    bool can_decrement = false;
     if (const auto* actions = node.FindList("actions")) {
       for (const auto& entry : *actions) {
         const auto* action = entry.GetIfString();
@@ -351,9 +360,14 @@ class GpuiVirtualView final : public views::AXVirtualView {
           can_blur = true;
         else if (*action == "setValue")
           can_set_value = true;
+        else if (*action == "increment")
+          can_increment = true;
+        else if (*action == "decrement")
+          can_decrement = true;
       }
     }
-    SetSupportedActions(can_click, can_focus, can_blur, can_set_value);
+    SetSupportedActions(can_click, can_focus, can_blur, can_set_value,
+                        can_increment, can_decrement);
   }
 
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override {
@@ -373,6 +387,12 @@ class GpuiVirtualView final : public views::AXVirtualView {
       case ax::mojom::Action::kSetValue:
         payload.Set("action", "setValue");
         payload.Set("value", action_data.value);
+        break;
+      case ax::mojom::Action::kIncrement:
+        payload.Set("action", "increment");
+        break;
+      case ax::mojom::Action::kDecrement:
+        payload.Set("action", "decrement");
         break;
       default:
         return views::AXVirtualView::HandleAccessibleAction(action_data);
@@ -404,7 +424,8 @@ class GpuiVirtualView final : public views::AXVirtualView {
   }
 
  private:
-  void SetSupportedActions(bool click, bool focus, bool blur, bool set_value) {
+  void SetSupportedActions(bool click, bool focus, bool blur, bool set_value,
+                          bool increment, bool decrement) {
     auto toggle = [this](ax::mojom::Action action, bool enabled) {
       if (enabled)
         data_.AddAction(action);
@@ -415,6 +436,8 @@ class GpuiVirtualView final : public views::AXVirtualView {
     toggle(ax::mojom::Action::kFocus, focus);
     toggle(ax::mojom::Action::kBlur, blur);
     toggle(ax::mojom::Action::kSetValue, set_value);
+    toggle(ax::mojom::Action::kIncrement, increment);
+    toggle(ax::mojom::Action::kDecrement, decrement);
     if (click)
       SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
     else

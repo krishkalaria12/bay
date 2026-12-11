@@ -196,10 +196,6 @@ pub fn begin(
     let (title, fill, text) = label;
     let view = owner.upgrade();
     let window_id = &drag.window_id;
-    let anchors = cx
-        .try_global::<Anchors>()
-        .map(|a| a.0.clone())
-        .unwrap_or_default();
     let setup = view.as_ref().map(|view| {
         let v = view.read(cx);
         let b = &v.shell.read(cx).store;
@@ -229,8 +225,12 @@ pub fn begin(
         };
         let frame = keys
             .first()
-            .and_then(|key| anchors.get(&(window_id.to_owned(), key.clone())))
-            .copied()
+            .and_then(|key| {
+                cx.try_global::<Anchors>()?
+                    .0
+                    .get(&(window_id.to_owned(), key.clone()))
+                    .copied()
+            })
             .unwrap_or(fallback);
         let theme = v.theme(window, cx);
         (
@@ -270,8 +270,9 @@ pub fn begin(
             let sizes = keys
                 .iter()
                 .map(|key| {
-                    let r = anchors
-                        .get(&(window_id.to_owned(), key.clone()))
+                    let r = cx
+                        .try_global::<Anchors>()
+                        .and_then(|anchors| anchors.0.get(&(window_id.to_owned(), key.clone())))
                         .copied()
                         .unwrap_or(frame);
                     (key.clone(), if p.tile { r.w } else { r.h }, p.tile)

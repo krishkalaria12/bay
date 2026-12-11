@@ -150,7 +150,15 @@ impl Choosers {
             let selected = self
                 .by_tab
                 .get(tab_id)
-                .filter(|s| s.chooser.id == chooser.id)
+                .filter(|s| {
+                    s.chooser.id == chooser.id
+                        && s.chooser.options.len() == chooser.options.len()
+                        && s.chooser
+                            .options
+                            .iter()
+                            .zip(&chooser.options)
+                            .all(|(old, new)| old.name == new.name)
+                })
                 .and_then(|s| s.selected);
             self.by_tab
                 .insert(tab_id.to_owned(), ChooserState { chooser, selected });
@@ -231,7 +239,9 @@ mod tests {
         let mut c = Choosers::default();
         c.event(Some("t"), chooser(1, true, 2));
         c.select("t", 1);
-        c.event(Some("t"), chooser(1, true, 3));
+        let mut update = chooser(1, true, 2);
+        update.options[1].signal = 4;
+        c.event(Some("t"), update);
         assert_eq!(c.get("t").unwrap().selected, Some(1));
         c.event(Some("t"), chooser(2, true, 3));
         assert_eq!(c.get("t").unwrap().selected, None);
@@ -239,6 +249,21 @@ mod tests {
         c.select("t", 2);
         c.event(Some("t"), chooser(2, true, 1));
         assert!(!c.get("t").unwrap().can_connect());
+    }
+
+    #[test]
+    fn removing_an_earlier_device_never_grants_the_next_device() {
+        let mut c = Choosers::default();
+        let mut snapshot = chooser(1, true, 3);
+        c.event(Some("t"), snapshot.clone());
+        c.select("t", 1);
+        snapshot.options.remove(0);
+        c.event(Some("t"), snapshot);
+        let state = c.get("t").unwrap();
+        assert!(!state.can_connect());
+        assert_eq!(state.choice(None), None);
+        c.select("t", 0);
+        assert_eq!(c.get("t").unwrap().choice(None), Some(0));
     }
 
     #[test]

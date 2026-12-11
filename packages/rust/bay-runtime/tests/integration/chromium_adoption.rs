@@ -378,6 +378,39 @@ fn expired_external_offer_preserves_the_existing_destination_and_other_pages() {
 }
 
 #[test]
+fn an_ordinary_failed_window_keeps_its_tabs_and_allows_another_opening() {
+    let mut b = browser();
+    let window = b.create_window(CreateWindow {
+        url: Some("https://saved.test/form".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&window, None).unwrap();
+    let mut windows = bay_runtime::Windows::default();
+    windows.plan(&b);
+    let mut pending = adoption::PendingOffers::default();
+    assert!(
+        pending
+            .failed_window(&mut b, &mut windows, &window, &[])
+            .is_empty()
+    );
+    assert!(!windows.is_open(&window));
+    assert!(b.windows.is_empty(), "Reopen must not see a phantom window");
+    assert_eq!(b.tabs[&tab].url, "https://saved.test/form");
+    assert!(b.tabs[&tab].window_id.is_empty());
+    assert!(!b.tabs[&tab].is_loaded());
+    assert!(windows.plan(&b).is_empty());
+
+    let reopened = b.create_window(CreateWindow::default());
+    assert!(
+        windows
+            .plan(&b)
+            .iter()
+            .any(|op| { matches!(op, bay_runtime::WindowOp::Open(spec) if spec.id == reopened) })
+    );
+    assert!(b.tabs.contains_key(&tab));
+}
+
+#[test]
 fn either_window_creation_failure_releases_all_offers_and_clears_the_planner() {
     for private in [false, true] {
         let mut b = browser();

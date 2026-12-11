@@ -6,6 +6,8 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
 
   var onResponse: ((String, String, [String: Any]) -> Void)?
   private var pending: [(String, String, [String: Any])] = []
+  private var deliveries: [String: UUID] = [:]
+  private var iconTasks: [String: URLSessionDataTask] = [:]
   private static let dismissibleCategory = "bay.dismissible"
 
   private var center: UNUserNotificationCenter { .current() }
@@ -44,6 +46,9 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
 
   func post(_ options: [String: Any], completion: @escaping (String?) -> Void) {
     let id = options["id"] as? String ?? UUID().uuidString
+    iconTasks.removeValue(forKey: id)?.cancel()
+    let generation = UUID()
+    deliveries[id] = generation
     let content = UNMutableNotificationContent()
     content.title = options["title"] as? String ?? ""
     content.body = options["body"] as? String ?? ""
@@ -55,38 +60,54 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
     for key in ["tabId", "windowId", "origin", "data"] { if let v = options[key] { info[key] = v } }
     content.userInfo = info
 
-    let deliver = { [center] in
-      center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
-        DispatchQueue.main.async { completion(error == nil ? id : nil) }
+    let deliver = { [self] in
+      guard deliveries[id] == generation else { return completion(nil) }
+      iconTasks.removeValue(forKey: id)
+      center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { [self] error in
+        DispatchQueue.main.async {
+          guard self.deliveries[id] == generation else { return completion(nil) }
+          self.deliveries.removeValue(forKey: id)
+          completion(error == nil ? id : nil)
+        }
       }
     }
     guard let icon = (options["icon"] as? String).flatMap(URL.init(string:)) else { return deliver() }
-    attachment(from: icon, id: id) { attachment in
+    let task = attachment(from: icon) { attachment in
       if let attachment { content.attachments = [attachment] }
       deliver()
     }
+    iconTasks[id] = task
   }
 
   func remove(_ ids: [String]) {
+    for id in ids {
+      deliveries.removeValue(forKey: id)
+      iconTasks.removeValue(forKey: id)?.cancel()
+    }
     center.removeDeliveredNotifications(withIdentifiers: ids)
     center.removePendingNotificationRequests(withIdentifiers: ids)
   }
 
-  private func attachment(from url: URL, id: String, completion: @escaping (UNNotificationAttachment?) -> Void) {
+  private func attachment(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) -> URLSessionDataTask? {
     let make = { (file: URL) in completion(try? UNNotificationAttachment(identifier: "icon", url: file)) }
-    if url.isFileURL { return make(url) }
-    URLSession.shared.dataTask(with: url) { data, response, _ in
+    if url.isFileURL {
+      make(url)
+      return nil
+    }
+    let task = URLSession.shared.dataTask(with: url) { data, response, _ in
       guard let data, !data.isEmpty else { return DispatchQueue.main.async { completion(nil) } }
       let ext = (response?.mimeType == "image/png" || url.absoluteString.hasPrefix("data:image/png")) ? "png"
         : (response?.suggestedFilename as NSString?)?.pathExtension.nonEmpty ?? "png"
-      let file = FileManager.default.temporaryDirectory.appendingPathComponent("nn-notification-\(id).\(ext)")
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("nn-notification-\(UUID().uuidString).\(ext)")
       do {
         try data.write(to: file)
         DispatchQueue.main.async { make(file) }
       } catch {
         DispatchQueue.main.async { completion(nil) }
       }
-    }.resume()
+    }
+    task.resume()
+    return task
   }
 
   // MARK: UNUserNotificationCenterDelegate

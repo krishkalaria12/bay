@@ -16,6 +16,7 @@ use bay_core::input::suggest::{
 };
 use bay_core::input::url::resolve_input;
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
+use bay_runtime::command_bar::{SuggestionRequests, scoped_rows};
 use bay_runtime::palette_menu::PaletteAction;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab};
@@ -142,6 +143,8 @@ pub struct CommandBar {
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
     selected: Option<usize>,
+    keyboard_selection: bool,
+    requests: SuggestionRequests,
     /// The engine's suggestions and what they were for.
     remote: (String, Vec<String>),
     scope: Option<SearchScope>,
@@ -212,6 +215,8 @@ impl CommandBar {
             actions: Vec::new(),
             completion: String::new(),
             selected: None,
+            keyboard_selection: false,
+            requests: SuggestionRequests::default(),
             remote: (String::new(), Vec::new()),
             scope: None,
             scope_from: String::new(),
@@ -252,6 +257,7 @@ impl CommandBar {
                 crate::motion::now(),
             );
             self.session = None;
+            self.sync_requests(cx);
             if closing {
                 cx.notify();
             }
@@ -263,7 +269,11 @@ impl CommandBar {
             bay_runtime::overlay_motion::Curve::OutCubic,
             crate::motion::now(),
         );
+        let requests_changed = self.sync_requests(cx);
         if self.session == panel.session_id {
+            if requests_changed {
+                self.refresh(cx);
+            }
             return;
         }
         self.session.clone_from(&panel.session_id);
@@ -283,6 +293,7 @@ impl CommandBar {
         let current = self.current_url(cx);
         let on_page = !self.initial.is_empty() && Some(&self.initial) == current.as_ref();
         self.selected = (self.new_tab || !on_page).then_some(0);
+        self.keyboard_selection = false;
         let text = self.typed.clone();
         let end = text.len();
         self.field
@@ -391,6 +402,7 @@ impl CommandBar {
         self.typed = text;
         self.edited = true;
         self.selected = Some(0);
+        self.keyboard_selection = false;
         self.refresh(cx);
     }
 
@@ -398,8 +410,46 @@ impl CommandBar {
         self.shell.read(cx).store.settings.search_engine()
     }
 
+    fn suggestions_allowed(&self, cx: &App) -> bool {
+        let b = &self.shell.read(cx).store;
+        self.is_open(cx)
+            && b.windows
+                .get(&self.window_id)
+                .is_some_and(|window| !window.incognito)
+            && b.settings
+                .value("searchSuggestions")
+                .and_then(|value| value.as_bool())
+                != Some(false)
+    }
+
+    fn sync_requests(&mut self, cx: &App) -> bool {
+        let allowed = self.suggestions_allowed(cx);
+        if !allowed {
+            self.remote = (String::new(), Vec::new());
+            self.scoped_results = (String::new(), Vec::new());
+        }
+        let session = self
+            .shell
+            .read(cx)
+            .store
+            .window_ui
+            .get(&self.window_id)
+            .and_then(|ui| ui.panel.session_id.clone());
+        self.requests.update(
+            session.as_deref(),
+            self.scope.as_ref(),
+            self.typed.trim(),
+            allowed,
+        )
+    }
+
     /// The rows for what's typed now, and the engine's suggestions asked for.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.sync_requests(cx);
+        let selected = self
+            .keyboard_selection
+            .then(|| self.current_row())
+            .flatten();
         let query = self.typed.trim().to_owned();
         if self.search_tabs {
             self.items = self.tab_rows(&query, cx);
@@ -413,13 +463,15 @@ impl CommandBar {
             return self.show_start(cx);
         }
         if let Some(scope) = self.scope.clone() {
-            self.items = if self.scoped_results.0 == query {
+            let results = if self.scoped_results.0 == query {
                 self.scoped_results.1.clone()
             } else {
                 Vec::new()
             };
+            self.items = scoped_rows(&scope, &query, &self.engine(cx).url, results);
             self.one_section();
             self.completion.clear();
+            self.restore_selection(selected, cx);
             self.fetch_scoped(scope, query, cx);
             cx.notify();
             return;
@@ -471,12 +523,6 @@ impl CommandBar {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         };
-        let suggestions_on = b
-            .settings
-            .value("searchSuggestions")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let private = b.windows.get(&self.window_id).is_some_and(|w| w.incognito);
         let result = build_suggestions(&self.typed, &source, &options);
         let url = b
             .active_tab_id(&self.window_id, None)
@@ -508,8 +554,8 @@ impl CommandBar {
         } else {
             result.completion
         };
-        self.show_completion(cx);
-        if suggestions_on && !private && self.remote.0 != query {
+        self.restore_selection(selected, cx);
+        if self.suggestions_allowed(cx) && self.remote.0 != query {
             self.fetch_remote(engine, query, cx);
         }
         cx.notify();
@@ -526,8 +572,37 @@ impl CommandBar {
             .update(cx, |field, cx| field.set_text_selected(shown, range, cx));
     }
 
+    fn restore_selection(&mut self, selected: Option<Suggestion>, cx: &mut Context<Self>) {
+        if let Some(selected) = selected
+            && let Some(index) = self
+                .items
+                .iter()
+                .position(|row| same_destination(row, &selected))
+        {
+            self.selected = Some(index);
+            self.completion.clear();
+            let text = fill_text(&self.items[index]).unwrap_or_else(|| self.typed.clone());
+            let end = text.len();
+            self.field
+                .update(cx, |field, cx| field.set_text_selected(text, end..end, cx));
+            return;
+        }
+        if self.keyboard_selection {
+            self.keyboard_selection = false;
+            self.selected = (!self.items.is_empty()).then_some(0);
+            let text = self.typed.clone();
+            let end = text.len();
+            self.field
+                .update(cx, |field, cx| field.set_text_selected(text, end..end, cx));
+        }
+        self.show_completion(cx);
+    }
+
     fn fetch_remote(&mut self, engine: SearchEngine, query: String, cx: &mut Context<Self>) {
         let Some(url) = suggest_request_url(&engine, &query) else {
+            return;
+        };
+        let Some(generation) = self.requests.begin() else {
             return;
         };
         let bar = cx.entity().downgrade();
@@ -536,7 +611,8 @@ impl CommandBar {
             let list = body.map(parse_suggestions_body).unwrap_or_default();
             let _ = bar.update(&mut async_cx, |bar, cx| {
                 // An answer for text no longer typed is dropped.
-                if bar.typed.trim() != query || bar.scope.is_some() {
+                bar.sync_requests(cx);
+                if !bar.requests.finish(generation) {
                     return;
                 }
                 bar.remote = (query, list);
@@ -552,6 +628,9 @@ impl CommandBar {
         let Some(url) = scope_suggest_request(scope.clone(), query.clone()) else {
             return;
         };
+        let Some(generation) = self.requests.begin() else {
+            return;
+        };
         let bar = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
         net::fetch(&url, move |body| {
@@ -559,7 +638,8 @@ impl CommandBar {
                 .map(|body| parse_scope_suggestions(scope, body))
                 .unwrap_or_default();
             let _ = bar.update(&mut async_cx, |bar, cx| {
-                if bar.typed.trim() != query || bar.scope.is_none() {
+                bar.sync_requests(cx);
+                if !bar.requests.finish(generation) {
                     return;
                 }
                 bar.scoped_results = (query, rows);
@@ -863,6 +943,7 @@ impl CommandBar {
         let at = self.selected.map_or(-1, |s| s as isize);
         let next = ((at + delta).max(-1) + len) % len;
         self.selected = Some(next as usize);
+        self.keyboard_selection = true;
         self.scroll.scroll_to_item(self.child_index(next as usize));
         // Arrowing through results fills the field with the row, as Chrome's omnibox. The top row keeps what was typed
         // unless it's a page the field doesn't spell out; the rows before anything is typed fill nothing.
@@ -942,12 +1023,15 @@ impl CommandBar {
         self.items.clear();
         self.completion.clear();
         self.selected = Some(0);
+        self.keyboard_selection = false;
         self.field.update(cx, |field, cx| field.set_text("", cx));
-        cx.notify();
+        self.refresh(cx);
     }
 
     fn leave_scope(&mut self, restore: bool, cx: &mut Context<Self>) {
         self.scope = None;
+        self.keyboard_selection = false;
+        self.selected = Some(0);
         if restore {
             self.typed = std::mem::take(&mut self.scope_from);
         }
@@ -1088,8 +1172,13 @@ impl CommandBar {
             } else {
                 self.initial.clone()
             };
-            if self.scope.is_some() {
-                return;
+            if let Some(scope) = self.scope.clone() {
+                return self.go(
+                    &scoped_search_url(scope, text.trim().to_owned(), engine.url),
+                    disposition,
+                    background,
+                    cx,
+                );
             }
             if text.trim().is_empty()
                 || (!self.edited && Some(&text) == self.current_url(cx).as_ref())
@@ -1918,6 +2007,30 @@ fn title_of(s: &Suggestion) -> String {
         Suggestion::Calc { value, .. } => value.clone(),
         Suggestion::Emoji { name, .. } => name.clone(),
         Suggestion::Scope { scope } => format!("Search {}", scope.name),
+    }
+}
+
+/// Metadata can change while a request is pending; retain the destination the user picked.
+fn same_destination(left: &Suggestion, right: &Suggestion) -> bool {
+    match (left, right) {
+        (
+            Suggestion::Page {
+                url: a,
+                tab_id: at,
+                cleaned_id: ac,
+                ..
+            },
+            Suggestion::Page {
+                url: b,
+                tab_id: bt,
+                cleaned_id: bc,
+                ..
+            },
+        ) => a == b && at == bt && ac == bc,
+        (Suggestion::Search { url: a, .. }, Suggestion::Search { url: b, .. })
+        | (Suggestion::Result { url: a, .. }, Suggestion::Result { url: b, .. }) => a == b,
+        (Suggestion::Create { id: a, .. }, Suggestion::Create { id: b, .. }) => a == b,
+        _ => left == right,
     }
 }
 

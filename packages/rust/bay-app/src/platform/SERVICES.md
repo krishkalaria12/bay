@@ -87,8 +87,8 @@ calls use the exact captured `ServiceParent`; a closed parent never borrows anot
 
 `HostSession::RecordFileDrop` is a browser-only ingress for trusted OS file paths. `BayLocalFiles.acceptDrop []`
 consumes only that live window session's latest record, once within two minutes, before the canonical backend
-creates grants. Both WebUI and GPUI (`InputView` Views drop callbacks in `gpui_window.cc`, paired with
-`nncore_gpui_window_delegate::file_drop` → `PlatformInput::FileDrop`) feed this ingress. Native outgoing `startDrag`
+creates grants. GPUI's `InputView` Views drop callback in `gpui_window.cc` records paths before emitting
+`nncore_gpui_window_delegate::file_drop` → `PlatformInput::FileDrop`. Native outgoing `startDrag`
 and macOS `devDrop`/`devUpload` hooks remain unsupported in native sessions; WebUI retains its explicit
 document/gesture adapter.
 

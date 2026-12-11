@@ -528,11 +528,11 @@ impl TextInput {
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(0, window, cx);
+        self.select_to(self.line_start(), window, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.content.len(), window, cx);
+        self.select_to(self.line_end(), window, cx);
     }
 
     fn delete_word_back(
@@ -549,7 +549,7 @@ impl TextInput {
 
     fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.select_to(0, window, cx);
+            self.select_to(self.line_start(), window, cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }

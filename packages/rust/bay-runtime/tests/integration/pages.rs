@@ -38,6 +38,64 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn favicons_follow_the_current_document_and_accept_removal_reports() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    b.favicon_changed(&tab, "https://a.example/icon.png");
+    b.navigated(&tab, "https://a.example/#section", "A", Default::default());
+    assert_eq!(
+        b.tabs[&tab].favicon.as_deref(),
+        Some("https://a.example/icon.png")
+    );
+
+    b.navigated(&tab, "https://b.example/", "B", Default::default());
+    assert!(b.tabs[&tab].favicon.is_none(), "B must not retain A's icon");
+    b.favicon_changed(&tab, "https://b.example/icon.png");
+    pages.apply(&mut b, &tab, PageEvent::Favicon(String::new()), false);
+    assert!(
+        b.tabs[&tab].favicon.is_none(),
+        "an empty report removes the selected icon"
+    );
+}
+
+#[test]
+fn reopening_a_split_gives_every_unowned_pane_a_page_in_the_destination_window() {
+    let mut b = browser();
+    let (original, first) = window(&mut b, "https://first.example/");
+    let second = b
+        .new_tab(
+            &original,
+            NewTab {
+                url: Some("https://second.example/".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.create_split(&[first.clone(), second.clone()], "horizontal")
+        .unwrap();
+    b.close_window(&original);
+    let (destination, _) = window(&mut b, "https://destination.example/");
+    b.activate(&first, Some(&destination));
+    b.wake_shown_panes();
+    let ops = Pages::default().plan(&b, false, &|_| true);
+    for tab in [&first, &second] {
+        assert!(
+            ops.iter().any(|op| matches!(op, PageOp::Create(spec)
+            if &spec.tab_id == tab && spec.window_id == destination)),
+            "{ops:?}"
+        );
+    }
+    let (other, _) = window(&mut b, "https://other.example/");
+    b.activate(&second, Some(&other));
+    b.wake_shown_panes();
+    assert_eq!(
+        b.tabs[&second].window_id, other,
+        "a pane owned by a live window stays there"
+    );
+}
+
+#[test]
 fn a_window_tab_gets_one_page_loading_its_address() {
     let mut b = browser();
     let (w, tab) = window(&mut b, "https://a.com");
@@ -454,4 +512,77 @@ fn a_report_says_how_far_it_reached() {
     let page = json!({ "url": "https://a.com/", "title": "A", "isLoading": false });
     assert_eq!(apply(&mut b, "navigation", page), Change::Store);
     assert_eq!(apply(&mut b, "zoom", json!({ "zoom": 1.5 })), Change::Store);
+}
+
+#[test]
+fn document_epochs_ignore_native_title_updates_but_reject_same_url_reloads() {
+    use bay_runtime::pages::{DocumentEpoch, Navigation};
+    let mut epoch = DocumentEpoch::default();
+    let mut report = Navigation {
+        url: "https://example.test/article".into(),
+        document_epoch: Some(7),
+        ..Default::default()
+    };
+    epoch.observe(&report);
+    let first = epoch.epoch();
+    report.title = "A changing title".into();
+    report.is_loading = true;
+    epoch.observe(&report);
+    assert_eq!(
+        epoch.epoch(),
+        first,
+        "state reports preserve native document identity"
+    );
+    report.url.push_str("#section");
+    epoch.observe(&report);
+    assert_eq!(
+        epoch.epoch(),
+        first,
+        "native same-document changes preserve the capture"
+    );
+    report.document_epoch = Some(8);
+    epoch.observe(&report);
+    assert_ne!(
+        epoch.epoch(),
+        first,
+        "a real reload invalidates the old document"
+    );
+    let reloaded = epoch.epoch();
+    report.url = "https://example.test/another-account".into();
+    epoch.observe(&report);
+    assert_ne!(
+        epoch.epoch(),
+        reloaded,
+        "SPA routes cannot reuse the previous account's answers"
+    );
+}
+
+#[test]
+fn older_engine_document_epochs_use_loading_starts_and_document_urls() {
+    use bay_runtime::pages::{DocumentEpoch, Navigation};
+    let mut epoch = DocumentEpoch::default();
+    let mut report = Navigation {
+        url: "https://example.test/article".into(),
+        ..Default::default()
+    };
+    epoch.observe(&report);
+    let first = epoch.epoch();
+    report.title = "New title".into();
+    epoch.observe(&report);
+    report.url.push_str("#part");
+    epoch.observe(&report);
+    assert_eq!(epoch.epoch(), first);
+    report.is_loading = true;
+    epoch.observe(&report);
+    let reload = epoch.epoch();
+    assert_ne!(reload, first, "same-URL reload starts are distinct");
+    report.title = "Loading title".into();
+    epoch.observe(&report);
+    assert_eq!(epoch.epoch(), reload);
+    epoch.requested();
+    assert_ne!(
+        epoch.epoch(),
+        reload,
+        "explicit loads invalidate before any callback"
+    );
 }

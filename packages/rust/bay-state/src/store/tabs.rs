@@ -332,14 +332,6 @@ impl Browser {
             })
             .map(|w| w.id.clone())
             .collect();
-        for id in &removed {
-            self.windows.shift_remove(id);
-            self.window_ui.remove(id);
-        }
-        self.window_order.retain(|id| !removed.contains(id));
-        if !removed.is_empty() {
-            self.forget_closed_private_windows();
-        }
         let changed: Vec<String> = successors.iter().map(|(id, _)| id.clone()).collect();
         for (window_id, picks) in successors {
             self.set_window_successors(&window_id, picks);
@@ -376,6 +368,7 @@ impl Browser {
             self.closed_tabs.extend(closed);
             keep_last(&mut self.closed_tabs, MAX_CLOSED_TABS);
         }
+        self.without_windows(&removed);
         // A tab a window now shows that hasn't loaded loads; it's that window's.
         for window_id in changed {
             let Some(w) = self.windows.get(&window_id) else {

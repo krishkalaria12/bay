@@ -28,6 +28,12 @@ mod platform {
 #[path = "../src/platform/menus/wire.rs"]
 mod wire;
 
+#[path = "../src/sync/dispatch.rs"]
+mod sync_dispatch;
+
+#[path = "../src/live/connection.rs"]
+mod live_connection;
+
 #[cfg(any(
     target_os = "windows",
     target_os = "linux",
@@ -42,4 +48,5 @@ mod integration {
     mod auxiliary_windows;
     mod hosted_pointer;
     mod service_routes;
+    mod shared_folder_exports;
 }

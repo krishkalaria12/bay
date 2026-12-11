@@ -151,7 +151,30 @@ std::optional<std::string> ProfileName(const std::string& id) {
   if (!re2::RE2::FullMatch(id, *pattern)) {
     return std::nullopt;
   }
+#if BUILDFLAG(IS_MAC)
+  return "Profile " + id;
+#else
   return id;
+#endif
+}
+
+// Saved grants already use directory names. Accept the old raw ids on macOS,
+// while keeping Default distinct from an engine id literally named Default.
+std::optional<std::string> StoredProfileName(const std::string& name) {
+  if (name.empty()) {
+    return std::nullopt;
+  }
+  if (name == "Default") {
+    return name;
+  }
+#if BUILDFLAG(IS_MAC)
+  constexpr std::string_view prefix = "Profile ";
+  if (name.starts_with(prefix)) {
+    const std::string id = name.substr(prefix.size());
+    return id.empty() ? std::nullopt : ProfileName(id);
+  }
+#endif
+  return ProfileName(name);
 }
 
 base::FilePath GrantsPath() {
@@ -363,8 +386,10 @@ class Agents {
         if (const base::ListValue* profiles = dict->FindList("profiles")) {
           grant.profiles.emplace();
           for (const base::Value& profile : *profiles) {
-            if (profile.is_string() && ProfileName(profile.GetString())) {
-              grant.profiles->insert(profile.GetString());
+            if (profile.is_string()) {
+              if (auto name = StoredProfileName(profile.GetString())) {
+                grant.profiles->insert(*name);
+              }
             }
           }
         }

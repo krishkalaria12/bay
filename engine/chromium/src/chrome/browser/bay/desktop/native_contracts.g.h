@@ -55,6 +55,7 @@ inline constexpr Method methods[] = {
   {"BaySharedFolders", "pick", true, 0, 0},
   {"BaySharedFolders", "watch", true, 2, 2},
   {"BayLocalFiles", "inspect", true, 2, 2},
+  {"BayLocalFiles", "acceptDrop", true, 0, 0},
   {"BayLocalFiles", "list", true, 2, 2},
   {"BayLocalFiles", "open", true, 2, 2},
   {"BayLocalFiles", "reconnect", true, 2, 2},

@@ -117,21 +117,40 @@ impl Chain {
         Ok(row.total.unwrap_or(0))
     }
 
-    /// A file's bytes, in parts. A write is not one transaction here, so each part is replaced rather than inserted:
-    /// a write that failed halfway (or a retry that sees its parts) finishes instead of failing on a primary key.
-    fn write(&self, scope: &str, id: &str, data: &[u8]) -> Result<()> {
-        let sql = self.state.storage().sql();
+    fn owner(&self) -> Result<Option<String>> {
+        Ok(self
+            .state
+            .storage()
+            .sql()
+            .exec("SELECT hash FROM auth", None)?
+            .to_array::<HashRow>()?
+            .into_iter()
+            .next()
+            .map(|row| row.hash))
+    }
 
-        if !sql
+    fn authorized(&self, hash: &str) -> Result<bool> {
+        Ok(self
+            .owner()?
+            .is_none_or(|owner| protocol::same_digest(&owner, hash)))
+    }
+
+    fn contains(&self, scope: &str, id: &str) -> Result<bool> {
+        Ok(!self
+            .state
+            .storage()
+            .sql()
             .exec(
                 "SELECT id FROM files WHERE scope = ? AND id = ?",
                 params(vec![text(scope), text(id)]),
             )?
             .to_array::<IdRow>()?
-            .is_empty()
-        {
-            return Ok(());
-        }
+            .is_empty())
+    }
+
+    /// A new file's bytes, in parts. The caller checks its name and quota immediately before this synchronous write.
+    fn write(&self, scope: &str, id: &str, data: &[u8]) -> Result<()> {
+        let sql = self.state.storage().sql();
 
         for (n, part) in data.chunks(PART).enumerate() {
             sql.exec(
@@ -259,14 +278,7 @@ impl DurableObject for Chain {
         }
 
         let hash = protocol::sha256_hex(secret);
-        let claimed = self
-            .state
-            .storage()
-            .sql()
-            .exec("SELECT hash FROM auth", None)?
-            .to_array::<HashRow>()?
-            .first()
-            .map(|row| row.hash.clone());
+        let claimed = self.owner()?;
 
         if let Some(claimed) = &claimed
             && !protocol::same_digest(claimed, &hash)
@@ -326,28 +338,30 @@ impl DurableObject for Chain {
 
         // POST …/scopes/{scope}/read {ids}: the files, base64, up to MAX_READ bytes; `later` names the rest.
         if rest.len() == 3 && rest[2] == "read" && request.method() == Method::Post {
-            let Some(body) = util::read_body::<Ids>(&mut request)
-                .await
-                .filter(Ids::valid)
-            else {
-                return util::fail(400, "bad", Some("ids"));
+            let body = match util::read_body::<Ids>(&mut request, protocol::MAX_IDS_BODY).await {
+                Ok(body) if body.valid() => body,
+                Ok(_) => return util::fail(400, "bad", Some("ids")),
+                Err(error) => return error.response(Some("ids")),
             };
 
+            if !self.authorized(&hash)? {
+                return util::fail(403, "auth", None);
+            }
             return util::json(&self.read(scope, &body.ids)?);
         }
 
         // POST …/scopes/{scope}/remove {ids}
         if rest.len() == 3 && rest[2] == "remove" && request.method() == Method::Post {
-            let Some(body) = util::read_body::<Ids>(&mut request)
-                .await
-                .filter(Ids::valid)
-            else {
-                return util::fail(400, "bad", Some("ids"));
+            let body = match util::read_body::<Ids>(&mut request, protocol::MAX_IDS_BODY).await {
+                Ok(body) if body.valid() => body,
+                Ok(_) => return util::fail(400, "bad", Some("ids")),
+                Err(error) => return error.response(Some("ids")),
             };
 
-            if claimed.is_some() {
-                self.remove(scope, &body.ids)?;
+            if !self.authorized(&hash)? {
+                return util::fail(403, "auth", None);
             }
+            self.remove(scope, &body.ids)?;
 
             return util::empty();
         }
@@ -359,14 +373,27 @@ impl DurableObject for Chain {
             && protocol::is_tag(rest[3])
             && request.method() == Method::Put
         {
-            let data = request.bytes().await?;
+            let data = match util::read_bytes(&mut request, MAX_FILE).await {
+                Ok(data) => data,
+                Err(error) => return error.response(None),
+            };
+
+            // Reading the body yields to other requests, which can claim or delete and reclaim this chain.
+            let claimed = self.owner()?;
+            if claimed
+                .as_ref()
+                .is_some_and(|owner| !protocol::same_digest(owner, &hash))
+            {
+                return util::fail(403, "auth", None);
+            }
 
             if data.is_empty() {
                 return util::fail(400, "bad", Some("empty"));
             }
 
-            if data.len() > MAX_FILE {
-                return util::fail(413, "too-big", None);
+            // An immutable name is an idempotent success even when the chain has no space for a new file.
+            if self.contains(scope, rest[3])? {
+                return util::empty();
             }
 
             if self.size()? + data.len() as i64 > MAX_CHAIN {

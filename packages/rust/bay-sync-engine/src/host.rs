@@ -5,17 +5,22 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use bay_state::Browser;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::adapters::SavedLogin;
 
 /// A short piece of work on the store, run on the thread that owns it.
 pub type StoreWork = Box<dyn FnOnce(&mut Browser) + Send>;
 
+/// An edit to the live Boosts document, committed with its saved and engine copies.
+pub type BoostsWork = Box<dyn FnOnce(&mut Map<String, Value>) -> bool + Send>;
+
 /// The app, as sync's thread sees it.
 pub trait Host: Send + Sync {
     /// Runs `work` on the store and lets the windows follow. Dropped unrun once the app is going.
     fn on_store(&self, work: StoreWork);
+    /// Edits Boosts on the owning thread; false leaves the sync update pending.
+    fn change_boosts(&self, work: BoostsWork) -> bool;
     /// An engine call's answer (bay_engine_api), waited for; `{"error": …}` when it failed.
     fn engine(&self, name: &str, profile: &str, args: Value) -> Value;
     /// The engine profile's saved passwords, as Chrome has them on disk; None when they can't be read now.

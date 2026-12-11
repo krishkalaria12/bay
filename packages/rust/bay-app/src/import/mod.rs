@@ -26,6 +26,7 @@ struct Imports {
     window: Option<WindowHandle<ImportWindow>>,
     /// GPUI is opening the window: another ask waits for that one.
     opening: bool,
+    pending_browser: Option<String>,
 }
 
 impl Global for Imports {}
@@ -146,7 +147,9 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         let shown = handle.update(cx, |view, window, cx| {
             if let Some(id) = &browser {
                 view.flow.update(cx, |flow, cx| {
-                    if flow.step == bay_runtime::import_flow::Step::Choose {
+                    if flow.step == bay_runtime::import_flow::Step::Loading {
+                        flow.requested = Some(id.clone());
+                    } else if flow.step == bay_runtime::import_flow::Step::Choose {
                         flow.choose(id, cx);
                     }
                 });
@@ -160,6 +163,9 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         }
     }
     if cx.default_global::<Imports>().opening {
+        if browser.is_some() {
+            cx.default_global::<Imports>().pending_browser = browser;
+        }
         return;
     }
     let bounds = Bounds::centered(None, size(px(640.), px(600.)), cx);
@@ -187,9 +193,15 @@ fn open_now(browser: Option<String>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let handle = opening.await.ok();
         cx.update(|cx| {
-            let imports = cx.default_global::<Imports>();
-            imports.opening = false;
-            imports.window = handle;
+            let browser = {
+                let imports = cx.default_global::<Imports>();
+                imports.opening = false;
+                imports.window = handle;
+                imports.pending_browser.take()
+            };
+            if browser.is_some() {
+                open_now(browser, cx);
+            }
         });
     })
     .detach();

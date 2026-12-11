@@ -260,14 +260,28 @@ impl Browser {
 
     /// The tab joins the space, shown in `window_id` (by default the window it's in, which goes to that space with it).
     pub fn move_tab_to_space(&mut self, tab_id: &str, space_id: &str, window_id: Option<&str>) {
+        let window = window_id.map(str::to_owned).or_else(|| {
+            self.tabs.get(tab_id).and_then(|tab| {
+                self.windows
+                    .contains_key(&tab.window_id)
+                    .then(|| tab.window_id.clone())
+            })
+        });
+        if self.relocate_tab_to_space(tab_id, space_id) {
+            self.activate_in(tab_id, window.as_deref());
+        }
+    }
+
+    /// Changes ownership and page profile without selecting the tab or loading a saved pin.
+    pub(crate) fn relocate_tab_to_space(&mut self, tab_id: &str, space_id: &str) -> bool {
         let Some(tab) = self.tabs.get(tab_id).cloned() else {
-            return;
+            return false;
         };
         if is_incognito_space(&tab.space_id)
             || !self.spaces.contains_key(space_id)
             || tab.space_id == space_id
         {
-            return;
+            return false;
         }
         let from = self.tab_list_key(&tab);
         let to = self.space_list_key(space_id);
@@ -316,12 +330,7 @@ impl Browser {
         let ordered: Vec<String> = std::iter::once(tab_id.to_owned()).chain(to_list).collect();
         let tab_ids = order_sections(&ordered, &self.tabs, &self.groups, &self.pinned_folders);
         self.set_list(TabList { key: to, tab_ids });
-        let window = window_id.map(str::to_owned).or_else(|| {
-            self.windows
-                .contains_key(&tab.window_id)
-                .then(|| tab.window_id.clone())
-        });
-        self.activate_in(tab_id, window.as_deref());
+        true
     }
 
     /// The other main windows close; their pages move into this one.

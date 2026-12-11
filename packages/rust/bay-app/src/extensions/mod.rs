@@ -20,7 +20,9 @@ use crate::platform::extensions as engine;
 use crate::platform::shell::PageView;
 use bay_runtime::extensions::service::Service;
 use bay_runtime::extensions::side_panels::{PanelContext, SidePanels};
-use bay_runtime::extensions::web_store::{STORE_SCRIPT, StorePages, removed_id};
+use bay_runtime::extensions::web_store::{
+    STORE_SCRIPT, StoreContext, StorePages, StoreRequest, removed_id,
+};
 use bay_runtime::extensions::{
     self as model, ActionState, Activation, Anchor, Extension, Lists, MenuLine,
 };
@@ -67,11 +69,13 @@ enum Msg {
         answer: Option<String>,
     },
     Installed {
+        generation: u64,
+        profile: String,
         answer: Option<String>,
     },
     /// A Chrome Web Store page's Remove.
     Store {
-        tab_id: String,
+        request: StoreRequest,
         answer: Option<String>,
     },
     Measured {
@@ -420,12 +424,18 @@ pub fn follow(shell: &Shell, cx: &mut App) {
         .keys()
         .map(|w| (w.clone(), b.active_tab_id(w, None)))
         .collect();
-    let (due, sender) =
-        cx.update_global::<ExtensionsState, _>(|s, _| (s.store_pages.follow(b), s.sender.clone()));
-    for tab_id in due {
-        let (sender, id) = (sender.clone(), tab_id.clone());
+    let (due, sender) = cx.update_global::<ExtensionsState, _>(|s, _| {
+        (
+            s.store_pages
+                .follow(b, |id| shell.live(id).map(|live| live.document_stamp())),
+            s.sender.clone(),
+        )
+    });
+    for request in due {
+        let sender = sender.clone();
+        let tab_id = request.context.tab_id.clone();
         shell.evaluate_in(&tab_id, STORE_SCRIPT, move |answer| {
-            let _ = sender.unbounded_send(Msg::Store { tab_id: id, answer });
+            let _ = sender.unbounded_send(Msg::Store { request, answer });
         });
     }
     let (profiles, needs_refresh) = cx.update_global::<ExtensionsState, _>(|s, _| {
@@ -495,8 +505,12 @@ fn handle(msg: Msg, cx: &mut App) {
             }
             refresh(&profile, false, cx);
         }
-        Msg::Store { tab_id, answer } => store_remove(&tab_id, answer.as_deref(), cx),
-        Msg::Installed { answer } => install::installed(answer, cx),
+        Msg::Store { request, answer } => store_remove(request, answer.as_deref(), cx),
+        Msg::Installed {
+            generation,
+            profile,
+            answer,
+        } => install::installed(generation, &profile, answer, cx),
         Msg::Measured {
             window_id,
             url,
@@ -559,18 +573,20 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
 }
 
 /// Remove on a Chrome Web Store page: the app's own question, and the page waits for the next.
-fn store_remove(tab_id: &str, answer: Option<&str>, cx: &mut App) {
-    if with(cx, |s| s.store_pages.answered(tab_id)) != Some(true) {
-        return;
-    }
+fn store_remove(request: StoreRequest, answer: Option<&str>, cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    let profile = {
-        let b = &shell.read(cx).store;
-        let window_id = b.tabs.get(tab_id).map(|t| t.window_id.clone());
-        model::extension_profile(b, window_id.as_deref())
+    let current = {
+        let shell = shell.read(cx);
+        shell.live(&request.context.tab_id).and_then(|live| {
+            StoreContext::capture(&shell.store, &request.context.tab_id, live.document_stamp())
+        })
     };
+    if with(cx, |s| s.store_pages.answered(&request, current.as_ref())) != Some(true) {
+        return;
+    }
+    let profile = request.context.profile;
     if let Some(ext) = removed_id(answer).and_then(|id| find(cx, &profile, &id)) {
         remove(&profile, &ext, false, cx);
     }
@@ -1036,6 +1052,14 @@ pub fn activate(
         Some(_) => return,
         None => {}
     }
+    let Some(source) = ({
+        let shell = shell.read(cx);
+        model::ActionContext::capture(&shell.store, window_id, |id| {
+            shell.live(id).map(|live| live.document_stamp())
+        })
+    }) else {
+        return;
+    };
     #[cfg(target_os = "macos")]
     {
         let (result, browser_id, tab_id) = {
@@ -1055,6 +1079,7 @@ pub fn activate(
             browser_id,
             tab_id,
             ext,
+            source,
             shell,
             cx,
         );
@@ -1081,6 +1106,7 @@ pub fn activate(
                 browser_id,
                 tab_id,
                 ext,
+                source,
                 shell,
                 cx,
             );
@@ -1101,6 +1127,7 @@ pub fn activate(
                     browser_id,
                     tab_id,
                     ext,
+                    source,
                     shell,
                     cx,
                 );
@@ -1119,9 +1146,19 @@ fn finish_activate(
     browser_id: i64,
     tab_id: Option<String>,
     ext: Extension,
+    source: model::ActionContext,
     shell: Entity<Shell>,
     cx: &mut App,
 ) {
+    let current = {
+        let shell = shell.read(cx);
+        model::ActionContext::capture(&shell.store, window_id, |id| {
+            shell.live(id).map(|live| live.document_stamp())
+        })
+    };
+    if current.as_ref() != Some(&source) {
+        return;
+    }
     let mut tab_state = state_given;
     if model::needs_state(result.as_deref(), tab_state.as_ref(), browser_id) {
         tab_state = engine::action_states(browser_id, &[extension_id.to_owned()])

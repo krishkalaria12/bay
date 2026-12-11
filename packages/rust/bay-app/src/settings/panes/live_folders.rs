@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
+use std::sync::Arc;
 
 use super::kit::{self, push_button, rich_row};
 use crate::live;
@@ -52,6 +53,7 @@ pub struct LiveSheet {
     pub fields: Vec<Entity<TextInput>>,
     pub busy: bool,
     pub error: Option<String>,
+    request: Arc<()>,
 }
 
 /// Each field: its label, placeholder, and the value it starts with.
@@ -133,6 +135,9 @@ pub fn open_sheet(
     _window: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) {
+    if let Some(sheet) = view.pane_state.live_sheet.take() {
+        live::accounts::cancel_flow(&view.shell, &sheet.source, cx);
+    }
     let fields: Vec<Entity<TextInput>> = field_specs(source)
         .into_iter()
         .map(|(label, placeholder, value)| {
@@ -148,6 +153,7 @@ pub fn open_sheet(
         fields,
         busy: false,
         error: None,
+        request: Arc::new(()),
     });
     cx.notify();
 }
@@ -161,9 +167,17 @@ fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 }
 
 /// What a check that finished does to the sheet: closed when it connected, its error shown when not.
-fn finished(this: gpui::WeakEntity<SettingsWindow>) -> live::accounts::Done {
+fn finished(this: gpui::WeakEntity<SettingsWindow>, request: Arc<()>) -> live::accounts::Done {
     Box::new(move |result, cx| {
         let _ = this.update(cx, |view, cx| {
+            if !view
+                .pane_state
+                .live_sheet
+                .as_ref()
+                .is_some_and(|sheet| Arc::ptr_eq(&sheet.request, &request))
+            {
+                return;
+            }
             match result {
                 Ok(()) => view.pane_state.live_sheet = None,
                 Err(error) => {
@@ -191,12 +205,14 @@ fn values(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
-        sheet.busy = true;
-        sheet.error = None;
-    }
+fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> Option<Arc<()>> {
+    let sheet = view.pane_state.live_sheet.as_mut()?;
+    sheet.busy = true;
+    sheet.error = None;
+    sheet.request = Arc::new(());
+    let request = sheet.request.clone();
     cx.notify();
+    Some(request)
 }
 
 /// Connect: the fields checked with the service.
@@ -213,8 +229,10 @@ pub(super) fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
     if source == "github" {
         fields.truncate(1);
     }
-    begin(view, cx);
-    let done = finished(cx.entity().downgrade());
+    let Some(request) = begin(view, cx) else {
+        return;
+    };
+    let done = finished(cx.entity().downgrade(), request);
     live::accounts::connect(&source, fields, cx, done);
 }
 
@@ -229,8 +247,10 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         return;
     };
     let fields = values(view, cx);
-    begin(view, cx);
-    let done = finished(cx.entity().downgrade());
+    let Some(request) = begin(view, cx) else {
+        return;
+    };
+    let done = finished(cx.entity().downgrade(), request);
     let shell = view.shell.clone();
     if source == "github" {
         live::accounts::start_device_flow(

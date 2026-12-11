@@ -8,7 +8,7 @@ type Reply = Box<dyn FnOnce(Result<Value, String>)>;
 thread_local! { static HANDLERS: RefCell<HashMap<&'static str, Vec<Handler>>> = RefCell::new(HashMap::new()); }
 
 pub(crate) fn decode(json: &str) -> Result<Value, String> {
-    let envelope: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut envelope: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if let Some(error) = envelope.get("error") {
         return Err(error["message"]
             .as_str()
@@ -17,8 +17,8 @@ pub(crate) fn decode(json: &str) -> Result<Value, String> {
             .into());
     }
     envelope
-        .get("value")
-        .cloned()
+        .get_mut("value")
+        .map(Value::take)
         .ok_or_else(|| "invalid host envelope".into())
 }
 pub fn call(

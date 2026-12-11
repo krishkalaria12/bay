@@ -31,10 +31,14 @@ pub fn share_selection_quote(shell: &Shell, tab_id: &str, _cx: &mut App) {
         return;
     }
     let (queue, tab_id, url) = (shell.queue(), tab_id.to_owned(), tab.url.clone());
+    let Some(document) = super::Document::of(shell, &tab_id) else {
+        return;
+    };
     let asked = tab_id.clone();
     shell.evaluate_in(&asked, SELECTION_CONTEXT, move |answer| {
         let _ = queue.unbounded_send(crate::app::Inbound::Capture(Reply::Quote {
             tab_id,
+            document,
             url,
             answer,
         }));
@@ -103,7 +107,7 @@ pub(super) fn selection_read(
             return false;
         }
     };
-    let Some(image) = render(&card) else {
+    let Some(image) = render(&card).map(CapturedImage::own_file) else {
         failed(
             cx,
             &window,

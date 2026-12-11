@@ -34,6 +34,35 @@ pub const WEB_STORE_EXTENSIONS: &str = "https://chromewebstore.google.com/catego
 /// Each profile's installed extensions, as the engine listed them (useExtensions.lists).
 pub type Lists = HashMap<String, Vec<Extension>>;
 
+/// The window, selected tab and document that initiated an asynchronous extension action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionContext {
+    window_id: String,
+    tab_id: Option<String>,
+    profile: String,
+    page_profile: String,
+    document: Option<(u64, u64)>,
+}
+
+impl ActionContext {
+    pub fn capture(
+        b: &Browser,
+        window_id: &str,
+        document: impl FnOnce(&str) -> Option<(u64, u64)>,
+    ) -> Option<Self> {
+        b.windows.get(window_id)?;
+        let tab_id = b.active_tab_id(window_id, None);
+        let stamp = tab_id.as_deref().and_then(document);
+        Some(Self {
+            window_id: window_id.to_owned(),
+            tab_id,
+            profile: extension_profile(b, Some(window_id)),
+            page_profile: page_profile(b, window_id),
+            document: stamp,
+        })
+    }
+}
+
 // MARK: Profiles and windows (store.ts)
 
 /// Whether the window is private.

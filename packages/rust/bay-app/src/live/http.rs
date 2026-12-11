@@ -26,6 +26,8 @@ thread_local! {
 pub struct EngineHttp {
     source: String,
     folder: Option<String>,
+    attempt: Option<super::connection::Attempt>,
+    generation: Option<u64>,
 }
 
 impl EngineHttp {
@@ -34,14 +36,18 @@ impl EngineHttp {
         Self {
             source: source.to_owned(),
             folder: Some(folder.to_owned()),
+            attempt: None,
+            generation: super::with(|m| m.account_gen(source)),
         }
     }
 
     /// An account being connected.
-    pub fn account(source: &str) -> Self {
+    pub fn account(source: &str, attempt: &super::connection::Attempt) -> Self {
         Self {
             source: source.to_owned(),
             folder: None,
+            attempt: Some(attempt.clone()),
+            generation: None,
         }
     }
 }
@@ -84,6 +90,13 @@ impl Drop for Waiting {
 
 impl Http for EngineHttp {
     fn send(&self, request: Request) -> LocalBoxFuture<'_, Result<Response, ()>> {
+        let current = self.attempt.as_ref().is_none_or(|attempt| attempt.active())
+            && self.generation.is_none_or(|generation| {
+                super::with(|m| m.account_current(&self.source, generation)) == Some(true)
+            });
+        if !current {
+            return async { Err(()) }.boxed_local();
+        }
         let spec = json!({
             "url": request.url,
             "method": request.method,

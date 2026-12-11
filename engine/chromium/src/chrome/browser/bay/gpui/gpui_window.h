@@ -140,6 +140,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
     std::unique_ptr<ui::KeyEvent> event;
     Continuation continuation;
     uint64_t focus_epoch;
+    bool native_ime = false;
   };
 
   raw_ptr<Host> host_;

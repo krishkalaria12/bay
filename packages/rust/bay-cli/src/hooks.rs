@@ -416,7 +416,7 @@ pub async fn watch_hooks_with(
     tokio::pin!(ctrl_c);
 
     loop {
-        while running < options.parallel && !waiting.is_empty() {
+        while running < options.parallel && !waiting.is_empty() && (!options.once || running == 0) {
             let Some(fired) = waiting.pop_front() else {
                 break;
             };
@@ -535,6 +535,7 @@ async fn attach_tab(backend: Arc<dyn HookCdp>, tracker: Arc<Mutex<HookTracker>>,
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
     use tokio::sync::Notify;
 
     fn info(target_id: &str, url: &str, title: &str, target_type: &str) -> Value {
@@ -825,6 +826,59 @@ mod tests {
             .map(|(m, _)| m.clone())
             .collect();
         assert_eq!(methods, vec!["Target.setDiscoverTargets".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn once_does_not_start_another_hook_while_the_first_is_running() {
+        let backend = FakeBackend::new();
+        let (started, mut starts) = mpsc::unbounded_channel();
+        let finish = Arc::new(tokio::sync::Notify::new());
+        let task = tokio::spawn({
+            let backend = Arc::clone(&backend);
+            let finish = Arc::clone(&finish);
+            async move {
+                watch_hooks_with(
+                    backend,
+                    HookOptions {
+                        event: HookEvent::TabOpened,
+                        match_filter: hook_filter(None).unwrap(),
+                        command: vec!["fixture-hook".into()],
+                        once: true,
+                        parallel: 4,
+                        spawn: Some(Arc::new(move |_, _| {
+                            let started = started.clone();
+                            let finish = Arc::clone(&finish);
+                            Box::pin(async move {
+                                let _ = started.send(());
+                                finish.notified().await;
+                                Ok(7)
+                            })
+                        })),
+                        warn: None,
+                    },
+                )
+                .await
+            }
+        });
+        backend.wait_for_call("Target.setDiscoverTargets").await;
+        backend.emit(
+            "Target.targetCreated",
+            info("first", "https://first.example/", "", "page"),
+            None,
+        );
+        starts.recv().await.unwrap();
+        backend.emit(
+            "Target.targetCreated",
+            info("second", "https://second.example/", "", "page"),
+            None,
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), starts.recv())
+                .await
+                .is_err()
+        );
+        finish.notify_one();
+        assert_eq!(task.await.unwrap().unwrap(), WatchOutcome::Once(7));
     }
 
     #[tokio::test]

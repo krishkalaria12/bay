@@ -7,6 +7,7 @@ pub mod accounts;
 mod avatars;
 pub mod block;
 pub mod card;
+mod connection;
 mod http;
 pub mod icons;
 pub mod keyboard;
@@ -15,6 +16,8 @@ pub mod motion;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bay_live::net::Endpoints;
@@ -48,9 +51,14 @@ type SecretJob = Box<dyn FnOnce() + Send>;
 #[derive(Clone, Default)]
 pub(crate) struct SecretQueue(Option<UnboundedSender<SecretJob>>);
 
+impl gpui::Global for SecretQueue {}
+
 impl SecretQueue {
     /// Starts the queue's worker on the app's executor.
     pub(crate) fn start(cx: &mut App) -> Self {
+        if let Some(queue) = cx.try_global::<Self>() {
+            return queue.clone();
+        }
         let (tx, mut jobs) = unbounded::<SecretJob>();
         cx.spawn(async move |cx| {
             while let Some(job) = jobs.next().await {
@@ -58,7 +66,9 @@ impl SecretQueue {
             }
         })
         .detach();
-        Self(Some(tx))
+        let queue = Self(Some(tx));
+        cx.set_global(queue.clone());
+        queue
     }
 
     /// Runs `job` in its turn (at once, off the UI thread, before the queue starts). The answer is cancelled when the
@@ -94,7 +104,11 @@ pub struct Model {
     /// The sources each folder heard from last, so an item that arrives quietly is not shown as new.
     fetched_sources: HashMap<String, HashSet<String>>,
     /// Each account's generation: a disconnect moves it, so a late answer cannot bring the account back.
-    account_gens: HashMap<String, u64>,
+    account_gens: HashMap<String, Arc<AtomicU64>>,
+    connections: HashMap<String, connection::Attempt>,
+    blocked_secrets: HashSet<String>,
+    /// A failed initial load must never be saved back as empty defaults.
+    load_error: Option<String>,
     dirty_since: Option<Instant>,
     /// The folders whose completed footer the pointer is on.
     pub completed_open: HashSet<String>,
@@ -144,21 +158,40 @@ pub fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R>
     out
 }
 
-fn read_doc() -> Option<String> {
-    data_dir()?.read(LIVE_DOC).ok().flatten()
+fn read_doc() -> Result<Option<String>, String> {
+    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    dir.read(LIVE_DOC).map_err(|error| error.to_string())
+}
+
+fn save_state(state: &LiveState) -> Result<(), String> {
+    let text = read_doc()?;
+    let saved = state
+        .save_into_checked(text.as_deref())
+        .map_err(str::to_owned)?;
+    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    dir.write(LIVE_DOC, &saved)
+        .map_err(|error| error.to_string())
 }
 
 /// Writes live.json now: this state's keys, every other one (the calendar's) as the file has it.
 pub fn flush() {
-    let Some(text) = with(|m| {
-        m.dirty_since = None;
-        m.state.save_into(read_doc().as_deref())
+    let Some(result) = with(|m| {
+        if let Some(error) = &m.load_error {
+            return Err(error.clone());
+        }
+        save_state(&m.state)
     }) else {
         return;
     };
-    if let Some(dir) = data_dir()
-        && let Err(error) = dir.write(LIVE_DOC, &text)
-    {
+    with(|m| {
+        // Keep a failed write pending, with a fresh debounce instead of an already expired deadline.
+        m.dirty_since = result
+            .as_ref()
+            .err()
+            .filter(|_| m.load_error.is_none())
+            .map(|_| Instant::now());
+    });
+    if let Err(error) = result {
         eprintln!("bay: live.json couldn't be saved: {error}");
     }
 }
@@ -188,11 +221,26 @@ impl Model {
     }
 
     pub fn account_gen(&self, source: &str) -> u64 {
-        self.account_gens.get(source).copied().unwrap_or(0)
+        self.account_gens
+            .get(source)
+            .map_or(0, |epoch| epoch.load(Ordering::SeqCst))
     }
 
     pub fn bump_account(&mut self, source: &str) {
-        *self.account_gens.entry(source.to_owned()).or_default() += 1;
+        self.account_epoch(source).fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn account_epoch(&mut self, source: &str) -> Arc<AtomicU64> {
+        self.account_gens
+            .entry(source.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    fn account_current(&self, source: &str, generation: u64) -> bool {
+        self.account_gen(source) == generation
+            && self.state.accounts.contains_key(source)
+            && !self.blocked_secrets.contains(source)
     }
 }
 
@@ -202,9 +250,19 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let mock = std::env::var("BAY_LIVE_MOCK").ok();
     let (wake, mut woken) = unbounded::<()>();
     let secret_jobs = SecretQueue::start(cx);
+    let loaded = read_doc().and_then(|text| {
+        if let Some(text) = &text {
+            serde_json::from_str::<serde_json::Map<String, Value>>(text)
+                .map_err(|error| format!("live.json isn't a readable object: {error}"))?;
+        }
+        Ok(text)
+    });
+    if let Err(error) = &loaded {
+        eprintln!("bay: live.json couldn't be loaded; saving is disabled until restart: {error}");
+    }
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
-            state: LiveState::load(read_doc().as_deref()),
+            state: LiveState::load(loaded.as_ref().ok().and_then(|text| text.as_deref())),
             endpoints: Endpoints::with_mock(mock.as_deref()),
             secrets: Secrets::for_process(),
             secret_jobs,
@@ -212,6 +270,9 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             refreshes: HashMap::new(),
             fetched_sources: HashMap::new(),
             account_gens: HashMap::new(),
+            connections: HashMap::new(),
+            blocked_secrets: HashSet::new(),
+            load_error: loaded.err(),
             dirty_since: None,
             completed_open: HashSet::new(),
             last_active: HashMap::new(),
@@ -399,16 +460,27 @@ fn watch_store(shell: &Entity<Shell>, cx: &mut App) {
 }
 
 /// Reads an account's secret off the UI thread through the FIFO secret queue.
-async fn read_secret(source: &str, cx: &AsyncApp) -> Option<String> {
-    let (secrets, account, queue) = with(|m| {
-        (
-            m.secrets.clone(),
-            m.endpoints.secret_account(source),
-            m.secret_jobs.clone(),
-        )
-    })?;
+async fn read_secret(source: &str, generation: u64, cx: &AsyncApp) -> Option<String> {
+    let (secrets, account, queue, epoch) = with(|m| {
+        m.account_current(source, generation).then(|| {
+            (
+                m.secrets.clone(),
+                m.endpoints.secret_account(source),
+                m.secret_jobs.clone(),
+                m.account_epoch(source),
+            )
+        })
+    })??;
     queue
-        .run(cx.background_executor(), move || secrets.account(&account))
+        .run(cx.background_executor(), move || {
+            if epoch.load(Ordering::SeqCst) != generation {
+                return None;
+            }
+            let secret = secrets.account(&account);
+            (epoch.load(Ordering::SeqCst) == generation)
+                .then_some(secret)
+                .flatten()
+        })
         .await
         .ok()
         .flatten()
@@ -435,33 +507,49 @@ pub(super) fn queue_secret_write(
 /// What a source's fetch reaches: its secret, refreshed for Google Drive.
 async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> Option<String> {
     let (generation, endpoints, client) = with(|m| {
-        (
-            m.account_gen(source),
-            m.endpoints.clone(),
-            m.state.config.google_client_id.clone(),
-        )
-    })?;
-    let secret = read_secret(source, cx).await?;
+        m.account_current(source, m.account_gen(source)).then(|| {
+            (
+                m.account_gen(source),
+                m.endpoints.clone(),
+                m.state.config.google_client_id.clone(),
+            )
+        })
+    })??;
+    let secret = read_secret(source, generation, cx).await?;
+    if with(|m| m.account_current(source, generation)) != Some(true) {
+        return None;
+    }
     if source != "gdrive" {
         return Some(secret);
     }
-    if with(|m| m.account_gen(source)) != Some(generation) {
-        return None;
-    }
     match bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await {
         Ok((token, kept)) => {
+            if with(|m| m.account_current(source, generation)) != Some(true) {
+                return None;
+            }
             if let Some(kept) = kept {
                 let write = cx.update(|cx| {
-                    let current = with(|m| m.account_gen(source)) == Some(generation);
-                    current
-                        .then(|| queue_secret_write(source, Some(kept), cx))
-                        .flatten()
+                    let (secrets, account, queue, epoch) = with(|m| {
+                        m.account_current(source, generation).then(|| {
+                            (
+                                m.secrets.clone(),
+                                m.endpoints.secret_account(source),
+                                m.secret_jobs.clone(),
+                                m.account_epoch(source),
+                            )
+                        })
+                    })
+                    .flatten()?;
+                    Some(queue.run(cx.background_executor(), move || {
+                        epoch.load(Ordering::SeqCst) == generation
+                            && secrets.set_account(&account, Some(&kept))
+                    }))
                 });
                 if let Some(write) = write {
                     let _ = write.await;
                 }
             }
-            Some(token)
+            (with(|m| m.account_current(source, generation)) == Some(true)).then_some(token)
         }
         Err(_) => None,
     }
@@ -553,7 +641,13 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                     )
                 })
                 .unwrap_or_default();
-                let generations = with(|m| m.account_gens.clone()).unwrap_or_default();
+                let generations = with(|m| {
+                    m.account_gens
+                        .iter()
+                        .map(|(source, epoch)| (source.clone(), epoch.load(Ordering::SeqCst)))
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default();
                 let asks = folder.sources.iter().map(|source| {
                     let (endpoints, accounts, config, folder) =
                         (&endpoints, &accounts, &config, &folder);
@@ -647,7 +741,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                                 m.fetched_sources.insert(id.clone(), answered);
                             }
                             m.dirtied();
-                            Some(settled.leaving)
+                            Some(m.state.completion_tickets(&id, &settled.leaving))
                         })
                         .flatten();
                         cx.refresh_windows();
@@ -660,7 +754,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                         .timer(Duration::from_millis(refresh::COMPLETION_MS))
                         .await;
                     cx.update(|cx| {
-                        change(cx, |s| s.finish_completing(&id, &leaving));
+                        change(cx, |s| s.finish_completing_tickets(&id, &leaving));
                     });
                 }
             },
@@ -731,16 +825,18 @@ pub fn delete_folder(shell: &Entity<Shell>, folder_id: &str, cx: &mut App) {
 }
 
 pub fn update_folder(folder_id: &str, patch: FolderPatch, cx: &mut App) {
-    if patch.sources.as_ref().is_some_and(|sources| {
-        read(|s| {
-            s.folders
-                .get(folder_id)
-                .is_some_and(|f| &f.sources != sources)
-        })
-    }) {
+    let request_changed = read(|s| {
+        s.folders
+            .get(folder_id)
+            .is_some_and(|f| patch.changes_request(f))
+    });
+    if request_changed {
         cancel_refresh(folder_id);
     }
     change(cx, |s| s.update_folder(folder_id, patch));
+    if request_changed {
+        refresh_folder(folder_id, cx);
+    }
 }
 
 /// The window's tab for an item of a folder, if it has one.

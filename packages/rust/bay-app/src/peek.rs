@@ -8,7 +8,7 @@ use bay_runtime::peek_motion::{PeekMotion, frame};
 use bay_state::store::Peek;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, Context, Global, Role, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Focusable, Global, Role, Window, div, prelude::*, px};
 
 use crate::app::{Shell, update_store};
 use crate::window::{BrowserWindow, layout};
@@ -130,22 +130,47 @@ pub fn layer(
         );
         tick(&view.id, &peek.tab_id, cx);
         let (shell, id, tab) = (view.shell.clone(), view.id.clone(), peek.tab_id.clone());
+        let handle = window.window_handle();
+        let initial_focus = window.focused(cx);
+        let peek_focus = view
+            .shell
+            .read(cx)
+            .live(&peek.tab_id)
+            .map(|live| live.native.focus_handle(cx));
         cx.spawn(async move |_, cx| {
             for ms in [0, 120, 240] {
                 cx.background_executor()
                     .timer(Duration::from_millis(ms))
                     .await;
-                cx.update(|cx| {
-                    let shell = shell.read(cx);
-                    if shell
-                        .store
-                        .shown_peek(&id)
-                        .is_some_and(|peek| peek.tab_id == tab)
-                        && let Some(live) = shell.live(&tab)
-                    {
-                        live.page().command("focus");
-                    }
+                let keep_focus = cx.update(|cx| {
+                    cx.update_window(handle, |_, window, cx| {
+                        let shell = shell.read(cx);
+                        let focused = window.focused(cx);
+                        if !window.is_window_active()
+                            || shell.store.ui.focused_window_id.as_deref() != Some(id.as_str())
+                            || shell
+                                .store
+                                .window_ui
+                                .get(&id)
+                                .is_some_and(|ui| ui.panel.open)
+                            || (focused != initial_focus && focused != peek_focus)
+                            || !shell
+                                .store
+                                .shown_peek(&id)
+                                .is_some_and(|peek| peek.tab_id == tab)
+                        {
+                            return false;
+                        }
+                        if let Some(live) = shell.live(&tab) {
+                            live.page().command("focus");
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
                 });
+                if !keep_focus {
+                    break;
+                }
             }
         })
         .detach();

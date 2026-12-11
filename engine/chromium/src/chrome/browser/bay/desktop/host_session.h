@@ -71,6 +71,7 @@ class HostSession final {
   PageFocus GetPageFocusCallback();
 
   void SetEventSink(EventSink events);
+  void RecordFileDrop(std::vector<base::FilePath> paths);
   bool can_receive_events() const { return !events_.is_null(); }
   void Emit(const char* module, const char* event, base::Value payload);
   static void EmitToCoordinators(const char* module,

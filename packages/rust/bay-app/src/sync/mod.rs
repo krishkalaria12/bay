@@ -5,12 +5,12 @@
 //! A test instance (BAY_DATA_DIR) keeps its key in its data folder, can't use iCloud Drive, and reaches no relay but
 //! one on this Mac named by BAY_SYNC_RELAY.
 
+mod dispatch;
 pub mod kit;
 pub mod menu;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -20,7 +20,7 @@ use bay_core::sync::http::{
 };
 use bay_state::Browser;
 use bay_sync_engine::{
-    Folders, Host, PhraseOutcome, SavedLogin, Setup, StoreWork, SyncHandle, SyncUi,
+    BoostsWork, Folders, Host, PhraseOutcome, SavedLogin, Setup, StoreWork, SyncHandle, SyncUi,
 };
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -43,7 +43,22 @@ thread_local! {
     static LAST: RefCell<Value> = const { RefCell::new(Value::Null) };
 }
 
-static GOING: AtomicBool = AtomicBool::new(false);
+static DISPATCH: dispatch::DispatchEpoch = dispatch::DispatchEpoch::new();
+
+fn on_main(
+    main: &UnboundedSender<MainWork>,
+    work: impl FnOnce(&Entity<Shell>, &mut App) + Send + 'static,
+) -> bool {
+    let Some(ticket) = DISPATCH.ticket() else {
+        return false;
+    };
+    main.unbounded_send(Box::new(move |shell, cx| {
+        if DISPATCH.accepts(ticket) {
+            work(shell, cx);
+        }
+    }))
+    .is_ok()
+}
 
 /// Sync's handle, once started.
 pub fn handle() -> Option<SyncHandle> {
@@ -78,7 +93,7 @@ struct AppHost {
 
 impl AppHost {
     fn on_main(&self, work: impl FnOnce(&Entity<Shell>, &mut App) + Send + 'static) -> bool {
-        !GOING.load(Ordering::SeqCst) && self.main.unbounded_send(Box::new(work)).is_ok()
+        on_main(&self.main, work)
     }
 }
 
@@ -88,7 +103,7 @@ fn wait_for<T>(answer: &std::sync::mpsc::Receiver<T>) -> Option<T> {
         match answer.recv_timeout(Duration::from_millis(50)) {
             Ok(value) => return Some(value),
             Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) if GOING.load(Ordering::SeqCst) => return None,
+            Err(RecvTimeoutError::Timeout) if DISPATCH.going() => return None,
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
@@ -97,6 +112,16 @@ fn wait_for<T>(answer: &std::sync::mpsc::Receiver<T>) -> Option<T> {
 impl Host for AppHost {
     fn on_store(&self, work: StoreWork) {
         self.on_main(move |shell, cx| update_store(shell, cx, work));
+    }
+
+    fn change_boosts(&self, work: BoostsWork) -> bool {
+        let (answer, answered) = channel();
+        if !self.on_main(move |_, cx| {
+            let _ = answer.send(crate::library::sync_boosts(cx, work));
+        }) {
+            return false;
+        }
+        wait_for(&answered).unwrap_or(false)
     }
 
     fn engine(&self, name: &str, profile: &str, args: Value) -> Value {
@@ -157,7 +182,7 @@ impl Host for AppHost {
     }
 
     fn going(&self) -> bool {
-        GOING.load(Ordering::SeqCst)
+        DISPATCH.going()
     }
 }
 
@@ -173,7 +198,7 @@ impl HttpClient for EngineHttp {
         let offline = |reason: &str| HttpError::Offline {
             reason: reason.into(),
         };
-        if GOING.load(Ordering::SeqCst) {
+        if DISPATCH.going() {
             return Err(offline("Bay is quitting"));
         }
         let mut spec = json!({
@@ -186,14 +211,13 @@ impl HttpClient for EngineHttp {
             spec["bodyBase64"] = json!(base64::engine::general_purpose::STANDARD.encode(body));
         }
         let (answer, answered) = channel();
-        let work: MainWork = Box::new(move |_, _| {
+        if !on_main(&self.main, move |_, _| {
             crate::platform::net::request(&spec.to_string(), move |reply| {
                 let _ = answer.send(reply);
             });
-        });
-        self.main
-            .unbounded_send(work)
-            .map_err(|_| offline("Bay is quitting"))?;
+        }) {
+            return Err(offline("Bay is quitting"));
+        }
         let reply = wait_for(&answered)
             .flatten()
             .ok_or_else(|| offline("no answer"))?;
@@ -323,7 +347,7 @@ fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
 
 /// Before Bay quits: sync stops waiting on the app, finishes what it's doing and saves everything (prepareSyncForQuit).
 pub fn prepare_quit() {
-    GOING.store(true, Ordering::SeqCst);
+    DISPATCH.prepare_quit();
     let Some(handle) = handle() else {
         return;
     };
@@ -341,7 +365,7 @@ pub fn prepare_quit() {
 
 /// A beforeunload denial resumes the existing worker and its store watch.
 pub fn resume_after_quit() {
-    GOING.store(false, Ordering::SeqCst);
+    DISPATCH.resume();
     if let Some(handle) = handle() {
         handle.resume_after_quit();
     }
@@ -350,7 +374,7 @@ pub fn resume_after_quit() {
 /// The host has committed to shutdown; no later cancellation can resume work.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn stop() {
-    GOING.store(true, Ordering::SeqCst);
+    DISPATCH.prepare_quit();
     if let Some(handle) = HANDLE.with_borrow_mut(Option::take) {
         handle.close();
     }
