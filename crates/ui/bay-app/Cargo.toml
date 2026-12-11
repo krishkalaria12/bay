@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Bay's desktop app on GPUI (docs/gpui-desktop-plan.html): its windows, sidebar, pages and menus, on the store and engine crates."
+description = "Bay's desktop app on GPUI: its windows, sidebar, pages and menus, on the store, runtime and host adapter crates."
 
 # The app links Chrome's framework, which loads only from inside the app bundle. Keep tests in
 # the store/runtime crates, where they use the stand-in engine.
@@ -48,8 +48,8 @@ gpui.workspace = true
 gpui_renderer_wgpu.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 
-# Select each backend's real dependencies now; app startup remains macOS-only until native
-# hosting and Swift service replacements exist (docs/gpui-windows-linux-plan.html, Phase 1).
+# Each desktop's GPUI backend. The standalone binary runs on macOS; Windows and Linux start the app from their
+# Chromium hosts (crates/ffi/bay-desktop-app).
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit"] }
 

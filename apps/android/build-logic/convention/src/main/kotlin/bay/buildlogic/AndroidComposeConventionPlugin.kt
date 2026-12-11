@@ -5,7 +5,7 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.dependencies
 
-/** Compose on Foundation: Bay's Android UI never takes Material (docs/mobile-native-plan.html D8). */
+/** Compose on Foundation: Bay's Android UI never takes Material. */
 class AndroidComposeConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")

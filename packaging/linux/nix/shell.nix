@@ -1,5 +1,5 @@
-# The Linux engine and app build on NixOS: `nix-shell packaging/linux/nix/shell.nix`, then the commands in
-# docs/linux-building.md. Chromium downloads prebuilt host tools (clang, gn, siso, node, CIPD's Python) that expect
+# The Linux engine and app build on NixOS: `nix-shell packaging/linux/nix/shell.nix`, then scripts/engine.py's
+# commands. Chromium downloads prebuilt host tools (clang, gn, siso, node, CIPD's Python) that expect
 # /lib64/ld-linux-x86-64.so.2 and libraries under /usr/lib; this shell gives them that layout. Target libraries still
 # come from Chromium's pinned Debian sysroot, so the engine matches the other distros' builds.
 {

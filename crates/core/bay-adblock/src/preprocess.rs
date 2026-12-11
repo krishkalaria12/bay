@@ -12,7 +12,7 @@ pub enum Platform {
     DesktopChromium,
     /// iOS: WebKit content-blocking rules, as uBO resolves lists for Safari.
     IosWebKit,
-    /// Android: Bay's own Chromium engine (docs/android-chromium-plan.html), with native network hooks.
+    /// Android: Bay's own Chromium engine, with native network hooks.
     AndroidChromium,
 }
 

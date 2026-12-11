@@ -1,5 +1,5 @@
-//! The desktop app's building blocks in GPUI (docs/gpui-desktop-plan.html, Phase 1 "Primitives"): symbols, a text
-//! field with IME, and the theme's colours (bay-theme) as GPUI's.
+//! The desktop app's building blocks in GPUI: symbols, a text field with IME, frame pacing, and the theme's colours
+//! (bay-theme) as GPUI's.
 
 pub mod a11y;
 pub mod frames;

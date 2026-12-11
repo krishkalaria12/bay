@@ -1,4 +1,4 @@
-# The native mobile apps (docs/mobile-native-plan.html): the shared Rust core's checks, the Android app's debug build
+# The native mobile apps: the shared Rust core's checks, the Android app's debug build
 # and the iOS app's simulator build, only when they change. Each job is path-filtered so Android PRs don't boot macOS.
 name: Mobile native
 

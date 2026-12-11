@@ -7,8 +7,7 @@ Linux requires a native x64 Linux host, Chromium build dependencies, the selecte
 Linux integration patches and the pinned sysroot. All
 subprocess failures stop the build. Existing checkouts are never reset.
 
-The browser runs the shared GPUI app linked into its process
-(docs/gpui-windows-linux-plan.html).
+The browser runs the shared GPUI app linked into its process.
 """
 from __future__ import annotations
 
@@ -814,7 +813,7 @@ def main():
     if platform == "linux" and host_platform.machine().lower() not in ("x86_64", "amd64"):
         parser.error("Linux engine commands require an x64 host; cross-compilation is not supported")
     if platform == "linux" and nixos_without_loader():
-        parser.error("on NixOS, run engine commands inside nix-shell packaging/linux/nix/shell.nix (docs/linux-building.md)")
+        parser.error("on NixOS, run engine commands inside nix-shell packaging/linux/nix/shell.nix (packaging/linux/nix)")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.ci_minutes is not None:

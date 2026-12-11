@@ -1,5 +1,5 @@
 name: Android engine
-# Builds Bay for Android on GitHub's Linux runners (docs/android-chromium-plan.html): Bay's Chromium engine
+# Builds Bay for Android on GitHub's Linux runners: Bay's Chromium engine
 # (engine/android, pinned by engine/android/lock.json) as bay-engine.aar for arm64, then the app around it as an APK,
 # and publishes both as a prerelease named after the tag. A hosted job ends after six hours, so each engine stage
 # compiles for a while, saves the tree, and the next stage resumes from it. A later run resumes from the newest saved

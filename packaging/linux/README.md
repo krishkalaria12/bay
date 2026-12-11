@@ -5,7 +5,7 @@ beside it, and `bay-wrapper`, which `/usr/bin/bay` links to. One staged tree bec
 
 ## Build
 
-The engine archive comes from `python scripts/engine.py --platform linux archive` (see `docs/engine-cli.md`). Take its
+The engine archive comes from `python scripts/engine.py --platform linux archive` (`--help` lists its commands). Take its
 SHA-256 from trusted release configuration, not from a file beside the download.
 
 ```sh
@@ -56,7 +56,7 @@ scripts/linux/release.sh --app dist/linux-app --version 1.4.0 --formats tar,nix
 The NixOS archive is a complete store export, not an unpackable application
 folder. Follow its `.README` to import it into `/nix/store` and install Bay in
 your profile. For a declarative NixOS configuration or a build from the ordinary
-tarball, use `nix/default.nix` as described in `docs/linux-building.md`.
+tarball, use `nix/default.nix` (its comments describe both).
 
 ## What's installed
 

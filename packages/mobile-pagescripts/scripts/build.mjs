@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes resources/pagescripts.json, the page scripts both apps bundle (D13 in docs/mobile-native-plan.html): every
+// Writes resources/pagescripts.json, the page scripts both apps bundle: every
 // `*_SCRIPT` src exports, keyed by its name in kebab case (WATCH_MEDIA_SCRIPT is "watch-media"). A script that takes
 // arguments reads them from `args`, which the app declares ahead of it as `const args = <JSON>;` (withArgs).
 //

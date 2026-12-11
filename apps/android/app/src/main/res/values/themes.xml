@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- No Material or AppCompat theme: Compose draws everything (docs/mobile-native-plan.html D8). -->
+    <!-- No Material or AppCompat theme: Compose draws everything. -->
     <style name="Theme.Bay" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>

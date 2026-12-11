@@ -1,6 +1,6 @@
 //! The records the saved session holds, as the React Native app's store keeps them (apps/browser/src/store/types.ts).
 //!
-//! Two rules keep both apps safe on one data folder (docs/gpui-desktop-plan.html, D6):
+//! Two rules keep both apps safe on one data folder:
 //! - every record carries the fields this build doesn't name in `extra`, and writes them back unchanged;
 //! - a field the app writes as `null` stays `null` (`Option<T>`, always written), a field it leaves out stays out
 //!   (`Option<T>`, skipped when unset), and a field that can be either (`?: T | null`) keeps which it was

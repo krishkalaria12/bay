@@ -1,7 +1,7 @@
 # The order Bay's changes go into the CEF/Chromium tree.
 #
 # Every step has an explicit platform: all, mac, win, linux, android, or a comma list (win,linux). `all` means every
-# desktop platform; Android's engine (docs/android-chromium-plan.html) takes only the steps that name it, so a desktop
+# desktop platform; Android's engine takes only the steps that name it, so a desktop
 # patch never reaches it by default. Select with series.py --platform after the command.
 #
 #   cef <patch>       a patch to CEF's own tree (chromium/src/cef), step 2, before CEF's gclient hook

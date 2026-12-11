@@ -6,7 +6,7 @@ direct Chromium checkout (no CEF) synced with target_os = ["android"], at the
 commit in engine/android/lock.json, and builds the lock's target for arm64.
 
 It builds Bay's engine, //bay/mobile (engine/android/src, copied into the tree
-before each build), as bay-engine.aar for the app (docs/android-chromium-plan.html).
+before each build), as bay-engine.aar for the app.
 
   python scripts/android/engine.py pin
   python scripts/android/engine.py download --root ~/bay-android-engine

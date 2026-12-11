@@ -63,8 +63,8 @@ A nightly by hand: `gh workflow run release.yml` (`-f force=true` even if nothin
 ## GPUI distribution preparation
 
 GPUI is the desktop runtime for both nightly and stable releases. The workflow selects it directly; there is no
-runtime input or `BAY_NIGHTLY_RUNTIME` switch. Run the rollout acceptance gates in `docs/gpui-desktop-plan.html` and
-the native Windows/Linux plan before shipping the affected platform. Keep the version, signing, notarization,
+runtime input or `BAY_NIGHTLY_RUNTIME` switch. Check the affected platform's native launch, sign-in and update paths
+before shipping it. Keep the version, signing, notarization,
 content-blocker and Sparkle signature checks enabled.
 
 The GPUI archive uses `scripts/gpui/build-app.sh --distribution`, with the same `Bay.app`, executable `Bay`,
@@ -84,8 +84,7 @@ BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
 
 The cross-runtime state-roundtrip harness was removed. Record scratch-profile migration and native launch results
 explicitly; current portable checks do not supply that evidence. Real sign-ins, passkeys, screen readers and a signed
-Sparkle installation/rollback remain distribution acceptance checks. See `docs/gpui-platform-tooling.md` for retained
-tools and their limits.
+Sparkle installation/rollback remain distribution acceptance checks.
 
 ## CI
 

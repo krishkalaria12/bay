@@ -1,5 +1,5 @@
-# macOS: build for the oldest macOS Bay supports (the React Native app's MACOSX_DEPLOYMENT_TARGET), so Rust code links
-# with the host glue and the engine framework the GPUI app compiles in. docs/gpui-desktop-plan.html, D14.
+# macOS: build for the oldest macOS Bay supports, so Rust code links with the host glue and the engine framework the
+# GPUI app compiles in.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "14.0"
 # Test and dev binaries that link the staged engine (bay-engine/build.rs) find it here: its install name points into an

@@ -1,7 +1,7 @@
 # Copyright 2026 Bay. Apache-2.0.
 #
 # :rust_app  the GPUI app with bay-desktop's C functions and the system
-#            libraries they need (docs/gpui-windows-linux-plan.html, Phase 4).
+#            libraries they need (crates/ffi/bay-desktop-app).
 import("//build/config/sysroot.gni")
 
 assert(is_win || is_linux,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what an Android engine build needs from a runner (gate A in docs/android-chromium-plan.html).
+"""Measure what an Android engine build needs from a runner.
 
   capacity.py sample --dir REPORT --path /engine        # background: peak memory, swap, disk and inodes
   capacity.py snapshot --dir REPORT --path /engine --label synced [--size NAME=DIR ...]

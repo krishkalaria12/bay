@@ -1,6 +1,6 @@
 # Bay for Android (native)
 
-Bay for Android in Kotlin and Compose, on the shared Rust core (plan: `docs/mobile-native-plan.html`). minSdk 29, arm64-v8a only.
+Bay for Android in Kotlin and Compose, on the shared Rust core. minSdk 29, arm64-v8a only.
 
 - Build: `./gradlew :app:assembleDebug` (needs `local.properties` with `sdk.dir`, or `ANDROID_HOME`). `:core:bindings` builds the Rust core with `cargo ndk` and generates its Kotlin API with UniFFI; install `cargo-ndk` with `cargo install cargo-ndk` and use rustup's toolchain.
 - Modules use the convention plugins in `build-logic`: `bay.android.application`, `bay.android.library`, `bay.android.compose`. Versions live in `gradle/libs.versions.toml`.

@@ -1,5 +1,5 @@
 //! The desktop app's engine: Chromium (NNCore on macOS) started, its windows and tabs, and the routing that lets the
-//! UI hear a window's input before the page does. docs/gpui-desktop-plan.html, decision D4.
+//! UI hear a window's input before the page does.
 //!
 //! Portable host values and event decoding live in [`host`]. NNCore's windows and tabs come through its Objective-C
 //! API and the app's host glue (`macos`); its services, the versioned C interface `bay_engine_api` describes, through

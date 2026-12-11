@@ -226,7 +226,7 @@ The sandbox uses unprivileged user namespaces. GPU drivers and a running
 desktop/keyring still come from your NixOS system.
 
 To build from the ordinary release tarball or install declaratively instead,
-see packaging/linux/nix and the NixOS section of docs/linux-building.md.
+see packaging/linux/nix (default.nix).
 EOF
   artifacts+=("$archive" "$instructions")
 fi

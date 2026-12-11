@@ -2,7 +2,7 @@
 # Runs every Argent e2e test in .argent/e2e on the Android emulator, or the platforms named. Install the debug builds
 # first (apps/android/AGENTS.md, apps/ios/AGENTS.md). Boots the devices if needed and serves .argent/pages at
 # 127.0.0.1:8099 for the tests that open them. Android is the default: Argent's runner doesn't see SwiftUI's
-# accessibility identifiers yet (docs/mobile-native-plan.html, Known gaps), so on iOS the flows are checked by hand.
+# accessibility identifiers yet, so on iOS the flows are checked by hand.
 #
 #   apps/mobile-e2e/run                  every test on Android
 #   apps/mobile-e2e/run ios android      the platforms named

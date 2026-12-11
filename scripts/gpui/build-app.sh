@@ -6,7 +6,7 @@
 # The framework is the staged NNCore one (packages/chromium/scripts/stage-framework.sh; NNCORE_FRAMEWORK names
 # another), cloned into the bundle (APFS clone, no new disk). The bundle is signed ad hoc, so it runs only with a
 # scratch data folder: BAY_DATA_DIR=<folder> "<out>/Bay GPUI.app/Contents/MacOS/bay". A spike build: its own bundle
-# id (in.krishkalaria.bay.gpui), never the installed Bay's data. docs/gpui-desktop-plan.html, Phase 0.
+# id (in.krishkalaria.bay.gpui), never the installed Bay's data.
 #
 #   scripts/gpui/build-app.sh [--release|--distribution] [--out <dir>]     (default out: target/gpui)
 # --distribution builds Bay.app with the shipping identity; requires BAY_VERSION, BAY_BUILD and
