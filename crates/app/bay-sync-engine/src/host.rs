@@ -83,7 +83,7 @@ pub(crate) fn wait<T>(
 
 /// This device's name, as the others show it (Host.current().localizedName); "This Mac" when there's none.
 pub fn computer_name() -> String {
-    // The name the React Native app gives (NSHost's localized name, which only it has), so a device keeps its name.
+    // NSHost's localized name, the one earlier versions gave, so a device keeps its name.
     #[cfg(target_os = "macos")]
     #[allow(deprecated)]
     {

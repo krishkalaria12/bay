@@ -90,7 +90,7 @@ macro_rules! bundled {
     };
 }
 
-/// The browsers' icons bundled with the React Native app (onboarding/browsers.ts BUNDLED).
+/// The browsers' icons bundled with the app.
 const BROWSER_ICONS: &[(&str, &[u8])] = bundled!(
     "arc", "dia", "chrome", "brave", "edge", "firefox", "zen", "safari", "opera", "operaGX",
     "vivaldi", "chromium", "helium", "island"

@@ -1,4 +1,4 @@
-//! apps/browser/src/store/cleanUp.test.mjs, tidyTabs.test.mjs and tidyTabTitles.test.mjs: the automatic clean-up
+//! The automatic clean-up
 //! (Arc's archive), Tidy Tabs, and tidied pinned-row titles.
 
 use crate::support;

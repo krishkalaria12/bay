@@ -1,4 +1,4 @@
-//! apps/browser/src/store/engines.test.mjs: which engine a tab's page runs in, Chromium or WebKit.
+//! Which engine a tab's page runs in, Chromium or WebKit.
 
 use crate::support;
 

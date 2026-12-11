@@ -688,7 +688,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   // Links: WebKit's context-menu delegate covers every frame and shadow DOM, so Bay's link menu fires for iframe
-  // links too (Android's hit test already covers them). The RN sheet is the one design; the native menu is
+  // links too (Android's hit test already covers them). Bay's own link sheet is the one design; the native menu is
   // suppressed with an empty configuration after emitting onLinkPress. Text selection outside links is untouched.
   public func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
                completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {

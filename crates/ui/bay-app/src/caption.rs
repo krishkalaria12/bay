@@ -1,5 +1,4 @@
-//! Cross-platform window caption controls, titlebar clearance and Windows/Linux host hooks
-//! (apps/browser/src/components/window/CaptionButtons.tsx and windowButtons.ts).
+//! Cross-platform window caption controls, titlebar clearance and Windows/Linux host hooks.
 //!
 //! - macOS keeps AppKit's native traffic lights (`LIGHTS_WIDTH = 70.75`).
 //! - Windows draws Minimize, Maximize/Restore and Close on the right (`46 pt` each) and reports
@@ -22,7 +21,7 @@ use gpui::{
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use serde_json::{Value, json};
 
-/// Native macOS traffic-light clearance (apps/browser/src/lib/constants.ts).
+/// Native macOS traffic-light clearance.
 pub const LIGHTS_WIDTH: f32 = 70.75;
 /// Windows 11 caption button width in logical points.
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.;

@@ -1,8 +1,7 @@
-//! The sidebar's rows and where things land in it (components/sidebar/Sidebar.tsx SidebarPage, PinnedGrid.tsx,
-//! dnd.tsx). The store's entries (bay_state::store::SidebarEntries) become rows of known heights, top to bottom: the
-//! Essentials' grid, the space's title, the Pinned section (folders open and closed, their rows set in), the line under
-//! it, the pinned groups, then New Tab and today's tabs (groups' members set in). A drag over the rows resolves to the
-//! store's placement, as the React Native app's drag controller does from its measured frames.
+//! The sidebar's rows and where things land in it. The store's entries (bay_state::store::SidebarEntries) become rows
+//! of known heights, top to bottom: the Essentials' grid, the space's title, the Pinned section (folders open and
+//! closed, their rows set in), the line under it, the pinned groups, then New Tab and today's tabs (groups' members set
+//! in). A drag over the rows resolves to the store's placement from the rows' measured frames.
 
 use bay_state::Browser;
 use bay_state::store::{Entry, GroupPlacement, TabPlacement};

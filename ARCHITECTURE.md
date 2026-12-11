@@ -104,8 +104,3 @@ are therefore not unit-tested. Their engine-free code runs in each crate's `test
   That interface would cover the store, the windows, the engine handle and a way to queue work for one feature.
   Until then, code that needs neither GPUI nor `Shell` should go in `bay-runtime` (portable) or `bay-widgets` (GPUI
   building blocks), not bay-app.
-- **`apps/browser/` tracks no files.** It is where the staged macOS engine framework lives (`apps/browser/build-nncore`,
-  written by `packages/chromium/scripts/stage-framework.sh` and read by bay-engine's build script). Moving it means
-  moving that staging path in the scripts, `.cargo/config.toml` and the release workflow's cache together.
-- **"The React Native app"** in comments means Bay's retired React Native desktop app. Its saved data is still the
-  format Bay reads and writes. Comments that cite its files explain the formats and behaviour Bay kept.

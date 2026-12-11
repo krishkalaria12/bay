@@ -22,7 +22,7 @@ pub fn route(effect: Effect) -> Routed {
             args: json!({ "urls": urls }),
         }),
         Effect::ImportHistory { profile, rows } => {
-            // Whole numbers go as integers, as the React Native app's JSON writes them.
+            // Whole numbers go as integers, as JavaScript's JSON writes them.
             let number = |n: f64| serde_json::to_value(JsNumber(n)).unwrap_or(Value::Null);
             let rows: Vec<Value> =
                 rows.iter().map(|r| json!({ "u": r.url, "t": r.title, "n": number(r.visits), "l": number(r.last_visit) })).collect();
@@ -36,7 +36,7 @@ pub fn route(effect: Effect) -> Routed {
     }
 }
 
-/// A history request with no rows or addresses: the React Native app doesn't call the engine for one.
+/// A history request with no rows or addresses: there is nothing to send the engine.
 fn nothing_to_send(call: &Call) -> bool {
     ["urls", "rows"].iter().any(|key| {
         call.args

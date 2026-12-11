@@ -1,5 +1,4 @@
-//! apps/browser/src/store/sharedCollections.test.mjs: a shared collection added as pinned folders of saved links.
-//! (Its payload checks are the share-link codec's, @bay/core sharedCollection.ts, not ported yet.)
+//! A shared collection added as pinned folders of saved links. (The share-link payload's own checks are the codec's.)
 
 use crate::support;
 

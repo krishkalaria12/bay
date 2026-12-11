@@ -1,5 +1,5 @@
 //! Reads a data folder's session and downloads through this crate and writes them to another folder, to check that
-//! the React Native app reads what this crate writes:
+//! a save keeps every document readable and unchanged:
 //!
 //!   cargo run -p bay-state --example resave -- <from data dir> <to data dir>
 

@@ -1,5 +1,5 @@
-//! The page scripts the app runs come from the React Native app's source, so the two stay the same: Find's replace and
-//! Jump to Selection (apps/browser/src/components/site/selection.ts), written to OUT_DIR as plain JavaScript.
+//! The page scripts for Find's replace and Jump to Selection (scripts/selection.ts), written to OUT_DIR as plain
+//! JavaScript.
 
 use std::path::Path;
 

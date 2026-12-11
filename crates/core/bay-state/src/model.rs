@@ -1,4 +1,4 @@
-//! The records the saved session holds, as the React Native app's store keeps them (apps/browser/src/store/types.ts).
+//! The records the saved session holds.
 //!
 //! Two rules keep both apps safe on one data folder:
 //! - every record carries the fields this build doesn't name in `extra`, and writes them back unchanged;

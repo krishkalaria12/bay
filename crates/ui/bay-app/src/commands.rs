@@ -1,4 +1,4 @@
-//! The app's commands, as the menu bar and shortcuts name them (apps/browser/src/lib/appCommands.ts dispatchCommand).
+//! The app's commands, as the menu bar and shortcuts name them.
 //! A command acts on the focused window and its shown tab. `RUNS` lists the ones the GPUI app has so far: the menu bar
 //! keeps the others disabled.
 

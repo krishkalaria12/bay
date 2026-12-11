@@ -4,7 +4,7 @@
 
 module nncore.mojom;
 
-// A Boost (Arc's): one site's look, as the app built it (apps/browser/src/lib/boosts.ts).
+// A Boost (Arc's): one site's look, as the app built it (bay-runtime boosts).
 struct NNBoost {
   // The site's host, without "www." (a document's host matches it with or without).
   string host;

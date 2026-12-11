@@ -1,5 +1,5 @@
 //! Bookmarks: one tree of folders and links per space. Most arrive from another browser's export; a page can also be
-//! bookmarked from its menu. A port of the Expo app's `src/store/bookmarks.ts`.
+//! bookmarked from its menu.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

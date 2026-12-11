@@ -1,5 +1,5 @@
 //! What each page of Settings says: its name, its line, the words it's found by, its tile on the index, and its sections
-//! of rows. The Expo app's `src/settings/content.ts`, row for row.
+//! of rows.
 
 use std::sync::LazyLock;
 

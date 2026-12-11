@@ -1,6 +1,5 @@
-//! Replays what the Expo app's TypeScript store did in its own tests (`fixtures/store.jsonl`, recorded before the app
-//! was removed) and checks the Rust port gives the same answers: the same next state, the same "nothing changed", the
-//! same repairs of saved state.
+//! Replays what the former TypeScript phone store did in its own tests (`fixtures/store.jsonl`) and checks the Rust
+//! port gives the same answers: the same next state, the same "nothing changed", the same repairs of saved state.
 
 use bay_core::store::model::{merge_history, persisted_browser_data};
 use bay_core::store::parse::{parse_browser_data, parse_preferences, parse_site_setting};
@@ -9,7 +8,7 @@ use serde_json::{Map, Value};
 
 /// Absent and null mean the same in the saved document, as does a `private` flag that is false, and 5 and 5.0 are
 /// one number.
-/// Settings only the native apps have, at the value the Expo app's state means: it never had them.
+/// Settings only the native apps have, at the value the recorded state means: it never had them.
 fn native_default(key: &str, value: &Value) -> bool {
     match key {
         "siteFont" => value == "original",

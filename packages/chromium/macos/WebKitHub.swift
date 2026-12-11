@@ -498,7 +498,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     }
   }
 
-  // MARK: Sign-ins carried between engines (apps/browser lib/engineSiteData.ts)
+  // MARK: Sign-ins carried between engines
 
   /// Whether a cookie's domain is `site` (a registrable domain) or one of its subdomains.
   static func ofSite(_ domain: String, site: String) -> Bool {

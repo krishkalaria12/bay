@@ -1,6 +1,6 @@
-//! A number as the React Native app writes it: JavaScript has one number type, and `JSON.stringify` writes a whole
-//! number without a fraction (`1`, not `1.0`). Every number in the saved documents is one of these, so a document
-//! read and written again holds the same values in the same form.
+//! A number as Bay's documents hold it, written the way JavaScript writes one: JavaScript has one number type, and
+//! `JSON.stringify` writes a whole number without a fraction (`1`, not `1.0`). Every number in the saved documents is
+//! one of these, so a document read and written again holds the same values in the same form.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

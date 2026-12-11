@@ -1,4 +1,4 @@
-//! A browser window (apps/browser/src/App.tsx BrowserWindow): the backdrop, the sidebar, the page card, and the command
+//! A browser window: the backdrop, the sidebar, the page card, and the command
 //! bar over it. It draws from the shell's store and changes it through `app::update_store`.
 
 use std::{collections::HashSet, rc::Rc};
@@ -35,7 +35,7 @@ actions!(
     ]
 );
 
-/// The window's metrics (apps/browser/src/lib/constants.ts layout).
+/// The window's metrics.
 pub mod layout {
     pub const SIDEBAR_WIDTH: f32 = 228.;
     pub const SIDEBAR_HEADER: f32 = 46.;

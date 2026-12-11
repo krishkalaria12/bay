@@ -1,4 +1,4 @@
-//! Capture (apps/browser components/capture), as Arc's: a selection put into the page picks a block or an area, the
+//! Capture, as Arc's: a selection put into the page picks a block or an area, the
 //! engine takes its picture, and the picture shows over the page with its actions (copy, Library, Easel, Downloads,
 //! Mark Up, Retake). Capture Full Page saves the whole page to Downloads; Capture in Portrait frames the page on its
 //! space's colours. Quote cards put selected text on a card image.

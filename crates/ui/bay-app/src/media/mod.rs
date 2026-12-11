@@ -1,4 +1,4 @@
-//! Media, as the React Native app has it (components/media): the sessions pages report and the players that show them
+//! Media: the sessions pages report and the players that show them
 //! (players.rs), the badges on tabs (badges.rs), Picture in Picture, a page's screen share and its bar and picker
 //! (share.rs), and casting (cast.rs). The decisions are bay-runtime's (media); this is where the engine hears them.
 //!

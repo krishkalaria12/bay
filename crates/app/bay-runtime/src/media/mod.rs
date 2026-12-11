@@ -1,4 +1,4 @@
-//! Media (apps/browser components/media): the sessions the engine reports for each tab's page (state.ts), the players
+//! Media: the sessions the engine reports for each tab's page (state.ts), the players
 //! that show them (MiniPlayer.tsx, SidebarPlayer.tsx, HoverPlayer.tsx, SessionList.tsx), Picture in Picture (pip.ts),
 //! a page's request to share a screen and the tabs shared (service.ts, SharePicker.tsx, ShareBar.tsx), and casting
 //! (cast.ts, CastPicker.tsx).

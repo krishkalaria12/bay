@@ -502,7 +502,7 @@ export async function launch(app, opts = {}) {
   if (opts.arch !== undefined && !["arm64", "x86_64"].includes(opts.arch)) throw new Error(`arch is arm64 or x86_64, got ${opts.arch}`);
   app = resolve(app);
   const installed = (path) => [path, realPath(path)].some((candidate) => /^\/(applications|system)(\/|$)/i.test(candidate));
-  if (installed(app) || (opts.runsFrom && installed(resolve(opts.runsFrom)))) throw new Error("never an installed app: pass a build (apps/browser/build-*)");
+  if (installed(app) || (opts.runsFrom && installed(resolve(opts.runsFrom)))) throw new Error("never an installed app: pass a build (target/gpui/*.app)");
   app = realPath(app);
   const data = resolve(opts.data ?? join(process.env.TMPDIR ?? "/tmp", `ac-instance-${process.pid}-${Date.now()}`));
   if (opts.fresh) rmSync(data, { recursive: true, force: true });

@@ -1,6 +1,6 @@
-//! The documents the React Native app writes, read and written back by this crate. The fixtures are that app's own
-//! output (apps/browser/scripts/state-fixtures.mjs): `seed` is the benchmark's 200-tab session, `rich` holds every
-//! optional field, nulls beside missing fields, and fields no build knows yet.
+//! Saved documents, read and written back by this crate. The fixtures are documents an earlier Bay saved: `seed` is the
+//! benchmark's 200-tab session, `rich` holds every optional field, nulls beside missing fields, and fields no build
+//! knows yet.
 
 use std::path::PathBuf;
 

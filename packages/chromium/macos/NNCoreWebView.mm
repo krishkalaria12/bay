@@ -433,11 +433,10 @@ const char kPageReportsKey = 0;
   });
 }
 
-// A JS reload (development: Metro) unmounts every view and mounts them again once the new bundle has run: each tab's
-// page is parked for its next view, as prepareTransfer: parks it, instead of closing and loading again (wasted work,
-// and a second history visit for every open page). One the new bundle hasn't shown again within 30 s closes, and an
-// old view torn down later closes its tab as usual. RN posts the notification from any thread, then queues its
-// teardown on the main queue: this goes first.
+// A host reload unmounts every view and mounts them again: each tab's page is parked for its next view, as
+// prepareTransfer: parks it, instead of closing and loading again (wasted work, and a second history visit for every
+// open page). One the host hasn't shown again within 30 s closes, and an old view torn down later closes its tab as
+// usual. The notification may come from any thread, with the teardown queued on the main queue: this goes first.
 + (void)initialize {
   if (self != NNCoreWebView.class) return;
   static NSUInteger reloads = 0;
@@ -1330,14 +1329,14 @@ const char kPageReportsKey = 0;
     // A link held under the pointer with Shift (page_script.js › Link previews).
     [self emit:@"pageMessage" payload:@{@"kind" : @"linkPreview", @"data" : LinkPreviewState(dict) ?: NSNull.null}];
   } else if ([kind isEqualToString:@"devMode"] && main && dict) {
-    // Developer Mode's inspector, which the app put in the page (apps/browser developer/inspectorScript.ts).
+    // Developer Mode's inspector, which the app put in the page (bay-app scripts/inspectorScript.ts).
     [self emit:@"pageMessage" payload:@{@"kind" : @"devMode", @"data" : dict}];
   } else if (([kind isEqualToString:@"capture"] || [kind isEqualToString:@"captureGesture"]) && main && dict) {
-    // Capture's selection, which the app put in the page (apps/browser capture/captureScript.ts), and ⌘⇧ with a drag
+    // Capture's selection, which the app put in the page (bay-runtime capture), and ⌘⇧ with a drag
     // starting it (page_script.js › Capture).
     [self emit:@"pageMessage" payload:@{@"kind" : kind, @"data" : dict}];
   } else if ([kind isEqualToString:@"boost"] && main && dict) {
-    // Boosts' element picker, which the app put in the page (apps/browser boosts/pickerScript.ts).
+    // Boosts' element picker, which the app put in the page (bay-runtime assets/pickerScript.ts).
     [self emit:@"pageMessage" payload:@{@"kind" : @"boost", @"data" : dict}];
   } else if ([kind isEqualToString:@"scroll"] && main) {
     // The page's scroll direction, for the toolbar that hides while scrolling (page_script.js › Scroll direction).
@@ -1744,7 +1743,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   });
 }
 
-// Capture (apps/browser components/capture): `clip` (x, y, width, height in CSS px from the document's top-left; past
+// Capture (bay-runtime capture): `clip` (x, y, width, height in CSS px from the document's top-left; past
 // the viewport with `beyond`), else the whole page with `fullPage`, else the viewport. A PNG at the page's pixels
 // (`pixelRatio`, the screen's times the zoom), scaled down past what Chrome can paint in one go. Its file, nil after 20 s.
 - (void)captureImage:(NSDictionary<NSString *, id> *)options completion:(void (^)(NSDictionary<NSString *, id> *))completion {

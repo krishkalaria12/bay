@@ -1,5 +1,5 @@
 //! `BrowserStore`: the object both apps hold. It keeps the browsing state, applies actions through the reducer,
-//! tells the app what changed, and saves `browser.json` the way the Expo app's persistence service did: written to a
+//! tells the app what changed, and saves `browser.json`: written to a
 //! temporary file and moved over the saved one, once the store has been still for a moment, and at once on `flush`.
 
 use std::fs;
@@ -213,7 +213,7 @@ impl BrowserStore {
     }
 
     /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
-    /// elements hidden on sites. What clearing browsing data does to the store, as the Expo app's `reset`.
+    /// elements hidden on sites. What clearing browsing data does to the store.
     pub fn reset(&self, new_tab_id: String, now: i64) {
         let revision = {
             let mut state = lock(&self.state);
@@ -248,7 +248,7 @@ impl BrowserStore {
     }
 
     /// A new space to add after the others (`Action::CreateSpace`): `name`, the next colour in turn and an emoji no
-    /// space wears yet, as the Expo app makes one.
+    /// space wears yet.
     pub fn new_space(&self, id: String, name: String) -> BrowserSpace {
         let spaces = &lock(&self.state).data.spaces;
         BrowserSpace {
@@ -522,7 +522,7 @@ impl BrowserStore {
     /// Back after a long time away (or launched again after it): a fresh start page, like a new day, while the tabs
     /// stay in the switcher. Takes an empty tab when there is one, else opens one (`new_tab_id`). Says whether it did;
     /// nothing changes when "start page after" is off, Bay never left, it wasn't away long enough, or the start page
-    /// is showing already. The Expo app's `startFresh`.
+    /// is showing already.
     pub fn start_fresh(&self, now: i64, new_tab_id: String) -> bool {
         let data = self.snapshot();
         let (Some(hours), Some(left)) = (data.preferences.start_page_after_hours, data.left_at)

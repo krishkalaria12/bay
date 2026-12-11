@@ -192,7 +192,7 @@ impl Render for ImportWindow {
             }))
             .flex()
             .flex_col()
-            // React Native's Text takes the font's own line height where a style gives none.
+            // The font's own line height.
             .line_height(gpui::relative(1.2))
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F4F4F4" }))
             .text_color(color(&theme.text_primary))

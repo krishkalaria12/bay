@@ -1,4 +1,4 @@
-//! apps/browser/src/store/sidebarUndo.test.mjs: each window's Undo for sidebar edits. The TypeScript store wraps its
+//! Each window's Undo for sidebar edits. The app wraps its
 //! sidebar commands itself; here `edit` runs each through `record_sidebar_edit` with the window the store would pick.
 
 use crate::support;

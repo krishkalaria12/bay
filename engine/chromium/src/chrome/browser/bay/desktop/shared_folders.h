@@ -1,6 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 //
-// Folders that stay shared (apps/browser lib/sharedFolders.ts): a pinned
+// Folders that stay shared (bay-runtime sharing/folders.rs): a pinned
 // folder bound to a real folder of link files (.webloc, .url, .desktop) that a
 // synced folder (OneDrive, Dropbox, Nextcloud…) shares with other people.
 //

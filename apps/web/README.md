@@ -2,7 +2,7 @@
 
 The landing page at https://baybrowser.in: Astro, React islands and Tailwind CSS 4.
 
-It is its own pnpm workspace (excluded from the repo root's, which hoists for React Native), so install
+It is its own pnpm workspace (excluded from the repo root's), so install
 and run it from this folder:
 
 ```bash

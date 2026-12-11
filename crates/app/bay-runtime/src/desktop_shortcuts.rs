@@ -1,5 +1,5 @@
-//! The Windows/Linux desktop's command keys: the same ordered table and override-first rules as
-//! `keyBindings` in apps/browser/src/lib/keyBindings.ts, read from @bay/platform's own JSON.
+//! The Windows/Linux desktop's command keys: an ordered table with override-first rules, read from @bay/platform's
+//! own JSON.
 use std::collections::BTreeSet;
 
 use serde::Deserialize;

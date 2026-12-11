@@ -1,4 +1,4 @@
-//! The same page picker script as the React Native editor. Zen selector code keeps its MPL notice in the source file.
+//! The page picker script the Boost editor puts into a page. Zen selector code keeps its MPL notice in the source file.
 
 use serde_json::json;
 

@@ -64,7 +64,7 @@ def git_bash():
 
 
 def fetch_content_blocker(repository):
-    """The default filter lists and the pinned scriptlet resources, as embed.sh gets them on macOS."""
+    """The default filter lists and the pinned scriptlet resources, as scripts/gpui/build-app.sh gets them on macOS."""
     scripts = repository / "packages/chromium/scripts"
     for script in ("filter-lists.sh", "blocker-resources.sh"):
         subprocess.run([git_bash(), (scripts / script).as_posix()], cwd=repository, check=True)

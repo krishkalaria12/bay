@@ -1,5 +1,5 @@
-//! Extensions (src/macos/extensions.mm), as packages/chromium/macos ExtensionsModule.swift and ChromeUIModule.swift give
-//! them to the React Native app: NNCoreServices's calls and reports, the install prompt, a tab's action states and
+//! Extensions (src/macos/extensions.mm), over packages/chromium/macos ExtensionsModule.swift and ChromeUIModule.swift:
+//! NNCoreServices's calls and reports, the install prompt, a tab's action states and
 //! side panel, an action run on a page, and a page view made as an extension's popup or side panel. Main thread only.
 
 use std::cell::RefCell;

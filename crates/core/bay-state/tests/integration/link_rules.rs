@@ -1,4 +1,4 @@
-//! apps/browser/src/lib/externalLinkRules.test.mjs: where links open. (Its lone-surrogate case has no Rust string.)
+//! External link rules: where links open.
 
 use bay_state::store::{
     ExternalLinkRule, LinkDestination, LinkMatchType, matching_link_rule,

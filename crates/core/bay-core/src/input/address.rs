@@ -1,5 +1,4 @@
-//! What the phone's search field opens: an address, or a search with the chosen engine. A port of the Expo app's
-//! `src/browser/address.ts`.
+//! What the phone's search field opens: an address, or a search with the chosen engine.
 
 use super::engines::{SearchEngine, built_in_engines, engine_by_id, search_url};
 use super::url::{fixup_url, host_of};

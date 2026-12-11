@@ -3,9 +3,6 @@
 //! (macOS's windows and NNCore's page views in bay-app), and turns the platform's reports (a page navigated, a
 //! window moved or closed) into store commands. Everything is synchronous and deterministic, so the tests run it
 //! against the store alone (decision D12).
-//!
-//! The React Native app's counterparts: lib/nativeWindows.ts and lib/shellService.ts (windows),
-//! components/window/TabPageCard.tsx and lib/tabNavigation.ts (pages), lib/persist.ts (saving).
 
 pub mod ask_page;
 pub mod bar_actions;

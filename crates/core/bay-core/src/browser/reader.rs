@@ -1,5 +1,4 @@
-//! Reader's look: its themes, fonts and text sizes, and the CSS variables its open and update page scripts take. The
-//! Expo app's `src/pagescripts/reader.ts` (`READER_THEMES`, `READER_FONTS`, `READER_SIZES`, `readerVariables`).
+//! Reader's look: its themes, fonts and text sizes, and the CSS variables its open and update page scripts take.
 
 use std::collections::HashMap;
 

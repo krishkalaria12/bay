@@ -256,7 +256,7 @@ impl Nav {
 }
 
 /// A setting the sidebar's search can find (definitions.ts SETTINGS): its id, pane, title and the words it's found
-/// by. Generated from the React Native app's table (apps/browser/scripts/settings-index.mjs).
+/// by (settings_index.json).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingEntry {

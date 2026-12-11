@@ -1,5 +1,5 @@
-//! Motion: the React Native app's springs and curves (Reanimated's withSpring and withTiming, swipeMotion.ts,
-//! springPresets.ts) and the space pager's physics (SwipeModule.swift's NNPager), as plain functions of time. The app
+//! Motion: the app's springs and curves (Reanimated's withSpring and withTiming, which they were tuned with) and the
+//! space pager's physics (SwipeModule.swift's NNPager), as plain functions of time. The app
 //! asks for a value at each frame it draws; nothing here keeps a clock.
 
 use std::f64::consts::PI;
@@ -13,7 +13,7 @@ pub struct Spring {
 }
 
 impl Spring {
-    /// React Native's speed and bounciness (lib/springPresets.ts bouncySpring).
+    /// A spring from a speed and a bounciness, as Reanimated's bouncy spring takes them.
     pub fn bouncy(speed: f64, bounciness: f64) -> Self {
         let b = bounciness / 1.7 / 20. * 0.8;
         let tension = 0.5 + speed / 1.7 / 20. * 199.5;

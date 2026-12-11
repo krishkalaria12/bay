@@ -1,5 +1,4 @@
-//! apps/browser/src/store/nestedFolders.test.mjs: the Pinned section's folders, nested up to five deep, their moves
-//! and undo; and localFiles.test.mjs's ordering.
+//! The Pinned section's folders, nested up to five deep, their moves and undo; and local files' ordering.
 
 use crate::support;
 

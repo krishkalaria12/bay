@@ -1,12 +1,11 @@
-//! The desktop app's sync (apps/browser/src/sync): what the store holds of each kind of data turned into a chain's
-//! records and back (`adapters`), the cycle that writes and reads them (`engine`), and the thread that runs it
-//! (`worker`). The chain itself (records, clocks, order keys, sealed files, the relay, pairing) is bay-core's, which the
-//! phones run too; its files and this device's own (sync.json, sync-state.nns, sync-journal.nns) are the React Native
-//! app's, unchanged.
+//! The desktop app's sync: what the store holds of each kind of data turned into a chain's records and back
+//! (`adapters`), the cycle that writes and reads them (`engine`), and the thread that runs it (`worker`). The chain
+//! itself (records, clocks, order keys, sealed files, the relay, pairing) is bay-core's, which the phones run too; its
+//! files and this device's own (sync.json, sync-state.nns, sync-journal.nns) keep the format earlier versions wrote.
 //!
-//! No GPUI and no engine here: the app is the `Host`. The cycle runs on its own thread and reaches the store through the
-//! host, a short piece of work at a time; what it read and what it changes are checked against each other, so an edit
-//! made meanwhile is never lost (the records wait for the next cycle).
+//! No GPUI and no engine here: the app is the `Host`. The cycle runs on its own thread and reaches the store through
+//! the host, a short piece of work at a time; what it read and what it changes are checked against each other, so an
+//! edit made meanwhile is never lost (the records wait for the next cycle).
 
 pub mod adapters;
 mod doc;

@@ -1,7 +1,6 @@
 //! Reading the file someone chose: a bookmarks page or history file as it is, or an archive (Safari's export, a Google
 //! Takeout download) whose bookmark pages and history files are read straight out of it. Passwords, cards and the rest
-//! stay in the archive and are only named, so nothing secret is read. The Expo app's native `BayExport` and
-//! `src/import/importer.ts`.
+//! stay in the archive and are only named, so nothing secret is read.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

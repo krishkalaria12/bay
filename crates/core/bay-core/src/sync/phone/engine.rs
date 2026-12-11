@@ -1,6 +1,6 @@
 //! The phone's sync cycle, as the computer runs its own over the same chain: the app's scope first, where every
 //! device names itself and the computer lists its profiles, then each linked space's scope (the computer's default
-//! profile's holds its open tabs, bookmarks and history). A port of the Expo app's `src/sync/engine.ts`; its doc
+//! profile's holds its open tabs, bookmarks and history). Its doc
 //! (`sync/state.json`) reads and writes unchanged.
 
 use std::sync::{Arc, Mutex};

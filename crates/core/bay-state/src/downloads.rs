@@ -1,4 +1,4 @@
-//! downloads.json: the Downloads list, as the React Native app writes it (apps/browser/src/lib/persist.ts, DOCS).
+//! downloads.json: the Downloads list.
 //! Version 2. Each download is typed, the fields it doesn't model carried through.
 
 use serde::{Deserialize, Serialize};

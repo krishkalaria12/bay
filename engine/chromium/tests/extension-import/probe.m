@@ -1,6 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
-// A test-only mailbox into the real engine. Loaded into a disposable app copy,
-// following apps/browser/scripts/perf/nnmark.m's established injection pattern.
+// A test-only mailbox into the real engine, injected into a disposable app copy
+// with DYLD_INSERT_LIBRARIES.
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
 #import "../../../nncore/src/bay/core/public/NNCore.h"

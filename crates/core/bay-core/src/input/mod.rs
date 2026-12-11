@@ -1,8 +1,8 @@
 //! Address input: what typed text becomes (an address or a search), how addresses show, the search engines, the
 //! calculator, emoji and quick-create rows, and the suggestions under the search field. A port of `@bay/core`'s
 //! `input.ts`, `appUrls.ts`, `cleanUrl.ts`, `idn.ts`, `engines.ts`, `calculator.ts`, `emoji.ts`, `quickCreate.ts` and
-//! `suggest.ts`, as the phone uses them, and the Expo app's `src/browser/address.ts`; checked against what they did in
-//! their tests (`tests/input_fixtures.rs`).
+//! `suggest.ts`, as the phone uses them, and the phone's address helpers; checked against what they did in their tests
+//! (`tests/input_fixtures.rs`).
 
 pub mod address;
 pub mod app_urls;

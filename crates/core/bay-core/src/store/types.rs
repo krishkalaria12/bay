@@ -1,5 +1,5 @@
-//! The browser's state, as the Expo app's `src/store/types.ts` shapes it: the same fields under the same JSON names,
-//! so the document it saved (`browser.json`, version 2) reads and writes unchanged.
+//! The browser's state, with the same fields under the same JSON names as earlier versions, so the document they saved
+//! (`browser.json`, version 2) reads and writes unchanged.
 
 use std::collections::{BTreeMap, HashMap};
 

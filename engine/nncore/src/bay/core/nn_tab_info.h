@@ -1,5 +1,4 @@
-// Per-tab state NNCore reports in the shapes packages/cef's JS uses (packages/cef/src/*.ts), so
-// the RN module passes them through as they are.
+// Per-tab state NNCore reports, in the shapes the app reads as they are.
 
 #ifndef BAY_CORE_NN_TAB_INFO_H_
 #define BAY_CORE_NN_TAB_INFO_H_

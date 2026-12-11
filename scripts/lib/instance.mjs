@@ -3,7 +3,7 @@
 // what eleven scripts each did their own way.
 //
 //   import { launch, attach, session, reporter } from "<repo>/scripts/lib/instance.mjs";
-//   const app = await launch("apps/browser/build-me/Build/Products/Debug/Bay.app", { data: "/tmp/…/data" });
+//   const app = await launch("target/gpui/Bay GPUI.app", { data: "/tmp/…/data" });
 //   await app.eval("return nn.store.getState().windowOrder");            // the dev harness (lib/devHarness.ts)
 //   const page = await app.page("127.0.0.1:8080/a");                       // DevTools, one socket per page
 //   await page.eval("document.title"); await page.send("Page.reload"); page.on("Page.loadEventFired", fn);
@@ -603,7 +603,7 @@ class Instance {
 export async function launch(app, opts = {}) {
   app = resolve(app);
 
-  if (/^(\/Applications\/|\/opt\/|\/usr\/|[A-Za-z]:\\Program Files)/.test(app)) throw new Error("never an installed app: pass a build (apps/browser/build-*)");
+  if (/^(\/Applications\/|\/opt\/|\/usr\/|[A-Za-z]:\\Program Files)/.test(app)) throw new Error("never an installed app: pass a build (target/gpui/*.app)");
   const data = resolve(opts.data ?? join(process.env.TMPDIR ?? "/tmp", `nn-instance-${process.pid}-${Date.now()}`));
 
   if (opts.fresh) rmSync(data, { recursive: true, force: true });

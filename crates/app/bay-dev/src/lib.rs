@@ -1,8 +1,7 @@
-//! The dev harness (apps/browser/src/lib/devHarness.ts, for the GPUI app): a test script asks a running app about its
-//! store, or runs one of its commands, through two files in the app's data folder, as scripts/lib/instance.mjs does
-//! with the React Native app. The script writes `dev-eval.js`: a first line `// <id>`, then a JSON command; the app
-//! answers in `dev-eval-result.json` with `{"id", "result"}` or `{"id", "error"}`. The GPUI app runs no JavaScript, so
-//! the body is a command, not a script:
+//! The dev harness: a test script (scripts/lib/instance.mjs) asks a running app about its store, or runs one of its
+//! commands, through two files in the app's data folder. The script writes `dev-eval.js`: a first line `// <id>`, then
+//! a JSON command; the app answers in `dev-eval-result.json` with `{"id", "result"}` or `{"id", "error"}`. The GPUI app
+//! runs no JavaScript, so the body is a command, not a script:
 //!
 //! - `{"get": "session"}`: the session it would save; `{"get": "windows"}`: each window's space, shown tab and list;
 //!   `{"get": "ui"}`: each window's peek, Find, command bar and split;

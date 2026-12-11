@@ -1,4 +1,4 @@
-//! apps/browser/src/store/peeks.test.mjs: Arc's Peek, a link from a pinned tab opened over its page in a card, in no
+//! Arc's Peek: a link from a pinned tab opened over its page in a card, in no
 //! list until it's kept as a tab or put beside its opener in a split.
 
 use crate::support;

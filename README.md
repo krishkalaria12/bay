@@ -375,8 +375,7 @@ Other tasks: `pnpm typecheck`, `pnpm test`, `pnpm lint` (oxlint), `pnpm fmt` / `
 use `scripts/gpui/build-app.sh` for a macOS app bundle. CI workflows select checks for the changed
 components. Swift tests and native macOS builds require full Xcode; set `DEVELOPER_DIR` to select it.
 
-The former React Native desktop, TypeScript core/CLI and Raycast extension were removed in the GPUI
-transition. The retained desktop code and commands are listed above.
+The desktop app is the GPUI app above; the code and commands for it are listed above.
 
 Signed releases (DMG, Sparkle zip and appcast): `scripts/release.sh <version>`, which reads its
 notes from `release-notes/mac/<version>.md` and needs a Developer ID certificate, notarytool credentials

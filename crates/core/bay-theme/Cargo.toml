@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The desktop app's look: its colour tokens, each space's theme and the window's tint, as the React Native app has them."
+description = "The desktop app's look: its colour tokens, each space's theme and the window's tint."
 
 [dependencies]
 bay-state.workspace = true

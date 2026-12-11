@@ -1,6 +1,5 @@
-//! The store loads the React Native app's session and saves what that app's store saves from it (lib/persist.ts
-//! sessionJson after store/browserStore.ts hydrate). Each fixture's reloaded.json is that app's own output
-//! (apps/browser/scripts/state-fixtures.mjs), its clock stopped at RELOAD.
+//! The store loads a saved session and saves it again unchanged. Each fixture's reloaded.json is the expected save,
+//! its clock stopped at RELOAD.
 
 use crate::support;
 

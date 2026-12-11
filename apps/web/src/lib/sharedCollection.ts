@@ -197,7 +197,7 @@ function isPrivateIpv4(octets: number[]): boolean {
   );
 }
 
-// Match the browser's numeric IPv4 forms without relying on RN's URL shim.
+// Match the browser's numeric IPv4 forms without relying on the runtime's URL parser.
 // See https://url.spec.whatwg.org/#concept-ipv4-parser.
 function ipv4(host: string, path: string): number[] | null {
   const parts = host.split(".");

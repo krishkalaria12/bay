@@ -1228,7 +1228,7 @@ impl Render for SettingsWindow {
             .flex()
             .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
             .text_color(color(&theme.text_primary))
-            // React Native's text keeps the font's own line height where none is given (about 1.2 of its size).
+            // The font's own line height (about 1.2 of its size).
             .line_height(gpui::relative(1.23))
             .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = e.keystroke.modifiers;

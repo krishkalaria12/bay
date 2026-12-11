@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 /// A tab's page shown by WebKit, as the shell holds Chromium's (include/bay_page.h): WebKitTab in a view, with the props
-/// and commands WebKitModule.swift gives the React Native app, its events sent on by name with their payload.
+/// and commands of WebKitModule.swift, its events sent on by name with their payload.
 @objc(BayWebKitPage)
 final class WebKitPage: NSView, BayPage, WebKitTabDelegate {
   private let tab = WebKitTab(frame: .zero)

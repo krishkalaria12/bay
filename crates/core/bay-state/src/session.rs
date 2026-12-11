@@ -1,5 +1,4 @@
-//! session.json: spaces, windows, tabs and what was closed, as the React Native app writes it (apps/browser/src/lib/
-//! persist.ts, sessionJson) and reads it back (loadSession). Version 2.
+//! session.json: spaces, windows, tabs and what was closed. Version 2.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -63,8 +62,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// The saved session, or `None` when there is none or it is another version (the app then starts afresh, as the
-    /// React Native app does). A session from before spaces had that name (`profiles`) is migrated.
+    /// The saved session, or `None` when there is none or it is another version (the app then starts afresh). A session
+    /// from before spaces had that name (`profiles`) is migrated.
     pub fn load(dir: &DataDir) -> Result<Option<Self>, DocumentError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

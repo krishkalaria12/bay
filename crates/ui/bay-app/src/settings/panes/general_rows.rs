@@ -1,5 +1,4 @@
-//! Settings › General's Updates and Spelling sections (components/settings/panes/General.tsx UpdatesSection,
-//! Spelling.tsx SpellingSection). Updates use the same Swift AppUpdater as the React Native host.
+//! Settings › General's Updates and Spelling sections. Updates use the Swift AppUpdater.
 //! Spelling is Chromium's checker in every space's engine profile.
 
 use bay_theme::Theme;

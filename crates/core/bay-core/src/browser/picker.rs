@@ -1,6 +1,5 @@
 //! The element picker's reports: what a tap on the page picked (for Hide elements and Inspect), and what the
-//! inspector read about it. Both come from the page, so each is checked before anything acts on it. The Expo app's
-//! `useReadingTools` (picked messages) and `panels/InspectPanel.tsx` (the rendered font's kind).
+//! inspector read about it. Both come from the page, so each is checked before anything acts on it.
 
 use serde::Deserialize;
 use serde_json::Value;

@@ -1,4 +1,4 @@
-//! apps/browser/src/store/tabs.test.mjs: where tabs open, which tab shows when one closes, and the structures that must
+//! Where tabs open, which tab shows when one closes, and the structures that must
 //! stay whole (groups, splits).
 
 use crate::support;

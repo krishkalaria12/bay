@@ -1,5 +1,5 @@
-//! Reading saved state: anything unknown, out of range or broken is repaired or replaced by its default, as the Expo
-//! app's `parseBrowserData` and `parsePreferences` do, so a document either app wrote reads the same in both.
+//! Reading saved state: anything unknown, out of range or broken is repaired or replaced by its default, so a
+//! document either app wrote reads the same in both.
 
 use std::collections::{BTreeMap, HashSet};
 

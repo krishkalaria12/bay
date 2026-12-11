@@ -1,6 +1,6 @@
-//! The desktop app's look (apps/browser/src/lib/theme.ts): its colour tokens in light and dark, each space's theme
+//! The desktop app's look: its colour tokens in light and dark, each space's theme
 //! (a preset colour's, or its own gradient), the window's tint, a page's colour on a solid window, and high
-//! contrast. Colours stay as the React Native app writes them ("#RRGGBBAA", "rgba(…)"); `color` reads them for GPUI.
+//! contrast. Colours stay as the documents hold them ("#RRGGBBAA", "rgba(…)"); `color` reads them for GPUI.
 //! A theme is computed from its key, so a window's look is one string: "plum:dark", "custom|…:light:glass",
 //! "plum:dark@#202124", "…!contrast".
 

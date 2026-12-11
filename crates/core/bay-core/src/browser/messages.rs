@@ -1,6 +1,5 @@
 //! Messages pages send the app through `post(message)`, as JSON text. They come from the page, so each is checked
-//! before anything acts on it. The Expo app's `parseMediaMessage` (src/pagescripts/media.ts) and `parseImagePress`
-//! (src/pagescripts/images.ts).
+//! before anything acts on it: pages' media reports and image presses.
 
 use serde_json::Value;
 

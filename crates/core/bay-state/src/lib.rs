@@ -1,7 +1,7 @@
 //! The desktop app's state: its model and the documents it saves. No GPUI here: the crate runs in plain `cargo test`,
 //! and the UI reads it through its own entities (ARCHITECTURE.md).
 //!
-//! The documents are the React Native app's, read and written in place (decision D6): the same folder, names,
+//! The documents are read and written in place, as earlier versions of Bay left them: the same folder, names,
 //! versions and fields, and every field this build doesn't model carried through unchanged.
 
 pub mod documents;

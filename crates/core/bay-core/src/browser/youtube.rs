@@ -1,5 +1,4 @@
-//! YouTube clean-up: the elements Settings > YouTube hides (Shorts, suggestions, distractions). The Expo app's
-//! `src/pagescripts/youtube.ts`.
+//! YouTube clean-up: the elements Settings > YouTube hides (Shorts, suggestions, distractions).
 
 use crate::input::url::host_of;
 use crate::store::YouTubeCleanup;

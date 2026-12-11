@@ -1,5 +1,4 @@
-// The WebView's native view on NNCore: the same interface as packages/cefPatches's NNBrowserView (NNCef.h), so the
-// Expo view definition (CefModule.swift) stays the same. It hosts one NNCoreTab: Chrome's WebContents view goes
+// The WebView's native view on NNCore. It hosts one NNCoreTab: Chrome's WebContents view goes
 // straight into it, and the tab lives in the Chrome Browser of its window and profile.
 #import <AppKit/AppKit.h>
 

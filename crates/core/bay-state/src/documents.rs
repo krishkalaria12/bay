@@ -1,5 +1,4 @@
-//! The folder the app keeps its documents in, and reading and writing one, as the React Native app's shell does
-//! (packages/desktop/macos/ShellModule.swift: documentURL, write).
+//! The folder the app keeps its documents in, and reading and writing one.
 
 use std::fs::{self, File};
 use std::io::{self, Write};

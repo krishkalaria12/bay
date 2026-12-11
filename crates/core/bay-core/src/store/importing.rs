@@ -1,5 +1,5 @@
 //! What an import adds to the store: pasted links as tabs or archived tabs, and an export's bookmarks, favorites and
-//! history in the space showing. The Expo app's `importTabs` and `importExport` (`src/store/browser.ts`).
+//! history in the space showing.
 
 use std::collections::HashSet;
 

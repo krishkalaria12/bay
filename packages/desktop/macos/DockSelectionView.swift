@@ -352,7 +352,7 @@ final class DockSelectionView: NSView {
   }
 
   private func applyGlass(radius: CGFloat, rimWidth: CGFloat, big: CGRect) {
-    // RN views are flipped: y = 0 is the top.
+    // Flipped views: y = 0 is the top.
     let flipped = layer?.isGeometryFlipped == true || isFlipped
     let top = CGPoint(x: 0.5, y: flipped ? 0 : 1)
     let bottom = CGPoint(x: 0.5, y: flipped ? 1 : 0)

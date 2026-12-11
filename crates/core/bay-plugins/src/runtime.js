@@ -1,6 +1,6 @@
 // Bay's plugin runtime (crates/core/bay-plugins): the `bay` object a plugin's script uses inside its sandbox, which
 // loads this before the script. It only carries messages: Bay checks every call against the plugin's manifest
-// (apps/browser/src/lib/plugins), so nothing here is a safeguard.
+// (bay-app plugins), so nothing here is a safeguard.
 //
 // To Bay: {t:"call",n,m,a} (a method and its arguments), {t:"done",n,ok,v|e} (a run's answer), {t:"ready"} and
 // {t:"log",level,text}. From Bay: {t:"reply",n,ok,v|e}, {t:"run",n,k,id,a} (run a handler) and {t:"event",name,data}.

@@ -42,7 +42,7 @@ function fixture(html = '<section id="card"><a id="link" href="/next">Next</a></
   (window as any).post = (message: any) => messages.push(message);
   const context = dom.getInternalVMContext();
 
-  // Both native bridges serialize the return value before delivering it back to React Native.
+  // Both native bridges serialize the return value before delivering it back to the app.
   const run = (source: string) => {
     const json = vm.runInContext(`JSON.stringify((() => { ${source}\n })())`, context);
 

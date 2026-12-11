@@ -981,7 +981,7 @@
   };
 
   // Protected video: Chromium here has no Widevine, so a player that needs a DRM system it can't have stalls. Tell the
-  // app once (it moves the page to WebKit, apps/browser lib/pageEngines.ts) when a refused Widevine, PlayReady
+  // app once (it moves the page to WebKit) when a refused Widevine, PlayReady
   // or FairPlay request is followed by playback that tried and didn't start, not on a capability check alone.
   try {
     const NavigatorType = window.Navigator;
@@ -1708,7 +1708,7 @@
   addEventListener("pagehide", hideSelection);
 
   // MARK: Capture — the primary modifier plus Shift and a drag starts Capture where it was pressed: the app puts its own
-  // selection in the page, which goes on with the drag (apps/browser components/capture/captureScript.ts). Until then
+  // selection in the page, which goes on with the drag (bay-runtime capture). Until then
   // the page gets neither the press nor the click it ends in (⌘⇧-click on a link would open it).
   if (isTop) {
     let swallowClick = false;

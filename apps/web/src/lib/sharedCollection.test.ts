@@ -224,9 +224,9 @@ test("IPv6 local, mapped private, and transition addresses are rejected", () => 
     rejectsBoth(collection([link(`http://[${host}]/`)]), /localhost|private network/);
 });
 
-test("private URL checks remain consistent with React Native's regex URL shim", () => {
-  // Mirrors the installed RN URL getters without loading native modules/Babel.
-  class ReactNativeURL {
+test("private URL checks hold with a URL class that parses by regex", () => {
+  // A URL with only regex getters, as some runtimes ship.
+  class RegexURL {
     value: string;
     constructor(value: string) {
       this.value = value;
@@ -243,7 +243,7 @@ test("private URL checks remain consistent with React Native's regex URL shim", 
   }
 
   const browserURL = globalThis.URL;
-  Object.defineProperty(globalThis, "URL", { value: ReactNativeURL, configurable: true });
+  Object.defineProperty(globalThis, "URL", { value: RegexURL, configurable: true });
 
   try {
     for (const url of [

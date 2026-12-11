@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The filter lists the app bundles: the content blocker's default lists (filter_lists.json, those on by default for
-# every language), downloaded into packages/chromium/vendor/filter-lists for embed.sh to copy into
+# every language), downloaded into packages/chromium/vendor/filter-lists for scripts/gpui/build-app.sh to copy into
 # Resources/FilterLists. A new install blocks with them from its first page, offline too, and updates them from the
 # network soon after (NNCoreContentBlocker.mm). A copy younger than FILTER_LISTS_MAX_AGE_DAYS (default 3) is kept;
 # a list that can't be downloaded keeps its older copy.

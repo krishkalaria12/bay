@@ -1,4 +1,4 @@
-//! apps/browser/src/store/spaceTabs.test.mjs and session.test.mjs: tabs are their space's, not a window's (as Arc's);
+//! Tabs are their space's, not a window's (as Arc's);
 //! what survives a quit, a relaunch and a closed window.
 
 use crate::support;

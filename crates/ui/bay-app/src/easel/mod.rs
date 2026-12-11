@@ -1039,7 +1039,7 @@ impl EaselPage {
             .flex_none()
             .flex()
             .flex_wrap()
-            // React Native's wrapped lines keep to the top (alignContent flex-start).
+            // Wrapped lines keep to the top.
             .content_start()
             .items_center()
             .px(px(12.))

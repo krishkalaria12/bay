@@ -4,7 +4,7 @@
 //! This crate is what the hosts share: the manifest's format ([`manifest`]), adding, listing and removing plugins in
 //! the host's plugins folder, the files a sandbox may read ([`files::read`]), the runtime it loads first
 //! ([`files::RUNTIME`]) and its content security policy ([`files::CSP`]). What a plugin may do once it runs is the
-//! app's to check (apps/browser/src/lib/plugins).
+//! app's to check (bay-app plugins).
 
 pub mod ffi;
 pub mod files;

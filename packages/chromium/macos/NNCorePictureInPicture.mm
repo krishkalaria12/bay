@@ -25,7 +25,7 @@ constexpr CGFloat kButtonGap = 6, kCloseWidth = 29, kSpeedMaxWidth = 42;
 constexpr CGFloat kLiveHeight = 20, kAboveProgressBar = 9 + 5 + 8;
 // Chrome's controls fade over 200 ms, ease-in-out (BayControlsFadeAnimation).
 constexpr NSTimeInterval kControlsFade = 0.2;
-// Closer than this to a live stream's end is live (apps/browser media/mediaState.ts LIVE_EDGE_SECONDS).
+// Closer than this to a live stream's end is live (bay-runtime media, LIVE_EDGE_SECONDS).
 constexpr double kLiveEdge = 30;
 constexpr double kRates[] = {0.5, 0.75, 1, 1.25, 1.5, 1.75, 2};
 

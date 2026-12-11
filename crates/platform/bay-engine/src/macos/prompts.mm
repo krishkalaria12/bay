@@ -1,6 +1,5 @@
-// The page's prompts (src/macos/prompts.rs): the host glue's events the React Native app's BayCEF and BayChromeUI
-// modules took (NNCoreHost's eventHandler and chromeUIHandler: permission requests, device choosers…), sent on as JSON,
-// and the answers back, through the host glue as those modules answer.
+// The page's prompts (src/macos/prompts.rs): the host glue's events (NNCoreHost's eventHandler and chromeUIHandler:
+// permission requests, device choosers…), sent on as JSON, and the answers back through the host glue.
 #import <AppKit/AppKit.h>
 
 #import "NNCoreHost.h"

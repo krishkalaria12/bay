@@ -1,7 +1,6 @@
 //! The browser store's reducer: every change to the browsing state is an `Action`, and `reduce` gives the next state.
-//! A port of the Expo app's `src/store/model.ts`, checked against what that file did in its own tests
-//! (`tests/store_fixtures.rs`). `reduce` returns `None` when the action changes nothing, where the TypeScript returned
-//! the same object, so the apps skip work for no-ops just as React did.
+//! Checked against what the former TypeScript reducer did in its own tests (`tests/store_fixtures.rs`). `reduce`
+//! returns `None` when the action changes nothing, so the apps skip work for no-ops.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

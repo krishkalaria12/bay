@@ -3,7 +3,7 @@
 //! to be an image of an icon's size, kept in the app's documents (the system may empty a cache) and drawn from that
 //! copy, so showing it makes no request. An icon too small to stay sharp on a large tile (a 16 px favicon.ico) is kept
 //! only until the site gives a wider one. One fetch per site runs at a time. Icons are best effort: a failure is
-//! dropped, and the next visit or launch tries again. The Expo app's `src/browser/favicons.ts`.
+//! dropped, and the next visit or launch tries again.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

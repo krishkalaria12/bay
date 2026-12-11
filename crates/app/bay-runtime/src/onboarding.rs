@@ -198,7 +198,7 @@ pub enum AtLaunch {
 }
 
 /// `returning`: a session was saved before this launch. `asked`: a development build runs it only when asked
-/// (BAY_ONBOARDING=1), as the React Native app's __DEV__ builds do.
+/// (BAY_ONBOARDING=1).
 pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked: bool) -> AtLaunch {
     let saved: Option<Value> = saved.and_then(|t| serde_json::from_str(t).ok());
     if saved

@@ -1,6 +1,6 @@
-//! Sync's thread (sync/service.ts): when a cycle runs (a few seconds after an edit, every quarter minute otherwise, at
+//! Sync's thread: when a cycle runs (a few seconds after an edit, every quarter minute otherwise, at
 //! once when asked) and everything else asked of sync, one at a time. Nothing cancels a cycle under way: a request
-//! waits for it, as the React Native app's worker does.
+//! waits for it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};

@@ -109,7 +109,7 @@ fn read(b: &Browser, space: &str) -> Pins {
             .folder_id
             .as_ref()
             .filter(|f| t.is_row() && b.pinned_folders.contains_key(*f));
-        // The last group holding the tab, as the React Native app maps them.
+        // The last group holding the tab.
         let group = b
             .groups
             .values()

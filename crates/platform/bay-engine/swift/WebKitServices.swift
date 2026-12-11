@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// WebKit's side outside a page, as WebKitModule.swift gives it to the React Native app: downloads, permissions, links to
+/// WebKit's side outside a page, from WebKitModule.swift: downloads, permissions, links to
 /// other apps, cookies, private sessions, zoom and passkeys. The events go out as "webkit.onDownload", "webkit.onPermission" and
 /// "webkit.onPermissionDismissed".
 func registerWebKitServices() {

@@ -1,5 +1,4 @@
-//! The search that finds a page or a row by what it says, and the way back from a page. The Expo app's
-//! `src/settings/model.ts`.
+//! The search that finds a page or a row by what it says, and the way back from a page.
 
 use std::cmp::Ordering;
 use std::sync::LazyLock;

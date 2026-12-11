@@ -1,5 +1,5 @@
-# The landing page is its own workspace (excluded from the repo root's, which hoists for React Native),
-# so installing it never touches the app's node_modules.
+# The landing page is its own workspace (excluded from the repo root's), so installing it never touches the root's
+# node_modules.
 packages:
   - .
 allowBuilds:

@@ -1,5 +1,4 @@
-//! The app's state while it runs and the commands that change it: the React Native app's store
-//! (apps/browser/src/store), ported with its tests as the spec (tests/store_*.rs).
+//! The app's state while it runs and the commands that change it, specified by its tests (tests/store_*.rs).
 //!
 //! The TypeScript store returns a new state from each command; here a command changes the state in place. Where the
 //! TypeScript reads the state from before a change (a closed tab's successor, say), the port reads it before changing
@@ -185,7 +184,7 @@ pub enum Effect {
 pub struct Settings(pub Map<String, Value>);
 
 impl Settings {
-    /// The app's default settings, as the React Native app has them (scripts/default-settings.mjs writes the file).
+    /// The app's default settings (scripts/default-settings.mjs writes the file).
     pub fn defaults() -> &'static Map<String, Value> {
         static DEFAULTS: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
         DEFAULTS.get_or_init(|| {

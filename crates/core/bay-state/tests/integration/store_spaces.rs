@@ -1,4 +1,4 @@
-//! apps/browser/src/store/spaceProfiles.test.mjs: every sidebar space has its own native browser profile; older shared
+//! Every sidebar space has its own native browser profile; older shared
 //! profiles split on loading, and a space made to share sign-ins keeps sharing.
 
 use crate::support;

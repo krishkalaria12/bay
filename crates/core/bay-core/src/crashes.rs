@@ -1,7 +1,7 @@
 //! What went wrong (B8): a release build says nothing when it breaks, so Bay keeps its last few crashes on disk and
 //! offers them from Settings › Report a problem, where they can be sent to whoever looks after the app. The apps record
 //! a crash as it happens (Android's uncaught exceptions) or as the system reports it on the next launch (iOS's
-//! MetricKit); this keeps them, newest first. The Expo app's `src/crashReports.ts`, which kept them in memory only.
+//! MetricKit); this keeps them, newest first.
 
 use std::fs;
 use std::path::{Path, PathBuf};

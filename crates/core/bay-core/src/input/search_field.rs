@@ -1,4 +1,4 @@
-//! The phone's search field over the browser store: the rows for typed text, as the Expo app's `useSuggestions` did,
+//! The phone's search field over the browser store: the rows for typed text,
 //! with the site the text names ("Search IMDb") and bangs first, and the rows inside a site's chip.
 
 use std::collections::{HashMap, HashSet};

@@ -1,8 +1,8 @@
 import AppKit
 import WebKit
 
-// A plugin's sandbox (lib/plugins): a WebKit page of its own at bay-plugin://<id>/__bay/host.html, shared by the
-// React Native app's PluginsModule.swift and the desktop app's Plugins.swift. It reads only its plugin's files, under
+// A plugin's sandbox (bay-plugins): a WebKit page of its own at bay-plugin://<id>/__bay/host.html, for the desktop
+// app's Plugins.swift. It reads only its plugin's files, under
 // bay-plugins' content security policy, and talks to its owner through `message` and `post`.
 
 private let pluginScheme = "bay-plugin"

@@ -85,7 +85,7 @@ fn records(
 ) -> IndexMap<String, Value> {
     let mut values = IndexMap::new();
     let mut seen = HashSet::new();
-    // Depth first, as the React Native app walks: a folder's children, then each child folder's.
+    // Depth first: a folder's children, then each child folder's.
     let mut waiting = vec![roots.other.clone(), roots.bar.clone()];
     while let Some(folder) = waiting.pop() {
         if !b.nodes.get(&folder).is_some_and(BookmarkNode::is_folder)

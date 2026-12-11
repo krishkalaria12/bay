@@ -1,7 +1,7 @@
-// The GPUI app's windows and page views on macOS (include/bay_engine_mac.h, "Shell"). Windows are the React Native
-// app's Chrome-hosted ones (NNChromeWindowHost, packages/chromium/macos/NNCoreChromeWindow.mm), placed and observed as
-// packages/desktop/macos/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView, the
-// view the React Native app's BayCEF component is, with its events sent on as JSON.
+// The GPUI app's windows and page views on macOS (include/bay_engine_mac.h, "Shell"). Windows are Chrome-hosted
+// (NNChromeWindowHost, packages/chromium/macos/NNCoreChromeWindow.mm), placed and observed as
+// packages/desktop/macos/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView,
+// with its events sent on as JSON.
 #import <AppKit/AppKit.h>
 #import <MetalKit/MetalKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -438,7 +438,7 @@ extern "C" void *bay_shell_window_make(const char *window_id, const char *profil
     window.minSize = NSMakeSize(420, 300);
     window.collectionBehavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
   }
-  // GPUI draws in a root view of its own over Chrome's, as the React Native root does.
+  // GPUI draws in a root view of its own over Chrome's.
   NSView *root = [[NSView alloc] initWithFrame:NSZeroRect];
   [NNChromeWindowHost embedRootView:root inWindow:window];
   return (__bridge_retained void *)window;

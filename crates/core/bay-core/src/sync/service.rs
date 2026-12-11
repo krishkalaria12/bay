@@ -1,7 +1,6 @@
 //! The phone's sync, running: the chain's key in the secure store, the cycle's doc in the app's documents
 //! (`sync/state.json`), joining by a code or the recovery phrase, and leaving. The apps call `sync_now` on their own
-//! schedule (every half minute while Bay is in front, a few seconds after a change) and show `view`. A port of the
-//! Expo app's `src/sync/service.ts` and `state.ts`.
+//! schedule (every half minute while Bay is in front, a few seconds after a change) and show `view`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

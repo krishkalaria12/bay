@@ -1,7 +1,7 @@
 //! The filter lists both engines block with, kept fresh on disk: uBlock Origin's default set (as on desktop) plus
 //! cookie notices. Each list downloads to a file once a day at most; a server that says the saved copy is current
 //! (ETag, else Last-Modified) isn't downloaded from again. The engines read the files themselves, named by a version
-//! that changes whenever their text does. The Expo app's `src/privacy/{filterLists,blocker}.ts`.
+//! that changes whenever their text does.
 
 use std::collections::HashMap;
 use std::fs;

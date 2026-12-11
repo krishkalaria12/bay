@@ -1,7 +1,7 @@
 import AppKit
 
-/// What the files shared with the React Native app ask of its shell (packages/desktop/macos ShellModule.swift and
-/// Windows.swift), answered from the GPUI app's own.
+/// What the files in packages/desktop/macos ask of the shell (ShellModule.swift and Windows.swift), answered from the
+/// GPUI app's own.
 enum ShellModule {
   static func documentURL(_ name: String) throws -> URL {
     let dir: URL

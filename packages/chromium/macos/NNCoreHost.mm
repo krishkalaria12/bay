@@ -1,5 +1,5 @@
 // The app on NNCore: Chromium owns the process and the run loop (ChromeMain → MessagePumpNSApplication →
-// [NSApp run]); the React Native host starts inside it once the engine is up. There is no external pump and no
+// [NSApp run]); the app's delegate starts inside it once the engine is up. There is no external pump and no
 // second Chromium: NSApp is Chrome's BrowserCrApplication, and NNCore makes -terminate: follow Cocoa's
 // applicationShouldTerminate: contract, so the app's own quit flow (ShellApp.shouldTerminate) runs as on CEF.
 #import <Security/Security.h>
@@ -135,9 +135,8 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
   if (script && [engine respondsToSelector:@selector(setPageScript:)]) engine.pageScript = script;
 
-  // React Native starts when the loop first goes idle: Chrome's startup burst holds the main thread right after
-  // engineDidStart, and RN's main-queue module setup (Expo's bridge module installing into the JS runtime) must
-  // not wait behind it while the JS thread already runs that runtime (RN's debug ReentrancyCheck traps on it).
+  // The app starts when the loop first goes idle: Chrome's startup burst holds the main thread right after
+  // engineDidStart, and the app's launch shouldn't queue behind it.
   CFRunLoopObserverRef idle = CFRunLoopObserverCreateWithHandler(
       nullptr, kCFRunLoopBeforeWaiting, false, 0, ^(CFRunLoopObserverRef observer, CFRunLoopActivity) {
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
@@ -155,7 +154,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   NSApp.delegate = gAppDelegate;
   gBootstrap = nil;
   // The loop can go idle before [NSApp run] finished launching; AppKit then sends the delegate's launch callbacks
-  // itself, and sending them here too made a second React Native factory (two JS runtimes, two stores).
+  // itself, and sending them here too would launch the app twice.
   NSNotification *note = [NSNotification notificationWithName:NSApplicationWillFinishLaunchingNotification object:NSApp];
   if (gAppKitWillFinish && [gAppDelegate respondsToSelector:@selector(applicationWillFinishLaunching:)])
     [gAppDelegate applicationWillFinishLaunching:note];

@@ -1,7 +1,6 @@
-//! What the phone syncs, as records the computer's sync writes and reads (apps/browser/src/sync/adapters.ts): this
+//! What the phone syncs, as records the computer's sync writes and reads (bay-sync-engine adapters): this
 //! device's name, its open tabs, the bookmarks, the history, the spaces and their pins. The record shapes are the
-//! computer's, field for field, so either side reads what the other wrote. A port of the Expo app's
-//! `src/sync/adapters.ts`.
+//! computer's, field for field, so either side reads what the other wrote.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

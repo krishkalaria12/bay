@@ -1,8 +1,6 @@
 //! The browser screen's pure helpers: the page a link from another app opens and the `bay://` commands, plain words
 //! for a page that failed to load, the saved-logins document, history's day groups, which downloads open themselves,
-//! favicon checks, which navigation reports run page scripts, pages' media reports, and where a link's redirects end. The Expo app's
-//! `src/browser/{incomingLink,pageErrors,logins,downloads,favicons,navigationEvents,linkResolver}.ts` and
-//! `src/panels/historyGroups.ts`, checked against their ported tests.
+//! favicon checks, which navigation reports run page scripts, pages' media reports, and where a link's redirects end.
 
 mod days;
 mod errors;

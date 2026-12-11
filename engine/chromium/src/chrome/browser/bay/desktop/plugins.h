@@ -1,6 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 //
-// Plugins (apps/browser lib/plugins) on Windows and Linux: a folder with a
+// Plugins (crates/core/bay-plugins) on Windows and Linux: a folder with a
 // manifest and a script, copied into <user data>/BayPlugins. bay-plugins
 // (crates/core/bay-plugins) checks the manifest, copies and lists the
 // folders, and decides which files a plugin's sandbox may read; the Mac's

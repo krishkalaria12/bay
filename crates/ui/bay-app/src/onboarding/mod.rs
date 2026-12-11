@@ -526,7 +526,7 @@ impl Render for OnboardingView {
             .top_0()
             .left_0()
             .size_full()
-            // React Native's Text takes the font's own line height where a style gives none.
+            // The font's own line height.
             .line_height(gpui::relative(1.2))
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {

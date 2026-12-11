@@ -1,6 +1,6 @@
 import AppKit
 
-/// The same Sparkle updater as the React Native host; background fixtures never reach it.
+/// The app's Sparkle updater; background fixtures never reach it.
 func registerUpdaterServices() {
   MacServices.on("updater.state") { _, reply in reply(UpdaterServices.state) }
   MacServices.on("updater.start") { _, reply in

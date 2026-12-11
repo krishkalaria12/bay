@@ -3,7 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // Starts the app on NNCore: Chromium runs the process and its run loop (ChromeMain), and the app's
-// NSApplication delegate (the React Native host) is made once the engine is up, inside that loop.
+// NSApplication delegate (the GPUI app's) is made once the engine is up, inside that loop.
 // NSApp is Chrome's own NSApplication subclass, so nothing may touch NSApp before this runs.
 @interface NNCoreHost : NSObject
 

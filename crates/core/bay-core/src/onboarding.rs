@@ -1,6 +1,5 @@
 //! The first run's way through, without the screen: which page comes after which, what the dots count, and the
-//! demonstrations' numbers. The Expo app's `src/onboarding/flow.ts` (ported from Yab's first run, Apache-2.0), with
-//! `tests/firstRun.test.ts` below.
+//! demonstrations' numbers. Ported from Yab's first run (Apache-2.0), with its tests below.
 
 use serde::{Deserialize, Serialize};
 

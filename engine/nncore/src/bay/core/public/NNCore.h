@@ -1,4 +1,4 @@
-// NNCore: the API a host app (the RN app's native modules, or a plain AppKit app) uses to
+// NNCore: the API a host app (Bay's GPUI app through bay-engine, or a plain AppKit app) uses to
 // drive Chromium. Plain Objective-C, no C++ in this header: the host never sees Chrome's
 // types. Everything runs on the main thread, inside Chromium's own run loop.
 //

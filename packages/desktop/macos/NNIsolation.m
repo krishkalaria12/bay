@@ -14,7 +14,7 @@ static NSUserDefaults *IsolatedStandardUserDefaults(id self, SEL _cmd) { return 
 
 @implementation NNIsolation
 
-// Before main, ahead of the app's own code, AppKit, React Native and Sparkle. A Debug build and the installed app share
+// Before main, ahead of the app's own code, AppKit and Sparkle. A Debug build and the installed app share
 // in.krishkalaria.bay; a test instance's persistent domain is a plist in its data dir instead. The argument, global
 // and registration domains stay the process's own, as with the standard object. Only what goes through
 // +standardUserDefaults is covered: CFPreferences on kCFPreferencesCurrentApplication still reaches the shared domain.

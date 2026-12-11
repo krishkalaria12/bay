@@ -1,6 +1,6 @@
 import AppKit
 
-/// The same scripting objects as the React Native app, exposed by the GPUI application delegate.
+/// The app's scripting objects, exposed by the GPUI application delegate.
 @objc(BayScripting)
 public final class BayScripting: NSObject {
   @objc public static func handles(_ key: String) -> Bool { ShellScripting.handles(key) }

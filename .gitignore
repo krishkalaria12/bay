@@ -6,11 +6,6 @@ node_modules/
 .turbo/
 *.tsbuildinfo
 
-# Expo / Metro / React Native
-.expo/
-.metro-health-check*
-*.jsbundle
-
 # Env and machine-local Xcode
 .env
 .env.*
