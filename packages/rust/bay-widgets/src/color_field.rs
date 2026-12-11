@@ -2,10 +2,10 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use bay_theme::look::{wheel_color, wheel_position};
+use bay_theme::look::{BOTTOM_LIGHTNESS, TOP_LIGHTNESS, wheel_color, wheel_position};
 use gpui::{
-    App, Bounds, Div, DragMoveEvent, MouseButton, Pixels, Stateful, Window, div, point, prelude::*,
-    px,
+    AccessibleAction, App, Bounds, Div, DragMoveEvent, MouseButton, Pixels, Role, Stateful, Window,
+    div, point, prelude::*, px,
 };
 
 use crate::color;
@@ -160,6 +160,94 @@ impl ColorField {
             );
         }
         if let Some(change) = change {
+            let (angle, distance) = colors.first().map_or((0., 0.), |c| wheel_position(c));
+            for hue in [true, false] {
+                let (id, label, value, min, max, step) = if hue {
+                    ("color-hue", "Color hue", angle * 360., 0., 360., 5.)
+                } else {
+                    (
+                        "color-lightness",
+                        "Color lightness",
+                        (BOTTOM_LIGHTNESS + (TOP_LIGHTNESS - BOTTOM_LIGHTNESS) * distance) * 100.,
+                        BOTTOM_LIGHTNESS * 100.,
+                        TOP_LIGHTNESS * 100.,
+                        1.,
+                    )
+                };
+                let change = change.clone();
+                let set = Rc::new(move |value: f64, window: &mut Window, cx: &mut App| {
+                    let value = if hue {
+                        value.rem_euclid(360.)
+                    } else {
+                        value.clamp(min, max)
+                    };
+                    let (angle, distance) = if hue {
+                        (value / 360., distance)
+                    } else {
+                        (
+                            angle,
+                            (value / 100. - BOTTOM_LIGHTNESS) / (TOP_LIGHTNESS - BOTTOM_LIGHTNESS),
+                        )
+                    };
+                    change(&wheel_color(angle, distance), window, cx);
+                });
+                let increment = set.clone();
+                let decrement = set.clone();
+                // Keyboard controls share the wheel's bounds without intercepting pointer drags.
+                element = element.child(
+                    div()
+                        .id(id)
+                        .absolute()
+                        .left(px(if hue { 0. } else { width / 2. }))
+                        .top_0()
+                        .w(px(width / 2.))
+                        .h_full()
+                        .pointer_events_none()
+                        .focusable()
+                        .tab_stop(true)
+                        .rounded(px(8.))
+                        .border(px(2.))
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(move |s| {
+                            s.border_color(gpui::rgba(if dark.unwrap_or(false) {
+                                0x8ab4ffff
+                            } else {
+                                0x005fccff
+                            }))
+                        })
+                        .role(Role::Slider)
+                        .aria_label(label)
+                        .aria_value(format!(
+                            "{value:.0} {}",
+                            if hue { "degrees" } else { "percent" }
+                        ))
+                        .aria_numeric_value(value)
+                        .aria_min_numeric_value(min)
+                        .aria_max_numeric_value(max)
+                        .aria_numeric_value_step(step)
+                        .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+                            increment(value + step, window, cx);
+                        })
+                        .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+                            decrement(value - step, window, cx);
+                        })
+                        .on_key_down(move |event, window, cx| {
+                            let modifiers = event.keystroke.modifiers;
+                            if modifiers.platform || modifiers.control || modifiers.alt {
+                                return;
+                            }
+                            let next = match event.keystroke.key.as_str() {
+                                "left" | "down" => value - step,
+                                "right" | "up" => value + step,
+                                "home" => min,
+                                "end" => max,
+                                _ => return,
+                            };
+                            set(next, window, cx);
+                            cx.stop_propagation();
+                        }),
+                );
+            }
             let down = change.clone();
             element = element
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
