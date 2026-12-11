@@ -1,6 +1,3 @@
-#if canImport(ExpoModulesCore)
-import ExpoModulesCore
-#endif
 import MetalKit
 
 final class WindowBackdropView: MetalSurface {
@@ -18,8 +15,8 @@ final class WindowBackdropView: MetalSurface {
   private var treatment: WindowTreatmentView?
   private var tint = WindowTreatmentView.Tint()
 
-  required init(appContext: AppContext? = nil) {
-    super.init(appContext: appContext)
+  override init() {
+    super.init()
     metalView.isPaused = true
     metalView.enableSetNeedsDisplay = true
   }

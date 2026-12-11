@@ -1,20 +1,7 @@
-#if canImport(ExpoModulesCore)
-import ExpoModulesCore
-typealias MetalSurfaceHost = ExpoView
-#else
 import AppKit
-typealias AppContext = AnyObject
-
-/// The shader view's native host when Expo isn't linked.
-class MetalSurfaceHost: NSView {
-  required init(appContext: AppContext? = nil) { super.init(frame: .zero) }
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { nil }
-}
-#endif
 import MetalKit
 
-class MetalSurface: MetalSurfaceHost, MTKViewDelegate {
+class MetalSurface: NSView, MTKViewDelegate {
   static let device = MTLCreateSystemDefaultDevice()!
   static let queue = device.makeCommandQueue()!
 
@@ -25,8 +12,8 @@ class MetalSurface: MetalSurfaceHost, MTKViewDelegate {
   class var fragmentName: String { fatalError("override") }
   class var premultipliedOutput: Bool { false }
 
-  required init(appContext: AppContext? = nil) {
-    super.init(appContext: appContext)
+  init() {
+    super.init(frame: .zero)
     metalView.delegate = self
     metalView.colorPixelFormat = .bgra8Unorm
     metalView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
@@ -37,6 +24,9 @@ class MetalSurface: MetalSurfaceHost, MTKViewDelegate {
     pipeline = Self.makePipeline()
     Self.live.append(Weak(self))
   }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
 
   // MARK: DEV snapshots
 
@@ -89,7 +79,7 @@ class MetalSurface: MetalSurfaceHost, MTKViewDelegate {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  // RN macOS sets subview frames directly; size them in setFrameSize.
+  // Hosts set subview frames directly; size them in setFrameSize.
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     metalView.frame = bounds

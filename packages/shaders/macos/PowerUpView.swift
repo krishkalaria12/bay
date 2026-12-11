@@ -1,6 +1,3 @@
-#if canImport(ExpoModulesCore)
-import ExpoModulesCore
-#endif
 import MetalKit
 
 final class PowerUpView: MetalSurface {
@@ -35,8 +32,8 @@ final class PowerUpView: MetalSurface {
   private var time: Float = 0
   private let finishTime: Float = 3.75
 
-  required init(appContext: AppContext? = nil) {
-    super.init(appContext: appContext)
+  override init() {
+    super.init()
     metalView.preferredFramesPerSecond = 60
     if let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
        let blur = filterClass.perform(NSSelectorFromString("filterWithType:"), with: "gaussianBlur")?
@@ -145,8 +142,8 @@ final class HaloView: MetalSurface {
   private var time: Float = 0
   private let finishTime: Float = 2
 
-  required init(appContext: AppContext? = nil) {
-    super.init(appContext: appContext)
+  override init() {
+    super.init()
     metalView.preferredFramesPerSecond = 60
     metalView.isPaused = true
   }
