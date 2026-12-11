@@ -670,6 +670,15 @@ void Host::WindowDetached(HostWindow* window) {
       cancel.push_back(token);
   for (auto token : cancel)
     Complete(token, Error("Window closed"));
+  // Native and delegate teardown may still be using the handle on this stack.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<Host> host, scoped_refptr<HostWindow> detached) {
+            if (host)
+              std::erase(host->windows_, detached);
+          },
+          GetWeakPtr(), scoped_refptr<HostWindow>(window)));
 }
 void Host::DetachTransfer(const std::string& key) {
   if (key.empty())
