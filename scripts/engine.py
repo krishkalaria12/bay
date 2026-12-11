@@ -198,7 +198,8 @@ def source_digest(platform="win"):
     digest = hashlib.sha256(platform.encode() + b"\0gpui\0")
     for directory in ("engine/patches", "engine/shared", "engine/chromium", "engine/nncore",
                       "packages/adblock/include", "packages/adblock/src", "packages/rust",
-                      "packages/mobile-core/crates/bay-core", "packaging/macos/Assets.xcassets"):
+                      "packages/mobile-core/crates/bay-core", "packages/mobile-core/data",
+                      "packages/mobile-core/strings", "packaging/macos/Assets.xcassets"):
         base = REPO / directory
         if not base.is_dir():
             continue
@@ -221,10 +222,11 @@ def source_digest(platform="win"):
                 continue
             digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
             digest.update(bytes.fromhex(sha256(path)))
-    for manifest in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock", "packages/mobile-core/Cargo.toml"):
-        if (REPO / manifest).is_file():
-            digest.update(manifest.encode() + b"\0")
-            digest.update(bytes.fromhex(sha256(REPO / manifest)))
+    for relative in ("packages/adblock/Cargo.toml", "packages/adblock/Cargo.lock", "packages/mobile-core/Cargo.toml",
+                     "packages/platform/src/desktop-shortcuts.json"):
+        if (REPO / relative).is_file():
+            digest.update(relative.encode() + b"\0")
+            digest.update(bytes.fromhex(sha256(REPO / relative)))
     page_script = REPO / "packages/chromium/ios/page_script.js"
     if page_script.is_file():
         digest.update(b"packages/chromium/ios/page_script.js\0")
