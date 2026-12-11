@@ -31,9 +31,9 @@ done
 # rustup's toolchain (rust-toolchain.toml) ahead of any system Rust on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
 
-framework=${NNCORE_FRAMEWORK:-$repo/apps/browser/build-nncore/NNCoreFramework/Chromium Framework.framework}
+framework=${NNCORE_FRAMEWORK:-$repo/target/nncore/NNCoreFramework/Chromium Framework.framework}
 if [[ -z "${NNCORE_FRAMEWORK:-}" ]]; then
-  NNCORE_STAGE_DIR="$repo/apps/browser/build-nncore/NNCoreFramework" "$repo/packages/chromium/scripts/stage-framework.sh"
+  NNCORE_STAGE_DIR="$repo/target/nncore/NNCoreFramework" "$repo/packages/chromium/scripts/stage-framework.sh"
 fi
 [[ -x "$framework/Chromium Framework" ]] || { echo "build-app: no NNCore framework at $framework" >&2; exit 1; }
 export NNCORE_FRAMEWORK="$framework"

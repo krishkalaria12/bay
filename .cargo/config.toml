@@ -4,7 +4,7 @@
 MACOSX_DEPLOYMENT_TARGET = "14.0"
 # Test and dev binaries that link the staged engine (bay-engine/build.rs) find it here: its install name points into an
 # app bundle's Frameworks, and dyld looks in this fallback only when that fails. The app bundle carries its own.
-DYLD_FALLBACK_FRAMEWORK_PATH = { value = "apps/browser/build-nncore/NNCoreFramework", relative = true }
+DYLD_FALLBACK_FRAMEWORK_PATH = { value = "target/nncore/NNCoreFramework", relative = true }
 
 [alias]
 # Repository checks (crates/tools/xtask): `cargo xtask check`.

@@ -1,13 +1,13 @@
 #!/bin/bash
 # Fetches the prebuilt engine for this checkout's engine/ tree (scripts/publish-engine.sh published it, and
-# prebuilt-engines.tsv names its release and SHA-256) into apps/browser/build-nncore/prebuilt/<tree:12>, and prints the
+# prebuilt-engines.tsv names its release and SHA-256) into target/nncore/prebuilt/<tree:12>, and prints the
 # framework's path, for NNCORE_FRAMEWORK. CI's release build uses it; it fails when engine/ has no published engine.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 repo=krishkalaria12/bay
 table="$here/../prebuilt-engines.tsv"
-store="$root/apps/browser/build-nncore/prebuilt"
+store="$root/target/nncore/prebuilt"
 name="Chromium Framework"
 die() { echo "error: $*" >&2; exit 1; }
 

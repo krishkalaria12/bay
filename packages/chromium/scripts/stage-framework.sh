@@ -1,10 +1,10 @@
 #!/bin/bash
-# Stages NNCore for the app target (apps/browser/macos): a copy of Chrome's framework built with
-# engine/nncore, signed ad hoc with its helpers. The app links the staged copy and embed.sh clones it into the bundle.
+# Stages NNCore for the GPUI app (scripts/gpui/build-app.sh): a copy of Chrome's framework built with engine/nncore,
+# signed ad hoc with its helpers. bay-engine links the staged copy and build-app.sh clones it into the bundle.
 #
-# Each build stages into its own NNCORE_STAGE_DIR (the project sets it inside the derived data), so builds running
-# in parallel never replace a framework another one is linking or embedding. The copy is made and signed once per
-# engine build into a shared cache (apps/browser/build-nncore/staged/<key>), and each build clones that: an APFS
+# Each build stages into its own NNCORE_STAGE_DIR (target/nncore/NNCoreFramework by default), so builds running in
+# parallel never replace a framework another one is linking or embedding. The copy is made and signed once per
+# engine build into a shared cache (target/nncore/staged/<key>), and each build clones that: an APFS
 # clone, instant, no new disk. The copy out of Chromium's out dir holds the chromium lock (an engine build writes
 # there under it), and the key is read under that lock too, so it always names what was copied. No lock is held while
 # waiting for another: two builds that find a new engine at once both copy and sign, and the first to publish wins.
@@ -14,8 +14,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 src=${NNCORE_FRAMEWORK:-$HOME/chromium-build/chromium_git/chromium/src/out/Release_GN_arm64/Chromium Framework.framework}
-dest=${NNCORE_STAGE_DIR:-$repo/apps/browser/build-nncore/NNCoreFramework}
-cache=${NNCORE_STAGE_CACHE:-$repo/apps/browser/build-nncore/staged}
+dest=${NNCORE_STAGE_DIR:-$repo/target/nncore/NNCoreFramework}
+cache=${NNCORE_STAGE_CACHE:-$repo/target/nncore/staged}
 name="Chromium Framework"
 
 # Under the cache lock (fill_cache): publish a signed copy as <key> unless another build did first, then drop copies

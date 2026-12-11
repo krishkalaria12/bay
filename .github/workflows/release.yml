@@ -167,7 +167,7 @@ jobs:
           xcodebuild -version
       - uses: actions/cache@v6
         with:
-          path: apps/browser/build-nncore/prebuilt
+          path: target/nncore/prebuilt
           key: engine-${{ env.TREE }}
       - name: Engine
         run: |

@@ -1,7 +1,6 @@
-//! On macOS: compiles the app's host glue (packages/chromium/macos/*.mm, the same files the React Native app's
-//! BayNNCore pod builds) with the bridge (src/macos/bridge.mm), and links Chrome's framework built with
-//! engine/nncore. `NNCORE_FRAMEWORK` names another framework than the staged one
-//! (packages/chromium/scripts/stage-framework.sh writes it to apps/browser/build-nncore/NNCoreFramework).
+//! On macOS: compiles the app's host glue (packages/chromium/macos/*.mm) with the bridge (src/macos/bridge.mm), and
+//! links Chrome's framework built with engine/nncore. `NNCORE_FRAMEWORK` names another framework than the staged one
+//! (packages/chromium/scripts/stage-framework.sh writes it to target/nncore/NNCoreFramework).
 //!
 //! Without a framework (CI, a fresh checkout) it builds a stand-in engine that says what is missing, so the workspace
 //! still checks, lints and tests.
@@ -29,8 +28,8 @@ const SYSTEM_FRAMEWORKS: [&str; 14] = [
     "WebKit",
 ];
 
-/// The Swift the library shares with the React Native app (packages/), besides everything in swift/: files that don't
-/// import Expo. Their services are registered in swift/Registry.swift.
+/// The Swift the library compiles from packages/, besides everything in swift/. Their services are registered in
+/// swift/Registry.swift.
 const SHARED_SWIFT: [&str; 22] = [
     "desktop/macos/AskPage.swift",
     "desktop/macos/DockTile.swift",
@@ -72,7 +71,7 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             repo.join(format!(
-                "apps/browser/build-nncore/NNCoreFramework/{FRAMEWORK}.framework"
+                "target/nncore/NNCoreFramework/{FRAMEWORK}.framework"
             ))
         });
     let binary = framework.join(FRAMEWORK);
