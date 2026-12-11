@@ -477,6 +477,88 @@
       </p>
     </details>
 
+    <details>
+      <summary>Pass 9 report: command bar, library and page metadata</summary>
+      <p>
+        Committed locally: <code>41d0255c1</code>, <code>9adafaf9a</code>, <code>5170f834b</code>, <code>79389d621</code>, <code>457cb7f0e</code>,
+        <code>9d6c9988a</code>. Not pushed.
+      </p>
+      <ul>
+        <li>
+          Scoped searches always offer ordinary submission. Remote suggestions respect private-window and preference policy, reject superseded scope/session
+          replies, and preserve keyboard-selected destinations during refresh.
+        </li>
+        <li>
+          Bookmark reconciliation retains independent local additions after a conflict, restores required missing parent folders and protects locally retained
+          nodes from recursive deletion. Native stop-on-conflict application is unchanged.
+        </li>
+        <li>
+          Download action menus retain their original file identity and use the native manager profile for private downloads. Bookmark pages reset folder,
+          selection and drag state when their profile roots change.
+        </li>
+        <li>
+          Navigation clears stale favicons while preserving fragment navigation. Empty removal reports work, private native icons use in-memory PNGs, requests
+          respect the native 500-URL limit, and private lookups release pending keys.
+        </li>
+        <li>History preprocessing builds one URL index instead of repeatedly scanning the full history for every row.</li>
+      </ul>
+      <p>
+        Focused regressions cover scoped submission/request lifetimes, bookmark conflict recovery and favicon navigation/removal. The bookmark repair preserves
+        known retained content; it does not introduce a new three-way policy for remote-only additions inside a locally deleted folder.
+      </p>
+    </details>
+
+    <details>
+      <summary>Pass 10 report: media, Easel, capture and OS integrations</summary>
+      <p>
+        Committed locally: <code>3e870eca4</code>, <code>d7817968e</code>, <code>ca2fca684</code>, <code>4efba677c</code>, <code>c29ed0a47</code>,
+        <code>4616598d8</code>, <code>18dd840c0</code>, <code>e984f2c88</code>, <code>2053a343b</code>, <code>c323eab29</code>, <code>35995e91f</code>,
+        <code>a2669c356</code>, <code>632727cee</code>, <code>e5eba1331</code>. Not pushed.
+      </p>
+      <ul>
+        <li>
+          Private meeting tabs no longer create persisted meeting groups. The live-document boundary filters private groups, and joining an alert resolves a
+          regular main window before dismissing it.
+        </li>
+        <li>
+          PiP work is bound to its originating document. Private Cast watches and Stop actions use their captured native window; loaded Chrome profile names
+          resolve correctly and failed watches can retry.
+        </li>
+        <li>
+          Shared-folder exports use checked atomic writes and await Trash completion before advancing the baseline. Disk failures, corrupt known links and stale
+          plans cannot appear as external deletions. Partial export retries recognize successful files, including sanitized and collision-suffixed names.
+          Unicode link parsing preserves byte offsets.
+        </li>
+        <li>
+          Native file drops grant only OS-recorded paths from the exact window, through an expiring single-use record. The service cannot grant arbitrary
+          caller-supplied paths.
+        </li>
+        <li>
+          Iconless notifications omit the optional icon, Linux uses post-time availability checks, and delayed macOS icon work cannot resurrect or replace a
+          closed notification.
+        </li>
+        <li>
+          Capture files have shared temporary ownership and disappear after their last consumer ends. Native results abandoned before reaching Rust are also
+          removed from the validated capture cache. Replies retain their source document/account, including the empty default-profile identifier. Document
+          epochs distinguish actual starts and SPA URL changes from title/theme/fragment updates. Full-page capture scales the whole document instead of
+          cropping it. Add to Easel waits for actual placement and cleans up cancellation and menu failures.
+        </li>
+        <li>
+          Export filenames reject Windows path separators. Focused Easel text drafts flush on release and quit, and unrelated external edits preserve an active
+          draft. Pen movement updates its draft without cloning accumulated points.
+        </li>
+      </ul>
+      <p>
+        Targeted app, runtime and state suites passed, including the serious bookmark, private-capture, shared-folder and meeting regressions. Strict Clippy,
+        lint, typecheck and formatting passed. NotificationHub passed Swift type checking with warnings treated as errors. Native Chromium tests were added but
+        not run because its framework/build was unavailable. The Rust app checks used the no-engine configuration.
+      </p>
+      <p>
+        Native Chromium compilation, OS file-drop acceptance, native screenshot limits, clipboard/share ownership and notification delivery still require
+        platform execution. Portable Rust checks and Swift type checking do not establish those results.
+      </p>
+    </details>
+
     <h2>Review order</h2>
     <p class="quiet">
       Each row is a bounded review topic. Open it for starting files, questions, candidate optimizations and available checks. These checks are references, not
@@ -521,7 +603,7 @@
       </p>
     </details>
     <footer>
-      Passes 1–8 have been reviewed and committed locally. Passes 9 onward, performance measurements and runtime acceptance are still open. Source links stay
+      Passes 1–10 have been reviewed and committed locally. Passes 11 onward, performance measurements and runtime acceptance are still open. Source links stay
       pinned to the original review snapshot; local fixes are identified in the reports above.
     </footer>
   </main>
@@ -651,7 +733,7 @@
           [runtime + "menu_lists.rs", "menu_lists.rs"],
         ],
         review:
-          "Review History, Bookmarks, Downloads and search separately. Check favicon miss invalidation, history deletion, open-tab icons, query races and cancellation. The private-context download visibility and late-event follow-up from pass 1 was addressed in pass 3.",
+          "Review History, Bookmarks, Downloads and search separately. Check favicon miss invalidation, history deletion, open-tab icons, query races and cancellation. The private-context download visibility and late-event follow-up from pass 1 was addressed in pass 3. Completed: see the pass 9 report above.",
         optimize: "Measure filtering/sorting and cache growth; check virtual-list behavior with large libraries.",
         proof: "History/bookmark/download/library/menu integration tests; delayed favicon delivery and deletion in the app.",
       },
@@ -664,7 +746,7 @@
           [runtime + "lib.rs", "runtime module index"],
         ],
         review:
-          "Take capture/sharing, Easel, media/PiP, meetings/calendar, translation, local/shared files, notifications, telemetry and updates as separate subpasses. Check cancellation, listeners and platform capability handling.",
+          "Take capture/sharing, Easel, media/PiP, meetings/calendar, translation, local/shared files, notifications, telemetry and updates as separate subpasses. Check cancellation, listeners and platform capability handling. Completed: see the pass 10 report above.",
         optimize: "Measure capture buffers, editor history, observer lifetimes and repeated sync writes. Check hostless notification origins.",
         proof: "Feature unit/integration tests; native capture/download/sharing, file watching, notification activation and update restart flows.",
       },
