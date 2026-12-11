@@ -93,6 +93,9 @@ pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, c
     open_then(shell, pane, space_id, cx, |_, _, _| {});
 }
 
+/// A Settings request received while GPUI is opening its window.
+pub(crate) type PendingOpen = Box<dyn FnOnce(&Entity<Shell>, &mut App)>;
+
 /// Opens Settings as [`open`] does, then runs `then` in it once GPUI has opened it.
 fn open_then(
     shell: &Entity<Shell>,
@@ -125,6 +128,14 @@ fn open_then(
         return;
     }
     if shell.read(cx).settings_opening {
+        let (pane, space_id) = (pane.map(str::to_owned), space_id.map(str::to_owned));
+        shell.update(cx, |shell, _| {
+            shell.settings_waiting.push(Box::new(move |shell, cx| {
+                if let Some(then) = then {
+                    open_then(shell, pane.as_deref(), space_id.as_deref(), cx, then);
+                }
+            }));
+        });
         return;
     }
     // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
@@ -163,12 +174,16 @@ fn open_then(
     cx.spawn(async move |cx| {
         let handle: Option<WindowHandle<SettingsWindow>> = opening.await.ok();
         cx.update(|cx| {
-            shell.update(cx, |shell, _| {
+            let waiting = shell.update(cx, |shell, _| {
                 shell.settings_opening = false;
                 shell.settings_window = handle;
+                std::mem::take(&mut shell.settings_waiting)
             });
             if let (Some(handle), Some(then)) = (handle, then) {
                 let _ = handle.update(cx, then);
+            }
+            for request in waiting {
+                request(&shell, cx);
             }
         });
     })

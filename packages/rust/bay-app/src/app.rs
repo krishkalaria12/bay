@@ -439,6 +439,7 @@ pub struct Shell {
     pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
     /// GPUI is opening the Settings window: another ask waits for that one.
     pub settings_opening: bool,
+    pub settings_waiting: Vec<crate::settings::PendingOpen>,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
@@ -501,6 +502,7 @@ impl Shell {
             clear_data_request: None,
             settings_window: None,
             settings_opening: false,
+            settings_waiting: Vec::new(),
             settings_request: None,
             appearance: String::new(),
             lights: Default::default(),
