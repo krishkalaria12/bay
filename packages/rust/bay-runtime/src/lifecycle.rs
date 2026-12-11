@@ -103,6 +103,20 @@ pub fn site_kept_awake(b: &Browser, url: &str) -> bool {
         })
 }
 
+/// Rechecks the current protections after the page answers its unsaved-input check.
+/// An explicit request may sleep kept or pinned tabs, but never a shown or busy page.
+pub fn sleep_allowed(b: &Browser, id: &str, automatic: bool, pressure: Pressure) -> bool {
+    let Some(tab) = b.tabs.get(id) else {
+        return false;
+    };
+    !shown_tabs(b).contains(id)
+        && keep_alive_reason(b, id).is_none()
+        && (!automatic
+            || (tab.kept != Some(true)
+                && !b.in_pinned_container(id)
+                && (pressure == Pressure::Critical || !site_kept_awake(b, &tab.url))))
+}
+
 /// The lifecycle's clocks: the app's active time, and when each tab went out of sight on it.
 #[derive(Default)]
 pub struct Lifecycle {

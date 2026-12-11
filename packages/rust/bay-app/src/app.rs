@@ -75,6 +75,10 @@ pub enum Inbound {
     /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
         tab_id: String,
+        token: u64,
+        epoch: u64,
+        navigation: Option<u64>,
+        automatic: bool,
         unsaved: Option<bool>,
     },
     Engine(bay_engine::api::Event),
@@ -365,6 +369,8 @@ pub struct Live {
     page: PageView,
     pub native: NativeView,
     token: u64,
+    /// Invalidates unsaved-input answers when this view starts or reports another navigation.
+    sleep_epoch: u64,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
     last_visible: std::cell::Cell<Option<bool>>,
@@ -553,33 +559,82 @@ impl Shell {
         let loaded = self.loaded_tabs();
         self.lifecycle.track_shown(&self.store, &loaded, now);
         for tab_id in self.lifecycle.candidates(&self.store, &loaded, now) {
-            let Some(live) = self.live.get(&tab_id) else {
-                continue;
-            };
-            let to = self.queue();
-            live.page
-                .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
-                    let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
-                    let _ = to.unbounded_send(Inbound::SleepChecked { tab_id, unsaved });
-                });
+            self.request_sleep(&tab_id, true);
         }
     }
 
-    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
-    fn sleep_checked(&mut self, tab_id: &str, unsaved: Option<bool>) {
-        if unsaved != Some(false)
-            || bay_runtime::lifecycle::shown_tabs(&self.store).contains(tab_id)
-        {
-            return;
-        }
-        if bay_runtime::lifecycle::keep_alive_reason(&self.store, tab_id).is_some()
+    fn request_sleep(&self, tab_id: &str, automatic: bool) {
+        if self.quitting
+            || self.is_asleep(tab_id)
+            || !bay_runtime::lifecycle::sleep_allowed(
+                &self.store,
+                tab_id,
+                automatic,
+                self.lifecycle.system.pressure,
+            )
             || self.media.state.keep_alive_reason(tab_id).is_some()
         {
             return;
         }
-        if let Some(live) = self.live.get(tab_id) {
-            live.page.discard(false);
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        let (token, epoch) = (live.token, live.sleep_epoch);
+        let navigation = self
+            .store
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.navigation.as_ref().map(|n| n.seq));
+        let tab_id = tab_id.to_owned();
+        let to = self.queue();
+        live.page
+            .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
+                let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
+                let _ = to.unbounded_send(Inbound::SleepChecked {
+                    tab_id,
+                    token,
+                    epoch,
+                    navigation,
+                    automatic,
+                    unsaved,
+                });
+            });
+    }
+
+    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
+    fn sleep_checked(
+        &mut self,
+        tab_id: &str,
+        token: u64,
+        epoch: u64,
+        navigation: Option<u64>,
+        automatic: bool,
+        unsaved: Option<bool>,
+    ) {
+        let Some(live) = self.live.get(tab_id) else {
+            return;
+        };
+        if self.quitting
+            || unsaved != Some(false)
+            || live.token != token
+            || live.sleep_epoch != epoch
+            || self
+                .store
+                .tabs
+                .get(tab_id)
+                .and_then(|t| t.navigation.as_ref().map(|n| n.seq))
+                != navigation
+            || !bay_runtime::lifecycle::sleep_allowed(
+                &self.store,
+                tab_id,
+                automatic,
+                self.lifecycle.system.pressure,
+            )
+            || self.media.state.keep_alive_reason(tab_id).is_some()
+        {
+            return;
         }
+        live.page.discard(false);
     }
 
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
@@ -803,9 +858,7 @@ impl Shell {
 
     /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
     pub fn put_to_sleep(&mut self, tab_id: &str) {
-        if let Some(live) = self.live.get(tab_id) {
-            live.page.discard(true);
-        }
+        self.request_sleep(tab_id, false);
     }
 
     /// Where queued work goes (the app's inbound queue).
@@ -1287,7 +1340,8 @@ impl Shell {
                 url,
                 user_initiated,
             } => {
-                if let Some(live) = self.live.get(&tab_id) {
+                if let Some(live) = self.live.get_mut(&tab_id) {
+                    live.sleep_epoch += 1;
                     live.page.load(&url, user_initiated);
                 }
             }
@@ -1367,6 +1421,7 @@ impl Shell {
                         page,
                         native,
                         token,
+                        sleep_epoch: 0,
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
                         last_swipe: std::cell::Cell::new(None),
@@ -1689,6 +1744,11 @@ impl Shell {
                 }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
+                if matches!(event, PageEvent::Navigation(_))
+                    && let Some(live) = self.live.get_mut(&tab_id)
+                {
+                    live.sleep_epoch += 1;
+                }
                 let pane = pane_report(&event);
                 // A new page can drop the mute it was made with before its first load.
                 if matches!(
@@ -1861,7 +1921,14 @@ impl Shell {
                     self.changed(cx);
                 }
             }
-            Inbound::SleepChecked { tab_id, unsaved } => self.sleep_checked(&tab_id, unsaved),
+            Inbound::SleepChecked {
+                tab_id,
+                token,
+                epoch,
+                navigation,
+                automatic,
+                unsaved,
+            } => self.sleep_checked(&tab_id, token, epoch, navigation, automatic, unsaved),
             Inbound::App(AppEvent::Active(active)) => {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
