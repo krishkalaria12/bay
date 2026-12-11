@@ -1,7 +1,6 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/gpui/composition_host.h"
 
-#include <cstring>
 #include <optional>
 #include <set>
 #include <utility>
@@ -25,6 +24,7 @@
 #include "ui/compositor/layer_with_external_texture.h"
 #include "ui/compositor/paint_recorder.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkPixmap.h"
 #include "ui/events/event.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/image/image_skia.h"
@@ -97,16 +97,20 @@ class CompositionHost::SoftwareFrame final : public ui::LayerDelegate {
   }
   ~SoftwareFrame() override { layer_->set_delegate(nullptr); }
 
-  // Copies the frame's premultiplied RGBA rows. Null when they can't be held.
+  // Copies the frame's premultiplied RGBA rows into the platform's N32 order,
+  // the only one ImageSkia takes (BGRA on Linux and Windows). Null when they
+  // can't be held.
   static std::optional<gfx::ImageSkia> Image(const OwnedFrame& frame) {
+    const SkImageInfo rgba =
+        SkImageInfo::Make(frame.pixel_width, frame.pixel_height,
+                          kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    CHECK_EQ(rgba.computeMinByteSize(), frame.rgba.size());
     SkBitmap bitmap;
-    if (!bitmap.tryAllocPixels(SkImageInfo::Make(
-            frame.pixel_width, frame.pixel_height, kRGBA_8888_SkColorType,
-            kPremul_SkAlphaType))) {
+    if (!bitmap.tryAllocPixels(rgba.makeColorType(kN32_SkColorType)) ||
+        !bitmap.writePixels(
+            SkPixmap(rgba, frame.rgba.data(), rgba.minRowBytes()))) {
       return std::nullopt;
     }
-    CHECK_EQ(bitmap.computeByteSize(), frame.rgba.size());
-    std::memcpy(bitmap.getPixels(), frame.rgba.data(), frame.rgba.size());
     bitmap.setImmutable();
     return gfx::ImageSkia::CreateFromBitmap(bitmap, frame.scale_factor);
   }
