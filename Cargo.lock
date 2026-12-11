@@ -9382,6 +9382,7 @@ version = "0.1.0"
 dependencies = [
  "cbindgen",
  "regex",
+ "serde_json",
 ]
 
 [[package]]

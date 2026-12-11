@@ -1,13 +1,13 @@
 # Bay's Rust: one workspace and one Cargo.lock for every Rust crate in the repo. The layers, and what each may depend
-# on, are in ARCHITECTURE.md; `cargo xtask check-layers` enforces them.
+# on, are in ARCHITECTURE.md; `cargo xtask layers` enforces them. Each layer depends only on the ones above it here.
 #
 #   crates/core      portable data work: no GPUI, no async runtime, no network; effects come from the host
-#   crates/app       the desktop app's headless orchestration (store plans, sync, the engine's interface)
-#   crates/platform  the OS and the engine: GPUI hosting, Chromium/NNCore, Keychain/DPAPI/Secret Service
-#   crates/ui        the GPUI desktop app
+#   crates/platform  the OS and the engine: the engine's interface and NNCore/Chromium, Keychain/DPAPI/Secret Service
+#   crates/app       the desktop app's headless orchestration: store plans, sync, the dev harness's in-app side
+#   crates/ui        the GPUI desktop app, its widgets and its host adapters
 #   crates/ffi       the libraries the native hosts link (C ABI)
-#   crates/tools     the bay CLI, the dev harness, UniFFI's generator and xtask
-#   apps/sync-relay  the sync relay (a Cloudflare Worker, built for wasm32)
+#   crates/tools     the bay CLI, UniFFI's generator and xtask
+#   apps/sync-relay  the sync relay (a Cloudflare Worker, built for wasm32): core only
 [workspace]
 resolver = "3"
 members = ["crates/*/*", "apps/sync-relay"]
@@ -39,16 +39,16 @@ bay-state = { path = "crates/core/bay-state" }
 bay-sync = { path = "crates/core/bay-sync" }
 bay-sync-protocol = { path = "crates/core/bay-sync-protocol" }
 bay-theme = { path = "crates/core/bay-theme" }
-bay-engine-api = { path = "crates/app/bay-engine-api" }
+bay-engine = { path = "crates/platform/bay-engine" }
+bay-engine-api = { path = "crates/platform/bay-engine-api" }
+bay-secrets = { path = "crates/platform/bay-secrets" }
+bay-dev = { path = "crates/app/bay-dev" }
 bay-runtime = { path = "crates/app/bay-runtime" }
 bay-sync-engine = { path = "crates/app/bay-sync-engine" }
-bay-engine = { path = "crates/platform/bay-engine" }
-bay-secrets = { path = "crates/platform/bay-secrets" }
 bay-app = { path = "crates/ui/bay-app" }
 bay-platform = { path = "crates/ui/bay-platform" }
 bay-widgets = { path = "crates/ui/bay-widgets" }
 bay-desktop = { path = "crates/ffi/bay-desktop" }
-bay-dev = { path = "crates/tools/bay-dev" }
 
 # Shared third-party versions.
 async-trait = "0.1"

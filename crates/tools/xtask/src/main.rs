@@ -4,18 +4,21 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod headers;
+mod layers;
 
 const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
+  layers    check that each crate depends only on its own layer and the ones below (ARCHITECTURE.md)
   check     run every check";
 
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
-        // `check` grows with each new check; today headers is the only one.
-        Some("headers" | "check") => headers::check(&repo()),
+        Some("headers") => headers::check(&repo()),
+        Some("layers") => layers::check(&repo()),
+        Some("check") => layers::check(&repo()).and_then(|()| headers::check(&repo())),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

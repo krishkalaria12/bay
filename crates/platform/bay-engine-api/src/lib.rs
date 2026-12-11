@@ -1,5 +1,5 @@
-//! The engine as the desktop app sees it (docs/gpui-desktop-plan.html, Phase 1 "Engine ABI"): service calls by name
-//! for a profile, with a JSON object in and out, and events by topic. NNCore's are its `nn_*` exports
+//! The engine as the desktop app sees it: service calls by name for a profile, with a JSON object in and out, and
+//! events by topic. NNCore's are its `nn_*` exports
 //! (engine/nncore/src/bay/core/public/nncore_engine.h, ABI 1), reached on macOS through the host glue's
 //! NNCoreEngineBridge (bay-engine); tests use `StandIn`. Every engine answers the same way to what this crate refuses
 //! itself: a service the app may not call, or a private window's profile.
