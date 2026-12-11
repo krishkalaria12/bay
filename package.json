@@ -8,6 +8,8 @@
     "dev:app": "bash scripts/gpui/run.sh",
     "gpui": "bash scripts/gpui/run.sh",
     "gpui:a11y": "node scripts/gpui/a11y-check.mjs",
+    "bench:browsers": "node scripts/benchmarks/browsers.mjs",
+    "test:browser-bench": "node --test scripts/benchmarks/benchmark.test.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "shaders:check": "turbo run shaders:check",
