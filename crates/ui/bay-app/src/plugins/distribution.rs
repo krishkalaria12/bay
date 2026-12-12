@@ -3,40 +3,28 @@
 //! validation, with no cookies or redirect to a different endpoint.
 use super::*;
 use crate::prompts::{ConfirmOptions, when_confirmed};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bay_plugins::release;
 use bay_runtime::{
     plugin_catalog as catalog,
     plugin_install::{self, Prepared},
 };
 use std::path::Path;
 
-const MAX_DOWNLOAD: usize = 5 * 1024 * 1024;
-
-async fn download(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    let url = catalog::https(url)?;
-    if limit == 0 || limit > MAX_DOWNLOAD {
-        return Err("Release exceeds the 5 MiB desktop download limit".into());
-    }
+async fn send(spec: String, cx: &AsyncApp) -> Result<String, String> {
     let (tx, rx) = oneshot::channel();
-    let spec = json!({"url":url,"method":"GET","anonymous":true,"redirects":false,"binary":true,"maxResponseBytes":limit});
-    crate::platform::net::request(&spec.to_string(), move |reply| {
+    let request = crate::platform::net::request_cancellable(&spec, move |reply| {
         let _ = tx.send(reply);
     });
-    let reply = rx.await.ok().flatten().ok_or("Plugin download failed")?;
-    let response: Value = serde_json::from_str(&reply).map_err(|_| "Invalid download response")?;
-    if response["status"] != 200 || response.get("error").is_some() {
-        return Err("Plugin download failed. Check the network and release address.".into());
+    let timeout = cx.background_executor().timer(Duration::from_secs(45));
+    match futures::future::select(rx, timeout).await {
+        futures::future::Either::Left((reply, _)) => reply
+            .ok()
+            .flatten()
+            .ok_or_else(|| "Plugin download failed".into()),
+        futures::future::Either::Right(_) => {
+            crate::platform::net::cancel_request(request);
+            Err("Plugin download timed out".into())
+        }
     }
-    STANDARD
-        .decode(
-            response["bodyBase64"]
-                .as_str()
-                .ok_or("Missing release body")?,
-        )
-        .ok()
-        .filter(|bytes| bytes.len() <= limit)
-        .ok_or_else(|| "Invalid release body".into())
 }
 
 enum Input {
@@ -98,11 +86,7 @@ async fn stage(
                     .spawn(async move { catalog::from_disk(&id, &path, &bay) })
                     .await?
             } else if let Some(url) = url {
-                let metadata = download(&url, release::MAX_METADATA).await?;
-                let verified = catalog::verify(&id, &metadata, &bay)?;
-                let meta = verified.metadata();
-                let bytes = download(&meta.url, meta.size).await?;
-                (verified, bytes)
+                catalog::from_https(&id, &url, &bay, async |spec| send(spec, cx).await).await?
             } else {
                 let verified = catalog::verify(&id, item.metadata, &bay)?;
                 (verified, item.payload.to_vec())

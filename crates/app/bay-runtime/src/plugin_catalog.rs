@@ -1,6 +1,7 @@
 //! Signed catalog releases use the same staged files and approval journal as
 //! folder installs. Transport and the consent UI stay with the desktop host.
 use crate::plugin_install::{self, Prepared};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bay_plugins::release::{self, Key};
 use semver::Version;
 use std::{fs, io::Read, path::Path};
@@ -56,11 +57,15 @@ pub fn entry(id: &str) -> Result<&'static Entry, String> {
 }
 
 pub fn verify(id: &str, metadata: &[u8], bay: &str) -> Result<Verified, String> {
+    verify_with(id, metadata, bay, KEYS)
+}
+
+fn verify_with(id: &str, metadata: &[u8], bay: &str, keys: &[Key<'_>]) -> Result<Verified, String> {
     let entry = entry(id)?;
     let target = crate::kill_switches::release(bay).ok_or("Unknown Bay version")?;
     release::verify(
         metadata,
-        KEYS,
+        keys,
         entry.id,
         PUBLISHER,
         &target.to_string(),
@@ -83,6 +88,75 @@ pub fn https(raw: &str) -> Result<String, String> {
         return Err("Use a credential-free HTTPS release URL".into());
     }
     Ok(url.to_string())
+}
+
+const MAX_DOWNLOAD: usize = 5 * 1024 * 1024;
+
+async fn download(
+    url: &str,
+    limit: usize,
+    send: &mut impl AsyncFnMut(String) -> Result<String, String>,
+) -> Result<Vec<u8>, String> {
+    let url = https(url)?;
+    if limit == 0 || limit > MAX_DOWNLOAD {
+        return Err("Release exceeds the 5 MiB desktop download limit".into());
+    }
+    let request = serde_json::json!({
+        "url":url, "method":"GET", "anonymous":true, "redirects":false,
+        "binary":true, "maxResponseBytes":limit
+    });
+    let reply = send(request.to_string()).await?;
+    let response: serde_json::Value =
+        serde_json::from_str(&reply).map_err(|_| "Invalid download response")?;
+    if response["status"] != 200
+        || response.get("error").is_some()
+        || response["url"]
+            .as_str()
+            .and_then(|actual| https(actual).ok())
+            .as_deref()
+            != Some(&url)
+    {
+        return Err("Plugin download failed. Check the network and release address.".into());
+    }
+    let body = response["bodyBase64"]
+        .as_str()
+        .ok_or("Missing release body")?;
+    if body.len() > limit.div_ceil(3) * 4 {
+        return Err("Oversized release body".into());
+    }
+    STANDARD
+        .decode(body)
+        .ok()
+        .filter(|bytes| bytes.len() <= limit)
+        .ok_or_else(|| "Invalid release body".into())
+}
+
+/// Only an authenticated, compatible release may select a payload endpoint.
+/// The platform supplies transport, never publisher keys or a payload override.
+pub async fn from_https(
+    id: &str,
+    url: &str,
+    bay: &str,
+    send: impl AsyncFnMut(String) -> Result<String, String>,
+) -> Result<(Verified, Vec<u8>), String> {
+    fetch(id, url, bay, KEYS, send).await
+}
+
+async fn fetch(
+    id: &str,
+    url: &str,
+    bay: &str,
+    keys: &[Key<'_>],
+    mut send: impl AsyncFnMut(String) -> Result<String, String>,
+) -> Result<(Verified, Vec<u8>), String> {
+    let metadata = download(url, release::MAX_METADATA, &mut send).await?;
+    let verified = verify_with(id, &metadata, bay, keys)?;
+    let meta = verified.metadata();
+    let bytes = download(&meta.url, meta.size, &mut send).await?;
+    if bytes.len() != meta.size {
+        return Err("Incomplete plugin download".into());
+    }
+    Ok((verified, bytes))
 }
 
 fn read_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
@@ -168,7 +242,11 @@ mod tests {
     };
     use serde_json::json;
 
-    fn fixture(version: &str, slots: &[&str]) -> (Verified, Vec<u8>) {
+    const INDEX: &str = "https://updates.example.org/dashboard.json";
+    const PAYLOAD: &str = "https://updates.example.org/dashboard.bayplugin";
+    const SEED: [u8; 32] = [13; 32];
+
+    fn signed(version: &str, slots: &[&str]) -> (Vec<u8>, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();
         let caps: Vec<_> = slots
             .iter()
@@ -184,32 +262,117 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.path().join("main.js"), format!("// {version}")).unwrap();
-        let seed = [13u8; 32];
-        let (metadata, bytes) = release::sign(
+        release::sign(
             dir.path(),
             "bay",
-            &seed,
+            &SEED,
             ">=1.0.0",
             &[std::env::consts::OS],
-            "https://updates.example.org/dashboard.bayplugin",
+            PAYLOAD,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    fn response(url: &str, body: &[u8]) -> String {
+        json!({"url":url, "status":200, "bodyBase64":STANDARD.encode(body)}).to_string()
+    }
+
+    // The mock host answers synchronously. A second request must use only
+    // the URL and byte budget authenticated in the first response.
+    fn exchange(
+        bay: &str,
+        metadata: String,
+        payload: Option<String>,
+    ) -> Result<(Verified, Vec<u8>), String> {
+        use std::task::{Context, Poll, Waker};
+        let public = release::public_key(&SEED);
+        let keys = [Key {
+            publisher: "bay",
+            public_key: &public,
+            revoked: false,
+        }];
+        let mut replies = [Some((INDEX, metadata)), payload.map(|s| (PAYLOAD, s))]
+            .into_iter()
+            .flatten();
+        let mut context = Context::from_waker(Waker::noop());
+        let result = {
+            let mut run = std::pin::pin!(fetch("dashboard", INDEX, bay, &keys, async |spec| {
+                let (url, data) = replies.next().expect("unexpected download");
+                let request: serde_json::Value = serde_json::from_str(&spec).unwrap();
+                assert_eq!(request["url"], url);
+                assert_eq!(request["method"], "GET");
+                assert_eq!(request["anonymous"], true);
+                assert_eq!(request["redirects"], false);
+                assert_eq!(request["binary"], true);
+                assert!(request["maxResponseBytes"].as_u64().unwrap() <= MAX_DOWNLOAD as u64);
+                Ok(data)
+            }));
+            let Poll::Ready(result) = run.as_mut().poll(&mut context) else {
+                panic!("mock did not answer")
+            };
+            result
+        };
+        assert!(replies.next().is_none());
+        result
+    }
+
+    fn fixture(version: &str, slots: &[&str]) -> (Verified, Vec<u8>) {
+        let (metadata, bytes) = signed(version, slots);
         assert!(verify("dashboard", &metadata, "1.7.0").is_err());
-        let public = release::public_key(&seed);
-        let verified = release::verify(
-            &metadata,
-            &[Key {
-                publisher: "bay",
-                public_key: &public,
-                revoked: false,
-            }],
-            "dashboard",
-            "bay",
+        exchange(
             "1.7.0",
-            std::env::consts::OS,
+            response(INDEX, &metadata),
+            Some(response(PAYLOAD, &bytes)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn invalid_or_incompatible_metadata_never_requests_the_payload() {
+        let (mut metadata, _) = signed("1.0.0", &[]);
+        assert!(exchange("0.9.0", response(INDEX, &metadata), None).is_err());
+        assert!(exchange("1.7.0", response(PAYLOAD, &metadata), None).is_err());
+        assert!(
+            exchange(
+                "1.7.0",
+                response(INDEX, &vec![0; release::MAX_METADATA + 1]),
+                None
+            )
+            .is_err()
+        );
+        let offset = metadata.windows(7).position(|s| s == b"updates").unwrap();
+        metadata[offset] = b'x';
+        assert!(exchange("1.7.0", response(INDEX, &metadata), None).is_err());
+    }
+
+    #[test]
+    fn redirected_or_interrupted_payload_preserves_the_running_installation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Plugins");
+        let approvals = tmp.path().join("PluginApprovals");
+        let (release, bytes) = fixture("1.0.0", &["right"]);
+        let current = prepare(&root, &approvals, &release, &bytes, false)
+            .unwrap()
+            .activate(&root, &approvals, Approved)
+            .unwrap();
+        let (metadata, mut payload) = signed("1.1.0", &["right"]);
+        for reply in [
+            response(INDEX, &payload),
+            response(PAYLOAD, &payload[1..]),
+            json!({"error":"cancelled"}).to_string(),
+        ] {
+            assert!(exchange("1.7.0", response(INDEX, &metadata), Some(reply)).is_err());
+        }
+        payload[0] ^= 1;
+        let (verified, bytes) = exchange(
+            "1.7.0",
+            response(INDEX, &metadata),
+            Some(response(PAYLOAD, &payload)),
         )
         .unwrap();
-        (Verified(verified), bytes)
+        assert!(prepare(&root, &approvals, &verified, &bytes, true).is_err());
+        plugin_install::recover(&root, &approvals, "dashboard").unwrap();
+        executable(&root, &approvals, &current).unwrap();
     }
 
     #[test]
