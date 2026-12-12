@@ -30,7 +30,7 @@ type SiteEvent =
   | { event: "site_error"; kind: "script" | "promise" }
   | { event: "site_vital"; metric: "LCP" | "CLS" | "INP" | "FCP" | "TTFB"; value: number };
 
-export function siteRequest(record: SiteEvent): RequestInit {
+export function siteRequest(record: SiteEvent) {
   const attributes = Object.entries({ ...record, uuid: crypto.randomUUID() }).map(([key, value]) => ({
     key,
     value: typeof value === "number" ? { doubleValue: value } : { stringValue: value },
@@ -47,9 +47,9 @@ export function siteRequest(record: SiteEvent): RequestInit {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Bay-Key": "bay-site-v1" },
     body: JSON.stringify({ resourceLogs: [{ resource, scopeLogs: [{ scope: { name: "bay.analytics" }, logRecords: [log] }] }] }),
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-    redirect: "error",
+    credentials: "omit" as const,
+    referrerPolicy: "no-referrer" as const,
+    redirect: "error" as const,
     keepalive: true,
   };
 }

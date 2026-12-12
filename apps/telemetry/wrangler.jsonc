@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bay-telemetry",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "baybrowser.in/otel/*", "zone_name": "baybrowser.in" },
+    { "pattern": "baybrowser.in/api/feedback*", "zone_name": "baybrowser.in" },
+    { "pattern": "baybrowser.in/dash*", "zone_name": "baybrowser.in" },
+  ],
+  "d1_databases": [{ "binding": "DB", "database_name": "bay-telemetry", "database_id": "local-only-replace-before-deploy" }],
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "bay-telemetry-reports" }],
+  "ratelimits": [{ "name": "LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 10 } }],
+  "triggers": { "crons": ["30 0 * * *"] },
+}

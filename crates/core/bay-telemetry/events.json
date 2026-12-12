@@ -1,0 +1,382 @@
+{
+  "disclosures": {
+    "With everything": "Shared diagnostics include random install, session and event IDs, time, app and engine versions, build, channel, operating system, architecture, environment and any active report reference. Raw events expire after 14 days on the free plan, crashes, freezes and logs after 90 days. Daily totals are kept indefinitely.",
+    "The local copy": "Bay keeps up to seven days of diagnostic events on this computer, limited to 8 MB. Reports you submit are kept separately. Report attachments expire after 180 days.",
+    "Never": "Automatic diagnostics exclude page addresses, page contents, search terms, passwords and the text you type."
+  },
+  "events": {
+    "app_launched": {
+      "group": "Speed",
+      "line": "Launch time, memory size, open tab and window counts and whether the previous session ended cleanly.",
+      "fields": {
+        "launch_ms": "number",
+        "memory_gb": "number",
+        "tabs": "number",
+        "windows": "number",
+        "rebooted_since": "boolean",
+        "engine_match": "boolean",
+        "previous_session": ["none", "clean", "unclean"]
+      }
+    },
+    "app_updated": {
+      "group": "Usage",
+      "line": "Previous app version after an update.",
+      "fields": {
+        "from_version": "string"
+      }
+    },
+    "app_session_ended": {
+      "group": "Usage",
+      "line": "How many minutes the session lasted.",
+      "fields": {
+        "duration_minutes": "number"
+      }
+    },
+    "usage_counts": {
+      "group": "Usage",
+      "line": "How often you use tabs, spaces, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "fields": {
+        "period_minutes": "number",
+        "tabs_opened": "number",
+        "windows_opened": "number",
+        "spaces_opened": "number",
+        "tabs_closed": "number",
+        "tabs_pinned": "number",
+        "tabs_moved": "number",
+        "tabs_duplicated": "number",
+        "sidebar_toggled": "number",
+        "spaces_switched": "number",
+        "splits_opened": "number",
+        "command_bar_opened": "number",
+        "little_windows_opened": "number",
+        "easels_created": "number",
+        "library_opened": "number",
+        "import_opened": "number",
+        "extensions_opened": "number",
+        "downloads_opened": "number",
+        "media_toggled": "number",
+        "bookmarks_added": "number",
+        "groups_created": "number",
+        "settings_opened": "number",
+        "tools_opened": "number",
+        "tabs_reopened": "number",
+        "pages_reloaded": "number",
+        "pages_blocked": "number",
+        "fullscreen_entered": "number",
+        "peeks_opened": "number",
+        "plugins_opened": "number",
+        "translate_opened": "number",
+        "reader_opened": "number",
+        "sync_opened": "number",
+        "updates_checked": "number",
+        "pip_shown": "number",
+        "shortcuts_opened": "number",
+        "screenshots_taken": "number"
+      }
+    },
+    "settings_snapshot": {
+      "group": "Usage",
+      "line": "Daily counts of spaces, windows and tabs.",
+      "fields": {
+        "setting_spaces": "number",
+        "setting_windows": "number",
+        "setting_tabs": "number"
+      }
+    },
+    "settings_section_opened": {
+      "group": "Usage",
+      "line": "Which Settings section you opened.",
+      "fields": {
+        "section": [
+          "general",
+          "tabs",
+          "search",
+          "appearance",
+          "privacy",
+          "passwords",
+          "autofill",
+          "extensions",
+          "sync",
+          "shortcuts",
+          "links",
+          "calendar",
+          "liveFolders",
+          "plugins",
+          "advanced",
+          "spaces",
+          "engines"
+        ]
+      }
+    },
+    "daily_active": {
+      "group": "Even with sharing off",
+      "line": "One daily count with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID.",
+      "fields": {
+        "os_major": "number",
+        "first": "boolean",
+        "weekly": "boolean",
+        "monthly": "boolean"
+      }
+    },
+    "perf_summary": {
+      "group": "Speed",
+      "line": "Frame delays, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "fields": {
+        "stall_250_500": "number",
+        "stall_500_1000": "number",
+        "stall_1000_2000": "number",
+        "stall_2000_5000": "number",
+        "stall_5000_10000": "number",
+        "stall_over_10000": "number",
+        "stall_longest_ms": "number",
+        "memory_browser_mb": "number",
+        "memory_gpu_mb": "number",
+        "memory_total_mb": "number",
+        "memory_renderer_mb": "number",
+        "memory_renderers": "number",
+        "memory_cpu_pct": "number",
+        "memory_uptime_hours": "number",
+        "memory_tabs": "number",
+        "pipe_posts": "number",
+        "pipe_failed_posts": "number",
+        "pipe_bytes_posted": "number",
+        "pipe_queue_bytes": "number",
+        "pipe_lines": "number",
+        "pipe_bytes": "number",
+        "frame_n": "number",
+        "frame_max_ms": "number",
+        "frame_under_17": "number",
+        "frame_under_33": "number",
+        "frame_under_50": "number",
+        "frame_under_100": "number",
+        "frame_over_100": "number",
+        "frame_late": "number",
+        "frame_dropped": "number",
+        "journey_switch_n": "number",
+        "journey_switch_max_ms": "number",
+        "journey_switch_under_17": "number",
+        "journey_switch_under_33": "number",
+        "journey_switch_under_50": "number",
+        "journey_switch_under_100": "number",
+        "journey_switch_over_100": "number",
+        "journey_switch_p50_ms": "number",
+        "journey_switch_p95_ms": "number",
+        "journey_new_tab_n": "number",
+        "journey_new_tab_max_ms": "number",
+        "journey_new_tab_under_17": "number",
+        "journey_new_tab_under_33": "number",
+        "journey_new_tab_under_50": "number",
+        "journey_new_tab_under_100": "number",
+        "journey_new_tab_over_100": "number",
+        "journey_new_tab_p50_ms": "number",
+        "journey_new_tab_p95_ms": "number",
+        "journey_navigate_n": "number",
+        "journey_navigate_max_ms": "number",
+        "journey_navigate_under_17": "number",
+        "journey_navigate_under_33": "number",
+        "journey_navigate_under_50": "number",
+        "journey_navigate_under_100": "number",
+        "journey_navigate_over_100": "number",
+        "journey_navigate_p50_ms": "number",
+        "journey_navigate_p95_ms": "number",
+        "journey_omnibox_n": "number",
+        "journey_omnibox_max_ms": "number",
+        "journey_omnibox_under_17": "number",
+        "journey_omnibox_under_33": "number",
+        "journey_omnibox_under_50": "number",
+        "journey_omnibox_under_100": "number",
+        "journey_omnibox_over_100": "number",
+        "journey_omnibox_p50_ms": "number",
+        "journey_omnibox_p95_ms": "number"
+      }
+    },
+    "$exception": {
+      "group": "Crashes and errors",
+      "line": "Crash type, signal, process, termination code, thread number, version, build, uptime, age, stack addresses, image identifiers and signature.",
+      "fields": {
+        "crash_code": "number",
+        "crash_thread": "number",
+        "crash_uptime": "number",
+        "crashed_minutes_ago": "number",
+        "crash_near_null": "boolean",
+        "crash_type": "string",
+        "crash_signal": "string",
+        "crash_namespace": "string",
+        "crashed_version": "string",
+        "crashed_build": "string",
+        "signature": "string",
+        "frames": "string",
+        "images": "string",
+        "$exception_list": "string",
+        "source": ["panic", "macos"],
+        "crash_process": ["browser", "renderer", "gpu", "network", "other"],
+        "mobile_reason": ["ios_crash", "ios_hang", "android_uncaught", "android_anr", "android_low_memory", "android_native_crash"],
+        "$exception_level": ["error", "fatal"]
+      }
+    },
+    "app_freeze": {
+      "group": "Crashes and errors",
+      "line": "Freeze length, activity, uptime, battery, memory pressure, window and tab counts, stack addresses and signature.",
+      "fields": {
+        "freeze_ms": "number",
+        "tabs_floor": "number",
+        "windows": "number",
+        "uptime": "number",
+        "freeze_ongoing": "boolean",
+        "on_battery": "boolean",
+        "signature": "string",
+        "samples": "string",
+        "frames": "string",
+        "activity": ["command", "engine", "restore", "save", "sync", "control", "render", "forced", "main", "icon", "omnibox"],
+        "freeze_duration": ["250_500", "500_1000", "1000_2000", "2000_5000", "5000_10000", "over_10000"],
+        "memory_pressure": ["normal", "warning", "critical"],
+        "mobile_reason": ["ios_crash", "ios_hang", "android_uncaught", "android_anr", "android_low_memory", "android_native_crash"]
+      }
+    },
+    "page_process_gone": {
+      "group": "Crashes and errors",
+      "line": "Renderer exit reason, exit code, visibility, memory pressure, tab and window counts, session duration and number of failures.",
+      "fields": {
+        "exit_code": "number",
+        "tabs": "number",
+        "windows": "number",
+        "gone_this_session": "number",
+        "session_min": "number",
+        "visible": "boolean",
+        "reason": ["abnormal", "killed", "crashed", "oom", "launchFailed", "evicted", "other"],
+        "process": ["renderer"],
+        "memory_pressure": ["normal", "warning", "critical"]
+      }
+    },
+    "log": {
+      "group": "Crashes and errors",
+      "line": "Scrubbed warnings and errors from Bay.",
+      "fields": {
+        "message": "string",
+        "level": ["warn", "error"]
+      }
+    },
+    "sharing_turned_on": {
+      "group": "Usage",
+      "line": "Where you changed the sharing setting and how many tabs showed the prompt.",
+      "fields": {
+        "ask_shown_tabs": "number",
+        "source": ["settings", "onboarding", "ask", "watch"],
+        "ask_place": ["new_tab", "banner"]
+      }
+    },
+    "sharing_turned_off": {
+      "group": "Usage",
+      "line": "Where you changed the sharing setting and how many tabs showed the prompt.",
+      "fields": {
+        "ask_shown_tabs": "number",
+        "source": ["settings", "onboarding", "ask", "watch"],
+        "ask_place": ["new_tab", "banner"]
+      }
+    },
+    "anonymous_id_reset": {
+      "group": "Usage",
+      "line": "When you reset your anonymous ID while sharing.",
+      "fields": {}
+    },
+    "local_copy_exported": {
+      "group": "Usage",
+      "line": "When you export your local copy.",
+      "fields": {
+        "format": ["zip"]
+      }
+    },
+    "report_sheet_opened": {
+      "group": "Usage",
+      "line": "When you open Report a Problem.",
+      "fields": {}
+    },
+    "report_send_blocked": {
+      "group": "Usage",
+      "line": "When a report is missing required fields.",
+      "fields": {}
+    },
+    "report_sent": {
+      "group": "Usage",
+      "line": "Report category, attachment count and size, upload time, retries and whether follow-up is enabled.",
+      "fields": {
+        "attachments": "number",
+        "bytes": "number",
+        "upload_ms": "number",
+        "retries": "number",
+        "watch": "boolean",
+        "kind": ["bug", "slow", "idea", "other"]
+      }
+    },
+    "report_failed": {
+      "group": "Usage",
+      "line": "The category of a report upload error.",
+      "fields": {
+        "error_class": ["offline", "unsupported", "storage", "server", "rate_limited", "expired", "rejected"]
+      }
+    },
+    "watch_started": {
+      "group": "Usage",
+      "line": "Duration of follow-up sharing for a report.",
+      "fields": {
+        "days": "number"
+      }
+    },
+    "watch_ended": {
+      "group": "Usage",
+      "line": "Why follow-up sharing ended.",
+      "fields": {
+        "reason": ["expired", "clock", "stopped"]
+      }
+    },
+    "feedback_submitted": {
+      "group": "Even with sharing off",
+      "line": "When you submit a report, its category, attachment count, size, follow-up choice and issue number accompany the report.",
+      "fields": {
+        "attachments": "number",
+        "bytes": "number",
+        "issue_number": "number",
+        "watch": "boolean",
+        "kind": ["bug", "slow", "idea", "other"]
+      }
+    },
+    "cli_command": {
+      "group": "Usage",
+      "line": "Command category, duration and success, without arguments.",
+      "fields": {
+        "duration_ms": "number",
+        "success": "boolean",
+        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback"]
+      }
+    },
+    "site_page_view": {
+      "group": "Even with sharing off",
+      "line": "The Bay website counts visits by page category without linking them to the app.",
+      "fields": {
+        "page": ["home", "downloads", "privacy", "release_notes", "share", "switch", "other"]
+      }
+    },
+    "site_download": {
+      "group": "Even with sharing off",
+      "line": "The website counts download clicks by platform.",
+      "fields": {
+        "platform": ["macos", "linux", "windows", "ios", "android"]
+      }
+    },
+    "site_vital": {
+      "group": "Even with sharing off",
+      "line": "The website records page speed and layout stability.",
+      "fields": {
+        "value": "number",
+        "metric": ["LCP", "CLS", "INP", "FCP", "TTFB"]
+      }
+    },
+    "site_error": {
+      "group": "Even with sharing off",
+      "line": "The website counts script errors by category.",
+      "fields": {
+        "kind": ["script", "promise"]
+      }
+    }
+  }
+}

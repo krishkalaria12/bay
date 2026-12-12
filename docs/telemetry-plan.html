@@ -631,7 +631,7 @@
           <div class="read">
             <p>
               Every event and log line is built once, written to the local copy, and sent only if sharing was on when it was made and is still on when it
-              leaves. The wire format stays OTLP logs over HTTP JSON (what Bay already sends), so copies already in the field are accepted as they are. Everything on
+              leaves. The wire format stays OTLP logs over HTTP JSON. Only the current event schema is accepted. Everything on
               the server side runs on Cloudflare, in the account that already serves <code>baybrowser.in</code>.
             </p>
           </div>
@@ -881,8 +881,7 @@
                 <h3>Ingest keys</h3>
                 <p>
                   One public constant per surface (desktop app, CLI, site, iPhone, Android) in <code>X-Bay-Key</code>. Not secrets: they let the edge refuse
-                  junk with 403 and label the source. A missing key on <code>/otel/v1/logs</code> is accepted from builds already in the field and stored as
-                  <code>ingest_key=missing</code>; <code>/api/feedback</code> requires one.
+                  junk with 403 and label the source. Both ingest and feedback require the registered app key.
                 </p>
                 <p class="rec"><strong>Decided: adopt</strong>, keys in one shared Rust constant file read by every client.</p>
               </div>
@@ -1071,8 +1070,7 @@
                 and a daily Cron Trigger.
               </li>
               <li>
-                <code>POST /otel/v1/logs</code>: POST only, 512 KB cap, 403 for an unknown <code>X-Bay-Key</code> (a missing one is accepted and labelled
-                <code>missing</code> for copies already shipped). Parse OTLP JSON, flatten each record, check its event and fields against the bundled
+                <code>POST /otel/v1/logs</code>: POST only, 512 KB cap, 403 for a missing or unknown <code>X-Bay-Key</code>. Parse OTLP JSON, flatten each record, check its event and fields against the bundled
                 <code>events.json</code> (unknown fields dropped, unknown events refused, strings re-capped), add <code>country</code> from
                 <code>request.cf.country</code> unless <code>$geoip_disable</code>, cap timestamps at now + 5 minutes, and write the batch with one
                 <code>DB.batch()</code> of <code>INSERT OR IGNORE</code>. Answers 200, 400 (malformed, the client drops it), 413, 429, or 503 when D1
@@ -1107,7 +1105,7 @@
             <ul class="check">
               <li>A curl of a valid batch with the app key returns 200 and the row is in <code>events</code> at once; the same batch again adds nothing.</li>
               <li>An unknown key returns 403, a 600 KB body 413, an unknown field is missing from the stored row, and no column or prop holds an IP address.</li>
-              <li>The batches today's copies are retrying (the four v1 events) are accepted, so their queues drain.</li>
+              <li>Reject old payloads. On upgrade, keep valid consent and discard the previous queue before any upload.</li>
               <li><code>node scripts/telemetry-sql.mjs "SELECT event, count(*) FROM events GROUP BY event"</code> works from the Mac.</li>
               <li><code>wrangler dev</code> runs the same Worker against a local D1 for tests (§9).</li>
             </ul>
@@ -1552,7 +1550,7 @@
                 <tr><td>D1 loses or corrupts data</td><td>Time Travel restores any minute of the last 7 days on the free plan; a weekly <code>wrangler d1 export</code> to the R2 bucket for anything older.</td></tr>
                 <tr><td>Retried posts duplicate rows</td><td>The event UUID is the primary key and inserts are <code>INSERT OR IGNORE</code>.</td></tr>
                 <tr><td>Client clocks are wrong</td><td>Queries cap timestamps at now + 5 minutes; the watch counts monotonic time.</td></tr>
-                <tr><td>Already-shipped copies retry the 405 forever</td><td>Phase 0 makes the endpoint accept their v1 batches, which drain their queues.</td></tr>
+                <tr><td>Old builds keep retrying</td><td>Upgrade to the new client to clear the incompatible queue. No legacy ingestion path is available.</td></tr>
                 <tr><td>People can't delete server-side data</td><td>A deletion request by install ID on the privacy page, handled by a <code>DELETE … WHERE install_id = ?</code> on <code>events</code>, <code>logs</code> and <code>feedback</code>. Not in the source design; Bay adds it.</td></tr>
               </tbody>
             </table>

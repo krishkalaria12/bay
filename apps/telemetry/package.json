@@ -1,0 +1,23 @@
+{
+  "name": "@bay/telemetry",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "migrate": "wrangler d1 migrations apply bay-telemetry --local"
+  },
+  "dependencies": {
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/workers-types": "5.20261101.1",
+    "@types/node": "^24",
+    "typescript": "~5.9.2",
+    "vitest": "^4.1.0",
+    "wrangler": "4.156.1"
+  },
+  "packageManager": "pnpm@11.1.3"
+}

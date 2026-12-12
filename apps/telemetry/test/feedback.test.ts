@@ -1,0 +1,68 @@
+import { applyD1Migrations, type D1Migration } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { beforeAll, expect, test } from "vitest";
+import { feedback, publicIssue } from "../src/feedback";
+import type { Env } from "../src/env";
+
+const bindings = env as unknown as Env & { TEST_MIGRATIONS: D1Migration[] };
+beforeAll(() => applyD1Migrations(bindings.DB, bindings.TEST_MIGRATIONS));
+function send(path: string, body?: string, token?: string, method = "POST") {
+  const headers = new Headers({ "X-Bay-Key": "bay-cli-v1" });
+  if (body) headers.set("Content-Length", String(new TextEncoder().encode(body).length));
+  if (token) headers.set("Authorization", "Bearer " + token);
+  const init: RequestInit = { method, body, headers };
+  return feedback(new Request("https://baybrowser.in/api/feedback" + path, init), bindings);
+}
+const report = {
+  kind: "bug",
+  title: "private /Users/jo/test",
+  description: "https://example.org/path?q=secret",
+  contact: "name@example.org",
+  install_id: "0a0706ab-f048-46ef-baa9-72aef3caf07f",
+  watch: true,
+};
+const file = { name: "recording.mp4", kind: "recording", bytes: 4 };
+
+test("reject malformed or oversized attachments before storing a report", async () => {
+  for (const attachments of [
+    [{ ...file, name: "../outside" }],
+    [{ ...file, bytes: 100_000_001 }],
+    [file, file],
+    [{ ...file, bytes: -1 }],
+    [{ ...file, kind: "unknown" }],
+  ]) {
+    expect((await send("", JSON.stringify({ ...report, attachments }))).status).toBe(400);
+  }
+  expect((await send("", JSON.stringify({ ...report, title: "a".repeat(68) }))).status).toBe(400);
+  expect((await send("", "a".repeat(65_537))).status).toBe(413);
+});
+
+test("one private R2 object and one receipt survive retries", async () => {
+  const created = await send("", JSON.stringify({ ...report, attachments: [file] }));
+  expect(created.status).toBe(201);
+  const {
+    id,
+    name,
+    upload_token: token,
+    upload_urls,
+  } = await created.json<{ id: string; name: string; upload_token: string; upload_urls: Record<string, string> }>();
+  expect(name).toBe("Calm Seal");
+  const path = "/" + id + "/files/" + file.name;
+  expect(upload_urls[file.name]).toBe("/api/feedback" + path);
+  const complete = () => send("/" + id + "/complete", undefined, token);
+  expect((await complete()).status).toBe(409);
+  expect((await send(path, "abcd", "a".repeat(72), "PUT")).status).toBe(403);
+  expect((await send(path, "abc", token, "PUT")).status).toBe(400);
+  expect((await send(path, "abcd", token, "PUT")).status).toBe(200);
+  expect((await send(path, "new!", token, "PUT")).status).toBe(200);
+  expect(await (await bindings.REPORTS.get("feedback" + path.replace("/files/", "/")))?.text()).toBe("abcd");
+  expect((await complete()).status).toBe(200);
+  expect((await complete()).status).toBe(200);
+  expect((await send(path, "abcd", token, "PUT")).status).toBe(409);
+  const receipt = await bindings.DB.prepare("SELECT props FROM events WHERE uuid=?").bind(id).all();
+  expect(receipt.results).toHaveLength(1);
+  const publicData = JSON.stringify([receipt.results, publicIssue(id, report.kind)]);
+  for (const secret of [report.description, report.title, report.contact, file.name, token]) expect(publicData).not.toContain(secret);
+  await bindings.DB.prepare("UPDATE feedback SET created_at=0 WHERE id=?").bind(id).run();
+  expect((await complete()).status).toBe(410);
+});
