@@ -239,6 +239,14 @@
       "available": true
     },
     {
+      "kind": "cli.command",
+      "scope": "named",
+      "description": "Allow the CLI to invoke a named plugin command",
+      "method": "cli.command",
+      "direction": "inbound",
+      "available": true
+    },
+    {
       "kind": "hooks.register",
       "scope": "named",
       "description": "Register a named browser hook",

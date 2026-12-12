@@ -181,7 +181,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// The id of something a plugin adds (a command, a button, a setting's key…).
-fn valid_item_id(id: &str) -> bool {
+pub fn valid_item_id(id: &str) -> bool {
     let bytes = id.as_bytes();
 
     (1..=40).contains(&bytes.len())

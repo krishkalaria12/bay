@@ -1500,6 +1500,37 @@
                 ],
                 "properties": {
                   "kind": {
+                    "const": "cli.command"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "named"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "scope"
+                ],
+                "properties": {
+                  "kind": {
                     "const": "hooks.register"
                   },
                   "scope": {

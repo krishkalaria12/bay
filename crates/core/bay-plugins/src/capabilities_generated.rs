@@ -52,6 +52,8 @@ pub enum CapabilityKind {
     PageWorld,
     #[serde(rename = "page.extension")]
     PageExtension,
+    #[serde(rename = "cli.command")]
+    CliCommand,
     #[serde(rename = "hooks.register")]
     HooksRegister,
     #[serde(rename = "tools.register")]
@@ -125,6 +127,7 @@ impl CapabilityKind {
             Self::PageStyle => "named",
             Self::PageWorld => "named",
             Self::PageExtension => "named",
+            Self::CliCommand => "named",
             Self::HooksRegister => "named",
             Self::ToolsRegister => "named",
             Self::ToolsCall => "named",
@@ -160,6 +163,7 @@ impl CapabilityKind {
             Self::PageStyle => "Apply a bundled page stylesheet",
             Self::PageWorld => "Use the requested script execution world",
             Self::PageExtension => "Install a bundled extension manifest",
+            Self::CliCommand => "Allow the CLI to invoke a named plugin command",
             Self::HooksRegister => "Register a named browser hook",
             Self::ToolsRegister => "Offer a named plugin tool",
             Self::ToolsCall => "Call a named tool of another plugin",

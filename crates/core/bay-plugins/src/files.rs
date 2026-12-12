@@ -16,7 +16,7 @@ use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 pub const MAX_FILES: usize = 500;
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 25 * 1024 * 1024;
-const MAX_DEPTH: usize = 8;
+pub(crate) const MAX_DEPTH: usize = 8;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// The runtime every sandbox loads before the plugin's own script.
@@ -154,6 +154,24 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
     Ok(out)
 }
 
+/// A cheap hint for development polling. Never use this for authorization:
+/// timestamps can be preserved across edits, so callers periodically rehash the package.
+pub fn package_stamp(source: &Path) -> Result<u64, Refusal> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        return refuse("The plugin folder must be a real directory, not a link");
+    }
+    let mut stamp = DefaultHasher::new();
+    for path in files_in(source)? {
+        let metadata =
+            fs::symlink_metadata(source.join(&path)).map_err(|e| Refusal(e.to_string()))?;
+        path.hash(&mut stamp);
+        metadata.len().hash(&mut stamp);
+        metadata.modified().ok().hash(&mut stamp);
+    }
+    Ok(stamp.finish())
+}
+
 fn stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -206,7 +224,7 @@ pub fn checked_assets(
     Ok(assets)
 }
 
-fn inspect_package(
+pub(crate) fn inspect_package(
     source: &Path,
     mut inspect: impl FnMut(&str, &[u8]),
 ) -> Result<Package, Refusal> {

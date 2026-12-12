@@ -1,5 +1,5 @@
 // Compile with the repository's TypeScript version, using --strict --noEmit.
-import type { Capability, Manifest } from "./index";
+import type { Capability, HostMethod, Manifest } from "./index";
 
 const manifest = {
   manifestVersion: 2,
@@ -114,3 +114,10 @@ bay.ui.shortcut({ name: "ctrl-alt-shift-escape", command: "show" });
 bay.integrations.register({ origin: "https://example.org", world: "SYSTEM", script: "page.js" });
 // @ts-expect-error an extension and loose scripts cannot share a registration
 bay.integrations.register({ origin: "https://example.org", world: "ISOLATED", script: "page.js", extension: "ext/manifest.json" });
+
+const cli: Capability = { kind: "cli.command", scope: { type: "named", name: "example" } };
+void cli;
+
+// @ts-expect-error the CLI invokes a plugin command, plugins cannot invoke the CLI
+const outbound: HostMethod = "cli.command";
+void outbound;

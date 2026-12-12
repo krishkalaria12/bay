@@ -110,7 +110,7 @@ for cap in contract['capabilities']:
     descriptor = {k: v for k,v in cap.items() if k != 'additionalMethods'}
     for method in [cap['method'], *cap.get('additionalMethods', [])]:
         methods.append({**descriptor, 'method':method})
-ts += ['export type HostMethod = ' + ' | '.join(dict.fromkeys(json.dumps(c['method']) for c in methods if c['available'])) + ';']
+ts += ['export type HostMethod = ' + ' | '.join(dict.fromkeys(json.dumps(c['method']) for c in methods if c['available'] and c.get('direction') != 'inbound')) + ';']
 fixtures=[{'method':c['method'],'capability':{'kind':c['kind'],'scope':{'type':c['scope'],**samples[c['scope']]}},'error':'unsupported_api'} for c in methods]
 outputs={ROOT/'crates/core/bay-plugins/src/capabilities_generated.rs':rust_text,HERE/'manifest.schema.json':json.dumps(schema,indent=2)+'\n',HERE/'index.d.ts':'\n'.join(ts)+'\n',HERE/'host-methods.json':json.dumps(methods,indent=2)+'\n',HERE/'denial-fixtures.json':json.dumps(fixtures,indent=2)+'\n'}
 changed=[]

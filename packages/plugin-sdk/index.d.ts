@@ -25,6 +25,7 @@ export type Capability =
   | { kind: "page.style"; scope: { type: "named"; name: string } }
   | { kind: "page.world"; scope: { type: "named"; name: string } }
   | { kind: "page.extension"; scope: { type: "named"; name: string } }
+  | { kind: "cli.command"; scope: { type: "named"; name: string } }
   | { kind: "hooks.register"; scope: { type: "named"; name: string } }
   | { kind: "tools.register"; scope: { type: "named"; name: string } }
   | { kind: "tools.call"; scope: { type: "named"; name: string } }

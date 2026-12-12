@@ -616,6 +616,17 @@
     "error": "unsupported_api"
   },
   {
+    "method": "cli.command",
+    "capability": {
+      "kind": "cli.command",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
     "method": "hooks.register",
     "capability": {
       "kind": "hooks.register",
