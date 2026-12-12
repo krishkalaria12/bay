@@ -383,6 +383,33 @@ pub(super) fn plugin_sheet(
             .into_any_element(),
     ];
     let mut details = Vec::new();
+    for (key, off) in plugins::ui::contributions(&manifest) {
+        let id = manifest.id.clone();
+        let button = push_button(
+            SharedString::from(format!("mute-{key}")),
+            if off { "Unmute" } else { "Mute" },
+            false,
+            false,
+            theme,
+            {
+                let key = key.clone();
+                move |_, cx| {
+                    if let Err(e) = plugins::ui::mute(&id, &key, !off, cx) {
+                        eprintln!("bay: {e}");
+                    }
+                }
+            },
+        );
+        details.push(
+            div()
+                .mt(px(6.))
+                .flex()
+                .items_center()
+                .child(div().flex_1().child(key))
+                .child(button)
+                .into_any_element(),
+        );
+    }
     if let Some(error) = entry.error {
         details.push(small(error, &theme.text_primary, 6.));
     }

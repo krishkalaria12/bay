@@ -1,7 +1,7 @@
 //! Only the desktop supplies the current profile, native chooser and secret store.
 use super::*;
 
-pub(super) fn deliver(id: &str, generation: u64, event: Value) -> bool {
+pub(crate) fn deliver(id: &str, generation: u64, event: Value) -> bool {
     with_live(id, generation, |l| {
         let Some(p) = l.portable.as_mut().filter(|p| p.approved()) else {
             return false;

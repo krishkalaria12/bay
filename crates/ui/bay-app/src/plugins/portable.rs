@@ -1,7 +1,7 @@
 //! The desktop owns approvals, invocation identity and all effects. The child owns JS only.
 use super::*;
 #[path = "resources.rs"]
-mod resources;
+pub(super) mod resources;
 use bay_plugins::{capabilities::CapabilityKind as Kind, files::Package};
 use bay_runtime::plugin_resources::Resources;
 use bay_runtime::{
@@ -17,8 +17,9 @@ pub(super) struct Instance {
     pub(super) host: Arc<PluginHost>,
     pub(super) resources: Arc<Resources>,
     picker: Option<(u64, String)>,
-    package: Package,
-    scope: Option<(String, String)>,
+    pub(super) package: Package,
+    activations: BTreeMap<u64, String>,
+    pub(super) scope: Option<(String, String)>,
     journal: policy::Journal,
     subscribed: bool,
     last: Option<u64>,
@@ -38,7 +39,7 @@ impl Instance {
         }
         self.logs.push_back(line.chars().take(512).collect());
     }
-    fn approved(&self) -> bool {
+    pub(super) fn approved(&self) -> bool {
         approvals().is_some_and(|path| plugin_install::still_approved(&path, &self.package))
     }
     fn flush_event(&mut self) {
@@ -71,6 +72,8 @@ pub(super) fn diagnostics(id: &str) -> Vec<String> {
                 p.tools.len()
             ),
         ];
+        lines.extend(super::integrations::diagnostics(id));
+        lines.extend(super::ui::diagnostics(id));
         lines.extend(p.logs.iter().rev().take(8).cloned());
         lines
     })
@@ -133,6 +136,7 @@ pub(super) fn start(
             resources,
             picker: None,
             package,
+            activations: BTreeMap::new(),
             scope,
             journal: policy::Journal::new(format!("{epoch}-{generation}")),
             subscribed: false,
@@ -203,6 +207,7 @@ pub(super) fn start(
                         }
                     });
                     if turn.user_activation {
+                        super::ui::finish_prompt(&shell, &id, &turn, error.is_none(), cx);
                         resources::finish_picker(&shell, &id, &turn, error.is_none(), cx);
                     }
                     with_live(&id, generation, |live| {
@@ -278,11 +283,15 @@ pub(super) async fn invoke(
     let (send, receive) = oneshot::channel();
     let budget = Duration::from_millis(timeout.min(1000));
     let n = with_live(id, generation, |live| -> Result<_, String> {
-        let p = live.portable.as_ref().ok_or("Plugin stopped")?;
+        let p = live.portable.as_mut().ok_or("Plugin stopped")?;
         if !p.approved() {
             return Err("Approval revoked".into());
         }
+        let window = payload["args"]["windowId"].as_str().map(str::to_owned);
         let n = p.host.send_with_timeout(payload, personal, budget)?;
+        if personal && let Some(window) = window {
+            p.activations.insert(n, window);
+        }
         live.runs.insert(n, send);
         Ok(n)
     })
@@ -302,6 +311,9 @@ pub(super) async fn invoke(
     {
         return Err("Stale plugin result".into());
     }
+    if answer.is_err() {
+        cx.update(|cx| super::ui::failed(id, generation, cx));
+    }
     answer
 }
 
@@ -312,7 +324,12 @@ struct Pending<'a> {
 }
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
-        with_live(self.id, self.generation, |l| l.runs.remove(&self.n));
+        with_live(self.id, self.generation, |l| {
+            if let Some(p) = &mut l.portable {
+                p.activations.remove(&self.n);
+            }
+            l.runs.remove(&self.n)
+        });
     }
 }
 
@@ -342,6 +359,7 @@ fn fingerprint(snapshot: &Value) -> u64 {
 /// No wakeups while idle. Coalesce notifications while a handler is busy.
 pub(super) fn changed(shell: &Shell) {
     page::prune(shell);
+    super::ui::prune(shell);
     if !MODEL.with_borrow(|m| {
         m.running
             .values()
@@ -385,6 +403,12 @@ async fn dispatch(
 ) -> Answer {
     if !valid(id, turn) || turn.kind == "tool" {
         return Err("Stale or delegated call".into());
+    }
+    if method.starts_with("ui.") {
+        return cx.update(|cx| super::ui::dispatch(shell, id, turn, method, args, cx));
+    }
+    if method == "integrations.register" {
+        return super::integrations::register(shell, id, turn, args, cx).await;
     }
     if matches!(
         method.split_once('.').map(|p| p.0),
@@ -461,12 +485,19 @@ async fn dispatch(
     if !policy::browser(&manifest, kind, &scope) {
         return Err("Browser scope not approved".into());
     }
-    instance(id, turn, |p| {
-        if p.scope.as_ref() != Some(&scope) {
-            return Err("The window or profile changed. Reload the plugin.".into());
-        }
-        Ok(Value::Null)
-    })?;
+    let allowed = if matches!(method, "browser.snapshot" | "browser.mutate") {
+        allows_window(id, turn, &scope, &manifest)
+    } else {
+        with_live(id, turn.generation, |l| {
+            l.portable
+                .as_ref()
+                .is_some_and(|p| p.scope.as_ref() == Some(&scope))
+        })
+        .unwrap_or(false)
+    };
+    if !allowed {
+        return Err("The window or profile changed. Reload the plugin.".into());
+    }
     match method {
         "browser.snapshot" => cx.update(|cx| shell.read(cx).plugin_browser_snapshot()),
         "browser.mutate" => cx.update(|cx| {
@@ -581,4 +612,26 @@ pub(crate) fn purge_profile(profile: &str) -> bool {
         stop_one(id, Status::Off, None);
     }
     !ids.is_empty()
+}
+
+pub(super) fn allows_window(
+    id: &str,
+    turn: &Turn,
+    scope: &(String, String),
+    manifest: &Manifest,
+) -> bool {
+    with_live(id, turn.generation, |live| {
+        live.portable.as_ref().is_some_and(|p| {
+            let origin = p.activations.get(&turn.id);
+            if origin.is_some_and(|w| w != &scope.0) {
+                return false;
+            }
+            p.scope.as_ref() == Some(scope)
+                || (turn.user_activation
+                    && origin == Some(&scope.0)
+                    && p.scope.as_ref().is_some_and(|s| s.1 == scope.1)
+                    && policy::named(manifest, Kind::UiReplace, "root"))
+        })
+    })
+    .unwrap_or(false)
 }

@@ -1049,6 +1049,51 @@ impl Render for BrowserWindow {
             self.rename_field
                 .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         }
+        let plugin_profile = {
+            let shell = self.shell.read(cx);
+            let b = &shell.store;
+            bay_runtime::plugin_browser::window_scope(b, &self.id)
+                .ok()
+                .filter(|_| {
+                    !b.active_tab_id(&self.id, None)
+                        .is_some_and(|id| crate::plugins::viewport::needs_card(shell, &id, cx))
+                })
+                .map(|(_, p)| p)
+        };
+        if let Some((root, acquired)) = crate::plugins::ui::root(
+            &self.id,
+            plugin_profile.as_deref(),
+            &self.shell,
+            &theme,
+            window,
+            cx,
+        ) {
+            // The old focused node may have belonged to the sidebar or a native page.
+            // Give keyboard traversal a starting point only when ownership changes.
+            if acquired {
+                window.focus(&self.focus, cx);
+            }
+            return div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(color(&theme.card))
+                .text_color(color(&theme.text_primary))
+                .key_context(crate::plugins::recovery::window_context(&self.id))
+                .track_focus(&self.focus)
+                .on_key_down(crate::platform::a11y::tab_navigation)
+                .child(root)
+                .when(self.command_bar.read(cx).visible(cx), |r| {
+                    r.child(self.command_bar.clone())
+                })
+                .children(crate::toast::toast_layer(self, &theme, cx))
+                .children(crate::onboarding::overlay(&self.id, cx))
+                .children(crate::prompts::dialog_overlay(&self.id, cx))
+                .into_any_element();
+        }
+        let docks =
+            crate::plugins::ui::docks(&self.id, plugin_profile.as_deref(), &theme, window, cx);
         // Hiding the tabs also puts away the Library (App.tsx).
         let tabs_visible = {
             let b = &self.shell.read(cx).store;
@@ -1196,8 +1241,8 @@ impl Render for BrowserWindow {
             })
             .flatten();
         let card_layout = CardLayout {
-            width: (f32::from(viewport.width) - slot - end - panel_room).max(0.),
-            height: (f32::from(viewport.height) - top - bottom).max(0.),
+            width: (f32::from(viewport.width) - slot - end - panel_room - docks.width).max(0.),
+            height: (f32::from(viewport.height) - top - bottom - docks.height).max(0.),
             tab_layout_top,
             sidebar_open: w.sidebar_open,
             sidebar_right: right,
@@ -1355,7 +1400,19 @@ impl Render for BrowserWindow {
             .when(!right, |c| c.pr(px(end)))
             .flex()
             .flex_row()
-            .child(div().flex_1().min_w_0().h_full().child(card))
+            .children(docks.left)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .children(docks.top)
+                    .child(div().flex_1().min_h_0().w_full().child(card))
+                    .children(docks.bottom),
+            )
+            .children(docks.right)
             .children(
                 extension_panel
                     .into_iter()
@@ -1372,7 +1429,7 @@ impl Render for BrowserWindow {
             .when(right, |root| root.flex_row_reverse())
             .when(!right, |root| root.flex_row())
             .text_color(color(&theme.text_primary))
-            .key_context("BrowserWindow")
+            .key_context(crate::plugins::recovery::window_context(&self.id))
             // Tabs dragged out of the window and let go there: another window takes them, or a new one opens.
             .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<sidebar::SidebarDrag>, window, cx| {

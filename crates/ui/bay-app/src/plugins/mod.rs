@@ -6,9 +6,13 @@
 pub mod add;
 mod browser;
 mod calls;
+mod integrations;
 mod page;
 mod portable;
+pub(crate) mod ui;
+pub(crate) mod viewport;
 pub(crate) use portable::{provider, purge_profile, suggest};
+use ui::{shortcut, shortcut_names};
 pub mod recovery;
 mod run;
 use bay_plugins_ui::{panel, toolbar};
@@ -131,6 +135,7 @@ pub(crate) fn resource_root() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn shutdown() {
+    recovery::clean_exit();
     let ids = MODEL.with_borrow(|m| m.running.keys().cloned().collect::<Vec<_>>());
     for id in ids {
         stop_one(&id, Status::Off, None);
@@ -192,6 +197,8 @@ fn set_entry(m: &mut Model, id: &str, status: Option<Status>, error: Option<Opti
 
 /// Stops a plugin's sandbox: what it was running fails, and its buttons and views go (stopOne).
 fn stop_one(id: &str, status: Status, error: Option<&str>) {
+    ui::stop(id);
+    integrations::stop(id);
     page::stop(id);
     if let Some(root) = root() {
         bay_plugins::files::stop_files(&root, id);
@@ -402,6 +409,7 @@ pub fn reload(cx: &mut App) {
 
 /// Starts the plugin service: its saved state, the sandboxes' messages, and the plugins that are on.
 pub fn start(shell: &Entity<Shell>, refresh_source: fn(&str, &mut App), cx: &mut App) {
+    recovery::install(cx);
     set_plugin_sources(live_source);
     cx.observe(shell, |shell, cx| portable::changed(shell.read(cx)))
         .detach();
@@ -493,6 +501,9 @@ fn on_message(id: &str, message: Message, cx: &mut App) {
                 set_entry(m, id, Some(Status::Running), None);
                 Some(waiting)
             });
+            if waiting.is_some() {
+                integrations::ready(id, cx);
+            }
             for wake in waiting.into_iter().flatten() {
                 let _ = wake.send(true);
             }
@@ -934,7 +945,10 @@ pub fn run_command(
         Value::Null
     };
     let (plugin, command) = (plugin.to_owned(), command.to_owned());
-    let args = json!({ "source": from.name(), "tab": tab });
+    let mut args = json!({ "source": from.name(), "tab": tab });
+    if manifest.manifest_version == 2 {
+        args["windowId"] = json!(window_id);
+    }
     cx.spawn(async move |cx| {
         if let Err(error) =
             run_in_plugin(&plugin, "command", &command, args, RUN_MS, true, cx).await
@@ -1162,6 +1176,7 @@ pub fn describe() -> Value {
         json!({
             "halted": m.halted,
             "safeMode": recovery::safe_mode(),
+            "nativeViews":ui::describe(),
             "loaded": m.loaded,
             "savedError": m.saved_error,
             "plugins": m.entries.iter().map(|e| json!({
@@ -1212,6 +1227,12 @@ pub fn dev(request: &Value, cx: &mut App) {
     match text("do").as_str() {
         "reload" => reload(cx),
         "restart" => recovery::restart(&id, cx),
+        "mute" => told(ui::mute(
+            &id,
+            &text("key"),
+            request["on"].as_bool().unwrap_or(true),
+            cx,
+        )),
         "safeMode" => recovery::set_safe_mode(request["on"].as_bool().unwrap_or(true), cx),
         "add" => add::add(std::path::Path::new(&text("path")), cx),
         "enable" => set_enabled(&id, request.get("on") != Some(&Value::Bool(false)), cx),

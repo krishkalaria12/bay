@@ -1791,7 +1791,9 @@ impl Shell {
                 cx.defer(move |cx| crate::window::switcher_input(&shell, &input, cx));
             }
             Inbound::Page { token, name, json } => {
-                if crate::extensions::page_event(token, &name, &json, cx) {
+                if crate::plugins::viewport::page_event(token, &name, cx)
+                    || crate::extensions::page_event(token, &name, &json, cx)
+                {
                     return;
                 }
                 let Some(tab_id) = self.tokens.get(&token).cloned() else {
