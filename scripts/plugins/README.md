@@ -48,3 +48,17 @@ cargo test --locked --offline -p bay-plugins --test catalog
 cargo test --locked --offline -p bay-plugins --example plugin-release
 python3 scripts/plugins/test_catalog.py
 ```
+
+## Rotate or revoke a publisher key
+
+For a planned rotation, independently verify the new public key and add it alongside the old one in
+`KEYS` in [plugin_catalog.rs](../../crates/app/bay-runtime/src/plugin_catalog.rs). Ship that trust
+update before publishing releases signed with the new seed. Keep the publisher and plugin IDs stable,
+advance each plugin version, and replace bundled metadata and payloads together. Retire the old pin
+when the supported builds have migrated.
+
+For a compromised key, stop publishing with it. Mark the old pin `revoked: true`, replace affected
+bundled artifacts with reviewed builds signed under a fresh pin and ship the updated application.
+Revocation takes precedence over duplicate active pins. It blocks future verification on updated
+clients. Existing approved installations can still start offline. Disable or remove affected copies
+and review them separately. Older clients retain their previous trust configuration until upgraded.

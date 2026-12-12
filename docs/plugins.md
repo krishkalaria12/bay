@@ -2,7 +2,11 @@
 
 A plugin is a folder with a `manifest.json` and a script. Settings › Plugins › Add Plugin… copies the folder into
 Bay's plugins folder, says what the plugin may do, and turns it on. Changing the original folder changes nothing until
-you add it again (which updates it in place).
+you add it again, unless you explicitly register it with `bay plugins dev`.
+
+Follow the [authoring guide](plugins/build.md) to create a typed starter, test it in a scratch profile,
+install it and invoke a named command from the terminal. Settings › Plugins also offers the bundled
+Focus dashboard and Tiling shell. Both are available offline.
 
 Start with [a v2 organizer](plugins/organizer) or [the original v1 example](plugins/hello-bay).
 For the current API, see [Desktop v2 runtime](#desktop-v2-runtime).
@@ -219,12 +223,27 @@ Add Plugin stages and validates a copy before asking for consent. Declining leav
 enable choice unchanged. Approval is saved under `PluginApprovals`, beside `Plugins` and `plugins.json`, before the
 candidate can replace executable files. Plugin settings, code and storage cannot supply their own approval.
 
-Each record binds the plugin id, author, manifest/API versions, canonical local source folder, package SHA-256 and
-requested scopes. Local source paths are provenance, not authenticated publisher identities. Signature verification
-belongs to the later package-verification work. Identity or source changes and added access require review. An
-update with unchanged or reduced access can retain the remaining grants. Scope comparisons are conservative:
-removing exact declarations retains the rest; rewriting a scope, including narrowing a wildcard, requests review.
-The Add Plugin UI still offers confirmation for every update.
+Each record binds the plugin id, author, manifest/API versions, source, package SHA-256 and requested scopes.
+A local folder identifies where the copy came from. Add Plugin asks for confirmation on every folder update.
+Identity or source changes and added access require review. Removing exact declarations retains the rest.
+Rewriting a scope, including narrowing a wildcard, requests review.
+
+For catalog entries, Bay checks the publisher against a pinned key, verifies the signed metadata, checks
+desktop, Bay and API compatibility, then verifies the payload length, digest and signature before activation.
+A signed update must advance the version on the same publisher and plugin channel. Bay activates an update
+automatically only when the existing approval covers all requested access. A first install still needs consent.
+Remote releases use anonymous HTTPS requests without redirects and a 5 MiB payload limit. A queued CLI
+request reports submission. Check Bay for review prompts or verification failures and use `bay plugins list`
+to confirm the installed version. See [offline signing and key rotation](../scripts/plugins/README.md)
+for the fixture key and production signing requirements.
+
+Development access persists across restarts. Bay scans enabled, registered folders every 500 ms, waits for
+a stable save and periodically hashes the contents again. An invalid save leaves the approved copy running.
+Fixing the files resumes reload. Run `bay plugins dev` again to review expanded access. Disable the plugin
+to pause watching or install a regular copy through Add Plugin to end the registration.
+
+The plugin inspector shows resource counts, recent access activity and view timings. Its bounded, redacted
+history is intended for diagnosis. Mute a contribution to isolate it while keeping the rest of the plugin active.
 
 A versioned journal keeps the old approval during replacement. On startup, a candidate already at its final path
 must match its durable pending approval before recovery can finish it. If replacement stopped after moving the
