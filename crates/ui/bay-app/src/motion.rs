@@ -23,6 +23,8 @@ pub struct WindowMotion {
     /// A gesture's travel before it's known to go sideways (dx, dy), and once it does.
     pending: Option<(f64, f64)>,
     travel: Option<f64>,
+    /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
+    space: Option<String>,
     /// The downloads already seen, and the newest one's flight: its file and when it set off.
     seen: Option<std::collections::HashSet<String>>,
     flight: Option<(String, f64)>,
@@ -38,6 +40,7 @@ impl Default for WindowMotion {
             page_width: 250.,
             pending: None,
             travel: None,
+            space: None,
             seen: None,
             flight: None,
         }
@@ -48,6 +51,13 @@ impl WindowMotion {
     /// How far the pages are from the space shown, in pages (negative: toward the space before).
     pub fn pager_offset(&self) -> f64 {
         self.pager.position - self.pager.selected as f64
+    }
+
+    /// The pages in view beside the shown space's, as slots from it: one while paging to a neighbour, two while a
+    /// switch slides past the spaces between.
+    pub fn pager_neighbours(&self) -> impl Iterator<Item = isize> {
+        let offset = self.pager_offset();
+        (offset.floor() as isize..=offset.ceil() as isize).filter(|d| *d != 0)
     }
 }
 
@@ -94,9 +104,21 @@ impl crate::window::BrowserWindow {
             })
     }
 
-    /// The pager follows the store's space once it isn't moving.
+    /// The pager follows the store's space: a switch made elsewhere slides there, anything else waits until the
+    /// pager isn't moving.
     pub fn sync_pager(&mut self, cx: &gpui::App) {
-        if let Some((at, count)) = space_index(&self.shell.read(cx).store, &self.id) {
+        let b = &self.shell.read(cx).store;
+        let Some((at, count)) = space_index(b, &self.id) else {
+            return;
+        };
+        let space = &b.space_order[at];
+        let switched = self.motion.space.as_ref().is_some_and(|s| s != space);
+        if self.motion.space.as_ref() != Some(space) {
+            self.motion.space = Some(space.clone());
+        }
+        if switched && !cx.reduce_motion() {
+            self.motion.pager.follow(at, count, now());
+        } else {
             self.motion.pager.sync(at, count);
         }
     }
@@ -110,8 +132,10 @@ impl crate::window::BrowserWindow {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         use gpui::ScrollPhase;
+        // A trackpad's coasting after the fingers lift outlasts the settle: left to the wheel's steps, it paged on
+        // past the space a swipe had just landed on.
         if event.momentum_phase != ScrollPhase::None {
-            return self.motion.travel.is_some() || self.motion.pager.moving();
+            return true;
         }
         if event.gesture_phase == ScrollPhase::None {
             return false;

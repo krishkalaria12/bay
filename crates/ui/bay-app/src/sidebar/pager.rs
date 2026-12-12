@@ -1,5 +1,5 @@
 //! The sidebar's spaces side by side while two fingers page between them (SpaceSwipe.tsx with usePageStyle): the
-//! space shown and its neighbours, each a page wide, placed by the pager's position.
+//! space shown and the spaces it pages past, each a page wide, placed by the pager's position.
 
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
@@ -25,9 +25,8 @@ pub fn paged(
     let selected = view.motion.pager.selected;
     let neighbours: Vec<(isize, String)> = {
         let b = &view.shell.read(cx).store;
-        [-1isize, 1]
-            .into_iter()
-            .filter(|d| (offset - *d as f64).abs() < 1.)
+        view.motion
+            .pager_neighbours()
             .filter_map(|d| {
                 let slot = selected as isize + d;
                 usize::try_from(slot)

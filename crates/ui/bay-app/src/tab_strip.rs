@@ -140,9 +140,8 @@ fn render_in(
     if offset.abs() > 0.001 {
         let neighbours: Vec<(isize, String)> = {
             let b = &view.shell.read(cx).store;
-            [-1isize, 1]
-                .into_iter()
-                .filter(|d| (offset - *d as f64).abs() < 1.)
+            view.motion
+                .pager_neighbours()
                 .filter_map(|d| {
                     view.motion
                         .pager

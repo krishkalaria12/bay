@@ -629,6 +629,17 @@ impl Pager {
         }
     }
 
+    /// The window switched spaces elsewhere (⌃1…9, a menu, a tab in another space): the pages slide over to it,
+    /// passing any spaces between, unless fingers or a settle already carry them, or the spaces changed.
+    pub fn follow(&mut self, selected: usize, count: usize, now: f64) {
+        if count.max(1) != self.count || self.moving() {
+            return self.sync(selected, count);
+        }
+        if selected != self.selected {
+            self.step_to(selected, now);
+        }
+    }
+
     fn jump(&mut self, index: usize) {
         self.selected = index;
         self.position = index as f64;
@@ -839,5 +850,23 @@ mod tests {
         while p.frame(1.) {}
         p.sync(2, 3);
         assert_eq!((p.selected, p.position), (2, 2.));
+    }
+
+    #[test]
+    fn following_a_switch_slides_through_the_spaces_between() {
+        let mut p = Pager::new(0, 3);
+        p.follow(2, 3, 0.);
+        assert_eq!((p.selected, p.position), (2, 0.));
+        assert!(p.moving());
+        let mut t = 0.;
+        while p.frame(t) {
+            t += 1. / 60.;
+            assert!((0. ..=2.0001).contains(&p.position));
+        }
+        assert_eq!(p.position, 2.);
+        // A changed count jumps: a new or deleted space isn't a slide.
+        p.follow(0, 4, t);
+        assert_eq!((p.selected, p.position), (0, 0.));
+        assert!(!p.moving());
     }
 }

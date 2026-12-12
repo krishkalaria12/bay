@@ -1,416 +1,1402 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="description" content="A phased implementation plan for Bay's desktop plugin platform, including runtime, native UI, browser automation, developer tooling, and distribution.">
-  <title>Bay plugin platform · Implementation plan</title>
-  <style>
-    :root {
-      --background: #fafaf8; --foreground: #232c31; --muted: #56636b;
-      --card: #f1f3f2; --secondary: #e8eeec; --border: #cbd4d1;
-      --primary: #246857; --accent: #246857; --accent-surface: #e8f1eb;
-      --warning: #825300; --warning-surface: #fbf0d9; --ring: #297c69;
-      --code-background: #edf0ee; --radius: 8px;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    }
-    @media (prefers-color-scheme: dark) { :root {
-      --background: #171e22; --foreground: #e3eae6; --muted: #afbeb8;
-      --card: #202b2f; --secondary: #2a3839; --border: #465553;
-      --primary: #9bd1b6; --accent: #9bd1b6; --accent-surface: #263e34;
-      --warning: #efc576; --warning-surface: #3b3221; --ring: #9bd1b6;
-      --code-background: #273233;
-    }}
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body { margin: 0; color: var(--foreground); font-family: var(--font-sans); font-size: 15px; line-height: 1.65; }
-    main { max-width: 1080px; margin: 0 auto; }
-    a { color: var(--primary); text-underline-offset: 3px; }
-    a:hover { text-decoration-thickness: 2px; }
-    a, button, summary { -webkit-tap-highlight-color: transparent; }
-    :focus-visible { outline: 3px solid var(--ring); outline-offset: 4px; }
-    .skip { position: absolute; top: -100px; padding: 10px; background: var(--card); }
-    .skip:focus { top: 8px; }
-    header { padding: 32px 0 24px; border-bottom: 2px solid var(--foreground); }
-    .meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
-    h1 { font-size: clamp(30px, 5vw, 48px); letter-spacing: -.045em; line-height: 1.12; margin: 24px 0 16px; font-weight: 650; }
-    .lead { max-width: 760px; font-size: 18px; line-height: 1.6; margin-bottom: 12px; }
-    .note { color: var(--muted); font-size: 13px; }
-    p { margin: 10px 0 16px; }
-    nav { display: flex; gap: 8px 22px; flex-wrap: wrap; padding: 15px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-    nav a { text-decoration: none; }
-    section { padding: 32px 0 12px; scroll-margin-top: 12px; }
-    .section-title { display: flex; gap: 14px; align-items: baseline; margin-bottom: 18px; }
-    .index { color: var(--primary); font-family: var(--font-mono); font-size: 12px; flex: none; }
-    h2 { margin: 0; font-size: 25px; letter-spacing: -.025em; line-height: 1.25; }
-    h3 { font-size: 16px; margin: 20px 0 8px; }
-    h4 { font-size: 13px; margin: 18px 0 6px; color: var(--muted); }
-    .read { max-width: 790px; }
-    .callout { border-left: 3px solid var(--accent); padding: 12px 18px; background: var(--accent-surface); margin: 20px 0; }
-    .callout p { margin: 0; }
-    code { font-family: var(--font-mono); font-size: .86em; overflow-wrap: anywhere; background: var(--code-background); padding: 2px 4px; border-radius: 3px; }
-    ul, ol { padding-left: 21px; margin: 8px 0 16px; }
-    li { padding-left: 2px; margin: 6px 0; }
-    .table-wrap { overflow-x: auto; border-top: 1px solid var(--border); }
-    table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.55; }
-    caption { text-align: left; font-size: 12px; color: var(--muted); padding: 12px 0; }
-    th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); padding: 12px 10px; }
-    th { font-weight: 650; background: var(--card); }
-    td:first-child { font-weight: 600; }
-    .capabilities { min-width: 620px; }
-    .capabilities th:first-child { width: 21%; }
-    .capabilities th:nth-child(2) { width: 29%; }
-    .phase-ref { font-family: var(--font-mono); white-space: nowrap; font-size: 12px; }
-    .architecture { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-    .arch-band { display: grid; grid-template-columns: 170px 1fr; gap: 20px; padding: 18px 0; }
-    .arch-band + .arch-band { border-top: 1px dashed var(--border); }
-    .arch-band h3 { margin: 0; font-size: 14px; }
-    .arch-band p { margin: 0; font-size: 13px; }
-    .arch-band .tag { display: block; color: var(--primary); font-size: 11px; font-family: var(--font-mono); margin-bottom: 3px; }
-    .destinations { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-    .destinations strong { display: block; margin-bottom: 5px; }
-    .dependency { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr 1fr; align-items: stretch; gap: 8px; margin: 20px 0; font-size: 12px; }
-    .dependency > a, .dependency > div { background: var(--card); border-top: 2px solid var(--primary); padding: 12px; text-decoration: none; color: var(--foreground); }
-    .dependency span { display: block; font-family: var(--font-mono); color: var(--primary); font-size: 10px; margin-bottom: 6px; }
-    .parallel { display: grid; gap: 8px; }
-    .parallel a { color: inherit; }
-    .roadmap-tools { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; padding: 6px 0 12px; }
-    .roadmap-tools p { margin: 0; font-size: 12px; color: var(--muted); }
-    .buttons { display: flex; gap: 8px; }
-    button { cursor: pointer; padding: 7px 11px; border: 1px solid var(--border); border-radius: 5px; background: var(--card); color: var(--foreground); font: inherit; font-size: 12px; }
-    button:hover { border-color: var(--primary); }
-    .phase { border-top: 1px solid var(--border); scroll-margin-top: 12px; }
-    .phase:last-of-type { border-bottom: 1px solid var(--border); }
-    summary { cursor: pointer; list-style: none; display: grid; grid-template-columns: 42px 1fr 18px; align-items: start; gap: 12px; padding: 19px 0; }
-    summary::-webkit-details-marker { display: none; }
-    summary::after { content: "+"; color: var(--primary); font-size: 22px; line-height: 1.1; }
-    details[open] > summary::after { content: "−"; }
-    .phase-number { font-family: var(--font-mono); color: var(--primary); font-size: 13px; padding-top: 3px; }
-    .phase-title { display: block; font-size: 18px; font-weight: 600; letter-spacing: -.015em; line-height: 1.4; }
-    .phase-dep { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
-    .phase-body { padding: 0 30px 22px 54px; max-width: 900px; }
-    .phase-body > p:first-child { margin-top: 0; }
-    .gate { margin: 18px 0 12px; padding: 12px 16px; background: var(--accent-surface); border-radius: var(--radius); }
-    .gate strong { color: var(--primary); font-size: 12px; }
-    .gate p { margin: 4px 0 0; font-size: 13px; }
-    .touches { font-size: 12px; color: var(--muted); margin-top: 16px; }
-    .contract-table { min-width: 570px; }
-    .decision { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 18px; }
-    .decision > div { border-top: 2px solid var(--border); }
-    .decision h3 { margin-top: 12px; }
-    .decision p { font-size: 13px; }
-    .sources { font-size: 13px; }
-    .sources li { margin: 10px 0; }
-    footer { border-top: 1px solid var(--border); margin-top: 28px; padding: 18px 0 32px; font-size: 12px; color: var(--muted); }
-    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    @media (max-width: 700px) {
-      header { padding-top: 20px; }
-      section { padding-top: 26px; }
-      .lead { font-size: 16px; }
-      .arch-band { grid-template-columns: 1fr; gap: 9px; }
-      .dependency { grid-template-columns: repeat(3, 1fr); }
-      .phase-body { padding-left: 0; padding-right: 0; }
-      .decision { grid-template-columns: 1fr; gap: 0; }
-      .destinations { grid-template-columns: 1fr; }
-      h2 { font-size: 23px; }
-      summary { grid-template-columns: 32px 1fr 16px; gap: 8px; }
-      .phase-title { font-size: 17px; }
-    }
-    @media (max-width: 600px) {
-      .table-wrap { overflow: visible; }
-      table, .capabilities, .contract-table { min-width: 0; }
-      table, tbody, tr, td { display: block; width: 100%; }
-      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-      caption { display: block; width: 100%; }
-      tbody tr { padding: 14px 0; border-bottom: 1px solid var(--border); }
-      td { border: 0; padding: 6px 0; }
-      td:first-child { font-size: 15px; }
-      td:not(:first-child)::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 3px; }
-    }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-    @media print {
-      :root { color-scheme: light; --foreground: #151c20; --muted: #465259; --card: #f1f3f2; --border: #bdc9c3; --primary: #245747; --accent-surface: #edf3ef; --code-background: #eff1ef; }
-      body { font-size: 10pt; }
-      nav, .roadmap-tools, .skip { display: none; }
-      main { max-width: none; }
-      section { padding-top: 22px; }
-      h2, h3, summary { break-after: avoid; }
-      .phase-body { display: block !important; }
-      summary::after { content: "" !important; }
-      .table-wrap { overflow: visible; }
-      table { min-width: 0 !important; font-size: 9pt; }
-      tr, .gate, .arch-band { break-inside: avoid; }
-      a { color: inherit; }
-    }
-  </style>
-</head>
-<body>
-<a class="skip" href="#roadmap">Skip to implementation phases</a>
-<main>
-  <header>
-    <div class="meta"><span>BAY / DESKTOP ENGINEERING</span><span>Proposal · 11 December 2026</span></div>
-    <h1>Bay plugin platform</h1>
-    <p class="lead">Let plugins build native interfaces, automate the browser, run local tools, and reshape the desktop experience.</p>
-    <p class="read">Extend Bay's existing plugin format into a complete desktop platform. Keep today's plugins working while adding a versioned runtime, richer APIs, native GPUI views, and a dependable install and update workflow across macOS, Windows, and Linux.</p>
-    <p class="note">Proposed implementation order, without delivery estimates. Code baseline <code>cd29ebb3d</code>, with source paths matched to the current working-tree reorganization. Current code, previous QA observations, and proposed decisions are identified separately.</p>
-  </header>
-  <nav aria-label="Plan contents">
-    <a href="#scope">01 Capability map</a><a href="#architecture">02 Architecture</a><a href="#roadmap">03 Implementation</a><a href="#contracts">04 Permission contracts</a><a href="#validation">05 Completion checks</a><a href="#evidence">06 Evidence &amp; decisions</a>
-  </nav>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="A phased implementation plan for Bay's desktop plugin platform, including runtime, native UI, browser automation, developer tooling, and distribution."
+    />
+    <title>Bay plugin platform · Implementation plan</title>
+    <style>
+      :root {
+        --background: #fafaf8;
+        --foreground: #232c31;
+        --muted: #56636b;
+        --card: #f1f3f2;
+        --secondary: #e8eeec;
+        --border: #cbd4d1;
+        --primary: #246857;
+        --accent: #246857;
+        --accent-surface: #e8f1eb;
+        --warning: #825300;
+        --warning-surface: #fbf0d9;
+        --ring: #297c69;
+        --code-background: #edf0ee;
+        --radius: 8px;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #171e22;
+          --foreground: #e3eae6;
+          --muted: #afbeb8;
+          --card: #202b2f;
+          --secondary: #2a3839;
+          --border: #465553;
+          --primary: #9bd1b6;
+          --accent: #9bd1b6;
+          --accent-surface: #263e34;
+          --warning: #efc576;
+          --warning-surface: #3b3221;
+          --ring: #9bd1b6;
+          --code-background: #273233;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground);
+        font-family: var(--font-sans);
+        font-size: 15px;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+      }
+      a {
+        color: var(--primary);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      a,
+      button,
+      summary {
+        -webkit-tap-highlight-color: transparent;
+      }
+      :focus-visible {
+        outline: 3px solid var(--ring);
+        outline-offset: 4px;
+      }
+      .skip {
+        position: absolute;
+        top: -100px;
+        padding: 10px;
+        background: var(--card);
+      }
+      .skip:focus {
+        top: 8px;
+      }
+      header {
+        padding: 32px 0 24px;
+        border-bottom: 2px solid var(--foreground);
+      }
+      .meta {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+      h1 {
+        font-size: clamp(30px, 5vw, 48px);
+        letter-spacing: -0.045em;
+        line-height: 1.12;
+        margin: 24px 0 16px;
+        font-weight: 650;
+      }
+      .lead {
+        max-width: 760px;
+        font-size: 18px;
+        line-height: 1.6;
+        margin-bottom: 12px;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      p {
+        margin: 10px 0 16px;
+      }
+      nav {
+        display: flex;
+        gap: 8px 22px;
+        flex-wrap: wrap;
+        padding: 15px 0;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+      }
+      nav a {
+        text-decoration: none;
+      }
+      section {
+        padding: 32px 0 12px;
+        scroll-margin-top: 12px;
+      }
+      .section-title {
+        display: flex;
+        gap: 14px;
+        align-items: baseline;
+        margin-bottom: 18px;
+      }
+      .index {
+        color: var(--primary);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        flex: none;
+      }
+      h2 {
+        margin: 0;
+        font-size: 25px;
+        letter-spacing: -0.025em;
+        line-height: 1.25;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 20px 0 8px;
+      }
+      h4 {
+        font-size: 13px;
+        margin: 18px 0 6px;
+        color: var(--muted);
+      }
+      .read {
+        max-width: 790px;
+      }
+      .callout {
+        border-left: 3px solid var(--accent);
+        padding: 12px 18px;
+        background: var(--accent-surface);
+        margin: 20px 0;
+      }
+      .callout p {
+        margin: 0;
+      }
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.86em;
+        overflow-wrap: anywhere;
+        background: var(--code-background);
+        padding: 2px 4px;
+        border-radius: 3px;
+      }
+      ul,
+      ol {
+        padding-left: 21px;
+        margin: 8px 0 16px;
+      }
+      li {
+        padding-left: 2px;
+        margin: 6px 0;
+      }
+      .table-wrap {
+        overflow-x: auto;
+        border-top: 1px solid var(--border);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+        line-height: 1.55;
+      }
+      caption {
+        text-align: left;
+        font-size: 12px;
+        color: var(--muted);
+        padding: 12px 0;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--border);
+        padding: 12px 10px;
+      }
+      th {
+        font-weight: 650;
+        background: var(--card);
+      }
+      td:first-child {
+        font-weight: 600;
+      }
+      .capabilities {
+        min-width: 620px;
+      }
+      .capabilities th:first-child {
+        width: 21%;
+      }
+      .capabilities th:nth-child(2) {
+        width: 29%;
+      }
+      .phase-ref {
+        font-family: var(--font-mono);
+        white-space: nowrap;
+        font-size: 12px;
+      }
+      .architecture {
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+      }
+      .arch-band {
+        display: grid;
+        grid-template-columns: 170px 1fr;
+        gap: 20px;
+        padding: 18px 0;
+      }
+      .arch-band + .arch-band {
+        border-top: 1px dashed var(--border);
+      }
+      .arch-band h3 {
+        margin: 0;
+        font-size: 14px;
+      }
+      .arch-band p {
+        margin: 0;
+        font-size: 13px;
+      }
+      .arch-band .tag {
+        display: block;
+        color: var(--primary);
+        font-size: 11px;
+        font-family: var(--font-mono);
+        margin-bottom: 3px;
+      }
+      .destinations {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+      }
+      .destinations strong {
+        display: block;
+        margin-bottom: 5px;
+      }
+      .dependency {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr 1fr;
+        align-items: stretch;
+        gap: 8px;
+        margin: 20px 0;
+        font-size: 12px;
+      }
+      .dependency > a,
+      .dependency > div {
+        background: var(--card);
+        border-top: 2px solid var(--primary);
+        padding: 12px;
+        text-decoration: none;
+        color: var(--foreground);
+      }
+      .dependency span {
+        display: block;
+        font-family: var(--font-mono);
+        color: var(--primary);
+        font-size: 10px;
+        margin-bottom: 6px;
+      }
+      .parallel {
+        display: grid;
+        gap: 8px;
+      }
+      .parallel a {
+        color: inherit;
+      }
+      .roadmap-tools {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        align-items: center;
+        padding: 6px 0 12px;
+      }
+      .roadmap-tools p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .buttons {
+        display: flex;
+        gap: 8px;
+      }
+      button {
+        cursor: pointer;
+        padding: 7px 11px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--card);
+        color: var(--foreground);
+        font: inherit;
+        font-size: 12px;
+      }
+      button:hover {
+        border-color: var(--primary);
+      }
+      .phase {
+        border-top: 1px solid var(--border);
+        scroll-margin-top: 12px;
+      }
+      .phase:last-of-type {
+        border-bottom: 1px solid var(--border);
+      }
+      summary {
+        cursor: pointer;
+        list-style: none;
+        display: grid;
+        grid-template-columns: 42px 1fr 18px;
+        align-items: start;
+        gap: 12px;
+        padding: 19px 0;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary::after {
+        content: "+";
+        color: var(--primary);
+        font-size: 22px;
+        line-height: 1.1;
+      }
+      details[open] > summary::after {
+        content: "−";
+      }
+      .phase-number {
+        font-family: var(--font-mono);
+        color: var(--primary);
+        font-size: 13px;
+        padding-top: 3px;
+      }
+      .phase-title {
+        display: block;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.4;
+      }
+      .phase-dep {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+      .phase-body {
+        padding: 0 30px 22px 54px;
+        max-width: 900px;
+      }
+      .phase-body > p:first-child {
+        margin-top: 0;
+      }
+      .gate {
+        margin: 18px 0 12px;
+        padding: 12px 16px;
+        background: var(--accent-surface);
+        border-radius: var(--radius);
+      }
+      .gate strong {
+        color: var(--primary);
+        font-size: 12px;
+      }
+      .gate p {
+        margin: 4px 0 0;
+        font-size: 13px;
+      }
+      .touches {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 16px;
+      }
+      .contract-table {
+        min-width: 570px;
+      }
+      .decision {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+        margin-top: 18px;
+      }
+      .decision > div {
+        border-top: 2px solid var(--border);
+      }
+      .decision h3 {
+        margin-top: 12px;
+      }
+      .decision p {
+        font-size: 13px;
+      }
+      .sources {
+        font-size: 13px;
+      }
+      .sources li {
+        margin: 10px 0;
+      }
+      footer {
+        border-top: 1px solid var(--border);
+        margin-top: 28px;
+        padding: 18px 0 32px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      @media (max-width: 700px) {
+        header {
+          padding-top: 20px;
+        }
+        section {
+          padding-top: 26px;
+        }
+        .lead {
+          font-size: 16px;
+        }
+        .arch-band {
+          grid-template-columns: 1fr;
+          gap: 9px;
+        }
+        .dependency {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .phase-body {
+          padding-left: 0;
+          padding-right: 0;
+        }
+        .decision {
+          grid-template-columns: 1fr;
+          gap: 0;
+        }
+        .destinations {
+          grid-template-columns: 1fr;
+        }
+        h2 {
+          font-size: 23px;
+        }
+        summary {
+          grid-template-columns: 32px 1fr 16px;
+          gap: 8px;
+        }
+        .phase-title {
+          font-size: 17px;
+        }
+      }
+      @media (max-width: 600px) {
+        .table-wrap {
+          overflow: visible;
+        }
+        table,
+        .capabilities,
+        .contract-table {
+          min-width: 0;
+        }
+        table,
+        tbody,
+        tr,
+        td {
+          display: block;
+          width: 100%;
+        }
+        thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        caption {
+          display: block;
+          width: 100%;
+        }
+        tbody tr {
+          padding: 14px 0;
+          border-bottom: 1px solid var(--border);
+        }
+        td {
+          border: 0;
+          padding: 6px 0;
+        }
+        td:first-child {
+          font-size: 15px;
+        }
+        td:not(:first-child)::before {
+          content: attr(data-label);
+          display: block;
+          font-size: 11px;
+          font-weight: 600;
+          color: var(--primary);
+          margin-bottom: 3px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+      @media print {
+        :root {
+          color-scheme: light;
+          --foreground: #151c20;
+          --muted: #465259;
+          --card: #f1f3f2;
+          --border: #bdc9c3;
+          --primary: #245747;
+          --accent-surface: #edf3ef;
+          --code-background: #eff1ef;
+        }
+        body {
+          font-size: 10pt;
+        }
+        nav,
+        .roadmap-tools,
+        .skip {
+          display: none;
+        }
+        main {
+          max-width: none;
+        }
+        section {
+          padding-top: 22px;
+        }
+        h2,
+        h3,
+        summary {
+          break-after: avoid;
+        }
+        .phase-body {
+          display: block !important;
+        }
+        summary::after {
+          content: "" !important;
+        }
+        .table-wrap {
+          overflow: visible;
+        }
+        table {
+          min-width: 0 !important;
+          font-size: 9pt;
+        }
+        tr,
+        .gate,
+        .arch-band {
+          break-inside: avoid;
+        }
+        a {
+          color: inherit;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#roadmap">Skip to implementation phases</a>
+    <main>
+      <header>
+        <div class="meta"><span>BAY / DESKTOP ENGINEERING</span><span>Proposal · 11 December 2026</span></div>
+        <h1>Bay plugin platform</h1>
+        <p class="lead">Let plugins build native interfaces, automate the browser, run local tools, and reshape the desktop experience.</p>
+        <p class="read">
+          Extend Bay's existing plugin format into a complete desktop platform. Keep today's plugins working while adding a versioned runtime, richer APIs,
+          native GPUI views, and a dependable install and update workflow across macOS, Windows, and Linux.
+        </p>
+        <p class="note">
+          Proposed implementation order, without delivery estimates. Code baseline <code>cd29ebb3d</code>, with source paths matched to the current working-tree
+          reorganization. Current code, previous QA observations, and proposed decisions are identified separately.
+        </p>
+      </header>
+      <nav aria-label="Plan contents">
+        <a href="#scope">01 Capability map</a><a href="#architecture">02 Architecture</a><a href="#roadmap">03 Implementation</a
+        ><a href="#contracts">04 Permission contracts</a><a href="#validation">05 Completion checks</a><a href="#evidence">06 Evidence &amp; decisions</a>
+      </nav>
 
-  <section id="scope" aria-labelledby="scope-title">
-    <div class="section-title"><span class="index">01</span><h2 id="scope-title">What the platform must support</h2></div>
-    <p class="read">A plugin should be able to ship a repository dashboard, an assistant backed by a local process, a page integration with a bundled extension, or a tiling browser layout. Each uses the same identity, grants, lifecycle, and diagnostics.</p>
-    <div class="table-wrap" role="region" aria-label="Capability comparison" tabindex="0">
-      <table class="capabilities">
-        <caption>Current support is grounded in Bay's manifest, runtime bridge, and host code. Target APIs and names below are proposals.</caption>
-        <thead><tr><th scope="col">Capability</th><th scope="col">Bay today</th><th scope="col">Target behavior</th><th scope="col">Phase</th></tr></thead>
-        <tbody>
-          <tr><td data-label="Capability">Commands &amp; menus</td><td data-label="Bay today">Command bar, toolbar and tab-menu entries.</td><td data-label="Target behavior">Context menus, shortcuts, address-bar providers, bounded hooks, tools and CLI entry points.</td><td data-label="Phase"><a class="phase-ref" href="#p3">P3</a>, <a class="phase-ref" href="#p6">P6</a></td></tr>
-          <tr><td data-label="Capability">Native UI</td><td data-label="Bay today">Sidebar lists and small toolbar updates.</td><td data-label="Target behavior">TSX views with forms, virtual lists, Markdown, canvas, dialogs, docks and registered UI slots.</td><td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td></tr>
-          <tr><td data-label="Capability">Browser &amp; workspace</td><td data-label="Bay today">Open a tab during a user action; read a public page's URL and title.</td><td data-label="Target behavior">Tabs, windows, groups, folders, splits and profiles through typed reads and validated mutations.</td><td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td></tr>
-          <tr><td data-label="Capability">Page automation</td><td data-label="Bay today">No plugin CDP API. Separate CLI automation exists.</td><td data-label="Target behavior">Permissioned tab attachment, snapshots, actions, screenshots and DevTools messages.</td><td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td></tr>
-          <tr><td data-label="Capability">State &amp; events</td><td data-label="Bay today">Settings-change callbacks; host-controlled refreshes.</td><td data-label="Target behavior">Filtered snapshots, subscriptions and a bounded event journal for restart catch-up.</td><td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td></tr>
-          <tr><td data-label="Capability">Network</td><td data-label="Bay today">Host-checked fetch, listed origins, text replies capped at 5 MB.</td><td data-label="Target behavior">Streaming and binary fetch, WebSockets and separately approved socket access.</td><td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td></tr>
-          <tr><td data-label="Capability">Files &amp; persistence</td><td data-label="Bay today">JSON storage, 64 KB per value and 1 MB total.</td><td data-label="Target behavior">Profile/global stores, private files, append logs, watches and separately approved external folders.</td><td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td></tr>
-          <tr><td data-label="Capability">Local tools &amp; workers</td><td data-label="Bay today">No plugin process or worker API.</td><td data-label="Target behavior">Managed process trees, streamed I/O, PTYs where supported, and bounded background workers.</td><td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td></tr>
-          <tr><td data-label="Capability">OS integration</td><td data-label="Bay today">Secret settings through system services; notifications.</td><td data-label="Target behavior">Scoped secret CRUD, clipboard, file pickers and permissioned shortcut registration.</td><td data-label="Phase"><a class="phase-ref" href="#p4">P4</a>, <a class="phase-ref" href="#p5">P5</a></td></tr>
-          <tr><td data-label="Capability">Page integrations</td><td data-label="Bay today">No plugin-bundled extension or script contribution.</td><td data-label="Target behavior">Bundled extensions, userscripts and styles, with origin grants and an authenticated isolated-world bridge.</td><td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td></tr>
-          <tr><td data-label="Capability">Browser layout</td><td data-label="Bay today">Palette themes and list panels.</td><td data-label="Target behavior">Theme tokens, replaceable slots, whole-window layouts and owned live tab viewports.</td><td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td></tr>
-          <tr><td data-label="Capability">Authoring &amp; delivery</td><td data-label="Bay today">Add a folder in Settings; copy it again to update.</td><td data-label="Target behavior">Typed SDK, schema, dev watch, inspector, CLI validation and testing, verified packages and curated updates.</td><td data-label="Phase"><a class="phase-ref" href="#p1">P1–P2</a>, <a class="phase-ref" href="#p6">P6</a></td></tr>
-          <tr><td data-label="Capability">Recovery &amp; trust</td><td data-label="Bay today">Enable/disable, runtime generations and a signed feature kill switch.</td><td data-label="Target behavior">Saved grants, capability-change review, real cancellation, Safe Mode, crash guard and version rollback.</td><td data-label="Phase"><a class="phase-ref" href="#p0">P0–P2</a>, <a class="phase-ref" href="#p7">P7</a></td></tr>
-          <tr><td data-label="Capability">Existing Bay integrations</td><td data-label="Bay today">Live-folder sources and external-link decisions.</td><td data-label="Target behavior">Keep both; version their contracts and preserve the fast link-routing fallback.</td><td data-label="Phase"><a class="phase-ref" href="#p2">P2</a>, <a class="phase-ref" href="#p7">P7</a></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+      <section id="scope" aria-labelledby="scope-title">
+        <div class="section-title">
+          <span class="index">01</span>
+          <h2 id="scope-title">What the platform must support</h2>
+        </div>
+        <p class="read">
+          A plugin should be able to ship a repository dashboard, an assistant backed by a local process, a page integration with a bundled extension, or a
+          tiling browser layout. Each uses the same identity, grants, lifecycle, and diagnostics.
+        </p>
+        <div class="table-wrap" role="region" aria-label="Capability comparison" tabindex="0">
+          <table class="capabilities">
+            <caption>
+              Current support is grounded in Bay's manifest, runtime bridge, and host code. Target APIs and names below are proposals.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Bay today</th>
+                <th scope="col">Target behavior</th>
+                <th scope="col">Phase</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Capability">Commands &amp; menus</td>
+                <td data-label="Bay today">Command bar, toolbar and tab-menu entries.</td>
+                <td data-label="Target behavior">Context menus, shortcuts, address-bar providers, bounded hooks, tools and CLI entry points.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p3">P3</a>, <a class="phase-ref" href="#p6">P6</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Native UI</td>
+                <td data-label="Bay today">Sidebar lists and small toolbar updates.</td>
+                <td data-label="Target behavior">TSX views with forms, virtual lists, Markdown, canvas, dialogs, docks and registered UI slots.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Browser &amp; workspace</td>
+                <td data-label="Bay today">Open a tab during a user action; read a public page's URL and title.</td>
+                <td data-label="Target behavior">Tabs, windows, groups, folders, splits and profiles through typed reads and validated mutations.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Page automation</td>
+                <td data-label="Bay today">No plugin CDP API. Separate CLI automation exists.</td>
+                <td data-label="Target behavior">Permissioned tab attachment, snapshots, actions, screenshots and DevTools messages.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">State &amp; events</td>
+                <td data-label="Bay today">Settings-change callbacks; host-controlled refreshes.</td>
+                <td data-label="Target behavior">Filtered snapshots, subscriptions and a bounded event journal for restart catch-up.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p3">P3</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Network</td>
+                <td data-label="Bay today">Host-checked fetch, listed origins, text replies capped at 5 MB.</td>
+                <td data-label="Target behavior">Streaming and binary fetch, WebSockets and separately approved socket access.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Files &amp; persistence</td>
+                <td data-label="Bay today">JSON storage, 64 KB per value and 1 MB total.</td>
+                <td data-label="Target behavior">Profile/global stores, private files, append logs, watches and separately approved external folders.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Local tools &amp; workers</td>
+                <td data-label="Bay today">No plugin process or worker API.</td>
+                <td data-label="Target behavior">Managed process trees, streamed I/O, PTYs where supported, and bounded background workers.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p4">P4</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">OS integration</td>
+                <td data-label="Bay today">Secret settings through system services; notifications.</td>
+                <td data-label="Target behavior">Scoped secret CRUD, clipboard, file pickers and permissioned shortcut registration.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p4">P4</a>, <a class="phase-ref" href="#p5">P5</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Page integrations</td>
+                <td data-label="Bay today">No plugin-bundled extension or script contribution.</td>
+                <td data-label="Target behavior">Bundled extensions, userscripts and styles, with origin grants and an authenticated isolated-world bridge.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Browser layout</td>
+                <td data-label="Bay today">Palette themes and list panels.</td>
+                <td data-label="Target behavior">Theme tokens, replaceable slots, whole-window layouts and owned live tab viewports.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p5">P5</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Authoring &amp; delivery</td>
+                <td data-label="Bay today">Add a folder in Settings; copy it again to update.</td>
+                <td data-label="Target behavior">
+                  Typed SDK, schema, dev watch, inspector, CLI validation and testing, verified packages and curated updates.
+                </td>
+                <td data-label="Phase"><a class="phase-ref" href="#p1">P1–P2</a>, <a class="phase-ref" href="#p6">P6</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Recovery &amp; trust</td>
+                <td data-label="Bay today">Enable/disable, runtime generations and a signed feature kill switch.</td>
+                <td data-label="Target behavior">Saved grants, capability-change review, real cancellation, Safe Mode, crash guard and version rollback.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p0">P0–P2</a>, <a class="phase-ref" href="#p7">P7</a></td>
+              </tr>
+              <tr>
+                <td data-label="Capability">Existing Bay integrations</td>
+                <td data-label="Bay today">Live-folder sources and external-link decisions.</td>
+                <td data-label="Target behavior">Keep both; version their contracts and preserve the fast link-routing fallback.</td>
+                <td data-label="Phase"><a class="phase-ref" href="#p2">P2</a>, <a class="phase-ref" href="#p7">P7</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-  <section id="architecture" aria-labelledby="architecture-title">
-    <div class="section-title"><span class="index">02</span><h2 id="architecture-title">One host contract across desktop</h2></div>
-    <p class="read">Keep parsing, policy and portable bookkeeping in shared Rust. The app and CLI runtime layers own effects. Chromium calls go through <code>//bay/core:portable</code>; only OS services need thin platform adapters.</p>
-    <div class="architecture" aria-label="Proposed plugin request architecture">
-      <div class="arch-band"><h3><span class="tag">1 / PLUGIN CODE</span>SDK &amp; isolated execution</h3><p>JS/TS modules, workers and serialized view updates. Proposed new runtime host, alongside the existing v1 renderer sandbox. Plugin JavaScript never runs on GPUI's render thread.</p></div>
-      <div class="arch-band"><h3><span class="tag">2 / AUTHORIZATION</span>Host-owned broker</h3><p>Validate identity, runtime generation, grant revision, profile/window scope, arguments, quotas and invocation-bound user activation. Check again before a deferred operation takes effect. Every entry point uses this broker.</p></div>
-      <div class="arch-band"><h3><span class="tag">3 / EXECUTION</span>Shared adapters</h3><div class="destinations"><p><strong>Desktop UI</strong><code>bay-app</code><br>GPUI widgets, docks, slots, prompts and recovery controls.</p><p><strong>State &amp; browser</strong><code>bay-runtime</code>, <code>bay-state</code><br>Validated state actions; engine API into portable Chromium code.</p><p><strong>Host services</strong>Network, scheduling and processes in runtime layers; thin adapters for secrets, pickers and OS calls.</p></div></div>
-      <div class="arch-band"><h3><span class="tag">4 / OWNERSHIP</span>Tracked lifetime</h3><p>Each request, view, process, timer, socket, watcher, worker and attachment belongs to one plugin generation. Disable, reload, uninstall and Safe Mode cancel it and release its resources.</p></div>
-    </div>
-    <div class="callout"><p><strong>Runtime recommendation.</strong> Reuse Bay CLI's QuickJS and TypeScript transformation work in a dedicated plugin host process. First prove interruption, resource limits and crash containment on all three desktops. A VM on a thread alone does not provide an OS sandbox.</p></div>
-  </section>
+      <section id="architecture" aria-labelledby="architecture-title">
+        <div class="section-title">
+          <span class="index">02</span>
+          <h2 id="architecture-title">One host contract across desktop</h2>
+        </div>
+        <p class="read">
+          Keep parsing, policy and portable bookkeeping in shared Rust. The app and CLI runtime layers own effects. Chromium calls go through
+          <code>//bay/core:portable</code>; only OS services need thin platform adapters.
+        </p>
+        <div class="architecture" aria-label="Proposed plugin request architecture">
+          <div class="arch-band">
+            <h3><span class="tag">1 / PLUGIN CODE</span>SDK &amp; isolated execution</h3>
+            <p>
+              JS/TS modules, workers and serialized view updates. Proposed new runtime host, alongside the existing v1 renderer sandbox. Plugin JavaScript never
+              runs on GPUI's render thread.
+            </p>
+          </div>
+          <div class="arch-band">
+            <h3><span class="tag">2 / AUTHORIZATION</span>Host-owned broker</h3>
+            <p>
+              Validate identity, runtime generation, grant revision, profile/window scope, arguments, quotas and invocation-bound user activation. Check again
+              before a deferred operation takes effect. Every entry point uses this broker.
+            </p>
+          </div>
+          <div class="arch-band">
+            <h3><span class="tag">3 / EXECUTION</span>Shared adapters</h3>
+            <div class="destinations">
+              <p><strong>Desktop UI</strong><code>bay-app</code><br />GPUI widgets, docks, slots, prompts and recovery controls.</p>
+              <p>
+                <strong>State &amp; browser</strong><code>bay-runtime</code>, <code>bay-state</code><br />Validated state actions; engine API into portable
+                Chromium code.
+              </p>
+              <p><strong>Host services</strong>Network, scheduling and processes in runtime layers; thin adapters for secrets, pickers and OS calls.</p>
+            </div>
+          </div>
+          <div class="arch-band">
+            <h3><span class="tag">4 / OWNERSHIP</span>Tracked lifetime</h3>
+            <p>
+              Each request, view, process, timer, socket, watcher, worker and attachment belongs to one plugin generation. Disable, reload, uninstall and Safe
+              Mode cancel it and release its resources.
+            </p>
+          </div>
+        </div>
+        <div class="callout">
+          <p>
+            <strong>Runtime recommendation.</strong> Reuse Bay CLI's QuickJS and TypeScript transformation work in a dedicated plugin host process. First prove
+            interruption, resource limits and crash containment on all three desktops. A VM on a thread alone does not provide an OS sandbox.
+          </p>
+        </div>
+      </section>
 
-  <section id="roadmap" aria-labelledby="roadmap-title">
-    <div class="section-title"><span class="index">03</span><h2 id="roadmap-title">Implementation order</h2></div>
-    <p class="read">P0 can ship independently on the current format. P1 and P2 establish the new contract. Browser APIs and host services can then advance together. Rich UI follows those foundations; distribution and release qualification finish the platform.</p>
-    <div class="dependency" aria-label="Dependency sequence: P1 then P2, then P3 and P4, then P5, P6 and P7. P0 is independent.">
-      <a href="#p1"><span>P1</span>Contracts &amp; grants</a><a href="#p2"><span>P2</span>Runtime &amp; recovery</a><div class="parallel"><span>P3 + P4</span><a href="#p3">Browser APIs</a><a href="#p4">Host services</a></div><a href="#p5"><span>P5</span>Native UI &amp; layout</a><a href="#p6"><span>P6</span>Delivery</a><a href="#p7"><span>P7</span>Release gates</a>
-    </div>
-    <div class="roadmap-tools"><p>Open a phase for scope, code ownership and its completion gate.</p><div class="buttons"><button id="expand" type="button">Expand all phases</button><button id="collapse" type="button">Collapse all phases</button></div></div>
-    <p id="disclosure-status" class="visually-hidden" aria-live="polite"></p>
+      <section id="roadmap" aria-labelledby="roadmap-title">
+        <div class="section-title">
+          <span class="index">03</span>
+          <h2 id="roadmap-title">Implementation order</h2>
+        </div>
+        <p class="read">
+          P0 can ship independently on the current format. P1 and P2 establish the new contract. Browser APIs and host services can then advance together. Rich
+          UI follows those foundations; distribution and release qualification finish the platform.
+        </p>
+        <div class="dependency" aria-label="Dependency sequence: P1 then P2, then P3 and P4, then P5, P6 and P7. P0 is independent.">
+          <a href="#p1"><span>P1</span>Contracts &amp; grants</a><a href="#p2"><span>P2</span>Runtime &amp; recovery</a>
+          <div class="parallel"><span>P3 + P4</span><a href="#p3">Browser APIs</a><a href="#p4">Host services</a></div>
+          <a href="#p5"><span>P5</span>Native UI &amp; layout</a><a href="#p6"><span>P6</span>Delivery</a><a href="#p7"><span>P7</span>Release gates</a>
+        </div>
+        <div class="roadmap-tools">
+          <p>Open a phase for scope, code ownership and its completion gate.</p>
+          <div class="buttons">
+            <button id="expand" type="button">Expand all phases</button><button id="collapse" type="button">Collapse all phases</button>
+          </div>
+        </div>
+        <p id="disclosure-status" class="visually-hidden" aria-live="polite"></p>
 
-    <details class="phase" id="p0" open>
-      <summary><span class="phase-number">P0</span><span><span class="phase-title">Make today's plugin behavior dependable</span><span class="phase-dep">Independent · Existing manifest v1</span></span></summary>
-      <div class="phase-body">
-        <p>Close known interaction gaps before increasing plugin authority.</p>
-        <ul>
-          <li>Record command and selection failures as the plugin's last error, with concise feedback in the window that invoked them. Keep useful diagnostics after a timeout.</li>
-          <li>Hide plugin buttons, commands, tab-menu entries and panels in private windows by default. Block the corresponding invocation paths too.</li>
-          <li>Use accurate Add/Update copy, a single acknowledgement for installation errors, and a nonblocking prompt when Settings is closed.</li>
-          <li>Test what happens after today's 30-second reply deadline. Interrupt or terminate timed-out execution and cancel its operations; merely removing the waiting reply is insufficient.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>A throwing command produces visible feedback and a saved last error. Private invocations are refused. A timed-out test plugin produces no later tab opening or other side effect. The app remains responsive through every prompt.</p></div>
-        <p class="touches">Responsible code: <code>bay-app/src/plugins/{mod,run,add}.rs</code>, plugin toolbar/panel entry points, command bar and sidebar menus; shared context policy in <code>bay-runtime/src/plugin_host.rs</code>.</p>
-      </div>
-    </details>
+        <details class="phase" id="p0" open>
+          <summary>
+            <span class="phase-number">P0</span
+            ><span
+              ><span class="phase-title">Make today's plugin behavior dependable</span><span class="phase-dep">Independent · Existing manifest v1</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <p>Close known interaction gaps before increasing plugin authority.</p>
+            <ul>
+              <li>
+                Record command and selection failures as the plugin's last error, with concise feedback in the window that invoked them. Keep useful diagnostics
+                after a timeout.
+              </li>
+              <li>Hide plugin buttons, commands, tab-menu entries and panels in private windows by default. Block the corresponding invocation paths too.</li>
+              <li>Use accurate Add/Update copy, a single acknowledgement for installation errors, and a nonblocking prompt when Settings is closed.</li>
+              <li>
+                Test what happens after today's 30-second reply deadline. Interrupt or terminate timed-out execution and cancel its operations; merely removing
+                the waiting reply is insufficient.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                A throwing command produces visible feedback and a saved last error. Private invocations are refused. A timed-out test plugin produces no later
+                tab opening or other side effect. The app remains responsive through every prompt.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: <code>bay-app/src/plugins/{mod,run,add}.rs</code>, plugin toolbar/panel entry points, command bar and sidebar menus; shared
+              context policy in <code>bay-runtime/src/plugin_host.rs</code>.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p1">
-      <summary><span class="phase-number">P1</span><span><span class="phase-title">Version the format, grants and install transaction</span><span class="phase-dep">Required before P2 · Can proceed alongside P0</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Add an opt-in next manifest version and a separate API version. Preserve v1 parsing, defaults and runtime behavior. Reject unsupported versions with an actionable error.</li>
-          <li>Define typed capabilities for browser reads, mutation, page control, network, files, processes, clipboard, secrets, workers, shortcuts and UI replacement. Generate the editor schema, SDK types, host method catalog and denial fixtures from one contract.</li>
-          <li>Persist host-owned grants separately from plugin settings and code. Bind approval to identity, declared scope and package provenance. Scope expansion or identity changes require review; reduced access can retain the remaining grants.</li>
-          <li>Extend existing staged-file replacement into validation → access diff → approval → durable grants → activation. Retain the approved version until success. Declining an update preserves it. Recover interrupted transactions and keep rollback-compatible storage.</li>
-          <li>Begin <code>bay plugins check</code> here: validate manifests, paths, referenced contributions and capability declarations without running plugin code.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>Shared fixtures cover v1/vNext parsing, capability diffs, rejected grant writes, malformed packages and interruption between transaction steps. No executable candidate activates before its approval is durable.</p></div>
-        <p class="touches">Responsible code: <code>bay-plugins/src/{manifest,files,protocol}.rs</code>; grant and transaction state in <code>bay-runtime</code>; consent UI in <code>bay-app</code>; validation command in <code>bay-cli</code>. Proposed SDK path: <code>packages/plugin-sdk</code>.</p>
-      </div>
-    </details>
+        <details class="phase" id="p1">
+          <summary>
+            <span class="phase-number">P1</span
+            ><span
+              ><span class="phase-title">Version the format, grants and install transaction</span
+              ><span class="phase-dep">Required before P2 · Can proceed alongside P0</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Add an opt-in next manifest version and a separate API version. Preserve v1 parsing, defaults and runtime behavior. Reject unsupported versions
+                with an actionable error.
+              </li>
+              <li>
+                Define typed capabilities for browser reads, mutation, page control, network, files, processes, clipboard, secrets, workers, shortcuts and UI
+                replacement. Generate the editor schema, SDK types, host method catalog and denial fixtures from one contract.
+              </li>
+              <li>
+                Persist host-owned grants separately from plugin settings and code. Bind approval to identity, declared scope and package provenance. Scope
+                expansion or identity changes require review; reduced access can retain the remaining grants.
+              </li>
+              <li>
+                Extend existing staged-file replacement into validation → access diff → approval → durable grants → activation. Retain the approved version
+                until success. Declining an update preserves it. Recover interrupted transactions and keep rollback-compatible storage.
+              </li>
+              <li>
+                Begin <code>bay plugins check</code> here: validate manifests, paths, referenced contributions and capability declarations without running
+                plugin code.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                Shared fixtures cover v1/vNext parsing, capability diffs, rejected grant writes, malformed packages and interruption between transaction steps.
+                No executable candidate activates before its approval is durable.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: <code>bay-plugins/src/{manifest,files,protocol}.rs</code>; grant and transaction state in <code>bay-runtime</code>; consent UI
+              in <code>bay-app</code>; validation command in <code>bay-cli</code>. Proposed SDK path: <code>packages/plugin-sdk</code>.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p2">
-      <summary><span class="phase-number">P2</span><span><span class="phase-title">Build the portable runtime and recovery controls</span><span class="phase-dep">Requires P1 · Gate for every new privileged API</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Prototype a dedicated restricted host process. Extract reusable QuickJS interruption and TypeScript transformation code from the CLI; keep CLI authentication and browser authority out of the extracted library. Build TS/TSX in the authoring layer with source maps.</li>
-          <li>Specify bounded messages, heap limits, per-turn execution budgets, cancellation, async deadlines and queue backpressure. Choose measured limits during the spike. A hung or crashed plugin must leave Bay and other plugins usable.</li>
-          <li>Implement generation-scoped resource ownership, deterministic shutdown and rejection of stale callbacks. Scope user activation to one invocation so background work cannot borrow another handler's gesture.</li>
-          <li>Ship manual Safe Mode, disable/reload controls and a basic inspector now. Show logs, errors, active resources, denied calls and resource use. The host's recovery action must work while the plugin is hung.</li>
-          <li>Add a scratch-profile test runner and a v1 compatibility adapter where contracts match. Keep the existing v1 sandbox available; migrate only after behavior is proven. Retain live folders and the 400 ms external-link fallback.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>On macOS, Windows and Linux: infinite loops are interrupted; memory and queue limits hold; killed hosts cannot crash the app; disable/reload leave no owned resources; stale replies and revoked grants cannot cause effects. Idle plugins do not poll continuously.</p></div>
-        <p class="touches">Responsible code: proposed shared runtime library and plugin-host executable under <code>crates</code>; reuse <code>bay-cli/src/{engine,runtime,bundle}.rs</code>; lifecycle/policy in <code>bay-runtime</code>; native recovery and inspector in <code>bay-app</code>.</p>
-      </div>
-    </details>
+        <details class="phase" id="p2">
+          <summary>
+            <span class="phase-number">P2</span
+            ><span
+              ><span class="phase-title">Build the portable runtime and recovery controls</span
+              ><span class="phase-dep">Requires P1 · Gate for every new privileged API</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Prototype a dedicated restricted host process. Extract reusable QuickJS interruption and TypeScript transformation code from the CLI; keep CLI
+                authentication and browser authority out of the extracted library. Build TS/TSX in the authoring layer with source maps.
+              </li>
+              <li>
+                Specify bounded messages, heap limits, per-turn execution budgets, cancellation, async deadlines and queue backpressure. Choose measured limits
+                during the spike. A hung or crashed plugin must leave Bay and other plugins usable.
+              </li>
+              <li>
+                Implement generation-scoped resource ownership, deterministic shutdown and rejection of stale callbacks. Scope user activation to one invocation
+                so background work cannot borrow another handler's gesture.
+              </li>
+              <li>
+                Ship manual Safe Mode, disable/reload controls and a basic inspector now. Show logs, errors, active resources, denied calls and resource use.
+                The host's recovery action must work while the plugin is hung.
+              </li>
+              <li>
+                Add a scratch-profile test runner and a v1 compatibility adapter where contracts match. Keep the existing v1 sandbox available; migrate only
+                after behavior is proven. Retain live folders and the 400 ms external-link fallback.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                On macOS, Windows and Linux: infinite loops are interrupted; memory and queue limits hold; killed hosts cannot crash the app; disable/reload
+                leave no owned resources; stale replies and revoked grants cannot cause effects. Idle plugins do not poll continuously.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: proposed shared runtime library and plugin-host executable under <code>crates</code>; reuse
+              <code>bay-cli/src/{engine,runtime,bundle}.rs</code>; lifecycle/policy in <code>bay-runtime</code>; native recovery and inspector in
+              <code>bay-app</code>.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p3">
-      <summary><span class="phase-number">P3</span><span><span class="phase-title">Expose browser control and event-driven integrations</span><span class="phase-dep">Requires P2 · Can run alongside P4</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Add scoped tab/window queries and validated actions for navigation, activation, close, move, pin, group and split layouts. Expose workspace/profile snapshots and explicit mutations through shared state actions.</li>
-          <li>Add subscriptions and a bounded host event journal with cursors, retention, cursor-expiry resync and restart catch-up. Filter private data before queuing. Purge history entries and profile-scoped plugin files when their source data is deleted.</li>
-          <li>Adapt the existing browser automation catalog for page snapshots, actions and screenshots. Add permissioned CDP sessions bound to owned tab/profile scopes. Use a typed engine allowlist, rather than arbitrary engine method forwarding.</li>
-          <li>Add menus, address-bar providers, bounded decision/event hooks, and typed tool registration. Define ordering, cancellation, time budgets and fallback. Cross-plugin calls require grants for both the caller and recipient; they cannot borrow broader authority.</li>
-          <li>Preserve live-source contracts, settings callbacks and external-link routing. Document that page control can read authenticated page content and perform actions using that page's access.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>A workspace organizer restores a layout and receives changes without polling. A page-automation plugin works only on granted tabs. Tests cover cross-profile access, private windows, stale IDs, history deletion, cursor expiry, attachment teardown and tool-call authorization.</p></div>
-        <p class="touches">Responsible code: <code>bay-state</code>, <code>bay-runtime</code>, <code>bay-engine-api</code> and <code>bay-cli</code> automation contracts. Chromium API work lives in <code>engine/nncore</code> under <code>//bay/core:portable</code>.</p>
-      </div>
-    </details>
+        <details class="phase" id="p3">
+          <summary>
+            <span class="phase-number">P3</span
+            ><span
+              ><span class="phase-title">Expose browser control and event-driven integrations</span
+              ><span class="phase-dep">Requires P2 · Can run alongside P4</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Add scoped tab/window queries and validated actions for navigation, activation, close, move, pin, group and split layouts. Expose
+                workspace/profile snapshots and explicit mutations through shared state actions.
+              </li>
+              <li>
+                Add subscriptions and a bounded host event journal with cursors, retention, cursor-expiry resync and restart catch-up. Filter private data
+                before queuing. Purge history entries and profile-scoped plugin files when their source data is deleted.
+              </li>
+              <li>
+                Adapt the existing browser automation catalog for page snapshots, actions and screenshots. Add permissioned CDP sessions bound to owned
+                tab/profile scopes. Use a typed engine allowlist, rather than arbitrary engine method forwarding.
+              </li>
+              <li>
+                Add menus, address-bar providers, bounded decision/event hooks, and typed tool registration. Define ordering, cancellation, time budgets and
+                fallback. Cross-plugin calls require grants for both the caller and recipient; they cannot borrow broader authority.
+              </li>
+              <li>
+                Preserve live-source contracts, settings callbacks and external-link routing. Document that page control can read authenticated page content and
+                perform actions using that page's access.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                A workspace organizer restores a layout and receives changes without polling. A page-automation plugin works only on granted tabs. Tests cover
+                cross-profile access, private windows, stale IDs, history deletion, cursor expiry, attachment teardown and tool-call authorization.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: <code>bay-state</code>, <code>bay-runtime</code>, <code>bay-engine-api</code> and <code>bay-cli</code> automation contracts.
+              Chromium API work lives in <code>engine/nncore</code> under <code>//bay/core:portable</code>.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p4">
-      <summary><span class="phase-number">P4</span><span><span class="phase-title">Add files, streaming, processes and workers</span><span class="phase-dep">Requires P2 · Can run alongside P3</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Add local-only per-plugin and per-profile KV stores, private files and append logs. Define quotas, schema migration, rollback and uninstall behavior. Use OS-backed secret CRUD; secret values never enter general settings files or diagnostics.</li>
-          <li>Add file read/write/watch operations within named roots, with path traversal, symlink and protected-directory checks. Extra user-selected folders require explicit grants. Keep grant records and other plugins' data outside plugin-owned storage.</li>
-          <li>Add streaming/binary fetch, WebSockets and separately granted TCP/local sockets, with cancellation, bounded buffers and redirect checks. Broker all plugin network I/O through the host.</li>
-          <li>Add process spawn, stdin, output, exit, kill and resize; process-tree teardown on disable and host exit. Use Unix process groups and Windows job objects for lifecycle ownership; qualify PTY/ConPTY support separately.</li>
-          <li>Add bounded workers and timers. Workers inherit only explicitly permitted APIs. Add clipboard and picker adapters with the same grants and scratch-profile behavior.</li>
-        </ul>
-        <p class="note">Process trust is a separate decision. A child executable can use its own files and network. Implement enforceable OS restrictions where available; otherwise require a clearly disclosed trusted-process grant. An executable allowlist and process-tree cleanup alone are not a security sandbox.</p>
-        <div class="gate"><strong>Completion gate</strong><p>A local-tool plugin streams output and cancels cleanly. Network and disk fixtures cover redirects, oversized streams, path races, symlinks, locked secrets and disk-full failures. Disable kills descendants and workers; profile deletion wipes its store. No cross-plugin storage access.</p></div>
-        <p class="touches">Responsible code: portable validation/data logic in shared Rust crates; scheduling, network and process effects in runtime layers; thin per-OS process, secret, clipboard and picker adapters.</p>
-      </div>
-    </details>
+        <details class="phase" id="p4">
+          <summary>
+            <span class="phase-number">P4</span
+            ><span
+              ><span class="phase-title">Add files, streaming, processes and workers</span
+              ><span class="phase-dep">Requires P2 · Can run alongside P3</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Add local-only per-plugin and per-profile KV stores, private files and append logs. Define quotas, schema migration, rollback and uninstall
+                behavior. Use OS-backed secret CRUD; secret values never enter general settings files or diagnostics.
+              </li>
+              <li>
+                Add file read/write/watch operations within named roots, with path traversal, symlink and protected-directory checks. Extra user-selected
+                folders require explicit grants. Keep grant records and other plugins' data outside plugin-owned storage.
+              </li>
+              <li>
+                Add streaming/binary fetch, WebSockets and separately granted TCP/local sockets, with cancellation, bounded buffers and redirect checks. Broker
+                all plugin network I/O through the host.
+              </li>
+              <li>
+                Add process spawn, stdin, output, exit, kill and resize; process-tree teardown on disable and host exit. Use Unix process groups and Windows job
+                objects for lifecycle ownership; qualify PTY/ConPTY support separately.
+              </li>
+              <li>
+                Add bounded workers and timers. Workers inherit only explicitly permitted APIs. Add clipboard and picker adapters with the same grants and
+                scratch-profile behavior.
+              </li>
+            </ul>
+            <p class="note">
+              Process trust is a separate decision. A child executable can use its own files and network. Implement enforceable OS restrictions where available;
+              otherwise require a clearly disclosed trusted-process grant. An executable allowlist and process-tree cleanup alone are not a security sandbox.
+            </p>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                A local-tool plugin streams output and cancels cleanly. Network and disk fixtures cover redirects, oversized streams, path races, symlinks,
+                locked secrets and disk-full failures. Disable kills descendants and workers; profile deletion wipes its store. No cross-plugin storage access.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: portable validation/data logic in shared Rust crates; scheduling, network and process effects in runtime layers; thin per-OS
+              process, secret, clipboard and picker adapters.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p5">
-      <summary><span class="phase-number">P5</span><span><span class="phase-title">Build native views, page integrations and custom layouts</span><span class="phase-dep">Requires P3 and P4 · Root replacement comes last within this phase</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Define a versioned, serialized view/event protocol and a TSX authoring layer. Render through GPUI with theme tokens, focus, accessibility, keyboard input and bounded node/image budgets. Start with text, buttons, forms, virtual lists and Markdown. Reuse Bay's native tab rows, pinned tiles, folders, groups and hover cards as data-driven widgets; add canvas and animation without per-frame plugin JS.</li>
-          <li>Add panels/docks, append/replace slots, dialogs, quick picks, notifications and shortcuts. Define slot ownership, conflicts, precedence and individual muting in the inspector.</li>
-          <li>Stage plugin-bundled extensions, scripts and styles using existing browser machinery. Review origin and execution-world access separately. Authenticate bridge clients and keep the privileged bridge out of page MAIN-world code. Disable and rollback preserve extension data.</li>
-          <li>Add origin-restricted embedded web content and live tab viewports. Enforce profile/window ownership, single-attachment rules, resizing, focus, IME, accessibility and docked DevTools behavior.</li>
-          <li>Finally allow whole-window replacement under its own grant. Restore stock UI on failure; arbitrate competing root plugins. Add a startup crash guard and a host-reserved recovery shortcut that neither a page nor plugin can swallow.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>A native dashboard, page-integration plugin and multi-window tiling shell work with keyboard and assistive technology. Crash or disable restores stock UI and releases viewports, shortcuts and bridges. Safe Mode survives restarts and blocks queued work from remounting plugin UI.</p></div>
-        <p class="touches">Responsible code: shared GPUI views in <code>bay-app</code> and <code>bay-widgets</code>; SDK reconciler in the proposed SDK; existing extension/userscript runtime adapters; viewport and DevTools plumbing through portable engine code.</p>
-      </div>
-    </details>
+        <details class="phase" id="p5">
+          <summary>
+            <span class="phase-number">P5</span
+            ><span
+              ><span class="phase-title">Build native views, page integrations and custom layouts</span
+              ><span class="phase-dep">Requires P3 and P4 · Root replacement comes last within this phase</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Define a versioned, serialized view/event protocol and a TSX authoring layer. Render through GPUI with theme tokens, focus, accessibility,
+                keyboard input and bounded node/image budgets. Start with text, buttons, forms, virtual lists and Markdown. Reuse Bay's native tab rows, pinned
+                tiles, folders, groups and hover cards as data-driven widgets; add canvas and animation without per-frame plugin JS.
+              </li>
+              <li>
+                Add panels/docks, append/replace slots, dialogs, quick picks, notifications and shortcuts. Define slot ownership, conflicts, precedence and
+                individual muting in the inspector.
+              </li>
+              <li>
+                Stage plugin-bundled extensions, scripts and styles using existing browser machinery. Review origin and execution-world access separately.
+                Authenticate bridge clients and keep the privileged bridge out of page MAIN-world code. Disable and rollback preserve extension data.
+              </li>
+              <li>
+                Add origin-restricted embedded web content and live tab viewports. Enforce profile/window ownership, single-attachment rules, resizing, focus,
+                IME, accessibility and docked DevTools behavior.
+              </li>
+              <li>
+                Finally allow whole-window replacement under its own grant. Restore stock UI on failure; arbitrate competing root plugins. Add a startup crash
+                guard and a host-reserved recovery shortcut that neither a page nor plugin can swallow.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                A native dashboard, page-integration plugin and multi-window tiling shell work with keyboard and assistive technology. Crash or disable restores
+                stock UI and releases viewports, shortcuts and bridges. Safe Mode survives restarts and blocks queued work from remounting plugin UI.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: shared GPUI views in <code>bay-app</code> and <code>bay-widgets</code>; SDK reconciler in the proposed SDK; existing
+              extension/userscript runtime adapters; viewport and DevTools plumbing through portable engine code.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p6">
-      <summary><span class="phase-number">P6</span><span><span class="phase-title">Finish authoring, packaging and verified updates</span><span class="phase-dep">Build on tooling started in P1/P2 · Requires stable P3–P5 contracts</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Complete <code>bay plugins init/check/dev/test/list/install/update/remove</code>. Include types, schema, API docs, examples, scratch profiles and source-mapped errors. Add host-routed, namespaced CLI command entry points without shell interpolation.</li>
-          <li>Watch explicitly registered development folders. Debounce saves, reload only the changed plugin, and recover after temporarily invalid files. Installed release copies remain immutable. Hot reload uses the same teardown and grant checks as normal activation.</li>
-          <li>Expand the inspector with processes, workers, sockets, access activity, view render timings and per-contribution muting. Bound logs, redact secrets and render output as plain text.</li>
-          <li>Define package metadata, publisher identity, hashes, signatures, supported Bay/API versions and target platforms. Verify both update metadata and payloads; specify key rotation and revocation.</li>
-          <li>Ship a small curated catalog of first-party plugins. Download into staging; preserve the current version on failure. Auto-activate only when effective grants are unchanged or reduced. New access waits for review. A signature identifies a publisher; it does not grant permissions.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>A developer creates and tests a plugin from the CLI, then installs the same package through Settings. Interrupted, tampered, incompatible and permission-expanding updates behave deterministically. Offline startup uses the last approved version. Reload leaves no duplicate resources.</p></div>
-        <p class="touches">Responsible code: <code>bay-cli</code>, proposed SDK/schema generation, shared <code>bay-plugins</code> packaging, runtime transaction state, Settings and inspector. Extend the existing signing/release approach after its metadata contract is defined.</p>
-      </div>
-    </details>
+        <details class="phase" id="p6">
+          <summary>
+            <span class="phase-number">P6</span
+            ><span
+              ><span class="phase-title">Finish authoring, packaging and verified updates</span
+              ><span class="phase-dep">Build on tooling started in P1/P2 · Requires stable P3–P5 contracts</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Complete <code>bay plugins init/check/dev/test/list/install/update/remove</code>. Include types, schema, API docs, examples, scratch profiles
+                and source-mapped errors. Add host-routed, namespaced CLI command entry points without shell interpolation.
+              </li>
+              <li>
+                Watch explicitly registered development folders. Debounce saves, reload only the changed plugin, and recover after temporarily invalid files.
+                Installed release copies remain immutable. Hot reload uses the same teardown and grant checks as normal activation.
+              </li>
+              <li>
+                Expand the inspector with processes, workers, sockets, access activity, view render timings and per-contribution muting. Bound logs, redact
+                secrets and render output as plain text.
+              </li>
+              <li>
+                Define package metadata, publisher identity, hashes, signatures, supported Bay/API versions and target platforms. Verify both update metadata
+                and payloads; specify key rotation and revocation.
+              </li>
+              <li>
+                Ship a small curated catalog of first-party plugins. Download into staging; preserve the current version on failure. Auto-activate only when
+                effective grants are unchanged or reduced. New access waits for review. A signature identifies a publisher; it does not grant permissions.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                A developer creates and tests a plugin from the CLI, then installs the same package through Settings. Interrupted, tampered, incompatible and
+                permission-expanding updates behave deterministically. Offline startup uses the last approved version. Reload leaves no duplicate resources.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: <code>bay-cli</code>, proposed SDK/schema generation, shared <code>bay-plugins</code> packaging, runtime transaction state,
+              Settings and inspector. Extend the existing signing/release approach after its metadata contract is defined.
+            </p>
+          </div>
+        </details>
 
-    <details class="phase" id="p7">
-      <summary><span class="phase-number">P7</span><span><span class="phase-title">Qualify compatibility and ship in stages</span><span class="phase-dep">Requires all earlier completion gates · Platform testing starts in P1</span></span></summary>
-      <div class="phase-body">
-        <ul>
-          <li>Keep the existing Hello Bay fixture and add the representative plugins below. Run allow/deny, teardown and recovery checks on all three desktop platforms throughout implementation.</li>
-          <li>Run v1 fixtures through the retained runtime and any compatibility adapter. Preserve commands, live folders, external links, settings and secret semantics. Breaking contracts require a new API version.</li>
-          <li>Measure startup, idle CPU, memory, input responsiveness, render work, reload and shutdown against a plugin-free baseline. Set release budgets from measurements before default enablement.</li>
-          <li>Roll out via developer opt-in, nightly qualification and then stable. Keep a scoped feature switch and per-plugin disable/recovery controls. Rollback restores the previous approved code and compatible store without granting new access.</li>
-        </ul>
-        <div class="gate"><strong>Completion gate</strong><p>Every release scenario below passes on macOS, Windows and Linux, including recovery and update rejection. Required Rust checks pass. Once implementation lands, follow the repository's nightly and signed-candidate release workflow.</p></div>
-        <p class="touches">Responsible code: shared fixtures and integration tests across SDK, Rust host and engine; platform build/release workflows. This document itself does not trigger an implementation or release.</p>
-      </div>
-    </details>
-  </section>
+        <details class="phase" id="p7">
+          <summary>
+            <span class="phase-number">P7</span
+            ><span
+              ><span class="phase-title">Qualify compatibility and ship in stages</span
+              ><span class="phase-dep">Requires all earlier completion gates · Platform testing starts in P1</span></span
+            >
+          </summary>
+          <div class="phase-body">
+            <ul>
+              <li>
+                Keep the existing Hello Bay fixture and add the representative plugins below. Run allow/deny, teardown and recovery checks on all three desktop
+                platforms throughout implementation.
+              </li>
+              <li>
+                Run v1 fixtures through the retained runtime and any compatibility adapter. Preserve commands, live folders, external links, settings and secret
+                semantics. Breaking contracts require a new API version.
+              </li>
+              <li>
+                Measure startup, idle CPU, memory, input responsiveness, render work, reload and shutdown against a plugin-free baseline. Set release budgets
+                from measurements before default enablement.
+              </li>
+              <li>
+                Roll out via developer opt-in, nightly qualification and then stable. Keep a scoped feature switch and per-plugin disable/recovery controls.
+                Rollback restores the previous approved code and compatible store without granting new access.
+              </li>
+            </ul>
+            <div class="gate">
+              <strong>Completion gate</strong>
+              <p>
+                Every release scenario below passes on macOS, Windows and Linux, including recovery and update rejection. Required Rust checks pass. Once
+                implementation lands, follow the repository's nightly and signed-candidate release workflow.
+              </p>
+            </div>
+            <p class="touches">
+              Responsible code: shared fixtures and integration tests across SDK, Rust host and engine; platform build/release workflows. This document itself
+              does not trigger an implementation or release.
+            </p>
+          </div>
+        </details>
+      </section>
 
-  <section id="contracts" aria-labelledby="contracts-title">
-    <div class="section-title"><span class="index">04</span><h2 id="contracts-title">Permission contracts to settle first</h2></div>
-    <p class="read">Capabilities are enforced in the host, including worker, CLI, script and extension entry points. A broad SDK method must not bypass the narrower operations beneath it.</p>
-    <div class="table-wrap" role="region" aria-label="Permission contracts" tabindex="0"><table class="contract-table">
-      <thead><tr><th scope="col">Access</th><th scope="col">Proposed contract</th><th scope="col">Required proof</th></tr></thead>
-      <tbody>
-        <tr><td data-label="Access">Browser data &amp; control</td><td data-label="Proposed contract">Separate read, mutate and page-control grants; explicit profile/window scopes. Exclude private windows by default. A separate private-access grant controls both UI and data.</td><td data-label="Required proof">Private data never reaches snapshots, queues, logs or journals without the grant. Revocation stops existing sessions.</td></tr>
-        <tr><td data-label="Access">Files &amp; network</td><td data-label="Proposed contract">Private plugin storage by default; additional roots, origins and socket access declared separately. Host owns canonicalization and redirect policy.</td><td data-label="Required proof">No traversal, symlink escape, cross-plugin access or unapproved redirect. Process authority is disclosed and assessed separately.</td></tr>
-        <tr><td data-label="Access">Processes &amp; CDP</td><td data-label="Proposed contract">High-authority opt-ins. Disclose child executable authority and authenticated page access. Protect recovery/grant state with the chosen OS isolation model.</td><td data-label="Required proof">Neither feature is presented as constrained solely by plugin fetch/file grants. Revoke, detach and kill work while a plugin hangs.</td></tr>
-        <tr><td data-label="Access">UI &amp; page integration</td><td data-label="Proposed contract">Separate append, replace-slot, window-root, tab-viewport, web-origin, extension and script grants. Shortcuts respect host recovery keys.</td><td data-label="Required proof">Conflicts resolve predictably; plugin code cannot replace the recovery controls. Untrusted page messages cannot invoke the host bridge.</td></tr>
-        <tr><td data-label="Access">Storage &amp; deletion</td><td data-label="Proposed contract">Local-only by default; distinguish profile and global scopes. Define uninstall retention, schema rollback and history/profile deletion behavior.</td><td data-label="Required proof">Host journals and profile stores purge correctly. Disclose that plugins can retain copies of data they were allowed to read.</td></tr>
-      </tbody>
-    </table></div>
-  </section>
+      <section id="contracts" aria-labelledby="contracts-title">
+        <div class="section-title">
+          <span class="index">04</span>
+          <h2 id="contracts-title">Permission contracts to settle first</h2>
+        </div>
+        <p class="read">
+          Capabilities are enforced in the host, including worker, CLI, script and extension entry points. A broad SDK method must not bypass the narrower
+          operations beneath it.
+        </p>
+        <div class="table-wrap" role="region" aria-label="Permission contracts" tabindex="0">
+          <table class="contract-table">
+            <thead>
+              <tr>
+                <th scope="col">Access</th>
+                <th scope="col">Proposed contract</th>
+                <th scope="col">Required proof</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Access">Browser data &amp; control</td>
+                <td data-label="Proposed contract">
+                  Separate read, mutate and page-control grants; explicit profile/window scopes. Exclude private windows by default. A separate private-access
+                  grant controls both UI and data.
+                </td>
+                <td data-label="Required proof">
+                  Private data never reaches snapshots, queues, logs or journals without the grant. Revocation stops existing sessions.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Access">Files &amp; network</td>
+                <td data-label="Proposed contract">
+                  Private plugin storage by default; additional roots, origins and socket access declared separately. Host owns canonicalization and redirect
+                  policy.
+                </td>
+                <td data-label="Required proof">
+                  No traversal, symlink escape, cross-plugin access or unapproved redirect. Process authority is disclosed and assessed separately.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Access">Processes &amp; CDP</td>
+                <td data-label="Proposed contract">
+                  High-authority opt-ins. Disclose child executable authority and authenticated page access. Protect recovery/grant state with the chosen OS
+                  isolation model.
+                </td>
+                <td data-label="Required proof">
+                  Neither feature is presented as constrained solely by plugin fetch/file grants. Revoke, detach and kill work while a plugin hangs.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Access">UI &amp; page integration</td>
+                <td data-label="Proposed contract">
+                  Separate append, replace-slot, window-root, tab-viewport, web-origin, extension and script grants. Shortcuts respect host recovery keys.
+                </td>
+                <td data-label="Required proof">
+                  Conflicts resolve predictably; plugin code cannot replace the recovery controls. Untrusted page messages cannot invoke the host bridge.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Access">Storage &amp; deletion</td>
+                <td data-label="Proposed contract">
+                  Local-only by default; distinguish profile and global scopes. Define uninstall retention, schema rollback and history/profile deletion
+                  behavior.
+                </td>
+                <td data-label="Required proof">
+                  Host journals and profile stores purge correctly. Disclose that plugins can retain copies of data they were allowed to read.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-  <section id="validation" aria-labelledby="validation-title">
-    <div class="section-title"><span class="index">05</span><h2 id="validation-title">What “complete” looks like</h2></div>
-    <p class="read">Exercise the product through real plugins as well as API fixtures. Every scenario must survive disable, reload, rejected updates and restart. Where relevant, add profile deletion, grant revocation and host-crash recovery.</p>
-    <div class="table-wrap" role="region" aria-label="Release scenarios" tabindex="0"><table class="contract-table">
-      <thead><tr><th scope="col">Reference scenario</th><th scope="col">Exercises</th><th scope="col">Pass condition</th></tr></thead>
-      <tbody>
-        <tr><td data-label="Reference scenario">Hello Bay compatibility</td><td data-label="Exercises">Existing commands, views, toolbar, secrets, live folders and external links.</td><td data-label="Pass condition">Runs unchanged under v1; denied link hooks fall back within the existing routing deadline.</td></tr>
-        <tr><td data-label="Reference scenario">Repository dashboard</td><td data-label="Exercises">Native list/forms, streaming API, profile storage and secret settings.</td><td data-label="Pass condition">Keyboard-accessible view updates correctly; cancellation stops requests; data remains profile-scoped.</td></tr>
-        <tr><td data-label="Reference scenario">Workspace organizer</td><td data-label="Exercises">Tab/group/split mutations, event subscriptions, catch-up and history deletion.</td><td data-label="Pass condition">Reconstructs state after restart; no private event leakage; expired cursors trigger a fresh snapshot.</td></tr>
-        <tr><td data-label="Reference scenario">Local tool panel</td><td data-label="Exercises">Process/PTY output, workers, file watching and rich UI.</td><td data-label="Pass condition">Bounded output and responsive UI; no child process or watcher survives disable or host exit.</td></tr>
-        <tr><td data-label="Reference scenario">Page integration</td><td data-label="Exercises">Bundled extension, isolated script, style and authorized browser actions.</td><td data-label="Pass condition">Only approved origins can connect; page MAIN-world code has no host bridge; rollback preserves extension data.</td></tr>
-        <tr><td data-label="Reference scenario">Tiling shell</td><td data-label="Exercises">Root replacement, per-window views, native slots, live tabs and docked DevTools.</td><td data-label="Pass condition">No cross-window viewport theft. Hang/crash restores stock UI through host-owned recovery.</td></tr>
-        <tr><td data-label="Reference scenario">Adversarial &amp; update fixtures</td><td data-label="Exercises">Infinite loops, floods, stale calls, invalid manifests, tampered packages and interrupted installs.</td><td data-label="Pass condition">Containment and quotas hold; last approved version survives; new capabilities never auto-approve.</td></tr>
-      </tbody>
-    </table></div>
-    <h3>Required implementation checks</h3>
-    <p class="read">For Rust changes, run <code>cargo fmt --check --all</code>, <code>cargo clippy --workspace --all-targets -- -D warnings</code> and <code>cargo test --workspace</code> from the active Rust workspace root, currently the repository root. Add SDK lint/type checks and targeted runtime/engine tests as those modules land. Record platform-specific results; a macOS pass does not qualify Windows or Linux.</p>
-  </section>
+      <section id="validation" aria-labelledby="validation-title">
+        <div class="section-title">
+          <span class="index">05</span>
+          <h2 id="validation-title">What “complete” looks like</h2>
+        </div>
+        <p class="read">
+          Exercise the product through real plugins as well as API fixtures. Every scenario must survive disable, reload, rejected updates and restart. Where
+          relevant, add profile deletion, grant revocation and host-crash recovery.
+        </p>
+        <div class="table-wrap" role="region" aria-label="Release scenarios" tabindex="0">
+          <table class="contract-table">
+            <thead>
+              <tr>
+                <th scope="col">Reference scenario</th>
+                <th scope="col">Exercises</th>
+                <th scope="col">Pass condition</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Reference scenario">Hello Bay compatibility</td>
+                <td data-label="Exercises">Existing commands, views, toolbar, secrets, live folders and external links.</td>
+                <td data-label="Pass condition">Runs unchanged under v1; denied link hooks fall back within the existing routing deadline.</td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Repository dashboard</td>
+                <td data-label="Exercises">Native list/forms, streaming API, profile storage and secret settings.</td>
+                <td data-label="Pass condition">Keyboard-accessible view updates correctly; cancellation stops requests; data remains profile-scoped.</td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Workspace organizer</td>
+                <td data-label="Exercises">Tab/group/split mutations, event subscriptions, catch-up and history deletion.</td>
+                <td data-label="Pass condition">Reconstructs state after restart; no private event leakage; expired cursors trigger a fresh snapshot.</td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Local tool panel</td>
+                <td data-label="Exercises">Process/PTY output, workers, file watching and rich UI.</td>
+                <td data-label="Pass condition">Bounded output and responsive UI; no child process or watcher survives disable or host exit.</td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Page integration</td>
+                <td data-label="Exercises">Bundled extension, isolated script, style and authorized browser actions.</td>
+                <td data-label="Pass condition">
+                  Only approved origins can connect; page MAIN-world code has no host bridge; rollback preserves extension data.
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Tiling shell</td>
+                <td data-label="Exercises">Root replacement, per-window views, native slots, live tabs and docked DevTools.</td>
+                <td data-label="Pass condition">No cross-window viewport theft. Hang/crash restores stock UI through host-owned recovery.</td>
+              </tr>
+              <tr>
+                <td data-label="Reference scenario">Adversarial &amp; update fixtures</td>
+                <td data-label="Exercises">Infinite loops, floods, stale calls, invalid manifests, tampered packages and interrupted installs.</td>
+                <td data-label="Pass condition">Containment and quotas hold; last approved version survives; new capabilities never auto-approve.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Required implementation checks</h3>
+        <p class="read">
+          For Rust changes, run <code>cargo fmt --check --all</code>, <code>cargo clippy --workspace --all-targets -- -D warnings</code> and
+          <code>cargo test --workspace</code> from the active Rust workspace root, currently the repository root. Add SDK lint/type checks and targeted
+          runtime/engine tests as those modules land. Record platform-specific results; a macOS pass does not qualify Windows or Linux.
+        </p>
+      </section>
 
-  <section id="evidence" aria-labelledby="evidence-title">
-    <div class="section-title"><span class="index">06</span><h2 id="evidence-title">Evidence and design decisions</h2></div>
-    <div class="decision">
-      <div><h3>Verified in the current source</h3><p>The manifest and bridge expose a deliberately small API. File installation already stages copies and handles replacement failure. The app installs the candidate before consent. Handler failures are printed to stderr. Timeout handling ends the host wait without sending a runtime cancellation.</p></div>
-      <div><h3>Observed in earlier macOS QA</h3><p>Happy-path commands, views, settings, live sources, link routing and sandbox denial probes passed. Command failures lacked visible feedback; private windows showed plugin UI; update wording and fallback prompts needed work. These observations were not rerun for this planning artifact.</p></div>
-      <div><h3>Recommended design</h3><p>Retain v1, introduce opt-in vNext, use one host authorization contract, reuse CLI runtime/compiler code, and prove a dedicated restricted plugin host before committing to it. Recovery and diagnostics precede subprocesses and UI replacement.</p></div>
-      <div><h3>Decisions still requiring a design spike</h3><p>Finalize the process/OS isolation model, trusted-executable policy, JS/TSX packaging contract, resource budgets, private-access UX, publisher trust and signing-key custody. Resolve these before their dependent phase gates; no delivery dates are assumed.</p></div>
-    </div>
-    <h3>Implementation anchors</h3>
-    <ol class="sources">
-      <li><a href="plugins.md">Current plugin documentation</a> and <a href="plugins/hello-bay/manifest.json">Hello Bay manifest</a>. Preserve the shipped integration contract.</li>
-      <li><a href="../crates/core/bay-plugins/src/manifest.rs">Manifest parser</a>, <a href="../crates/core/bay-plugins/src/protocol.rs">call validation</a>, <a href="../crates/core/bay-plugins/src/files.rs">file staging and CSP</a>, and <a href="../crates/core/bay-plugins/src/runtime.js">sandbox bridge</a>.</li>
-      <li><a href="../crates/ui/bay-app/src/plugins/add.rs">Install and consent flow</a>, <a href="../crates/ui/bay-app/src/plugins/run.rs">handler deadlines</a>, <a href="../crates/ui/bay-app/src/plugins/mod.rs">lifecycle and error handling</a>, and <a href="../crates/ui/bay-app/src/plugins/calls.rs">host call execution</a>.</li>
-      <li><a href="../crates/app/bay-runtime/src/plugin_host.rs">Shared plugin state and page-context policy</a> and <a href="../crates/app/bay-runtime/src/plugins_pane.rs">access summaries and Settings policy</a>.</li>
-      <li><a href="../crates/tools/bay-cli/src/engine.rs">Existing QuickJS executor</a>, <a href="../crates/tools/bay-cli/src/bundle.rs">compiler/bundling implementation</a>, and <a href="../crates/tools/bay-cli/src/cdp.rs">CLI page-control plumbing</a>. Reuse implementation ideas without inheriting CLI authority.</li>
-      <li><a href="../crates/app/bay-engine-api/src/lib.rs">Typed engine boundary</a>, <a href="../AGENTS.md">shared-desktop rules</a> and <a href="releasing.md">release workflow</a>.</li>
-    </ol>
-  </section>
-  <footer>Planning artifact only. API names, new package paths and grants are proposed. This change adds no runtime capability and performs no release.</footer>
-</main>
-<script>
-  (() => {
-    const phases = [...document.querySelectorAll('details.phase')];
-    const status = document.getElementById('disclosure-status');
-    document.getElementById('expand').addEventListener('click', () => {
-      phases.forEach(phase => { phase.open = true; });
-      status.textContent = 'All eight phases expanded.';
-    });
-    document.getElementById('collapse').addEventListener('click', () => {
-      phases.forEach(phase => { phase.open = false; });
-      status.textContent = 'All eight phases collapsed.';
-    });
-    const revealHash = () => {
-      const id = decodeURIComponent(location.hash.slice(1));
-      const phase = phases.find(item => item.id === id);
-      if (phase) phase.open = true;
-    };
-    window.addEventListener('hashchange', revealHash);
-    revealHash();
-    let beforePrint = [];
-    window.addEventListener('beforeprint', () => {
-      beforePrint = phases.map(phase => phase.open);
-      phases.forEach(phase => { phase.open = true; });
-    });
-    window.addEventListener('afterprint', () => {
-      phases.forEach((phase, index) => { phase.open = beforePrint[index] ?? phase.open; });
-    });
-  })();
-</script>
-</body>
+      <section id="evidence" aria-labelledby="evidence-title">
+        <div class="section-title">
+          <span class="index">06</span>
+          <h2 id="evidence-title">Evidence and design decisions</h2>
+        </div>
+        <div class="decision">
+          <div>
+            <h3>Verified in the current source</h3>
+            <p>
+              The manifest and bridge expose a deliberately small API. File installation already stages copies and handles replacement failure. The app installs
+              the candidate before consent. Handler failures are printed to stderr. Timeout handling ends the host wait without sending a runtime cancellation.
+            </p>
+          </div>
+          <div>
+            <h3>Observed in earlier macOS QA</h3>
+            <p>
+              Happy-path commands, views, settings, live sources, link routing and sandbox denial probes passed. Command failures lacked visible feedback;
+              private windows showed plugin UI; update wording and fallback prompts needed work. These observations were not rerun for this planning artifact.
+            </p>
+          </div>
+          <div>
+            <h3>Recommended design</h3>
+            <p>
+              Retain v1, introduce opt-in vNext, use one host authorization contract, reuse CLI runtime/compiler code, and prove a dedicated restricted plugin
+              host before committing to it. Recovery and diagnostics precede subprocesses and UI replacement.
+            </p>
+          </div>
+          <div>
+            <h3>Decisions still requiring a design spike</h3>
+            <p>
+              Finalize the process/OS isolation model, trusted-executable policy, JS/TSX packaging contract, resource budgets, private-access UX, publisher
+              trust and signing-key custody. Resolve these before their dependent phase gates; no delivery dates are assumed.
+            </p>
+          </div>
+        </div>
+        <h3>Implementation anchors</h3>
+        <ol class="sources">
+          <li>
+            <a href="plugins.md">Current plugin documentation</a> and <a href="plugins/hello-bay/manifest.json">Hello Bay manifest</a>. Preserve the shipped
+            integration contract.
+          </li>
+          <li>
+            <a href="../crates/core/bay-plugins/src/manifest.rs">Manifest parser</a>, <a href="../crates/core/bay-plugins/src/protocol.rs">call validation</a>,
+            <a href="../crates/core/bay-plugins/src/files.rs">file staging and CSP</a>, and
+            <a href="../crates/core/bay-plugins/src/runtime.js">sandbox bridge</a>.
+          </li>
+          <li>
+            <a href="../crates/ui/bay-app/src/plugins/add.rs">Install and consent flow</a>,
+            <a href="../crates/ui/bay-app/src/plugins/run.rs">handler deadlines</a>,
+            <a href="../crates/ui/bay-app/src/plugins/mod.rs">lifecycle and error handling</a>, and
+            <a href="../crates/ui/bay-app/src/plugins/calls.rs">host call execution</a>.
+          </li>
+          <li>
+            <a href="../crates/app/bay-runtime/src/plugin_host.rs">Shared plugin state and page-context policy</a> and
+            <a href="../crates/app/bay-runtime/src/plugins_pane.rs">access summaries and Settings policy</a>.
+          </li>
+          <li>
+            <a href="../crates/tools/bay-cli/src/engine.rs">Existing QuickJS executor</a>,
+            <a href="../crates/tools/bay-cli/src/bundle.rs">compiler/bundling implementation</a>, and
+            <a href="../crates/tools/bay-cli/src/cdp.rs">CLI page-control plumbing</a>. Reuse implementation ideas without inheriting CLI authority.
+          </li>
+          <li>
+            <a href="../crates/app/bay-engine-api/src/lib.rs">Typed engine boundary</a>, <a href="../AGENTS.md">shared-desktop rules</a> and
+            <a href="releasing.md">release workflow</a>.
+          </li>
+        </ol>
+      </section>
+      <footer>
+        Planning artifact only. API names, new package paths and grants are proposed. This change adds no runtime capability and performs no release.
+      </footer>
+    </main>
+    <script>
+      (() => {
+        const phases = [...document.querySelectorAll("details.phase")];
+        const status = document.getElementById("disclosure-status");
+        document.getElementById("expand").addEventListener("click", () => {
+          phases.forEach((phase) => {
+            phase.open = true;
+          });
+          status.textContent = "All eight phases expanded.";
+        });
+        document.getElementById("collapse").addEventListener("click", () => {
+          phases.forEach((phase) => {
+            phase.open = false;
+          });
+          status.textContent = "All eight phases collapsed.";
+        });
+        const revealHash = () => {
+          const id = decodeURIComponent(location.hash.slice(1));
+          const phase = phases.find((item) => item.id === id);
+          if (phase) phase.open = true;
+        };
+        window.addEventListener("hashchange", revealHash);
+        revealHash();
+        let beforePrint = [];
+        window.addEventListener("beforeprint", () => {
+          beforePrint = phases.map((phase) => phase.open);
+          phases.forEach((phase) => {
+            phase.open = true;
+          });
+        });
+        window.addEventListener("afterprint", () => {
+          phases.forEach((phase, index) => {
+            phase.open = beforePrint[index] ?? phase.open;
+          });
+        });
+      })();
+    </script>
+  </body>
 </html>

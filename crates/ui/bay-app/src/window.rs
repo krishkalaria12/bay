@@ -857,20 +857,30 @@ impl BrowserWindow {
     }
 
     pub fn theme(&self, window: &Window, cx: &App) -> Rc<Theme> {
-        let mut theme = self.plain_theme(None, window, cx);
         let offset = self.motion.pager_offset();
-        if offset.abs() > 0.001 {
+        if offset.abs() <= 0.001 {
+            return self.plain_theme(None, window, cx);
+        }
+        // Between the two pages in view: the one nearer the shown space's, blended toward the next one out.
+        let near = offset.trunc() as isize;
+        let far = near + if offset > 0. { 1 } else { -1 };
+        let fraction = (offset - near as f64).abs();
+        let page = |d: isize| {
             let b = &self.shell.read(cx).store;
-            let neighbour = self
-                .motion
+            self.motion
                 .pager
                 .selected
-                .checked_add_signed(if offset > 0. { 1 } else { -1 })
-                .and_then(|i| b.space_order.get(i));
-            if let Some(space) = neighbour {
-                Rc::make_mut(&mut theme)
-                    .blend_backdrop(&self.space_theme(space, window, cx), offset.abs());
-            }
+                .checked_add_signed(d)
+                .and_then(|i| b.space_order.get(i))
+                .cloned()
+        };
+        let mut theme = match page(near).filter(|_| near != 0) {
+            Some(space) => self.space_theme(&space, window, cx),
+            None => self.plain_theme(None, window, cx),
+        };
+        if let Some(space) = page(far) {
+            Rc::make_mut(&mut theme)
+                .blend_backdrop(&self.space_theme(&space, window, cx), fraction);
         }
         theme
     }
@@ -1039,6 +1049,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_pager(cx);
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);

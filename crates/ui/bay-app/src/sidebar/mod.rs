@@ -371,7 +371,11 @@ fn header_tools(
     };
     let top = LIGHTS_Y - BUTTON / 2.;
     let room = crate::platform::caption::room();
-    let leading = if right {
+    // On the right, macOS centres the traffic lights in this header (window.rs's lights), so the toggle clears them
+    // as it does on the left; other desktops keep their caption buttons at the window's own edges.
+    let leading = if right && cfg!(target_os = "macos") {
+        crate::platform::caption::LIGHTS_WIDTH + 27.
+    } else if right {
         EDGE + BUTTON / 2.
     } else if room.left > 0. {
         room.left + 27.
