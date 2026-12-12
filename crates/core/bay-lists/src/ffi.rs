@@ -645,6 +645,30 @@ pub unsafe extern "C" fn bay_lists_webkit_rules(
     extra: *const c_char,
 ) -> *mut c_char {
     // SAFETY: as the caller's.
+    unsafe { webkit_json(directory, lists, extra, files::webkit_rules) }
+}
+
+/// WebKit rules in newline-separated arrays of up to 50,000 rules each.
+///
+/// # Safety
+/// Each argument must be null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_lists_webkit_rule_chunks(
+    directory: *const c_char,
+    lists: *const c_char,
+    extra: *const c_char,
+) -> *mut c_char {
+    // SAFETY: as the caller's.
+    unsafe { webkit_json(directory, lists, extra, files::webkit_rule_chunks) }
+}
+
+unsafe fn webkit_json(
+    directory: *const c_char,
+    lists: *const c_char,
+    extra: *const c_char,
+    encode: fn(&Path, &[ListSource], &str) -> String,
+) -> *mut c_char {
+    // SAFETY: as the caller's.
     let (Some(directory), sources, extra) = (
         unsafe { read(directory) },
         unsafe { sources_of(lists) },
@@ -652,7 +676,7 @@ pub unsafe extern "C" fn bay_lists_webkit_rules(
     ) else {
         return std::ptr::null_mut();
     };
-    give(files::webkit_rules(
+    give(encode(
         Path::new(&directory),
         &sources,
         &extra.unwrap_or_default(),

@@ -11,7 +11,6 @@ func registerWebKitServices() {
   MacServices.on("webkit.start") { _, reply in
     hub.events = { name, payload in MacServices.emit("webkit." + name, payload) }
     hub.downloads.removeLeftoverStaging()
-    WebKitContentRules.shared.start()
     reply(nil)
   }
   MacServices.on("webkit.resolvePermission") { args, reply in

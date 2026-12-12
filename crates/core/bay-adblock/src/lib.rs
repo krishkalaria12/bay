@@ -19,7 +19,7 @@ mod tracking;
 
 pub use blocker::{
     Blocker, Check, FilterList, ListCounts, PageResources, RequestMatch, TRUSTED_SCRIPTLETS,
-    content_blocking_rules, load_cached,
+    content_blocking_rule_chunks, content_blocking_rules, load_cached,
 };
 pub use modifiers::ResponseMatch;
 pub use preprocess::{Platform, preprocess, preprocess_for};

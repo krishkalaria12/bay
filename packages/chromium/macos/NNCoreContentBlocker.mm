@@ -405,12 +405,13 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   });
 }
 
-+ (void)webKitRules:(void (^)(NSString *_Nullable))completion {
++ (void)webKitRules:(void (^)(NSArray<NSString *> *_Nullable))completion {
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
   completion = [completion copy];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    NSString *rules = StringFrom(bay_lists_webkit_rules(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
-    dispatch_async(dispatch_get_main_queue(), ^{ completion(rules); });
+    NSString *rules = StringFrom(bay_lists_webkit_rule_chunks(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
+    NSArray<NSString *> *chunks = rules && !rules.length ? @[] : [rules componentsSeparatedByString:@"\n"];
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(chunks); });
   });
 }
 

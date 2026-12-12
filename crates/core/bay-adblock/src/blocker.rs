@@ -636,15 +636,30 @@ fn plain_engine(rules: &str) -> Engine {
 
 /// WebKit content-blocking rules for the lists, as a JSON array. WebKit compiles them itself.
 pub fn content_blocking_rules(lists: &str) -> String {
+    serde_json::to_string(&webkit_rules(lists)).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// One compact JSON array per line. Split the ordered rules before encoding
+/// so the host can compile each list without decoding the whole array again.
+pub fn content_blocking_rule_chunks(lists: &str, chunk_size: usize) -> String {
+    let rules = webkit_rules(lists);
+    let mut bytes = Vec::new();
+    for chunk in rules.chunks(chunk_size.max(1)) {
+        if !bytes.is_empty() {
+            bytes.push(b'\n');
+        }
+        serde_json::to_writer(&mut bytes, chunk).expect("WebKit rules serialize as JSON");
+    }
+    String::from_utf8(bytes).expect("JSON is UTF-8")
+}
+
+fn webkit_rules(lists: &str) -> Vec<adblock::content_blocking::CbRule> {
     let mut set = FilterSet::new(true);
-    // Only iOS turns lists into WebKit rules, so its `!#if` branches are the ones to keep.
     let lists = crate::preprocess_for(lists, crate::Platform::IosWebKit);
     set.add_filter_list(lists.into_owned(), ParseOptions::default());
-    let rules = set
-        .into_content_blocking()
+    set.into_content_blocking()
         .map(|(rules, _)| rules)
-        .unwrap_or_default();
-    serde_json::to_string(&rules).unwrap_or_else(|_| "[]".to_owned())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -662,6 +677,22 @@ mod tests {
             "image",
             "GET",
         )
+    }
+
+    #[test]
+    fn webkit_chunks_keep_the_same_rules_in_order() {
+        let expected: Vec<serde_json::Value> =
+            serde_json::from_str(&content_blocking_rules(LIST)).unwrap();
+        assert!(expected.len() > 2);
+        for size in [1, 2, 50_000] {
+            let encoded = content_blocking_rule_chunks(LIST, size);
+            let chunks: Vec<Vec<serde_json::Value>> = encoded
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(chunks.len(), expected.len().div_ceil(size));
+            assert_eq!(chunks.concat(), expected);
+        }
     }
 
     #[test]
