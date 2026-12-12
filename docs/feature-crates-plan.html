@@ -1,326 +1,1070 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="description" content="The plan for moving bay-app's features into their own crates, the way Settings moved into bay-settings.">
-  <title>Bay · Feature crates plan</title>
-  <style>
-    :root {
-      --paper: #f7f6f2; --ink: #1f262c; --muted: #5a646c; --rule: #cfd2cd; --panel: #eeede7;
-      --accent: #2d5b8a; --accent-soft: #e3ebf3; --warn: #8a5a00; --warn-soft: #f7eed8;
-      --done: #2f6b46; --code: #e9e8e1; --ring: #3a70a8;
-      --p1: #6f93b8; --p2: #3f6a96; --p3: #22466b; --stay: #b9bdb6; --gone: #7fa58b;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    }
-    @media (prefers-color-scheme: dark) { :root {
-      --paper: #161a1e; --ink: #e2e6e8; --muted: #a6b0b7; --rule: #3b4349; --panel: #1f252a;
-      --accent: #9cc2e8; --accent-soft: #1f2f3f; --warn: #eec27a; --warn-soft: #362d1c;
-      --done: #8fcca3; --code: #262d33; --ring: #9cc2e8;
-      --p1: #8fb2d6; --p2: #5f8bb8; --p3: #3d6690; --stay: #5b6268; --gone: #6f9c7e;
-    }}
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-    body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--sans); }
-    .page { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
-    a { color: var(--accent); text-underline-offset: 3px; }
-    :focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
-    .skip { position: absolute; left: 8px; top: -60px; background: var(--panel); padding: 8px 12px; }
-    .skip:focus { top: 8px; }
-    header { padding: 36px 0 22px; border-bottom: 2px solid var(--ink); }
-    .meta { display: flex; flex-wrap: wrap; gap: 6px 22px; font: 11px/1.5 var(--mono); color: var(--muted); }
-    h1 { font-size: clamp(30px, 4.6vw, 44px); line-height: 1.12; letter-spacing: -.035em; margin: 22px 0 14px; font-weight: 650; }
-    .lead { font-size: 18px; max-width: 780px; margin: 0 0 10px; }
-    nav { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 14px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
-    nav a { text-decoration: none; }
-    section { padding: 34px 0 8px; scroll-margin-top: 10px; }
-    .title { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
-    .num { font: 12px var(--mono); color: var(--accent); flex: none; }
-    h2 { margin: 0; font-size: 24px; letter-spacing: -.02em; line-height: 1.25; }
-    h3 { font-size: 16px; margin: 26px 0 8px; }
-    p { margin: 8px 0 14px; }
-    .read { max-width: 790px; }
-    .muted { color: var(--muted); }
-    code { font: .86em var(--mono); background: var(--code); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
-    ul, ol { padding-left: 22px; margin: 8px 0 16px; }
-    li { margin: 5px 0; }
-    .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 18px; margin: 18px 0; max-width: 790px; }
-    .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
-    .callout p { margin: 0; }
-    .wrap { overflow-x: auto; border-top: 1px solid var(--rule); margin: 10px 0 18px; }
-    table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.5; }
-    caption { text-align: left; color: var(--muted); font-size: 12px; padding: 10px 0; caption-side: top; }
-    th, td { text-align: left; vertical-align: top; padding: 10px; border-bottom: 1px solid var(--rule); }
-    th { background: var(--panel); font-weight: 650; white-space: nowrap; }
-    td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .id { font: 12px var(--mono); color: var(--accent); white-space: nowrap; }
-    .steps { min-width: 860px; }
-    .edges { min-width: 600px; }
-    .risks { min-width: 640px; }
-    .done { color: var(--done); font-weight: 650; }
-    /* The bar: bay-app's lines by where they go. */
-    .bar { display: flex; height: 34px; border-radius: 4px; overflow: hidden; margin: 14px 0 8px; border: 1px solid var(--rule); }
-    .bar span { display: block; height: 100%; }
-    .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; margin: 0 0 6px; padding: 0; list-style: none; }
-    .legend li { display: flex; align-items: center; gap: 8px; margin: 0; }
-    .sw { width: 12px; height: 12px; border-radius: 2px; flex: none; }
-    .order { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; margin: 16px 0; }
-    .order > div { padding: 14px 16px; border-right: 1px solid var(--rule); }
-    .order > div:last-child { border-right: 0; }
-    .order h3 { margin: 0 0 6px; font-size: 14px; }
-    .order .tag { font: 11px var(--mono); color: var(--accent); display: block; margin-bottom: 4px; }
-    .order ul { list-style: none; padding: 0; margin: 0; font-size: 13px; }
-    .order li { margin: 3px 0; }
-    .decisions { display: grid; gap: 0; border-top: 1px solid var(--rule); }
-    .decision { display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
-    .decision h3 { margin: 0 0 4px; font-size: 15px; }
-    .decision p { margin: 4px 0; }
-    .rec { font-size: 13px; }
-    .rec strong { color: var(--accent); }
-    .check li { list-style: none; position: relative; }
-    .check { padding-left: 26px; }
-    .check li::before { content: ""; position: absolute; left: -24px; top: 6px; width: 12px; height: 12px; border: 1.5px solid var(--muted); border-radius: 2px; }
-    footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 12px; }
-    @media (max-width: 760px) {
-      .page { padding: 0 16px 48px; }
-      .order { grid-template-columns: 1fr; }
-      .order > div { border-right: 0; border-bottom: 1px solid var(--rule); }
-      .order > div:last-child { border-bottom: 0; }
-      .decision { grid-template-columns: 1fr; gap: 2px; }
-    }
-  </style>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the plan</a>
-<div class="page">
-  <header>
-    <div class="meta">
-      <span>Bay · desktop architecture</span>
-      <span>Written 2026-12-12 against main at 327ca2934</span>
-      <span>Follows ARCHITECTURE.md › Splitting a feature out of bay-app</span>
-    </div>
-    <h1>Moving bay-app's features into their own crates</h1>
-    <p class="lead">The desktop now has 14 new feature crates and a shared <code>bay-host</code>. Browser chrome and host implementations remain in <code>bay-app</code>. The plugin runtime is the outstanding part of P1.5.</p>
-    <p class="muted">Line counts and coupling come from the source at the commit above. “Shell mentions” counts the word <code>Shell</code> in a module, which is a rough measure of how much of the app it reaches into.</p>
-  </header>
-
-  <nav aria-label="Sections">
-    <a href="#now">1 · Where things stand</a>
-    <a href="#shape">2 · What the code says</a>
-    <a href="#decisions">3 · Decisions first</a>
-    <a href="#foundation">4 · Phase 0</a>
-    <a href="#steps">5 · Phases 1–3</a>
-    <a href="#check">6 · Every split</a>
-    <a href="#risks">7 · Risks</a>
-    <a href="#stays">8 · What stays</a>
-  </nav>
-
-  <main id="main">
-    <section id="now" aria-labelledby="now-h">
-      <div class="title"><span class="num">01</span><h2 id="now-h">Where things stand</h2></div>
-      <div class="read">
-        <p><strong>Implementation update · 12 December 2026</strong></p>
-        <p>Rust source under <code>bay-app/src</code> fell from 87,021 lines to about 41,100. The feature crates contain no references to <code>Shell</code>. All seven reverse dependencies have been removed. Windows, Linux and macOS share the same feature adapters.</p>
-        <p><strong>Remaining work</strong> · The plugin toolbar and panel are in <code>bay-plugins-ui</code>. Once <code>feat/plugin-platform</code> merges, reconcile its installation and runtime changes with the new views. The existing runtime files remain under <code>bay-app/src/plugins</code> to avoid moving files under active development.</p>
-        <p><strong>Verification</strong> · At <code>602592306</code>, 1,354 workspace tests passed and six were ignored. The rebuilt macOS app passed 47 offscreen checks, including all 17 Settings panes. Both workspace Clippy configurations, Windows and Linux cross-checks, formatting, layer checks and header checks passed.</p>
-        <p><strong>Incremental builds</strong> · After touching Import, <code>cargo build -p bay-app</code> took 29.35 s before the split and 25.86 s after. The app bundle took 19.20 s before and 24.55 s after. We measured each command once per revision, at <code>327ca2934</code> and <code>602592306</code>. The mixed results give no reliable evidence of a speedup.</p>
-        <p>The remaining sections preserve the original estimates and rollout criteria. Settings was the first feature extracted.</p>
-      </div>
-      <div class="wrap">
-        <table>
-          <caption>Settings extraction on main</caption>
-          <thead><tr><th>Commit</th><th>What it did</th></tr></thead>
-          <tbody>
-            <tr><td class="id">59afe734f</td><td>Moved Settings decisions that don't need GPUI (keep-awake sites, link rules, space stats, Live Folders text) into <code>bay-runtime</code>, with tests.</td></tr>
-            <tr><td class="id">f44827ede</td><td>Moved the shared page controls, design tokens and animation clock into <code>bay-widgets</code>.</td></tr>
-            <tr><td class="id">ca2847738</td><td>Moved the caption buttons, accessibility state and Tidy model status into <code>bay-platform</code>.</td></tr>
-            <tr><td class="id">ea46431fd</td><td>Added the <code>SettingsHost</code> trait. The app-feature panes (Sync, Live Folders, Plugins, Boosts, terminal) moved to bay-app's <code>settings_host</code>. The window registry moved off <code>Shell</code>.</td></tr>
-            <tr><td class="id">56bdbd2b2</td><td>Moved Settings into <code>crates/ui/bay-settings</code>.</td></tr>
-            <tr><td class="id">327ca2934</td><td>Documented the pattern in ARCHITECTURE.md.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h3>Original estimate by phase</h3>
-      <div class="bar" role="img" aria-label="Of 87,021 lines: Phase 1 moves 19,790, Phase 2 moves 22,075, Phase 3 moves 5,652, and 39,504 stay in bay-app.">
-        <span style="width:22.74%;background:var(--p1)"></span>
-        <span style="width:25.37%;background:var(--p2)"></span>
-        <span style="width:6.50%;background:var(--p3)"></span>
-        <span style="width:45.39%;background:var(--stay)"></span>
-      </div>
-      <ul class="legend">
-        <li><span class="sw" style="background:var(--p1)"></span>Phase 1 · 19,790</li>
-        <li><span class="sw" style="background:var(--p2)"></span>Phase 2 · 22,075</li>
-        <li><span class="sw" style="background:var(--p3)"></span>Phase 3 · 5,652</li>
-        <li><span class="sw" style="background:var(--stay)"></span>Stays in bay-app · 39,504</li>
-      </ul>
-      <p class="muted read">Each feature's host implementation adds some lines back to bay-app, the way <code>settings_host</code> did (3,610 lines). So expect bay-app to end near 40k, not lower.</p>
-    </section>
-
-    <section id="shape" aria-labelledby="shape-h">
-      <div class="title"><span class="num">02</span><h2 id="shape-h">What the code says</h2></div>
-      <div class="read">
-        <p>The dependency that breaks a split runs <em>from</em> a feature <em>to</em> the app. The other direction is fine: bay-app can depend on every feature crate, the way it depends on bay-settings. Three findings follow from that.</p>
-        <ol>
-          <li><strong>Motion, dialogs and toasts don't need to move.</strong> <code>motion.rs</code> is the window asking each feature whether it is animating, and bay-app can keep asking once those features are crates. <code>prompts</code> (2,613 lines) and <code>toast</code> stay in bay-app as services that features call through the host. Settings already does this with <code>confirm</code> and <code>dialog</code>.</li>
-          <li><strong>Eleven features form one dependency cycle</strong> of about 33k lines: pages, library, boosts, easel, sharing, capture, media, plugins, live, extensions and the command bar. Most edges holding it together are thin. Cutting the 7 edges below (12 references in total) turns it into an order you can split one step at a time.</li>
-          <li><strong>Features use a few app services again and again.</strong> Across the 17 features, the most-used app paths are <code>app::Shell</code> (29 uses in 14 features), <code>app::update_store</code> (15 in 9), <code>app::data_dir</code> (11 in 8), <code>window::BrowserWindow</code> (19 in 8), <code>toast</code> (31 in 4) and the confirm and prompt dialogs. These belong in one shared host trait, not repeated in each feature's trait.</li>
-        </ol>
-      </div>
-      <div class="wrap">
-        <table class="edges">
-          <caption>The thin edges to cut in Phase 0. Each one goes through the host, or its shared piece moves down into bay-widgets or bay-runtime.</caption>
-          <thead><tr><th>From</th><th>To</th><th class="n">References</th><th>Why cut this one</th></tr></thead>
-          <tbody>
-            <tr><td>pages</td><td>library</td><td class="n">1</td><td>library → pages has 22 references; keep that direction.</td></tr>
-            <tr><td>pages</td><td>easel</td><td class="n">1</td><td>easel → pages (2) and easel → library (21) point the other way.</td></tr>
-            <tr><td>pages</td><td>command_bar</td><td class="n">2</td><td>The command bar sits near the top; pages should sit near the bottom.</td></tr>
-            <tr><td>library</td><td>capture</td><td class="n">1</td><td>capture → library has 5 references; keep that direction.</td></tr>
-            <tr><td>media</td><td>command_bar</td><td class="n">1</td><td>Leaves media with no feature dependencies.</td></tr>
-            <tr><td>plugins</td><td>live</td><td class="n">4</td><td>live → plugins (4) is the other half of a two-way pair. Plugins should sit below live, extensions, the command bar and the space panel.</td></tr>
-            <tr><td>plugins</td><td>extensions</td><td class="n">2</td><td>Same pair shape as plugins ↔ live: extensions → plugins (2) stays.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="muted read">library, boosts, easel and sharing reference each other heavily (boosts → library 24, easel → library 21), so the plan moves them as one crate instead of cutting those edges (decision D3).</p>
-    </section>
-
-    <section id="decisions" aria-labelledby="dec-h">
-      <div class="title"><span class="num">03</span><h2 id="dec-h">Architecture decisions</h2></div>
-      <p class="read">The implementation follows D1–D5. Features that only need shared services use AppHost directly.</p>
-      <div class="decisions">
-        <div class="decision"><span class="id">D1</span><div>
-          <h3>One shared host trait, or a full trait per feature?</h3>
-          <p>Without a shared trait, every feature trait would repeat the store, store edits, the engine, the data folder, toasts and dialogs.</p>
-          <p class="rec"><strong>Adopted ·</strong> a small <code>bay-host</code> crate (ui layer) with an <code>AppHost</code> trait for those shared services. Each feature trait extends it (<code>trait LibraryHost: AppHost</code>). <code>SettingsHost</code> extends it.</p>
-        </div></div>
-        <div class="decision"><span class="id">D2</span><div>
-          <h3>Crate names when a core crate already has the name</h3>
-          <p><code>bay-import</code>, <code>bay-plugins</code> and <code>bay-live</code> already exist in <code>crates/core</code>.</p>
-          <p class="rec"><strong>Adopted ·</strong> add <code>-ui</code> only on a collision: <code>bay-import-ui</code>, <code>bay-plugins-ui</code>, <code>bay-live-ui</code>. Everything else keeps the feature's name (<code>bay-pages</code>, <code>bay-media</code>).</p>
-        </div></div>
-        <div class="decision"><span class="id">D3</span><div>
-          <h3>Move library, boosts, easel and sharing together?</h3>
-          <p>They reference each other heavily; cutting those edges would mean rewriting real code paths.</p>
-          <p class="rec"><strong>Adopted ·</strong> one crate, <code>bay-library</code> (8,990 lines). Split it later if it earns that.</p>
-        </div></div>
-        <div class="decision"><span class="id">D4</span><div>
-          <h3>Where does the chrome stop?</h3>
-          <p>The sidebar (7,736 lines) depends on 26 other modules, and the site toolbar (4,488) is used by 22.</p>
-          <p class="rec"><strong>Adopted ·</strong> the window, sidebar, site toolbar, tab strip, card, commands and menus stay in bay-app as the browser's own chrome. Splitting them is not in this plan.</p>
-        </div></div>
-        <div class="decision"><span class="id">D5</span><div>
-          <h3>Can one feature crate depend on another?</h3>
-          <p class="rec"><strong>Adopted ·</strong> yes, when the dependency runs one way (for example, <code>bay-capture</code> depending on <code>bay-library</code>). A dependency in the other direction goes through the host. Cargo rejects cycles, so a mistake fails the build.</p>
-        </div></div>
-      </div>
-    </section>
-
-    <section id="foundation" aria-labelledby="f-h">
-      <div class="title"><span class="num">04</span><h2 id="f-h">Phase 0 · Foundation</h2></div>
-      <p class="read">No feature leaves bay-app in this phase. It makes the later moves mechanical.</p>
-      <div class="wrap">
-        <table class="steps">
-          <thead><tr><th>Step</th><th>Work</th><th>Done when</th></tr></thead>
-          <tbody>
-            <tr><td class="id">F1</td><td>Measure incremental build time for bay-app today: touch one feature file, then time <code>cargo build -p bay-app</code> and <code>scripts/gpui/build-app.sh</code>. The Settings split was not measured.</td><td>29.35 s for cargo build and 19.20 s for the app bundle at 327ca2934. Each run followed a touch of the Import module.</td></tr>
-            <tr><td class="id">F2</td><td>Move the GPUI helpers features borrow from the chrome into <code>bay-widgets</code>: <code>motion::now</code> (34 uses; it is already <code>bay_widgets::clock::now</code>), the motion probe (22 uses), <code>site::popover</code>, <code>copy_text</code>, <code>fade_text</code>, <code>quoted</code>, <code>sidebar::space_glyph</code>, <code>tab_title</code>, <code>window::layout</code> constants, <code>card::NoPreview</code>. Check that each needs only GPUI and the theme.</td><td>No feature imports these from <code>window</code>, <code>site</code>, <code>sidebar</code>, <code>card</code> or <code>motion</code>.</td></tr>
-            <tr><td class="id">F3</td><td>Create <code>bay-host</code> with <code>AppHost</code> (D1): store, store edits and observe, engine calls, site icons, the data folder, toasts, confirm and prompt dialogs, opening a Settings pane, running a command, moving a tab to a space, telemetry. bay-app implements it once over <code>Shell</code>. Move <code>SettingsHost</code> onto it.</td><td>bay-settings uses <code>AppHost</code> for the shared services; its smoke walk passes.</td></tr>
-            <tr><td class="id">F4</td><td>Settle how a feature draws inside a browser window. Today 8 features add methods to <code>BrowserWindow</code>. A crate can't do that, so the feature exposes a view, or a function that takes the window id, the theme and its host, and the window calls it. Prove the approach on the first Phase 1 crate before repeating it.</td><td>The approach written into ARCHITECTURE.md's splitting section.</td></tr>
-            <tr><td class="id">F5</td><td>Cut the 7 thin edges in the table above.</td><td>The 11-feature group has no cycles: re-running the dependency check shows the order in Phases 1–2.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="steps" aria-labelledby="s-h">
-      <div class="title"><span class="num">05</span><h2 id="s-h">Phases 1–3 · The splits, in dependency order</h2></div>
-      <p class="read">Each phase's crates depend only on earlier phases, shared crates and the host. Within a phase the listed order is a suggestion; steps in the same phase don't depend on each other unless the “Needs” column says so.</p>
-      <div class="order" aria-label="Phase overview">
-        <div><span class="tag">Phase 0</span><h3>Foundation</h3><ul><li>Baseline build time</li><li>Helpers → bay-widgets</li><li>bay-host · AppHost</li><li>Window-view approach</li><li>Cut 7 edges</li></ul></div>
-        <div><span class="tag">Phase 1 · 19,790 lines</span><h3>Leaves</h3><ul><li>bay-import-ui</li><li>bay-new-tab</li><li>bay-calendar</li><li>bay-pages</li><li>bay-plugins-ui</li><li>bay-media</li><li>bay-space-panel</li></ul></div>
-        <div><span class="tag">Phase 2 · 22,075 lines</span><h3>The library group and its dependants</h3><ul><li>bay-library</li><li>bay-capture</li><li>bay-live-ui</li><li>bay-extensions</li><li>bay-command-bar</li></ul></div>
-        <div><span class="tag">Phase 3 · 5,652 lines</span><h3>Built on those</h3><ul><li>bay-onboarding</li><li>bay-translate</li></ul></div>
-      </div>
-
-      <div class="wrap">
-        <table class="steps">
-          <caption>Implementation status. Lines and Shell references are original counts. Needs lists current direct dependencies on other feature crates.</caption>
-          <thead><tr><th>Step</th><th>Crate</th><th>Modules</th><th class="n">Lines</th><th class="n">Original Shell mentions</th><th>Needs</th><th>Notes</th></tr></thead>
-          <tbody>
-            <tr><td class="id">S0</td><td>bay-settings</td><td>settings</td><td class="n">11,933</td><td class="n">0</td><td>—</td><td><span class="done">Done</span> · SettingsHost extends AppHost.</td></tr>
-            <tr><td class="id">P1.1</td><td>bay-import-ui</td><td>import</td><td class="n">3,993</td><td class="n">7</td><td>—</td><td><span class="done">Done</span> · Import owns its window, flow, native service registration and browser icons.</td></tr>
-            <tr><td class="id">P1.2</td><td>bay-new-tab</td><td>new_tab</td><td class="n">1,834</td><td class="n">1</td><td>bay-import-ui</td><td><span class="done">Done</span> · New Tab draws with a window ID, theme and shared host.</td></tr>
-            <tr><td class="id">P1.3</td><td>bay-calendar</td><td>calendar</td><td class="n">1,295</td><td class="n">2</td><td>bay-new-tab</td><td><span class="done">Done</span> · CalendarWindow supplies the sidebar anchor and hover controls.</td></tr>
-            <tr><td class="id">P1.4</td><td>bay-pages</td><td>pages</td><td class="n">5,022</td><td class="n">36</td><td>bay-import-ui, bay-new-tab</td><td><span class="done">Done</span> · History, Downloads and Bookmarks use PagesHost for app actions.</td></tr>
-            <tr><td class="id">P1.5</td><td>bay-plugins-ui</td><td>plugins</td><td class="n">1,851</td><td class="n">4</td><td>—</td><td>Partial · Toolbar and panel extracted. Runtime and installation await the plugin branch merge (R3).</td></tr>
-            <tr><td class="id">P1.6</td><td>bay-media</td><td>media</td><td class="n">3,738</td><td class="n">68</td><td>—</td><td><span class="done">Done</span> · MediaContext borrows browser state for engine events. The host supplies tab icons.</td></tr>
-            <tr><td class="id">P1.7</td><td>bay-space-panel</td><td>space_panel</td><td class="n">2,057</td><td class="n">7</td><td>bay-settings</td><td><span class="done">Done</span> · The panel borrows the Settings toggle and receives plugin themes through the host.</td></tr>
-            <tr><td class="id">P2.1</td><td>bay-library</td><td>library, boosts, easel, sharing</td><td class="n">8,990</td><td class="n">80</td><td>bay-pages</td><td><span class="done">Done</span> · Library, Boosts, Easels and sharing move together. Capture actions go through LibraryHost.</td></tr>
-            <tr><td class="id">P2.2</td><td>bay-capture</td><td>capture</td><td class="n">2,675</td><td class="n">38</td><td>bay-library, bay-media</td><td><span class="done">Done</span> · Capture owns markup and quote cards. The app handles quote completion.</td></tr>
-            <tr><td class="id">P2.3</td><td>bay-live-ui</td><td>live</td><td class="n">4,259</td><td class="n">29</td><td>bay-new-tab</td><td><span class="done">Done</span> · The host supplies plugin sources and the icon picker. The secret queue lives in bay-platform.</td></tr>
-            <tr><td class="id">P2.4</td><td>bay-extensions</td><td>extensions</td><td class="n">3,077</td><td class="n">9</td><td>bay-media</td><td><span class="done">Done</span> · The app supplies live pages and plugin buttons.</td></tr>
-            <tr><td class="id">P2.5</td><td>bay-command-bar</td><td>command_bar</td><td class="n">3,074</td><td class="n">3</td><td>bay-library, bay-pages</td><td><span class="done">Done</span> · Suggestion ranking and destination matching live in bay-runtime. The app runs plugin actions.</td></tr>
-            <tr><td class="id">P3.1</td><td>bay-onboarding</td><td>onboarding</td><td class="n">4,754</td><td class="n">10</td><td>bay-import-ui</td><td><span class="done">Done</span> · The setup flow uses Import directly and requests toasts through AppHost.</td></tr>
-            <tr><td class="id">P3.2</td><td>bay-translate</td><td>translate</td><td class="n">898</td><td class="n">19</td><td>—</td><td><span class="done">Done</span> · Translation uses the host for toasts and browser operations.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="check" aria-labelledby="c-h">
-      <div class="title"><span class="num">06</span><h2 id="c-h">What every split must pass</h2></div>
-      <div class="read">
-        <p>The original plan called for one commit per step. The implementation grouped the portable logic separately and integrated the interdependent views together. Use <code>git mv</code> so history follows the files, and run <code>/simplify</code> before each code commit.</p>
-        <ul class="check">
-          <li>Decisions that don't need GPUI are in <code>bay-runtime</code>, with tests. The crate can't be unit-tested: through bay-platform it links the engine, so it gets <code>[lib] test = false</code>.</li>
-          <li><code>cargo check -p &lt;crate&gt;</code> passes on its own, and the crate never names <code>Shell</code>.</li>
-          <li><code>cargo fmt --check --all</code>, workspace clippy (also with <code>--features bay-app/chromium-host-tests</code>), <code>cargo test --workspace</code> and <code>cargo xtask check</code> pass. The xtask layer count goes up by one.</li>
-          <li>bay-app passes clippy for Windows (<code>cargo xwin</code>) and Linux (the Chromium sysroot env).</li>
-          <li>The rebuilt app passes a hidden harness walk of the feature (offscreen guard; the harness ignores a request already waiting at startup, so retry the first one).</li>
-          <li>ARCHITECTURE.md's ui row lists the new crate. Its debt line still gives an honest line count for bay-app.</li>
-          <li>Incremental build time measured again against the F1 baseline.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section id="risks" aria-labelledby="r-h">
-      <div class="title"><span class="num">07</span><h2 id="r-h">Risks</h2></div>
-      <div class="wrap">
-        <table class="risks">
-          <thead><tr><th>Risk</th><th>What could go wrong</th><th>How the plan handles it</th></tr></thead>
-          <tbody>
-            <tr><td class="id">R1</td><td>Features drawing inside the window (8 add methods to <code>BrowserWindow</code>) are harder to turn around than Settings was. Settings was its own window.</td><td>F4 proves one approach on the first crate before it's repeated.</td></tr>
-            <tr><td class="id">R2</td><td>A feature host trait grows as large as <code>Shell</code>, which just moves the coupling.</td><td>The shared services live in <code>AppHost</code> once. If a feature trait passes about 30 methods, treat that as a sign the feature belongs in the chrome (D4).</td></tr>
-            <tr><td class="id">R3</td><td>Other sessions' branches conflict with the moves. <code>feat/plugin-platform</code> branches from ea46431fd and changes plugins.</td><td>Move plugins (P1.5) after that branch merges. Check open branches before each step.</td></tr>
-            <tr><td class="id">R4</td><td>Build times vary with cache state and machine load.</td><td>The rollout measured the baseline and the integrated result. Repeat the measurements under comparable cache conditions before drawing performance conclusions.</td></tr>
-            <tr><td class="id">R5</td><td>Less test coverage: engine-linked crates aren't unit-tested.</td><td>Moving decisions into <code>bay-runtime</code> comes first in every step.</td></tr>
-            <tr><td class="id">R6</td><td>The Windows or Linux builds break where the Mac build doesn't.</td><td>Cross-check clippy at every step, not at the end of a phase.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="stays" aria-labelledby="st-h">
-      <div class="title"><span class="num">08</span><h2 id="st-h">What stays in bay-app</h2></div>
-      <div class="read">
-        <p>About 39.5k lines, plus each feature's host implementation:</p>
-        <ul>
-          <li><strong>The chrome:</strong> <code>app</code> (Shell), <code>window</code>, <code>sidebar</code>, <code>site</code>, <code>tab_strip</code>, <code>card</code>, <code>commands</code>, <code>menu_bar</code>, <code>toolbar_actions</code>, <code>tab_switcher</code>, <code>motion</code>, <code>little_bay</code>, <code>peek</code>.</li>
-          <li><strong>Services features reach through the host:</strong> <code>prompts</code>, <code>toast</code>, <code>icon_grid</code>, <code>engine</code>, <code>telemetry</code>, <code>updates</code>, <code>kill_switches</code>, <code>desktop</code>, <code>mac</code>.</li>
-          <li><strong>App glue:</strong> <code>settings_host</code> and the new hosts, plus <code>sync</code>, <code>cli</code>, <code>page_engines</code>, <code>tidy</code> (Mac-only), <code>ask</code>, <code>host_hooks</code>, and the dev probes.</li>
-        </ul>
-        <div class="callout">
-          <p>Not in this plan: splitting the sidebar or site toolbar (D4), the phone apps, the engine, and performance work. Pushing and nightlies follow the usual rules in AGENTS.md.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="The plan for moving bay-app's features into their own crates, the way Settings moved into bay-settings." />
+    <title>Bay · Feature crates plan</title>
+    <style>
+      :root {
+        --paper: #f7f6f2;
+        --ink: #1f262c;
+        --muted: #5a646c;
+        --rule: #cfd2cd;
+        --panel: #eeede7;
+        --accent: #2d5b8a;
+        --accent-soft: #e3ebf3;
+        --warn: #8a5a00;
+        --warn-soft: #f7eed8;
+        --done: #2f6b46;
+        --code: #e9e8e1;
+        --ring: #3a70a8;
+        --p1: #6f93b8;
+        --p2: #3f6a96;
+        --p3: #22466b;
+        --stay: #b9bdb6;
+        --gone: #7fa58b;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #161a1e;
+          --ink: #e2e6e8;
+          --muted: #a6b0b7;
+          --rule: #3b4349;
+          --panel: #1f252a;
+          --accent: #9cc2e8;
+          --accent-soft: #1f2f3f;
+          --warn: #eec27a;
+          --warn-soft: #362d1c;
+          --done: #8fcca3;
+          --code: #262d33;
+          --ring: #9cc2e8;
+          --p1: #8fb2d6;
+          --p2: #5f8bb8;
+          --p3: #3d6690;
+          --stay: #5b6268;
+          --gone: #6f9c7e;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 15px/1.65 var(--sans);
+      }
+      .page {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 0 24px 64px;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 3px solid var(--ring);
+        outline-offset: 3px;
+      }
+      .skip {
+        position: absolute;
+        left: 8px;
+        top: -60px;
+        background: var(--panel);
+        padding: 8px 12px;
+      }
+      .skip:focus {
+        top: 8px;
+      }
+      header {
+        padding: 36px 0 22px;
+        border-bottom: 2px solid var(--ink);
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 22px;
+        font: 11px/1.5 var(--mono);
+        color: var(--muted);
+      }
+      h1 {
+        font-size: clamp(30px, 4.6vw, 44px);
+        line-height: 1.12;
+        letter-spacing: -0.035em;
+        margin: 22px 0 14px;
+        font-weight: 650;
+      }
+      .lead {
+        font-size: 18px;
+        max-width: 780px;
+        margin: 0 0 10px;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--rule);
+        font-size: 13px;
+      }
+      nav a {
+        text-decoration: none;
+      }
+      section {
+        padding: 34px 0 8px;
+        scroll-margin-top: 10px;
+      }
+      .title {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        margin-bottom: 14px;
+      }
+      .num {
+        font: 12px var(--mono);
+        color: var(--accent);
+        flex: none;
+      }
+      h2 {
+        margin: 0;
+        font-size: 24px;
+        letter-spacing: -0.02em;
+        line-height: 1.25;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 26px 0 8px;
+      }
+      p {
+        margin: 8px 0 14px;
+      }
+      .read {
+        max-width: 790px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      code {
+        font: 0.86em var(--mono);
+        background: var(--code);
+        padding: 1px 4px;
+        border-radius: 3px;
+        overflow-wrap: anywhere;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+        margin: 8px 0 16px;
+      }
+      li {
+        margin: 5px 0;
+      }
+      .callout {
+        border-left: 3px solid var(--accent);
+        background: var(--accent-soft);
+        padding: 12px 18px;
+        margin: 18px 0;
+        max-width: 790px;
+      }
+      .callout.warn {
+        border-color: var(--warn);
+        background: var(--warn-soft);
+      }
+      .callout p {
+        margin: 0;
+      }
+      .wrap {
+        overflow-x: auto;
+        border-top: 1px solid var(--rule);
+        margin: 10px 0 18px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      caption {
+        text-align: left;
+        color: var(--muted);
+        font-size: 12px;
+        padding: 10px 0;
+        caption-side: top;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 10px;
+        border-bottom: 1px solid var(--rule);
+      }
+      th {
+        background: var(--panel);
+        font-weight: 650;
+        white-space: nowrap;
+      }
+      td.n,
+      th.n {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .id {
+        font: 12px var(--mono);
+        color: var(--accent);
+        white-space: nowrap;
+      }
+      .steps {
+        min-width: 860px;
+      }
+      .edges {
+        min-width: 600px;
+      }
+      .risks {
+        min-width: 640px;
+      }
+      .done {
+        color: var(--done);
+        font-weight: 650;
+      }
+      /* The bar: bay-app's lines by where they go. */
+      .bar {
+        display: flex;
+        height: 34px;
+        border-radius: 4px;
+        overflow: hidden;
+        margin: 14px 0 8px;
+        border: 1px solid var(--rule);
+      }
+      .bar span {
+        display: block;
+        height: 100%;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 20px;
+        font-size: 13px;
+        margin: 0 0 6px;
+        padding: 0;
+        list-style: none;
+      }
+      .legend li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+      }
+      .sw {
+        width: 12px;
+        height: 12px;
+        border-radius: 2px;
+        flex: none;
+      }
+      .order {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        overflow: hidden;
+        margin: 16px 0;
+      }
+      .order > div {
+        padding: 14px 16px;
+        border-right: 1px solid var(--rule);
+      }
+      .order > div:last-child {
+        border-right: 0;
+      }
+      .order h3 {
+        margin: 0 0 6px;
+        font-size: 14px;
+      }
+      .order .tag {
+        font: 11px var(--mono);
+        color: var(--accent);
+        display: block;
+        margin-bottom: 4px;
+      }
+      .order ul {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        font-size: 13px;
+      }
+      .order li {
+        margin: 3px 0;
+      }
+      .decisions {
+        display: grid;
+        gap: 0;
+        border-top: 1px solid var(--rule);
+      }
+      .decision {
+        display: grid;
+        grid-template-columns: 52px 1fr;
+        gap: 12px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      .decision h3 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      .decision p {
+        margin: 4px 0;
+      }
+      .rec {
+        font-size: 13px;
+      }
+      .rec strong {
+        color: var(--accent);
+      }
+      .check li {
+        list-style: none;
+        position: relative;
+      }
+      .check {
+        padding-left: 26px;
+      }
+      .check li::before {
+        content: "";
+        position: absolute;
+        left: -24px;
+        top: 6px;
+        width: 12px;
+        height: 12px;
+        border: 1.5px solid var(--muted);
+        border-radius: 2px;
+      }
+      footer {
+        margin-top: 40px;
+        padding-top: 14px;
+        border-top: 1px solid var(--rule);
+        color: var(--muted);
+        font-size: 12px;
+      }
+      @media (max-width: 760px) {
+        .page {
+          padding: 0 16px 48px;
+        }
+        .order {
+          grid-template-columns: 1fr;
+        }
+        .order > div {
+          border-right: 0;
+          border-bottom: 1px solid var(--rule);
+        }
+        .order > div:last-child {
+          border-bottom: 0;
+        }
+        .decision {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the plan</a>
+    <div class="page">
+      <header>
+        <div class="meta">
+          <span>Bay · desktop architecture</span>
+          <span>Written 2026-12-12 against main at 327ca2934</span>
+          <span>Follows ARCHITECTURE.md › Splitting a feature out of bay-app</span>
         </div>
-      </div>
-    </section>
-  </main>
+        <h1>Moving bay-app's features into their own crates</h1>
+        <p class="lead">
+          The desktop now has 14 new feature crates and a shared <code>bay-host</code>. Browser chrome and host implementations remain in <code>bay-app</code>.
+          The plugin runtime is the outstanding part of P1.5.
+        </p>
+        <p class="muted">
+          Line counts and coupling come from the source at the commit above. “Shell mentions” counts the word <code>Shell</code> in a module, which is a rough
+          measure of how much of the app it reaches into.
+        </p>
+      </header>
 
-  <footer>Measured from the source at 327ca2934: module sizes, <code>Shell</code> mentions and <code>crate::&lt;module&gt;</code> references between bay-app's modules. Re-run the measurement before each phase; the numbers move as the code does.</footer>
-</div>
-</body>
+      <nav aria-label="Sections">
+        <a href="#now">1 · Where things stand</a>
+        <a href="#shape">2 · What the code says</a>
+        <a href="#decisions">3 · Decisions first</a>
+        <a href="#foundation">4 · Phase 0</a>
+        <a href="#steps">5 · Phases 1–3</a>
+        <a href="#check">6 · Every split</a>
+        <a href="#risks">7 · Risks</a>
+        <a href="#stays">8 · What stays</a>
+      </nav>
+
+      <main id="main">
+        <section id="now" aria-labelledby="now-h">
+          <div class="title">
+            <span class="num">01</span>
+            <h2 id="now-h">Where things stand</h2>
+          </div>
+          <div class="read">
+            <p><strong>Implementation update · 12 December 2026</strong></p>
+            <p>
+              Rust source under <code>bay-app/src</code> fell from 87,021 lines to about 41,100. The feature crates contain no references to <code>Shell</code>.
+              All seven reverse dependencies have been removed. Windows, Linux and macOS share the same feature adapters.
+            </p>
+            <p>
+              <strong>Remaining work</strong> · The plugin toolbar and panel are in <code>bay-plugins-ui</code>. Once <code>feat/plugin-platform</code> merges,
+              reconcile its installation and runtime changes with the new views. The existing runtime files remain under <code>bay-app/src/plugins</code> to
+              avoid moving files under active development.
+            </p>
+            <p>
+              <strong>Verification</strong> · At <code>602592306</code>, 1,354 workspace tests passed and six were ignored. The rebuilt macOS app passed 47
+              offscreen checks, including all 17 Settings panes. Both workspace Clippy configurations, Windows and Linux cross-checks, formatting, layer checks
+              and header checks passed.
+            </p>
+            <p>
+              <strong>Incremental builds</strong> · After touching Import, <code>cargo build -p bay-app</code> took 29.35 s before the split and 25.86 s after.
+              The app bundle took 19.20 s before and 24.55 s after. We measured each command once per revision, at <code>327ca2934</code> and
+              <code>602592306</code>. The mixed results give no reliable evidence of a speedup.
+            </p>
+            <p>The remaining sections preserve the original estimates and rollout criteria. Settings was the first feature extracted.</p>
+          </div>
+          <div class="wrap">
+            <table>
+              <caption>
+                Settings extraction on main
+              </caption>
+              <thead>
+                <tr>
+                  <th>Commit</th>
+                  <th>What it did</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="id">59afe734f</td>
+                  <td>
+                    Moved Settings decisions that don't need GPUI (keep-awake sites, link rules, space stats, Live Folders text) into <code>bay-runtime</code>,
+                    with tests.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="id">f44827ede</td>
+                  <td>Moved the shared page controls, design tokens and animation clock into <code>bay-widgets</code>.</td>
+                </tr>
+                <tr>
+                  <td class="id">ca2847738</td>
+                  <td>Moved the caption buttons, accessibility state and Tidy model status into <code>bay-platform</code>.</td>
+                </tr>
+                <tr>
+                  <td class="id">ea46431fd</td>
+                  <td>
+                    Added the <code>SettingsHost</code> trait. The app-feature panes (Sync, Live Folders, Plugins, Boosts, terminal) moved to bay-app's
+                    <code>settings_host</code>. The window registry moved off <code>Shell</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="id">56bdbd2b2</td>
+                  <td>Moved Settings into <code>crates/ui/bay-settings</code>.</td>
+                </tr>
+                <tr>
+                  <td class="id">327ca2934</td>
+                  <td>Documented the pattern in ARCHITECTURE.md.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Original estimate by phase</h3>
+          <div
+            class="bar"
+            role="img"
+            aria-label="Of 87,021 lines: Phase 1 moves 19,790, Phase 2 moves 22,075, Phase 3 moves 5,652, and 39,504 stay in bay-app."
+          >
+            <span style="width: 22.74%; background: var(--p1)"></span>
+            <span style="width: 25.37%; background: var(--p2)"></span>
+            <span style="width: 6.5%; background: var(--p3)"></span>
+            <span style="width: 45.39%; background: var(--stay)"></span>
+          </div>
+          <ul class="legend">
+            <li><span class="sw" style="background: var(--p1)"></span>Phase 1 · 19,790</li>
+            <li><span class="sw" style="background: var(--p2)"></span>Phase 2 · 22,075</li>
+            <li><span class="sw" style="background: var(--p3)"></span>Phase 3 · 5,652</li>
+            <li><span class="sw" style="background: var(--stay)"></span>Stays in bay-app · 39,504</li>
+          </ul>
+          <p class="muted read">
+            Each feature's host implementation adds some lines back to bay-app, the way <code>settings_host</code> did (3,610 lines). So expect bay-app to end
+            near 40k, not lower.
+          </p>
+        </section>
+
+        <section id="shape" aria-labelledby="shape-h">
+          <div class="title">
+            <span class="num">02</span>
+            <h2 id="shape-h">What the code says</h2>
+          </div>
+          <div class="read">
+            <p>
+              The dependency that breaks a split runs <em>from</em> a feature <em>to</em> the app. The other direction is fine: bay-app can depend on every
+              feature crate, the way it depends on bay-settings. Three findings follow from that.
+            </p>
+            <ol>
+              <li>
+                <strong>Motion, dialogs and toasts don't need to move.</strong> <code>motion.rs</code> is the window asking each feature whether it is
+                animating, and bay-app can keep asking once those features are crates. <code>prompts</code> (2,613 lines) and <code>toast</code> stay in bay-app
+                as services that features call through the host. Settings already does this with <code>confirm</code> and <code>dialog</code>.
+              </li>
+              <li>
+                <strong>Eleven features form one dependency cycle</strong> of about 33k lines: pages, library, boosts, easel, sharing, capture, media, plugins,
+                live, extensions and the command bar. Most edges holding it together are thin. Cutting the 7 edges below (12 references in total) turns it into
+                an order you can split one step at a time.
+              </li>
+              <li>
+                <strong>Features use a few app services again and again.</strong> Across the 17 features, the most-used app paths are
+                <code>app::Shell</code> (29 uses in 14 features), <code>app::update_store</code> (15 in 9), <code>app::data_dir</code> (11 in 8),
+                <code>window::BrowserWindow</code> (19 in 8), <code>toast</code> (31 in 4) and the confirm and prompt dialogs. These belong in one shared host
+                trait, not repeated in each feature's trait.
+              </li>
+            </ol>
+          </div>
+          <div class="wrap">
+            <table class="edges">
+              <caption>
+                The thin edges to cut in Phase 0. Each one goes through the host, or its shared piece moves down into bay-widgets or bay-runtime.
+              </caption>
+              <thead>
+                <tr>
+                  <th>From</th>
+                  <th>To</th>
+                  <th class="n">References</th>
+                  <th>Why cut this one</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>pages</td>
+                  <td>library</td>
+                  <td class="n">1</td>
+                  <td>library → pages has 22 references; keep that direction.</td>
+                </tr>
+                <tr>
+                  <td>pages</td>
+                  <td>easel</td>
+                  <td class="n">1</td>
+                  <td>easel → pages (2) and easel → library (21) point the other way.</td>
+                </tr>
+                <tr>
+                  <td>pages</td>
+                  <td>command_bar</td>
+                  <td class="n">2</td>
+                  <td>The command bar sits near the top; pages should sit near the bottom.</td>
+                </tr>
+                <tr>
+                  <td>library</td>
+                  <td>capture</td>
+                  <td class="n">1</td>
+                  <td>capture → library has 5 references; keep that direction.</td>
+                </tr>
+                <tr>
+                  <td>media</td>
+                  <td>command_bar</td>
+                  <td class="n">1</td>
+                  <td>Leaves media with no feature dependencies.</td>
+                </tr>
+                <tr>
+                  <td>plugins</td>
+                  <td>live</td>
+                  <td class="n">4</td>
+                  <td>
+                    live → plugins (4) is the other half of a two-way pair. Plugins should sit below live, extensions, the command bar and the space panel.
+                  </td>
+                </tr>
+                <tr>
+                  <td>plugins</td>
+                  <td>extensions</td>
+                  <td class="n">2</td>
+                  <td>Same pair shape as plugins ↔ live: extensions → plugins (2) stays.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted read">
+            library, boosts, easel and sharing reference each other heavily (boosts → library 24, easel → library 21), so the plan moves them as one crate
+            instead of cutting those edges (decision D3).
+          </p>
+        </section>
+
+        <section id="decisions" aria-labelledby="dec-h">
+          <div class="title">
+            <span class="num">03</span>
+            <h2 id="dec-h">Architecture decisions</h2>
+          </div>
+          <p class="read">The implementation follows D1–D5. Features that only need shared services use AppHost directly.</p>
+          <div class="decisions">
+            <div class="decision">
+              <span class="id">D1</span>
+              <div>
+                <h3>One shared host trait, or a full trait per feature?</h3>
+                <p>Without a shared trait, every feature trait would repeat the store, store edits, the engine, the data folder, toasts and dialogs.</p>
+                <p class="rec">
+                  <strong>Adopted ·</strong> a small <code>bay-host</code> crate (ui layer) with an <code>AppHost</code> trait for those shared services. Each
+                  feature trait extends it (<code>trait LibraryHost: AppHost</code>). <code>SettingsHost</code> extends it.
+                </p>
+              </div>
+            </div>
+            <div class="decision">
+              <span class="id">D2</span>
+              <div>
+                <h3>Crate names when a core crate already has the name</h3>
+                <p><code>bay-import</code>, <code>bay-plugins</code> and <code>bay-live</code> already exist in <code>crates/core</code>.</p>
+                <p class="rec">
+                  <strong>Adopted ·</strong> add <code>-ui</code> only on a collision: <code>bay-import-ui</code>, <code>bay-plugins-ui</code>,
+                  <code>bay-live-ui</code>. Everything else keeps the feature's name (<code>bay-pages</code>, <code>bay-media</code>).
+                </p>
+              </div>
+            </div>
+            <div class="decision">
+              <span class="id">D3</span>
+              <div>
+                <h3>Move library, boosts, easel and sharing together?</h3>
+                <p>They reference each other heavily; cutting those edges would mean rewriting real code paths.</p>
+                <p class="rec"><strong>Adopted ·</strong> one crate, <code>bay-library</code> (8,990 lines). Split it later if it earns that.</p>
+              </div>
+            </div>
+            <div class="decision">
+              <span class="id">D4</span>
+              <div>
+                <h3>Where does the chrome stop?</h3>
+                <p>The sidebar (7,736 lines) depends on 26 other modules, and the site toolbar (4,488) is used by 22.</p>
+                <p class="rec">
+                  <strong>Adopted ·</strong> the window, sidebar, site toolbar, tab strip, card, commands and menus stay in bay-app as the browser's own chrome.
+                  Splitting them is not in this plan.
+                </p>
+              </div>
+            </div>
+            <div class="decision">
+              <span class="id">D5</span>
+              <div>
+                <h3>Can one feature crate depend on another?</h3>
+                <p class="rec">
+                  <strong>Adopted ·</strong> yes, when the dependency runs one way (for example, <code>bay-capture</code> depending on
+                  <code>bay-library</code>). A dependency in the other direction goes through the host. Cargo rejects cycles, so a mistake fails the build.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="foundation" aria-labelledby="f-h">
+          <div class="title">
+            <span class="num">04</span>
+            <h2 id="f-h">Phase 0 · Foundation</h2>
+          </div>
+          <p class="read">No feature leaves bay-app in this phase. It makes the later moves mechanical.</p>
+          <div class="wrap">
+            <table class="steps">
+              <thead>
+                <tr>
+                  <th>Step</th>
+                  <th>Work</th>
+                  <th>Done when</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="id">F1</td>
+                  <td>
+                    Measure incremental build time for bay-app today: touch one feature file, then time <code>cargo build -p bay-app</code> and
+                    <code>scripts/gpui/build-app.sh</code>. The Settings split was not measured.
+                  </td>
+                  <td>29.35 s for cargo build and 19.20 s for the app bundle at 327ca2934. Each run followed a touch of the Import module.</td>
+                </tr>
+                <tr>
+                  <td class="id">F2</td>
+                  <td>
+                    Move the GPUI helpers features borrow from the chrome into <code>bay-widgets</code>: <code>motion::now</code> (34 uses; it is already
+                    <code>bay_widgets::clock::now</code>), the motion probe (22 uses), <code>site::popover</code>, <code>copy_text</code>,
+                    <code>fade_text</code>, <code>quoted</code>, <code>sidebar::space_glyph</code>, <code>tab_title</code>,
+                    <code>window::layout</code> constants, <code>card::NoPreview</code>. Check that each needs only GPUI and the theme.
+                  </td>
+                  <td>No feature imports these from <code>window</code>, <code>site</code>, <code>sidebar</code>, <code>card</code> or <code>motion</code>.</td>
+                </tr>
+                <tr>
+                  <td class="id">F3</td>
+                  <td>
+                    Create <code>bay-host</code> with <code>AppHost</code> (D1): store, store edits and observe, engine calls, site icons, the data folder,
+                    toasts, confirm and prompt dialogs, opening a Settings pane, running a command, moving a tab to a space, telemetry. bay-app implements it
+                    once over <code>Shell</code>. Move <code>SettingsHost</code> onto it.
+                  </td>
+                  <td>bay-settings uses <code>AppHost</code> for the shared services; its smoke walk passes.</td>
+                </tr>
+                <tr>
+                  <td class="id">F4</td>
+                  <td>
+                    Settle how a feature draws inside a browser window. Today 8 features add methods to <code>BrowserWindow</code>. A crate can't do that, so
+                    the feature exposes a view, or a function that takes the window id, the theme and its host, and the window calls it. Prove the approach on
+                    the first Phase 1 crate before repeating it.
+                  </td>
+                  <td>The approach written into ARCHITECTURE.md's splitting section.</td>
+                </tr>
+                <tr>
+                  <td class="id">F5</td>
+                  <td>Cut the 7 thin edges in the table above.</td>
+                  <td>The 11-feature group has no cycles: re-running the dependency check shows the order in Phases 1–2.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="steps" aria-labelledby="s-h">
+          <div class="title">
+            <span class="num">05</span>
+            <h2 id="s-h">Phases 1–3 · The splits, in dependency order</h2>
+          </div>
+          <p class="read">
+            Each phase's crates depend only on earlier phases, shared crates and the host. Within a phase the listed order is a suggestion; steps in the same
+            phase don't depend on each other unless the “Needs” column says so.
+          </p>
+          <div class="order" aria-label="Phase overview">
+            <div>
+              <span class="tag">Phase 0</span>
+              <h3>Foundation</h3>
+              <ul>
+                <li>Baseline build time</li>
+                <li>Helpers → bay-widgets</li>
+                <li>bay-host · AppHost</li>
+                <li>Window-view approach</li>
+                <li>Cut 7 edges</li>
+              </ul>
+            </div>
+            <div>
+              <span class="tag">Phase 1 · 19,790 lines</span>
+              <h3>Leaves</h3>
+              <ul>
+                <li>bay-import-ui</li>
+                <li>bay-new-tab</li>
+                <li>bay-calendar</li>
+                <li>bay-pages</li>
+                <li>bay-plugins-ui</li>
+                <li>bay-media</li>
+                <li>bay-space-panel</li>
+              </ul>
+            </div>
+            <div>
+              <span class="tag">Phase 2 · 22,075 lines</span>
+              <h3>The library group and its dependants</h3>
+              <ul>
+                <li>bay-library</li>
+                <li>bay-capture</li>
+                <li>bay-live-ui</li>
+                <li>bay-extensions</li>
+                <li>bay-command-bar</li>
+              </ul>
+            </div>
+            <div>
+              <span class="tag">Phase 3 · 5,652 lines</span>
+              <h3>Built on those</h3>
+              <ul>
+                <li>bay-onboarding</li>
+                <li>bay-translate</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="wrap">
+            <table class="steps">
+              <caption>
+                Implementation status. Lines and Shell references are original counts. Needs lists current direct dependencies on other feature crates.
+              </caption>
+              <thead>
+                <tr>
+                  <th>Step</th>
+                  <th>Crate</th>
+                  <th>Modules</th>
+                  <th class="n">Lines</th>
+                  <th class="n">Original Shell mentions</th>
+                  <th>Needs</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="id">S0</td>
+                  <td>bay-settings</td>
+                  <td>settings</td>
+                  <td class="n">11,933</td>
+                  <td class="n">0</td>
+                  <td>—</td>
+                  <td><span class="done">Done</span> · SettingsHost extends AppHost.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.1</td>
+                  <td>bay-import-ui</td>
+                  <td>import</td>
+                  <td class="n">3,993</td>
+                  <td class="n">7</td>
+                  <td>—</td>
+                  <td><span class="done">Done</span> · Import owns its window, flow, native service registration and browser icons.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.2</td>
+                  <td>bay-new-tab</td>
+                  <td>new_tab</td>
+                  <td class="n">1,834</td>
+                  <td class="n">1</td>
+                  <td>bay-import-ui</td>
+                  <td><span class="done">Done</span> · New Tab draws with a window ID, theme and shared host.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.3</td>
+                  <td>bay-calendar</td>
+                  <td>calendar</td>
+                  <td class="n">1,295</td>
+                  <td class="n">2</td>
+                  <td>bay-new-tab</td>
+                  <td><span class="done">Done</span> · CalendarWindow supplies the sidebar anchor and hover controls.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.4</td>
+                  <td>bay-pages</td>
+                  <td>pages</td>
+                  <td class="n">5,022</td>
+                  <td class="n">36</td>
+                  <td>bay-import-ui, bay-new-tab</td>
+                  <td><span class="done">Done</span> · History, Downloads and Bookmarks use PagesHost for app actions.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.5</td>
+                  <td>bay-plugins-ui</td>
+                  <td>plugins</td>
+                  <td class="n">1,851</td>
+                  <td class="n">4</td>
+                  <td>—</td>
+                  <td>Partial · Toolbar and panel extracted. Runtime and installation await the plugin branch merge (R3).</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.6</td>
+                  <td>bay-media</td>
+                  <td>media</td>
+                  <td class="n">3,738</td>
+                  <td class="n">68</td>
+                  <td>—</td>
+                  <td><span class="done">Done</span> · MediaContext borrows browser state for engine events. The host supplies tab icons.</td>
+                </tr>
+                <tr>
+                  <td class="id">P1.7</td>
+                  <td>bay-space-panel</td>
+                  <td>space_panel</td>
+                  <td class="n">2,057</td>
+                  <td class="n">7</td>
+                  <td>bay-settings</td>
+                  <td><span class="done">Done</span> · The panel borrows the Settings toggle and receives plugin themes through the host.</td>
+                </tr>
+                <tr>
+                  <td class="id">P2.1</td>
+                  <td>bay-library</td>
+                  <td>library, boosts, easel, sharing</td>
+                  <td class="n">8,990</td>
+                  <td class="n">80</td>
+                  <td>bay-pages</td>
+                  <td><span class="done">Done</span> · Library, Boosts, Easels and sharing move together. Capture actions go through LibraryHost.</td>
+                </tr>
+                <tr>
+                  <td class="id">P2.2</td>
+                  <td>bay-capture</td>
+                  <td>capture</td>
+                  <td class="n">2,675</td>
+                  <td class="n">38</td>
+                  <td>bay-library, bay-media</td>
+                  <td><span class="done">Done</span> · Capture owns markup and quote cards. The app handles quote completion.</td>
+                </tr>
+                <tr>
+                  <td class="id">P2.3</td>
+                  <td>bay-live-ui</td>
+                  <td>live</td>
+                  <td class="n">4,259</td>
+                  <td class="n">29</td>
+                  <td>bay-new-tab</td>
+                  <td><span class="done">Done</span> · The host supplies plugin sources and the icon picker. The secret queue lives in bay-platform.</td>
+                </tr>
+                <tr>
+                  <td class="id">P2.4</td>
+                  <td>bay-extensions</td>
+                  <td>extensions</td>
+                  <td class="n">3,077</td>
+                  <td class="n">9</td>
+                  <td>bay-media</td>
+                  <td><span class="done">Done</span> · The app supplies live pages and plugin buttons.</td>
+                </tr>
+                <tr>
+                  <td class="id">P2.5</td>
+                  <td>bay-command-bar</td>
+                  <td>command_bar</td>
+                  <td class="n">3,074</td>
+                  <td class="n">3</td>
+                  <td>bay-library, bay-pages</td>
+                  <td><span class="done">Done</span> · Suggestion ranking and destination matching live in bay-runtime. The app runs plugin actions.</td>
+                </tr>
+                <tr>
+                  <td class="id">P3.1</td>
+                  <td>bay-onboarding</td>
+                  <td>onboarding</td>
+                  <td class="n">4,754</td>
+                  <td class="n">10</td>
+                  <td>bay-import-ui</td>
+                  <td><span class="done">Done</span> · The setup flow uses Import directly and requests toasts through AppHost.</td>
+                </tr>
+                <tr>
+                  <td class="id">P3.2</td>
+                  <td>bay-translate</td>
+                  <td>translate</td>
+                  <td class="n">898</td>
+                  <td class="n">19</td>
+                  <td>—</td>
+                  <td><span class="done">Done</span> · Translation uses the host for toasts and browser operations.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="check" aria-labelledby="c-h">
+          <div class="title">
+            <span class="num">06</span>
+            <h2 id="c-h">What every split must pass</h2>
+          </div>
+          <div class="read">
+            <p>
+              The original plan called for one commit per step. The implementation grouped the portable logic separately and integrated the interdependent views
+              together. Use <code>git mv</code> so history follows the files, and run <code>/simplify</code> before each code commit.
+            </p>
+            <ul class="check">
+              <li>
+                Decisions that don't need GPUI are in <code>bay-runtime</code>, with tests. The crate can't be unit-tested: through bay-platform it links the
+                engine, so it gets <code>[lib] test = false</code>.
+              </li>
+              <li><code>cargo check -p &lt;crate&gt;</code> passes on its own, and the crate never names <code>Shell</code>.</li>
+              <li>
+                <code>cargo fmt --check --all</code>, workspace clippy (also with <code>--features bay-app/chromium-host-tests</code>),
+                <code>cargo test --workspace</code> and <code>cargo xtask check</code> pass. The xtask layer count goes up by one.
+              </li>
+              <li>bay-app passes clippy for Windows (<code>cargo xwin</code>) and Linux (the Chromium sysroot env).</li>
+              <li>
+                The rebuilt app passes a hidden harness walk of the feature (offscreen guard; the harness ignores a request already waiting at startup, so retry
+                the first one).
+              </li>
+              <li>ARCHITECTURE.md's ui row lists the new crate. Its debt line still gives an honest line count for bay-app.</li>
+              <li>Incremental build time measured again against the F1 baseline.</li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="risks" aria-labelledby="r-h">
+          <div class="title">
+            <span class="num">07</span>
+            <h2 id="r-h">Risks</h2>
+          </div>
+          <div class="wrap">
+            <table class="risks">
+              <thead>
+                <tr>
+                  <th>Risk</th>
+                  <th>What could go wrong</th>
+                  <th>How the plan handles it</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="id">R1</td>
+                  <td>
+                    Features drawing inside the window (8 add methods to <code>BrowserWindow</code>) are harder to turn around than Settings was. Settings was
+                    its own window.
+                  </td>
+                  <td>F4 proves one approach on the first crate before it's repeated.</td>
+                </tr>
+                <tr>
+                  <td class="id">R2</td>
+                  <td>A feature host trait grows as large as <code>Shell</code>, which just moves the coupling.</td>
+                  <td>
+                    The shared services live in <code>AppHost</code> once. If a feature trait passes about 30 methods, treat that as a sign the feature belongs
+                    in the chrome (D4).
+                  </td>
+                </tr>
+                <tr>
+                  <td class="id">R3</td>
+                  <td>Other sessions' branches conflict with the moves. <code>feat/plugin-platform</code> branches from ea46431fd and changes plugins.</td>
+                  <td>Move plugins (P1.5) after that branch merges. Check open branches before each step.</td>
+                </tr>
+                <tr>
+                  <td class="id">R4</td>
+                  <td>Build times vary with cache state and machine load.</td>
+                  <td>
+                    The rollout measured the baseline and the integrated result. Repeat the measurements under comparable cache conditions before drawing
+                    performance conclusions.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="id">R5</td>
+                  <td>Less test coverage: engine-linked crates aren't unit-tested.</td>
+                  <td>Moving decisions into <code>bay-runtime</code> comes first in every step.</td>
+                </tr>
+                <tr>
+                  <td class="id">R6</td>
+                  <td>The Windows or Linux builds break where the Mac build doesn't.</td>
+                  <td>Cross-check clippy at every step, not at the end of a phase.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="stays" aria-labelledby="st-h">
+          <div class="title">
+            <span class="num">08</span>
+            <h2 id="st-h">What stays in bay-app</h2>
+          </div>
+          <div class="read">
+            <p>About 39.5k lines, plus each feature's host implementation:</p>
+            <ul>
+              <li>
+                <strong>The chrome:</strong> <code>app</code> (Shell), <code>window</code>, <code>sidebar</code>, <code>site</code>, <code>tab_strip</code>,
+                <code>card</code>, <code>commands</code>, <code>menu_bar</code>, <code>toolbar_actions</code>, <code>tab_switcher</code>, <code>motion</code>,
+                <code>little_bay</code>, <code>peek</code>.
+              </li>
+              <li>
+                <strong>Services features reach through the host:</strong> <code>prompts</code>, <code>toast</code>, <code>icon_grid</code>,
+                <code>engine</code>, <code>telemetry</code>, <code>updates</code>, <code>kill_switches</code>, <code>desktop</code>, <code>mac</code>.
+              </li>
+              <li>
+                <strong>App glue:</strong> <code>settings_host</code> and the new hosts, plus <code>sync</code>, <code>cli</code>, <code>page_engines</code>,
+                <code>tidy</code> (Mac-only), <code>ask</code>, <code>host_hooks</code>, and the dev probes.
+              </li>
+            </ul>
+            <div class="callout">
+              <p>
+                Not in this plan: splitting the sidebar or site toolbar (D4), the phone apps, the engine, and performance work. Pushing and nightlies follow the
+                usual rules in AGENTS.md.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        Measured from the source at 327ca2934: module sizes, <code>Shell</code> mentions and <code>crate::&lt;module&gt;</code> references between bay-app's
+        modules. Re-run the measurement before each phase; the numbers move as the code does.
+      </footer>
+    </div>
+  </body>
 </html>
