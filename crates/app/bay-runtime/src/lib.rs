@@ -61,6 +61,8 @@ pub mod plugin_policy;
 pub mod plugin_process;
 pub mod plugin_resources;
 pub mod plugin_tasks;
+pub mod plugin_viewport;
+pub mod plugin_views;
 pub mod plugins_pane;
 pub mod profile_cleanup;
 pub mod prompts;

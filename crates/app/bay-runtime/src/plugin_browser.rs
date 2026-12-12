@@ -16,17 +16,21 @@ const INVALID: &str = "Invalid browser action";
 const MAX_SNAPSHOT: usize = 120 * 1024;
 
 pub fn scope(b: &Browser) -> Result<(String, String), String> {
-    let window =
-        b.ui.focused_window_id
-            .as_ref()
-            .and_then(|id| b.windows.get(id))
-            .filter(|w| {
-                !w.incognito
-                    && w.private_context.is_none()
-                    && !w.is_small()
-                    && !is_incognito_space(&w.space_id)
-            })
-            .ok_or(STALE)?;
+    window_scope(b, b.ui.focused_window_id.as_deref().ok_or(STALE)?)
+}
+
+/// Resolve an existing attachment even while another window has focus.
+pub fn window_scope(b: &Browser, id: &str) -> Result<(String, String), String> {
+    let window = b
+        .windows
+        .get(id)
+        .filter(|w| {
+            !w.incognito
+                && w.private_context.is_none()
+                && !w.is_small()
+                && !is_incognito_space(&w.space_id)
+        })
+        .ok_or(STALE)?;
     let profile = profile_id_of(b.spaces.get(&window.space_id).ok_or(STALE)?);
     if is_incognito_space(profile) {
         return Err(STALE.into());
@@ -49,7 +53,12 @@ fn visible(b: &Browser, window: &str, profile: &str, tab: &Tab) -> bool {
         && (tab.url.is_empty() || web_address(&tab.url))
 }
 
-fn scoped_tab<'a>(b: &'a Browser, window: &str, profile: &str, id: &str) -> Option<&'a Tab> {
+pub(crate) fn scoped_tab<'a>(
+    b: &'a Browser,
+    window: &str,
+    profile: &str,
+    id: &str,
+) -> Option<&'a Tab> {
     b.tabs
         .get(id)
         .filter(|t| visible(b, window, profile, t) && b.list_ids(&t.space_id).contains(&t.id))

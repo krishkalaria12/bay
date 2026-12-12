@@ -16,6 +16,8 @@ pub const DOC: &str = "plugins.json";
 /// plugins.json: which plugins are on, their settings, which secrets are set (never their values) and what each keeps.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Saved {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub muted: BTreeMap<String, BTreeSet<String>>,
     /// Keep names until cleanup succeeds, including after a locked keychain or restart.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub removing: BTreeSet<String>,
@@ -49,6 +51,7 @@ impl Saved {
 
     /// Everything of a plugin, gone.
     pub fn forget(&mut self, id: &str) {
+        self.muted.remove(id);
         self.removing.remove(id);
         self.enabled.remove(id);
         self.settings.remove(id);
