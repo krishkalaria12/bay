@@ -62,6 +62,19 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
                         continue;
                     }
                     crate::plugins::purge_profile(&profile);
+                    let base = crate::plugins::resource_root();
+                    let key = profile.clone();
+                    let removed = cx
+                        .background_executor()
+                        .spawn(async move {
+                            base.and_then(|base| bay_plugins::disk::purge_profile(&base, &key))
+                        })
+                        .await;
+                    if removed.is_err() {
+                        eprintln!("bay: plugin data cleanup pending for profile {profile}");
+                        cx.update(|cx| cx.global_mut::<Cleanup>().failed.insert(profile));
+                        continue;
+                    }
                     profile
                 }
             };

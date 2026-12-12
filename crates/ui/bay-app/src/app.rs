@@ -2026,6 +2026,8 @@ impl Shell {
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
+                    cx.spawn(async move |_, cx| cx.update(crate::plugins::reload))
+                        .detach();
                     crate::sync::resume_after_quit();
                     crate::telemetry::resume_after_quit();
                     self.changed(cx);
@@ -2229,6 +2231,7 @@ impl Shell {
         self.quitting = true;
         crate::easel::flush(cx);
         crate::live::flush();
+        crate::plugins::shutdown();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();
         self.engine.write_bookmark_cache(&self.store);

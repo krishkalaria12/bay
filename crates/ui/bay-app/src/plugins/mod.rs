@@ -105,6 +105,7 @@ struct Model {
     running: BTreeMap<String, Running>,
     generation: u64,
     halted: bool,
+    deleting: BTreeSet<String>,
     secret_jobs: bay_platform::secret_queue::SecretQueue,
     secret_gens: BTreeMap<(String, String), u64>,
 }
@@ -121,6 +122,19 @@ pub fn root() -> Option<PathBuf> {
 /// Host-only approval journals, beside rather than inside Plugins.
 fn approvals() -> Option<PathBuf> {
     crate::app::data_dir().map(|dir| dir.root().join(bay_runtime::plugin_install::APPROVALS_DIR))
+}
+
+pub(crate) fn resource_root() -> Result<PathBuf, String> {
+    data_dir()
+        .map(|dir| dir.root().join("PluginData"))
+        .ok_or_else(|| "Plugin storage unavailable".into())
+}
+
+pub(crate) fn shutdown() {
+    let ids = MODEL.with_borrow(|m| m.running.keys().cloned().collect::<Vec<_>>());
+    for id in ids {
+        stop_one(&id, Status::Off, None);
+    }
 }
 
 fn secret_account(plugin: &str, key: &str) -> String {
@@ -195,6 +209,7 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
             .into_iter()
             .for_each(crate::platform::net::cancel_request);
         if let Some(instance) = live.portable {
+            instance.resources.stop();
             instance.host.stop();
         } else {
             services::call("plugins.stop", &json!({ "id": id }), |_| {});
@@ -226,7 +241,14 @@ fn current(id: &str, generation: u64) -> bool {
     })
 }
 
+fn removing(id: &str) -> bool {
+    MODEL.with_borrow(|m| m.saved.removing.contains(id))
+}
+
 fn start_one(manifest: Manifest, cx: &mut App) {
+    if removing(&manifest.id) {
+        return;
+    }
     let id = manifest.id.clone();
     if recovery::safe_mode() {
         return stop_one(&id, Status::Off, Some(recovery::PAUSED));
@@ -359,7 +381,13 @@ pub fn reload(cx: &mut App) {
                 m.running.get(&manifest.id).map(|p| p.manifest == manifest),
             )
         });
-        if !enabled {
+        if removing(&manifest.id) {
+            stop_one(
+                &manifest.id,
+                Status::Failed,
+                Some("Removal pending. Unlock the secret store and retry Remove."),
+            );
+        } else if !enabled {
             stop_one(&manifest.id, Status::Off, None);
         } else if halted {
             stop_one(&manifest.id, Status::Off, Some(HALTED));
@@ -681,6 +709,9 @@ fn manifest_of(id: &str) -> Result<Manifest, String> {
 
 /// Turns a plugin on (starting it with its current files, even if its manifest didn't change) or off.
 pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
+    if removing(id) {
+        return;
+    }
     if let Err(error) = change_saved(|saved| {
         saved.enabled.insert(id.to_owned(), enabled);
         Ok(())
@@ -694,6 +725,9 @@ pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
 
 /// Removes a plugin, its files, settings, secrets and storage (deletePlugin).
 pub fn delete(id: &str, cx: &mut App) {
+    if !bay_plugins::manifest::valid_id(id) || MODEL.with_borrow(|m| m.deleting.contains(id)) {
+        return;
+    }
     let keys = MODEL.with_borrow(|m| {
         m.saved
             .secrets
@@ -710,7 +744,7 @@ pub fn delete(id: &str, cx: &mut App) {
             .collect::<BTreeSet<_>>()
     });
     if let Err(error) = change_saved(|saved| {
-        saved.forget(id);
+        saved.begin_removal(id, &keys);
         Ok(())
     }) {
         eprintln!("bay: plugin {id} wasn't removed: {error}");
@@ -718,32 +752,54 @@ pub fn delete(id: &str, cx: &mut App) {
     }
     stop_one(id, Status::Off, None);
     let accounts = MODEL.with_borrow_mut(|m| {
-        let mut accounts = Vec::with_capacity(keys.len());
-        for key in keys {
-            *m.secret_gens
-                .entry((id.to_owned(), key.clone()))
-                .or_default() += 1;
-            accounts.push(secret_account(id, &key));
-        }
-        accounts
+        m.deleting.insert(id.to_owned());
+        keys.into_iter()
+            .map(|key| {
+                *m.secret_gens
+                    .entry((id.to_owned(), key.clone()))
+                    .or_default() += 1;
+                secret_account(id, &key)
+            })
+            .collect::<Vec<_>>()
     });
-    if !accounts.is_empty() {
-        let store = Secrets::for_process();
-        drop(secret_job(
-            move || {
-                for account in accounts {
-                    store.set_account(&account, None);
-                }
-            },
-            cx,
-        ));
-    }
-    if let Some((root, grants)) = root().zip(approvals())
-        && let Err(error) = bay_runtime::plugin_install::uninstall(&root, &grants, id)
-    {
-        eprintln!("bay: plugin {id} removal failed: {}", error.0);
-    }
-    reload(cx);
+    let answer = secret_job(
+        move || {
+            let store = Secrets::for_process();
+            accounts
+                .iter()
+                .all(|account| store.set_account(account, None))
+        },
+        cx,
+    );
+    let id = id.to_owned();
+    let base = resource_root();
+    cx.spawn(async move |cx| {
+        let cleared = answer.await == Ok(true);
+        let owner = id.clone();
+        let removed =
+            cleared
+                && cx
+                    .background_executor()
+                    .spawn(async move {
+                        base.and_then(|base| bay_plugins::disk::uninstall(&base, &owner))
+                    })
+                    .await
+                    .is_ok();
+        MODEL.with_borrow_mut(|m| m.deleting.remove(&id));
+        if removed
+            && change_saved(|saved| {
+                saved.forget(&id);
+                Ok(())
+            })
+            .is_ok()
+            && let Some((root, grants)) = root().zip(approvals())
+            && let Err(error) = bay_runtime::plugin_install::uninstall(&root, &grants, &id)
+        {
+            eprintln!("bay: plugin {id} removal failed: {}", error.0);
+        }
+        cx.update(reload);
+    })
+    .detach();
 }
 
 /// Saves a setting the person changed (setPluginSetting); the plugin hears its settings again.
@@ -770,6 +826,9 @@ pub fn set_setting(id: &str, key: &str, value: Value, cx: &mut App) -> Result<()
 /// Keeps a secret setting in the keychain; None forgets it (setPluginSecret).
 pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Result<(), String> {
     writable()?;
+    if removing(id) {
+        return Err("Removal pending".into());
+    }
     let manifest = manifest_of(id)?;
     if !manifest
         .settings

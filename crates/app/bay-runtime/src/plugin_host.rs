@@ -2,7 +2,7 @@
 //! pluginContext.ts): plugins.json's shape, how buttons, views and live sources are keyed, the page a command may see,
 //! and what a plugin's row says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bay_plugins::protocol::{LinkDecision, web_address};
 use bay_state::Browser;
@@ -16,6 +16,9 @@ pub const DOC: &str = "plugins.json";
 /// plugins.json: which plugins are on, their settings, which secrets are set (never their values) and what each keeps.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Saved {
+    /// Keep names until cleanup succeeds, including after a locked keychain or restart.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub removing: BTreeSet<String>,
     #[serde(default)]
     pub enabled: BTreeMap<String, bool>,
     #[serde(default)]
@@ -36,8 +39,17 @@ impl Saved {
         serde_json::from_value(Value::Object(fields))
     }
 
+    pub fn begin_removal(&mut self, id: &str, keys: &BTreeSet<String>) {
+        self.enabled.insert(id.to_owned(), false);
+        self.removing.insert(id.to_owned());
+        for key in keys {
+            self.mark_secret(id, key, true);
+        }
+    }
+
     /// Everything of a plugin, gone.
     pub fn forget(&mut self, id: &str) {
+        self.removing.remove(id);
         self.enabled.remove(id);
         self.settings.remove(id);
         self.secrets.remove(id);
@@ -320,5 +332,19 @@ mod tests {
             link_destination(&b, LinkDecision::LittleBay),
             Some(LinkDestination::LittleBay)
         );
+    }
+
+    #[test]
+    fn locked_store_removal_keeps_retry_keys_across_restart() {
+        let mut state = Saved::default();
+        state.enabled.insert("demo".into(), true);
+        state.begin_removal("demo", &BTreeSet::from(["@v2:token".into()]));
+        let saved = serde_json::to_string(&state).unwrap();
+        let mut retry = Saved::read(Some(&saved)).unwrap();
+        assert!(retry.removing.contains("demo"));
+        assert!(!retry.enabled["demo"]);
+        assert!(retry.secret_set("demo", "@v2:token"));
+        retry.forget("demo");
+        assert_eq!(retry, Saved::default());
     }
 }

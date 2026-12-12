@@ -1,16 +1,22 @@
 //! The desktop owns approvals, invocation identity and all effects. The child owns JS only.
 use super::*;
+#[path = "resources.rs"]
+mod resources;
 use bay_plugins::{capabilities::CapabilityKind as Kind, files::Package};
+use bay_runtime::plugin_resources::Resources;
 use bay_runtime::{
     plugin_install, plugin_policy as policy,
     plugin_process::{HostEvent, PluginHost, Turn},
 };
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) struct Instance {
-    pub(super) host: PluginHost,
+    pub(super) host: Arc<PluginHost>,
+    pub(super) resources: Arc<Resources>,
+    picker: Option<(u64, String)>,
     package: Package,
     scope: Option<(String, String)>,
     journal: policy::Journal,
@@ -51,7 +57,11 @@ pub(super) fn diagnostics(id: &str) -> Vec<String> {
         let Some(p) = m.running.get(id).and_then(|l| l.portable.as_ref()) else {
             return vec![];
         };
+        let (timers, workers, processes, streams) = p.resources.counts();
         let mut lines = vec![
+            format!(
+                "{timers} timers · {workers} workers · {processes} programs · {streams} streams"
+            ),
             format!("{} page attachments", usize::from(page::attached(id))),
             format!("{} KiB heap · {} denied calls", p.heap / 1024, p.denied),
             format!(
@@ -90,18 +100,38 @@ pub(super) fn start(
         &package,
     )
     .map_err(|e| e.0)?;
-    let (host, receiver) = PluginHost::spawn(&executable()?, generation, &source)?;
+
     let shell = MODEL
         .with_borrow(|m| m.shell.clone())
         .ok_or("Browser not ready")?;
     let scope = shell.read(cx).plugin_browser_scope().ok();
+    let resources = Arc::new(Resources::new(
+        package.manifest.clone(),
+        scope.as_ref().map_or("", |(_, profile)| profile.as_str()),
+        super::resource_root()?,
+        executable()?,
+    ));
+    let cleanup = resources.clone();
+    let (host, receiver) =
+        PluginHost::spawn_with_cleanup(&executable()?, generation, &source, move || {
+            cleanup.stop()
+        })?;
+    let events = resources.tasks.events();
+    let sensitive = package
+        .manifest
+        .capabilities
+        .iter()
+        .flatten()
+        .any(|c| c.kind == Kind::Secrets);
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     with_live(id, generation, |live| {
         live.portable = Some(Instance {
-            host,
+            host: Arc::new(host),
+            resources,
+            picker: None,
             package,
             scope,
             journal: policy::Journal::new(format!("{epoch}-{generation}")),
@@ -117,6 +147,15 @@ pub(super) fn start(
         })
     })
     .ok_or("Plugin stopped")?;
+    let owner = id.to_owned();
+    cx.spawn(async move |_| {
+        while let Ok(event) = events.recv().await {
+            if !resources::deliver(&owner, generation, event) {
+                break;
+            }
+        }
+    })
+    .detach();
     let id = id.to_owned();
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
@@ -135,7 +174,9 @@ pub(super) fn start(
                         with_live(&id, generation, |live| {
                             if let Some(p) = &mut live.portable {
                                 p.denied += 1;
-                                p.log(format!("{method}: {e}"));
+                                if !sensitive {
+                                    p.log(format!("{method}: {e}"));
+                                }
                             }
                         });
                     }
@@ -153,10 +194,21 @@ pub(super) fn start(
                     if turn.generation != generation {
                         continue;
                     }
+                    // A plugin can copy secrets into arbitrary logs and exception text.
+                    let error = error.map(|e| {
+                        if sensitive {
+                            "Plugin failed (private diagnostics)".into()
+                        } else {
+                            e
+                        }
+                    });
+                    if turn.user_activation {
+                        resources::finish_picker(&shell, &id, &turn, error.is_none(), cx);
+                    }
                     with_live(&id, generation, |live| {
                         if let Some(p) = &mut live.portable {
                             p.heap = heap_bytes;
-                            for line in logs {
+                            for line in logs.into_iter().filter(|_| !sensitive) {
                                 p.log(line);
                             }
                             if let Some(e) = &error {
@@ -334,6 +386,21 @@ async fn dispatch(
     if !valid(id, turn) || turn.kind == "tool" {
         return Err("Stale or delegated call".into());
     }
+    if matches!(
+        method.split_once('.').map(|p| p.0),
+        Some(
+            "files"
+                | "storage"
+                | "secrets"
+                | "clipboard"
+                | "network"
+                | "process"
+                | "workers"
+                | "timers"
+        )
+    ) {
+        return resources::dispatch(shell, id, turn, method, args, cx).await;
+    }
     let manifest = manifest_of(id)?;
     let name = args["name"].as_str().unwrap_or_default();
     match method {
@@ -491,7 +558,7 @@ pub(crate) async fn suggest(
 }
 
 /// Discard the process heap, queued callbacks, cursors, diagnostics and attachments.
-/// There is no persistent profile storage in the portable host.
+/// Profile deletion separately removes persisted data. History changes only invalidate live state.
 pub(crate) fn purge_profile(profile: &str) -> bool {
     let profile = if profile.is_empty() {
         bay_state::store::DEFAULT_SPACE_ID

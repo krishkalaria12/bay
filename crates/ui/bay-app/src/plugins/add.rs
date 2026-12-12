@@ -113,26 +113,58 @@ pub fn add(folder: &Path, cx: &mut App) {
         if !confirmed {
             return;
         }
-        // Stop before swapping the files. Persisted enable state is retained on update.
-        super::stop_one(&manifest.id, super::Status::Off, None);
-        match prepared.activate(
-            &root,
-            &approvals,
-            bay_runtime::plugin_install::ReviewDecision::Approved,
-        ) {
-            Ok(_) => {
-                if update {
+        let programs = manifest
+            .capabilities
+            .iter()
+            .flatten()
+            .filter_map(|cap| match &cap.scope {
+                bay_plugins::capabilities::Scope::Executable { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let activate = move |cx: &mut App| {
+            if super::removing(&manifest.id) {
+                let options = ConfirmOptions::new(
+                    "Removal pending",
+                    "Retry Remove in Settings before adding this plugin.",
+                    "OK",
+                );
+                return when_confirmed(options.within(SETTINGS), cx, |_| {});
+            }
+            // Stop before swapping the files. Persisted enable state is retained on update.
+            super::stop_one(&manifest.id, super::Status::Off, None);
+            match prepared.activate(
+                &root,
+                &approvals,
+                bay_runtime::plugin_install::ReviewDecision::Approved,
+            ) {
+                Ok(_) => {
+                    if update {
+                        super::reload(cx);
+                    } else {
+                        super::set_enabled(&manifest.id, true, cx);
+                    }
+                }
+                Err(error) => {
                     super::reload(cx);
-                } else {
-                    super::set_enabled(&manifest.id, true, cx);
+                    let options =
+                        ConfirmOptions::new("Bay couldn't activate the plugin", &error.0, "OK");
+                    when_confirmed(options.within(SETTINGS), cx, |_| {});
                 }
             }
-            Err(error) => {
-                super::reload(cx);
-                let options =
-                    ConfirmOptions::new("Bay couldn't activate the plugin", &error.0, "OK");
-                when_confirmed(options.within(SETTINGS), cx, |_| {});
-            }
+        };
+        if programs.is_empty() {
+            activate(cx);
+        } else {
+            let options = ConfirmOptions::new(
+                "Trust this plugin to run programs?",
+                &format!(
+                    "These programs run outside the plugin sandbox with your permissions. They can change files, access the network and launch other programs, even without corresponding plugin grants. Only continue if you trust the plugin and these programs.\n\n{programs}"
+                ),
+                "Trust Programs",
+            );
+            when_confirmed(options.within(SETTINGS), cx, activate);
         }
     });
 }
