@@ -87,7 +87,8 @@ Object.freeze((exchange, write) => {
 
   const mounted = new Map();
   // A window can close without an explicit unmount from the plugin.
-  localListener("ui.disposed")(({ windowId, slot }) => {
+  const onDisposed = localListener("ui.disposed");
+  onDisposed(({ windowId, slot }) => {
     mounted.delete(stringify([windowId, slot]));
   });
   let nextAction = 0;
@@ -125,6 +126,7 @@ Object.freeze((exchange, write) => {
       mount,
       unmount,
       onResult: localListener("ui.result"),
+      onDisposed,
     }),
     integrations: resource("integrations", ["register"]),
     storage: resource("storage", ["get", "set", "delete", "version", "migrate", "rollback", "append", "log"]),

@@ -101,6 +101,12 @@ bay.storage.migrate({ values: {} });
 
 bay.ui.mount({ slot: "root", mode: "replace", windowId: "a", view: { type: "viewport", tabId: "first" } });
 bay.ui.mount({ slot: "left", mode: "append", view: { type: "toggle", label: "Show", action: (checked) => !checked } });
+bay.ui.element("column", { style: { background: "#1A2244", gap: 8, align: "start", grow: true } });
+bay.ui.element("text", { text: "Ready", style: { foreground: "#CCDDFF", fontSize: 20, bold: true } });
+// @ts-expect-error native pages are laid out by the host
+bay.ui.element("viewport", { tabId: "first", style: { width: 70 } });
+// @ts-expect-error styles never position content above the browser
+bay.ui.element("row", { style: { position: "absolute" } });
 bay.ui.onResult(({ id, value }) => [id, value]);
 bay.ui.shortcut({ name: "ctrl-alt-shift-k", command: "show" });
 bay.integrations.register({ origin: "https://example.org", world: "ISOLATED", script: "page.js" });

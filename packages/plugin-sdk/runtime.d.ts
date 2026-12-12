@@ -116,11 +116,27 @@ export interface Resources {
 }
 
 export type ViewColor = "text" | "muted" | "accent" | "success" | "warning" | "danger";
+/** Layout dimensions are whole logical pixels. Colors are opaque #RRGGBB. */
+export interface ViewStyle {
+  background?: `#${string}`;
+  foreground?: `#${string}`;
+  padding?: number;
+  gap?: number;
+  radius?: number;
+  fontSize?: number;
+  bold?: boolean;
+  width?: number;
+  height?: number;
+  grow?: boolean;
+  align?: "start" | "center";
+  justify?: "between" | "center";
+}
+type WithStyle = { style?: ViewStyle };
 type Common = { key?: string; color?: ViewColor; animate?: "fade" | "pulse" };
 type Widget = { label: string; active?: boolean; detail?: string; action?: Handler<null> };
 type Shape = { type: "rect" | "circle"; x: number; y: number; width: number; height: number; color: ViewColor };
 type Fields = {
-  input: { label: string; value?: string; placeholder?: string; action: Handler<string> };
+  input: { label: string; value?: string; placeholder?: string; clearOnSubmit?: boolean; action: Handler<string> };
   toggle: { label: string; checked?: boolean; action: Handler<boolean> };
   image: { label: string; data: Base64; width: number; height: number };
   canvas: { width: number; height: number; shapes: Shape[] };
@@ -131,10 +147,11 @@ type Layout = "row" | "column" | "list";
 type WidgetType = "tab" | "tile" | "group" | "folder" | "hover";
 export type NativeView = Common &
   (
-    | { type: Layout; children: NativeView[] }
-    | { type: "text" | "markdown"; text: string }
-    | ({ type: WidgetType } & Widget)
-    | ({ type: "button"; action: Handler<null> } & Widget)
+    | ({ type: "row" | "column"; children: NativeView[] } & WithStyle)
+    | { type: "list"; children: NativeView[] }
+    | ({ type: "text" | "markdown"; text: string } & WithStyle)
+    | ({ type: WidgetType } & Widget & WithStyle)
+    | ({ type: "button"; action: Handler<null> } & Widget & WithStyle)
     | { [K in keyof Fields]: { type: K } & Fields[K] }[keyof Fields]
   );
 type TextContent = string | number | (string | number)[];
@@ -142,15 +159,15 @@ type LabelOrChildren = { label: string; children?: never } | { children: TextCon
 type TextOrChildren = { text: string; children?: never } | { children: TextContent; text?: never };
 type Child = NativeView | null | boolean | undefined | Child[];
 type Tags = {
-  [K in Layout]: Common & { children?: Child };
+  [K in Layout]: Common & { children?: Child } & (K extends "list" ? object : WithStyle);
 } & {
-  [K in WidgetType]: Common & Widget;
+  [K in WidgetType]: Common & Widget & WithStyle;
 } & {
   [K in keyof Fields]: Common & Fields[K];
 } & {
-  text: Common & TextOrChildren;
-  markdown: Common & TextOrChildren;
-  button: Common & Omit<Widget, "label" | "action"> & LabelOrChildren & { action: Handler<null> };
+  text: Common & WithStyle & TextOrChildren;
+  markdown: Common & WithStyle & TextOrChildren;
+  button: Common & WithStyle & Omit<Widget, "label" | "action"> & LabelOrChildren & { action: Handler<null> };
 };
 type Slot = "left" | "right" | "top" | "bottom";
 type Mount = { view: NativeView; windowId?: string } & ({ slot: Slot; mode: "replace" | "append" } | { slot: "root"; mode: "replace" });
@@ -192,6 +209,8 @@ export interface NativeUI {
   notify(options: { message: string }): Promise<true>;
   shortcut(options: { name: `ctrl-alt-shift-${ShortcutKey}`; command: string }): Promise<true>;
   onResult(handler: Handler<DialogResult>): Disconnect;
+  /** Browser-initiated disposal, such as closing a window or losing a live viewport. */
+  onDisposed(handler: Handler<{ windowId: string; slot: Slot | "root" }>): Disconnect;
 }
 
 type PageIntegration = { origin: string; world: "MAIN" | "ISOLATED" } & (

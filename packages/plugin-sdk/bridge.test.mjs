@@ -105,7 +105,12 @@ test("mounts retain only accepted actions for the resolved window and slot", asy
   assert.equal(calls.at(-1).method, "ui.unmount");
   await click(next);
   await click(other, "b");
+  const disposed = [];
+  const off = bay.ui.onDisposed(({ windowId, slot }) => disposed.push([windowId, slot]));
   await emit("ui.disposed", { windowId: "b", slot: "right" });
+  off();
+  await emit("ui.disposed", { windowId: "b", slot: "left" });
+  assert.deepEqual(disposed, [["b", "right"]]);
   await click(other, "b");
   await click(left, "a", "left");
   assert.deepEqual(received, [true, true, true, true]);

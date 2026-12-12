@@ -31,6 +31,7 @@ pub fn render(
     Native {
         view: Rc::new(View {
             key: mount.key(),
+            root: mount.slot == "root",
             emit,
             viewport: viewport.unwrap_or_else(|| Rc::new(|_, _| div().into_any_element())),
             theme: theme.clone(),
@@ -43,6 +44,7 @@ pub fn render(
 }
 
 struct View {
+    root: bool,
     key: String,
     emit: Emit,
     viewport: Viewport,
@@ -65,7 +67,7 @@ impl RenderOnce for Native {
             .flex_col()
             .min_w_0()
             .min_h_0()
-            .when(has_page(&self.node), |d| d.size_full())
+            .when(self.view.root, |d| d.size_full().overflow_hidden())
             .text_size(px(13.))
             .line_height(px(18.))
             .text_color(color(&self.view.theme.text_primary))
@@ -103,19 +105,92 @@ fn valid_input(value: &str) -> bool {
     value.len() <= bay_plugins::view::MAX_INPUT && !value.chars().any(char::is_control)
 }
 
+fn number(style: &Value, key: &str) -> Option<f32> {
+    style[key].as_u64().map(|n| n as f32)
+}
+
+fn line_height(size: f32) -> f32 {
+    (size * 1.3).ceil()
+}
+
+// Apply validated properties directly to the layout element. An extra wrapper
+// would change the flex basis of the browser's live surfaces.
+fn styled<D: Styled>(mut element: D, node: &Value) -> D {
+    let Some(style) = node.get("style") else {
+        return element;
+    };
+    if let Some(bg) = style["background"].as_str() {
+        element = element.bg(color(bg));
+    }
+    if let Some(fg) = style["foreground"].as_str() {
+        element = element.text_color(color(fg));
+    }
+    if let Some(padding) = number(style, "padding") {
+        element = element.p(px(padding));
+    }
+    if let Some(gap) = number(style, "gap") {
+        element = element.gap(px(gap));
+    }
+    if let Some(radius) = number(style, "radius") {
+        element = element.rounded(px(radius));
+    }
+    if let Some(size) = number(style, "fontSize") {
+        element = element
+            .text_size(px(size))
+            .line_height(px(line_height(size)));
+    }
+    if let Some(bold) = style["bold"].as_bool() {
+        element = element.font_weight(if bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        });
+    }
+    if let Some(width) = number(style, "width") {
+        element = element.w(px(width));
+    }
+    if let Some(height) = number(style, "height") {
+        element = element.h(px(height));
+    }
+    if style["grow"] == true {
+        element = element.flex_1().min_w_0().min_h_0();
+    }
+    element = match text(style, "align") {
+        "center" => element.items_center(),
+        "start" => element.items_start(),
+        _ => element,
+    };
+    match text(style, "justify") {
+        "center" => element.justify_center(),
+        "between" => element.justify_between(),
+        _ => element,
+    }
+}
+
 fn height(node: &Value) -> f32 {
     let rows = children(node);
-    match text(node, "type") {
+    let style = &node["style"];
+    if let Some(height) = number(style, "height") {
+        return height;
+    }
+    let padding = number(style, "padding").unwrap_or(0.);
+    let gap = number(style, "gap").unwrap_or(6.);
+    let line = number(style, "fontSize").map_or(18., line_height);
+    let content = match text(node, "type") {
         "input" => 52.,
         "canvas" | "image" => node["height"].as_f64().unwrap_or_default() as f32,
-        "column" => rows.iter().map(height).sum::<f32>() + 6. * rows.len().saturating_sub(1) as f32,
+        "column" => {
+            rows.iter().map(height).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32
+        }
         "row" => rows.iter().map(height).fold(0., f32::max),
         "list" => rows.iter().map(|n| height(n) + 4.).sum::<f32>().min(320.),
-        "text" | "markdown" => 18. * text(node, "text").lines().count().max(1) as f32,
+        "text" | "markdown" => line * text(node, "text").lines().count().max(1) as f32,
+        "button" => return (line + padding * 2.).max(28.),
         "tile" => 56.,
         _ if node["detail"].is_string() => 44.,
         _ => 30.,
-    }
+    };
+    content + 2. * padding
 }
 
 impl View {
@@ -159,39 +234,69 @@ impl View {
         let action = text(node, "action").to_owned();
         let emit = self.emit.clone();
         let content = match kind {
-            "row" | "column" => div()
-                .flex()
-                .min_w_0()
-                .min_h_0()
-                .gap(px(6.))
-                .when(has_page(node), |d| d.flex_1())
-                .when(kind == "column", |d| d.flex_col())
-                .children(
-                    children(node)
-                        .iter()
-                        .enumerate()
-                        .map(|(i, n)| self.node(n, &format!("{path}/{i}"), window, cx)),
-                )
-                .into_any_element(),
+            "row" | "column" => styled(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap(px(6.))
+                    .when(has_page(node) || (self.root && path == "0"), |d| d.flex_1())
+                    .when(kind == "column", |d| d.flex_col()),
+                node,
+            )
+            .children(
+                children(node)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| self.node(n, &format!("{path}/{i}"), window, cx)),
+            )
+            .into_any_element(),
             "list" => self.list(node, path, id.clone(), window, cx),
-            "text" => div()
-                .text_color(self.ink(node))
-                .child(text(node, "text").to_owned())
-                .into_any_element(),
-            "markdown" => div()
-                .text_color(self.ink(node))
-                .child(markdown::styled(text(node, "text"), &self.theme))
-                .into_any_element(),
-            "button" => controls::button(id.clone(), label, node["active"] == true, &self.theme)
-                .h(px(28.))
-                .max_w_full()
-                .overflow_hidden()
-                .when_some(node["detail"].as_str(), |d, s| {
-                    d.aria_description(SharedString::from(s.to_owned()))
-                        .tooltip(bay_widgets::tooltip(s.to_owned()))
-                })
-                .on_click(move |_, _, cx| emit(action.clone(), Value::Null, cx))
-                .into_any_element(),
+            "text" => styled(
+                div().when(node["color"].is_string(), |d| d.text_color(self.ink(node))),
+                node,
+            )
+            .child(text(node, "text").to_owned())
+            .into_any_element(),
+            "markdown" => styled(
+                div().when(node["color"].is_string(), |d| d.text_color(self.ink(node))),
+                node,
+            )
+            .child(markdown::styled(text(node, "text"), &self.theme))
+            .into_any_element(),
+            "button" => styled(
+                if node["style"]["background"].is_string() {
+                    div()
+                        .id(id.clone())
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(label.to_owned()))
+                        .focusable()
+                        .tab_stop(true)
+                        .keyboard_click_on_key_down()
+                        .on_focus_visible_paint(controls::focus_ring(self.theme.dark))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px(px(10.))
+                        .rounded(px(5.5))
+                        .hover(|h| h.opacity(0.85))
+                        .active(|h| h.opacity(0.7))
+                        .child(label.to_owned())
+                } else {
+                    controls::button(id.clone(), label, node["active"] == true, &self.theme)
+                }
+                .h(px(height(node))),
+                node,
+            )
+            .max_w_full()
+            .overflow_hidden()
+            .when_some(node["detail"].as_str(), |d, s| {
+                d.aria_description(SharedString::from(s.to_owned()))
+                    .tooltip(bay_widgets::tooltip(s.to_owned()))
+            })
+            .on_click(move |_, _, cx| emit(action.clone(), Value::Null, cx))
+            .into_any_element(),
             "input" => self.input(node, id.clone(), window, cx),
             "toggle" => {
                 let checked = node["checked"] == true;
@@ -319,7 +424,10 @@ impl View {
             _ => "globe",
         };
         let theme = &self.theme;
-        let fg = if active {
+        let custom = node["style"]["foreground"].as_str().map(color);
+        let fg = if let Some(fg) = custom {
+            fg
+        } else if active {
             color(&theme.tab_selected_text)
         } else {
             self.ink(node)
@@ -370,7 +478,7 @@ impl View {
                             div()
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(color(&theme.text_secondary))
+                                .text_color(custom.unwrap_or_else(|| color(&theme.text_secondary)))
                                 .child(s.to_owned()),
                         )
                     }),
@@ -394,11 +502,23 @@ impl View {
                     d.role(Role::Tab).aria_selected(active)
                 })
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+                .hover(move |s| {
+                    if custom.is_some() {
+                        s.opacity(0.85)
+                    } else {
+                        s.bg(hover)
+                    }
+                })
+                .active(move |s| {
+                    if custom.is_some() {
+                        s.opacity(0.7)
+                    } else {
+                        s.bg(pressed)
+                    }
+                })
                 .on_click(move |_, _, cx| emit(action.clone(), Value::Null, cx));
         }
-        row.into_any_element()
+        styled(row, node).into_any_element()
     }
 
     fn input(
@@ -416,6 +536,7 @@ impl View {
         }
         let label = text(node, "label");
         let placeholder = text(node, "placeholder");
+        let clear = node["clearOnSubmit"] == true;
         let value = text(node, "value");
         let action = text(node, "action").to_owned();
         let draft = window.use_keyed_state(id, cx, |_, cx| {
@@ -493,6 +614,9 @@ impl View {
                     let value = valid_input(input.text()).then(|| input.text().to_owned());
                     cx.stop_propagation();
                     if let Some(value) = value {
+                        if clear {
+                            field.update(cx, |input, cx| input.set_text("", cx));
+                        }
                         emit(action.clone(), Value::String(value), cx);
                     }
                 }
@@ -530,6 +654,15 @@ mod tests {
                 bay_plugins::view::validate_event(&input, "submit", &json!(s))
             );
         }
+    }
+
+    #[test]
+    fn list_rows_account_for_styled_gaps_padding_and_text() {
+        let row = json!({"type":"column","style":{"gap":4,"padding":8},"children":[
+            {"type":"text","style":{"fontSize":20},"text":"Title"},
+            {"type":"text","style":{"height":30},"text":"Subtitle"}
+        ]});
+        assert_eq!(height(&row), 16. + 4. + 26. + 30.);
     }
 
     #[test]

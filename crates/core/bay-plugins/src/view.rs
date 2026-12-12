@@ -89,6 +89,30 @@ fn color(v: &Value) -> Check {
     }
 }
 
+// Only layout and paint values. The host retains positioning, focus order,
+// pointer routing, and the recovery controls outside the mounted tree.
+fn style(value: &Value) -> Check {
+    for (key, v) in value.as_object().ok_or("Expected native view style")? {
+        let valid = match key.as_str() {
+            "background" | "foreground" => v
+                .as_str()
+                .and_then(|s| s.strip_prefix('#'))
+                .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+            "padding" | "gap" | "radius" => matches!(v.as_u64(), Some(0..=32)),
+            "fontSize" => matches!(v.as_u64(), Some(10..=48)),
+            "width" | "height" => matches!(v.as_u64(), Some(1..=1000)),
+            "bold" | "grow" => v.is_boolean(),
+            "align" => matches!(v.as_str(), Some("start" | "center")),
+            "justify" => matches!(v.as_str(), Some("between" | "center")),
+            _ => return Err("Unknown native view style property"),
+        };
+        if !valid {
+            return Err("Invalid native view style value");
+        }
+    }
+    Ok(())
+}
+
 fn dimensions(v: &Value, max: u64) -> Check {
     for field in ["width", "height"] {
         v[field]
@@ -187,12 +211,13 @@ impl Budget {
         let obj = node.as_object().ok_or("Expected a view node")?;
         let kind = node["type"].as_str().ok_or("A view node requires a type")?;
         let fields: &[&str] = match kind {
-            "column" | "row" | "list" => &["children"],
-            "text" | "markdown" => &["text"],
+            "column" | "row" => &["children", "style"],
+            "list" => &["children"],
+            "text" | "markdown" => &["text", "style"],
             "button" | "tab" | "tile" | "folder" | "group" | "hover" => {
-                &["label", "detail", "active", "action"]
+                &["label", "detail", "active", "action", "style"]
             }
-            "input" => &["label", "action", "value", "placeholder"],
+            "input" => &["label", "action", "value", "placeholder", "clearOnSubmit"],
             "toggle" => &["label", "action", "checked"],
             "image" => &["label", "width", "height", "data"],
             "canvas" => &["width", "height", "shapes"],
@@ -210,6 +235,9 @@ impl Budget {
             && !self.keys.insert(identifier(key)?.into())
         {
             return Err("Duplicate view key");
+        }
+        if let Some(value) = node.get("style") {
+            style(value)?;
         }
         if let Some(token) = node.get("color") {
             color(token)?;
@@ -233,7 +261,7 @@ impl Budget {
                 return Err("Missing accessible label");
             }
         }
-        for field in ["active", "checked"] {
+        for field in ["active", "checked", "clearOnSubmit"] {
             if node.get(field).is_some_and(|v| !v.is_boolean()) {
                 return Err("Expected a boolean");
             }
@@ -295,11 +323,52 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn styles_are_bounded_and_cannot_reposition_surfaces() {
+        let tree = json!({"type":"column","style":{
+            "background":"#aB1234","foreground":"#FFFFFF","padding":32,"gap":0,
+            "radius":8,"align":"start","justify":"between","grow":true,
+            "width":1000,"height":1
+        },"children":[
+            {"type":"text","text":"Heading","style":{"fontSize":48,"bold":true}},
+            {"type":"tab","label":"Reading","style":{"foreground":"#FFFFFF"}},
+            {"type":"button","label":"Save","action":"save","style":{"radius":12}}
+        ]});
+        assert_eq!(
+            validate(&tree).unwrap(),
+            BTreeSet::from(["save".to_owned()])
+        );
+        for value in [
+            json!(null),
+            json!("color"),
+            json!({"background":"#00000000"}),
+            json!({"foreground":"#FF00ZZ"}),
+            json!({"fontSize":9}),
+            json!({"fontSize":49}),
+            json!({"gap":-1}),
+            json!({"padding":33}),
+            json!({"radius":2.5}),
+            json!({"width":0}),
+            json!({"height":1001}),
+            json!({"bold":1}),
+            json!({"grow":"false"}),
+            json!({"align":"stretch"}),
+            json!({"justify":"end"}),
+            json!({"position":"absolute"}),
+        ] {
+            assert!(
+                validate(&json!({"type":"row","children":[],"style":value})).is_err(),
+                "{value}"
+            );
+        }
+        assert!(validate(&json!({"type":"viewport","tabId":"one","style":{"width":10}})).is_err());
+    }
+
+    #[test]
     fn dashboard_actions_and_payloads_belong_to_the_current_tree() {
         let tree = json!({"type":"column","children":[
             {"type":"text","text":"Workspace","color":"accent","animate":"fade"},
             {"type":"row","children":[
-                {"type":"input","label":"Find","placeholder":"Tab name","action":"find"},
+                {"type":"input","label":"Find","placeholder":"Tab name","action":"find","clearOnSubmit":true},
                 {"type":"button","label":"Add","action":"add"},
                 {"type":"toggle","label":"Include pins","checked":false,"action":"pins"}
             ]},
@@ -345,6 +414,7 @@ mod tests {
             json!({"type":"toggle","action":"a","label":"A","checked":"true"}),
             json!({"type":"text","text":"plain","action":"unexpected"}),
             json!({"type":"text","text":"plain","color":"#f00"}),
+            json!({"type":"input","label":"Find","action":"find","clearOnSubmit":1}),
             json!({"type":"text","text":"plain","animate":"script()"}),
             json!({"type":"html","text":"<p>Hello</p>"}),
             json!({"type":"text","text":"plain","children":[]}),
