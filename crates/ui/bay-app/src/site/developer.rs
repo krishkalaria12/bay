@@ -31,7 +31,7 @@ pub fn enabled(shell: &Shell, tab: &str) -> bool {
 }
 
 fn inspector(shell: &Shell, tab: &str, on: bool) {
-    let mod_key = crate::tokens::hint("⌘", "Ctrl");
+    let mod_key = bay_widgets::tokens::hint("⌘", "Ctrl");
     let script = format!("const ON = {on}; const MOD_KEY_LABEL = '{mod_key}';\n{INSPECTOR}");
     shell.evaluate_in(tab, &script, |_| {});
 }
@@ -184,7 +184,7 @@ pub fn buttons(
         (
             "tools",
             "chevron.left.forwardslash.chevron.right",
-            crate::tokens::hint("Developer Tools (⌥⌘I)", "Developer Tools (Ctrl+Shift+I)"),
+            bay_widgets::tokens::hint("Developer Tools (⌥⌘I)", "Developer Tools (Ctrl+Shift+I)"),
         ),
         ("copy", "link", "Copy Link"),
         ("screenshot", "camera", "Copy Screenshot"),
@@ -269,7 +269,7 @@ pub fn bar(
                 .px(px(8.))
                 .rounded(px(7.))
                 .text_size(px(12.))
-                .font_family(crate::tokens::mono_font())
+                .font_family(bay_widgets::tokens::mono_font())
                 .text_color(color(&theme.text_primary))
                 .hover(|d| d.bg(color(&theme.toolbar_hover)))
                 .child(super::fade::fade_text(url))

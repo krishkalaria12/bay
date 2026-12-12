@@ -24,7 +24,7 @@ use crate::window::BrowserWindow;
 
 /// The buttons' shaped text and fixed insets, matching `button` below.
 fn bar_width(quote: bool, cx: &App) -> f64 {
-    let mut font = gpui::font(crate::tokens::ui_font());
+    let mut font = gpui::font(bay_widgets::tokens::ui_font());
     font.weight = FontWeight::MEDIUM;
     let width = |text: &str| {
         let run = gpui::TextRun {
@@ -176,7 +176,7 @@ fn button(
             div()
                 .text_size(px(13.))
                 .line_height(gpui::relative(1.2))
-                .font_family(crate::tokens::ui_font())
+                .font_family(bay_widgets::tokens::ui_font())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(&theme.text_primary))
                 .child(title),

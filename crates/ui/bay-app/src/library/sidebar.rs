@@ -659,12 +659,12 @@ fn spaces(
     let (fill, separator) = if theme.dark {
         (
             "rgba(255,255,255,0.1)",
-            crate::tokens::sidebar_tokens(true).separator,
+            bay_widgets::tokens::sidebar_tokens(true).separator,
         )
     } else {
         (
             "rgba(0,0,0,0.05)",
-            crate::tokens::sidebar_tokens(false).separator,
+            bay_widgets::tokens::sidebar_tokens(false).separator,
         )
     };
     let hover = color(&theme.row_hover);

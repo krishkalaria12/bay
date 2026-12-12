@@ -327,7 +327,7 @@ pub fn toolbar_accessories(
                     if bookmarked {
                         "Remove Bookmark"
                     } else {
-                        crate::tokens::hint(
+                        bay_widgets::tokens::hint(
                             "Bookmark This Page (⌘D)",
                             "Bookmark This Page (Ctrl+D)",
                         )
@@ -350,7 +350,7 @@ pub fn toolbar_accessories(
                         "address-split",
                         theme,
                         "rectangle.split.2x1",
-                        crate::tokens::hint(
+                        bay_widgets::tokens::hint(
                             "Open Split View (⌃⇧=)",
                             "Open Split View (Ctrl+Shift+=)",
                         ),

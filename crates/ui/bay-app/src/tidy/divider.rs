@@ -15,7 +15,7 @@ use gpui::{
 
 use super::STATE;
 use crate::app::{Shell, update_store};
-use crate::tokens::sidebar_tokens;
+use bay_widgets::tokens::sidebar_tokens;
 
 /// The room under the line while Tidy or Clear shows: their text reaches below it (CLEAR_GAP).
 pub const BUTTONS_GAP: f64 = 6.;

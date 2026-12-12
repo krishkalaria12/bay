@@ -536,7 +536,7 @@ impl Editor {
                 self.icon_button(
                     "markup-undo",
                     "arrow.uturn.backward",
-                    crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
+                    bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
                     undo,
                     false,
                     theme,
@@ -553,7 +553,7 @@ impl Editor {
                 self.icon_button(
                     "markup-redo",
                     "arrow.uturn.forward",
-                    crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
+                    bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
                     redo,
                     false,
                     theme,

@@ -15,7 +15,8 @@ use gpui::{
 
 use super::sections::{Body, body, empty, section_button, track_width};
 use crate::app::Shell;
-use crate::pages::{button, page_theme, search_box};
+use crate::pages::{page_theme, search_box};
+use bay_widgets::controls::button;
 
 pub struct LibraryPage {
     shell: Entity<Shell>,
@@ -159,14 +160,19 @@ impl Render for LibraryPage {
                     .into_any_element(),
             ),
             Section::Easels => Some(
-                crate::pages::icon_text_button("library-new-easel", "New Easel", "plus", &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.45))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if loaded_ok {
-                            super::new_easel(&this.shell, &this.window_id, "Untitled Easel", cx);
-                        }
-                    }))
-                    .into_any_element(),
+                bay_widgets::controls::icon_text_button(
+                    "library-new-easel",
+                    "New Easel",
+                    "plus",
+                    &theme,
+                )
+                .when(!loaded_ok, |d| d.opacity(0.45))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if loaded_ok {
+                        super::new_easel(&this.shell, &this.window_id, "Untitled Easel", cx);
+                    }
+                }))
+                .into_any_element(),
             ),
             _ => None,
         };

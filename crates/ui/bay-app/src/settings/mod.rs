@@ -576,7 +576,7 @@ impl SettingsWindow {
                 self.scroll_animation = Some(bay_runtime::settings_panes::scroll::to(
                     f32::from(offset.y) as f64,
                     -(top - 60.).max(0.) as f64,
-                    crate::motion::now(),
+                    bay_widgets::clock::now(),
                 ));
                 cx.notify();
             }
@@ -588,7 +588,7 @@ impl SettingsWindow {
         let Some(motion) = self.scroll_animation else {
             return;
         };
-        let now = crate::motion::now();
+        let now = bay_widgets::clock::now();
         self.scroll
             .set_offset(point(px(0.), px(motion.value(now) as f32)));
         if motion.done(now) {
@@ -1078,7 +1078,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
         if self.rendered_pane != pane_key {
-            self.space_reorder.cancel_on_exit(crate::motion::now());
+            self.space_reorder.cancel_on_exit(bay_widgets::clock::now());
             self.rendered_pane = pane_key;
             self.scroll.set_offset(point(px(0.), px(0.)));
             self.scroll_animation = None;

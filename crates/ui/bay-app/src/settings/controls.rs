@@ -309,7 +309,7 @@ pub fn toggle(
     let form = form_colors(theme.dark);
     let id: gpui::ElementId = id.into();
     let key = id.to_string();
-    let now = crate::motion::now();
+    let now = bay_widgets::clock::now();
     let motion = FLIPS.with_borrow_mut(|m| {
         let seen = m.entry(key.clone()).or_insert_with(|| Toggle::new(on));
         seen.update(on, REDUCED.get(), now);
@@ -542,7 +542,7 @@ pub fn pop_up(
 ) -> Stateful<Div> {
     let id = id.into();
     let probe = probe(format!("popup-{id}"));
-    crate::pages::pop_up(id, title, width, theme)
+    bay_widgets::controls::pop_up(id, title, width, theme)
         .relative()
         .child(probe)
         .flex_none()
@@ -563,14 +563,14 @@ pub fn push_button(
 ) -> Stateful<Div> {
     let id = id.into();
     let bounds = probe(format!("button-{id}"));
-    crate::pages::button(id, title, primary, theme)
+    bay_widgets::controls::button(id, title, primary, theme)
         .relative()
         .child(bounds)
         .focus_ring(theme.dark)
 }
 
 pub fn checkbox(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
-    crate::pages::checkbox(id, on, theme).focus_ring(theme.dark)
+    bay_widgets::controls::checkbox(id, on, theme).focus_ring(theme.dark)
 }
 
 /// A button's look (Button's `kind`): `Link` is React's "plain", accent text with no box.

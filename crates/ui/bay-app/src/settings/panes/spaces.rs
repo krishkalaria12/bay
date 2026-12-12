@@ -83,7 +83,7 @@ pub(super) fn spaces(
     };
     let ids: Vec<String> = list.iter().map(|(id, ..)| id.clone()).collect();
     view.space_reorder.follow(&ids);
-    let now = crate::motion::now();
+    let now = bay_widgets::clock::now();
     let rows: Vec<(bool, AnyElement)> = list
         .iter()
         .enumerate()
@@ -247,7 +247,7 @@ pub(super) fn spaces(
         super::kit::header_with_action(
             theme,
             "Spaces",
-            Some(crate::tokens::hint(
+            Some(bay_widgets::tokens::hint(
                 "Drag to reorder. ⌃1–⌃9 switch to the first nine.",
                 "Drag to reorder.",
             )),
@@ -660,7 +660,7 @@ pub fn drag_events(
     if view.nav.pane != "spaces" || view.nav.space_id.is_some() {
         return None;
     }
-    if view.space_reorder.moving(crate::motion::now()) {
+    if view.space_reorder.moving(bay_widgets::clock::now()) {
         cx.on_next_frame(window, |_, _, cx| cx.notify());
     }
     let this = cx.entity().downgrade();
@@ -678,11 +678,11 @@ pub fn drag_events(
                 let _ = moved.update(cx, |view, cx| {
                     let crossed = view.space_reorder.move_to(
                         f64::from(f32::from(event.position.y)),
-                        crate::motion::now(),
+                        bay_widgets::clock::now(),
                         reduced,
                     );
                     if crossed && std::env::var_os("BAY_BACKGROUND").is_none() {
-                        crate::motion::haptic("alignment");
+                        crate::platform::desktop::haptic("alignment");
                     }
                     cx.notify();
                 });
@@ -695,7 +695,9 @@ pub fn drag_events(
                 }
                 let reduced = cx.reduce_motion();
                 let _ = released.update(cx, |view, cx| {
-                    if let Some(order) = view.space_reorder.end(true, crate::motion::now(), reduced)
+                    if let Some(order) =
+                        view.space_reorder
+                            .end(true, bay_widgets::clock::now(), reduced)
                     {
                         view.host.edit(cx, |b| b.reorder_spaces(&order));
                     }

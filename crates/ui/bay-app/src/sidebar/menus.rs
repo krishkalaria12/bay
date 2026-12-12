@@ -9,7 +9,7 @@ use gpui::{App, Entity};
 
 use super::tab_title;
 use crate::app::{Shell, update_store};
-use crate::tokens::GROUP_COLORS;
+use bay_widgets::tokens::GROUP_COLORS;
 
 /// Resolve only the captured browser and revalidate its current space before applying a stale choice.
 pub(super) fn open_popup(

@@ -637,7 +637,7 @@ fn item_row(
             .invisible()
             .group_hover("live-item", |d| d.visible())
             .hover(|d| d.bg(color(&theme.toolbar_hover)))
-            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+            .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                 "Close Tab (⌘W)",
                 "Close Tab (Ctrl+W)",
             )))

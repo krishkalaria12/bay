@@ -242,7 +242,7 @@ impl Render for Panel {
                 "easel",
                 "New Easel",
                 "scribble.variable",
-                crate::tokens::hint("⌃⇧E", "Ctrl+Shift+E"),
+                bay_widgets::tokens::hint("⌃⇧E", "Ctrl+Shift+E"),
             ),
             ("library", "Library", "books.vertical", ""),
             ("folder", "New Folder", "folder.badge.plus", ""),
@@ -250,13 +250,13 @@ impl Render for Panel {
                 "split",
                 "Split View",
                 "rectangle.split.2x1",
-                crate::tokens::hint("⌃⇧=", "Ctrl+Shift+="),
+                bay_widgets::tokens::hint("⌃⇧=", "Ctrl+Shift+="),
             ),
             (
                 "tab",
                 "New Tab",
                 "plus",
-                crate::tokens::hint("⌘T", "Ctrl+T"),
+                bay_widgets::tokens::hint("⌘T", "Ctrl+T"),
             ),
         ];
         let update_title = crate::updates::state(cx)

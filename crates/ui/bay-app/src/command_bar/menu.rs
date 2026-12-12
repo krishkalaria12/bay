@@ -32,25 +32,37 @@ pub fn bind_keys(cx: &mut App) {
     let c = Some("CommandBarMenu");
     cx.bind_keys([
         KeyBinding::new("escape", MenuClose, c),
-        KeyBinding::new(crate::tokens::key_spec("cmd-k", "ctrl-k"), MenuClose, c),
-        KeyBinding::new(crate::tokens::key_spec("cmd-/", "ctrl-/"), MenuClose, c),
+        KeyBinding::new(
+            bay_widgets::tokens::key_spec("cmd-k", "ctrl-k"),
+            MenuClose,
+            c,
+        ),
+        KeyBinding::new(
+            bay_widgets::tokens::key_spec("cmd-/", "ctrl-/"),
+            MenuClose,
+            c,
+        ),
         KeyBinding::new("enter", MenuRun, c),
         KeyBinding::new("up", MenuUp, c),
         KeyBinding::new("shift-tab", MenuUp, c),
         KeyBinding::new("down", MenuDown, c),
         KeyBinding::new("tab", MenuDown, c),
         KeyBinding::new(
-            crate::tokens::key_spec("cmd-enter", "ctrl-enter"),
+            bay_widgets::tokens::key_spec("cmd-enter", "ctrl-enter"),
             MenuNewTab,
             c,
         ),
         KeyBinding::new(
-            crate::tokens::key_spec("shift-cmd-c", "shift-ctrl-c"),
+            bay_widgets::tokens::key_spec("shift-cmd-c", "shift-ctrl-c"),
             MenuCopy,
             c,
         ),
         KeyBinding::new("shift-backspace", MenuForget, c),
-        KeyBinding::new(crate::tokens::key_spec("cmd-,", "ctrl-,"), MenuSettings, c),
+        KeyBinding::new(
+            bay_widgets::tokens::key_spec("cmd-,", "ctrl-,"),
+            MenuSettings,
+            c,
+        ),
     ]);
 }
 
@@ -293,7 +305,7 @@ impl CommandBar {
         let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(hint, cx)) else {
             return;
         };
-        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
+        if hint == bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
             window.dispatch_action(Box::new(bay_widgets::text_input::Backspace), cx);
             return;
         }
@@ -442,16 +454,20 @@ impl CommandBar {
             .on_action(cx.listener(Self::menu_run))
             .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
             .on_action(cx.listener(|this, _: &MenuNewTab, window, cx| {
-                this.menu_hint(crate::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
+                this.menu_hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
             }))
             .on_action(cx.listener(|this, _: &MenuCopy, window, cx| {
-                this.menu_hint(crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
+                this.menu_hint(bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
             }))
             .on_action(cx.listener(|this, _: &MenuForget, window, cx| {
-                this.menu_hint(crate::tokens::hint("⇧⌫", "Shift+Backspace"), window, cx)
+                this.menu_hint(
+                    bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"),
+                    window,
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &MenuSettings, window, cx| {
-                this.menu_hint(crate::tokens::hint("⌘,", "Ctrl+,"), window, cx)
+                this.menu_hint(bay_widgets::tokens::hint("⌘,", "Ctrl+,"), window, cx)
             }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(surface)

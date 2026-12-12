@@ -379,7 +379,7 @@ fn tiles(
         .child(action(
             "capture",
             "camera.viewfinder",
-            crate::tokens::hint("Capture (⇧⌘2)", "Capture (Ctrl+Shift+S)"),
+            bay_widgets::tokens::hint("Capture (⇧⌘2)", "Capture (Ctrl+Shift+S)"),
             false,
         ))
         .child(action(

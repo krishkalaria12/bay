@@ -713,17 +713,17 @@ impl CommandBar {
             if !self.new_tab {
                 actions.push(
                     PaletteAction::new("newTab", "Open in New Tab", "plus.square.on.square")
-                        .hint(crate::tokens::hint("⌘↩", "Ctrl+Enter")),
+                        .hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter")),
                 );
             }
             let mut background = PaletteAction::new("background", "Open in Background Tab", "plus");
             if self.new_tab {
-                background = background.hint(crate::tokens::hint("⌘↩", "Ctrl+Enter"));
+                background = background.hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"));
             }
             actions.push(background);
             actions.push(
                 PaletteAction::new("copy", "Copy Link", "link")
-                    .hint(crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C")),
+                    .hint(bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C")),
             );
             if matches!(
                 &row,
@@ -741,7 +741,7 @@ impl CommandBar {
                 };
                 actions.push(
                     PaletteAction::new("forget", title, "trash")
-                        .hint(crate::tokens::hint("⇧⌫", "Shift+Backspace"))
+                        .hint(bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"))
                         .separator(true),
                 );
             }
@@ -782,7 +782,7 @@ impl CommandBar {
             PaletteAction::new("showOnboarding", "Set up Bay", "checklist").separator(is_default),
             PaletteAction::new("about", "About Bay", "info.circle").separator(true),
             PaletteAction::new("openSettings", "Settings", "gearshape")
-                .hint(crate::tokens::hint("⌘,", "Ctrl+,")),
+                .hint(bay_widgets::tokens::hint("⌘,", "Ctrl+,")),
         ]);
         self.open_menu(Side::Left, "Bay".to_owned(), actions, None, window, cx);
     }
@@ -1848,7 +1848,7 @@ impl Render for CommandBar {
                     Some("line.3.horizontal"),
                     None,
                 )
-                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                     "Bay Menu  ⌘/",
                     "Bay Menu  Ctrl+/",
                 )))
@@ -1871,7 +1871,7 @@ impl Render for CommandBar {
                                     &theme,
                                     "Top Result",
                                     None,
-                                    Some(crate::tokens::hint("⇧↩", "Shift+Enter")),
+                                    Some(bay_widgets::tokens::hint("⇧↩", "Shift+Enter")),
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| this.open_shift(&OpenShift, window, cx),
@@ -1884,7 +1884,7 @@ impl Render for CommandBar {
                                 &theme,
                                 "Actions",
                                 None,
-                                Some(crate::tokens::hint("⌘K", "Ctrl+K")),
+                                Some(bay_widgets::tokens::hint("⌘K", "Ctrl+K")),
                             )
                             .on_click(cx.listener(
                                 |this, _, window, cx| this.row_menu(&RowMenu, window, cx),

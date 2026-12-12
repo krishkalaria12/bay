@@ -15,8 +15,8 @@ use gpui::{
 
 use crate::app::update_store;
 use crate::sidebar::tab_title;
-use crate::tokens::group_color;
 use crate::window::{BrowserWindow, layout};
+use bay_widgets::tokens::group_color;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
@@ -412,7 +412,7 @@ fn page_items(
                 0.5 + drag::incoming::margins(&view.id, "tail:empty").0 as f32
             ))
             .aria_label("New Tab")
-            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+            .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                 "New Tab (⌘T) — ⌥-click to open in Split View",
                 "New Tab (Ctrl+T) — Alt-click to open in Split View",
             )))
@@ -1105,7 +1105,7 @@ fn controls_with_width(
                 .justify_center()
                 .role(Role::Button)
                 .aria_label("Downloads")
-                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                     "Downloads (⇧⌘J)",
                     "Downloads (Ctrl+J)",
                 )))

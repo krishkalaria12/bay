@@ -1048,7 +1048,7 @@ const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your
 fn receipt(colors: &Colors, on: bool) -> AnyElement {
     let mono = |size: f32| {
         div()
-            .font_family(crate::tokens::mono_font())
+            .font_family(bay_widgets::tokens::mono_font())
             .text_size(px(size))
     };
     let line = |label: &str, mark: &str, dim: bool| {

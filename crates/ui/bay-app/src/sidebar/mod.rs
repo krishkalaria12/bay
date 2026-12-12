@@ -70,7 +70,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("backspace", KeyClose, c),
         KeyBinding::new("escape", KeyEscape, c),
         KeyBinding::new(
-            crate::tokens::key_spec("cmd-z", "ctrl-z"),
+            bay_widgets::tokens::key_spec("cmd-z", "ctrl-z"),
             UndoEdit,
             Some("BrowserWindow"),
         ),
@@ -83,7 +83,7 @@ pub(crate) trait KeyboardControl: StatefulInteractiveElement {
         self.focusable()
             .tab_stop(true)
             .keyboard_click_on_key_down()
-            .on_focus_visible_paint(crate::a11y::focus_ring(dark))
+            .on_focus_visible_paint(bay_widgets::controls::focus_ring(dark))
     }
 }
 
@@ -407,7 +407,7 @@ fn header_tools(
             .top(px(top))
             .left(px(toggle_x - BUTTON / 2.))
             .aria_label("Auto-Hide Tabs")
-            .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+            .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                 "Auto-Hide Tabs (⌘S)",
                 "Auto-Hide Tabs (Ctrl+B)",
             )))
@@ -435,10 +435,10 @@ fn header_tools(
         tool_button(id, symbol, enabled, theme)
             .aria_label(label)
             .tooltip(bay_widgets::tooltip(match run {
-                "back" => crate::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)"),
-                "forward" => crate::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)"),
+                "back" => bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)"),
+                "forward" => bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)"),
                 "stop" => "Stop Loading This Page",
-                _ => crate::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)"),
+                _ => bay_widgets::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)"),
             }))
             .map(|d| {
                 if let ("back" | "forward", Some(tab)) = (run, holding.2.as_ref()) {

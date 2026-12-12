@@ -27,12 +27,12 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", MenuClose, context),
         KeyBinding::new(
-            crate::tokens::key_spec("cmd-k", "ctrl-k"),
+            bay_widgets::tokens::key_spec("cmd-k", "ctrl-k"),
             MenuClose,
             context,
         ),
         KeyBinding::new(
-            crate::tokens::key_spec("cmd-/", "ctrl-/"),
+            bay_widgets::tokens::key_spec("cmd-/", "ctrl-/"),
             MenuClose,
             context,
         ),
@@ -42,12 +42,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", MenuDown, context),
         KeyBinding::new("tab", MenuDown, context),
         KeyBinding::new(
-            crate::tokens::key_spec("cmd-enter", "ctrl-enter"),
+            bay_widgets::tokens::key_spec("cmd-enter", "ctrl-enter"),
             MenuReveal,
             context,
         ),
         KeyBinding::new(
-            crate::tokens::key_spec("shift-cmd-c", "shift-ctrl-c"),
+            bay_widgets::tokens::key_spec("shift-cmd-c", "shift-ctrl-c"),
             MenuCopy,
             context,
         ),
@@ -156,7 +156,7 @@ impl DownloadsPanel {
         let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(hint, cx)) else {
             return;
         };
-        if hint == crate::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
+        if hint == bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
             return;
         }
         if let Some(action) = action {
@@ -289,13 +289,17 @@ impl DownloadsPanel {
             .on_action(cx.listener(Self::menu_run))
             .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
             .on_action(cx.listener(|this, _: &MenuReveal, window, cx| {
-                this.menu_hint(crate::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
+                this.menu_hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
             }))
             .on_action(cx.listener(|this, _: &MenuCopy, window, cx| {
-                this.menu_hint(crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
+                this.menu_hint(bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
             }))
             .on_action(cx.listener(|this, _: &MenuRemove, window, cx| {
-                this.menu_hint(crate::tokens::hint("⇧⌫", "Shift+Backspace"), window, cx)
+                this.menu_hint(
+                    bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"),
+                    window,
+                    cx,
+                )
             }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(surface)

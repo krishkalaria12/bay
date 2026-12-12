@@ -34,7 +34,7 @@ pub(crate) fn anchor(window: &str, name: &'static str) -> impl IntoElement {
 const STOPS: [(&str, &str, Option<&str>); 5] = [
     (
         "Search or go anywhere",
-        crate::tokens::hint(
+        bay_widgets::tokens::hint(
             "Type a question, an address or the name of an open tab. ⌘L brings the command bar up from any page, and ⌘T opens a new tab.",
             "Type a question, an address or the name of an open tab. Ctrl+L brings the command bar up from any page, and Ctrl+T opens a new tab.",
         ),
@@ -47,7 +47,7 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
     (
         "Room to focus",
-        crate::tokens::hint(
+        bay_widgets::tokens::hint(
             "⌘S hides the sidebar. Move the pointer to the window's left edge to peek at your tabs while it's hidden.",
             "Ctrl+B hides the sidebar. Move the pointer to the window's left edge to peek at your tabs while it's hidden.",
         ),
@@ -55,7 +55,7 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
     (
         "Two pages, side by side",
-        crate::tokens::hint(
+        bay_widgets::tokens::hint(
             "Drag a tab onto the page to split the window, or press ⌃⇧=. ⌃⇧] and ⌃⇧[ move between the panes.",
             "Drag a tab onto the page to split the window, or press Ctrl+Shift+=. Ctrl+Shift+] and Ctrl+Shift+[ move between the panes.",
         ),
@@ -63,7 +63,7 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
     (
         "You're all set",
-        crate::tokens::hint(
+        bay_widgets::tokens::hint(
             "Everything else is in the menu bar and in Settings (⌘,). You can take this tour again from the Help menu.",
             "Everything else is in the menu bar and in Settings (Ctrl+,). You can take this tour again from the Help menu.",
         ),

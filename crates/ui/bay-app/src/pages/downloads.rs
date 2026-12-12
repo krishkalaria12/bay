@@ -23,8 +23,9 @@ use gpui::{
     Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
-use super::{button, empty_state, open_from_page, page_header, page_theme, search_box};
+use super::{empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::app::{Shell, update_store};
+use bay_widgets::controls::button;
 
 const PAGE_WIDTH: f32 = 880.;
 // DownloadCard's 14 pt inset, 1 pt border, three text lines and two 3 pt gaps.
@@ -388,7 +389,7 @@ fn download_card(
     };
 
     let small_button = |id: String, icon: &str, size: f32, tooltip: &'static str| {
-        super::icon_button(id, icon, size, 26., 6., tooltip, theme)
+        bay_widgets::controls::icon_button(id, icon, size, 26., 6., tooltip, theme)
     };
 
     let card = div()

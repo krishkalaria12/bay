@@ -305,7 +305,7 @@ fn phrase_sheet(
             } else {
                 form.field_border
             }))
-            .font_family(crate::tokens::mono_font())
+            .font_family(bay_widgets::tokens::mono_font())
             .child(input.clone())
             .into_any_element(),
         div()
@@ -429,7 +429,7 @@ fn connect_sheet(
                         .flex()
                         .gap(px(7.5))
                         .text_size(px(12.5))
-                        .font_family(crate::tokens::mono_font())
+                        .font_family(bay_widgets::tokens::mono_font())
                         .child(
                             div()
                                 .text_color(color(&theme.text_tertiary))
@@ -645,7 +645,7 @@ fn phone_sheet(
                     } else {
                         form.field_border
                     }))
-                    .font_family(crate::tokens::mono_font())
+                    .font_family(bay_widgets::tokens::mono_font())
                     .child(input.clone()),
             )
             .into_any_element(),

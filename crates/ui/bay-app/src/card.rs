@@ -652,7 +652,7 @@ fn sidebar_toggle(
 ) -> Stateful<Div> {
     let (shell, w) = (view.shell.clone(), view.id.clone());
     toolbar_button(id, symbol, theme, true, center)
-        .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+        .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
             "Auto-Hide Tabs (⌘S)",
             "Auto-Hide Tabs (Ctrl+B)",
         )))
@@ -672,10 +672,10 @@ fn history_button(
     center: f32,
 ) -> Stateful<Div> {
     let (id, symbol, tooltip) = if back {
-        let hint = crate::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
+        let hint = bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
         ("toolbar-back", "chevron.left", hint)
     } else {
-        let hint = crate::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
+        let hint = bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
         ("toolbar-forward", "chevron.right", hint)
     };
     let menu = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
@@ -730,7 +730,7 @@ fn toolbar_bar(
             .flex_1()
             .min_w_0()
             .h_full()
-            .font_family(crate::tokens::mono_font())
+            .font_family(bay_widgets::tokens::mono_font())
             .text_size(px(12.))
             .child(crate::site::developer::label(tab.url.clone()))
             .into_any_element()
@@ -816,7 +816,7 @@ fn toolbar_bar(
                     .tooltip(bay_widgets::tooltip(if live.is_loading {
                         "Stop Loading This Page"
                     } else {
-                        crate::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)")
+                        bay_widgets::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)")
                     }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
@@ -1247,7 +1247,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                                 .ml(px(10.))
                                 .text_size(px(12.))
                                 .text_color(color(&theme.text_tertiary))
-                                .child(crate::tokens::hint("⌘L", "Ctrl+L")),
+                                .child(bay_widgets::tokens::hint("⌘L", "Ctrl+L")),
                         ),
                 )
                 .on_click(move |_, _, cx| {

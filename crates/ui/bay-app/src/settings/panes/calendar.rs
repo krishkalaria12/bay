@@ -174,7 +174,7 @@ fn calendar_list(
                     cx.refresh_windows();
                 }
             })
-            .child(crate::pages::checkbox_mark(
+            .child(bay_widgets::controls::checkbox_mark(
                 SharedString::from(format!("calendar-box-{id}")),
                 shown,
                 theme,

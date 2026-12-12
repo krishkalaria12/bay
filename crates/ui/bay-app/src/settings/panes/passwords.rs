@@ -580,7 +580,7 @@ pub(super) fn sheet(
     let text = |s: &str, mono: bool| {
         div()
             .text_size(px(13.))
-            .when(mono, |d| d.font_family(crate::tokens::mono_font()))
+            .when(mono, |d| d.font_family(bay_widgets::tokens::mono_font()))
             .child(SharedString::from(s.to_owned()))
     };
     let eye = kit::icon_button(

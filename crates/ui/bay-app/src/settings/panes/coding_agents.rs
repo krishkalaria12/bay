@@ -119,7 +119,7 @@ fn check(
             d.focus_ring(theme.dark)
                 .on_click(move |_, _, cx| pressed(cx))
         })
-        .child(crate::pages::checkbox_mark(
+        .child(bay_widgets::controls::checkbox_mark(
             SharedString::from(format!("{id}-box")),
             on,
             theme,

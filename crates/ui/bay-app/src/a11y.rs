@@ -96,22 +96,6 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
     json!({"reduceMotion":cx.reduce_motion(),"increaseContrast":increase_contrast(),"windows":windows})
 }
 
-/// A visible keyboard focus outline for page controls outside native Settings forms.
-pub fn focus_ring(
-    dark: bool,
-) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut App) + 'static {
-    move |bounds, window, _| {
-        let mut ring = gpui::outline(
-            bounds.dilate(gpui::px(3.)),
-            gpui::rgba(if dark { 0x8ab4ffff } else { 0x005fccff }),
-            gpui::BorderStyle::Solid,
-        );
-        ring.border_widths = gpui::px(2.).into();
-        ring.corner_radii = gpui::px(5.).into();
-        window.paint_quad(ring);
-    }
-}
-
 /// Traverses chrome controls after a focused child has declined an unmodified Tab.
 pub fn tab_navigation(event: &gpui::KeyDownEvent, window: &mut gpui::Window, cx: &mut App) {
     let modifiers = event.keystroke.modifiers;

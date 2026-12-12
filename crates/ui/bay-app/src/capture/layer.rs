@@ -36,7 +36,7 @@ const BUTTONS: [BarButton; 7] = [
         id: "capture-copy",
         icon: "doc.on.doc",
         title: "Copy",
-        tooltip: crate::tokens::hint("Copy (⌘C)", "Copy (Ctrl+C)"),
+        tooltip: bay_widgets::tokens::hint("Copy (⌘C)", "Copy (Ctrl+C)"),
         run: |shell, tab, cx| shell.update(cx, |s, cx| super::copy(s, tab, cx)),
     },
     BarButton {

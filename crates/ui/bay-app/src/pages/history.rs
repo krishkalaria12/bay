@@ -17,9 +17,10 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 
-use super::{button, checkbox, empty_state, open_from_page, page_header, page_theme, search_box};
+use super::{empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::app::{Shell, update_store};
 use crate::prompts::{ConfirmOptions, when_confirmed_in};
+use bay_widgets::controls::{button, checkbox};
 
 const PAGE_WIDTH: f32 = 880.;
 const ROW: f32 = 38.;
@@ -553,7 +554,7 @@ fn history_row(
                 ),
         )
         .child(
-            crate::pages::icon_button(
+            bay_widgets::controls::icon_button(
                 SharedString::from(format!("history-more-{url}")),
                 "ellipsis",
                 13.,

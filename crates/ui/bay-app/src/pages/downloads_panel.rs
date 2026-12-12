@@ -346,10 +346,10 @@ impl DownloadsPanel {
         .map(|mut action| {
             action.hint = action.hint.as_deref().map(|h| {
                 match h {
-                    "⌘↩" => crate::tokens::hint("⌘↩", "Ctrl+Enter"),
-                    "⇧⌘C" => crate::tokens::hint("⇧⌘C", "Ctrl+Shift+C"),
-                    "⇧⌫" => crate::tokens::hint("⇧⌫", "Shift+Backspace"),
-                    "⌘K" => crate::tokens::hint("⌘K", "Ctrl+K"),
+                    "⌘↩" => bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"),
+                    "⇧⌘C" => bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C"),
+                    "⇧⌫" => bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"),
+                    "⌘K" => bay_widgets::tokens::hint("⌘K", "Ctrl+K"),
                     other => other,
                 }
                 .to_owned()
@@ -682,7 +682,7 @@ impl Render for DownloadsPanel {
             .child(
                 div()
                     .id("downloads-filter")
-                    .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                    .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                         "Filter (⌘P)",
                         "Filter (Ctrl+P)",
                     )))
@@ -823,7 +823,7 @@ impl Render for DownloadsPanel {
                         footer_button(
                             "downloads-actions",
                             "Actions",
-                            crate::tokens::hint("⌘K", "Ctrl+K"),
+                            bay_widgets::tokens::hint("⌘K", "Ctrl+K"),
                         )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.actions(&Actions, window, cx)),

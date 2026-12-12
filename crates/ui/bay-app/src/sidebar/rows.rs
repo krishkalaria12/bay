@@ -11,8 +11,8 @@ use gpui::{
 
 use super::{KeyboardControl, SidebarDrag, menus, space_glyph, tab_title};
 use crate::app::{Shell, update_store};
-use crate::tokens::{group_color, sidebar_tokens};
 use crate::window::BrowserWindow;
+use bay_widgets::tokens::{group_color, sidebar_tokens};
 
 const SLEEPING_OPACITY: f32 = 0.45;
 
@@ -535,7 +535,7 @@ impl RowContext {
                                 .role(Role::Button)
         .keyboard_control(theme.dark)
                                 .aria_label("Back to Pinned URL")
-                                .tooltip(bay_widgets::tooltip(crate::tokens::hint(
+                                .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
                                     "Back to Pinned URL (⌘↩)",
                                     "Back to Pinned URL (Ctrl+Enter)",
                                 )))
@@ -834,12 +834,12 @@ impl RowContext {
         let (close_symbol, close_label) = match (is_row, is_unloaded) {
             (false, _) => (
                 "xmark",
-                crate::tokens::hint("Close Tab (⌘W)", "Close Tab (Ctrl+W)"),
+                bay_widgets::tokens::hint("Close Tab (⌘W)", "Close Tab (Ctrl+W)"),
             ),
             (true, true) => ("xmark", "Remove Pinned Tab"),
             (true, false) => (
                 "minus",
-                crate::tokens::hint("Unload Tab (⌘W)", "Unload Tab (Ctrl+W)"),
+                bay_widgets::tokens::hint("Unload Tab (⌘W)", "Unload Tab (Ctrl+W)"),
             ),
         };
         let (close, mute) = (self.shell.clone(), self.shell.clone());

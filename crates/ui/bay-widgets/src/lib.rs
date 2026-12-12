@@ -2,6 +2,8 @@
 //! (bay-theme) as GPUI's.
 
 pub mod a11y;
+pub mod clock;
+pub mod controls;
 pub mod frames;
 
 mod backdrop;
@@ -12,6 +14,7 @@ mod lifted;
 mod list_layout;
 mod menu;
 pub mod text_input;
+pub mod tokens;
 mod tooltip;
 mod virtual_list;
 

@@ -19,10 +19,11 @@ use gpui::{
     Styled, Window, actions, div, prelude::FluentBuilder, px,
 };
 
-use super::{button, page_theme};
+use super::page_theme;
 use crate::app::{Shell, update_store};
 use crate::prompts::{PromptOptions, prompt};
 use crate::settings::controls::field_box;
+use bay_widgets::controls::button;
 
 actions!(bookmark_dialog, [Close, Submit]);
 

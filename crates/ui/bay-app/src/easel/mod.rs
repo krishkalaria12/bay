@@ -30,8 +30,9 @@ use gpui::{
 };
 
 use crate::app::Shell;
-use crate::pages::{button, icon_button, page_theme};
+use crate::pages::page_theme;
 use crate::toast::{Toast, show};
+use bay_widgets::controls::{button, icon_button};
 
 actions!(
     easel,
@@ -1122,14 +1123,14 @@ impl EaselPage {
             .child(history_button(
                 "easel-undo",
                 "arrow.uturn.backward",
-                crate::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
+                bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
                 undo.then(|| Self::edit(|e| e.undo(), cx)),
                 theme,
             ))
             .child(history_button(
                 "easel-redo",
                 "arrow.uturn.forward",
-                crate::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
+                bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
                 redo.then(|| Self::edit(|e| e.redo(), cx)),
                 theme,
             ))

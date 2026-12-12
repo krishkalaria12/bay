@@ -24,7 +24,7 @@ pub fn record(id: &str, value: f32, generation: u64, reduced: bool) {
     TRACE.with_borrow_mut(|trace| {
         let Some(trace) = trace.as_mut().filter(|trace| trace.id == id) else { return };
         if trace.samples.len() == 300 { trace.samples.pop_front(); }
-        trace.samples.push_back(json!({"at":crate::motion::now(),"value":value,"generation":generation,"reduced":reduced}));
+        trace.samples.push_back(json!({"at":bay_widgets::clock::now(),"value":value,"generation":generation,"reduced":reduced}));
     });
 }
 

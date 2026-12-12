@@ -65,7 +65,7 @@ pub fn library_button(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
         .aria_label("Library")
         .when(!open, |d| d.tooltip(bay_widgets::tooltip(tooltip)))
         .on_hover(move |hovered, _, cx| {

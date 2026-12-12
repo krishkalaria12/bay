@@ -328,7 +328,7 @@ pub fn layer(
                         "peek-close",
                         "xmark",
                         "Close",
-                        crate::tokens::hint("Close Peek (⌘W)", "Close Peek (Ctrl+W)"),
+                        bay_widgets::tokens::hint("Close Peek (⌘W)", "Close Peek (Ctrl+W)"),
                     )
                     .on_click(dismiss(view)),
                 )
@@ -337,7 +337,7 @@ pub fn layer(
                         "peek-keep",
                         "arrow.up.left.and.arrow.down.right",
                         "Open as Tab",
-                        crate::tokens::hint("Open as Tab (⌘O)", "Open as Tab (Ctrl+O)"),
+                        bay_widgets::tokens::hint("Open as Tab (⌘O)", "Open as Tab (Ctrl+O)"),
                     )
                     .on_click(move |_, _, cx| {
                         update_store(&keep, cx, |b| {

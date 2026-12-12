@@ -64,14 +64,14 @@ pub fn stepper(
         .child(button(
             "zoom-out",
             "minus",
-            crate::tokens::hint("Zoom Out (⌘-)", "Zoom Out (Ctrl+-)"),
+            bay_widgets::tokens::hint("Zoom Out (⌘-)", "Zoom Out (Ctrl+-)"),
             -1,
         ))
         .when(with_percent, |d| d.child(reset))
         .child(button(
             "zoom-in",
             "plus",
-            crate::tokens::hint("Zoom In (⌘+)", "Zoom In (Ctrl+=)"),
+            bay_widgets::tokens::hint("Zoom In (⌘+)", "Zoom In (Ctrl+=)"),
             1,
         ))
         .into_any_element()

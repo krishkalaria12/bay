@@ -107,7 +107,7 @@ impl Render for Ghost {
                 super::rows::ghost_icon(&view.shell, &p.theme, &p.source, p.icon, cx)
             })
             .ok();
-        let tokens = crate::tokens::sidebar_tokens(p.theme.dark);
+        let tokens = bay_widgets::tokens::sidebar_tokens(p.theme.dark);
         div()
             .relative()
             .w(px(p.width))

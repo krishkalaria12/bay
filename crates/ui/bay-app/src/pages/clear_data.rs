@@ -8,8 +8,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::{button, pop_up};
 use crate::app::{Shell, update_store};
+use bay_widgets::controls::{button, pop_up};
 
 /// The dialog closed: cleared, or cancelled.
 pub struct ClearDataDone;
@@ -137,7 +137,9 @@ impl Render for ClearData {
                             .focusable()
                             .tab_stop(true)
                             .keyboard_click_on_key_down()
-                            .on_focus_visible_paint(crate::a11y::focus_ring(theme_ref.dark))
+                            .on_focus_visible_paint(bay_widgets::controls::focus_ring(
+                                theme_ref.dark,
+                            ))
                             .flex()
                             .items_center()
                             .gap(px(7.))
@@ -149,7 +151,7 @@ impl Render for ClearData {
                                 }
                                 cx.notify();
                             }))
-                            .child(crate::pages::checkbox_mark(
+                            .child(bay_widgets::controls::checkbox_mark(
                                 SharedString::from(format!("{id}-box")),
                                 on,
                                 theme_ref,

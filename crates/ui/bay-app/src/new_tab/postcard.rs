@@ -17,7 +17,7 @@ const INK: &str = "#1D1B1A";
 const ITEMS: [(&str, &str); 6] = [
     (
         "A command bar for everything",
-        crate::tokens::hint(
+        bay_widgets::tokens::hint(
             "Search, type an address or jump to an open tab from the New Tab page, or from any page with ⌘L.",
             "Search, type an address or jump to an open tab from the New Tab page, or from any page with Ctrl+L.",
         ),

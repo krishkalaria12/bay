@@ -577,7 +577,7 @@ pub(super) fn pane(
                     theme,
                     "peekLinksFromPinnedTabs",
                     "Open a Peek window when clicking links to other sites",
-                    Some(crate::tokens::hint(
+                    Some(bay_widgets::tokens::hint(
                         "From pinned tabs and favorites, as Arc does. ⌘W or Esc closes it; ⌘O opens it as a tab.",
                         "From pinned tabs and favorites, as Arc does. Ctrl+W or Esc closes it; Ctrl+O opens it as a tab.",
                     )),
@@ -587,7 +587,7 @@ pub(super) fn pane(
                     &host,
                     theme,
                     "cmdClickCreatesTabGroup",
-                    crate::tokens::hint(
+                    bay_widgets::tokens::hint(
                         "⌘-clicking links creates tab groups",
                         "Ctrl-clicking links creates tab groups",
                     ),
@@ -598,11 +598,11 @@ pub(super) fn pane(
                     &host,
                     theme,
                     "optShiftClickOpensInGroup",
-                    crate::tokens::hint(
+                    bay_widgets::tokens::hint(
                         "⌥⇧-click opens tab in group",
                         "Alt+Shift-click opens tab in group",
                     ),
-                    Some(crate::tokens::hint(
+                    Some(bay_widgets::tokens::hint(
                         "⌥⇧-click a tab to open it in a group with the current tab. (⌥⇧-clicking a link opens it in a split.)",
                         "Alt+Shift-click a tab to open it in a group with the current tab. (Alt+Shift-clicking a link opens it in a split.)",
                     )),

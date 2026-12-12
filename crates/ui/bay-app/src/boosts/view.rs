@@ -101,8 +101,16 @@ fn header(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
         .pb(px(6.))
         .gap(px(2.))
         .child(
-            crate::pages::icon_button("boost-close", "xmark", 12., 26., 7., "Close (Esc)", theme)
-                .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
+            bay_widgets::controls::icon_button(
+                "boost-close",
+                "xmark",
+                12.,
+                26.,
+                7.,
+                "Close (Esc)",
+                theme,
+            )
+            .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
         )
         .child(
             div()
@@ -141,8 +149,16 @@ fn header(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
                 )),
         )
         .child(
-            crate::pages::icon_button("boost-shuffle", "dice", 13., 26., 7., "Shuffle", theme)
-                .on_click(cx.listener(move |e, _, _, cx| e.shuffle(&id, cx))),
+            bay_widgets::controls::icon_button(
+                "boost-shuffle",
+                "dice",
+                13.,
+                26.,
+                7.,
+                "Shuffle",
+                theme,
+            )
+            .on_click(cx.listener(move |e, _, _, cx| e.shuffle(&id, cx))),
         )
         .into_any_element()
 }
@@ -651,13 +667,13 @@ fn zap_row(e: &Editor, selector: &str, theme: &Theme, cx: &mut Context<Editor>) 
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(crate::tokens::mono_font())
+                .font_family(bay_widgets::tokens::mono_font())
                 .text_size(px(10.5))
                 .text_color(color(&theme.text_secondary))
                 .child(SharedString::from(selector.to_owned())),
         )
         .child(
-            crate::pages::icon_button(
+            bay_widgets::controls::icon_button(
                 SharedString::from(format!("boost-unzap-{selector}")),
                 "arrow.uturn.backward",
                 11.,
@@ -708,7 +724,7 @@ fn code(
                 .items_center()
                 .gap(px(6.))
                 .child(
-                    crate::pages::icon_button("boost-back", "chevron.left", 12., 26., 7., "Back", theme)
+                    bay_widgets::controls::icon_button("boost-back", "chevron.left", 12., 26., 7., "Back", theme)
                         .on_click(cx.listener(|e, _, _, cx| {
                             e.code = false;
                             cx.notify();
@@ -720,7 +736,7 @@ fn code(
                         .on_click(cx.listener(|e, _, _, cx| e.picking("pick", cx))),
                 )
                 .child(
-                    crate::pages::icon_button(
+                    bay_widgets::controls::icon_button(
                         "boost-inspect",
                         "hammer",
                         13.,
@@ -890,7 +906,7 @@ fn code_field(field: AnyElement, theme: &Theme) -> AnyElement {
         } else {
             "rgba(0,0,0,0.04)"
         }))
-        .font_family(crate::tokens::mono_font())
+        .font_family(bay_widgets::tokens::mono_font())
         .text_size(px(11.))
         .line_height(px(15.))
         .text_color(color(&theme.text_primary))

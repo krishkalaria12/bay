@@ -122,7 +122,7 @@ fn close(view: &BrowserWindow, theme: &Theme, check_in: bool) -> AnyElement {
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
         .aria_label("Dismiss")
         .on_click(move |_, _, cx| {
             leave(&shell, &view_id, check_in, false, None, cx);
@@ -166,7 +166,7 @@ fn action(view: &BrowserWindow, theme: &Theme, share: bool) -> AnyElement {
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
         .aria_label(title)
         .on_click(move |_, _, cx| {
             leave(&shell, &window, false, false, Some(share), cx);
@@ -270,7 +270,7 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
                     .focusable()
                     .tab_stop(true)
                     .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+                    .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
                     .aria_label("How are you liking Bay? Leave us feedback")
                     .on_click(move |_, _, cx| {
                         leave(&shell, &w, true, true, None, cx);

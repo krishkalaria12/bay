@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::flow::ImportFlow;
-use crate::pages::pop_up;
+use bay_widgets::controls::pop_up;
 
 pub struct ImportWindow {
     _closed: gpui::Subscription,
@@ -1249,9 +1249,9 @@ fn checkbox(theme: &Theme, id: String, label: &str, on: bool) -> gpui::Stateful<
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
         .aria_label(SharedString::from(label.to_owned()))
-        .child(crate::pages::checkbox_mark(
+        .child(bay_widgets::controls::checkbox_mark(
             SharedString::from(format!("{id}-box")),
             on,
             theme,

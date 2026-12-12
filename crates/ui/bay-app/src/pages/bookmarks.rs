@@ -23,11 +23,10 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::{
-    button, empty_state, empty_state_sized, open_from_page, page_header, page_theme, search_box,
-};
+use super::{empty_state, empty_state_sized, open_from_page, page_header, page_theme, search_box};
 use crate::app::{Shell, update_store};
 use crate::prompts::{ConfirmOptions, change_store, when_confirmed};
+use bay_widgets::controls::button;
 
 const ROW: f32 = 36.;
 const TREE_ROW: f32 = 28.;
@@ -577,7 +576,7 @@ impl Render for BookmarksPage {
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
-                super::icon_button(
+                bay_widgets::controls::icon_button(
                     "bookmarks-organize",
                     "ellipsis.circle",
                     15.,
@@ -1088,7 +1087,7 @@ fn bookmark_row(
                 .child(SharedString::from(detail.to_owned())),
         )
         .child(
-            super::icon_button(
+            bay_widgets::controls::icon_button(
                 SharedString::from(format!("bookmark-more-{id}")),
                 "ellipsis",
                 13.,

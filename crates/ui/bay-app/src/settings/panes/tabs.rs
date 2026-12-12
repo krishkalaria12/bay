@@ -124,7 +124,7 @@ pub(super) fn tabs(
                     theme,
                     "tidyTabs",
                     "Tidy Tabs",
-                    Some(crate::tokens::hint(
+                    Some(bay_widgets::tokens::hint(
                         "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back.",
                         "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; Ctrl+Z puts them back.",
                     )),
@@ -255,8 +255,8 @@ pub(super) fn tabs(
                 .aria_label("Clean up tabs I haven't used in:")
                 .aria_toggled(toggled(on))
                 .focusable().tab_stop(true).keyboard_click_on_key_down()
-                .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
-                .child(crate::pages::checkbox_mark("cleanup-box", on, theme))
+                .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
+                .child(bay_widgets::controls::checkbox_mark("cleanup-box", on, theme))
                 .child(
                     text_in(13., &theme.text_primary)
                         .child("Clean up tabs I haven't used in:"),
@@ -348,7 +348,7 @@ fn layout_choice(
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
-        .on_focus_visible_paint(crate::a11y::focus_ring(theme.dark))
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
         .flex_1()
         .flex()
         .flex_col()

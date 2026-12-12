@@ -112,7 +112,7 @@ pub fn icon_button(
     tooltip: &'static str,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    crate::pages::icon_button(id, icon, size, boxed, 7., tooltip, theme)
+    bay_widgets::controls::icon_button(id, icon, size, boxed, 7., tooltip, theme)
 }
 
 /// A tab's or a site's icon (Favicon): the engine's, else the host's initial.
@@ -629,7 +629,7 @@ fn spaces(b: &Body, cx: &mut App) -> AnyElement {
                                 ),
                         )
                         .child(
-                            crate::pages::button(
+                            bay_widgets::controls::button(
                                 SharedString::from(format!("open-space-{}", entry.space_id)),
                                 "Open Space",
                                 false,
@@ -984,7 +984,7 @@ fn archive_row(b: &Body, entry: &ArchiveEntry, cx: &mut App) -> AnyElement {
     };
     let button = {
         let restore = restore.clone();
-        crate::pages::button(
+        bay_widgets::controls::button(
             SharedString::from(format!("restore-{}", entry.key())),
             "Restore",
             false,

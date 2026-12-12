@@ -1066,7 +1066,7 @@ fn my_filters_sheet(
             .bg(bay_widgets::color(form.field))
             .border(px(1.))
             .border_color(bay_widgets::color(form.field_border))
-            .font_family(crate::tokens::mono_font())
+            .font_family(bay_widgets::tokens::mono_font())
             .text_color(bay_widgets::color(&theme.text_primary))
             .child(input)
             .into_any_element(),
@@ -1159,7 +1159,7 @@ fn filter_lists_sheet(
                         .flex()
                         .items_center()
                         .gap(px(7.))
-                        .child(crate::pages::checkbox_mark(
+                        .child(bay_widgets::controls::checkbox_mark(
                             SharedString::from(format!("list-box-{id}")),
                             on,
                             theme,

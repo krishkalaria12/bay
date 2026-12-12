@@ -1,18 +1,11 @@
-//! The app's clock for its springs and curves (bay-runtime's motion), and the trackpad's taps.
-
-use std::sync::OnceLock;
-use std::time::Instant;
+//! The app's motion: the trackpad's taps, tab tear-off, and what each window animates on its own.
 
 pub(crate) mod probe;
 mod tear_off;
 pub use tear_off::{describe, dev};
 pub use tear_off::{end_drag, grow_window, prepare_drag};
 
-/// Seconds since the app's first frame of motion: the time bay-runtime's springs are read at.
-pub fn now() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
+pub use bay_widgets::clock::now;
 
 /// A trackpad tap: "alignment" (a detent), "levelChange" (a threshold) or "generic".
 pub fn haptic(pattern: &str) {

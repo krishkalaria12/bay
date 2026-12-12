@@ -55,7 +55,6 @@ mod tab_strip;
 mod telemetry;
 mod tidy;
 mod toast;
-mod tokens;
 mod toolbar_actions;
 mod translate;
 mod updates;
