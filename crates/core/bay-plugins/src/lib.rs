@@ -15,3 +15,4 @@ pub mod grants;
 pub mod manifest;
 pub mod network;
 pub mod protocol;
+pub mod view;
