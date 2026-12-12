@@ -8,7 +8,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
@@ -163,12 +162,7 @@ pub(super) fn spaces(
                                             this.host.edit(cx, |b| b.set_default_space(&menu_id))
                                         }
                                         Some("delete") => {
-                                            crate::prompts::delete_space(
-                                                this.host.shell(),
-                                                SETTINGS,
-                                                &menu_id,
-                                                cx,
-                                            );
+                                            this.host.delete_space(&menu_id, cx);
                                         }
                                         _ => {}
                                     }
@@ -603,14 +597,7 @@ pub(super) fn space_details(
                         .when(!only, |button| {
                             button.on_click(cx.listener({
                                 let space = space_owned.clone();
-                                move |this, _, _, cx| {
-                                    crate::prompts::delete_space(
-                                        this.host.shell(),
-                                        SETTINGS,
-                                        &space,
-                                        cx,
-                                    )
-                                }
+                                move |this, _, _, cx| this.host.delete_space(&space, cx)
                             }))
                         })
                         .into_any_element(),

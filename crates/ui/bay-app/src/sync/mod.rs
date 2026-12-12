@@ -517,11 +517,10 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             kit::save_to(path, text, cx);
         }
         Some("sheet") => {
-            crate::settings::open_sync_sheet(shell, &s("sheet").unwrap_or_default(), cx);
+            crate::settings_host::sync::open_sheet(shell, &s("sheet").unwrap_or_default(), cx);
         }
         Some("sheetProbe" | "sheetInput") if test_instance() => {
-            remember(crate::settings::check_sync_sheet(
-                shell,
+            remember(crate::settings_host::sync::check_sheet(
                 s("text").as_deref(),
                 cx,
             ));

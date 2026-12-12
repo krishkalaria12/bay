@@ -13,17 +13,16 @@ use serde_json::{Value, json};
 
 use super::data::{self, ask};
 use super::kit::{self, Kind};
-use crate::extensions::{SETTINGS_WINDOW, add_from_web_store, load_unpacked};
-use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, row, section_header, toggle};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 
-/// The space's extensions are read when the pane first shows them, and followed from then on (crate::extensions).
+/// The space's extensions are read when the pane first shows them, and followed from then on.
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
     if view.data.extensions.want(profile) {
-        crate::extensions::refresh(profile, true, cx);
+        view.host.refresh_extensions(profile, true, cx);
     }
 }
 
@@ -36,8 +35,8 @@ fn change(
     cx: &mut Context<SettingsWindow>,
 ) {
     let key = profile.to_owned();
-    ask(view, name, profile, args, cx, move |_, _, cx| {
-        crate::extensions::refresh(&key, true, cx);
+    ask(view, name, profile, args, cx, move |view, _, cx| {
+        view.host.refresh_extensions(&key, true, cx);
     });
 }
 
@@ -104,7 +103,7 @@ pub(super) fn pane(
     let space = kit::shown_space(view, "extensions", cx);
     let profile = data::profile_of(view, &space, cx);
     load(view, &profile, cx);
-    let list = crate::extensions::list(cx, &profile).unwrap_or_default();
+    let list = view.host.extensions(&profile, cx).unwrap_or_default();
     if let Some(ext) = view
         .data
         .extension
@@ -206,7 +205,7 @@ pub(super) fn pane(
             cx.subscribe(&field, |view, field, _: &TextSubmitted, cx| {
                 let space = kit::shown_space(view, "extensions", cx);
                 let profile = data::profile_of(view, &space, cx);
-                add_link(&field, &profile, cx);
+                add_link(&view.host, &field, &profile, cx);
             })
             .detach();
             view.data.extension_link = Some(field.clone());
@@ -226,20 +225,24 @@ pub(super) fn pane(
                 .child(crate::settings::controls::field_box(theme, &field, None)),
         )
         .child(
-            kit::button("add-extension-link", "Add", Kind::Default, can_add, theme)
-                .when(can_add, |b| {
-                    b.on_click(cx.listener(move |_, _, _, cx| add_link(&field, &to, cx)))
-                }),
+            kit::button("add-extension-link", "Add", Kind::Default, can_add, theme).when(
+                can_add,
+                |b| {
+                    b.on_click(
+                        cx.listener(move |view, _, _, cx| add_link(&view.host, &field, &to, cx)),
+                    )
+                },
+            ),
         )
         .into_any_element();
-    let to = profile.clone();
+    let (to, host) = (profile.clone(), view.host.clone());
     let unpacked = kit::action(
         "load-unpacked",
         "Choose Folder…",
         Kind::Default,
         true,
         theme,
-        move |_, _, cx| load_unpacked(SETTINGS_WINDOW, &to, None, cx),
+        move |_, _, cx| host.load_unpacked_extension(&to, None, cx),
     );
     out.push(section_header(theme, "Add extensions", None));
     out.push(group(
@@ -270,13 +273,13 @@ pub(super) fn pane(
 
 /// One extension's details (ExtensionDetails).
 /// Add (Extensions addLink): the store link typed, once there is one.
-fn add_link(field: &Entity<TextInput>, profile: &str, cx: &mut App) {
+fn add_link(host: &Host, field: &Entity<TextInput>, profile: &str, cx: &mut App) {
     let text = field.read(cx).text().trim().to_owned();
     if text.is_empty() {
         return;
     }
     field.update(cx, |f, cx| f.set_text("", cx));
-    add_from_web_store(SETTINGS_WINDOW, &text, profile, cx);
+    host.add_extension_from_store(&text, profile, cx);
 }
 
 fn details(
@@ -497,13 +500,12 @@ fn details(
                     theme,
                 )
                 .when(may, |b| {
-                    b.on_click(cx.listener(move |_, _, _, cx| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
                         let options =
                             ConfirmOptions::new(&format!("Remove “{name}”?"), message, "Remove")
-                                .destructive()
-                                .within(SETTINGS);
+                                .destructive();
                         let (id, p) = (id.clone(), p.clone());
-                        when_confirmed_in(options, cx, move |this, cx| {
+                        this.host.confirm_in(options, cx, move |this, cx| {
                             this.data.extension = None;
                             change(this, "nn_extensions_uninstall", &p, json!({ "id": id }), cx);
                         });

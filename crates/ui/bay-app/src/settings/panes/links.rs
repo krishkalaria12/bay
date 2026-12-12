@@ -441,9 +441,9 @@ fn little_bay(
                 .and_then(Value::as_f64),
         )
     };
-    let items = crate::menu_bar::shortcut_list(host.store(cx));
+    let items = host.menu_shortcuts(host.store(cx));
     let overrides = super::shortcuts::overrides(&host, cx);
-    let taken = crate::little_bay::shortcut_taken();
+    let taken = host.little_bay_shortcut_taken();
     let text = links::little_bay_description(shortcut.as_ref(), taken, &items, &overrides);
     let mut controls = Vec::new();
     if let Some(combo) = &shortcut {

@@ -626,7 +626,7 @@ pub fn request_autofill_in(
     let shell = shell_of(cx);
     cx.defer(move |cx| {
         if let Some(shell) = shell {
-            crate::settings::open(&shell, Some(pane), space.as_deref(), cx);
+            crate::settings_host::open(&shell, Some(pane), space.as_deref(), cx);
         }
     });
 }

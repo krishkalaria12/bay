@@ -22,14 +22,22 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::kit::{self, Kind};
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, section_header, toggle};
+use crate::settings::kit::{self, Kind};
 
 /// The words of a recovery phrase.
 const WORDS: usize = 24;
+
+/// What Sync keeps while Settings is open: its sheet, the last failure, and whether a step is running.
+#[derive(Default)]
+pub struct SyncPane {
+    pub sheet: Option<SyncSheet>,
+    pub failure: Option<String>,
+    pub busy: bool,
+}
 
 /// A sheet over the pane (SyncSheets.tsx).
 pub enum SyncSheet {
@@ -87,9 +95,16 @@ fn answered<T: Send + 'static>(
 }
 
 /// Shows a sheet; the ones that draw the key ask for it.
+/// A step is running.
+fn busy(view: &SettingsWindow) -> bool {
+    view.slot_ref::<SyncPane>().is_some_and(|pane| pane.busy)
+}
+
 /// A queued menu choice still matches the pane it was offered on: Sync on or off as it was, and no sheet opened since.
 fn still_offered(view: &SettingsWindow, enabled: bool) -> bool {
-    view.pane_state.sync_sheet.is_none() && crate::sync::ui().enabled == enabled
+    view.slot_ref::<SyncPane>()
+        .is_none_or(|pane| pane.sheet.is_none())
+        && crate::sync::ui().enabled == enabled
 }
 
 pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWindow>) {
@@ -131,7 +146,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         cx.subscribe(
             input,
             |view, changed, _: &bay_widgets::text_input::TextChanged, cx| {
-                match view.pane_state.sync_sheet.as_mut() {
+                match view.slot::<SyncPane>().sheet.as_mut() {
                     Some(SyncSheet::Phrase { input, error, .. }) if *input == changed => {
                         *error = None
                     }
@@ -157,7 +172,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
     }
     if let SyncSheet::AddPhone { input, .. } = &sheet {
         cx.subscribe(input, |view, submitted, _: &bay_widgets::text_input::TextSubmitted, cx| {
-            if matches!(view.pane_state.sync_sheet.as_ref(), Some(SyncSheet::AddPhone { input, .. }) if *input == submitted) {
+            if matches!(view.slot::<SyncPane>().sheet.as_ref(), Some(SyncSheet::AddPhone { input, .. }) if *input == submitted) {
                 sheets::find_phone(view, cx);
             }
         }).detach();
@@ -169,12 +184,12 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         }
         _ => None,
     };
-    if let (Some(field), Some(window)) = (field, view.host.settings_window(cx)) {
+    if let (Some(field), Some(window)) = (field, crate::settings::window(cx)) {
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| field.focus(window, cx));
         });
     }
-    view.pane_state.sync_sheet = Some(sheet);
+    view.slot::<SyncPane>().sheet = Some(sheet);
     cx.notify();
     let Some(handle) = crate::sync::handle() else {
         return;
@@ -188,7 +203,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
             let (Some(words), Some(entropy)) = (words, entropy) else {
                 return;
             };
-            match view.pane_state.sync_sheet.as_mut() {
+            match view.slot::<SyncPane>().sheet.as_mut() {
                 Some(SyncSheet::Kit { preview, .. }) => {
                     *preview = crate::sync::kit::preview(&words, &entropy, 168.);
                 }
@@ -202,18 +217,20 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
 }
 
 fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if let Some(SyncSheet::Delete { busy, .. }) = view.pane_state.sync_sheet.as_ref() {
+    if let Some(SyncSheet::Delete { busy, .. }) = view.slot::<SyncPane>().sheet.as_ref() {
         if !busy {
             sheets::finish_stop(view, false, cx);
         }
         return;
     }
-    if matches!(view.pane_state.sync_sheet, Some(SyncSheet::AddPhone { .. }))
-        && let Some(handle) = crate::sync::handle()
+    if matches!(
+        view.slot::<SyncPane>().sheet,
+        Some(SyncSheet::AddPhone { .. })
+    ) && let Some(handle) = crate::sync::handle()
     {
         handle.forget_phone();
     }
-    view.pane_state.sync_sheet = None;
+    view.slot::<SyncPane>().sheet = None;
     cx.notify();
 }
 
@@ -314,14 +331,14 @@ fn choose_folder(cx: &mut Context<SettingsWindow>) {
 }
 
 fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if view.pane_state.sync_busy {
+    if busy(view) {
         return;
     }
     let Some(handle) = crate::sync::handle() else {
         return;
     };
-    view.pane_state.sync_busy = true;
-    view.pane_state.sync_failure = None;
+    view.slot::<SyncPane>().busy = true;
+    view.slot::<SyncPane>().failure = None;
     cx.notify();
     let folder = crate::sync::folder_info().path;
     let answer = handle.turn_on(&folder);
@@ -330,10 +347,10 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             .await
             .unwrap_or_else(|_| Err("Sync stopped.".to_owned()));
         let _ = this.update(cx, |view, cx| {
-            view.pane_state.sync_busy = false;
+            view.slot::<SyncPane>().busy = false;
             match result {
                 Ok(()) => show(view, "kit", cx),
-                Err(error) => view.pane_state.sync_failure = Some(error),
+                Err(error) => view.slot::<SyncPane>().failure = Some(error),
             }
             cx.notify();
         });
@@ -416,16 +433,16 @@ fn off(
             .child(
                 kit::button(
                     "sync-turn-on",
-                    if view.pane_state.sync_busy {
+                    if busy(view) {
                         "Turning On…"
                     } else {
                         "Turn On Sync"
                     },
                     Kind::Primary,
-                    !no_icloud && !view.pane_state.sync_busy,
+                    !no_icloud && !busy(view),
                     theme,
                 )
-                .when(!no_icloud && !view.pane_state.sync_busy, |b| {
+                .when(!no_icloud && !busy(view), |b| {
                     b.on_click(cx.listener(|view, _, _, cx| turn_on(view, cx)))
                 }),
             )
@@ -462,7 +479,9 @@ fn off(
             Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Default, true, theme, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
         ));
     }
-    let failure = view.pane_state.sync_failure.clone();
+    let failure = view
+        .slot_ref::<SyncPane>()
+        .and_then(|pane| pane.failure.clone());
     let mut out = vec![
         div()
             .mt(px(18.))

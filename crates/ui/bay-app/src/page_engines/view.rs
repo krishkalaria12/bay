@@ -168,7 +168,7 @@ pub fn protected_media(
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 crate::site::close(&tab, cx);
-                crate::settings::open(&shell, Some("engines"), None, cx);
+                crate::settings_host::open(&shell, Some("engines"), None, cx);
             }),
     )
     .into_any_element()

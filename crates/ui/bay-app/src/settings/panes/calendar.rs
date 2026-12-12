@@ -20,13 +20,13 @@ use crate::settings::focus_ring::{Focus, toggled};
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
-    let dir = crate::app::data_dir()?;
+    let dir = crate::platform::data_dir()?;
     dir.read(live_doc::LIVE_DOC).ok().flatten()
 }
 
 /// Writes live.json whole (nothing without a data folder).
 pub(super) fn write_live(text: &str) {
-    if let Some(dir) = crate::app::data_dir()
+    if let Some(dir) = crate::platform::data_dir()
         && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
     {
         eprintln!("bay: live.json couldn't be saved: {error}");
@@ -217,18 +217,11 @@ pub(super) fn pane(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let settings = live_doc::calendar(live_text().as_deref());
-    // The development fixture's calendars stand in for the Mac's (crate::calendar).
-    let fixture = crate::calendar::with(|c| {
-        (c.access == crate::calendar::Access::Fixture).then(|| c.calendars.clone())
-    });
+    // The development fixture's calendars stand in for the Mac's.
+    let fixture = view.host.calendar_fixture();
     let is_fixture = fixture.is_some();
     let (access, calendars) = match fixture {
-        Some(list) => (
-            CalendarAccess::Full,
-            list.iter()
-                .filter_map(|c| serde_json::to_value(c).ok())
-                .collect(),
-        ),
+        Some(list) => (CalendarAccess::Full, list),
         None => (
             system_calendar::calendar_access(),
             system_calendar::calendars(),

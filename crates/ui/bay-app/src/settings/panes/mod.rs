@@ -1,30 +1,25 @@
 //! The settings' panes (components/settings/panes), one file each: a list of sections over grouped rows.
 
 mod advanced;
-mod advanced_rows;
 mod app_icon;
 mod appearance;
 mod autofill;
 mod calendar;
-mod coding_agents;
-pub(super) mod data;
+pub mod data;
 mod engine_icons;
 mod engines;
 mod extensions;
 mod general;
 mod general_rows;
-pub(super) mod kit;
+pub mod kit;
 mod links;
-mod live_folders;
 mod pane_state;
 mod passwords;
-mod plugins;
 mod privacy;
 mod search;
-mod sheet_keys;
+pub mod sheet_keys;
 mod shortcuts;
 mod spaces;
-mod sync;
 mod tabs;
 
 use bay_theme::Theme;
@@ -42,13 +37,10 @@ use crate::settings::controls::text_in;
 use crate::settings::focus_ring::{Focus, toggled};
 
 pub use app_icon::restore as restore_app_icon;
-pub use live_folders::open_sheet as open_live_sheet;
 pub use pane_state::PaneState;
 pub use privacy::open_dns_sheet;
 pub use sheet_keys::on_key as sheet_key;
 pub use spaces::drag_events as space_drag_events;
-pub use sync::check_sheet as check_sync_sheet;
-pub use sync::open_sheet as open_sync_sheet;
 
 pub fn pane(
     view: &mut SettingsWindow,
@@ -57,6 +49,9 @@ pub fn pane(
 ) -> Vec<AnyElement> {
     if !crate::platform::capabilities::settings_pane(&view.nav.pane) {
         return vec![not_yet(theme, "gearshape", "Unavailable on this platform")];
+    }
+    if let Some(pane) = view.host.clone().pane(view, theme, cx) {
+        return pane;
     }
     match view.nav.pane.as_str() {
         "general" => general::general(view, theme, cx),
@@ -73,11 +68,8 @@ pub fn pane(
         "autofill" => autofill::pane(view, theme, cx),
         "extensions" => extensions::pane(view, theme, cx),
         "engines" => engines::pane(view, theme, cx),
-        "sync" => sync::pane(view, theme, cx),
         "shortcuts" => shortcuts::pane(view, theme, cx),
         "links" => links::pane(view, theme, cx),
-        "liveFolders" => live_folders::pane(view, theme, cx),
-        "plugins" => plugins::pane(view, theme, cx),
         "calendar" => calendar::pane(view, theme, cx),
         other => {
             let item = bay_runtime::settings_nav::item_of(other);
@@ -183,7 +175,7 @@ pub(super) fn mini_window(dark: bool, accent_row: Option<usize>, accent: gpui::R
 }
 
 /// A site's favicon (Favicon), from the default profile's icons; a globe until it's known.
-pub(super) fn site_icon(
+pub fn site_icon(
     host: &Host,
     url: &str,
     theme: &Theme,
@@ -192,17 +184,14 @@ pub(super) fn site_icon(
     site_icon_size(host, url, 16., theme, cx)
 }
 
-pub(super) fn site_icon_size(
+pub fn site_icon_size(
     host: &Host,
     url: &str,
     size: f32,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    match host
-        .favicon(url, cx)
-        .or_else(|| crate::engine::bundled::site_icon(url, theme.dark))
-    {
+    match host.site_icon(url, theme.dark, cx) {
         Some(image) => gpui::img(image)
             .size(px(size))
             .rounded(px(if size > 18. { 4. } else { 3. }))
@@ -261,9 +250,6 @@ pub fn pane_sheet(
 ) -> Option<AnyElement> {
     engines::sheet(view, theme, cx)
         .or_else(|| links::rule_sheet(view, theme, cx))
-        .or_else(|| sync::sync_sheet(view, theme, cx))
-        .or_else(|| plugins::plugin_sheet(view, theme, cx))
-        .or_else(|| live_folders::connect_sheet(view, theme, cx))
-        .or_else(|| coding_agents::spaces_sheet(view, theme, cx))
-        .or_else(|| crate::extensions::overlays::settings_dialog(theme, cx))
+        .or_else(|| view.host.clone().sheet(view, theme, cx))
+        .or_else(|| view.host.extension_dialog(theme, cx))
 }

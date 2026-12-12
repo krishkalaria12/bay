@@ -6,15 +6,19 @@ use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice, push_button};
-use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, switch_row};
+use crate::settings::{Host, SettingsWindow};
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 
 /// UpdatesSection: the existing updater's state and actions, hidden when Sparkle is unavailable.
-pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
-    use crate::updates::{self, Action};
-    let state = updates::state(cx);
+pub(super) fn updates(
+    host: &Host,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    use bay_runtime::updates::Action;
+    let state = host.updates(cx);
     if !state.available {
         return Vec::new();
     }
@@ -30,7 +34,10 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
         190.,
         !state.channel_enabled(),
         theme,
-        |channel, cx| updates::action(Action::Channel(channel.to_owned()), cx),
+        {
+            let host = host.clone();
+            move |channel, cx| host.update_action(Action::Channel(channel.to_owned()), cx)
+        },
     );
     let checks = state.automatic_checks;
     let downloads = state.automatic_downloads;
@@ -52,7 +59,10 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     ),
                     ready && checks,
                     ready,
-                    move |_, _, cx| updates::action(Action::AutomaticChecks(!checks), cx),
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| host.update_action(Action::AutomaticChecks(!checks), cx)
+                    },
                 ),
                 switch_row(
                     theme,
@@ -63,7 +73,12 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     ),
                     ready && checks && downloads,
                     state.downloads_enabled(),
-                    move |_, _, cx| updates::action(Action::AutomaticDownloads(!downloads), cx),
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| {
+                            host.update_action(Action::AutomaticDownloads(!downloads), cx)
+                        }
+                    },
                 ),
                 row(
                     theme,
@@ -79,7 +94,7 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                     theme,
                     &format!("Bay {}", state.version),
                     ready
-                        .then(|| updates::last_check_text(state.last_check))
+                        .then(|| host.last_update_check(state.last_check))
                         .as_deref(),
                     Some(push_button(
                         "update-check",
@@ -87,7 +102,10 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
                         false,
                         !state.check_enabled(),
                         theme,
-                        |_, cx| updates::action(Action::Check, cx),
+                        {
+                            let host = host.clone();
+                            move |_, cx| host.update_action(Action::Check, cx)
+                        },
                     )),
                 ),
             ],

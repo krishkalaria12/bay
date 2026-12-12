@@ -200,7 +200,7 @@ pub fn run_folder_choice(
     if let Some(id) = choice.strip_prefix("source:") {
         // A source that isn't connected is connected in Settings first.
         if !id.starts_with("plugin:") && !read(|s| s.accounts.contains_key(id)) {
-            return crate::settings::open(shell, Some("liveFolders"), None, cx);
+            return crate::settings_host::open(shell, Some("liveFolders"), None, cx);
         }
         let mut sources = folder.sources.clone();
         if sources.iter().any(|s| s == id) {
@@ -252,7 +252,7 @@ pub fn run_folder_choice(
         "down" => {
             change(cx, |s| s.move_folder(folder_id, 1));
         }
-        "settings" => crate::settings::open(shell, Some("liveFolders"), None, cx),
+        "settings" => crate::settings_host::open(shell, Some("liveFolders"), None, cx),
         "delete" => super::delete_folder(shell, folder_id, cx),
         _ => {}
     }

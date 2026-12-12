@@ -189,7 +189,10 @@ pub(super) fn search(
             true,
             theme,
         )
-        .on_click(move |_, _, cx| crate::extensions::set_enabled(&profile, &id, false, cx));
+        .on_click({
+            let host = view.host.clone();
+            move |_, _, cx| host.set_extension_enabled(&profile, &id, false, cx)
+        });
         built_in.insert(0, crate::settings::controls::icon_row(
             theme,
             centered().size(px(18.)).flex_none()

@@ -10,12 +10,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use super::kit::{self, push_button};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::text_in;
 use crate::settings::controls::{group, row};
 use crate::settings::focus_ring::{Focus, toggled};
+use crate::settings::kit::{self, push_button};
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
     div()

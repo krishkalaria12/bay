@@ -441,11 +441,6 @@ pub struct Shell {
     pub bookmark_dialog: Option<bay_runtime::bookmark_dialog::DialogRequest>,
     /// ⇧⌘⌫: the window whose History shows Clear Browsing Data.
     pub clear_data_request: Option<String>,
-    /// The Settings window, while it's open.
-    pub settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
-    /// GPUI is opening the Settings window: another ask waits for that one.
-    pub settings_opening: bool,
-    pub settings_waiting: Vec<crate::settings::PendingOpen>,
     /// ⌘, or a link to a pane: Settings opens there once the shell's update is over.
     pub settings_request: Option<Option<String>>,
     /// The appearance last given to the Mac ("auto", "light" or "dark"), to follow the setting's changes.
@@ -508,9 +503,6 @@ impl Shell {
             edit_space: None,
             bookmark_dialog: None,
             clear_data_request: None,
-            settings_window: None,
-            settings_opening: false,
-            settings_waiting: Vec::new(),
             settings_request: None,
             appearance: String::new(),
             adaptive_dark_sent: None,
@@ -1173,7 +1165,7 @@ impl Shell {
         // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
         if let Some(pane) = self.settings_request.take() {
             let shell = cx.entity();
-            cx.defer(move |cx| crate::settings::open(&shell, pane.as_deref(), None, cx));
+            cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
         }
         // A tab gone to one of the app's pages takes its address and title (InternalPage's syncInternalPage).
         let internal: Vec<String> = self
@@ -2231,7 +2223,6 @@ impl Shell {
         let queue = self.queue();
         let media_state = &self.media;
         let page_facts = &self.pages;
-        let settings_window = self.settings_window;
         let waiting = self.harness.as_mut().is_some_and(bay_dev::Harness::waiting);
         let space_panel = if waiting {
             crate::space_panel::describe(self, cx)
@@ -2593,9 +2584,12 @@ impl Shell {
                     "settings" => {
                         if command.get("setting").is_some() || command.get("sheet").is_some() {
                             let (entity, request) = (cx.entity(), command.clone());
-                            cx.defer(move |cx| crate::settings::dev(&request, &entity, cx));
+                            cx.defer(move |cx| {
+                                let host = crate::settings_host::host(&entity, cx);
+                                crate::settings::dev(&request, &host, cx);
+                            });
                         }
-                        Some(Ok(crate::settings::describe(settings_window, cx)))
+                        Some(Ok(crate::settings::describe(cx)))
                     }
                     "telemetry" => {
                         let request = command.clone();
@@ -2650,7 +2644,7 @@ impl Shell {
             open.chrome.simulate_swipe(x, y, &steps);
         }
         if let Some(steps) = mouse.as_ref().filter(|_| mouse_in_settings)
-            && let Some(handle) = self.settings_window
+            && let Some(handle) = crate::settings::window(cx)
         {
             let steps = steps.clone();
             let handle: gpui::AnyWindowHandle = handle.into();
@@ -2724,7 +2718,7 @@ impl Shell {
         }
         if !keys.is_empty() {
             let target: Option<gpui::AnyWindowHandle> = if keys_in_settings {
-                self.settings_window.map(Into::into)
+                crate::settings::window(cx).map(Into::into)
             } else {
                 self.store
                     .ui

@@ -21,10 +21,10 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
-use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, row, section_header, switch_row, toggle};
 use crate::settings::focus_ring::{Focus, toggled};
+use crate::settings::{Host, SettingsWindow};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
 pub struct SiteSheet {
@@ -248,9 +248,9 @@ fn toggle_category(
         "Turn Off Ad Blocker?",
         "Bay's Ad Blocker hides ads so pages load faster and feel cleaner.",
         "Turn Off",
-    )
-    .within(SETTINGS);
-    when_confirmed_in(options, cx, |_, cx| blocker_steps(steps, cx));
+    );
+    view.host
+        .confirm_in(options, cx, |_, cx| blocker_steps(steps, cx));
 }
 
 /// A list turned on turns the blocker on too (enableFilterList).
@@ -346,7 +346,7 @@ pub(super) fn pane(
                 .into_any_element(),
         );
     }
-    out.extend(diagnostics(theme, cx));
+    out.extend(diagnostics(&view.host, theme, cx));
     out
 }
 
@@ -796,7 +796,7 @@ fn zoom_levels(
 }
 
 /// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
-fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     let mut sections = vec![
         section_header(theme, "Crash reports and usage", None),
         group(
@@ -807,9 +807,12 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
                     "share-diagnostics",
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
-                    crate::telemetry::sharing(),
+                    host.sharing_usage(),
                     true,
-                    |_, _, cx| crate::telemetry::set_sharing(!crate::telemetry::sharing(), cx),
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| host.set_sharing_usage(!host.sharing_usage(), cx)
+                    },
                 ),
                 kit::pressable_row(
                     "whats-sent",
@@ -834,7 +837,7 @@ fn diagnostics(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElemen
             ],
         ),
     ];
-    if let Some(error) = crate::telemetry::error() {
+    if let Some(error) = host.sharing_error() {
         sections.push(
             kit::note(&error, 11.5, &theme.text_secondary)
                 .mt(px(8.))

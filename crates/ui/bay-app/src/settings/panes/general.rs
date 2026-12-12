@@ -207,7 +207,7 @@ pub(super) fn general(
             )],
         ),
     ];
-    if crate::updates::state(cx).available {
+    if view.host.updates(cx).available {
         out.extend([
         crate::settings::note::header(
             theme,
@@ -231,7 +231,7 @@ pub(super) fn general(
         ),
         ]);
     }
-    out.extend(super::general_rows::updates(theme, cx));
+    out.extend(super::general_rows::updates(&view.host, theme, cx));
     out.extend(super::general_rows::spelling(view, theme, cx));
     out.push(section_header(theme, "Import", None));
     out.push(group(
@@ -242,7 +242,10 @@ pub(super) fn general(
             Some("Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more."),
             Some(
                 button("general-import", "Import…", false, theme)
-                    .on_click(|_, _, cx| crate::import::open(None, cx))
+                    .on_click({
+                        let host = view.host.clone();
+                        move |_, _, cx| host.import(cx)
+                    })
                     .into_any_element(),
             ),
         )],

@@ -7,28 +7,23 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
 
-use super::kit::push_button;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, setting_toggle, toggle};
+use crate::settings::kit::push_button;
 
 /// Websites: the Boosts row (BoostsRow), with Show Boosts and the switch.
-pub(super) fn websites(
-    view: &SettingsWindow,
-    theme: &Theme,
-    cx: &mut Context<SettingsWindow>,
-) -> Vec<AnyElement> {
+pub(super) fn websites(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     crate::library::start(cx);
     let (on, count) = crate::library::state(cx)
         .map(|s| (s.boosts.on(), s.boosts.rows().len()))
         .unwrap_or((true, 0));
-    let host = view.host.clone();
     let show = push_button(
         "advanced-boosts",
         "Show Boosts",
         false,
         false,
         theme,
-        move |_, cx| crate::library::open_library_page(host.shell(), None, Some("boosts"), cx),
+        move |_, cx| crate::library::open_library_page(&super::shell(cx), None, Some("boosts"), cx),
     );
     let switch = toggle("setting-boosts", on, false, theme)
         .aria_label("Boosts")

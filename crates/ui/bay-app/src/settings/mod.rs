@@ -2,8 +2,8 @@
 //! sidebar of the panes under a search field, and the chosen pane beside it under Back and Forward. One at a time; ⌘,
 //! brings it back.
 
-pub(crate) mod controls;
-mod focus_ring;
+pub mod controls;
+pub mod focus_ring;
 mod host;
 mod motion_probe;
 mod note;
@@ -21,15 +21,12 @@ use gpui::{
     prelude::FluentBuilder, px, size,
 };
 
-use crate::app::Shell;
 use crate::settings::controls::centered;
 use crate::settings::controls::text_in;
 use crate::settings::focus_ring::Focus;
-pub use crate::settings::host::Host;
+pub use crate::settings::host::{Host, IconChosen, Place, SettingsHost};
 
-pub use panes::check_sync_sheet;
-pub use panes::open_sync_sheet;
-pub use panes::restore_app_icon;
+pub use panes::{kit, restore_app_icon, site_icon_size};
 
 const SIDEBAR_WIDTH: f32 = 220.;
 /// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
@@ -48,7 +45,8 @@ const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
     _closed: gpui::Subscription,
-    host: Host,
+    _observing: gpui::Subscription,
+    pub host: Host,
     focus: gpui::FocusHandle,
     modal_focus: gpui::FocusHandle,
     modal_active: bool,
@@ -64,13 +62,13 @@ pub struct SettingsWindow {
     /// The space whose details show, and its draft name.
     space_name: Option<(String, Entity<TextInput>)>,
     /// Clear Browsing Data for a space, while it shows.
-    clear: Option<Entity<crate::pages::clear_data::ClearData>>,
+    clear: Option<gpui::AnyView>,
     /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
     scroll_to_mark: bool,
     scroll_animation: Option<bay_runtime::motion::Tween>,
     marks: u64,
     /// A space's icon picker, open under its Icon row.
-    pub icon_grid: Option<(String, Entity<crate::icon_grid::IconGrid>)>,
+    pub icon_grid: Option<(String, gpui::AnyView)>,
     pub space_reorder: bay_runtime::settings_panes::reorder::Reorder,
     /// Advanced's web engine rows: Chromium's version, and Widevine's (None until asked; Some(None) when absent).
     pub chromium_version: Option<String>,
@@ -80,6 +78,8 @@ pub struct SettingsWindow {
     pub data: panes::data::PaneData,
     /// The later panes' fields, recording and sheets.
     pub pane_state: panes::PaneState,
+    /// What the app's panes keep while the window is open, one value of each type.
+    slots: std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any>>,
 }
 
 /// The engine sheet's fields: a custom engine edited (its id), or a new one (a common shortcut's, `preset`).
@@ -92,26 +92,40 @@ pub struct EngineSheet {
     error: Option<String>,
 }
 
-/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
-pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
-    open_then(shell, pane, space_id, cx, |_, _, _| {});
+/// The Settings window, the request opening it, and what was asked meanwhile.
+#[derive(Default)]
+struct Registry {
+    window: Option<WindowHandle<SettingsWindow>>,
+    opening: bool,
+    waiting: Vec<Waiting>,
 }
 
-/// A Settings request received while GPUI is opening its window.
-pub(crate) type PendingOpen = Box<dyn FnOnce(&Entity<Shell>, &mut App)>;
+/// A request made while the window was opening, run once it has.
+type Waiting = Box<dyn FnOnce(&mut App)>;
+
+impl gpui::Global for Registry {}
+
+/// The Settings window, while it's open.
+pub fn window(cx: &App) -> Option<WindowHandle<SettingsWindow>> {
+    cx.try_global::<Registry>().and_then(|r| r.window)
+}
+
+/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+pub fn open(host: &Host, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
+    open_then(host, pane, space_id, cx, |_, _, _| {});
+}
 
 /// Opens Settings as [`open`] does, then runs `then` in it once GPUI has opened it.
-fn open_then(
-    shell: &Entity<Shell>,
+pub fn open_then(
+    host: &Host,
     pane: Option<&str>,
     space_id: Option<&str>,
     cx: &mut App,
     then: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
 ) {
-    let existing = shell.read(cx).settings_window;
     // A Settings window that has closed meanwhile leaves `then` for the new one.
     let mut then = Some(then);
-    if let Some(handle) = existing
+    if let Some(handle) = window(cx)
         && handle
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
@@ -131,17 +145,21 @@ fn open_then(
     {
         return;
     }
-    if shell.read(cx).settings_opening {
-        let (pane, space_id) = (pane.map(str::to_owned), space_id.map(str::to_owned));
-        shell.update(cx, |shell, _| {
-            shell.settings_waiting.push(Box::new(move |shell, cx| {
-                if let Some(then) = then {
-                    open_then(shell, pane.as_deref(), space_id.as_deref(), cx, then);
-                }
-            }));
-        });
+    let registry = cx.default_global::<Registry>();
+    if registry.opening {
+        let (host, pane, space_id) = (
+            host.clone(),
+            pane.map(str::to_owned),
+            space_id.map(str::to_owned),
+        );
+        registry.waiting.push(Box::new(move |cx| {
+            if let Some(then) = then {
+                open_then(&host, pane.as_deref(), space_id.as_deref(), cx, then);
+            }
+        }));
         return;
     }
+    registry.opening = true;
     // Windows.swift openAux: 820 × 640, at least 720 × 480, the traffic lights where macOS puts them.
     let bounds = Bounds::centered(None, size(px(820.), px(640.)), cx);
     let options = WindowOptions {
@@ -154,8 +172,8 @@ fn open_then(
         window_min_size: Some(size(px(720.), px(480.))),
         ..WindowOptions::default()
     };
-    let (shell_for_view, pane, space_id) = (
-        shell.clone(),
+    let (host_for_view, pane, space_id) = (
+        host.clone(),
         pane.map(str::to_owned),
         space_id.map(str::to_owned),
     );
@@ -165,7 +183,7 @@ fn open_then(
         options,
         move |window, cx| {
             cx.new(|cx| {
-                let mut view = SettingsWindow::new(shell_for_view, window, cx);
+                let mut view = SettingsWindow::new(host_for_view, window, cx);
                 if let Some(pane) = pane.as_deref() {
                     view.nav.go(pane, space_id.as_deref());
                 }
@@ -173,44 +191,31 @@ fn open_then(
             })
         },
     );
-    shell.update(cx, |shell, _| shell.settings_opening = true);
-    let shell = shell.clone();
     cx.spawn(async move |cx| {
         let handle: Option<WindowHandle<SettingsWindow>> = opening.await.ok();
         cx.update(|cx| {
-            let waiting = shell.update(cx, |shell, _| {
-                shell.settings_opening = false;
-                shell.settings_window = handle;
-                std::mem::take(&mut shell.settings_waiting)
-            });
+            let waiting = {
+                let registry = cx.default_global::<Registry>();
+                registry.opening = false;
+                registry.window = handle;
+                std::mem::take(&mut registry.waiting)
+            };
             if let (Some(handle), Some(then)) = (handle, then) {
                 let _ = handle.update(cx, then);
             }
             for request in waiting {
-                request(&shell, cx);
+                request(cx);
             }
         });
     })
     .detach();
 }
 
-/// Settings › Live Folders with a service's Connect sheet open (the dev harness's way in).
-pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
-    let source = source.to_owned();
-    open_then(
-        shell,
-        Some("liveFolders"),
-        None,
-        cx,
-        move |view, window, cx| panes::open_live_sheet(view, &source, window, cx),
-    );
-}
-
 /// The development harness reads pane identity and readiness without exposing any field values.
-pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde_json::Value {
-    let view = handle.and_then(|handle| handle.read(cx).ok());
+pub fn describe(cx: &App) -> serde_json::Value {
+    let view = window(cx).and_then(|handle| handle.read(cx).ok());
     view.map_or(serde_json::Value::Null, |view| {
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "pane": view.nav.pane,
             "ready": view.nav.pane != "privacy" || view.data.blocker.value.is_some(),
             "scrolling": view.scroll_to_mark || view.scroll_animation.is_some(),
@@ -218,20 +223,22 @@ pub fn describe(handle: Option<WindowHandle<SettingsWindow>>, cx: &App) -> serde
             "sheet": view.data.sheet.is_some(),
             "engineSheet": view.engine_sheet.is_some(),
             "engineRule": view.pane_state.engine_rule.is_some(),
-            "liveSheet": view.pane_state.live_sheet.is_some(),
-            "pluginSheet": view.pane_state.plugin_sheet.is_some(),
             "recording": view.pane_state.recording.is_some(),
             "searchLength": view.search.read(cx).text().len(),
             "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
             "spaceNameDraft": view.space_name.as_ref().map(|(_, field)| field.read(cx).text().to_string()),
             "geometry": controls::geometry(),
             "motion": motion_probe::describe(),
-        })
+        });
+        if let Some(out) = out.as_object_mut() {
+            view.host.describe(view, out);
+        }
+        out
     })
 }
 
 /// Opens a searched setting through the same navigation and scroll path as the Settings search.
-pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
+pub fn dev(request: &serde_json::Value, host: &Host, cx: &mut App) {
     if std::env::var("BAY_BACKGROUND").as_deref() == Ok("1") {
         if let Some(id) = request["recordMotion"].as_str() {
             motion_probe::start(id.to_owned());
@@ -247,7 +254,7 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         request.get("sheet").and_then(serde_json::Value::as_str)
     {
         let nextdns = kind == "dnsNextdns";
-        open_then(shell, Some("privacy"), None, cx, move |view, window, cx| {
+        open_then(host, Some("privacy"), None, cx, move |view, window, cx| {
             // The pane's data settles first: a pane drawn for the first time forgets any sheet set before.
             view.data.follow("privacy");
             panes::open_dns_sheet(view, nextdns, String::new(), window, cx);
@@ -255,7 +262,7 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         return;
     }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
-        open_then(shell, Some("privacy"), None, cx, |view, _, cx| {
+        open_then(host, Some("privacy"), None, cx, |view, _, cx| {
             view.data.follow("privacy");
             view.data.sheet = Some(panes::data::Sheet::WhatsSent);
             cx.notify();
@@ -271,7 +278,7 @@ pub fn dev(request: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
                 .find(|entry| entry.id == id)
         });
     let Some(entry) = entry else { return };
-    open_then(shell, Some(&entry.pane), None, cx, |view, _, cx| {
+    open_then(host, Some(&entry.pane), None, cx, |view, _, cx| {
         view.go_setting(entry, cx)
     });
 }
@@ -307,9 +314,9 @@ impl SettingsWindow {
         .detach();
     }
 
-    fn new(shell: Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release(|view, cx| {
-            view.cancel_live_connection(cx);
+            view.host.clone().closing(view, cx);
         })
         .detach();
         window.set_hover_suppression_on_keyboard(false);
@@ -355,22 +362,23 @@ impl SettingsWindow {
             |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
         )
         .detach();
-        cx.observe_in(&shell, window, |_, _, _, cx| cx.notify())
-            .detach();
-        let shell_for_close = shell.clone();
+        let observing = host.observe(window, cx);
+        let host_for_close = host.clone();
         let settings_for_close = cx.entity().downgrade();
         let id = window.window_handle().window_id();
         let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
-            let current = shell_for_close.read(cx).settings_window;
+            let current = self::window(cx);
             if current.is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id) {
-                let _ = settings_for_close.update(cx, |view, cx| view.cancel_live_connection(cx));
-                shell_for_close.update(cx, |shell, _| shell.settings_window = None);
-                crate::prompts::window_gone(crate::prompts::SETTINGS, cx);
+                let _ =
+                    settings_for_close.update(cx, |view, cx| view.host.clone().closing(view, cx));
+                cx.default_global::<Registry>().window = None;
+                host_for_close.window_closed(cx);
             }
         });
         Self {
             _closed: closed,
-            host: Host::new(shell),
+            _observing: observing,
+            host,
             modal_focus: cx.focus_handle().tab_stop(false),
             modal_active: false,
             background_focus: Some(focus.clone()),
@@ -394,14 +402,24 @@ impl SettingsWindow {
             asked_engine: false,
             data: Default::default(),
             pane_state: panes::PaneState::default(),
+            slots: Default::default(),
         }
     }
 
-    /// Closing the window ends the connection just as dismissing its sheet does.
-    fn cancel_live_connection(&mut self, cx: &mut App) {
-        if let Some(sheet) = self.pane_state.live_sheet.take() {
-            crate::live::accounts::cancel_flow(self.host.shell(), &sheet.source, cx);
-        }
+    /// The value of type `T` an app pane keeps in the window, made the first time it's asked for.
+    pub fn slot<T: Default + 'static>(&mut self) -> &mut T {
+        self.slots
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut()
+            .expect("a slot holds the type it's keyed by")
+    }
+
+    /// The value of type `T` an app pane keeps, if it has made one.
+    pub fn slot_ref<T: 'static>(&self) -> Option<&T> {
+        self.slots
+            .get(&std::any::TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref())
     }
 
     /// Opens the engine sheet on a custom engine (`editing`), a common shortcut's (`preset`), or empty.
@@ -622,36 +640,20 @@ impl SettingsWindow {
             .spaces
             .get(space)
             .and_then(|s| s.icon.clone());
-        let shell = self.host.shell().clone();
-        let grid = cx.new(|cx| {
-            crate::icon_grid::IconGrid::new(
-                shell,
-                None,
-                &bay_runtime::space_icons::SPACE_SYMBOLS,
-                current,
-                (12, 30., 4),
-                true,
-                window,
-                cx,
-            )
-        });
         let space_id = space.to_owned();
-        cx.subscribe(
-            &grid,
-            move |this, _, chosen: &crate::icon_grid::IconChosen, cx| {
-                let (space, icon) = (space_id.clone(), chosen.0.clone());
-                this.host.edit(cx, |b| {
-                    b.update_space(
-                        &space,
-                        bay_state::store::SpacePatch {
-                            icon: Some(icon),
-                            ..Default::default()
-                        },
-                    )
-                });
-            },
-        )
-        .detach();
+        let host = self.host.clone();
+        let chosen = move |icon: String, cx: &mut App| {
+            host.edit(cx, |b| {
+                b.update_space(
+                    &space_id,
+                    bay_state::store::SpacePatch {
+                        icon: Some(icon),
+                        ..Default::default()
+                    },
+                )
+            });
+        };
+        let grid = self.host.icon_picker(current, Box::new(chosen), window, cx);
         self.icon_grid = Some((space.to_owned(), grid));
         cx.notify();
     }
@@ -698,17 +700,14 @@ impl SettingsWindow {
 
     /// A space's Clear… (ClearDataDialog over Settings).
     pub fn open_clear(&mut self, space: &str, cx: &mut Context<Self>) {
-        let shell = self.host.shell().clone();
-        let space = space.to_owned();
-        let dialog = cx.new(|_| crate::pages::clear_data::ClearData::new(shell, space, None));
-        cx.subscribe(
-            &dialog,
-            |this, _, _: &crate::pages::clear_data::ClearDataDone, cx| {
+        let this = cx.weak_entity();
+        let done = move |cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
                 this.clear = None;
                 cx.notify();
-            },
-        )
-        .detach();
+            });
+        };
+        let dialog = self.host.clear_data(space, Box::new(done), cx);
         self.clear = Some(dialog);
         cx.notify();
     }
@@ -1110,7 +1109,7 @@ impl Render for SettingsWindow {
             self.space_name = None;
             self.clear = None;
         }
-        crate::telemetry::settings(&self.nav.pane);
+        self.host.pane_shown(&self.nav.pane);
         controls::prepare(
             format!(
                 "{:?}:{}:{:?}",
@@ -1160,7 +1159,7 @@ impl Render for SettingsWindow {
         let drag_listeners = panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
         let pane_sheet = panes::pane_sheet(self, &theme, cx);
-        let dialog = crate::prompts::dialog_overlay(crate::prompts::SETTINGS, cx);
+        let dialog = self.host.clone().dialog(cx);
         let mut modal_layers: Vec<gpui::AnyElement> = sheet
             .into_iter()
             .chain(data_sheet)

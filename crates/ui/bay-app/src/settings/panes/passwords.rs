@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::text_in;
 use crate::settings::controls::{group, icon_row, pop_up_row, row};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
 pub struct PasswordSheet {
@@ -544,12 +544,11 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         "You won't be able to sign in with it automatically any more.",
         "Delete",
     )
-    .destructive()
-    .within(SETTINGS);
+    .destructive();
     let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
     let profile = sheet.profile.clone();
     let identity = sheet.identity.clone();
-    when_confirmed_in(options, cx, move |this, cx| {
+    this.host.confirm_in(options, cx, move |this, cx| {
         ask(
             this,
             "nn_passwords_remove",

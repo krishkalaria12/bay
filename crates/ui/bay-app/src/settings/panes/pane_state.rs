@@ -1,4 +1,4 @@
-//! What the Shortcuts, Links, Live Folders, Plugins and Calendar panes keep while Settings is open: fields, the
+//! What the Shortcuts, Links, Engines and Passwords panes keep while Settings is open: fields, the
 //! shortcut being recorded, an open editor sheet.
 
 use bay_runtime::shortcuts::Filter;
@@ -45,10 +45,6 @@ pub struct PaneState {
     /// The shortcut field the pointer is over (its Remove button shows).
     pub hovered_field: Option<String>,
     pub rule_sheet: Option<RuleSheet>,
-    /// A service's Connect sheet in Live Folders.
-    pub live_sheet: Option<super::live_folders::LiveSheet>,
-    /// The plugin whose details show (PluginSheet).
-    pub plugin_sheet: Option<super::plugins::PluginSheet>,
     /// Spelling's switch, as the engine's first profile has it (None until it answers).
     pub spell_check: Option<bool>,
     pub asked_spelling: bool,
@@ -57,9 +53,6 @@ pub struct PaneState {
     pub passkey_access: Option<serde_json::Value>,
     pub asked_passkeys: bool,
     pub asking_passkeys: bool,
-    pub sync_sheet: Option<super::sync::SyncSheet>,
-    pub sync_failure: Option<String>,
-    pub sync_busy: bool,
 }
 
 impl PaneState {

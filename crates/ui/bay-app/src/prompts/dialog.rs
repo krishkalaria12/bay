@@ -116,7 +116,7 @@ fn ask(kind: DialogKind, cx: &mut App, done: impl FnOnce(DialogAnswer, &mut App)
         let windows = shell_of(cx).map(|shell| {
             let shell = shell.read(cx);
             let mut windows: Vec<String> = shell.store.windows.keys().cloned().collect();
-            if shell.settings_window.is_some() {
+            if crate::settings::window(cx).is_some() {
                 windows.push(SETTINGS.to_owned());
             }
             (shell.store.ui.focused_window_id.clone(), windows)

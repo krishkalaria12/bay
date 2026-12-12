@@ -381,7 +381,7 @@ pub fn render(view: &BrowserWindow, theme: &Theme, check_in: bool, cx: &mut App)
                                     .child(
                                         gpui::InteractiveText::new("telemetry-details", text)
                                             .on_click(vec![link], move |_, _, cx| {
-                                                crate::settings::open(
+                                                crate::settings_host::open(
                                                     &shell,
                                                     Some("privacy"),
                                                     space.as_deref(),

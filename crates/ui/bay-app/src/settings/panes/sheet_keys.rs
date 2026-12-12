@@ -4,7 +4,7 @@ use bay_widgets::text_input::TextInput;
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
 use super::data::Sheet;
-use super::{autofill, links, live_folders, privacy};
+use super::{autofill, links, privacy};
 use crate::settings::SettingsWindow;
 
 fn focused(field: &Entity<TextInput>, window: &Window, cx: &App) -> bool {
@@ -62,26 +62,8 @@ pub fn on_key(
     } else if enter && autofill::keyboard_field(view, window, cx) {
         autofill::save_address(view, cx);
         true
-    } else if enter {
-        let live = view.pane_state.live_sheet.as_ref().is_some_and(|sheet| {
-            let index = match sheet.source.as_str() {
-                "github" | "notion" => 0,
-                "gitlab" | "bitbucket" => 1,
-                "confluence" => 2,
-                _ => return false,
-            };
-            !sheet.busy
-                && sheet.fields.get(index).is_some_and(|f| {
-                    focused(f, window, cx)
-                        && (sheet.source != "github" || !f.read(cx).text().is_empty())
-                })
-        });
-        if live {
-            live_folders::connect(view, cx);
-        }
-        live
     } else {
-        false
+        view.host.clone().sheet_key(view, event, window, cx)
     };
     if handled {
         cx.stop_propagation();

@@ -1,0 +1,315 @@
+//! The app's side of Settings: the browser state, engine, dialogs and services Settings reaches through
+//! [`SettingsHost`], and the panes the app's own features add (Sync, Live Folders, Plugins, Boosts, the terminal).
+
+mod advanced;
+mod coding_agents;
+mod live_folders;
+mod plugins;
+pub mod sync;
+
+use std::sync::Arc;
+
+use bay_runtime::kill_switches::Active;
+use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_runtime::settings_panes::extensions::Extension;
+use bay_runtime::shortcuts::MenuShortcut;
+use bay_runtime::updates::{Action, State as UpdateState};
+use bay_state::Browser;
+use bay_theme::Theme;
+use gpui::{
+    AnyElement, AnyView, App, AppContext, Context, Entity, Global, Image, KeyDownEvent,
+    Subscription, Window,
+};
+use serde_json::{Map, Value};
+
+use crate::app::{Shell, update_store};
+use crate::extensions::SETTINGS_WINDOW;
+use crate::prompts::SETTINGS;
+use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
+use live_folders::LivePane;
+use plugins::PluginsPane;
+
+/// The shell the moved panes hand off to (a sign-in, a page, a folder's delete).
+struct AppShell(Entity<Shell>);
+
+impl Global for AppShell {}
+
+fn shell(cx: &App) -> Entity<Shell> {
+    cx.global::<AppShell>().0.clone()
+}
+
+/// The app as Settings holds it.
+pub fn host(shell: &Entity<Shell>, cx: &mut App) -> Host {
+    if !cx.has_global::<AppShell>() {
+        cx.set_global(AppShell(shell.clone()));
+    }
+    Host::new(ShellHost(shell.clone()))
+}
+
+/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space: Option<&str>, cx: &mut App) {
+    let host = host(shell, cx);
+    crate::settings::open(&host, pane, space, cx);
+}
+
+/// Settings › Live Folders with a service's Connect sheet open (the dev harness's way in).
+pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
+    let source = source.to_owned();
+    let host = host(shell, cx);
+    crate::settings::open_then(
+        &host,
+        Some("liveFolders"),
+        None,
+        cx,
+        move |view, window, cx| live_folders::open_sheet(view, &source, window, cx),
+    );
+}
+
+struct ShellHost(Entity<Shell>);
+
+impl SettingsHost for ShellHost {
+    fn store<'a>(&self, cx: &'a App) -> &'a Browser {
+        &self.0.read(cx).store
+    }
+
+    fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser)) {
+        update_store(&self.0, cx, change);
+    }
+
+    fn observe(&self, window: &mut Window, cx: &mut Context<SettingsWindow>) -> Subscription {
+        cx.observe_in(&self.0, window, |_, _, _, cx| cx.notify())
+    }
+
+    fn call_engine(
+        &self,
+        name: &str,
+        profile: &str,
+        args: Value,
+        cx: &App,
+        reply: Box<dyn FnOnce(Value)>,
+    ) {
+        self.0.read(cx).engine.call(name, profile, args, reply);
+    }
+
+    fn site_icon(&self, url: &str, dark: bool, cx: &mut App) -> Option<Arc<Image>> {
+        self.0
+            .update(cx, |shell, _| shell.engine.favicon("", url, None))
+            .or_else(|| crate::engine::bundled::site_icon(url, dark))
+    }
+
+    fn edit_space(&self, space: &str, at_look: bool, cx: &mut App) {
+        let space = space.to_owned();
+        self.0.update(cx, |shell, cx| {
+            if let Some(w) = shell.store.resolve_window_id(None) {
+                shell.edit_space = Some((w, space, at_look));
+                cx.notify();
+            }
+        });
+    }
+
+    fn delete_space(&self, space: &str, cx: &mut App) {
+        crate::prompts::delete_space(&self.0, SETTINGS, space, cx);
+    }
+
+    fn confirm(&self, options: ConfirmOptions, cx: &mut App, confirmed: Box<dyn FnOnce(&mut App)>) {
+        crate::prompts::when_confirmed(options.within(SETTINGS), cx, confirmed);
+    }
+
+    fn dialog(&self, cx: &mut App) -> Option<AnyView> {
+        crate::prompts::dialog_overlay(SETTINGS, cx)
+    }
+
+    fn window_closed(&self, cx: &mut App) {
+        crate::prompts::window_gone(SETTINGS, cx);
+    }
+
+    fn icon_picker(
+        &self,
+        current: Option<String>,
+        chosen: crate::settings::IconChosen,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let shell = self.0.clone();
+        let grid = cx.new(|cx| {
+            crate::icon_grid::IconGrid::new(
+                shell,
+                None,
+                &bay_runtime::space_icons::SPACE_SYMBOLS,
+                current,
+                (12, 30., 4),
+                true,
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(&grid, move |_, icon: &crate::icon_grid::IconChosen, cx| {
+            chosen(icon.0.clone(), cx)
+        })
+        .detach();
+        grid.into()
+    }
+
+    fn clear_data(&self, space: &str, done: Box<dyn Fn(&mut App)>, cx: &mut App) -> AnyView {
+        let (shell, space) = (self.0.clone(), space.to_owned());
+        let dialog = cx.new(|_| crate::pages::clear_data::ClearData::new(shell, space, None));
+        cx.subscribe(
+            &dialog,
+            move |_, _: &crate::pages::clear_data::ClearDataDone, cx| done(cx),
+        )
+        .detach();
+        dialog.into()
+    }
+
+    fn open_internal_page(&self, page: &str, cx: &mut App) {
+        update_store(&self.0, cx, |b| {
+            if let Some(w) = b.resolve_window_id(None) {
+                crate::commands::open_internal_page(b, &w, page);
+            }
+        });
+    }
+
+    fn import(&self, cx: &mut App) {
+        crate::import::open(None, cx);
+    }
+
+    fn updates(&self, cx: &App) -> UpdateState {
+        crate::updates::state(cx)
+    }
+
+    fn update_action(&self, action: Action, cx: &mut App) {
+        crate::updates::action(action, cx);
+    }
+
+    fn last_update_check(&self, at: Option<f64>) -> String {
+        crate::updates::last_check_text(at)
+    }
+
+    fn kill_switches(&self) -> Vec<Active> {
+        crate::kill_switches::active()
+    }
+
+    fn menu_shortcuts(&self, b: &Browser) -> Vec<MenuShortcut> {
+        crate::menu_bar::shortcut_list(b)
+    }
+
+    fn little_bay_shortcut_taken(&self) -> bool {
+        crate::little_bay::shortcut_taken()
+    }
+
+    fn calendar_fixture(&self) -> Option<Vec<Value>> {
+        crate::calendar::with(|c| {
+            (c.access == crate::calendar::Access::Fixture).then(|| {
+                c.calendars
+                    .iter()
+                    .filter_map(|c| serde_json::to_value(c).ok())
+                    .collect()
+            })
+        })
+    }
+
+    fn pane_shown(&self, pane: &str) {
+        crate::telemetry::settings(pane);
+    }
+
+    fn sharing_usage(&self) -> bool {
+        crate::telemetry::sharing()
+    }
+
+    fn set_sharing_usage(&self, on: bool, cx: &mut App) {
+        crate::telemetry::set_sharing(on, cx);
+    }
+
+    fn sharing_error(&self) -> Option<String> {
+        crate::telemetry::error()
+    }
+
+    fn extensions(&self, profile: &str, cx: &App) -> Option<Vec<Extension>> {
+        crate::extensions::list(cx, profile)
+    }
+
+    fn refresh_extensions(&self, profile: &str, changed: bool, cx: &mut App) {
+        crate::extensions::refresh(profile, changed, cx);
+    }
+
+    fn set_extension_enabled(&self, profile: &str, id: &str, enabled: bool, cx: &mut App) {
+        crate::extensions::set_enabled(profile, id, enabled, cx);
+    }
+
+    fn add_extension_from_store(&self, link: &str, profile: &str, cx: &mut App) {
+        crate::extensions::add_from_web_store(SETTINGS_WINDOW, link, profile, cx);
+    }
+
+    fn load_unpacked_extension(&self, profile: &str, path: Option<String>, cx: &mut App) {
+        crate::extensions::load_unpacked(SETTINGS_WINDOW, profile, path, cx);
+    }
+
+    fn extension_dialog(&self, theme: &Theme, cx: &App) -> Option<AnyElement> {
+        crate::extensions::overlays::settings_dialog(theme, cx)
+    }
+
+    fn pane(
+        &self,
+        view: &mut SettingsWindow,
+        theme: &Theme,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Option<Vec<AnyElement>> {
+        match view.nav.pane.as_str() {
+            "sync" => Some(sync::pane(view, theme, cx)),
+            "liveFolders" => Some(live_folders::pane(view, theme, cx)),
+            "plugins" => Some(plugins::pane(view, theme, cx)),
+            _ => None,
+        }
+    }
+
+    fn sections(
+        &self,
+        place: Place,
+        view: &SettingsWindow,
+        theme: &Theme,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Vec<AnyElement> {
+        match place {
+            Place::AdvancedWebsites => advanced::websites(theme, cx),
+            Place::AdvancedTerminal => advanced::terminal(view, theme, cx),
+        }
+    }
+
+    fn sheet(
+        &self,
+        view: &mut SettingsWindow,
+        theme: &Theme,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Option<AnyElement> {
+        sync::sync_sheet(view, theme, cx)
+            .or_else(|| plugins::plugin_sheet(view, theme, cx))
+            .or_else(|| live_folders::connect_sheet(view, theme, cx))
+            .or_else(|| coding_agents::spaces_sheet(view, theme, cx))
+    }
+
+    fn sheet_key(
+        &self,
+        view: &mut SettingsWindow,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> bool {
+        event.keystroke.key == "enter" && live_folders::on_return(view, window, cx)
+    }
+
+    fn closing(&self, view: &mut SettingsWindow, cx: &mut App) {
+        // Closing the window ends a sign-in just as dismissing its sheet does.
+        live_folders::end_sheet(view, cx);
+    }
+
+    fn describe(&self, view: &SettingsWindow, out: &mut Map<String, Value>) {
+        let live = view
+            .slot_ref::<LivePane>()
+            .is_some_and(|p| p.sheet.is_some());
+        let plugin = view
+            .slot_ref::<PluginsPane>()
+            .is_some_and(|p| p.sheet.is_some());
+        out.insert("liveSheet".into(), live.into());
+        out.insert("pluginSheet".into(), plugin.into());
+    }
+}

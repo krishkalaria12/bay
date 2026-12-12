@@ -7,16 +7,16 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::text_in;
 use crate::settings::controls::{
     group, row, section_header, set_setting, setting_toggle, switch_row,
 };
+use crate::settings::{Host, Place, SettingsWindow};
 
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
-fn turned_off(theme: &Theme) -> Vec<AnyElement> {
-    let active = crate::kill_switches::active();
+fn turned_off(host: &Host, theme: &Theme) -> Vec<AnyElement> {
+    let active = host.kill_switches();
     if active.is_empty() {
         return Vec::new();
     }
@@ -45,16 +45,10 @@ pub(super) fn advanced(
     let open_page = |id: &'static str, title: &'static str, page: &'static str| {
         let host = host.clone();
         button(id, title, false, theme)
-            .on_click(move |_, _, cx| {
-                host.edit(cx, |b| {
-                    if let Some(w) = b.resolve_window_id(None) {
-                        crate::commands::open_internal_page(b, &w, page);
-                    }
-                })
-            })
+            .on_click(move |_, _, cx| host.open_internal_page(page, cx))
             .into_any_element()
     };
-    let mut out = turned_off(theme);
+    let mut out = turned_off(&host, theme);
     out.extend([
         section_header(theme, "Browsing", None),
         group(
@@ -93,7 +87,11 @@ pub(super) fn advanced(
             ],
         ),
     ]);
-    out.extend(super::advanced_rows::websites(view, theme, cx));
+    out.extend(
+        view.host
+            .clone()
+            .sections(Place::AdvancedWebsites, view, theme, cx),
+    );
     out.extend([
         section_header(theme, "Data", None),
         group(
@@ -118,7 +116,11 @@ pub(super) fn advanced(
             ],
         ),
     ]);
-    out.extend(super::advanced_rows::terminal(view, theme, cx));
+    out.extend(
+        view.host
+            .clone()
+            .sections(Place::AdvancedTerminal, view, theme, cx),
+    );
     out.extend([
         section_header(theme, "Web engine", None),
         group(

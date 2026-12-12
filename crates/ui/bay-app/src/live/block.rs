@@ -467,7 +467,7 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        crate::settings::open(&settings_shell, Some("liveFolders"), None, cx);
+                        crate::settings_host::open(&settings_shell, Some("liveFolders"), None, cx);
                     }),
             )
         })
@@ -900,7 +900,7 @@ fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
         .when(error.is_some(), |d| {
             d.hover(|d| d.bg(color(&theme.row_hover)))
                 .on_click(move |_, _, cx| {
-                    crate::settings::open(&shell, Some("liveFolders"), None, cx)
+                    crate::settings_host::open(&shell, Some("liveFolders"), None, cx)
                 })
         })
         .when_some(symbol, |d, symbol| {

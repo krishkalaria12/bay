@@ -272,7 +272,7 @@ pub(super) fn pane(
         .get_or_insert_with(|| kit::text_field("Search actions", "", cx))
         .clone();
     let host = view.host.clone();
-    let items = crate::menu_bar::shortcut_list(host.store(cx));
+    let items = host.menu_shortcuts(host.store(cx));
     let overrides = overrides(&host, cx);
     let filter = view.pane_state.shortcut_filter;
     let typed = query.read(cx).text().to_owned();

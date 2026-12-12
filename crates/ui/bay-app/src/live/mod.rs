@@ -1177,7 +1177,7 @@ pub fn dev(command: Value, shell: &Entity<Shell>, cx: &mut App) {
             });
             cx.refresh_windows();
         }
-        "sheet" => crate::settings::open_live_connect(shell, &s("source"), cx),
+        "sheet" => crate::settings_host::open_live_connect(shell, &s("source"), cx),
         "flush" => flush(),
         other => eprintln!("bay-dev live: no action called {other}"),
     }

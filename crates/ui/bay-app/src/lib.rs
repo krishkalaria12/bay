@@ -44,6 +44,7 @@ mod plugins;
 mod profile_cleanup;
 mod prompts;
 mod settings;
+mod settings_host;
 mod sharing;
 mod sidebar;
 mod site;

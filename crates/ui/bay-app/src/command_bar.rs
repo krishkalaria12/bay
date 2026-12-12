@@ -808,7 +808,7 @@ impl CommandBar {
                     if crate::platform::capabilities::CURRENT.mac_integration {
                         dialogs::about_panel();
                     } else {
-                        crate::settings::open(&self.shell, Some("general"), None, cx);
+                        crate::settings_host::open(&self.shell, Some("general"), None, cx);
                     }
                 }
                 "defaultBrowser" => desktop::set_default_browser(|_| {}),

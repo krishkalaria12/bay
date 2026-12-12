@@ -7,12 +7,12 @@ use crate::settings::focus_ring::toggled;
 use gpui::App;
 
 /// The sheet the pane has open, if any.
-pub(in crate::settings::panes) fn sync_sheet(
+pub(in crate::settings_host) fn sync_sheet(
     view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    let (id, width, body) = match view.pane_state.sync_sheet.as_ref()? {
+    let (id, width, body) = match view.slot::<SyncPane>().sheet.as_ref()? {
         SyncSheet::Kit { preview, saved } => (
             "sync-kit",
             460.,
@@ -164,7 +164,7 @@ fn kit_sheet(
         crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
             let Ok(choice) = answer else { return };
             let _ = this.update(cx, |view, cx| {
-                if !matches!(view.pane_state.sync_sheet, Some(SyncSheet::Kit { .. })) {
+                if !matches!(view.slot::<SyncPane>().sheet, Some(SyncSheet::Kit { .. })) {
                     return;
                 };
                 match choice.as_deref() {
@@ -223,7 +223,7 @@ fn save_kit(_view: &mut SettingsWindow, text: bool, cx: &mut Context<SettingsWin
     let window = cx.entity().downgrade();
     crate::sync::kit::save(text, cx, move |path, cx| {
         let _ = window.update(cx, |view, cx| {
-            if let Some(SyncSheet::Kit { saved, .. }) = view.pane_state.sync_sheet.as_mut() {
+            if let Some(SyncSheet::Kit { saved, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
                 *saved = Some(path);
             }
             cx.notify();
@@ -265,7 +265,8 @@ fn phrase_sheet(
                 return;
             };
             let text = input.read(cx).text().to_string();
-            if let Some(SyncSheet::Phrase { busy, error, .. }) = view.pane_state.sync_sheet.as_mut()
+            if let Some(SyncSheet::Phrase { busy, error, .. }) =
+                view.slot::<SyncPane>().sheet.as_mut()
             {
                 *busy = true;
                 *error = None;
@@ -274,10 +275,10 @@ fn phrase_sheet(
                 handle.enter_phrase(&folder, &text),
                 cx,
                 |view, outcome, _| match crate::sync::phrase_message(&outcome) {
-                    None if outcome == PhraseOutcome::Ok => view.pane_state.sync_sheet = None,
+                    None if outcome == PhraseOutcome::Ok => view.slot::<SyncPane>().sheet = None,
                     message => {
                         if let Some(SyncSheet::Phrase { busy, error, .. }) =
-                            view.pane_state.sync_sheet.as_mut()
+                            view.slot::<SyncPane>().sheet.as_mut()
                         {
                             *busy = false;
                             *error = message;
@@ -452,7 +453,7 @@ fn connect_sheet(
                 move |view, cx| {
                     if shown {
                         if let Some(SyncSheet::Connect { words, .. }) =
-                            view.pane_state.sync_sheet.as_mut()
+                            view.slot::<SyncPane>().sheet.as_mut()
                         {
                             *words = None;
                         }
@@ -463,7 +464,7 @@ fn connect_sheet(
                     };
                     answered(handle.recovery_words(), cx, |view, list, _| {
                         if let Some(SyncSheet::Connect { words, .. }) =
-                            view.pane_state.sync_sheet.as_mut()
+                            view.slot::<SyncPane>().sheet.as_mut()
                         {
                             *words = list;
                         }
@@ -589,14 +590,14 @@ fn phone_sheet(
                             return;
                         };
                         if let Some(SyncSheet::AddPhone { busy, .. }) =
-                            view.pane_state.sync_sheet.as_mut()
+                            view.slot::<SyncPane>().sheet.as_mut()
                         {
                             *busy = true;
                         }
                         answered(handle.let_phone_in(), cx, |view, ok, _| {
                             if let Some(SyncSheet::AddPhone {
                                 busy, error, done, ..
-                            }) = view.pane_state.sync_sheet.as_mut()
+                            }) = view.slot::<SyncPane>().sheet.as_mut()
                             {
                                 *busy = false;
                                 *done = ok;
@@ -684,7 +685,7 @@ pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
         digits: None,
         done: false,
         ..
-    }) = view.pane_state.sync_sheet.as_ref()
+    }) = view.slot::<SyncPane>().sheet.as_ref()
     else {
         return;
     };
@@ -696,7 +697,7 @@ pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
         return;
     };
     let requested = input.clone();
-    if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.pane_state.sync_sheet.as_mut() {
+    if let Some(SyncSheet::AddPhone { busy, error, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
         *busy = true;
         *error = None;
     }
@@ -707,7 +708,7 @@ pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
             error,
             digits,
             ..
-        }) = view.pane_state.sync_sheet.as_mut()
+        }) = view.slot::<SyncPane>().sheet.as_mut()
             && *input == requested
         {
             *busy = false;
@@ -773,11 +774,11 @@ pub(super) fn finish_stop(
     let Some(handle) = crate::sync::handle() else {
         return;
     };
-    if let Some(SyncSheet::Delete { busy, .. }) = view.pane_state.sync_sheet.as_mut() {
+    if let Some(SyncSheet::Delete { busy, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
         *busy = true;
     }
     answered(handle.stop(delete), cx, |view, (), _| {
-        view.pane_state.sync_sheet = None
+        view.slot::<SyncPane>().sheet = None
     });
 }
 
@@ -797,7 +798,8 @@ fn delete_sheet(
         .role(gpui::Role::CheckBox)
         .aria_toggled(toggled(understood))
         .on_click(cx.listener(|view, _, _, cx| {
-            if let Some(SyncSheet::Delete { understood, .. }) = view.pane_state.sync_sheet.as_mut()
+            if let Some(SyncSheet::Delete { understood, .. }) =
+                view.slot::<SyncPane>().sheet.as_mut()
             {
                 *understood = !*understood;
             }
@@ -861,8 +863,8 @@ fn delete_sheet(
 
 /// Opens Settings › Sync with a sheet (the harness's `{"app": "sync", "do": "sheet", "sheet": …}`).
 pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
-    crate::settings::open(shell, Some("sync"), None, cx);
-    let Some(handle) = shell.read(cx).settings_window else {
+    crate::settings_host::open(shell, Some("sync"), None, cx);
+    let Some(handle) = crate::settings::window(cx) else {
         return;
     };
     let name = name.to_owned();
@@ -883,7 +885,7 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
                 "kit"
             };
             show(view, base, cx);
-            match view.pane_state.sync_sheet.as_mut() {
+            match view.slot::<SyncPane>().sheet.as_mut() {
                 Some(SyncSheet::AddPhone {
                     input,
                     busy,
@@ -957,17 +959,17 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
 }
 
 /// The fixture sheet's input path and state, without touching a relay or the clipboard.
-pub fn check_sheet(shell: &Entity<Shell>, text: Option<&str>, cx: &mut App) -> serde_json::Value {
+pub fn check_sheet(text: Option<&str>, cx: &mut App) -> serde_json::Value {
     use gpui::EntityInputHandler;
     use serde_json::json;
     if std::env::var_os("BAY_BACKGROUND").is_none() {
         return serde_json::Value::Null;
     }
-    let Some(handle) = shell.read(cx).settings_window else {
+    let Some(handle) = crate::settings::window(cx) else {
         return serde_json::Value::Null;
     };
     handle.update(cx, |view, window, cx| {
-        let input = match view.pane_state.sync_sheet.as_ref() {
+        let input = match view.slot::<SyncPane>().sheet.as_ref() {
             Some(SyncSheet::Phrase { input, .. } | SyncSheet::AddPhone { input, .. }) => Some(input.clone()),
             _ => None,
         };
@@ -977,7 +979,7 @@ pub fn check_sheet(shell: &Entity<Shell>, text: Option<&str>, cx: &mut App) -> s
                 field.replace_text_in_range(Some(0..length), text, window, cx);
             });
         }
-        let mut state = match view.pane_state.sync_sheet.as_ref() {
+        let mut state = match view.slot::<SyncPane>().sheet.as_ref() {
             Some(SyncSheet::Phrase { input, busy, error }) => json!({"sheet":"phrase", "text":input.read(cx).text(), "busy":busy,"error":error,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
             Some(SyncSheet::AddPhone { input, busy, error, digits, done }) => json!({"sheet":"phone", "text":input.read(cx).text(), "busy":busy,"error":error,"digits":digits,"done":done,"focused":gpui::Focusable::focus_handle(input.read(cx),cx).is_focused(window)}),
             Some(SyncSheet::Delete { understood, busy }) => json!({"sheet":"delete","understood":understood,"busy":busy}),

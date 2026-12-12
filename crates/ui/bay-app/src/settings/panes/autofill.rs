@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 
 use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
-use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// Add Address, or a saved one edited (AddressSheet).
 pub struct AddressSheet {
@@ -491,10 +491,8 @@ fn delete_entry(
         })) => (profile.clone(), c.id.clone(), identity.clone()),
         _ => return,
     };
-    let options = ConfirmOptions::new(title, message, "Delete")
-        .destructive()
-        .within(SETTINGS);
-    when_confirmed_in(options, cx, move |this, cx| {
+    let options = ConfirmOptions::new(title, message, "Delete").destructive();
+    this.host.confirm_in(options, cx, move |this, cx| {
         let args = json!({ "id": id });
         ask(
             this,

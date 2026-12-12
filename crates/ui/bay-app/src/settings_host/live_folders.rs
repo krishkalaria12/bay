@@ -11,10 +11,16 @@ use gpui::{
 };
 use std::sync::Arc;
 
-use super::kit::{self, push_button, rich_row};
 use crate::live;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, section_header};
+use crate::settings::kit::{self, push_button, rich_row};
+
+/// What Live Folders keeps while Settings is open: a service's Connect sheet.
+#[derive(Default)]
+pub struct LivePane {
+    pub sheet: Option<LiveSheet>,
+}
 
 /// A service's Connect sheet (ConnectSheet): its fields, and whether a check is running.
 pub struct LiveSheet {
@@ -32,9 +38,7 @@ pub fn open_sheet(
     _window: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) {
-    if let Some(sheet) = view.pane_state.live_sheet.take() {
-        live::accounts::cancel_flow(view.host.shell(), &sheet.source, cx);
-    }
+    end_sheet(view, cx);
     let fields: Vec<Entity<TextInput>> =
         live_text::field_specs(source, live::read(|s| s.config.clone()))
             .into_iter()
@@ -46,7 +50,7 @@ pub fn open_sheet(
                 field
             })
             .collect();
-    view.pane_state.live_sheet = Some(LiveSheet {
+    view.slot::<LivePane>().sheet = Some(LiveSheet {
         source: source.to_owned(),
         fields,
         busy: false,
@@ -57,11 +61,15 @@ pub fn open_sheet(
 }
 
 fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    // The sheet closing while a sign-in waits ends the sign-in, and its tab goes with it.
-    if let Some(sheet) = view.pane_state.live_sheet.take() {
-        live::accounts::cancel_flow(view.host.shell(), &sheet.source, cx);
-    }
+    end_sheet(view, cx);
     cx.notify();
+}
+
+/// Takes the Connect sheet away; a sign-in it was waiting on ends with it, and its tab goes too.
+pub(super) fn end_sheet(view: &mut SettingsWindow, cx: &mut gpui::App) {
+    if let Some(sheet) = view.slot::<LivePane>().sheet.take() {
+        live::accounts::cancel_flow(&super::shell(cx), &sheet.source, cx);
+    }
 }
 
 /// What a check that finished does to the sheet: closed when it connected, its error shown when not.
@@ -69,17 +77,17 @@ fn finished(this: gpui::WeakEntity<SettingsWindow>, request: Arc<()>) -> live::a
     Box::new(move |result, cx| {
         let _ = this.update(cx, |view, cx| {
             if !view
-                .pane_state
-                .live_sheet
+                .slot::<LivePane>()
+                .sheet
                 .as_ref()
                 .is_some_and(|sheet| Arc::ptr_eq(&sheet.request, &request))
             {
                 return;
             }
             match result {
-                Ok(()) => view.pane_state.live_sheet = None,
+                Ok(()) => view.slot::<LivePane>().sheet = None,
                 Err(error) => {
-                    if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
+                    if let Some(sheet) = view.slot::<LivePane>().sheet.as_mut() {
                         sheet.busy = false;
                         sheet.error = (!live::accounts::is_cancelled(&error)).then_some(error);
                     }
@@ -91,9 +99,8 @@ fn finished(this: gpui::WeakEntity<SettingsWindow>, request: Arc<()>) -> live::a
 }
 
 fn values(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> {
-    view.pane_state
-        .live_sheet
-        .as_ref()
+    view.slot_ref::<LivePane>()
+        .and_then(|pane| pane.sheet.as_ref())
         .map(|s| {
             s.fields
                 .iter()
@@ -104,7 +111,7 @@ fn values(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> {
 }
 
 fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> Option<Arc<()>> {
-    let sheet = view.pane_state.live_sheet.as_mut()?;
+    let sheet = view.slot::<LivePane>().sheet.as_mut()?;
     sheet.busy = true;
     sheet.error = None;
     sheet.request = Arc::new(());
@@ -116,8 +123,8 @@ fn begin(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> Option<
 /// Connect: the fields checked with the service.
 pub(super) fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(source) = view
-        .pane_state
-        .live_sheet
+        .slot::<LivePane>()
+        .sheet
         .as_ref()
         .map(|s| s.source.clone())
     else {
@@ -137,8 +144,8 @@ pub(super) fn connect(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
 /// Sign In with GitHub… (the device flow) or Sign In with Google….
 fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(source) = view
-        .pane_state
-        .live_sheet
+        .slot::<LivePane>()
+        .sheet
         .as_ref()
         .map(|s| s.source.clone())
     else {
@@ -149,17 +156,16 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         return;
     };
     let done = finished(cx.entity().downgrade(), request);
-    let host = view.host.clone();
     if source == "github" {
         live::accounts::start_device_flow(
-            host.shell(),
+            &super::shell(cx),
             fields.get(1).map_or("", String::as_str),
             cx,
             done,
         );
     } else {
         let f = |i: usize| fields.get(i).map_or("", String::as_str).to_owned();
-        live::accounts::sign_in_with_google(host.shell(), &f(0), &f(1), cx, done);
+        live::accounts::sign_in_with_google(&super::shell(cx), &f(0), &f(1), cx, done);
     }
 }
 
@@ -196,7 +202,7 @@ pub(super) fn connect_sheet(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    let sheet = view.pane_state.live_sheet.as_ref()?;
+    let sheet = view.slot::<LivePane>().sheet.as_ref()?;
     let source = sheet.source.clone();
     let info = bay_live::sources::source_info(&source);
     let filled: Vec<bool> = sheet
@@ -207,7 +213,7 @@ pub(super) fn connect_sheet(
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
     let specs = live_text::field_specs(&source, live::read(|s| s.config.clone()));
-    let icon = super::site_icon_size(&view.host, &info.site, 22., theme, cx);
+    let icon = crate::settings::site_icon_size(&view.host, &info.site, 22., theme, cx);
     let mut body = vec![
         div()
             .mb(px(12.))
@@ -261,8 +267,8 @@ pub(super) fn connect_sheet(
             body.push(actions(vec![
                 crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
                     .on_click(cx.listener(|view, _, _, cx| {
-                        live::accounts::cancel_flow(view.host.shell(), "github", cx);
-                        if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
+                        live::accounts::cancel_flow(&super::shell(cx), "github", cx);
+                        if let Some(sheet) = view.slot::<LivePane>().sheet.as_mut() {
                             sheet.busy = false;
                             sheet.error = None;
                         }
@@ -278,7 +284,7 @@ pub(super) fn connect_sheet(
                     move |_, cx| {
                         let window = host.store(cx).resolve_window_id(None);
                         if let Some(window) = window {
-                            live::open_url(host.shell(), &window, &uri, cx);
+                            live::open_url(&super::shell(cx), &window, &uri, cx);
                         }
                     },
                 ),
@@ -409,7 +415,7 @@ fn source_row(
             },
         )
     };
-    let icon = super::site_icon_size(&view.host, &info.site, 18., theme, cx);
+    let icon = crate::settings::site_icon_size(&view.host, &info.site, 18., theme, cx);
     icon_row(theme, icon, &info.name, Some(&text), Some(control))
 }
 
@@ -454,8 +460,7 @@ pub(super) fn pane(
                     .map(|s| bay_live::sources::source_info(s).name.into_owned())
                     .collect();
                 let text = format!("{space} · {} · {status}", sources.join(", "));
-                let (refresh_id, delete_id, delete_host) =
-                    (f.id.clone(), f.id.clone(), host.clone());
+                let (refresh_id, delete_id) = (f.id.clone(), f.id.clone());
                 rich_row(
                     theme,
                     SharedString::from(f.name.clone()),
@@ -478,7 +483,7 @@ pub(super) fn pane(
                                     "Delete",
                                     theme,
                                     move |_, cx| {
-                                        live::delete_folder(delete_host.shell(), &delete_id, cx)
+                                        live::delete_folder(&super::shell(cx), &delete_id, cx)
                                     },
                                 ),
                             ])
@@ -507,4 +512,32 @@ pub(super) fn pane(
         );
     }
     out
+}
+
+/// Return in a Connect sheet's token or site field connects, unless a check is running (GitHub's needs a token).
+pub(super) fn on_return(
+    view: &mut SettingsWindow,
+    window: &Window,
+    cx: &mut Context<SettingsWindow>,
+) -> bool {
+    let ready = view
+        .slot_ref::<LivePane>()
+        .and_then(|pane| pane.sheet.as_ref())
+        .is_some_and(|sheet| {
+            let index = match sheet.source.as_str() {
+                "github" | "notion" => 0,
+                "gitlab" | "bitbucket" => 1,
+                "confluence" => 2,
+                _ => return false,
+            };
+            !sheet.busy
+                && sheet.fields.get(index).is_some_and(|field| {
+                    gpui::Focusable::focus_handle(field, cx).is_focused(window)
+                        && (sheet.source != "github" || !field.read(cx).text().is_empty())
+                })
+        });
+    if ready {
+        connect(view, cx);
+    }
+    ready
 }

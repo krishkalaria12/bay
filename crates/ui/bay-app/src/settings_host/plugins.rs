@@ -18,11 +18,17 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::kit::{self, Choice, push_button, rich_row};
 use crate::plugins::{self, Entry};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
+use crate::settings::kit::{self, Choice, push_button, rich_row};
+
+/// What Plugins keeps while Settings is open: the details sheet.
+#[derive(Default)]
+pub struct PluginsPane {
+    pub sheet: Option<PluginSheet>,
+}
 
 /// A plugin's details while they show: its text and secret settings' fields, by key.
 pub struct PluginSheet {
@@ -57,7 +63,7 @@ fn open_sheet(
             _ => {}
         }
     }
-    view.pane_state.plugin_sheet = Some(PluginSheet {
+    view.slot::<PluginsPane>().sheet = Some(PluginSheet {
         id,
         fields,
         _blurs: blurs,
@@ -67,7 +73,7 @@ fn open_sheet(
 
 pub(super) fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     save_texts(view, cx);
-    view.pane_state.plugin_sheet = None;
+    view.slot::<PluginsPane>().sheet = None;
     cx.notify();
 }
 
@@ -84,7 +90,7 @@ fn set(id: &str, key: &str, value: Value, cx: &mut gpui::App) {
 
 /// Saves the text settings whose fields say something else than what's saved.
 fn save_texts(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let Some(sheet) = &view.pane_state.plugin_sheet else {
+    let Some(sheet) = &view.slot::<PluginsPane>().sheet else {
         return;
     };
     let Some(entry) = plugins::entries()
@@ -112,8 +118,8 @@ fn save_texts(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// Keeps what a secret setting's field has in the Keychain, and empties the field.
 fn save_secret(view: &mut SettingsWindow, key: &str, cx: &mut Context<SettingsWindow>) {
     let Some((id, field)) = view
-        .pane_state
-        .plugin_sheet
+        .slot::<PluginsPane>()
+        .sheet
         .as_ref()
         .and_then(|s| Some((s.id.clone(), s.fields.get(key)?.clone())))
     else {
@@ -311,12 +317,12 @@ pub(super) fn plugin_sheet(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    let sheet = view.pane_state.plugin_sheet.as_ref()?;
+    let sheet = view.slot::<PluginsPane>().sheet.as_ref()?;
     let Some(entry) = plugins::entries()
         .into_iter()
         .find(|p| p.manifest.id == sheet.id)
     else {
-        view.pane_state.plugin_sheet = None;
+        view.slot::<PluginsPane>().sheet = None;
         return None;
     };
     let fields = sheet.fields.clone();
@@ -374,7 +380,7 @@ pub(super) fn plugin_sheet(
         let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
         kit::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
             let _ = this.update(cx, |view, cx| {
-                view.pane_state.plugin_sheet = None;
+                view.slot::<PluginsPane>().sheet = None;
                 cx.notify();
             });
             plugins::delete(&id, cx);

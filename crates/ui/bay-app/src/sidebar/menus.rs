@@ -918,7 +918,7 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             }
             match choice.as_str() {
                 "settings" => {
-                    return crate::settings::open(shell, Some("spaces"), Some(space_id), cx);
+                    return crate::settings_host::open(shell, Some("spaces"), Some(space_id), cx);
                 }
                 "icon" => return crate::space_panel::open_icon(shell, window_id, space_id, cx),
                 "rename" | "look" => {
