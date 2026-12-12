@@ -140,13 +140,63 @@ async function issueNumber(env: Env, row: Report) {
   return (await response.json<{ number: number }>()).number;
 }
 
+const partSize = 5 * 1024 * 1024;
+type Parts = { upload_id: string; etags: string };
+
+function parts(env: Env, id: string, file: string) {
+  return env.DB.prepare("SELECT upload_id,etags FROM feedback_parts WHERE report_id=? AND name=?").bind(id, file).first<Parts>();
+}
+
+async function uploadPart(env: Env, id: string, file: Attachment, number: number, request: Request) {
+  const size = Math.min(partSize, file.bytes - (number - 1) * partSize);
+  if (
+    file.bytes <= partSize ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    size <= 0 ||
+    !request.body ||
+    Number(request.headers.get("content-length")) !== size
+  )
+    return fail(400, "invalid_part", "Supply a valid part number and the exact part length.");
+  const key = `feedback/${id}/${file.name}`;
+  let state = await parts(env, id, file.name);
+  if (!state) {
+    const started = await env.REPORTS.createMultipartUpload(key);
+    try {
+      await env.DB.prepare("INSERT OR IGNORE INTO feedback_parts(report_id,name,upload_id) VALUES (?,?,?)").bind(id, file.name, started.uploadId).run();
+      state = await parts(env, id, file.name);
+    } finally {
+      if (state?.upload_id !== started.uploadId) await started.abort();
+    }
+  }
+  if (!state) return unavailable();
+  if (!Object.hasOwn(JSON.parse(state.etags), number)) {
+    const upload = env.REPORTS.resumeMultipartUpload(key, state.upload_id);
+    const { etag } = await upload.uploadPart(number, request.body);
+    await env.DB.prepare("UPDATE feedback_parts SET etags=json_set(etags,?,?) WHERE report_id=? AND name=?").bind(`$."${number}"`, etag, id, file.name).run();
+  }
+  return reply({ ok: true });
+}
+
+async function fileReady(env: Env, id: string, file: Attachment) {
+  const key = `feedback/${id}/${file.name}`;
+  const head = await env.REPORTS.head(key);
+  if (head) return head.size === file.bytes;
+  const state = await parts(env, id, file.name);
+  if (!state) return false;
+  const etags = JSON.parse(state.etags);
+  const ordered = Array.from({ length: Math.ceil(file.bytes / partSize) }, (_, i) => ({ partNumber: i + 1, etag: etags[i + 1] }));
+  if (ordered.some((part) => !part.etag)) return false;
+  const object = await env.REPORTS.resumeMultipartUpload(key, state.upload_id).complete(ordered);
+  return object.size === file.bytes;
+}
+
 async function complete(env: Env, row: Report, files: Attachment[], source: string) {
   const { id } = row;
   const name = displayName(row.install_id ?? id.slice(3));
   if (row.completed_at !== null) return reply({ id, name, issue_number: row.issue_number });
   for (const file of files) {
-    const head = await env.REPORTS.head(`feedback/${id}/${file.name}`);
-    if (head?.size !== file.bytes) return fail(409, "missing_file", "Upload every declared attachment before completing.");
+    if (!(await fileReady(env, id, file))) return fail(409, "missing_file", "Upload every declared attachment before completing.");
   }
   const issue = await issueNumber(env, row);
   const now = Date.now();
@@ -159,6 +209,7 @@ async function complete(env: Env, row: Report, files: Attachment[], source: stri
   };
   // The event never duplicates the private description or contact details.
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM feedback_parts WHERE report_id=?").bind(id),
     env.DB.prepare("UPDATE feedback SET completed_at=?, issue_number=? WHERE id=? AND completed_at IS NULL").bind(now, issue, id),
     env.DB.prepare(`INSERT OR IGNORE INTO events
       (uuid,day,ts,event,install_id,session_id,source,app_version,channel,os,arch,env,country,ingest,props)
@@ -191,6 +242,8 @@ export async function feedback(request: Request, env: Env): Promise<Response> {
     if (!file) return await complete(env, row, files, (request.headers.get("X-Bay-Key") ?? "").replace(/-v1$/, ""));
     if (row.completed_at !== null) return fail(409, "completed", "This report is complete.");
     const declared = files.find((f) => f.name === file);
+    const part = new URL(request.url).searchParams.get("part");
+    if (declared && part !== null) return await uploadPart(env, id, declared, Number(part), request);
     if (!declared || !request.body || Number(request.headers.get("content-length")) !== declared.bytes)
       return fail(400, "invalid_file", "Supply a declared file and its exact byte length.");
     // Stream directly to R2. Conditional writes keep retries from replacing a

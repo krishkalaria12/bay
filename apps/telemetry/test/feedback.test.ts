@@ -66,3 +66,20 @@ test("one private R2 object and one receipt survive retries", async () => {
   await bindings.DB.prepare("UPDATE feedback SET created_at=0 WHERE id=?").bind(id).run();
   expect((await complete()).status).toBe(410);
 });
+
+test("multipart recordings resume and assemble in order", async () => {
+  const partSize = 5 * 1024 * 1024;
+  const created = await send("", JSON.stringify({ ...report, attachments: [{ ...file, bytes: partSize + 3 }] }));
+  const { id, upload_token: token } = await created.json<{ id: string; upload_token: string }>();
+  const path = "/" + id + "/files/" + file.name + "?part=";
+  const complete = () => send("/" + id + "/complete", undefined, token);
+  expect((await send(path + "3", "abc", token, "PUT")).status).toBe(400);
+  expect((await send(path + "2", "abc", token, "PUT")).status).toBe(200);
+  expect((await complete()).status).toBe(409);
+  expect((await send(path + "2", "xyz", token, "PUT")).status).toBe(200);
+  expect((await send(path + "1", "0".repeat(partSize), token, "PUT")).status).toBe(200);
+  expect((await complete()).status).toBe(200);
+  const object = await bindings.REPORTS.get("feedback/" + id + "/" + file.name);
+  expect(object?.size).toBe(partSize + 3);
+  expect((await object?.text())?.slice(-4)).toBe("0abc");
+});
