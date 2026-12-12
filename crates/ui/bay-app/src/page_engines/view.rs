@@ -23,7 +23,12 @@ pub fn offer(
     width: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let host = view.shell.read(cx).page_facts(tab_id).engine_offer?;
+    let host = view
+        .shell
+        .read(cx)
+        .page_facts(tab_id)
+        .engine_offer
+        .clone()?;
     let answer = |answer: OfferAnswer| {
         let tab = tab_id.to_owned();
         move |_: &mut gpui::App| super::answer_offer(&tab, answer)

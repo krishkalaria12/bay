@@ -32,14 +32,14 @@ pub use glass::{GlassPanel, glass_tint};
 pub use icon::{Icon, SymbolPixels, draw_symbol};
 pub use lifted::{Lifted, lifted};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
-#[cfg(target_os = "macos")]
-pub use menu::PopupParent;
 #[cfg(not(target_os = "macos"))]
 pub use menu::install_menu_backend;
 pub use menu::{
     MenuBackend, MenuItem, MenuState, describe_menu, describe_menu_bar, menu_backend_installed,
     set_menu_bar, set_menu_choice, take_menu_choice, update_menu_bar,
 };
+#[cfg(target_os = "macos")]
+pub use menu::{PopupParent, replace_submenu};
 pub use tooltip::{Tooltip, tooltip};
 pub use virtual_list::{
     VirtualList, virtual_list, virtual_list_laid_out, virtual_list_shared, visible_range,

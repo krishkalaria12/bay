@@ -30,17 +30,9 @@ pub fn application() -> gpui::Application {
 pub fn window_options(_chrome: &shell::ChromeWindow) -> WindowOptions {
     WindowOptions::default()
 }
-pub fn open_window<V: 'static + Render>(
-    cx: &mut App,
-    chrome: &shell::ChromeWindow,
-    options: WindowOptions,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-) -> gpui::Task<gpui::Result<WindowHandle<V>>> {
-    gpui::Task::ready(open_hosted_window(cx, chrome, options, build))
-}
 
 /// Opens GPUI in the host's window at once: the host supplies the platform window, so nothing waits.
-fn open_hosted_window<V: 'static + Render>(
+pub fn open_window<V: 'static + Render>(
     cx: &mut App,
     chrome: &shell::ChromeWindow,
     options: WindowOptions,
@@ -106,7 +98,7 @@ pub(super) fn open_auxiliary_window<V: 'static + Render>(
     .ok_or_else(|| anyhow::anyhow!("Chromium could not create auxiliary window"))?;
     let show = options.show;
     let focus = options.focus;
-    match open_hosted_window(cx, &chrome, options, build) {
+    match open_window(cx, &chrome, options, build) {
         Ok(handle) => {
             if show {
                 chrome.show(focus);

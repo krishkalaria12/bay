@@ -63,6 +63,10 @@ pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
 }
 
 impl SettingsHost for ShellHost {
+    fn managed_battery_saver(&self, cx: &App) -> Option<bool> {
+        self.0.read(cx).engine.battery_saver.managed()
+    }
+
     fn edit_space(&self, space: &str, at_look: bool, cx: &mut App) {
         let space = space.to_owned();
         self.0.update(cx, |shell, cx| {

@@ -21,40 +21,51 @@ use super::{Msg, control_on, state, with};
 /// The folder, its watch, and the pass running or due.
 pub(super) struct Runner {
     folder: Option<ScriptFolder>,
-    _watch: Option<Watch>,
+    watch: Option<Watch>,
     /// Taken by the pass that runs.
     scripts: Option<Scripts>,
     /// Another pass is due once this one ends.
     again: bool,
     /// The setting and the spaces the last pass was asked for.
-    last: Option<(bool, Targets)>,
+    last: Option<Targets>,
 }
 
 impl Runner {
-    pub(super) fn new(data: Option<&Path>, sender: UnboundedSender<Msg>) -> Self {
-        let folder = data.map(ScriptFolder::new);
-        let watch = folder.clone().and_then(|folder| {
-            let _ = std::fs::create_dir_all(folder.path());
-            Watch::start(folder, move || {
-                let _ = sender.unbounded_send(Msg::ScriptsChanged);
-            })
-        });
+    pub(super) fn new(data: Option<&Path>) -> Self {
         Self {
-            folder,
-            _watch: watch,
+            folder: data.map(ScriptFolder::new),
+            watch: None,
             scripts: Some(Scripts::default()),
             again: false,
             last: None,
         }
     }
 
-    /// Whether a pass is due: the setting or the spaces changed since the last.
-    pub(super) fn wanted(&mut self, on: bool, targets: Targets) -> bool {
-        let now = Some((on, targets));
-        if self.last == now {
+    /// Watch only while enabled. Install the watch before the first pass so
+    /// a change during that read schedules another pass.
+    pub(super) fn wanted(
+        &mut self,
+        targets: Option<Targets>,
+        sender: &UnboundedSender<Msg>,
+    ) -> bool {
+        if self.last == targets {
             return false;
         }
-        self.last = now;
+        if targets.is_none() {
+            self.last = None;
+            self.watch = None;
+            return false;
+        }
+        if self.last.is_none() {
+            self.watch = self.folder.clone().and_then(|folder| {
+                let _ = std::fs::create_dir_all(folder.path());
+                let sender = sender.clone();
+                Watch::start(folder, move || {
+                    let _ = sender.unbounded_send(Msg::ScriptsChanged);
+                })
+            });
+        }
+        self.last = targets;
         true
     }
 }

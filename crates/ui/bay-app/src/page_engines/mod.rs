@@ -244,16 +244,10 @@ pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
         webkit::set_fraud_warnings(warnings);
     }
     let shown = bay_runtime::lifecycle::shown_tabs(&shell.store);
-    let awake: HashSet<String> = shell
-        .store
-        .tabs
-        .keys()
-        .filter(|id| shell.live(id).is_some() && !shell.lifecycle.discarded.contains(*id))
-        .cloned()
-        .collect();
-    let out = state(cx)
-        .engines
-        .follow(&mut shell.store, &|id| awake.contains(id), shown);
+    let out = {
+        let (store, awake) = shell.store_and_awake();
+        state(cx).engines.follow(store, &awake, shown)
+    };
     if out.save {
         write_doc(engines::MOVES_DOC, &state(cx).engines.moves_document());
     }
@@ -341,6 +335,7 @@ pub fn page_event(
                     .engines
                     .visits
                     .note(tab_id, profile.as_deref(), page, now);
+                crate::app::kick_tick();
             }
             let b = &shell.store;
             let out =

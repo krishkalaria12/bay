@@ -21,6 +21,9 @@
 // The browser's own (local state, every profile; the call's profile only
 // picks the engine):
 //
+//   performance_tuning.battery_saver_mode.state  int  0 off, 1 below 20%
+//       while unplugged. Setting it starts batterySaver.changed
+//       {active, managed, enabled}, even if policy prevents changes.
 //   dns_over_https.mode       string  "off" | "automatic" | "secure"
 //   dns_over_https.templates  string  the DoH server's URI templates,
 //       space-separated (used in "secure")

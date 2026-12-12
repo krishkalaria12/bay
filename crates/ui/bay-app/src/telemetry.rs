@@ -115,12 +115,20 @@ pub fn start() {
         );
     }
     let now = now();
-    client.capture(Event::Launched { previous }, identity(), now);
+    if client.saved.sharing {
+        client.capture(Event::Launched { previous }, identity(), now);
+    }
     client.saved.session_open = client.saved.sharing;
     client.saved.last_version = resource
         .get("$app_version")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    // An unchanged opt-out has no launch event or open session to persist.
+    // Still rewrite stale identity/queue data or a changed app version.
+    let needs_write = client.saved.sharing || {
+        let (saved, empty) = client.documents();
+        state.as_ref() != Some(&saved) || queue.as_ref() != Some(&empty)
+    };
     CLIENT.set(Some(Telemetry {
         client,
         resource,
@@ -130,7 +138,9 @@ pub fn start() {
         request: None,
         error: None,
     }));
-    persist();
+    if needs_write {
+        persist();
+    }
 }
 
 pub fn sharing() -> bool {
@@ -198,6 +208,9 @@ fn capture(event: Event<'_>) {
 }
 
 pub fn tick(b: &bay_state::Browser) {
+    if !sharing() {
+        return;
+    }
     let now = now();
     let counts = CLIENT.with_borrow_mut(|client| {
         client.as_mut().is_some_and(|client| {

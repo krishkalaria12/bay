@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bay_engine::api::Event;
+use bay_runtime::cli::INSTALL_DOC;
 use bay_runtime::cli::agents::{self, Agents, Asked};
 use bay_runtime::cli::control::{Control, describe_control, shown_cli_tab};
 use bay_runtime::cli::install::{InstallResult, InstallState, Installer, bundle_resources};
-use bay_runtime::cli::{INSTALL_DOC, scripts::Targets};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, BorrowAppContext, Entity, Global};
@@ -124,7 +124,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             .flatten()
     });
     let install = InstallState::restore(installer.installed_version(), saved.as_deref());
-    let scripts = scripts::Runner::new(data.as_deref(), sender.clone());
+    let scripts = scripts::Runner::new(data.as_deref());
     cx.set_global(CliState {
         shell: shell.clone(),
         sender,
@@ -143,8 +143,14 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     })
     .detach();
     let (kick, mut kicked) = unbounded::<()>();
-    cx.observe(shell, move |_, _| {
-        let _ = kick.unbounded_send(());
+    cx.observe(shell, move |shell, cx| {
+        if state(cx).is_some_and(|s| {
+            s.control.needs_shell_updates(control_on(&shell, cx))
+                || !s.agents.requests.is_empty()
+                || s.asked.waiting()
+        }) {
+            let _ = kick.unbounded_send(());
+        }
     })
     .detach();
     let cli_shell = shell.clone();
@@ -216,8 +222,8 @@ fn tick(cx: &mut App) {
         call(cx, "nn_cli_control", args, Msg::Active);
     }
     ask_waiting(cx);
-    let targets: Targets = bay_runtime::cli::scripts::targets(&shell.read(cx).store);
-    if with(cx, |s| s.scripts.wanted(on, targets)).unwrap_or(false) {
+    let targets = on.then(|| bay_runtime::cli::scripts::targets(&shell.read(cx).store));
+    if with(cx, |s| s.scripts.wanted(targets, &s.sender)).unwrap_or(false) {
         scripts::schedule(cx);
     }
 }

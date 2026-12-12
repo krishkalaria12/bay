@@ -380,6 +380,17 @@ fn a_neighbouring_spaces_shown_tab_is_kept_warm_until_its_space_shows() {
             .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == home && !spec.warm)),
         "{ops:?}"
     );
+    for active in [true, false] {
+        pages.battery_saver_active = active;
+        assert_eq!(
+            pages.plan(&b, false, &|_| true),
+            [PageOp::SetWarm {
+                tab_id: there.clone(),
+                warm: !active
+            }]
+        );
+        assert!(pages.plan(&b, false, &|_| true).is_empty());
+    }
     b.switch_space(&w, &work);
     let ops = pages.plan(&b, false, &|_| true);
     assert!(

@@ -58,6 +58,15 @@ struct Pending {
     makes: Option<String>,
 }
 
+/// Only external strip changes can mutate the workspace. A host snapshot
+/// can unblock the next command without invalidating the browser UI.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Update {
+    Ignored,
+    Snapshot,
+    External,
+}
+
 #[derive(Default)]
 pub struct Strips {
     revision: Option<u64>,
@@ -71,12 +80,12 @@ pub struct Strips {
 
 impl Strips {
     /// A transaction is applied at most once. Host and acknowledged changes only update the engine snapshot.
-    pub fn receive(&mut self, b: &mut Browser, value: Value) {
+    pub fn receive(&mut self, b: &mut Browser, value: Value) -> Update {
         let Ok(tx) = serde_json::from_value::<Transaction>(value) else {
-            return;
+            return Update::Ignored;
         };
         if self.revision.is_some_and(|rev| tx.rev <= rev) {
-            return;
+            return Update::Ignored;
         }
         self.revision = Some(tx.rev);
         let acknowledged = tx.cmd.and_then(|id| {
@@ -118,20 +127,31 @@ impl Strips {
                 self.rejected.remove(&after.strip);
                 continue;
             }
+            let before = self.strips.remove(&after.strip);
             if tx.cmd.is_none() {
-                let before = self.strips.get(&after.strip).cloned();
                 self.external(b, before.as_ref(), &after);
             }
-            for t in &after.tabs {
-                if let Some(key) = &t.key {
+            for key in after.tabs.iter().filter_map(|t| t.key.as_ref()) {
+                if !self.seen.contains(key) {
                     self.seen.insert(key.clone());
                 }
             }
             self.strips.insert(after.strip, after);
         }
+        if tx.cmd.is_some() {
+            Update::Snapshot
+        } else {
+            Update::External
+        }
     }
 
     fn external(&mut self, b: &mut Browser, before: Option<&Strip>, after: &Strip) {
+        // An activation doesn't move, pin or regroup tabs. Skip rebuilding
+        // the order and membership maps for the whole window on every switch.
+        if before.is_some_and(|old| same_layout(old, after)) {
+            self.follow_selection(b, before, after, None);
+            return;
+        }
         let previous: BTreeMap<&str, &Tab> = before
             .into_iter()
             .flat_map(|s| &s.tabs)
@@ -162,7 +182,6 @@ impl Strips {
         };
         let arranged = pending_keys("arrange");
         let grouped = pending_keys("group");
-        let active_pending = pending.is_some_and(|p| p.command["op"] == "activate");
         let now: Vec<&Tab> = after
             .tabs
             .iter()
@@ -323,15 +342,36 @@ impl Strips {
                 }
             }
         }
-        if !active_pending
-            && let Some(active) = now.iter().find(|t| t.active).and_then(|t| t.key.as_ref())
+        self.follow_selection(b, before, after, Some(&taken));
+    }
+
+    fn follow_selection(
+        &self,
+        b: &mut Browser,
+        before: Option<&Strip>,
+        after: &Strip,
+        taken: Option<&BTreeSet<String>>,
+    ) {
+        if self
+            .pending
+            .get(&after.strip)
+            .is_some_and(|p| p.command["op"] == "activate")
+        {
+            return;
+        }
+        if let Some(active) = after
+            .tabs
+            .iter()
+            .filter(|t| t.active)
+            .filter_map(|t| t.key.as_ref())
+            .find(|id| b.tabs.contains_key(*id))
         {
             let previous_active = before.and_then(|s| s.tabs.iter().find(|t| t.active));
             let left = after.active_picked_on_close.unwrap_or_else(|| {
                 previous_active.is_some_and(|p| !after.tabs.iter().any(|t| t.browser == p.browser))
             });
             let changed = previous_active.and_then(|t| t.key.as_ref()) != Some(active);
-            if (taken.contains(active) || changed && !left)
+            if (taken.is_some_and(|keys| keys.contains(active)) || changed && !left)
                 && b.windows
                     .get(&b.tabs[active].window_id)
                     .is_some_and(|w| w.space_id == b.tabs[active].space_id)
@@ -370,6 +410,20 @@ impl Strips {
     }
 }
 
+fn same_layout(before: &Strip, after: &Strip) -> bool {
+    before.app_window == after.app_window
+        && before.profile == after.profile
+        && before.groups == after.groups
+        && before.tabs.len() == after.tabs.len()
+        && before.tabs.iter().zip(&after.tabs).all(|(a, b)| {
+            a.browser == b.browser
+                && a.key == b.key
+                && a.index == b.index
+                && a.pinned == b.pinned
+                && a.group == b.group
+        })
+}
+
 /// The heaviest run that kept its order. Groups weigh more, so a tab moved into one joins it, rather than pulling
 /// one of its members out (keptOrder).
 fn kept_order(tabs: &[&Tab], previous: &BTreeMap<&str, &Tab>, b: &Browser) -> BTreeSet<String> {
@@ -378,6 +432,15 @@ fn kept_order(tabs: &[&Tab], previous: &BTreeMap<&str, &Tab>, b: &Browser) -> BT
         .copied()
         .filter(|t| t.key.as_deref().is_some_and(|k| previous.contains_key(k)))
         .collect();
+    // Insertion and close usually leave all surviving tabs in order. The
+    // weighted subsequence search is only needed for a genuine reorder.
+    let indices: Vec<usize> = stayed
+        .iter()
+        .map(|t| previous[t.key.as_deref().unwrap_or_default()].index)
+        .collect();
+    if indices.windows(2).all(|pair| pair[0] < pair[1]) {
+        return stayed.into_iter().filter_map(|t| t.key.clone()).collect();
+    }
     let mut scores = vec![0; stayed.len()];
     let mut back = vec![None; stayed.len()];
     let mut end = None;
@@ -386,8 +449,7 @@ fn kept_order(tabs: &[&Tab], previous: &BTreeMap<&str, &Tab>, b: &Browser) -> BT
         let weight = if b.group_of(key).is_some() { 2 } else { 1 };
         scores[i] = weight;
         for j in 0..i {
-            let other = stayed[j].key.as_deref().unwrap_or_default();
-            if previous[other].index < previous[key].index && scores[j] + weight > scores[i] {
+            if indices[j] < indices[i] && scores[j] + weight > scores[i] {
                 scores[i] = scores[j] + weight;
                 back[i] = Some(j);
             }
@@ -437,29 +499,24 @@ fn next_command(
         .chain(window_tabs)
         .filter(|id| in_strip.contains(*id) && listed.insert(*id))
         .collect();
-    let pinned: Vec<&String> = all
+    let mut keys = Vec::with_capacity(all.len());
+    keys.extend(all.iter().copied().filter(|id| b.tabs[*id].pinned));
+    let pinned = keys.len();
+    keys.extend(all.into_iter().filter(|id| !b.tabs[*id].pinned));
+    // Compare only planned tabs. Temporary Peek pages stay in Chrome's strip untouched.
+    let planned = known
         .iter()
-        .copied()
-        .filter(|id| b.tabs[*id].pinned)
-        .collect();
-    let keys: Vec<&String> = pinned
-        .iter()
-        .copied()
-        .chain(all.iter().copied().filter(|id| !b.tabs[*id].pinned))
-        .collect();
-    // stripActual compares only planned tabs; temporary Peek pages stay in Chrome's strip untouched.
-    let planned: Vec<_> = known
-        .iter()
-        .filter(|t| t.key.as_ref().is_some_and(|id| listed.contains(id)))
-        .collect();
-    let actual: Vec<&String> = planned.iter().filter_map(|t| t.key.as_ref()).collect();
-    if keys != actual || pinned.len() != planned.iter().filter(|t| t.pinned).count() {
+        .filter(|t| t.key.as_ref().is_some_and(|id| listed.contains(id)));
+    let actual = planned.clone().filter_map(|t| t.key.as_ref());
+    if !keys.iter().copied().eq(actual) || pinned != planned.filter(|t| t.pinned).count() {
         return Some((
-            json!({"op":"arrange", "strip":strip.strip, "keys":keys,"pinned":pinned.len()}),
+            json!({"op":"arrange", "strip":strip.strip, "keys":keys,"pinned":pinned}),
             None,
         ));
     }
-    if let Some(looks) = &strip.groups {
+    if let Some(looks) = &strip.groups
+        && (!b.groups.is_empty() || known.iter().any(|t| t.group.is_some()))
+    {
         // Each tab's group (the first holding it, as Browser::group_of), found once.
         let mut group_of: HashMap<&str, &TabGroup> = HashMap::new();
         for g in b.groups.values() {
@@ -561,6 +618,31 @@ mod tests {
         json!({"rev":rev,"cmd":cmd,"strips":[{"strip":7,"appWindow":window,"profile":profile,"tabs":ids.iter().enumerate().map(|(i,id)|json!({"key":id,"browser":i+1,"index":i,"pinned":i<pins,"active":i==2})).collect::<Vec<_>>()}]})
     }
     #[test]
+    fn selection_only_reports_respect_close_and_pending_activation() {
+        let (mut b, window, ids) = fixture();
+        let mut strips = Strips::default();
+        let initial = tx(1, json!(-1), &b, &window, &ids, 0);
+        assert_eq!(strips.receive(&mut b, initial), Update::Snapshot);
+        let mut selected = tx(2, Value::Null, &b, &window, &ids, 0);
+        selected["strips"][0]["tabs"][2]["active"] = json!(false);
+        selected["strips"][0]["tabs"][0]["active"] = json!(true);
+        assert_eq!(strips.receive(&mut b, selected), Update::External);
+        assert_eq!(b.active_tab_id_ref(&window, None), Some(ids[0].as_str()));
+        assert!(strips.commands(&b).is_empty());
+        let mut picked = tx(3, Value::Null, &b, &window, &ids, 0);
+        picked["strips"][0]["activePickedOnClose"] = json!(true);
+        strips.receive(&mut b, picked);
+        assert_eq!(b.active_tab_id_ref(&window, None), Some(ids[0].as_str()));
+        assert_eq!(strips.commands(&b)[0].1["op"], "activate");
+        let mut pending = tx(4, Value::Null, &b, &window, &ids, 0);
+        pending["strips"][0]["tabs"][2]["active"] = json!(false);
+        pending["strips"][0]["tabs"][1]["active"] = json!(true);
+        strips.receive(&mut b, pending);
+        assert_eq!(b.active_tab_id_ref(&window, None), Some(ids[0].as_str()));
+        assert_eq!(b.list_of_tab(&ids[0]).unwrap().tab_ids, ids);
+    }
+
+    #[test]
     fn sends_store_order_then_waits_for_acknowledgment() {
         let (mut b, window, ids) = fixture();
         let mut s = Strips::default();
@@ -572,7 +654,7 @@ mod tests {
         assert_eq!(commands[0].1["keys"], json!(ids));
         assert!(s.commands(&b).is_empty());
         let acknowledgment = tx(2, json!(commands[0].0), &b, &window, &ids, 0);
-        s.receive(&mut b, acknowledgment);
+        assert_eq!(s.receive(&mut b, acknowledgment), Update::Snapshot);
         assert!(s.commands(&b).iter().all(|(_, c)| c["op"] != "arrange"));
     }
     #[test]
@@ -616,7 +698,7 @@ mod tests {
         assert_eq!(b.list_of_tab(&ids[0]).unwrap().tab_ids, changed);
         assert!(b.tabs[&ids[2]].pinned);
         let stale = tx(1, Value::Null, &b, &window, &ids, 0);
-        s.receive(&mut b, stale);
+        assert_eq!(s.receive(&mut b, stale), Update::Ignored);
         assert!(b.tabs[&ids[2]].pinned);
     }
     #[test]

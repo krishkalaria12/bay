@@ -219,7 +219,14 @@ fn refresh(now: f64, cx: &mut App) {
         cal.loading = cal.access.connected();
         cal.next_refresh = now;
     });
+    bay_host::host(cx).kick_tick();
     cx.refresh_windows();
+}
+
+pub fn next_due() -> Option<f64> {
+    bay_platform::capabilities::CURRENT
+        .system_calendar
+        .then(|| with(|cal| cal.next_check.min(cal.next_refresh).min(cal.next_sweep)))
 }
 
 /// The shell's tick: the reads when due, the alert and the badges' minute, and the sweep of the call groups. True

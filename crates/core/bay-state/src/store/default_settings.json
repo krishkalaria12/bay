@@ -1,5 +1,6 @@
 {
   "cliControl": false,
+  "batterySaver": false,
   "warnBeforeQuitting": false,
   "warnBeforeClosingWindow": true,
   "restoreSession": true,

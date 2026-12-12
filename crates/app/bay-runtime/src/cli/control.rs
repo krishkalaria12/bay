@@ -83,6 +83,12 @@ pub struct Control {
 }
 
 impl Control {
+    /// Shell changes matter while serving or when the setting needs applying.
+    /// Server status changes arrive independently through the engine.
+    pub fn needs_shell_updates(&self, on: bool) -> bool {
+        on || self.asked != Some(false) || self.server.as_ref().is_some_and(ControlStatus::serving)
+    }
+
     /// Follows the setting. The first time, a setting that's off only asks how the server is.
     pub fn follow(&mut self, on: bool) -> Option<Ask> {
         if self.asked == Some(on) {
@@ -162,23 +168,23 @@ impl Control {
 
 /// Chrome's id of the tab the bay command's `tab` is: the shown pane of the window in use, or the Peek over it, once its
 /// Chromium page exists (shownCliTab).
-pub fn shown_cli_tab(b: &Browser, facts: &dyn Fn(&str) -> PageFacts) -> Option<i64> {
+pub fn shown_cli_tab<'a>(b: &Browser, facts: &dyn Fn(&str) -> &'a PageFacts) -> Option<i64> {
     let window_id =
         b.ui.focused_window_id
             .as_deref()
             .filter(|id| b.windows.contains_key(*id))?;
     let id = match b.shown_peek(window_id) {
-        Some(peek) => peek.tab_id.clone(),
-        None => b.active_tab_id(window_id, None)?,
+        Some(peek) => peek.tab_id.as_str(),
+        None => b.active_tab_id_ref(window_id, None)?,
     };
-    let tab = b.tabs.get(&id)?;
+    let tab = b.tabs.get(id)?;
     let scheme = tab.url.split_once(':')?.0.to_ascii_lowercase();
     let web = ["http", "https", "about", "data", "blob"].contains(&scheme.as_str());
     let has_page = tab.navigation.is_some() || tab.adopt_id.is_some();
-    if !web || !has_page || tab.new_tab_history.is_some() || b.tab_engine(&id) != CHROMIUM {
+    if !web || !has_page || tab.new_tab_history.is_some() || b.tab_engine_str(id) != CHROMIUM {
         return None;
     }
-    Some(facts(&id).chrome_tab).filter(|tab| *tab > 0)
+    Some(facts(id).chrome_tab).filter(|tab| *tab > 0)
 }
 
 /// The control's row in Settings (describeCliControl).

@@ -162,7 +162,12 @@ impl Lifecycle {
     }
 
     /// The tabs that went out of sight start their idle time; those in sight have none (trackShown).
-    pub fn track_shown(&mut self, b: &Browser, loaded: &[String], now: f64) {
+    pub fn track_shown<'a>(
+        &mut self,
+        b: &Browser,
+        loaded: impl IntoIterator<Item = &'a String>,
+        now: f64,
+    ) {
         let shown = shown_tabs(b);
         let clock = self.active_clock(now);
         for id in self.last_shown.difference(&shown) {
@@ -172,13 +177,21 @@ impl Lifecycle {
             self.hidden_at.remove(id);
         }
         for id in loaded {
-            if !shown.contains(id) {
-                self.hidden_at.entry(id.clone()).or_insert(clock);
+            if !self.hidden_at.contains_key(id)
+                && !shown.contains(id)
+                && !self.discarded.contains(id)
+            {
+                self.hidden_at.insert(id.clone(), clock);
             }
         }
         self.hidden_at.retain(|id, _| b.tabs.contains_key(id));
         self.discarded.retain(|id| b.tabs.contains_key(id));
         self.last_shown = shown;
+    }
+
+    /// Visibility from the latest track_shown pass, including splits and peeks.
+    pub fn is_shown(&self, id: &str) -> bool {
+        self.last_shown.contains(id)
     }
 
     /// The tabs to try putting to sleep now, oldest out of sight first, at most a sweep's worth (sweep).

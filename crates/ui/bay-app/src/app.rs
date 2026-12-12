@@ -5,7 +5,7 @@
 mod media_host;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
@@ -289,12 +289,14 @@ pub(crate) fn launch() {
                             None => break,
                         },
                     };
-                    // The page reports queued behind it join it: the windows and pages follow once for the burst.
+                    // The page and strip reports queued behind it join it: the windows and pages follow once for the burst.
                     next = shell.update(cx, |shell, cx| {
                         shell.inbound(event, cx);
                         for _ in 0..BURST {
                             match inbound.try_recv() {
-                                Ok(page @ Inbound::Page { .. }) => shell.inbound(page, cx),
+                                Ok(report @ (Inbound::Page { .. } | Inbound::TabStrip(_))) => {
+                                    shell.inbound(report, cx);
+                                }
                                 Ok(other) => return Some(other),
                                 Err(_) => return None,
                             }
@@ -305,13 +307,24 @@ pub(crate) fn launch() {
             }
         })
         .detach();
-        // The dev harness, the session's save and the timed chores: as each falls due, or when kicked, else once a
-        // second, so an idle app stays asleep.
+        // A scratch profile accepts dev requests even when no tool is driving it.
+        // Wake on writes instead of polling the data folder four times a second.
         let (kick, mut kicked) = unbounded::<()>();
+        #[cfg(target_os = "macos")]
+        let watch = shell.read(cx).harness.as_ref().and_then(|harness| {
+            let wake = kick.clone();
+            bay_runtime::cli::watch::Watch::file(harness.dir().join(bay_dev::REQUEST), move || {
+                let _ = wake.unbounded_send(());
+            })
+        });
         KICK.with_borrow_mut(|slot| *slot = Some(kick));
         cx.spawn(async move |cx| {
             loop {
-                let wait = shell.read_with(cx, |shell, cx| shell.tick_wait(cx));
+                #[cfg(target_os = "macos")]
+                let watching = watch.is_some();
+                #[cfg(not(target_os = "macos"))]
+                let watching = false;
+                let wait = shell.read_with(cx, |shell, cx| shell.tick_wait(cx, watching));
                 let timer = cx.background_executor().timer(wait);
                 futures::future::select(timer, kicked.next()).await;
                 while kicked.try_recv().is_ok() {}
@@ -334,6 +347,11 @@ fn listen(sender: &UnboundedSender<Inbound>) {
     });
     let to = sender.clone();
     shell::on_page_event(move |token, name, json| {
+        // chrome_tabs consumes the revisioned engine.tabStrip transaction. The
+        // legacy per-view activation has no additional state for the shell.
+        if name == "tabStrip" {
+            return;
+        }
         let _ = to.unbounded_send(Inbound::Page {
             token,
             name: name.to_owned(),
@@ -413,8 +431,6 @@ pub struct Shell {
     /// When the harness last answered: it's polled quickly for a while after.
     harness_at: Option<std::time::Instant>,
     open: HashMap<String, Open>,
-    /// Windows GPUI is still opening, with what changed for them meanwhile.
-    opening: HashMap<String, Late>,
     live: HashMap<String, Live>,
     tokens: HashMap<u64, String>,
     next_token: u64,
@@ -488,7 +504,6 @@ impl Shell {
                 .map(bay_dev::Harness::new),
             harness_at: None,
             open: HashMap::new(),
-            opening: HashMap::new(),
             live: HashMap::new(),
             tokens: HashMap::new(),
             next_token: 1,
@@ -562,6 +577,16 @@ impl Shell {
     /// Whether the tab's page is out of memory (never loaded, or asleep): its icon dims.
     pub fn is_asleep(&self, tab_id: &str) -> bool {
         !self.live.contains_key(tab_id) || self.lifecycle.discarded.contains(tab_id)
+    }
+
+    /// Engine preference changes need to consult live pages while updating the store.
+    pub(crate) fn store_and_awake(
+        &mut self,
+    ) -> (&mut bay_state::Browser, impl Fn(&str) -> bool + '_) {
+        let (live, discarded) = (&self.live, &self.lifecycle.discarded);
+        (&mut self.store, move |id| {
+            live.contains_key(id) && !discarded.contains(id)
+        })
     }
 
     /// A sweep (lib/tabLifecycle.ts sweep): each candidate's page is asked whether it holds unsaved input, and sleeps
@@ -670,20 +695,25 @@ impl Shell {
         self.revision
     }
 
+    pub(crate) fn battery_saver_active(&self) -> bool {
+        self.pages.battery_saver_active
+    }
+
     /// The window's warm pages (its neighbouring spaces' shown tabs), to draw out of sight.
-    pub fn warm_pages(&self, window_id: &str) -> Vec<NativeView> {
-        self.live
-            .iter()
-            .filter(|(id, live)| {
-                live.warm
-                    && self
-                        .store
-                        .tabs
-                        .get(*id)
-                        .is_some_and(|t| t.window_id == window_id)
+    pub fn warm_pages<'a>(&'a self, window_id: &'a str) -> impl Iterator<Item = NativeView> + 'a {
+        // Only the selected tab of a space can be warm. Don't walk every
+        // live view or allocate an intermediate list on every frame.
+        self.store
+            .windows
+            .get(window_id)
+            .filter(|_| !self.battery_saver_active() && self.store.space_order.len() > 1)
+            .into_iter()
+            .flat_map(|w| w.active_tab_ids.values())
+            .filter_map(move |id| {
+                let live = self.live.get(id)?;
+                (live.warm && self.store.tabs.get(id)?.window_id == window_id)
+                    .then(|| live.native.clone())
             })
-            .map(|(_, live)| live.native.clone())
-            .collect()
     }
 
     /// The page view of the tab, if it has one.
@@ -903,7 +933,7 @@ impl Shell {
     }
 
     /// What the tab's page says of itself (the link under the pointer, a crash…).
-    pub fn page_facts(&self, tab_id: &str) -> bay_runtime::PageFacts {
+    pub fn page_facts(&self, tab_id: &str) -> &bay_runtime::PageFacts {
         self.pages.facts(tab_id)
     }
 
@@ -1102,11 +1132,10 @@ impl Shell {
 
     /// Visit Anyway on the tab's blocked page: allowed for this run, then loaded again.
     pub fn allow_blocked_page(&mut self, tab_id: &str) {
-        let Some(url) = self.pages.facts(tab_id).blocked_page else {
+        let Some(url) = self.pages.facts_mut(tab_id).blocked_page.take() else {
             return;
         };
         let host = bay_core::input::url::parse_url(&url).map_or(url, |p| p.host);
-        self.pages.facts_mut(tab_id).blocked_page = None;
         // The reload waits for the blocker to take the change: the sender queues it as a menu command.
         let to = self.menu.sender();
         let tab = tab_id.to_owned();
@@ -1134,14 +1163,15 @@ impl Shell {
     /// The page view of the window's shown tab.
     fn shown_page(&self, window_id: &str) -> Option<&Live> {
         self.store
-            .active_tab_id(window_id, None)
-            .and_then(|id| self.live.get(&id))
+            .active_tab_id_ref(window_id, None)
+            .and_then(|id| self.live.get(id))
     }
 
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
+        self.engine.follow_battery_saver(&self.store);
         // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
         crate::calendar::follow(&mut self.store, cx);
         crate::sidebar::tab_pictures::follow(self, cx);
@@ -1163,15 +1193,10 @@ impl Shell {
         crate::desktop::follow(self, cx);
         crate::profile_cleanup::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
-        let appearance = self
-            .store
-            .settings
-            .str("appearance")
-            .unwrap_or("auto")
-            .to_owned();
+        let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {
-            set_appearance(&appearance);
-            self.appearance = appearance;
+            set_appearance(appearance);
+            appearance.clone_into(&mut self.appearance);
         }
         crate::adaptive_dark::follow(self, cx);
         // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
@@ -1273,8 +1298,6 @@ impl Shell {
                         open.chrome.set_title(&title);
                     } else if let Some(at) = pending(&id, &mut opens) {
                         opens[at].spec.title = title;
-                    } else if let Some(late) = self.opening.get_mut(&id) {
-                        late.title = Some(title);
                     }
                 }
                 WindowOp::Profile {
@@ -1286,8 +1309,6 @@ impl Shell {
                         open.chrome.set_profile(&profile, &neighbours);
                     } else if let Some(at) = pending(&id, &mut opens) {
                         opens[at].profile = Some((profile, neighbours));
-                    } else if let Some(late) = self.opening.get_mut(&id) {
-                        late.profile = Some((profile, neighbours));
                     }
                 }
                 WindowOp::Focus { id } => {
@@ -1325,10 +1346,9 @@ impl Shell {
                 open.chrome.close();
             }
         }
-        self.show_pages();
-        let loaded = self.loaded_tabs();
-        let now = self.store.now();
-        self.lifecycle.track_shown(&self.store, &loaded, now);
+        self.lifecycle
+            .track_shown(&self.store, self.live.keys(), self.store.now());
+        self.show_pages(cx);
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
@@ -1526,16 +1546,22 @@ impl Shell {
     }
 
     /// The tabs each window shows (its tab, its split's panes, its peek) are told they're seen; the rest aren't.
-    fn show_pages(&self) {
-        let shown: HashSet<String> = self
-            .store
-            .windows
-            .keys()
-            .flat_map(|id| self.shown_tabs(id))
-            .collect();
+    fn show_pages(&self, cx: &mut App) {
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
         for (tab_id, live) in &self.live {
-            let visible = shown.contains(tab_id);
+            let visible = self.lifecycle.is_shown(tab_id);
             if live.last_visible.get() != Some(visible) {
+                #[cfg(target_os = "macos")]
+                if visible
+                    && live.last_visible.get() == Some(false)
+                    && self.store.tabs.get(tab_id).is_some_and(|tab| {
+                        !tab.url.is_empty()
+                            && bay_state::model::internal_page_of(tab.destination()).is_none()
+                    })
+                {
+                    live.native.prepare_to_show(cx);
+                }
                 live.page.set_visible(visible);
                 live.last_visible.set(Some(visible));
             }
@@ -1742,7 +1768,24 @@ impl Shell {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             Inbound::HostChanged => cx.refresh_windows(),
             Inbound::Window(event) => self.window_event(event, cx),
-            Inbound::TabStrip(value) => crate::chrome_tabs::receive(self, value, cx),
+            Inbound::TabStrip(value) => {
+                use bay_runtime::chrome_tabs::Update;
+                match crate::chrome_tabs::receive(self, value, cx) {
+                    Update::Ignored => return,
+                    Update::Snapshot => {
+                        // Reconcile after this burst. A pending store sync already
+                        // does that via the shell observer.
+                        let shell = cx.entity();
+                        cx.defer(move |cx| {
+                            if !shell.read(cx).sync_due {
+                                crate::chrome_tabs::send_commands(shell, cx);
+                            }
+                        });
+                        return;
+                    }
+                    Update::External => {}
+                }
+            }
             Inbound::Switcher(input) => {
                 let shell = cx.entity();
                 cx.defer(move |cx| crate::window::switcher_input(&shell, &input, cx));
@@ -1944,6 +1987,25 @@ impl Shell {
                 generation,
                 json,
             } => self.swipe_list(&tab_id, generation, json.as_deref()),
+            Inbound::Engine(event) if event.topic == "batterySaver.changed" => {
+                let flag = |name: &str| event.payload.get(name).and_then(|v| v.as_bool());
+                let (Some(active), Some(managed), Some(enabled)) =
+                    (flag("active"), flag("managed"), flag("enabled"))
+                else {
+                    return;
+                };
+                let policy_changed = self
+                    .engine
+                    .battery_saver
+                    .set_managed(managed.then_some(enabled));
+                if !policy_changed && active == self.pages.battery_saver_active {
+                    return;
+                }
+                self.pages.battery_saver_active = active;
+                if active {
+                    self.reopening.0.clear();
+                }
+            }
             Inbound::Engine(event) => {
                 crate::tidy::downloads::engine_event(&self.engine, &event, cx);
                 if !crate::cli::engine_event(&event, cx) {
@@ -2169,14 +2231,15 @@ impl Shell {
         host::reply_terminate(true);
     }
 
-    /// How long the tick sleeps: until the next save, reopening or visit falls due, 50 ms while the harness is in use
-    /// (250 ms while it's quiet), and a second at most.
-    fn tick_wait(&self, cx: &App) -> Duration {
-        const SLOW_MS: f64 = 1000.;
+    /// Keep polling for active harness clients and when file watching is unavailable.
+    /// Otherwise wake for the next deadline, with a periodic fallback for missed events.
+    fn tick_wait(&self, cx: &App, watching: bool) -> Duration {
+        const SLOW_MS: f64 = 10_000.;
         let mut wait = match (&self.harness, self.harness_at) {
-            (None, _) => SLOW_MS,
             (Some(_), Some(at)) if at.elapsed() < Duration::from_secs(5) => 50.,
-            (Some(_), _) => 250.,
+            (Some(_), _) if !watching => 250.,
+            _ if crate::desktop::notifications::tracking_meeting() => 1000.,
+            _ => SLOW_MS,
         };
         if self.engine.wants_icons() {
             wait = 0.;
@@ -2188,9 +2251,18 @@ impl Shell {
             .filter(|_| !self.quitting)
             .and_then(Saver::due_at);
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
-        for due in [saving, reopening, crate::page_engines::next_due(cx)]
-            .into_iter()
-            .flatten()
+        for due in [
+            saving,
+            reopening,
+            crate::page_engines::next_due(cx),
+            (!self.quitting).then_some(self.next_sweep.min(self.next_clean_up)),
+            (!self.quitting).then(crate::calendar::next_due).flatten(),
+            (!self.quitting)
+                .then(|| self.little_bay.next_due(&self.store))
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
         {
             wait = wait.min(due - now);
         }
@@ -2806,13 +2878,6 @@ fn log_unhandled(effect: &bay_state::store::Effect) {
     eprintln!("bay: not handled yet: {effect:?}");
 }
 
-/// What changed for a window while GPUI opened it, applied once it has.
-#[derive(Default)]
-struct Late {
-    title: Option<String>,
-    profile: Option<(String, Vec<String>)>,
-}
-
 /// A window to open once the shell's update is over, with the profiles to show in it.
 struct Pending {
     spec: WindowSpec,
@@ -2837,8 +2902,8 @@ fn failed_window(
     });
 }
 
-/// Opens the window outside the shell's update (GPUI draws its first frame, which reads the shell); [`opened`] hands it
-/// to the shell, which makes its pages.
+/// The shell update has ended. Build the first frame and register the host on this turn
+/// so the shell can mount the restored page before the next display update.
 fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let Pending {
         spec,
@@ -2884,44 +2949,15 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let options = host::window_options(&chrome);
     let id = spec.id.clone();
     let view_shell = shell.clone();
-    let opening = host::open_window(cx, &chrome, options, move |window, cx| {
+    let handle = host::open_window(cx, &chrome, options, move |window, cx| {
         cx.new(|cx| BrowserWindow::new(view_shell, id, window, cx))
     });
-    shell.update(cx, |shell, _| {
-        shell.opening.insert(spec.id.clone(), Late::default())
-    });
-    let shell = shell.clone();
-    cx.spawn(async move |cx| {
-        let handle = opening.await;
-        cx.update(|cx| opened(&shell, spec, private_moves, chrome, handle, cx));
-    })
-    .detach();
-}
-
-/// Shows a window GPUI has opened (or gives it up), and hands it to the shell.
-fn opened(
-    shell: &Entity<Shell>,
-    spec: WindowSpec,
-    private_moves: Vec<host::adoption::PrivateMove>,
-    chrome: ChromeWindow,
-    handle: gpui::Result<gpui::WindowHandle<BrowserWindow>>,
-    cx: &mut App,
-) {
-    let late = shell
-        .update(cx, |shell, _| shell.opening.remove(&spec.id))
-        .unwrap_or_default();
     if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
         if let Ok(handle) = handle {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         }
         chrome.close();
         return;
-    }
-    if let Some(title) = &late.title {
-        chrome.set_title(title);
-    }
-    if let Some((profile, neighbours)) = &late.profile {
-        chrome.set_profile(profile, neighbours);
     }
     let handle = match handle {
         Ok(handle) => handle,

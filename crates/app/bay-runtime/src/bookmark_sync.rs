@@ -5,7 +5,7 @@
 //!
 //! No engine here: `BookmarkSync` says what to ask of Chrome (`Job`), and the app hands back the answers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bay_state::Browser;
 use bay_state::JsNumber;
@@ -739,26 +739,28 @@ impl BookmarkSync {
                 .into_iter()
                 .collect();
         }
-        let profiles = b.engine_profiles();
-        for profile in &profiles {
-            let state = self.engines.entry(profile.clone()).or_default();
-            if state.shadow.is_none() && !state.busy {
-                state.need_read = true;
-            }
-        }
-        if self.seen_rev != Some(b.bookmarks.rev()) {
-            self.seen_rev = Some(b.bookmarks.rev());
-            for profile in &profiles {
-                if let Some(state) = self.engines.get_mut(profile).filter(|s| s.shadow.is_some()) {
-                    state.need_push = true;
-                    self.cache_due = true;
-                }
+        let profiles: HashSet<&str> = b.space_engine_profiles().collect();
+        let changed = self.seen_rev != Some(b.bookmarks.rev());
+        self.seen_rev = Some(b.bookmarks.rev());
+        for &profile in &profiles {
+            if !self.engines.contains_key(profile) {
+                self.engines.insert(profile.to_owned(), Default::default());
             }
         }
         let mut jobs = Vec::new();
         for (profile, state) in &mut self.engines {
-            if state.busy || !profiles.contains(profile) {
+            if !profiles.contains(profile.as_str()) {
                 continue;
+            }
+            if changed && state.shadow.is_some() {
+                state.need_push = true;
+                self.cache_due = true;
+            }
+            if state.busy {
+                continue;
+            }
+            if state.shadow.is_none() {
+                state.need_read = true;
             }
             if state.need_read {
                 state.need_read = false;

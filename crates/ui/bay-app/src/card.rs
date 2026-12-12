@@ -355,7 +355,6 @@ fn pane(
     fullscreen: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let swipe_icons = swipe_favicons(view, tab_id, cx);
     let shell = view.shell.read(cx);
     let b = &shell.store;
     let Some(tab) = b.tabs.get(tab_id).cloned() else {
@@ -364,14 +363,13 @@ fn pane(
     let geometry = card.geometry(rect);
     let toolbar = geometry.toolbar && !fullscreen;
     let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
-    let facts = shell.page_facts(tab_id);
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
     let internal = bay_state::model::internal_page_of(tab.destination());
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
     let blank = tab.url.is_empty();
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
-    let find = b.find.get(tab_id).cloned().filter(|f| f.open && !blank);
+    let find = b.find.get(tab_id).filter(|f| f.open && !blank).cloned();
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
     let auto_hide = toolbar
         && card.tab_layout_top
@@ -452,8 +450,10 @@ fn pane(
         }
         body = body.children(crate::ask::card(view, theme, tab_id, cx));
         if let Some(swipe) = nav_swipe {
-            body = body.child(swipe_capsule(theme, swipe, &swipe_icons));
+            let icons = swipe_favicons(view, tab_id, &swipe, cx);
+            body = body.child(swipe_capsule(theme, swipe, &icons));
         }
+        let facts = view.shell.read(cx).page_facts(tab_id);
         if !facts.status.is_empty() {
             let hidden_bottom = if auto_layout {
                 (f64::from(page_top) + page_height - rect.height).max(0.) as f32
@@ -473,8 +473,8 @@ fn pane(
         } else if facts.unresponsive {
             body = body.child(unresponsive(view, theme, tab_id));
         }
-        if let Some(blocked) = facts.blocked_page.clone() {
-            body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
+        if let Some(blocked) = &facts.blocked_page {
+            body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
@@ -1632,21 +1632,20 @@ pub fn bind_keys(cx: &mut App) {
 fn swipe_favicons(
     view: &BrowserWindow,
     tab_id: &str,
+    swipe: &crate::app::NavSwipe,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<Option<crate::engine::Favicon>> {
+    let Some((items, _, _)) = &swipe.list else {
+        return Vec::new();
+    };
     view.shell.update(cx, |shell, _| {
-        let urls: Vec<String> = shell
-            .nav_swipes
-            .get(tab_id)
-            .and_then(|s| s.list.as_ref())
-            .map(|(items, _, _)| items.iter().map(|i| i.url.clone()).collect())
-            .unwrap_or_default();
-        let Some(space) = shell.store.tabs.get(tab_id).map(|t| t.space_id.clone()) else {
+        let Some(tab) = shell.store.tabs.get(tab_id) else {
             return Vec::new();
         };
-        let profile = shell.store.engine_profile(&space);
-        urls.iter()
-            .map(|url| shell.engine.favicon(&profile, url, None))
+        let profile = shell.store.engine_profile_ref(&tab.space_id);
+        items
+            .iter()
+            .map(|item| shell.engine.favicon(profile, &item.url, None))
             .collect()
     })
 }

@@ -131,6 +131,32 @@ pub(super) fn general(
                 ),
             ],
         ),
+        section_header(theme, "Performance", None),
+        group(
+            theme,
+            vec![if let Some(enabled) = host.managed_battery_saver(cx) {
+                switch_row(
+                    theme,
+                    "setting-batterySaver",
+                    "Battery saver",
+                    Some("Managed by your organization."),
+                    enabled,
+                    false,
+                    |_, _, _| {},
+                )
+            } else {
+                setting_toggle(
+                    host,
+                    theme,
+                    "batterySaver",
+                    "Battery saver below 20%",
+                    Some(
+                        "When unplugged and below 20%, Chromium limits pages to 30 fps and Bay pauses background previews.",
+                    ),
+                    cx,
+                )
+            }],
+        ),
         section_header(theme, "When opening Bay:", None),
         group(
             theme,

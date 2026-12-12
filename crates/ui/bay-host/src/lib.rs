@@ -38,6 +38,8 @@ pub trait AppHost {
     fn tab_command(&self, tab: &str, command: &str, cx: &App);
     fn sharing(&self) -> bool;
     fn refresh(&self, cx: &mut App);
+    /// Wake the scheduler after a feature advances its next deadline.
+    fn kick_tick(&self);
     fn profile_icon(
         &self,
         profile: &str,

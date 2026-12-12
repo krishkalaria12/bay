@@ -27,11 +27,18 @@ pub struct Picture {
     pub height: f32,
 }
 
+struct Shown {
+    tab: String,
+    url: String,
+    // Dropping the task cancels the timer or discards a late capture result.
+    _capture: gpui::Task<()>,
+}
+
 thread_local! {
     /// The pictures, the most recent last.
     static PICTURES: RefCell<Vec<(String, Picture)>> = const { RefCell::new(Vec::new()) };
     /// Each window's shown tab and its address, as last seen.
-    static SHOWN: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
+    static SHOWN: RefCell<HashMap<String, Shown>> = RefCell::new(HashMap::new());
 }
 
 /// The tab's last picture.
@@ -78,31 +85,49 @@ fn parse(answer: &str) -> Option<Picture> {
 
 /// The tab the window shows, if it's the one asked for (shownTab).
 fn shown(shell: &Shell, window_id: &str, tab_id: &str) -> bool {
-    shell.store.active_tab_id(window_id, None).as_deref() == Some(tab_id)
+    shell.store.active_tab_id_ref(window_id, None) == Some(tab_id)
 }
 
 /// The store changed (startTabPictures): a tab a window just shows, or the shown one gone to another page, is
 /// photographed once it has settled. Pictures of closed tabs go.
 pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     let b = &shell.store;
-    let mut asks: Vec<(String, String)> = Vec::new();
     SHOWN.with_borrow_mut(|seen| {
+        if shell.battery_saver_active() {
+            // Cancel pending captures. On resume, photograph the current pages afresh.
+            seen.clear();
+            return;
+        }
         seen.retain(|w, _| b.windows.contains_key(w));
         for (window_id, w) in &b.windows {
-            let Some(tab) = b.active_tab_id(window_id, None) else {
+            let Some(tab) = b
+                .active_tab_id_ref(window_id, None)
+                .and_then(|id| b.tabs.get(id))
+                .filter(|t| {
+                    !w.incognito
+                        && !w.is_small()
+                        && !bay_state::store::is_incognito_space(&t.space_id)
+                        && !t.url.is_empty()
+                        && bay_state::model::internal_page_of(t.destination()).is_none()
+                })
+            else {
+                seen.remove(window_id);
                 continue;
             };
-            let url = b.tabs.get(&tab).map(|t| t.url.clone()).unwrap_or_default();
-            let now = (tab.clone(), url);
-            if seen.get(window_id) == Some(&now) {
+            if seen
+                .get(window_id)
+                .is_some_and(|s| s.tab == tab.id && s.url == tab.url)
+            {
                 continue;
             }
-            let space = b.tabs.get(&tab).map(|t| t.space_id.as_str()).unwrap_or("");
-            seen.insert(window_id.clone(), now);
-            if w.incognito || bay_state::store::is_incognito_space(space) || w.is_small() {
-                continue;
-            }
-            asks.push((window_id.clone(), tab));
+            seen.insert(
+                window_id.clone(),
+                Shown {
+                    tab: tab.id.clone(),
+                    url: tab.url.clone(),
+                    _capture: capture(window_id.clone(), tab.id.clone(), cx),
+                },
+            );
         }
     });
     let closed: Vec<(String, Picture)> = PICTURES.with_borrow_mut(|p| {
@@ -111,32 +136,32 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     });
     release(closed, cx);
     super::site_preview::forget_closed(b);
-    for (window_id, tab_id) in asks {
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-            let asked = shell.update(cx, |shell, _| {
-                let live = shell
-                    .live(&tab_id)
-                    .filter(|_| shown(shell, &window_id, &tab_id))?;
-                live.page().capture_picture(SCALE, move |answer| {
-                    let _ = tx.send(answer);
-                });
-                Some(())
+}
+
+fn capture(window_id: String, tab_id: String, cx: &mut Context<Shell>) -> gpui::Task<()> {
+    cx.spawn(async move |shell, cx| {
+        cx.background_executor().timer(SETTLE).await;
+        let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
+        let asked = shell.update(cx, |shell, _| {
+            let live = shell
+                .live(&tab_id)
+                .filter(|_| shown(shell, &window_id, &tab_id))?;
+            live.page().capture_picture(SCALE, move |answer| {
+                let _ = tx.send(answer);
             });
-            if !matches!(asked, Ok(Some(()))) {
-                return;
+            Some(())
+        });
+        if !matches!(asked, Ok(Some(()))) {
+            return;
+        }
+        let Some(picture) = rx.await.ok().flatten().as_deref().and_then(parse) else {
+            return;
+        };
+        // The window shows another tab now: the picture would be of a tab that isn't there.
+        let _ = shell.update(cx, |shell, cx| {
+            if shown(shell, &window_id, &tab_id) {
+                remember(&tab_id, picture, cx);
             }
-            let Some(picture) = rx.await.ok().flatten().as_deref().and_then(parse) else {
-                return;
-            };
-            // The window shows another tab now: the picture would be of a tab that isn't there.
-            let _ = shell.update(cx, |shell, cx| {
-                if shown(shell, &window_id, &tab_id) {
-                    remember(&tab_id, picture, cx);
-                }
-            });
-        })
-        .detach();
-    }
+        });
+    })
 }

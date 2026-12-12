@@ -42,6 +42,9 @@ impl AppHost for ShellHost {
     fn refresh(&self, cx: &mut App) {
         self.0.update(cx, |_, cx| cx.notify())
     }
+    fn kick_tick(&self) {
+        crate::app::kick_tick();
+    }
     fn profile_icon(
         &self,
         profile: &str,

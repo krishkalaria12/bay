@@ -206,6 +206,7 @@ mod native {
         fn bay_menu_describe(json: *const c_char) -> *mut c_char;
         fn bay_menu_free(text: *mut c_char);
         fn bay_menu_bar_set(json: *const c_char, handler: unsafe extern "C" fn(*const c_char));
+        fn bay_menu_bar_replace(title: *const c_char, json: *const c_char) -> bool;
         fn bay_menu_bar_update(json: *const c_char);
         fn bay_menu_bar_describe() -> *mut c_char;
     }
@@ -314,6 +315,14 @@ mod native {
         }
     }
 
+    pub fn replace(title: &str, json: &str) -> bool {
+        let (Ok(title), Ok(json)) = (CString::new(title), CString::new(json)) else {
+            return false;
+        };
+        // SAFETY: main thread, both strings are copied during the call.
+        unsafe { bay_menu_bar_replace(title.as_ptr(), json.as_ptr()) }
+    }
+
     pub fn update_bar(json: &str) {
         if let Ok(json) = CString::new(json) {
             // SAFETY: main thread; read during the call.
@@ -416,6 +425,12 @@ pub fn set_menu_bar(items: &[MenuItem], chosen: impl Fn(&str) + 'static) {
         let _ = json;
         host::backend().set_bar(items, Box::new(chosen));
     }
+}
+
+/// Replaces an ordinary top-level submenu, keeping the installed bar and its target.
+#[cfg(target_os = "macos")]
+pub fn replace_submenu(title: &str, items: &[MenuItem]) -> bool {
+    serde_json::to_string(items).is_ok_and(|json| native::replace(title, &json))
 }
 
 /// Changes the bar's commands, by id, without rebuilding it.

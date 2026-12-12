@@ -30,6 +30,9 @@ pub enum Place {
 
 /// What the app gives Settings. One per app, shared by every Settings window it opens.
 pub trait SettingsHost: bay_host::AppHost {
+    /// The enforced battery saver setting, if managed by policy.
+    fn managed_battery_saver(&self, cx: &App) -> Option<bool>;
+
     // Browser windows, dialogs and pickers.
 
     /// Opens the New Space panel (an empty `space`), or a space's look, in the frontmost browser window.
