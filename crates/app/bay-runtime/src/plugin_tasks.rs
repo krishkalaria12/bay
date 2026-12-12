@@ -127,6 +127,18 @@ impl Tasks {
         self.events.clone()
     }
 
+    pub(crate) fn diagnostics(&self) -> Vec<String> {
+        self.shared
+            .lock()
+            .workers
+            .iter()
+            .map(|(id, host)| match host {
+                Some(host) => format!("Worker #{id} · PID {}", host.pid()),
+                None => format!("Worker #{id} · launching"),
+            })
+            .collect()
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         let state = self.shared.lock();
         (state.timers.len(), state.workers.values().flatten().count())
@@ -296,6 +308,15 @@ mod tests {
             .to_string(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn worker_reservations_are_visible_only_until_removed() {
+        let tasks = Tasks::new(PathBuf::new());
+        tasks.shared.lock().workers.insert(7, None);
+        assert_eq!(tasks.diagnostics(), ["Worker #7 · launching"]);
+        tasks.shared.lock().workers.remove(&7);
+        assert!(tasks.diagnostics().is_empty());
     }
 
     #[test]

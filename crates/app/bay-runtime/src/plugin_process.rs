@@ -104,6 +104,7 @@ struct State {
 }
 
 pub struct PluginHost {
+    pid: u32,
     generation: u64,
     next: AtomicU64,
     state: Arc<State>,
@@ -156,6 +157,7 @@ impl PluginHost {
                 .spawn()
                 .map_err(|e| e.to_string())?,
         );
+        let pid = child.0.id();
         let mut input = child.0.stdin.take().ok_or("missing plugin input")?;
         let output = child.0.stdout.take().ok_or("missing plugin output")?;
         // Reserve room for a stop, a pipe failure, a reply and a frame even when every
@@ -240,6 +242,7 @@ impl PluginHost {
             .map_err(|e| e.to_string())?;
         Ok((
             Self {
+                pid,
                 generation,
                 next: AtomicU64::new(1),
                 state,
@@ -248,6 +251,11 @@ impl PluginHost {
             },
             receiver,
         ))
+    }
+
+    /// For the local inspector only. Never use a PID as a process handle.
+    pub fn pid(&self) -> u32 {
+        self.pid
     }
 
     pub fn generation(&self) -> u64 {
@@ -593,6 +601,7 @@ mod tests {
             panic!("no start")
         };
         assert_eq!(turn.id, 0);
+        assert!(host.pid() > 0);
         assert_eq!(logs, ["hello"]);
         assert_eq!(heap_bytes, 35);
         let command = host

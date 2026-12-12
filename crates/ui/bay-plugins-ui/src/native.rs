@@ -3,6 +3,7 @@
 mod markdown;
 mod media;
 
+use bay_runtime::plugin_views::{Mount, RenderTimes};
 use bay_theme::Theme;
 use bay_widgets::{Icon, ListLayout, color, controls, popover, text_input::TextInput};
 use gpui::{
@@ -10,40 +11,33 @@ use gpui::{
     ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use serde_json::Value;
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub type Emit = Rc<dyn Fn(String, Value, &mut App)>;
 pub type Viewport = Rc<dyn Fn(&Value, &mut App) -> AnyElement>;
 
-/// `key` scopes local state to a plugin generation and mount point.
-pub fn render(key: &str, node: &Value, emit: Emit, theme: &Theme, cx: &mut App) -> AnyElement {
-    render_with_viewports(
-        key,
-        node,
-        emit,
-        Rc::new(|_, _| div().into_any_element()),
-        theme,
-        cx,
-    )
-}
-
-pub fn render_with_viewports(
-    key: &str,
-    node: &Value,
+/// Local state and render timings share the mounted generation's lifetime.
+pub fn render(
+    mount: &Mount,
     emit: Emit,
-    viewport: Viewport,
+    viewport: Option<Viewport>,
     theme: &Theme,
     cx: &mut App,
 ) -> AnyElement {
     Native {
         view: Rc::new(View {
-            key: key.to_owned(),
+            key: mount.key(),
             emit,
-            viewport,
+            viewport: viewport.unwrap_or_else(|| Rc::new(|_, _| div().into_any_element())),
             theme: theme.clone(),
             reduced: cx.reduce_motion(),
         }),
-        node: node.clone(),
+        node: mount.view.clone(),
+        times: mount.renders.clone(),
     }
     .into_any_element()
 }
@@ -59,12 +53,14 @@ struct View {
 #[derive(IntoElement)]
 struct Native {
     view: Rc<View>,
-    node: Value,
+    node: Arc<Value>,
+    times: RenderTimes,
 }
 
 impl RenderOnce for Native {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
+        let start = Instant::now();
+        let element = div()
             .flex()
             .flex_col()
             .min_w_0()
@@ -73,7 +69,9 @@ impl RenderOnce for Native {
             .text_size(px(13.))
             .line_height(px(18.))
             .text_color(color(&self.view.theme.text_primary))
-            .child(self.view.node(&self.node, "0", window, cx))
+            .child(self.view.node(&self.node, "0", window, cx));
+        self.times.record(start.elapsed());
+        element
     }
 }
 

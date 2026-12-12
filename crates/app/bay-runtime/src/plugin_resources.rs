@@ -1,5 +1,6 @@
 //! A plugin generation owns all its resource handles. No plugin can select a
 //! different owner, storage base or profile through the request payload.
+pub mod inspector;
 use crate::{plugin_child::Processes, plugin_net::Network, plugin_policy, plugin_tasks::Tasks};
 use bay_plugins::{
     capabilities::{CapabilityKind as Kind, ClipboardAccess, Scope},
@@ -54,6 +55,13 @@ impl Resources {
             self.processes.count(),
             self.network.count(),
         )
+    }
+
+    pub fn diagnostics(&self) -> Vec<String> {
+        let mut rows = self.tasks.diagnostics();
+        rows.extend(self.processes.diagnostics());
+        rows.extend(self.network.diagnostics());
+        rows
     }
 
     pub fn folder_prompt(&self, name: &str) -> String {
@@ -167,6 +175,8 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        assert!(inspector::private(&m));
+        assert!(!inspector::status(&m, "hunter2").contains("hunter2"));
         let r = Resources::new(m, "profile", dir.path().join("data"), PathBuf::new());
         assert!(r.authorize("clipboard.read", "", true).is_ok());
         assert!(r.authorize("clipboard.write", "", true).is_err());

@@ -360,7 +360,12 @@ pub(super) fn diagnostics(id: &str) -> Vec<String> {
                         "inactive".into()
                     }
                 };
-                format!("{} · {} · {status}", v.slot, v.window)
+                format!(
+                    "{} · {} · {status} · {}",
+                    v.slot,
+                    v.window,
+                    v.renders.summary()
+                )
             })
             .collect();
         for (window, name, plugin) in ui.shortcuts.keys().filter(|(_, _, p)| p == id) {
@@ -593,10 +598,10 @@ pub(crate) fn root(
             window,
             cx,
         )?;
-        native::render_with_viewports(&v.key(), &v.view, emit(v.clone()), renderer, theme, cx)
+        native::render(&v, emit(v.clone()), Some(renderer), theme, cx)
     } else {
         viewport::release(&v.plugin, id);
-        native::render(&v.key(), &v.view, emit(v.clone()), theme, cx)
+        native::render(&v, emit(v.clone()), None, theme, cx)
     };
     UI.with_borrow_mut(|ui| ui.roots.insert(id.into(), v.plugin.clone()));
     let restore = crate::settings::kit::push_button(
@@ -664,8 +669,7 @@ pub(crate) fn docks(
             container.flex_row().h(px(height)).w_full()
         };
         for v in mounts {
-            let view =
-                bay_plugins_ui::native::render(&v.key(), &v.view, emit(v.clone()), theme, cx);
+            let view = bay_plugins_ui::native::render(&v, emit(v.clone()), None, theme, cx);
             container = container.child(
                 div()
                     .flex_1()

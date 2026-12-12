@@ -3,12 +3,14 @@ use super::*;
 #[path = "resources.rs"]
 pub(super) mod resources;
 use bay_plugins::{capabilities::CapabilityKind as Kind, files::Package};
-use bay_runtime::plugin_resources::Resources;
+use bay_runtime::plugin_resources::{
+    Resources,
+    inspector::{self, Inspector},
+};
 use bay_runtime::{
     plugin_install, plugin_policy as policy,
     plugin_process::{HostEvent, PluginHost, Turn},
 };
-use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,17 +29,13 @@ pub(super) struct Instance {
     dirty: Option<Value>,
     pub(super) hooks: BTreeSet<String>,
     tools: BTreeSet<String>,
-    logs: VecDeque<String>,
+    inspector: Inspector,
     heap: u64,
-    denied: u64,
 }
 
 impl Instance {
     fn log(&mut self, line: String) {
-        if self.logs.len() == 32 {
-            self.logs.pop_front();
-        }
-        self.logs.push_back(line.chars().take(512).collect());
+        self.inspector.log(&line);
     }
     pub(super) fn approved(&self) -> bool {
         approvals().is_some_and(|path| plugin_install::still_approved(&path, &self.package))
@@ -64,7 +62,7 @@ pub(super) fn diagnostics(id: &str) -> Vec<String> {
                 "{timers} timers · {workers} workers · {processes} programs · {streams} streams"
             ),
             format!("{} page attachments", usize::from(page::attached(id))),
-            format!("{} KiB heap · {} denied calls", p.heap / 1024, p.denied),
+            format!("Host PID {} · {} KiB heap", p.host.pid(), p.heap / 1024),
             format!(
                 "{} subscriptions · {} hooks · {} tools",
                 usize::from(p.subscribed),
@@ -72,9 +70,10 @@ pub(super) fn diagnostics(id: &str) -> Vec<String> {
                 p.tools.len()
             ),
         ];
+        lines.extend(p.resources.diagnostics());
         lines.extend(super::integrations::diagnostics(id));
         lines.extend(super::ui::diagnostics(id));
-        lines.extend(p.logs.iter().rev().take(8).cloned());
+        lines.extend(p.inspector.diagnostics());
         lines
     })
 }
@@ -120,12 +119,7 @@ pub(super) fn start(
             cleanup.stop()
         })?;
     let events = resources.tasks.events();
-    let sensitive = package
-        .manifest
-        .capabilities
-        .iter()
-        .flatten()
-        .any(|c| c.kind == Kind::Secrets);
+    let sensitive = inspector::private(&package.manifest);
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -145,9 +139,8 @@ pub(super) fn start(
             dirty: None,
             hooks: Default::default(),
             tools: Default::default(),
-            logs: Default::default(),
+            inspector: Default::default(),
             heap: 0,
-            denied: 0,
         })
     })
     .ok_or("Plugin stopped")?;
@@ -173,17 +166,19 @@ pub(super) fn start(
                     args,
                     reply,
                 } => {
+                    let started = Instant::now();
                     let answer = dispatch(&shell, &id, &turn, &method, args, cx).await;
-                    if let Err(e) = &answer {
-                        with_live(&id, generation, |live| {
-                            if let Some(p) = &mut live.portable {
-                                p.denied += 1;
-                                if !sensitive {
-                                    p.log(format!("{method}: {e}"));
-                                }
+                    with_live(&id, generation, |live| {
+                        if let Some(p) = &mut live.portable {
+                            p.inspector
+                                .access(&method, answer.is_ok(), started.elapsed());
+                            if let Err(e) = &answer
+                                && !sensitive
+                            {
+                                p.inspector.log(e);
                             }
-                        });
-                    }
+                        }
+                    });
                     if valid(&id, &turn) {
                         reply.respond(answer);
                     }
@@ -203,7 +198,7 @@ pub(super) fn start(
                         if sensitive {
                             "Plugin failed (private diagnostics)".into()
                         } else {
-                            e
+                            inspector::plain(&e)
                         }
                     });
                     if turn.user_activation {
@@ -213,7 +208,8 @@ pub(super) fn start(
                     with_live(&id, generation, |live| {
                         if let Some(p) = &mut live.portable {
                             p.heap = heap_bytes;
-                            for line in logs.into_iter().filter(|_| !sensitive) {
+                            for line in logs.into_iter().rev().take(32).rev().filter(|_| !sensitive)
+                            {
                                 p.log(line);
                             }
                             if let Some(e) = &error {
@@ -244,7 +240,7 @@ pub(super) fn start(
                     error,
                 } => {
                     if g == generation {
-                        stop_one(&id, Status::Failed, Some(&error));
+                        stop_one(&id, Status::Failed, Some(&inspector::plain(&error)));
                     }
                     cx.update(|cx| cx.refresh_windows());
                     return;

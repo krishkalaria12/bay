@@ -4,7 +4,44 @@ use crate::plugin_policy::named;
 use bay_plugins::{capabilities::CapabilityKind as Kind, manifest::Manifest, view};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Shared only by revisions of one mounted contribution. A remount after
+/// teardown starts fresh. These timings describe GPUI construction, not paint.
+#[derive(Clone, Debug, Default)]
+pub struct RenderTimes(Arc<Mutex<Samples>>);
+
+#[derive(Debug, Default)]
+struct Samples {
+    count: u64,
+    last: Duration,
+    peak: Duration,
+}
+
+impl RenderTimes {
+    pub fn record(&self, elapsed: Duration) {
+        let mut samples = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        samples.count = samples.count.saturating_add(1);
+        samples.last = elapsed;
+        samples.peak = samples.peak.max(elapsed);
+    }
+    pub fn summary(&self) -> String {
+        let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if s.count == 0 {
+            return "not rendered".into();
+        }
+        format!(
+            "{} builds · last {:.2} ms · peak {:.2} ms",
+            s.count,
+            s.last.as_secs_f64() * 1000.,
+            s.peak.as_secs_f64() * 1000.
+        )
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -26,6 +63,7 @@ pub struct Mount {
     pub slot: String,
     pub replace: bool,
     pub view: Arc<Value>,
+    pub renders: RenderTimes,
     actions: BTreeSet<String>,
 }
 
@@ -65,6 +103,7 @@ impl Mount {
             slot: req.slot,
             replace: req.mode == "replace",
             view: Arc::new(req.view),
+            renders: Default::default(),
             actions,
         })
     }
@@ -84,10 +123,13 @@ impl Mount {
 pub struct Slots(Vec<Mount>);
 
 impl Slots {
-    pub fn insert(&mut self, mount: Mount) -> Result<(), String> {
+    pub fn insert(&mut self, mut mount: Mount) -> Result<(), String> {
         if let Some(i) = self.0.iter().position(|v| {
             v.plugin == mount.plugin && v.window == mount.window && v.slot == mount.slot
         }) {
+            if self.0[i].generation == mount.generation && self.0[i].profile == mount.profile {
+                mount.renders = self.0[i].renders.clone();
+            }
             self.0[i] = mount;
             return Ok(());
         }
@@ -152,6 +194,32 @@ mod tests {
             }),
         )
     }
+    #[test]
+    fn render_timings_follow_live_revisions_only() {
+        let mut slots = Slots::default();
+        slots
+            .insert(mount("demo", "append", "left", 1).unwrap())
+            .unwrap();
+        let live = slots.visible("window", "left", |_| true);
+        live[0].renders.record(Duration::from_millis(3));
+        slots
+            .insert(mount("demo", "append", "left", 2).unwrap())
+            .unwrap();
+        let next = slots.visible("window", "left", |_| true);
+        next[0].renders.record(Duration::from_micros(250));
+        assert_eq!(
+            slots.iter().next().unwrap().renders.summary(),
+            "2 builds · last 0.25 ms · peak 3.00 ms"
+        );
+        let mut fresh = mount("demo", "append", "left", 3).unwrap();
+        fresh.generation = 2;
+        slots.insert(fresh).unwrap();
+        assert_eq!(
+            slots.iter().next().unwrap().renders.summary(),
+            "not rendered"
+        );
+    }
+
     #[test]
     fn slots_are_stable_and_only_live_handlers_are_eligible() {
         let mut slots = Slots::default();

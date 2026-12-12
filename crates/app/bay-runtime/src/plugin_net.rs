@@ -37,6 +37,8 @@ struct Stream {
     child: Arc<Mutex<Child>>,
     events: Receiver<Value>,
     writes: SyncSender<Vec<u8>>,
+    pid: u32,
+    transport: &'static str,
     readonly: bool,
 }
 
@@ -73,6 +75,22 @@ impl Network {
     pub fn count(&self) -> usize {
         self.streams.lock().map_or(0, |s| s.active.len())
     }
+    pub(crate) fn diagnostics(&self) -> Vec<String> {
+        let Ok(streams) = self.streams.lock() else {
+            return vec![];
+        };
+        let mut rows = streams
+            .active
+            .iter()
+            .map(|(id, s)| format!("{} #{id} · helper PID {}", s.transport, s.pid))
+            .collect::<Vec<_>>();
+        rows.sort();
+        if streams.opening > 0 {
+            rows.push(format!("{} network helpers launching", streams.opening));
+        }
+        rows
+    }
+
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         if let Ok(mut state) = self.streams.lock() {
@@ -99,7 +117,7 @@ impl Network {
             // A helper cannot make a connection until it receives the first frame.
             state.opening += 1;
             drop(state);
-            let stream = Stream::start(path, matches!(open, Open::Fetch { .. }));
+            let stream = Stream::start(path, &open);
             let mut state = self.streams.lock().map_err(|_| "Network unavailable")?;
             state.opening -= 1;
             let stream = stream?;
@@ -164,7 +182,7 @@ impl Network {
 }
 
 impl Stream {
-    fn start(path: PathBuf, readonly: bool) -> Result<Self, String> {
+    fn start(path: PathBuf, open: &Open) -> Result<Self, String> {
         let mut cmd = Command::new(path);
         #[cfg(windows)]
         {
@@ -181,6 +199,7 @@ impl Stream {
             .map_err(|_| "Network helper unavailable")?;
         let mut input = child.stdin.take().expect("piped input");
         let output = child.stdout.take().expect("piped output");
+        let pid = child.id();
         let child = Arc::new(Mutex::new(child));
         let (send, events) = mpsc::sync_channel(4);
         let (writes, queue) = mpsc::sync_channel::<Vec<u8>>(4);
@@ -188,7 +207,14 @@ impl Stream {
             child: child.clone(),
             events,
             writes,
-            readonly,
+            pid,
+            readonly: matches!(open, Open::Fetch { .. }),
+            transport: match open {
+                Open::Fetch { .. } => "HTTP stream",
+                Open::Tcp(_) => "TCP socket",
+                Open::Local(_) => "Local socket",
+                Open::WebSocket(_) => "WebSocket",
+            },
         };
         let reader = thread::Builder::new()
             .name("plugin-network-read".into())
@@ -233,5 +259,32 @@ impl Stream {
             })
             .map_err(|_| "Cannot start network writer")?;
         Ok(stream)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn diagnostic_handles_omit_endpoints_and_vanish_on_stop() {
+        let network = Network::default();
+        for (id, open) in [
+            (1, Open::WebSocket("private".into())),
+            (2, Open::Local("private".into())),
+            (3, Open::Tcp("private".into())),
+        ] {
+            // No request is sent. This stand-in exits without opening sockets.
+            let stream = Stream::start("/usr/bin/true".into(), &open).unwrap();
+            network.streams.lock().unwrap().active.insert(id, stream);
+        }
+        let rows = network.diagnostics().join(" ");
+        assert!(
+            rows.contains("TCP socket #3")
+                && rows.contains("WebSocket #1")
+                && rows.contains("Local socket #2")
+        );
+        assert!(!rows.contains("private"));
+        network.stop();
+        assert!(network.diagnostics().is_empty());
     }
 }

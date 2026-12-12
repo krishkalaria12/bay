@@ -73,6 +73,30 @@ impl Processes {
     pub fn count(&self) -> usize {
         self.0.lock().unwrap().tools.len()
     }
+    pub(crate) fn diagnostics(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .tools
+            .iter()
+            .map(|(id, tool)| {
+                let Some(tool) = tool else {
+                    return format!("Program #{id} · launching");
+                };
+                let mode = if tool.terminal.is_some() {
+                    "terminal"
+                } else {
+                    "pipes"
+                };
+                let status = if tool.exit.try_lock().is_ok_and(|exit| exit.is_some()) {
+                    "exited"
+                } else {
+                    "open"
+                };
+                format!("Program #{id} · PID {} · {mode} · {status}", tool.pid)
+            })
+            .collect()
+    }
     pub fn stop(&self) {
         let mut state = self.0.lock().unwrap();
         state.stopped = true;
@@ -204,6 +228,7 @@ impl Drop for Processes {
 }
 
 struct Tool {
+    pid: u32,
     path: String,
     tree: Arc<platform::Tree>,
     terminal: Option<platform::Terminal>,
@@ -248,6 +273,7 @@ impl Tool {
         let (send, recv) = mpsc::sync_channel::<Vec<u8>>(4);
         let (events, output) = mpsc::sync_channel(8);
         let tool = Self {
+            pid: child.id(),
             path: launch.path,
             tree: Arc::new(tree),
             terminal: pipes.terminal,
@@ -346,6 +372,10 @@ mod tests {
     fn streams_binary_input_and_both_outputs_before_exit() {
         let p = Processes::default();
         let id = launch(&p, "/bin/cat; printf err >&2; exit 27");
+        let rows = p.diagnostics();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].contains("PID ") && rows[0].contains("pipes"));
+        assert!(!rows[0].contains("/bin") && !rows[0].contains("printf"));
         p.call(
             &manifest(),
             "process.write",
@@ -366,6 +396,7 @@ mod tests {
         );
         assert_eq!(read(&p, &id), json!({"exit":27}));
         assert_eq!(p.count(), 0);
+        assert!(p.diagnostics().is_empty());
         assert!(p.call(&manifest(), "process.read", id).is_err());
     }
 
