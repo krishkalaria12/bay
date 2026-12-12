@@ -13,6 +13,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/bay/nn_cli_token_policy.h"
 #include "content/public/browser/devtools_agent_host.h"
@@ -64,6 +65,9 @@ class TokenClient : public BayDevToolsTokenClient {
   bool FilterCommand(std::string& message, std::string* reply) override;
   bool FilterEvent(std::string& message) override;
   bool ShouldClose() const override;
+
+  // Only the app-side engine dispatch can claim and complete a request.
+  static base::DictValue PluginExchange(const base::DictValue& args);
   bool MayAttachToURL(const GURL& url, bool is_webui) override;
   bool MayAttachToRenderFrameHost(content::RenderFrameHost* frame) override;
 
@@ -105,6 +109,14 @@ class TokenClient : public BayDevToolsTokenClient {
   std::string AgentAccessReply(int id,
                                const std::string& session,
                                const base::DictValue& params);
+
+  std::string PluginReply(int id, const base::DictValue& params);
+
+  // One operation per connection. Disconnect discards the request and reply.
+  std::string plugin_id_;
+  base::TimeTicks plugin_deadline_;
+  base::DictValue plugin_request_;
+  base::DictValue plugin_answer_;
 
   const raw_ptr<content::DevToolsAgentHostClient> client_;
   const std::string agent_;

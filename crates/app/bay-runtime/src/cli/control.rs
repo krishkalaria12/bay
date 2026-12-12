@@ -204,4 +204,4 @@ pub fn describe_control(server: Option<&ControlStatus>) -> String {
     }
 }
 
-const OFF: &str = "Commands can read and interact with open Chromium pages and install userscripts. Turning this off disconnects them.";
+const OFF: &str = "Commands can interact with open Chromium pages, install userscripts, request plugin changes and run approved plugin commands. Turning this off disconnects them.";

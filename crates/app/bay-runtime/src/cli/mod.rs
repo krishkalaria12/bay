@@ -5,6 +5,7 @@
 pub mod agents;
 pub mod control;
 pub mod install;
+pub mod plugins;
 pub mod script_folder;
 pub mod scripts;
 pub mod watch;

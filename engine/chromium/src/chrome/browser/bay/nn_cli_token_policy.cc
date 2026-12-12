@@ -12,10 +12,12 @@
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "bay/core/nn_content_hooks.h"  // nogncheck
 #include "chrome/browser/bay/nn_cli_agents.h"
 #include "chrome/browser/bay/nn_cli_token_policy_internal.h"
+#include "chrome/browser/bay/nn_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -94,6 +96,20 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
                         "bay: no attached session has that sessionId");
     return false;
   }
+  if (*method == "Bay.plugins") {
+    const base::DictValue* params = command.FindDict("params");
+    if (session_id || !agent_.empty() || !root_host_ ||
+        root_host_->GetType() != content::DevToolsAgentHost::kTypeBrowser) {
+      *reply = ErrorReply(*id, session, kRefused,
+                          "bay: plugins require the primary browser connection");
+    } else if (!params || message.size() > 64 * 1024) {
+      *reply = ErrorReply(*id, session, kInvalidRequest,
+                          "bay: invalid or oversized plugin request");
+    } else {
+      *reply = PluginReply(*id, *params);
+    }
+    return false;
+  }
   if (*method == "Bay.requestAgentAccess") {
     static const base::NoDestructor<base::DictValue> none;
     const base::DictValue* params = command.FindDict("params");
@@ -136,6 +152,70 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
   outstanding_[key] = NeedsResponse(*method, params) ? *method : std::string();
   message = base::WriteJson(command).value_or(std::string());
   return !message.empty();
+}
+
+// The token policy answers synchronously. Let the same authenticated client
+// collect the asynchronous desktop result without exposing it to other clients.
+std::string TokenClient::PluginReply(int id, const base::DictValue& params) {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  base::DictValue result;
+  if (const std::string* poll = params.FindString("poll")) {
+    if (params.size() != 1 || plugin_id_.empty() || *poll != plugin_id_ ||
+        now >= plugin_deadline_) {
+      return ErrorReply(id, {}, kInvalidRequest,
+                        "bay: no pending plugin request on this connection");
+    }
+    if (!plugin_answer_.empty()) {
+      result = std::exchange(plugin_answer_, base::DictValue());
+      plugin_id_.clear();
+    }
+  } else {
+    if (!plugin_id_.empty() && now < plugin_deadline_) {
+      return ErrorReply(id, {}, kRefused,
+                        "bay: another plugin operation is pending");
+    }
+    if (params.size() != 2 || !params.FindString("op") ||
+        !params.FindDict("args")) {
+      return ErrorReply(id, {}, kInvalidRequest,
+                        "bay: expected a plugin operation and arguments");
+    }
+    plugin_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    plugin_deadline_ = now + base::Seconds(45);
+    plugin_request_ = params.Clone();
+    plugin_answer_.clear();
+    // Only an opaque identifier crosses the event channel. The app must
+    // claim it while the original connection and control server are live.
+    Emit("cliControl", nullptr, base::DictValue().Set("plugin", plugin_id_));
+  }
+  if (result.empty()) {
+    result.Set("pending", plugin_id_);
+  }
+  base::DictValue answer;
+  answer.Set("id", id);
+  answer.Set("result", std::move(result));
+  return base::WriteJson(answer).value_or("{}");
+}
+
+base::DictValue TokenClient::PluginExchange(const base::DictValue& args) {
+  const std::string* id = args.FindString("plugin");
+  if (!id || id->empty()) {
+    return {};
+  }
+  for (const auto& entry : Registry()) {
+    TokenClient* client = entry.second;
+    if (client->plugin_id_ != *id ||
+        base::TimeTicks::Now() >= client->plugin_deadline_) {
+      continue;
+    }
+    if (const base::DictValue* result = args.FindDict("reply")) {
+      if (client->plugin_request_.empty() && client->plugin_answer_.empty()) {
+        client->plugin_answer_ = result->Clone();
+      }
+      return {};
+    }
+    return std::exchange(client->plugin_request_, base::DictValue());
+  }
+  return {};
 }
 
 bool TokenClient::ShouldClose() const {

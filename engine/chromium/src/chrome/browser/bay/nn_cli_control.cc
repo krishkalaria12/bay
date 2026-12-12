@@ -215,6 +215,8 @@ class ControlServer {
     Stop();
   }
 
+  bool Running() const { return state_ == State::kRunning; }
+
   base::DictValue Status() const {
     base::DictValue status;
     if (ServerStartedBySwitch()) {
@@ -531,6 +533,13 @@ NN_ENGINE_CALL(nn_cli_control) {
     args = std::move(*parsed).TakeDict();
   }
   bay::ControlServer& server = bay::ControlServer::Get();
+  if (args.Find("plugin")) {
+    if (!server.Running()) {
+      return out.Error("Terminal control is off");
+    }
+    return out.Send(bay::cli_token_policy_internal::TokenClient::PluginExchange(
+        args));
+  }
   if (const base::Value* active = args.Find("active")) {
     server.SetActiveTab(active->is_int() && active->GetInt() >= 0
                             ? std::optional<int>(active->GetInt())
