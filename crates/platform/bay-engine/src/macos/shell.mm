@@ -1092,6 +1092,15 @@ extern "C" void *bay_shell_page_new(uint64_t token, bool webkit, const char *pro
   return (__bridge_retained void *)view;
 }
 
+extern "C" void bay_shell_page_prepare_embed(void *page) {
+  NSView<BayPage> *view = Page(page);
+  if (![view isKindOfClass:NNCoreWebView.class]) return;
+  NNCoreWebView *embed = (NNCoreWebView *)view;
+  embed.standalone = YES;
+  embed.suppressFocusAfterLoad = YES;
+  embed.autoPictureInPicture = NO;
+}
+
 extern "C" void bay_shell_page_set_visible(void *page, bool visible) {
   NSView<BayPage> *view = Page(page);
   if (view.visible != visible) view.visible = visible;

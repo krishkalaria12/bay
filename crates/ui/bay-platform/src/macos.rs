@@ -34,7 +34,9 @@ pub fn attach_page(
 ) -> gpui::Result<NativeView> {
     // SAFETY: the caller just created this page, whose view has no parent. GPUI retains it and
     // owns its frame and ordering from this point; the engine page remains alive in Shell::live.
-    unsafe { NativeView::new(page.view(), window, cx) }
+    let view = unsafe { NativeView::new(page.view(), window, cx) }?;
+    view.reserve_action::<crate::PluginHostKey>();
+    Ok(view)
 }
 
 pub fn route_window(chrome: &shell::ChromeWindow) -> bool {

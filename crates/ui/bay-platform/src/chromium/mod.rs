@@ -50,7 +50,9 @@ pub fn attach_page(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Result<NativeView> {
-    host::attach_page(page, window, cx)
+    let view = host::attach_page(page, window, cx)?;
+    view.reserve_action::<crate::PluginHostKey>();
+    Ok(view)
 }
 pub fn route_window(chrome: &shell::ChromeWindow) -> bool {
     chrome.is_live()

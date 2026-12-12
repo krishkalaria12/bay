@@ -121,6 +121,7 @@ unsafe extern "C" {
         peek_links: bool,
     ) -> *mut c_void;
     fn bay_shell_page_set_swipe(page: *mut c_void, back: bool, forward: bool, vertical: bool);
+    fn bay_shell_page_prepare_embed(page: *mut c_void);
     fn bay_shell_page_set_visible(page: *mut c_void, visible: bool);
     fn bay_shell_page_set_warm(page: *mut c_void, warm: bool);
     fn bay_shell_page_set_peek_links(page: *mut c_void, peek_links: bool);
@@ -352,6 +353,7 @@ mod stub {
         ptr::null_mut()
     }
     pub(super) unsafe fn bay_shell_page_set_swipe(_: *mut c_void, _: bool, _: bool, _: bool) {}
+    pub(super) unsafe fn bay_shell_page_prepare_embed(_: *mut c_void) {}
     pub(super) unsafe fn bay_shell_page_set_visible(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_warm(_: *mut c_void, _: bool) {}
     pub(super) unsafe fn bay_shell_page_set_peek_links(_: *mut c_void, _: bool) {}
@@ -989,6 +991,12 @@ impl PageView {
     pub fn set_swipe(&self, back: bool, forward: bool, vertical: bool) {
         // SAFETY: a live view, main thread.
         unsafe { bay_shell_page_set_swipe(self.0.as_ptr(), back, forward, vertical) }
+    }
+
+    /// Configure a standalone Chromium frame before it joins a window.
+    pub fn prepare_embed(&self) {
+        // SAFETY: self retains the page on the main thread. The adapter checks its class.
+        unsafe { bay_shell_page_prepare_embed(self.0.as_ptr()) }
     }
 
     /// Shown to the user (it paints, plays, takes focus); hidden pages are told so, and may stop painting.

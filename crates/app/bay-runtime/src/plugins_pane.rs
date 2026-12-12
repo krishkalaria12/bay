@@ -111,6 +111,13 @@ pub fn access_line(claim: &str) -> String {
             Scope::Named { name } => name,
             Scope::Clipboard { access } => format!("{access:?}"),
         };
+        use bay_plugins::capabilities::CapabilityKind;
+        match capability.kind {
+            CapabilityKind::PageOrigin => return format!("Read and change pages on {scope}. Installation enables Chromium extension developer mode for this profile"),
+            CapabilityKind::PageWorld if scope=="MAIN" => return "Run scripts in MAIN where the website can observe and change their behavior".into(),
+            CapabilityKind::UiReplace if scope=="root" => return "Replace the entire browser window. Press Ctrl + Alt + Shift + Esc to restore Bay".into(),
+            _=>{}
+        }
         return format!("{}: {scope}", capability.kind.description());
     }
     if claim == "v1.tabs" {
@@ -132,9 +139,38 @@ pub fn access_line(claim: &str) -> String {
 
 /// Kept outside plugins.json so a broken plugin document cannot prevent recovery.
 const SAFE_MODE_DOC: &str = "plugin-safe-mode.json";
+const ROOT_START_DOC: &str = "plugin-root-starting.json";
+
+/// Keep browser shortcuts, including the recovery chord, outside the plugin namespace.
+pub fn valid_shortcut(name: &str) -> bool {
+    name.strip_prefix("ctrl-alt-shift-")
+        .is_some_and(|key| matches!(key.as_bytes(), [b'a'..=b'z']))
+}
+
+fn read_flag(dir: &bay_state::DataDir, name: &str) -> Result<bool, String> {
+    match dir.read(name).map_err(|e| e.to_string())? {
+        None => Ok(false),
+        Some(text) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+    }
+}
+
+fn write_flag(dir: Option<&bay_state::DataDir>, name: &str, value: bool) -> Result<(), String> {
+    dir.ok_or_else(|| "Plugin data folder unavailable".to_owned())?
+        .write(name, if value { "true" } else { "false" })
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RootStartup {
+    Idle,
+    Armed,
+    Stable,
+}
 
 #[derive(Debug)]
 pub struct SafeMode {
+    generation: u64,
+    startup: RootStartup,
     enabled: bool,
     forced: bool,
     error: Option<String>,
@@ -150,17 +186,55 @@ impl SafeMode {
         });
         let saved = dir
             .ok_or_else(|| "Plugin data folder unavailable".to_owned())
-            .and_then(|dir| dir.read(SAFE_MODE_DOC).map_err(|e| e.to_string()))
-            .and_then(|text| match text {
-                None => Ok(false),
-                Some(text) => serde_json::from_str::<bool>(&text).map_err(|e| e.to_string()),
+            .and_then(|dir| {
+                Ok((
+                    read_flag(dir, SAFE_MODE_DOC)?,
+                    read_flag(dir, ROOT_START_DOC)?,
+                ))
             });
+        let error = match &saved {
+            Ok((false, true)) => Some("Safe Mode is on because Bay stopped while starting a plugin window. Disable the problem plugin before resuming.".to_owned()),
+            Err(e) => Some(format!("Safe Mode is on because Bay couldn't read its setting. {e}")),
+            _ => None,
+        };
         Self {
-            enabled: forced || saved.as_ref().copied().unwrap_or(true),
+            enabled: forced || !matches!(saved, Ok((false, false))),
             forced,
-            error: saved
-                .err()
-                .map(|e| format!("Safe Mode is on because Bay couldn't read its setting. {e}")),
+            error,
+            generation: 0,
+            startup: RootStartup::Idle,
+        }
+    }
+
+    /// Persist the marker before replacing stock chrome. Repeated renders share one startup timer.
+    pub fn arm_root(&mut self, dir: Option<&bay_state::DataDir>) -> Result<Option<u64>, String> {
+        if self.enabled {
+            return Err("Plugin Safe Mode is on".into());
+        }
+        if self.startup != RootStartup::Idle {
+            return Ok(None);
+        }
+        write_flag(dir, ROOT_START_DOC, true)?;
+        self.generation += 1;
+        self.startup = RootStartup::Armed;
+        Ok(Some(self.generation))
+    }
+
+    pub fn root_ready(&mut self, generation: u64, dir: Option<&bay_state::DataDir>) {
+        if generation == self.generation {
+            self.clean_exit(dir);
+        }
+    }
+
+    /// Only disarm this session's marker. A recovered session needs explicit consent to resume.
+    pub fn clean_exit(&mut self, dir: Option<&bay_state::DataDir>) {
+        if self.startup == RootStartup::Armed {
+            match write_flag(dir, ROOT_START_DOC, false) {
+                Ok(()) => self.startup = RootStartup::Stable,
+                Err(e) => {
+                    self.error = Some(format!("Bay couldn't clear plugin startup recovery. {e}"))
+                }
+            }
         }
     }
 
@@ -181,12 +255,13 @@ impl SafeMode {
         if self.forced {
             return;
         }
-        let result = dir
-            .ok_or_else(|| "Plugin data folder unavailable".to_owned())
-            .and_then(|dir| {
-                dir.write(SAFE_MODE_DOC, if enabled { "true" } else { "false" })
-                    .map_err(|e| e.to_string())
-            });
+        self.startup = RootStartup::Idle;
+        let result = if enabled {
+            write_flag(dir, SAFE_MODE_DOC, true)
+        } else {
+            write_flag(dir, ROOT_START_DOC, false)
+                .and_then(|()| write_flag(dir, SAFE_MODE_DOC, false))
+        };
         self.enabled = enabled || result.is_err();
         self.error = result.err().map(|e| {
             format!("Plugins remain paused for this session. Bay couldn't save the Safe Mode setting. {e}")
@@ -198,6 +273,76 @@ impl SafeMode {
 mod tests {
     use super::*;
     use bay_state::DataDir;
+
+    #[test]
+    fn interrupted_root_stays_paused_until_explicit_resume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let mut mode = SafeMode::load(Some(&dir), None);
+        assert!(mode.arm_root(Some(&dir)).unwrap().is_some());
+        assert_eq!(mode.arm_root(Some(&dir)).unwrap(), None);
+        let mut recovered = SafeMode::load(Some(&dir), Some("0"));
+        assert!(recovered.enabled() && recovered.error().is_some());
+        assert!(recovered.arm_root(Some(&dir)).is_err());
+        recovered.clean_exit(Some(&dir));
+        assert!(SafeMode::load(Some(&dir), None).enabled());
+        recovered.set(false, Some(&dir));
+        assert!(!SafeMode::load(Some(&dir), None).enabled());
+    }
+
+    #[test]
+    fn failed_marker_clear_keeps_recovery_until_a_successful_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let mut mode = SafeMode::load(Some(&dir), None);
+        let token = mode.arm_root(Some(&dir)).unwrap().unwrap();
+        mode.root_ready(token, None);
+        assert!(mode.error().is_some());
+        let mut recovered = SafeMode::load(Some(&dir), Some("false"));
+        recovered.set(false, None);
+        assert!(recovered.enabled());
+        assert!(SafeMode::load(Some(&dir), None).enabled());
+        mode.clean_exit(Some(&dir));
+        assert!(!SafeMode::load(Some(&dir), None).enabled());
+    }
+
+    #[test]
+    fn stale_root_timer_cannot_disarm_new_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let mut mode = SafeMode::load(Some(&dir), None);
+        assert!(mode.arm_root(None).is_err());
+        let old = mode.arm_root(Some(&dir)).unwrap().unwrap();
+        mode.set(true, Some(&dir));
+        mode.set(false, Some(&dir));
+        let new = mode.arm_root(Some(&dir)).unwrap().unwrap();
+        mode.root_ready(old, Some(&dir));
+        assert!(SafeMode::load(Some(&dir), None).enabled());
+        mode.root_ready(new, Some(&dir));
+        assert_eq!(mode.arm_root(Some(&dir)).unwrap(), None);
+        let mut next = SafeMode::load(Some(&dir), None);
+        assert!(!next.enabled());
+        next.arm_root(Some(&dir)).unwrap();
+        next.clean_exit(Some(&dir));
+        assert!(!SafeMode::load(Some(&dir), None).enabled());
+        dir.write(ROOT_START_DOC, "broken").unwrap();
+        assert!(SafeMode::load(Some(&dir), None).enabled());
+    }
+
+    #[test]
+    fn shortcuts_exclude_browser_and_recovery_bindings() {
+        assert!(valid_shortcut("ctrl-alt-shift-a"));
+        assert!(!valid_shortcut("ctrl-alt-shift-9"));
+        for name in [
+            "ctrl-alt-shift-escape",
+            "cmd-q",
+            "ctrl-alt-shift-AA",
+            "ctrl-alt-shift-",
+            "ctrl-alt-shift-a b",
+        ] {
+            assert!(!valid_shortcut(name));
+        }
+    }
 
     #[test]
     fn safe_mode_survives_restart_without_rewriting_plugin_preferences() {
@@ -241,6 +386,24 @@ mod tests {
         assert!(mode.enabled() && mode.error().is_some());
         mode.set(false, None);
         assert!(mode.enabled() && mode.error().is_some());
+    }
+
+    #[test]
+    fn window_and_page_consent_explain_host_effects() {
+        let lines = summary(&serde_json::json!({"manifestVersion":2,"capabilities":[
+            {"kind":"page.origin","scope":{"type":"origin","origin":"https://example.org"}},
+            {"kind":"page.world","scope":{"type":"named","name":"MAIN"}},
+            {"kind":"ui.replace","scope":{"type":"named","name":"root"}}
+        ]}))
+        .join(" ");
+        for effect in [
+            "https://example.org",
+            "developer mode",
+            "website can observe",
+            "Ctrl + Alt + Shift + Esc",
+        ] {
+            assert!(lines.contains(effect), "{lines}");
+        }
     }
 
     #[test]

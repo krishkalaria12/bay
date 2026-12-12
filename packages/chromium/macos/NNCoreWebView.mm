@@ -1558,7 +1558,7 @@ const char kPageReportsKey = 0;
 // first navigation call OnSetFocus(FOCUS_SOURCE_NAVIGATION), which NNClient allows only for a visible view): typing
 // goes to the page, and Chrome's page focus (autofill on a click, find…) holds in a window that isn't key.
 - (void)focusAfterLoad {
-  if (_visible && _tab) [self focusPage];
+  if (!_suppressFocusAfterLoad && _visible && _tab) [self focusPage];
 }
 
 // A restored or reopened tab whose first page was a download stays empty instead of downloading it again (CEF's

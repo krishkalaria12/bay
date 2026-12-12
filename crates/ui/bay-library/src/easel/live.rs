@@ -71,6 +71,7 @@ impl Clips {
                 let Ok(native) = (unsafe { NativeView::new(page.view(), window, cx) }) else {
                     continue;
                 };
+                native.reserve_action::<bay_platform::PluginHostKey>();
                 self.pages.insert(
                     item.id.clone(),
                     Clip {

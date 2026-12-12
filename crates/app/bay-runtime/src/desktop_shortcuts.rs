@@ -68,6 +68,7 @@ pub fn native_combo(saved: &[String]) -> Combo {
         key: saved.first().map(|k| canonical_key(k)).unwrap_or_default(),
         modifiers: out,
     }
+    .without_recovery()
 }
 
 /// The table's bindings in order; where two share keys, the first keeps them (Ctrl+Shift+C copies the URL).

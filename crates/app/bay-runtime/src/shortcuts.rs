@@ -45,6 +45,16 @@ pub struct Combo {
 }
 
 impl Combo {
+    /// Settings saved before plugin recovery shipped can already use the emergency chord.
+    /// Leave the preference intact but never install it as a menu accelerator.
+    pub(crate) fn without_recovery(self) -> Self {
+        if self.key == "\u{1b}" && combo_id(&self) == "control+option+shift+\u{1b}" {
+            Self::default()
+        } else {
+            self
+        }
+    }
+
     pub fn new(key: &str, modifiers: &[&str]) -> Self {
         Self {
             key: key.to_owned(),
@@ -197,7 +207,8 @@ pub fn effective_for(item: &MenuShortcut, overrides: &Overrides, macos: bool) ->
         Some(keys) if macos => Combo {
             key: keys.first().cloned().unwrap_or_default(),
             modifiers: keys.iter().skip(1).cloned().collect(),
-        },
+        }
+        .without_recovery(),
         Some(keys) => crate::desktop_shortcuts::native_combo(keys),
         None if macos => Combo {
             key: item.default_key.clone(),
@@ -467,14 +478,15 @@ pub fn bar_keys(id: &str, hidden: bool, own: &Combo, overrides: &Overrides) -> C
                 keys.first().cloned().unwrap_or_default()
             },
             modifiers: keys.iter().skip(1).cloned().collect(),
-        },
+        }
+        .without_recovery(),
         None => own.clone(),
     }
 }
 
 /// A key pressed while recording (ShortcutRecorder): GPUI's key name and modifiers as a menu item's key, or None for
-/// Escape alone, which stops recording. The function modifier is kept only for keys that aren't already F-keys or
-/// arrows.
+/// Escape alone or Bay's reserved recovery chord, which stop recording. The function modifier
+/// is kept only for keys that aren't already F-keys or arrows.
 pub fn recorded_combo(
     key: &str,
     control: bool,
@@ -483,7 +495,10 @@ pub fn recorded_combo(
     command: bool,
     function: bool,
 ) -> Option<Combo> {
-    if key == "escape" && !control && !option && !shift && !command {
+    if key == "escape"
+        && !command
+        && ((!control && !option && !shift) || (control && option && shift && !function))
+    {
         return None;
     }
     let menu_key = menu_key(key)?;
@@ -612,4 +627,20 @@ pub fn mac_key_code(key: &str) -> Option<u16> {
     (0xF704..0xF704 + 12)
         .contains(&c)
         .then(|| F_KEYS[(c - 0xF704) as usize])
+}
+
+#[test]
+fn plugin_recovery_cannot_become_a_menu_accelerator() {
+    let chord = Combo::new("\u{1b}", &["shift", "control", "option"]);
+    assert!(recorded_combo("escape", true, true, true, false, false).is_none());
+    assert!(recorded_combo("escape", true, false, true, false, false).is_some());
+    let saved = with_shortcut(&Overrides::new(), "quit", Some(&chord));
+    assert_eq!(
+        bar_keys("quit", false, &Combo::default(), &saved),
+        Combo::default()
+    );
+    assert_eq!(
+        crate::desktop_shortcuts::native_combo(&saved["quit"]),
+        Combo::default()
+    );
 }
