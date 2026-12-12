@@ -59,3 +59,42 @@ bay.page.control({ action: "snapshot", tabId: "tab" });
 bay.page.control({ action: "Runtime.evaluate", tabId: "tab", session: "id" });
 // @ts-expect-error tools exchange JSON
 bay.tools.call("owner", "tool", () => null);
+
+const resources: Capability[] = [
+  { kind: "files", scope: { type: "root", name: "notes", access: "watch" } },
+  { kind: "tcp", scope: { type: "named", name: "127.0.0.1:1234" } },
+  { kind: "webSocket", scope: { type: "named", name: "wss://example.org" } },
+  { kind: "localSocket", scope: { type: "named", name: "/tmp/example.sock" } },
+  { kind: "timers", scope: { type: "named", name: "refresh" } },
+];
+void resources;
+
+bay.files.onPicked(async ({ name, granted }) => {
+  if (granted) await bay.files.watch({ root: name, path: "notes.txt" });
+});
+bay.timers.on(async ({ name, id }) => {
+  await bay.storage.set({ scope: "profile", key: name, value: id });
+});
+bay.commands.on("tool", async () => {
+  const child = await bay.process.spawn({ path: "/bin/echo", args: ["hello"] });
+  const chunk = await bay.process.read(child);
+  if (chunk && "data" in chunk) await bay.files.write({ root: "private", path: "output.txt", data: chunk.data });
+  const stream = await bay.network.fetch({ url: "https://example.org" });
+  try {
+    const response = await bay.network.read(stream);
+    if ("status" in response) await bay.storage.append({ line: String(response.status) });
+  } finally {
+    await bay.network.cancel(stream);
+  }
+});
+
+// @ts-expect-error process handles cannot read a network stream
+bay.network.read({ id: 1 });
+// @ts-expect-error files require a named root
+bay.files.read({ path: "notes.txt" });
+// @ts-expect-error worker inputs must be serializable
+bay.workers.run({ name: "compute", source: "value => value", input: () => null });
+// @ts-expect-error secrets are text only
+bay.secrets.set({ name: "token", value: 123 });
+// @ts-expect-error storage migration requires the expected current version
+bay.storage.migrate({ values: {} });

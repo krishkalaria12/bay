@@ -12,6 +12,12 @@ pub enum CapabilityKind {
     PageControl,
     #[serde(rename = "network")]
     Network,
+    #[serde(rename = "webSocket")]
+    WebSocket,
+    #[serde(rename = "tcp")]
+    Tcp,
+    #[serde(rename = "localSocket")]
+    LocalSocket,
     #[serde(rename = "files")]
     Files,
     #[serde(rename = "processes")]
@@ -22,6 +28,8 @@ pub enum CapabilityKind {
     Secrets,
     #[serde(rename = "workers")]
     Workers,
+    #[serde(rename = "timers")]
+    Timers,
     #[serde(rename = "shortcuts")]
     Shortcuts,
     #[serde(rename = "ui.replace")]
@@ -79,11 +87,15 @@ impl CapabilityKind {
             Self::BrowserMutate => "browser",
             Self::PageControl => "browser",
             Self::Network => "origin",
+            Self::WebSocket => "named",
+            Self::Tcp => "named",
+            Self::LocalSocket => "named",
             Self::Files => "root",
             Self::Processes => "executable",
             Self::Clipboard => "clipboard",
             Self::Secrets => "named",
             Self::Workers => "named",
+            Self::Timers => "named",
             Self::Shortcuts => "named",
             Self::UiReplace => "named",
             Self::HooksRegister => "named",
@@ -99,11 +111,17 @@ impl CapabilityKind {
             Self::BrowserMutate => "Change browser data",
             Self::PageControl => "Read signed-in page content and perform actions as you",
             Self::Network => "Send network requests",
+            Self::WebSocket => "Open a WebSocket to the named origin",
+            Self::Tcp => "Open a TCP connection to the named host and port",
+            Self::LocalSocket => "Connect to a local service at the named socket path",
             Self::Files => "Access a named file root",
-            Self::Processes => "Run a trusted executable with its own authority",
+            Self::Processes => {
+                "Run a trusted program with your file and network access outside the plugin sandbox"
+            }
             Self::Clipboard => "Access the clipboard",
             Self::Secrets => "Access a named secret",
-            Self::Workers => "Run workers",
+            Self::Workers => "Run an isolated worker",
+            Self::Timers => "Schedule a named timer",
             Self::Shortcuts => "Register shortcuts",
             Self::UiReplace => "Replace a UI slot or window root",
             Self::HooksRegister => "Register a named browser hook",

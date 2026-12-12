@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 contract = json.loads((HERE / 'contract.json').read_text())
 def title(name):
-    return ''.join(p.title() for p in name.replace('.', '-').split('-'))
+    return ''.join(p[:1].upper() + p[1:] for p in name.replace('.', '-').split('-'))
 def enum_type(scope, key):
     return title(scope) + title(key)
 def rust_type(scope, key, field):
@@ -110,7 +110,7 @@ for cap in contract['capabilities']:
     descriptor = {k: v for k,v in cap.items() if k != 'additionalMethods'}
     for method in [cap['method'], *cap.get('additionalMethods', [])]:
         methods.append({**descriptor, 'method':method})
-ts += ['export type HostMethod = ' + ' | '.join(json.dumps(c['method']) for c in methods if c['available']) + ';']
+ts += ['export type HostMethod = ' + ' | '.join(dict.fromkeys(json.dumps(c['method']) for c in methods if c['available'])) + ';']
 fixtures=[{'method':c['method'],'capability':{'kind':c['kind'],'scope':{'type':c['scope'],**samples[c['scope']]}},'error':'unsupported_api'} for c in methods]
 outputs={ROOT/'crates/core/bay-plugins/src/capabilities_generated.rs':rust_text,HERE/'manifest.schema.json':json.dumps(schema,indent=2)+'\n',HERE/'index.d.ts':'\n'.join(ts)+'\n',HERE/'host-methods.json':json.dumps(methods,indent=2)+'\n',HERE/'denial-fixtures.json':json.dumps(fixtures,indent=2)+'\n'}
 changed=[]

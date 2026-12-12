@@ -45,8 +45,36 @@ Object.freeze((exchange, write) => {
     };
   }
 
+  // Each resource group exposes only this fixed set of wire methods. Handles are
+  // local to the current plugin instance and the parent checks every operation.
+  function resource(group, methods, listeners = {}) {
+    for (const method of methods) {
+      const wireName = `${group}.${method}`;
+      listeners[method] = async (options = {}) => request(wireName, options);
+    }
+    return freeze(listeners);
+  }
+
+  const localEvents = new Map();
+  function localListener(name) {
+    const handlers = new Set();
+    localEvents.set(name, handlers);
+    return (handler) => {
+      validate(name, handler);
+      return listen(handlers, handler);
+    };
+  }
+
   const hook = register(handlers.hook, "hooks.register");
   const bay = freeze({
+    storage: resource("storage", ["get", "set", "delete", "version", "migrate", "rollback", "append", "log"]),
+    files: resource("files", ["pick", "read", "write", "watch"], { onPicked: localListener("files.picked") }),
+    clipboard: resource("clipboard", ["read", "write"]),
+    secrets: resource("secrets", ["get", "set", "delete"]),
+    network: resource("network", ["fetch", "websocket", "tcp", "local", "read", "write", "cancel"]),
+    process: resource("process", ["spawn", "read", "write", "closeStdin", "resize", "kill"]),
+    workers: resource("workers", ["run"]),
+    timers: resource("timers", ["sleep", "set", "cancel"], { on: localListener("timer") }),
     commands: freeze({ on: register(handlers.command) }),
     liveSources: freeze({ on: register(handlers.source) }),
     views: freeze({ onSelect: register(handlers.item) }),
@@ -86,8 +114,9 @@ Object.freeze((exchange, write) => {
     const turn = parse(text);
     if (turn.kind === "event" || turn.kind === "settings") {
       const changes = turn.kind === "settings" || turn.event.name === "settings";
-      const listeners = changes ? settings : events.get(turn.event.name);
-      const data = changes ? (turn.settings ?? turn.event?.data) : turn.event;
+      const local = localEvents.get(turn.event?.name);
+      const listeners = local ?? (changes ? settings : events.get(turn.event.name));
+      const data = changes || local ? (turn.settings ?? turn.event?.data) : turn.event;
       // A listener can add another listener during dispatch. Defer it to the next event.
       const snapshot = [...(listeners || [])];
       for (const listener of snapshot) await listener(data);

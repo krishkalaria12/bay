@@ -84,42 +84,79 @@
       "scope": "origin",
       "description": "Send network requests",
       "method": "network.fetch",
-      "available": false
+      "available": true,
+      "additionalMethods": ["network.read", "network.cancel"]
+    },
+    {
+      "kind": "webSocket",
+      "scope": "named",
+      "description": "Open a WebSocket to the named origin",
+      "method": "network.websocket",
+      "available": true,
+      "additionalMethods": ["network.read", "network.write", "network.cancel"]
+    },
+    {
+      "kind": "tcp",
+      "scope": "named",
+      "description": "Open a TCP connection to the named host and port",
+      "method": "network.tcp",
+      "available": true,
+      "additionalMethods": ["network.read", "network.write", "network.cancel"]
+    },
+    {
+      "kind": "localSocket",
+      "scope": "named",
+      "description": "Connect to a local service at the named socket path",
+      "method": "network.local",
+      "available": true,
+      "additionalMethods": ["network.read", "network.write", "network.cancel"]
     },
     {
       "kind": "files",
       "scope": "root",
       "description": "Access a named file root",
-      "method": "files.access",
-      "available": false
+      "method": "files.pick",
+      "available": true,
+      "additionalMethods": ["files.read", "files.write", "files.watch"]
     },
     {
       "kind": "processes",
       "scope": "executable",
-      "description": "Run a trusted executable with its own authority",
-      "method": "processes.spawn",
-      "available": false
+      "description": "Run a trusted program with your file and network access outside the plugin sandbox",
+      "method": "process.spawn",
+      "available": true,
+      "additionalMethods": ["process.read", "process.write", "process.closeStdin", "process.resize", "process.kill"]
     },
     {
       "kind": "clipboard",
       "scope": "clipboard",
       "description": "Access the clipboard",
-      "method": "clipboard.access",
-      "available": false
+      "method": "clipboard.read",
+      "available": true,
+      "additionalMethods": ["clipboard.write"]
     },
     {
       "kind": "secrets",
       "scope": "named",
       "description": "Access a named secret",
-      "method": "secrets.access",
-      "available": false
+      "method": "secrets.get",
+      "available": true,
+      "additionalMethods": ["secrets.set", "secrets.delete"]
     },
     {
       "kind": "workers",
       "scope": "named",
-      "description": "Run workers",
-      "method": "workers.start",
-      "available": false
+      "description": "Run an isolated worker",
+      "method": "workers.run",
+      "available": true
+    },
+    {
+      "kind": "timers",
+      "scope": "named",
+      "description": "Schedule a named timer",
+      "method": "timers.sleep",
+      "available": true,
+      "additionalMethods": ["timers.set", "timers.cancel"]
     },
     {
       "kind": "shortcuts",

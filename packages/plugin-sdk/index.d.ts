@@ -5,11 +5,15 @@ export type Capability =
   | { kind: "browser.mutate"; scope: { type: "browser"; profile: string; window: string; private: boolean } }
   | { kind: "page.control"; scope: { type: "browser"; profile: string; window: string; private: boolean } }
   | { kind: "network"; scope: { type: "origin"; origin: string } }
+  | { kind: "webSocket"; scope: { type: "named"; name: string } }
+  | { kind: "tcp"; scope: { type: "named"; name: string } }
+  | { kind: "localSocket"; scope: { type: "named"; name: string } }
   | { kind: "files"; scope: { type: "root"; name: string; access: "read" | "write" | "watch" } }
   | { kind: "processes"; scope: { type: "executable"; path: string; trusted: true } }
   | { kind: "clipboard"; scope: { type: "clipboard"; access: "read" | "write" } }
   | { kind: "secrets"; scope: { type: "named"; name: string } }
   | { kind: "workers"; scope: { type: "named"; name: string } }
+  | { kind: "timers"; scope: { type: "named"; name: string } }
   | { kind: "shortcuts"; scope: { type: "named"; name: string } }
   | { kind: "ui.replace"; scope: { type: "named"; name: string } }
   | { kind: "hooks.register"; scope: { type: "named"; name: string } }
@@ -20,4 +24,4 @@ export interface ManifestAccess { manifestVersion: 2; apiVersion: 1; capabilitie
 export type ManifestV1 = { "id": string; "name": string; "version": string; "description"?: string; "author"?: string; "main"?: string; "settings"?: ({ "key": string; "title": string; "description"?: string; "type": "text" | "secret" | "toggle" | "choice"; "default"?: unknown; "options"?: ({ "value": string; "title": string })[] })[]; "contributes"?: { "commands"?: ({ "id": string; "title": string; "icon"?: string; "keywords"?: (string)[]; "needs"?: "page" })[]; "sidebarViews"?: ({ "id": string; "title": string; "icon"?: string })[]; "toolbar"?: ({ "id": string; "title": string; "icon"?: string; "command"?: string; "view"?: string })[]; "tabMenu"?: ({ "id": string; "title": string; "command": string })[]; "liveSources"?: ({ "id": string; "name": string; "kind": "pullRequests" | "documents"; "site"?: string })[]; "themes"?: ({ "id": string; "name": string; "colors": (string)[] })[] }; "manifestVersion": 1; "permissions"?: { "hosts"?: (string)[]; "tabs"?: boolean; "links"?: boolean } };
 export type ManifestV2 = { "id": string; "name": string; "version": string; "description"?: string; "author"?: string; "main"?: string; "settings"?: ({ "key": string; "title": string; "description"?: string; "type": "text" | "secret" | "toggle" | "choice"; "default"?: unknown; "options"?: ({ "value": string; "title": string })[] })[]; "contributes"?: { "commands"?: ({ "id": string; "title": string; "icon"?: string; "keywords"?: (string)[]; "needs"?: "page" })[]; "sidebarViews"?: ({ "id": string; "title": string; "icon"?: string })[]; "toolbar"?: ({ "id": string; "title": string; "icon"?: string; "command"?: string; "view"?: string })[]; "tabMenu"?: ({ "id": string; "title": string; "command": string })[]; "liveSources"?: ({ "id": string; "name": string; "kind": "pullRequests" | "documents"; "site"?: string })[]; "themes"?: ({ "id": string; "name": string; "colors": (string)[] })[] }; "manifestVersion": 2; "apiVersion": 1 } & { capabilities?: Capability[] };
 export type Manifest = ManifestV1 | ManifestV2;
-export type HostMethod = "browser.snapshot" | "events.subscribe" | "events.since" | "browser.mutate" | "page.control" | "hooks.register" | "tools.register" | "tools.call";
+export type HostMethod = "browser.snapshot" | "events.subscribe" | "events.since" | "browser.mutate" | "page.control" | "network.fetch" | "network.read" | "network.cancel" | "network.websocket" | "network.write" | "network.tcp" | "network.local" | "files.pick" | "files.read" | "files.write" | "files.watch" | "process.spawn" | "process.read" | "process.write" | "process.closeStdin" | "process.resize" | "process.kill" | "clipboard.read" | "clipboard.write" | "secrets.get" | "secrets.set" | "secrets.delete" | "workers.run" | "timers.sleep" | "timers.set" | "timers.cancel" | "hooks.register" | "tools.register" | "tools.call";

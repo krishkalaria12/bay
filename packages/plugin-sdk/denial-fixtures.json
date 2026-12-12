@@ -76,7 +76,161 @@
     "error": "unsupported_api"
   },
   {
-    "method": "files.access",
+    "method": "network.read",
+    "capability": {
+      "kind": "network",
+      "scope": {
+        "type": "origin",
+        "origin": "https://api.example.com"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.cancel",
+    "capability": {
+      "kind": "network",
+      "scope": {
+        "type": "origin",
+        "origin": "https://api.example.com"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.websocket",
+    "capability": {
+      "kind": "webSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.read",
+    "capability": {
+      "kind": "webSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.write",
+    "capability": {
+      "kind": "webSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.cancel",
+    "capability": {
+      "kind": "webSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.tcp",
+    "capability": {
+      "kind": "tcp",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.read",
+    "capability": {
+      "kind": "tcp",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.write",
+    "capability": {
+      "kind": "tcp",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.cancel",
+    "capability": {
+      "kind": "tcp",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.local",
+    "capability": {
+      "kind": "localSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.read",
+    "capability": {
+      "kind": "localSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.write",
+    "capability": {
+      "kind": "localSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.cancel",
+    "capability": {
+      "kind": "localSocket",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "files.pick",
     "capability": {
       "kind": "files",
       "scope": {
@@ -88,7 +242,43 @@
     "error": "unsupported_api"
   },
   {
-    "method": "processes.spawn",
+    "method": "files.read",
+    "capability": {
+      "kind": "files",
+      "scope": {
+        "type": "root",
+        "name": "documents",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "files.write",
+    "capability": {
+      "kind": "files",
+      "scope": {
+        "type": "root",
+        "name": "documents",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "files.watch",
+    "capability": {
+      "kind": "files",
+      "scope": {
+        "type": "root",
+        "name": "documents",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "process.spawn",
     "capability": {
       "kind": "processes",
       "scope": {
@@ -100,7 +290,67 @@
     "error": "unsupported_api"
   },
   {
-    "method": "clipboard.access",
+    "method": "process.read",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "process.write",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "process.closeStdin",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "process.resize",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "process.kill",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "clipboard.read",
     "capability": {
       "kind": "clipboard",
       "scope": {
@@ -111,7 +361,18 @@
     "error": "unsupported_api"
   },
   {
-    "method": "secrets.access",
+    "method": "clipboard.write",
+    "capability": {
+      "kind": "clipboard",
+      "scope": {
+        "type": "clipboard",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "secrets.get",
     "capability": {
       "kind": "secrets",
       "scope": {
@@ -122,9 +383,64 @@
     "error": "unsupported_api"
   },
   {
-    "method": "workers.start",
+    "method": "secrets.set",
+    "capability": {
+      "kind": "secrets",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "secrets.delete",
+    "capability": {
+      "kind": "secrets",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "workers.run",
     "capability": {
       "kind": "workers",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "timers.sleep",
+    "capability": {
+      "kind": "timers",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "timers.set",
+    "capability": {
+      "kind": "timers",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "timers.cancel",
+    "capability": {
+      "kind": "timers",
       "scope": {
         "type": "named",
         "name": "example"

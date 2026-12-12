@@ -17,3 +17,10 @@ Generation requires Python 3 and the repository's Rust toolchain for formatting.
 `pnpm exec tsc --strict --noEmit --lib es2022 packages/plugin-sdk/contract.test.ts` to validate
 positive and negative examples. The Rust validator adds canonical origin, path, size and
 contribution-reference checks. See [plugin documentation](../../docs/plugins.md) for approval and recovery.
+
+Run `node --test packages/plugin-sdk/bridge.test.mjs` to check resource method forwarding,
+denials and event delivery against the JavaScript bootstrap. The catalog includes one entry
+per granting capability. For example, a stream read uses the grant that opened its handle.
+Private `storage` operations require no extra capability and are omitted from the privileged
+method catalog. The resource interfaces in [runtime.d.ts](runtime.d.ts) describe each request
+and response, including binary chunks encoded as Base64.
