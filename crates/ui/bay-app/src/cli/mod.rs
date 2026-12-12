@@ -21,8 +21,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, BorrowAppContext, Entity, Global};
 use serde_json::{Value, json};
 
-use crate::app::Shell;
-use crate::settings::controls::{set_setting, setting_on};
+use crate::app::{Shell, update_store};
 
 pub use dev::{describe, dev};
 
@@ -31,6 +30,18 @@ pub use dev::{describe, dev};
 const TICK: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(100);
 const SETTING: &str = "cliControl";
+
+/// Whether the bay command may drive the browser.
+fn control_on(shell: &Entity<Shell>, cx: &App) -> bool {
+    shell.read(cx).store.settings.flag(SETTING) == Some(true)
+}
+
+/// Turns the bay command's control off.
+fn turn_control_off(shell: &Entity<Shell>, cx: &mut App) {
+    update_store(shell, cx, |b| {
+        b.update_settings([(SETTING.to_owned(), json!(false))])
+    });
+}
 
 /// What comes back to the app's queue: the engine's reports and answers, the installer's lines.
 enum Msg {
@@ -142,7 +153,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         cx.background_executor().timer(SETTLE).await;
         cx.update(tick);
         loop {
-            let active = cx.update(|cx| setting_on(&cli_shell, SETTING, cx));
+            let active = cx.update(|cx| control_on(&cli_shell, cx));
             if active {
                 let timer = cx.background_executor().timer(TICK);
                 futures::future::select(timer, kicked.next()).await;
@@ -189,7 +200,7 @@ fn tick(cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    let on = setting_on(&shell, SETTING, cx);
+    let on = control_on(&shell, cx);
     if let Some(ask) = with(cx, |s| s.control.follow(on)).flatten() {
         let request = ask.request;
         call(cx, "nn_cli_control", ask.args, move |answer| Msg::Control {
@@ -215,19 +226,19 @@ fn handle(msg: Msg, cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    let on = setting_on(&shell, SETTING, cx);
+    let on = control_on(&shell, cx);
     match msg {
         Msg::Event(topic, payload) if topic == "cliAgents" => agents_changed(&payload, cx),
         Msg::Event(_, payload) => {
             if with(cx, |s| s.control.reported(&payload, on)) == Some(true) {
-                set_setting(&shell, SETTING, json!(false), cx);
+                turn_control_off(&shell, cx);
             }
             // A new server forgets the tab: it's told again at once.
             tick(cx);
         }
         Msg::Control { request, answer } => {
             if with(cx, |s| s.control.answered(request, &answer, on)) == Some(true) {
-                set_setting(&shell, SETTING, json!(false), cx);
+                turn_control_off(&shell, cx);
             }
             tick(cx);
         }

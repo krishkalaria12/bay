@@ -16,8 +16,7 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, AsyncApp};
 use serde_json::{Value, json};
 
-use super::{Msg, SETTING, state, with};
-use crate::settings::controls::setting_on;
+use super::{Msg, control_on, state, with};
 
 /// The folder, its watch, and the pass running or due.
 pub(super) struct Runner {
@@ -126,7 +125,7 @@ fn done(answer: &Value) -> Result<(), String> {
 impl Host for AppHost {
     fn enabled(&self) -> bool {
         self.cx
-            .update(|cx| state(cx).is_some_and(|s| setting_on(&s.shell.clone(), SETTING, cx)))
+            .update(|cx| state(cx).is_some_and(|s| control_on(&s.shell, cx)))
     }
 
     fn targets(&self) -> Targets {

@@ -201,7 +201,7 @@ impl Settings {
         self.value(key).and_then(Value::as_str)
     }
 
-    pub(crate) fn flag(&self, key: &str) -> Option<bool> {
+    pub fn flag(&self, key: &str) -> Option<bool> {
         self.value(key).and_then(Value::as_bool)
     }
 
