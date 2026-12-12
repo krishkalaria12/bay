@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, icon_row, pop_up_row, row};
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::text_in;
+use crate::controls::{group, icon_row, pop_up_row, row};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
@@ -106,9 +106,9 @@ fn in_applications() -> bool {
 
 /// Import CSV…: a file the person picks, each of its logins saved in turn; a failure ends it there.
 fn import_csv(profile: &str, window: &gpui::Window, cx: &mut Context<SettingsWindow>) {
-    let parent = crate::platform::services::ServiceParent::from_window(window);
+    let parent = bay_platform::services::ServiceParent::from_window(window);
     let (sender, picked) = futures::channel::oneshot::channel();
-    crate::platform::files::choose_file(parent, move |path| {
+    bay_platform::files::choose_file(parent, move |path| {
         let _ = sender.send(path);
     });
     let profile = profile.to_owned();
@@ -172,7 +172,7 @@ fn import_csv_file(
 
 fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    crate::platform::privacy::export_passwords(profile, move |a| {
+    bay_platform::privacy::export_passwords(profile, move |a| {
         let _ = tx.send(a);
     });
     data::answer_with(rx, cx, move |this, a, _| {
@@ -181,8 +181,8 @@ fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow
         this.data.export_status = if !to_passwords {
             model::export_status(&a, path)
         } else if status == Some("succeeded") && path.is_some() {
-            use crate::platform::files::FileAction;
-            use crate::platform::files::file_action;
+            use bay_platform::files::FileAction;
+            use bay_platform::files::file_action;
             if file_action(FileAction::Open, "/System/Applications/Passwords.app") {
                 "In Passwords, choose File › Import Passwords and pick the file Bay saved, then delete the file.".to_owned()
             } else {
@@ -302,17 +302,16 @@ pub(super) fn pane(
                             .items_center()
                             .gap(px(12.))
                             .child(export)
-                            .when(
-                                crate::platform::capabilities::CURRENT.mac_integration,
-                                |d| d.child(export_to_passwords),
-                            )
+                            .when(bay_platform::capabilities::CURRENT.mac_integration, |d| {
+                                d.child(export_to_passwords)
+                            })
                             .into_any_element(),
                     ),
                 ),
             ];
             // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
             rows.extend(super::engines::passkeys(view, theme, cx));
-            if crate::platform::capabilities::CURRENT.mac_integration {
+            if bay_platform::capabilities::CURRENT.mac_integration {
                 rows.push(row(
                     theme,
                     "Password manager apps",
@@ -400,14 +399,14 @@ pub(super) fn pane(
         Some(
             div()
                 .w(px(200.))
-                .child(crate::settings::controls::search_field(theme, &search, cx))
+                .child(crate::controls::search_field(theme, &search, cx))
                 .into_any_element(),
         ),
     ));
     out.push(group(theme, rows));
     let never = loaded.map(|(_, n)| n).unwrap_or_default();
     if !never.is_empty() {
-        out.push(crate::settings::controls::section_header(
+        out.push(crate::controls::section_header(
             theme,
             "Never saved",
             Some("Sites where you chose “Never on This Site”."),
@@ -594,7 +593,7 @@ pub(super) fn sheet(
         cx.notify();
     }));
     let username_control = match &editing {
-        Some((field, _)) => crate::settings::controls::field_box(theme, field, Some(220.)),
+        Some((field, _)) => crate::controls::field_box(theme, field, Some(220.)),
         None => {
             let u = login.username.clone();
             div()
@@ -612,7 +611,7 @@ pub(super) fn sheet(
     let password_control = match &editing {
         Some((_, field)) => {
             field.update(cx, |field, cx| field.set_masked(!revealed, cx));
-            crate::settings::controls::field_box(theme, field, Some(220.))
+            crate::controls::field_box(theme, field, Some(220.))
         }
         None => {
             let shown = match &password {

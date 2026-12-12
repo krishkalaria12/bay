@@ -32,9 +32,9 @@ use gpui::{
 
 use super::controls::not_yet;
 use super::{Host, SettingsWindow};
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-use crate::settings::focus_ring::{Focus, toggled};
+use crate::controls::centered;
+use crate::controls::text_in;
+use crate::focus_ring::{Focus, toggled};
 
 pub use app_icon::restore as restore_app_icon;
 pub use pane_state::PaneState;
@@ -47,7 +47,7 @@ pub fn pane(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    if !crate::platform::capabilities::settings_pane(&view.nav.pane) {
+    if !bay_platform::capabilities::settings_pane(&view.nav.pane) {
         return vec![not_yet(theme, "gearshape", "Unavailable on this platform")];
     }
     if let Some(pane) = view.host.clone().pane(view, theme, cx) {

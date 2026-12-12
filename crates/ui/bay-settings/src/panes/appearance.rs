@@ -10,10 +10,10 @@ use gpui::{
 use serde_json::json;
 
 use super::{choice_card, mini_window};
-use crate::settings::SettingsWindow;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, section_header, set_setting, setting_toggle};
-use crate::settings::focus_ring::{Focus, toggled};
+use crate::SettingsWindow;
+use crate::controls::text_in;
+use crate::controls::{group, section_header, set_setting, setting_toggle};
+use crate::focus_ring::{Focus, toggled};
 
 /// Settings › Appearance (AppearancePane): the light or dark mode, density, the window's material, the sidebar's
 /// side and the address bar's place.
@@ -260,7 +260,7 @@ pub(super) fn appearance(
         }),
     ));
     out.push(row_of(addresses.into_iter().collect()));
-    if crate::platform::capabilities::CURRENT.app_icon {
+    if bay_platform::capabilities::CURRENT.app_icon {
         out.extend(super::app_icon::section(theme, cx));
     }
     out

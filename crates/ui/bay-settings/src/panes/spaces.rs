@@ -8,12 +8,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::push_button as button;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, not_yet, pop_up_row, row, section_header};
-use crate::settings::focus_ring::Focus;
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::push_button as button;
+use crate::controls::text_in;
+use crate::controls::{group, not_yet, pop_up_row, row, section_header};
+use crate::focus_ring::Focus;
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
@@ -61,7 +61,7 @@ pub(super) fn spaces(
         .to_owned();
     let picker = {
         let (host, list, default) = (host.clone(), list.clone(), default.clone());
-        crate::settings::controls::pop_up("default-space", &default_name, 160., true, theme)
+        crate::controls::pop_up("default-space", &default_name, 160., true, theme)
             .on_click(move |_, window, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
                     .iter()
@@ -71,7 +71,7 @@ pub(super) fn spaces(
                     })
                     .collect();
                 let host = host.clone();
-                crate::platform::menus::show(window, items, cx, move |answer, cx| {
+                bay_platform::menus::show(window, items, cx, move |answer, cx| {
                     let Ok(Some(id)) = answer else { return };
                     if host.store(cx).spaces.contains_key(&id) {
                         host.edit(cx, |b| b.set_default_space(&id));
@@ -92,7 +92,7 @@ pub(super) fn spaces(
             let press_id = id.clone();
             let lifted = view.space_reorder.lifted(id);
             let offset = view.space_reorder.offset(id, now) as f32;
-            crate::settings::motion_probe::record(
+            crate::motion_probe::record(
                 &format!("space-offset-{id}"),
                 offset,
                 0,
@@ -103,7 +103,7 @@ pub(super) fn spaces(
                 .focus_ring(theme.dark)
                 .relative()
                 .top(px(offset))
-                .child(crate::settings::controls::probe(format!("space-row-{id}")))
+                .child(crate::controls::probe(format!("space-row-{id}")))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
@@ -146,30 +146,25 @@ pub(super) fn spaces(
                         ];
                         let this = cx.weak_entity();
                         let menu_id = menu_id.clone();
-                        crate::platform::menus::show(
-                            window,
-                            items.into(),
-                            cx,
-                            move |answer, cx| {
-                                let Ok(choice) = answer else { return };
-                                let _ = this.update(cx, |this, cx| {
-                                    if !this.host.store(cx).spaces.contains_key(&menu_id) {
-                                        return;
-                                    };
-                                    match choice.as_deref() {
-                                        Some("details") => this.nav.go("spaces", Some(&menu_id)),
-                                        Some("default") => {
-                                            this.host.edit(cx, |b| b.set_default_space(&menu_id))
-                                        }
-                                        Some("delete") => {
-                                            this.host.delete_space(&menu_id, cx);
-                                        }
-                                        _ => {}
+                        bay_platform::menus::show(window, items.into(), cx, move |answer, cx| {
+                            let Ok(choice) = answer else { return };
+                            let _ = this.update(cx, |this, cx| {
+                                if !this.host.store(cx).spaces.contains_key(&menu_id) {
+                                    return;
+                                };
+                                match choice.as_deref() {
+                                    Some("details") => this.nav.go("spaces", Some(&menu_id)),
+                                    Some("default") => {
+                                        this.host.edit(cx, |b| b.set_default_space(&menu_id))
                                     }
-                                    cx.notify();
-                                });
-                            },
-                        );
+                                    Some("delete") => {
+                                        this.host.delete_space(&menu_id, cx);
+                                    }
+                                    _ => {}
+                                }
+                                cx.notify();
+                            });
+                        });
                     }),
                 )
                 .child(
@@ -245,7 +240,7 @@ pub(super) fn spaces(
                 "Drag to reorder. ⌃1–⌃9 switch to the first nine.",
                 "Drag to reorder.",
             )),
-            vec![crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
+            vec![crate::controls::button("space-create", "Create Space", crate::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
                 let host = host.clone();
                 move |_, _, cx| host.edit_space("", false, cx)
             }).into_any_element()],
@@ -349,10 +344,10 @@ pub(super) fn space_details(
             .mt(px(6.))
             .flex()
             .child(
-                crate::settings::controls::button(
+                crate::controls::button(
                     "spaces-all",
                     "All Spaces",
-                    crate::settings::controls::ButtonKind::Link,
+                    crate::controls::ButtonKind::Link,
                     Some("chevron.left"),
                     true,
                     theme,
@@ -403,9 +398,7 @@ pub(super) fn space_details(
                     theme,
                     "Name",
                     None,
-                    name_field.map(|field| {
-                        crate::settings::controls::field_box(theme, &field, Some(220.))
-                    }),
+                    name_field.map(|field| crate::controls::field_box(theme, &field, Some(220.))),
                 ),
                 {
                     let picking = view.icon_grid.as_ref().is_some_and(|(id, _)| id == space);
@@ -545,10 +538,10 @@ pub(super) fn space_details(
                         "Open new windows with this space."
                     }),
                     Some(
-                        crate::settings::controls::button(
+                        crate::controls::button(
                             "space-default",
                             "Make Default",
-                            crate::settings::controls::ButtonKind::Default,
+                            crate::controls::ButtonKind::Default,
                             None,
                             !is_default,
                             theme,
@@ -586,10 +579,10 @@ pub(super) fn space_details(
                         "Removes its tabs, history, bookmarks, passwords, extensions and site data."
                     }),
                     Some(
-                        crate::settings::controls::button(
+                        crate::controls::button(
                             "space-delete",
                             "Delete…",
-                            crate::settings::controls::ButtonKind::Destructive,
+                            crate::controls::ButtonKind::Destructive,
                             None,
                             !only,
                             theme,
@@ -669,7 +662,7 @@ pub fn drag_events(
                         reduced,
                     );
                     if crossed && std::env::var_os("BAY_BACKGROUND").is_none() {
-                        crate::platform::desktop::haptic("alignment");
+                        bay_platform::desktop::haptic("alignment");
                     }
                     cx.notify();
                 });

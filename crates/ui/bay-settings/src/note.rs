@@ -9,7 +9,7 @@ use bay_theme::Theme;
 use bay_widgets::color;
 use gpui::{AnyElement, App, HighlightStyle, InteractiveText, StyledText, prelude::*};
 
-use crate::settings::controls::section_header_with;
+use crate::controls::section_header_with;
 
 /// System Settings › Apple Intelligence & Siri.
 const APPLE_INTELLIGENCE_SETTINGS: &str =
@@ -41,7 +41,7 @@ pub fn header(
     cx: &mut App,
 ) -> AnyElement {
     read_again(cx);
-    let (note, link) = model_note(crate::platform::tidy::model_status(), available, fallback);
+    let (note, link) = model_note(bay_platform::tidy::model_status(), available, fallback);
     let description = if link {
         let range = note.len()..note.len() + LINK.len();
         let style = HighlightStyle {

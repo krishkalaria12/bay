@@ -6,8 +6,8 @@ use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice, push_button};
-use crate::settings::controls::{group, row, section_header, switch_row};
-use crate::settings::{Host, SettingsWindow};
+use crate::controls::{group, row, section_header, switch_row};
+use crate::{Host, SettingsWindow};
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 

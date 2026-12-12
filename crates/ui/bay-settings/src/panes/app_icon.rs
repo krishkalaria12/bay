@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::platform::desktop;
+use bay_platform::desktop;
 use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, color};
@@ -13,11 +13,11 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::section_header;
-use crate::settings::controls::text_in;
-use crate::settings::focus_ring::{Focus, toggled};
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::section_header;
+use crate::controls::text_in;
+use crate::focus_ring::{Focus, toggled};
 
 const DEFAULTS_KEY: &str = "NNAppIcon";
 /// The picture's side in a choice (APP_ICON_CHOICE_SIZE).
@@ -29,42 +29,42 @@ const VARIANTS: [(&str, &str, &[u8]); 6] = [
         "default",
         "Paper",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512_1x.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIcon.appiconset/icon_512x512_1x.png"
         ),
     ),
     (
         "navy",
         "Navy",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIconNavy.imageset/navy.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIconNavy.imageset/navy.png"
         ),
     ),
     (
         "coral",
         "Coral",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIconCoral.imageset/coral.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIconCoral.imageset/coral.png"
         ),
     ),
     (
         "noir",
         "Noir",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIconNoir.imageset/noir.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIconNoir.imageset/noir.png"
         ),
     ),
     (
         "cobalt",
         "Cobalt",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIconCobalt.imageset/cobalt.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIconCobalt.imageset/cobalt.png"
         ),
     ),
     (
         "bridge",
         "Bridge",
         include_bytes!(
-            "../../../../../../packaging/macos/Assets.xcassets/AppIconBridge.imageset/bridge.png"
+            "../../../../../packaging/macos/Assets.xcassets/AppIconBridge.imageset/bridge.png"
         ),
     ),
 ];
@@ -91,7 +91,7 @@ fn apply(id: &str) {
 
 /// Shows the chosen icon at launch.
 pub fn restore() {
-    if !crate::platform::capabilities::CURRENT.app_icon {
+    if !bay_platform::capabilities::CURRENT.app_icon {
         return;
     }
     let id = current();
@@ -125,7 +125,7 @@ pub(super) fn section(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
             .on_click(cx.listener(move |_, _, _, cx| {
                 desktop::set_default_string(DEFAULTS_KEY, &id);
                 apply(&id);
-                crate::platform::services::call(
+                bay_platform::services::call(
                     "integration.iconChanged",
                     &serde_json::json!({ "icon": id }),
                     |_| {},

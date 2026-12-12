@@ -29,6 +29,7 @@ bay-platform.workspace = true
 bay-plugins.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true
+bay-settings.workspace = true
 bay-dev.workspace = true
 bay-state.workspace = true
 bay-sync.workspace = true

@@ -790,6 +790,7 @@ dependencies = [
  "bay-plugins",
  "bay-runtime",
  "bay-secrets",
+ "bay-settings",
  "bay-state",
  "bay-sync",
  "bay-sync-engine",
@@ -1039,6 +1040,24 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "bay-settings"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-core",
+ "bay-import",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
+ "serde_json",
 ]
 
 [[package]]

@@ -13,13 +13,13 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use crate::settings::SettingsWindow;
-pub use crate::settings::controls::ButtonKind as Kind;
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-pub use crate::settings::controls::{Choice, pop_up_control};
-use crate::settings::controls::{field_box, row};
-use crate::settings::focus_ring::Focus;
+use crate::SettingsWindow;
+pub use crate::controls::ButtonKind as Kind;
+use crate::controls::centered;
+use crate::controls::text_in;
+pub use crate::controls::{Choice, pop_up_control};
+use crate::controls::{field_box, row};
+use crate::focus_ring::Focus;
 
 /// The orange a clash is written in (#FF9F0A).
 pub const WARNING: &str = "#FF9F0A";
@@ -78,7 +78,7 @@ pub fn header(
     description: Option<&str>,
     action: Option<AnyElement>,
 ) -> AnyElement {
-    crate::settings::controls::section_header_action(
+    crate::controls::section_header_action(
         theme,
         title,
         description.map(|text| SharedString::from(text.to_owned()).into_any_element()),
@@ -105,7 +105,7 @@ pub fn button(
     enabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
-    crate::settings::controls::button(id, title, kind, None, enabled, theme)
+    crate::controls::button(id, title, kind, None, enabled, theme)
 }
 
 /// A push button whose clicks are heard while it's on.
@@ -330,7 +330,7 @@ pub fn text_field(
         f.move_to_end(cx);
         f
     });
-    crate::settings::controls::remember_field(&field);
+    crate::controls::remember_field(&field);
     cx.subscribe(&field, |_, _, _: &TextChanged, cx| cx.notify())
         .detach();
     field
@@ -376,7 +376,7 @@ pub fn sheet_panel(
     div()
         .id(id)
         .relative()
-        .child(crate::settings::controls::probe(format!("sheet-{probe}")))
+        .child(crate::controls::probe(format!("sheet-{probe}")))
         .w(px(width))
         .max_h(gpui::relative(0.9))
         .p(px(20.))
@@ -386,7 +386,7 @@ pub fn sheet_panel(
         .bg(color(&theme.panel))
         .border(px(0.5))
         .border_color(color(&theme.panel_border))
-        .shadow(crate::settings::controls::sheet_shadow(theme))
+        .shadow(crate::controls::sheet_shadow(theme))
         .on_click(|_, _, cx| cx.stop_propagation())
         .children(body)
 }
@@ -506,7 +506,7 @@ pub fn wide_icon_row(
     description: Option<&str>,
     control: Option<AnyElement>,
 ) -> AnyElement {
-    crate::settings::controls::row_after(
+    crate::controls::row_after(
         div().flex_none().child(icon),
         row(theme, title, description, control),
     )

@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
 use super::data::Sheet;
 use super::{autofill, links, privacy};
-use crate::settings::SettingsWindow;
+use crate::SettingsWindow;
 
 fn focused(field: &Entity<TextInput>, window: &Window, cx: &App) -> bool {
     field.focus_handle(cx).is_focused(window)

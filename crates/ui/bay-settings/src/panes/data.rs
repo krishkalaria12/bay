@@ -10,7 +10,7 @@ use bay_widgets::text_input::TextInput;
 use gpui::{AnyElement, Context, Entity, Image};
 use serde_json::{Value, json};
 
-use crate::settings::SettingsWindow;
+use crate::SettingsWindow;
 
 /// A value read for one key (a profile, mostly): asked once per key, and an answer for a key since left dropped.
 pub struct Slot<T> {
@@ -100,7 +100,7 @@ pub struct PaneData {
 
 impl PaneData {
     /// Forgets what was read when Settings moves to another pane.
-    pub(crate) fn follow(&mut self, pane: &str) {
+    pub fn follow(&mut self, pane: &str) {
         if self.shown == pane {
             return;
         }
@@ -166,7 +166,7 @@ pub fn blocker(
     then: impl FnOnce(&mut SettingsWindow, Value, &mut Context<SettingsWindow>) + 'static,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    crate::platform::privacy::content_blocker(command, args, move |answer| {
+    bay_platform::privacy::content_blocker(command, args, move |answer| {
         let _ = tx.send(answer);
     });
     answer_with(rx, cx, then);

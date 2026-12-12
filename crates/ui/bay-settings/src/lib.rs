@@ -21,10 +21,10 @@ use gpui::{
     prelude::FluentBuilder, px, size,
 };
 
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-use crate::settings::focus_ring::Focus;
-pub use crate::settings::host::{Host, IconChosen, Place, SettingsHost};
+use crate::controls::centered;
+use crate::controls::text_in;
+use crate::focus_ring::Focus;
+pub use crate::host::{Host, IconChosen, Place, SettingsHost};
 
 pub use panes::{kit, restore_app_icon, site_icon_size};
 
@@ -177,9 +177,9 @@ pub fn open_then(
         pane.map(str::to_owned),
         space_id.map(str::to_owned),
     );
-    let opening = crate::platform::open_auxiliary_window(
+    let opening = bay_platform::open_auxiliary_window(
         cx,
-        crate::platform::AuxiliaryWindowKind::Settings,
+        bay_platform::AuxiliaryWindowKind::Settings,
         options,
         move |window, cx| {
             cx.new(|cx| {
@@ -287,7 +287,7 @@ impl SettingsWindow {
     fn follow_blocker(cx: &mut Context<Self>) {
         use futures::StreamExt;
         let (to, mut changes) = futures::channel::mpsc::unbounded::<bool>();
-        crate::platform::services::subscribe("settings", move |name, _| {
+        bay_platform::services::subscribe("settings", move |name, _| {
             if name == "settings.blockerChanged" {
                 let _ = to.unbounded_send(true);
             } else if name == "settings.colorsChanged" {
@@ -295,7 +295,7 @@ impl SettingsWindow {
                 let _ = to.unbounded_send(false);
             }
         });
-        crate::platform::services::call("settings.watch", &serde_json::json!({}), |_| ());
+        bay_platform::services::call("settings.watch", &serde_json::json!({}), |_| ());
         cx.spawn(async move |this, cx| {
             while let Some(blocker) = changes.next().await {
                 if this
@@ -326,7 +326,7 @@ impl SettingsWindow {
             .detach();
         Self::follow_blocker(cx);
         bay_runtime::settings_panes::set_local_grouping(|n| {
-            crate::platform::services::ask("settings.grouped", &serde_json::json!({ "n": n }))
+            bay_platform::services::ask("settings.grouped", &serde_json::json!({ "n": n }))
                 .as_str()
                 .map(str::to_owned)
         });
@@ -366,7 +366,7 @@ impl SettingsWindow {
         let host_for_close = host.clone();
         let settings_for_close = cx.entity().downgrade();
         let id = window.window_handle().window_id();
-        let closed = crate::platform::on_auxiliary_window_closed(window, cx, move |cx| {
+        let closed = bay_platform::on_auxiliary_window_closed(window, cx, move |cx| {
             let current = self::window(cx);
             if current.is_some_and(|handle| gpui::AnyWindowHandle::from(handle).window_id() == id) {
                 let _ =
@@ -665,7 +665,7 @@ impl SettingsWindow {
         }
         self.asked_engine = true;
         let view = cx.weak_entity();
-        crate::platform::answer(cx, crate::platform::about::engine_info, move |info, cx| {
+        bay_platform::answer(cx, bay_platform::about::engine_info, move |info, cx| {
             let _ = view.update(cx, |view, cx| {
                 view.chromium_version = info.and_then(|i| {
                     i["chromiumVersion"]
@@ -678,7 +678,7 @@ impl SettingsWindow {
         });
         let this = cx.entity().downgrade();
         let (tx, rx) = futures::channel::oneshot::channel::<Option<serde_json::Value>>();
-        crate::platform::about::components(move |list| {
+        bay_platform::about::components(move |list| {
             let _ = tx.send(list);
         });
         cx.spawn(async move |_, cx| {
@@ -800,7 +800,7 @@ impl SettingsWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
-            contrast: crate::platform::a11y::increase_contrast(),
+            contrast: bay_platform::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -1199,7 +1199,7 @@ impl Render for SettingsWindow {
                 .track_focus(&self.modal_focus)
                 .child(top)
         });
-        let caption_buttons = crate::platform::caption::render_buttons(
+        let caption_buttons = bay_platform::caption::render_buttons(
             "settings",
             &theme,
             f32::from(window.viewport_size().width),
@@ -1254,7 +1254,7 @@ impl Render for SettingsWindow {
                             .h(px(TOOLBAR_HEIGHT))
                             .flex_none()
                             .px(px(14.))
-                            .pr(px(14. + crate::platform::caption::room().right))
+                            .pr(px(14. + bay_platform::caption::room().right))
                             .flex()
                             .items_center()
                             .gap(px(12.))
@@ -1267,7 +1267,7 @@ impl Render for SettingsWindow {
                             })
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
-                                crate::platform::caption::on_titlebar_right_click,
+                                bay_platform::caption::on_titlebar_right_click,
                             )
                             .child(self.back_forward(&theme, cx))
                             .child(
@@ -1333,7 +1333,7 @@ fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
         .map(|items| {
             items
                 .into_iter()
-                .filter(|item| crate::platform::capabilities::settings_pane(item.id))
+                .filter(|item| bay_platform::capabilities::settings_pane(item.id))
                 .collect()
         })
         .collect()
@@ -1342,6 +1342,6 @@ fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
 fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
     bay_runtime::settings_nav::find_settings(query)
         .into_iter()
-        .filter(|item| crate::platform::capabilities::settings_pane(&item.pane))
+        .filter(|item| bay_platform::capabilities::settings_pane(&item.pane))
         .collect()
 }

@@ -36,7 +36,7 @@ layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code 
 | `core` | Portable data work: parsing, formats, crypto, list bookkeeping, the store. No GPUI, no async runtime, no network, no clock. The host gives results, time and unlocked secrets. A crate may read and write its own files in a folder the host names. | bay-core, bay-state, bay-theme, bay-sync, bay-sync-protocol, bay-adblock, bay-lists, bay-import, bay-plugins, bay-live |
 | `platform` | The OS and the engine, kept thin: the engine's interface and its NNCore/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
 | `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side. Deterministic and tested against the store alone. | bay-runtime, bay-sync-engine, bay-dev |
-| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-widgets, bay-platform |
+| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-settings, bay-widgets, bay-platform |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
 | `tools` | Command-line programs. | bay-cli, uniffi-bindgen, xtask |
 
@@ -104,3 +104,5 @@ are therefore not unit-tested. Their engine-free code runs in each crate's `test
   That interface would cover the store, the windows, the engine handle and a way to queue work for one feature.
   Until then, code that needs neither GPUI nor `Shell` should go in `bay-runtime` (portable) or `bay-widgets` (GPUI
   building blocks), not bay-app.
+  Settings shows the way out: bay-settings reaches the app only through its `SettingsHost` trait, and the app's
+  features add their panes and sections to it from bay-app's `settings_host`.

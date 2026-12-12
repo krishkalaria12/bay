@@ -7,12 +7,10 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::settings::controls::push_button as button;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{
-    group, row, section_header, set_setting, setting_toggle, switch_row,
-};
-use crate::settings::{Host, Place, SettingsWindow};
+use crate::controls::push_button as button;
+use crate::controls::text_in;
+use crate::controls::{group, row, section_header, set_setting, setting_toggle, switch_row};
+use crate::{Host, Place, SettingsWindow};
 
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
 fn turned_off(host: &Host, theme: &Theme) -> Vec<AnyElement> {
@@ -41,7 +39,7 @@ pub(super) fn advanced(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let show_import = !crate::settings::controls::setting_on(&host, "hideBookmarksBarImport", cx);
+    let show_import = !crate::controls::setting_on(&host, "hideBookmarksBarImport", cx);
     let open_page = |id: &'static str, title: &'static str, page: &'static str| {
         let host = host.clone();
         button(id, title, false, theme)

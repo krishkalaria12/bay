@@ -9,13 +9,11 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{
-    group, row, section_header, set_setting, setting_toggle, switch_row,
-};
-use crate::settings::focus_ring::toggled;
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::text_in;
+use crate::controls::{group, row, section_header, set_setting, setting_toggle, switch_row};
+use crate::focus_ring::toggled;
 
 const CLEAN_UP_CHOICES: [(&str, &str); 4] = [
     ("12", "12 hours"),
@@ -101,7 +99,7 @@ pub(super) fn tabs(
                 ),
             ],
         ),
-        crate::settings::note::header(
+        crate::note::header(
             theme,
             "Tab groups",
             "Apple's on-device model sorts your tabs by topic. Nothing leaves this Mac.",
@@ -155,10 +153,10 @@ pub(super) fn tabs(
                 site,
                 None,
                 Some(
-                    crate::settings::controls::button(
+                    crate::controls::button(
                         SharedString::from(format!("awake-remove-{site}")),
                         "Remove",
-                        crate::settings::controls::ButtonKind::Link,
+                        crate::controls::ButtonKind::Link,
                         None,
                         true,
                         theme,
@@ -180,16 +178,16 @@ pub(super) fn tabs(
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().child(crate::settings::controls::field_box(
-                theme,
-                &view.awake_field,
-                None,
-            )))
             .child(
-                crate::settings::controls::button(
+                div()
+                    .flex_1()
+                    .child(crate::controls::field_box(theme, &view.awake_field, None)),
+            )
+            .child(
+                crate::controls::button(
                     "awake-add",
                     "Add",
-                    crate::settings::controls::ButtonKind::Default,
+                    crate::controls::ButtonKind::Default,
                     None,
                     typed,
                     theme,

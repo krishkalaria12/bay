@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::settings::controls::{group, icon_row, row, section_header, switch_row, toggle};
-use crate::settings::focus_ring::{Focus, toggled};
-use crate::settings::{Host, SettingsWindow};
+use crate::controls::{group, icon_row, row, section_header, switch_row, toggle};
+use crate::focus_ring::{Focus, toggled};
+use crate::{Host, SettingsWindow};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
@@ -209,7 +209,7 @@ fn blocker_steps(steps: Vec<(&'static str, Value)>, cx: &mut Context<SettingsWin
     cx.spawn(async move |this, cx| {
         for (command, args) in steps {
             let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-            crate::platform::privacy::content_blocker(command, args, move |a| {
+            bay_platform::privacy::content_blocker(command, args, move |a| {
                 let _ = tx.send(a);
             });
             if rx.await.map_or(true, |a| a.get("error").is_some()) {
@@ -358,10 +358,10 @@ fn own_filters(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ready = state.is_some();
-    let add = crate::settings::controls::button(
+    let add = crate::controls::button(
         "add-list",
         "Add List…",
-        crate::settings::controls::ButtonKind::Default,
+        crate::controls::ButtonKind::Default,
         Some("plus"),
         ready,
         theme,
@@ -386,7 +386,7 @@ fn own_filters(
         let (id, on, url) = (l.id.clone(), l.enabled, l.url.clone().unwrap_or_default());
         let check = {
             let id = id.clone();
-            crate::settings::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
+            crate::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
                 .aria_label(SharedString::from(l.title.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)))
         };
@@ -547,7 +547,7 @@ fn secure_dns(
         .map_or("", |(_, t, _)| t);
     let this = cx.entity().downgrade();
     let current = dns.templates.clone();
-    let mut control = crate::settings::controls::pop_up("secure-dns", shown, 190., true, theme);
+    let mut control = crate::controls::pop_up("secure-dns", shown, 190., true, theme);
     if dns.managed {
         control = control.opacity(0.45);
     } else {
@@ -562,7 +562,7 @@ fn secure_dns(
                 .collect();
             let origin = window.window_handle();
             let (this, current, choice) = (this.clone(), current.clone(), choice.clone());
-            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+            bay_platform::menus::show(window, items, cx, move |answer, cx| {
                 let Ok(selection) = answer else { return };
                 let _ = origin.update(cx, |_, window, cx| {
                     let Some(next) = selection.filter(|c| *c != choice) else {

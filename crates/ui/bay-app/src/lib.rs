@@ -4,6 +4,7 @@
 //! invokes the app after engine startup. Native hosting is isolated in bay-platform (re-exported as
 //! `platform`); UI modules call capability adapters selected for each desktop, and `host_hooks` gives it the app's
 //! callbacks.
+//! The Settings window is bay-settings (used as `settings`); `settings_host` gives it the app and the app's own panes.
 
 mod adaptive_dark;
 mod app;
@@ -43,7 +44,6 @@ mod peek;
 mod plugins;
 mod profile_cleanup;
 mod prompts;
-mod settings;
 mod settings_host;
 mod sharing;
 mod sidebar;
@@ -60,6 +60,7 @@ mod updates;
 mod window;
 
 pub use bay_platform as platform;
+use bay_settings as settings;
 
 /// Runs the app on the process's main thread and returns Chromium's exit code after shutdown.
 ///

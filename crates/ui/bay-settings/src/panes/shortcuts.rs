@@ -14,11 +14,11 @@ use gpui::{
 
 use super::kit::{self, Choice, WARNING, description, push_button, rich_row};
 use super::pane_state::{RecordTarget, Recording};
-use crate::settings::Host;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, section_header, set_setting};
-use crate::settings::focus_ring::Focus;
+use crate::Host;
+use crate::SettingsWindow;
+use crate::controls::text_in;
+use crate::controls::{group, section_header, set_setting};
+use crate::focus_ring::Focus;
 
 /// The person's shortcuts, as the store has them.
 pub(super) fn overrides(host: &Host, cx: &App) -> Overrides {
@@ -109,9 +109,7 @@ pub(super) fn shortcut_field(
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
         .relative()
-        .child(crate::settings::controls::probe(format!(
-            "shortcut-{field_id}"
-        )))
+        .child(crate::controls::probe(format!("shortcut-{field_id}")))
         .min_w(px(110.))
         .h(px(24.))
         .px(px(8.))
@@ -318,7 +316,7 @@ pub(super) fn pane(
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().child(crate::settings::controls::search_field(theme, &query, cx)))
+            .child(div().flex_1().child(crate::controls::search_field(theme, &query, cx)))
             .child(filter_pop_up)
             .child(reset_all)
             .into_any_element(),

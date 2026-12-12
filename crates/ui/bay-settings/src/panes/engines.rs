@@ -1,7 +1,7 @@
 //! Settings › Engines (components/settings/panes/Engines.tsx): mode, default engine, site rules, protected video,
 //! switching preferences, WebKit warnings and passkey access.
 
-use crate::platform::webkit;
+use bay_platform::webkit;
 use bay_state::store::{CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, site_from_input};
 use bay_theme::Theme;
 use gpui::{
@@ -11,11 +11,9 @@ use serde_json::{Value, json};
 
 use super::kit::{self, Choice};
 use super::pane_state::EngineRuleSheet;
-use crate::settings::Host;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::{
-    group, icon_row, row, section_header, set_setting, setting_toggle, toggle,
-};
+use crate::Host;
+use crate::SettingsWindow;
+use crate::controls::{group, icon_row, row, section_header, set_setting, setting_toggle, toggle};
 
 const ENGINES: &[(&str, &str)] = &[(CHROMIUM, "Chromium"), (WEBKIT, "WebKit")];
 const MODES: &[(&str, &str)] = &[
@@ -181,10 +179,10 @@ pub(super) fn pane(
             ],
         ),
     ];
-    let add = crate::settings::controls::button(
+    let add = crate::controls::button(
         "engine-rule-add",
         "Add Rule…",
-        crate::settings::controls::ButtonKind::Default,
+        crate::controls::ButtonKind::Default,
         Some("plus"),
         automatic,
         theme,
@@ -311,7 +309,7 @@ pub(super) fn passkeys(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    if !crate::platform::capabilities::CURRENT.webkit_pages {
+    if !bay_platform::capabilities::CURRENT.webkit_pages {
         return None;
     }
     if !view.pane_state.asked_passkeys {
@@ -381,7 +379,7 @@ pub(super) fn passkeys(
             false,
             theme,
             |_, _| {
-                crate::platform::desktop::open_url(
+                bay_platform::desktop::open_url(
                     "x-apple.systempreferences:com.apple.preference.security",
                     |_| (),
                 );
@@ -406,13 +404,12 @@ pub(super) fn sheet(
             ("DevTools", "DevTools open only on Chromium pages."),
             ("Shared", "Tabs, history, bookmarks, passwords and settings are the same in both engines."),
         ].into_iter().map(|(title,text)| row(theme,title,Some(text),None)).collect();
-        let done =
-            crate::settings::controls::push_button("engine-differences-done", "Done", true, theme)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.pane_state.engine_differences = false;
-                    cx.notify();
-                }))
-                .into_any_element();
+        let done = crate::controls::push_button("engine-differences-done", "Done", true, theme)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.pane_state.engine_differences = false;
+                cx.notify();
+            }))
+            .into_any_element();
         return Some(kit::sheet(
             "engine-differences-sheet",
             460.,
@@ -463,7 +460,7 @@ pub(super) fn sheet(
         kit::labelled(
             theme,
             "Site",
-            crate::settings::controls::field_box(theme, &rule.site, None),
+            crate::controls::field_box(theme, &rule.site, None),
             None,
         ),
         div()
@@ -491,14 +488,15 @@ pub(super) fn sheet(
         .justify_end()
         .gap(px(8.))
         .child(
-            crate::settings::controls::push_button("engine-rule-cancel", "Cancel", false, theme)
-                .on_click(cx.listener(|view, _, _, cx| {
+            crate::controls::push_button("engine-rule-cancel", "Cancel", false, theme).on_click(
+                cx.listener(|view, _, _, cx| {
                     view.pane_state.engine_rule = None;
                     cx.notify();
-                })),
+                }),
+            ),
         )
         .child(
-            crate::settings::controls::push_button(
+            crate::controls::push_button(
                 "engine-rule-save",
                 if rule.editing.is_some() {
                     "Save"

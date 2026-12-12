@@ -5,14 +5,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::platform::{net, services};
 use base64::Engine as _;
+use bay_platform::{net, services};
 use bay_theme::Theme;
 use gpui::{AnyElement, Context, Image, ImageFormat, IntoElement, Styled, px};
 use serde_json::{Value, json};
 
-use crate::settings::Host;
-use crate::settings::SettingsWindow;
+use crate::Host;
+use crate::SettingsWindow;
 
 type Icons = HashMap<String, Option<Arc<Image>>>;
 thread_local! { static ICONS: RefCell<Icons> = RefCell::default(); }

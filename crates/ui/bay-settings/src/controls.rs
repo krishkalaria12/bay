@@ -12,8 +12,8 @@ use gpui::{
 };
 use serde_json::Value;
 
-use crate::settings::Host;
-use crate::settings::focus_ring::{Focus, toggled};
+use crate::Host;
+use crate::focus_ring::{Focus, toggled};
 
 thread_local! {
     /// The setting the sidebar's search chose, by title, and where its row was last drawn (useSearchHighlight).
@@ -521,7 +521,7 @@ pub fn pop_up_control(
                 })
                 .collect();
             let (chosen, current) = (chosen.clone(), current.clone());
-            crate::platform::menus::show(window, items, cx, move |answer, cx| {
+            bay_platform::menus::show(window, items, cx, move |answer, cx| {
                 if let Ok(Some(choice)) = answer
                     && choice != current
                 {

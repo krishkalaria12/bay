@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 
 use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::{group, icon_row, row, toggle};
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::{group, icon_row, row, toggle};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// Add Address, or a saved one edited (AddressSheet).
@@ -617,11 +617,7 @@ fn address_sheet(
                 theme,
                 title,
                 None,
-                Some(crate::settings::controls::field_box(
-                    theme,
-                    field,
-                    Some(250.),
-                )),
+                Some(crate::controls::field_box(theme, field, Some(250.))),
             )
         })
         .collect();
@@ -727,7 +723,7 @@ fn card_sheet(
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(crate::settings::controls::field_box(
+                .child(crate::controls::field_box(
                     theme,
                     field,
                     Some(if saved.is_some() { 222. } else { 250. }),
@@ -814,11 +810,7 @@ fn card_sheet(
                         theme,
                         "Name on Card",
                         None,
-                        Some(crate::settings::controls::field_box(
-                            theme,
-                            &sheet.name,
-                            Some(250.),
-                        )),
+                        Some(crate::controls::field_box(theme, &sheet.name, Some(250.))),
                     ),
                     row(
                         theme,

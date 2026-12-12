@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 
 use super::data::{self, ask};
 use super::kit::{self, Kind};
-use crate::settings::Host;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::{group, row, section_header, toggle};
+use crate::Host;
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::{group, row, section_header, toggle};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// The space's extensions are read when the pane first shows them, and followed from then on.
@@ -222,7 +222,7 @@ pub(super) fn pane(
             div()
                 .w(px(210.))
                 .overflow_hidden()
-                .child(crate::settings::controls::field_box(theme, &field, None)),
+                .child(crate::controls::field_box(theme, &field, None)),
         )
         .child(
             kit::button("add-extension-link", "Add", Kind::Default, can_add, theme).when(
@@ -293,10 +293,10 @@ fn details(
         .mt(px(18.))
         .flex()
         .child(
-            crate::settings::controls::button(
+            crate::controls::button(
                 "extensions-back",
                 "All Extensions",
-                crate::settings::controls::ButtonKind::Link,
+                crate::controls::ButtonKind::Link,
                 Some("chevron.left"),
                 true,
                 theme,

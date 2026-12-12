@@ -2,7 +2,7 @@
 //! pinned calendar's preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in
 //! live.json (activity/activityStore.ts), beside the live folders.
 
-use crate::platform::calendar::{self as system_calendar, CalendarAccess};
+use bay_platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_runtime::live_doc::{self, ALERT_LEADS, CalendarSettings};
 use bay_theme::Theme;
 use bay_widgets::color;
@@ -13,20 +13,20 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice, push_button, rich_row};
-use crate::settings::SettingsWindow;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, row, section_header, setting_toggle, toggle};
-use crate::settings::focus_ring::{Focus, toggled};
+use crate::SettingsWindow;
+use crate::controls::text_in;
+use crate::controls::{group, row, section_header, setting_toggle, toggle};
+use crate::focus_ring::{Focus, toggled};
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
-    let dir = crate::platform::data_dir()?;
+    let dir = bay_platform::data_dir()?;
     dir.read(live_doc::LIVE_DOC).ok().flatten()
 }
 
 /// Writes live.json whole (nothing without a data folder).
 pub(super) fn write_live(text: &str) {
-    if let Some(dir) = crate::platform::data_dir()
+    if let Some(dir) = bay_platform::data_dir()
         && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
     {
         eprintln!("bay: live.json couldn't be saved: {error}");
@@ -93,7 +93,7 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
             false,
             theme,
             |_, _| {
-                crate::platform::desktop::open_url(
+                bay_platform::desktop::open_url(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
                     |_| (),
                 );

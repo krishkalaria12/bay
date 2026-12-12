@@ -10,13 +10,11 @@ use gpui::{
 use serde_json::Value;
 
 use super::engine_icons::render as site_icon;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::push_button as button;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{
-    group, pop_up_row, row, section_header, set_setting, setting_toggle,
-};
+use crate::SettingsWindow;
+use crate::controls::centered;
+use crate::controls::push_button as button;
+use crate::controls::text_in;
+use crate::controls::{group, pop_up_row, row, section_header, set_setting, setting_toggle};
 
 /// Settings › Search (SearchPane): shortcut style, the default engine, custom engines and common shortcuts,
 /// suggestions and the calculator.
@@ -122,10 +120,10 @@ pub(super) fn search(
         } else {
             let (host, id) = (host.clone(), e.id.clone());
             controls.child(
-                crate::settings::controls::button(
+                crate::controls::button(
                     SharedString::from(format!("engine-default-{}", e.id)),
                     "Make Default",
-                    crate::settings::controls::ButtonKind::Default,
+                    crate::controls::ButtonKind::Default,
                     None,
                     !extensions_default,
                     theme,
@@ -138,7 +136,7 @@ pub(super) fn search(
                 }),
             )
         };
-        crate::settings::controls::icon_row(
+        crate::controls::icon_row(
             theme,
             site_icon(
                 &host,
@@ -169,10 +167,10 @@ pub(super) fn search(
             field("extensionId"),
             field("extensionName"),
         );
-        let manage = crate::settings::controls::button(
+        let manage = crate::controls::button(
             "search-manage-extension",
             "Manage",
-            crate::settings::controls::ButtonKind::Default,
+            crate::controls::ButtonKind::Default,
             None,
             true,
             theme,
@@ -181,10 +179,10 @@ pub(super) fn search(
             view.nav.go("extensions", None);
             cx.notify();
         }));
-        let disable = crate::settings::controls::button(
+        let disable = crate::controls::button(
             "search-disable-extension",
             "Disable",
-            crate::settings::controls::ButtonKind::Default,
+            crate::controls::ButtonKind::Default,
             None,
             true,
             theme,
@@ -193,7 +191,7 @@ pub(super) fn search(
             let host = view.host.clone();
             move |_, _, cx| host.set_extension_enabled(&profile, &id, false, cx)
         });
-        built_in.insert(0, crate::settings::controls::icon_row(
+        built_in.insert(0, crate::controls::icon_row(
             theme,
             centered().size(px(18.)).flex_none()
                 .child(Icon::new("puzzlepiece.extension").size(13.).color(color(form.accent))).into_any_element(),
@@ -227,7 +225,7 @@ pub(super) fn search(
                 format!("{keyword} → Tab → query")
             };
             let icon = site_icon(&host, &format!("https://{site}"), theme, cx);
-            crate::settings::controls::icon_row(
+            crate::controls::icon_row(
                 theme,
                 icon,
                 name,
@@ -290,10 +288,10 @@ pub(super) fn search(
                 "Configure shortcuts here for either mode. Type a shortcut and press Tab to search a site directly."
             }),
             vec![
-                crate::settings::controls::button(
+                crate::controls::button(
                     "engine-add",
                     "Add…",
-                    crate::settings::controls::ButtonKind::Default,
+                    crate::controls::ButtonKind::Default,
                     Some("plus"),
                     true,
                     theme,

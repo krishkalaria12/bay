@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use super::kit::{self, Choice, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
-use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::SettingsWindow;
+use crate::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
 /// Opens the rule editor on a rule, or empty to add one (showRuleEditor).
 fn open_rule_sheet(
@@ -245,13 +245,13 @@ pub(super) fn rule_sheet(
         kit::labelled(
             theme,
             label,
-            crate::settings::controls::field_box(theme, &sheet.pattern, None),
+            crate::controls::field_box(theme, &sheet.pattern, None),
             Some(help),
         ),
         kit::labelled(
             theme,
             "From app, optional",
-            crate::settings::controls::field_box(theme, &sheet.source_app, None),
+            crate::controls::field_box(theme, &sheet.source_app, None),
             Some(
                 "Use the app's bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
             ),
@@ -285,14 +285,15 @@ pub(super) fn rule_sheet(
             })
             .child(div().flex_1())
             .child(
-                crate::settings::controls::push_button("rule-cancel", "Cancel", false, theme)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                crate::controls::push_button("rule-cancel", "Cancel", false, theme).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.pane_state.rule_sheet = None;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
             .child(
-                crate::settings::controls::push_button(
+                crate::controls::push_button(
                     "rule-save",
                     if editing { "Save" } else { "Add" },
                     true,
@@ -390,7 +391,7 @@ fn link_rules(
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
-                crate::settings::controls::push_button(
+                crate::controls::push_button(
                     SharedString::from(format!("rule-edit-{id}")),
                     "Edit…",
                     false,
@@ -403,10 +404,10 @@ fn link_rules(
             ],
         ));
     }
-    let add = crate::settings::controls::button(
+    let add = crate::controls::button(
         "rule-add",
         "Add…",
-        crate::settings::controls::ButtonKind::Default,
+        crate::controls::ButtonKind::Default,
         Some("plus"),
         true,
         theme,
@@ -458,7 +459,7 @@ fn little_bay(
                     cx,
                     move |_, combo, cx| {
                         let code = if combo.key.chars().count() == 1 {
-                            crate::platform::desktop::key_code(&combo.key)
+                            bay_platform::desktop::key_code(&combo.key)
                         } else {
                             bay_runtime::shortcuts::mac_key_code(&combo.key)
                         };
@@ -564,7 +565,7 @@ pub(super) fn pane(
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
     let mut out = link_rules(view, theme, cx);
-    if crate::platform::capabilities::CURRENT.little_bay_global {
+    if bay_platform::capabilities::CURRENT.little_bay_global {
         out.extend(little_bay(view, theme, cx));
     }
     out.extend([
