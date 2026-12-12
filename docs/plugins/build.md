@@ -1,5 +1,67 @@
 # Build a desktop plugin
 
+## Start with the CLI
+
+Run these commands in a terminal with Bay's CLI installed. They work offline.
+
+```sh
+bay plugins init demo
+cd demo
+bay plugins check dist
+bay plugins test dist --command hello --input '"Ada"'
+```
+
+The last command reports `{"message":"Hello, Ada!","count":1}` in its `result` field.
+Run it again and the count starts at one because each test uses a new temporary profile.
+The project includes the TypeScript declarations, a JSON schema, a method catalog and
+a short API guide. Use `--id my-plugin` if the folder name is unsuitable. The destination
+must be new or empty. Run `bay plugins build` after editing the source and `tsc -p .`
+to check the types if you have TypeScript installed.
+
+Without `--command`, the test executes startup and simulated picker callbacks. With
+`--command`, it also invokes the named command with `{source: "cli", input}`. The command
+must be declared in the manifest, require no page and have a matching named `cli.command`
+grant. Command tests receive no user activation. A JSON input can be up to 32 KiB and
+defaults to null. Browser and network APIs remain unavailable. A secrets grant suppresses
+logs, command results and detailed errors. For exceptions with a QuickJS location,
+the CLI resolves the adjacent build map to a source file, line and column. A missing,
+invalid or oversized map falls back to the generated location.
+
+## Manage plugins on the desktop
+
+Enable local command control in Bay and run these commands from the generated project.
+
+```sh
+bay plugins dev dist
+bay plugins list
+bay plugins run demo:hello --input '"Ada"'
+```
+
+Approve the development folder in Bay, then rebuild after edits. Only the registered
+package folder is watched. The list shows the source, enabled state, exported commands
+and development status. The desktop keeps plugin storage between calls. A command name
+is always `plugin-id:command`. The CLI sends JSON to the desktop over its authenticated
+local control connection. It never evaluates the input as program text. The `BAY_DATA_DIR`
+environment variable selects a different Bay data directory. Remote debugging endpoints
+are ignored for plugin management.
+
+| Command | Desktop request |
+| --- | --- |
+| `bay plugins install dist` | Review a local package |
+| `bay plugins update dist` | Review a replacement local package |
+| `bay plugins remove demo` | Request removal |
+| `bay plugins catalog` | List available catalog entries |
+| `bay plugins install --catalog ID` | Install a catalog entry |
+| `bay plugins update --catalog ID` | Check the catalog for a replacement |
+| `bay plugins update --catalog ID --url https://example.org/release.json` | Verify remote signed metadata and its payload |
+| `bay plugins install --catalog ID release.json` | Verify local signed metadata and its sibling payload. The same syntax works with `update`. |
+
+Use the ID from the catalog for signed releases. A queued request may still need consent.
+Check the prompt in Bay and confirm the outcome with `bay plugins list`. Local folders
+always go through review. Signed updates that expand access also need approval.
+
+## Create a minimal project by hand
+
 Put a v2 `manifest.json` alongside `main.ts`, `main.tsx` or `main.js`. The manifest's `main`
 names the **compiled JavaScript**, defaulting to `main.js`. For example, save the following manifest
 in a folder named `demo`.

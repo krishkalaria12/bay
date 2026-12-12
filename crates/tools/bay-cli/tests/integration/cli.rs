@@ -355,3 +355,228 @@ fn plugin_build_defaults_to_native_tsx_and_includes_only_declared_page_assets() 
     std::fs::write(dist.join("page/script.js"), "edited").unwrap();
     assert!(!build().status.success());
 }
+
+#[test]
+fn plugin_init_builds_a_self_contained_project_and_tests_an_isolated_command() {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("demo");
+    let dir = root.to_str().unwrap();
+    let created = bay(&["plugins", "init", dir]);
+    assert!(created.status.success(), "{created:?}");
+    for path in [
+        "sdk/index.d.ts",
+        "sdk/runtime.d.ts",
+        "sdk/manifest.schema.json",
+        "sdk/host-methods.json",
+        "README.md",
+        "tsconfig.json",
+        "dist/main.js",
+        "dist/main.js.map",
+    ] {
+        assert!(root.join(path).is_file(), "{path}");
+    }
+    assert!(!root.join("dist/sdk").exists());
+    let dist = root.join("dist");
+    let folder = dist.to_str().unwrap();
+    assert!(bay(&["plugins", "check", folder]).status.success());
+    let test = |name, input| {
+        bay(&[
+            "plugins",
+            "test",
+            folder,
+            "--command",
+            name,
+            "--input",
+            input,
+        ])
+    };
+    for _ in 0..2 {
+        let output = test("hello", r#""Ada""#);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["result"], json!({"message":"Hello, Ada!","count":1}));
+    }
+    assert!(!test("hello", "invalid").status.success());
+    assert!(!test("other", "null").status.success());
+    let source = "import { run } from './action';\nbay.commands.on('hello',run);";
+    std::fs::write(root.join("main.ts"), source).unwrap();
+    std::fs::write(
+        root.join("action.ts"),
+        "export function run(): never {\n  throw new Error('test failure');\n}",
+    )
+    .unwrap();
+    assert!(!bay(&["plugins", "init", dir]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("main.ts")).unwrap(),
+        source
+    );
+    assert!(bay(&["plugins", "build", dir]).status.success());
+    let output = test("hello", "null");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["error"].as_str().unwrap().contains("action.ts:2:"),
+        "{report}"
+    );
+    std::fs::write(dist.join("main.js.map"), "bad map").unwrap();
+    let output = test("hello", "null");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["error"].as_str().unwrap().contains("main.js:"),
+        "{report}"
+    );
+}
+
+#[test]
+fn plugin_host_rejects_invalid_input_before_looking_for_the_desktop() {
+    for args in [
+        &["run", "bad"][..],
+        &["run", "demo:cmd;foo"],
+        &["run", "demo:hello", "--input", "!"],
+        &[
+            "update",
+            "--catalog",
+            "demo",
+            "--url",
+            "http://example.org/update",
+        ],
+        &["remove", "/tmp/demo"],
+    ] {
+        let output = bay(&[&["plugins"][..], args].concat());
+        assert_eq!(output.status.code(), Some(1), "{args:?} {output:?}");
+    }
+    assert_eq!(bay(&["plugins", "list"]).status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn plugin_host_uses_one_authenticated_connection_and_preserves_json_input() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use std::os::unix::fs::PermissionsExt;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+    let root = tempfile::tempdir().unwrap();
+    let control = bay_cli::endpoint::chromium_root(root.path()).join("BayControl.json");
+    std::fs::create_dir_all(control.parent().unwrap()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let manifest = json!({"port":listener.local_addr().unwrap().port(),"browser":"/devtools/browser/test","token":"0000000000000000","pid":std::process::id()});
+    std::fs::write(&control, manifest.to_string()).unwrap();
+    std::fs::set_permissions(control, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let input = json!({"text":"$(echo hi); ' \" \n","nested":[1,true]});
+    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_bay"));
+    process
+        .args([
+            "plugins",
+            "run",
+            "demo:hello",
+            "--input",
+            &input.to_string(),
+        ])
+        .env("BAY_DATA_DIR", root.path())
+        .env("BAY_CDP_URL", "ws://127.0.0.1:1/devtools/browser/wrong");
+    let server = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        for (params, result) in [
+            (
+                json!({"op":"run","args":{"id":"demo","command":"hello","input":input}}),
+                json!({"pending":"first"}),
+            ),
+            (json!({"poll":"first"}), json!({"pending":"first"})),
+            (json!({"poll":"first"}), json!({"value":input})),
+        ] {
+            let request: Value =
+                serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap())
+                    .unwrap();
+            assert_eq!(request["method"], "Bay.plugins");
+            assert_eq!(request["params"], params);
+            let reply = json!({"id":request["id"],"result":result});
+            socket
+                .send(Message::Text(reply.to_string().into()))
+                .await
+                .unwrap();
+        }
+        let _ = socket.next().await;
+    };
+    let (output, ()) = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        tokio::join!(process.output(), server)
+    })
+    .await
+    .unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        input
+    );
+}
+
+#[test]
+fn scratch_commands_require_export_and_hide_private_results() {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let run = |manifest: &Value| {
+        std::fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        bay(&[
+            "plugins",
+            "test",
+            root.to_str().unwrap(),
+            "--command",
+            "hello",
+        ])
+    };
+    let mut manifest = json!({
+        "manifestVersion":2,"apiVersion":1,"id":"demo","name":"Demo","version":"1",
+        "contributes":{"commands":[{"id":"hello","title":"Hello"}]},
+        "capabilities":[{"kind":"clipboard","scope":{"type":"clipboard","access":"read"}}]
+    });
+    std::fs::write(
+        root.join("main.js"),
+        "bay.commands.on('hello', () => bay.clipboard.read());",
+    )
+    .unwrap();
+    assert!(!run(&manifest).status.success());
+    manifest["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"cli.command","scope":{"type":"named","name":"hello"}}));
+    manifest["contributes"]["commands"][0]["needs"] = json!("page");
+    assert!(!run(&manifest).status.success());
+    manifest["contributes"]["commands"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("needs");
+    let output = run(&manifest);
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("unavailable in scratch mode")
+    );
+    manifest["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"secrets","scope":{"type":"named","name":"key"}}));
+    for (code, success) in [
+        ("return 'private-command-data';", true),
+        ("throw Error('private-command-data');", false),
+    ] {
+        std::fs::write(
+            root.join("main.js"),
+            format!(
+                "bay.commands.on('hello', () => {{console.log('private-command-data'); {code} }});"
+            ),
+        )
+        .unwrap();
+        let output = run(&manifest);
+        assert_eq!(output.status.success(), success, "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!report.to_string().contains("private-command-data"));
+        assert!(report.get("location").is_none());
+        assert!(report.get("result").is_none());
+    }
+}

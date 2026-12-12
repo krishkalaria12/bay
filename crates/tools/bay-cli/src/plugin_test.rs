@@ -96,19 +96,73 @@ impl Profile<'_> {
     }
 }
 
-pub async fn run(folder: &Path) -> Result<Report, String> {
+/// Read the adjacent map from the same checked package. Never load the URL in
+/// sourceMappingURL or resolve source paths against the local filesystem.
+fn original_position(
+    folder: &Path,
+    package: &bay_plugins::files::Package,
+    line: u32,
+    column: u32,
+) -> Option<String> {
+    let path = format!("{}.map", package.manifest.main);
+    let maps = bay_plugins::files::checked_assets(folder, package, &[path.clone()].into()).ok()?;
+    let bytes = maps.get(&path)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let map = oxc_sourcemap::SourceMap::from_json_string(std::str::from_utf8(bytes).ok()?).ok()?;
+    let token = map
+        .lookup_cursor()
+        .lookup_token(line.checked_sub(1)?, column.checked_sub(1)?)?;
+    let source = map.get_source(token.get_source_id()?)?;
+    if !bay_plugins::manifest::valid_path(source) || source.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!(
+        "{source}:{}:{}",
+        token.get_src_line().checked_add(1)?,
+        token.get_src_col().checked_add(1)?
+    ))
+}
+
+pub async fn run(
+    folder: &Path,
+    command: Option<&str>,
+    raw: Option<&str>,
+) -> Result<Report, String> {
     let (package, source) =
         bay_plugins::files::checked_entry(folder, MAX_SOURCE).map_err(|e| e.0)?;
     if package.manifest.manifest_version != 2 {
         return Err("scratch tests require v2; use the existing sandbox for v1".into());
     }
+    let manifest = &package.manifest;
+    let mut invocation = if let Some(id) = command {
+        if !manifest
+            .contributes
+            .commands
+            .iter()
+            .any(|c| c.id == id && !c.page)
+            || !manifest.capabilities.iter().flatten().any(|g| {
+                g.kind == Kind::CliCommand && matches!(&g.scope,Scope::Named{name} if name==id)
+            })
+        {
+            return Err(
+                "Command requires a declared, page-independent command and its cli.command grant"
+                    .into(),
+            );
+        }
+        let input = crate::plugin_host::input(raw)?;
+        Some(json!({"kind":"command","id":id,"args":{"source":"cli","input":input}}))
+    } else {
+        None
+    };
     let profile = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut services = Profile {
         manifest: &package.manifest,
         picker: None,
-        // Starting a test simulates one user command. Generated events cannot
-        // open further pickers or reach even the simulated clipboard.
-        activated: true,
+        // Startup-only tests simulate one user gesture. Exported CLI commands
+        // and picker callbacks never have activation, even during startup.
+        activated: command.is_none(),
         disk: Disk::new(
             profile.path().join("PluginData"),
             &package.manifest.id,
@@ -162,6 +216,13 @@ pub async fn run(folder: &Path) -> Result<Report, String> {
                     .to_string();
                     continue;
                 }
+                if report.error.is_none()
+                    && let Some(turn) = invocation.take()
+                {
+                    services.activated = false;
+                    request = turn.to_string();
+                    continue;
+                }
                 if package
                     .manifest
                     .capabilities
@@ -170,9 +231,18 @@ pub async fn run(folder: &Path) -> Result<Report, String> {
                     .any(|c| c.kind == Kind::Secrets)
                 {
                     report.logs.clear();
+                    report.result = Value::Null;
+                    report.location = None;
                     report.error = report
                         .error
                         .map(|_| "Plugin failed (private diagnostics)".into());
+                }
+                if let Some(error) = report.error.as_mut()
+                    && let Some((line, column)) = report.location
+                {
+                    let position = original_position(folder, &package, line, column)
+                        .unwrap_or_else(|| format!("{}:{line}:{column}", package.manifest.main));
+                    *error = format!("{error} ({position})");
                 }
                 break report;
             };

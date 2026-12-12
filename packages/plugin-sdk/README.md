@@ -43,3 +43,7 @@ modes. The `root` slot requires `ui.replace`. Dialogs and quick picks return a r
 Register `bay.ui.onResult(({id, value}) => { ... })` before opening a prompt to receive
 the decision in a later event. Shortcuts bind a declared command to a granted chord
 such as `ctrl-alt-shift-k`. The final key must be a lowercase ASCII letter.
+
+Live tab viewports can show the active tab or every pane in the current split. A web surface
+uses a sandboxed frame with an exact HTTPS origin covered by an `embed` grant. HTTP loopback
+origins are excluded. Keep these surfaces on the root outside lists, with at most three per view.

@@ -90,11 +90,25 @@ impl<R: BufRead, W: Write> Bridge<R, W> {
     }
 }
 
-fn js_error(ctx: &Ctx<'_>, error: rquickjs::Error) -> String {
+fn js_error(
+    ctx: &Ctx<'_>,
+    error: rquickjs::Error,
+    location: Option<&mut Option<(u32, u32)>>,
+) -> String {
     if !error.is_exception() {
         return error.to_string();
     }
     let thrown = ctx.catch();
+    if let Some(location) = location
+        && let Some(stack) = thrown.as_exception().and_then(|e| e.stack())
+    {
+        // Keep only the first plugin frame. Never forward the bootstrap stack.
+        *location = stack.lines().find_map(|line| {
+            let (_, coordinates) = line.split_once("main.js:")?;
+            let mut fields = coordinates.split(|c: char| !c.is_ascii_digit());
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+        });
+    }
     let text = thrown
         .as_exception()
         .and_then(|e| e.message())
@@ -186,6 +200,7 @@ fn run(
             }
         })));
         let mut fatal = false;
+        let mut location = None;
         let result = context.with(|ctx| -> Result<Value, String> {
             let promise = if starting {
                 let Value::String(source) = turn["source"].take() else {
@@ -204,7 +219,7 @@ fn run(
             .map_err(|e| {
                 // A failed dispatch can leave jobs queued without a completion promise.
                 fatal = true;
-                js_error(&ctx, e)
+                js_error(&ctx, e, scratch.then_some(&mut location))
             })?;
             let result = if starting {
                 promise.finish::<()>().map(|()| "null".to_owned())
@@ -216,7 +231,7 @@ fn run(
                     fatal = true;
                     "unresolved plugin promise".into()
                 } else {
-                    js_error(&ctx, e)
+                    js_error(&ctx, e, scratch.then_some(&mut location))
                 }
             });
             // Drain even after a thrown handler. Queued jobs must not run under the next
@@ -266,6 +281,8 @@ fn run(
         if scratch {
             elapsed += started.elapsed();
             let report = crate::scratch::Report {
+                result: value,
+                location,
                 logs: channel.logs.clone(),
                 truncated: channel.truncated,
                 error,

@@ -1,6 +1,8 @@
 //! `bay`: the command's argument tree and how each command ends.
 
 mod plugin_build;
+mod plugin_host;
+mod plugin_init;
 mod plugin_network;
 mod plugin_test;
 use std::io::{IsTerminal, Read};
@@ -54,7 +56,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// build, check or test plugin packages offline
+    /// create and test plugins offline, or manage plugins in the running desktop app
     Plugins {
         #[command(subcommand)]
         command: PluginsCommand,
@@ -78,6 +80,16 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PluginsCommand {
+    /// create a v2 TypeScript project with local types, schema and a runnable example
+    Init {
+        #[arg(default_value = ".")]
+        folder: std::path::PathBuf,
+        /// plugin identifier (defaults to the directory name)
+        #[arg(long)]
+        id: Option<String>,
+    },
+    #[command(flatten)]
+    Host(plugin_host::Command),
     /// compile a v2 plugin with TypeScript or TSX into a self-contained dist folder
     Build {
         #[arg(default_value = ".")]
@@ -90,6 +102,12 @@ enum PluginsCommand {
     Test {
         #[arg(default_value = ".")]
         folder: std::path::PathBuf,
+        /// run a declared, page-independent command after startup
+        #[arg(long)]
+        command: Option<String>,
+        /// JSON value passed to the command as input
+        #[arg(long, requires = "command")]
+        input: Option<String>,
     },
     /// check manifest versions, declared access, paths and contribution references
     Check {
@@ -330,6 +348,21 @@ fn run(args: &[String]) -> i32 {
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
         Command::Plugins {
+            command: PluginsCommand::Host(command),
+        } => block_on(plugin_host::run(command)),
+        Command::Plugins {
+            command: PluginsCommand::Init { folder, id },
+        } => match plugin_init::create(&folder, id.as_deref()) {
+            Ok(id) => {
+                say(&format!(
+                    "Created {id} in {}. From there, run bay plugins test dist --command hello.",
+                    folder.display()
+                ));
+                0
+            }
+            Err(error) => fail(1, &format!("bay plugins init: {error}")).status,
+        },
+        Command::Plugins {
             command: PluginsCommand::Build { folder, entry },
         } => match plugin_build::build(&folder, entry.as_deref()) {
             Ok(path) => {
@@ -339,9 +372,14 @@ fn run(args: &[String]) -> i32 {
             Err(error) => fail(1, &format!("bay plugins build: {error}")).status,
         },
         Command::Plugins {
-            command: PluginsCommand::Test { folder },
+            command:
+                PluginsCommand::Test {
+                    folder,
+                    command,
+                    input,
+                },
         } => block_on(async {
-            match plugin_test::run(&folder).await {
+            match plugin_test::run(&folder, command.as_deref(), input.as_deref()).await {
                 Ok(report) => {
                     say(&serde_json::json!(report).to_string());
                     i32::from(report.error.is_some())
