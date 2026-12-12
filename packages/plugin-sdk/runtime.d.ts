@@ -115,7 +115,96 @@ export interface Resources {
   };
 }
 
+export type ViewColor = "text" | "muted" | "accent" | "success" | "warning" | "danger";
+type Common = { key?: string; color?: ViewColor; animate?: "fade" | "pulse" };
+type Widget = { label: string; active?: boolean; detail?: string; action?: Handler<null> };
+type Shape = { type: "rect" | "circle"; x: number; y: number; width: number; height: number; color: ViewColor };
+type Fields = {
+  input: { label: string; value?: string; placeholder?: string; action: Handler<string> };
+  toggle: { label: string; checked?: boolean; action: Handler<boolean> };
+  image: { label: string; data: Base64; width: number; height: number };
+  canvas: { width: number; height: number; shapes: Shape[] };
+  viewport: { tabId: string };
+  web: { url: string };
+};
+type Layout = "row" | "column" | "list";
+type WidgetType = "tab" | "tile" | "group" | "folder" | "hover";
+export type NativeView = Common &
+  (
+    | { type: Layout; children: NativeView[] }
+    | { type: "text" | "markdown"; text: string }
+    | ({ type: WidgetType } & Widget)
+    | ({ type: "button"; action: Handler<null> } & Widget)
+    | { [K in keyof Fields]: { type: K } & Fields[K] }[keyof Fields]
+  );
+type TextContent = string | number | (string | number)[];
+type LabelOrChildren = { label: string; children?: never } | { children: TextContent; label?: never };
+type TextOrChildren = { text: string; children?: never } | { children: TextContent; text?: never };
+type Child = NativeView | null | boolean | undefined | Child[];
+type Tags = {
+  [K in Layout]: Common & { children?: Child };
+} & {
+  [K in WidgetType]: Common & Widget;
+} & {
+  [K in keyof Fields]: Common & Fields[K];
+} & {
+  text: Common & TextOrChildren;
+  markdown: Common & TextOrChildren;
+  button: Common & Omit<Widget, "label" | "action"> & LabelOrChildren & { action: Handler<null> };
+};
+type Slot = "left" | "right" | "top" | "bottom";
+type Mount = { view: NativeView; windowId?: string } & ({ slot: Slot; mode: "replace" | "append" } | { slot: "root"; mode: "replace" });
+export type DialogResult = { id: number; value: string | boolean | null };
+type ShortcutKey =
+  | "a"
+  | "b"
+  | "c"
+  | "d"
+  | "e"
+  | "f"
+  | "g"
+  | "h"
+  | "i"
+  | "j"
+  | "k"
+  | "l"
+  | "m"
+  | "n"
+  | "o"
+  | "p"
+  | "q"
+  | "r"
+  | "s"
+  | "t"
+  | "u"
+  | "v"
+  | "w"
+  | "x"
+  | "y"
+  | "z";
+export interface NativeUI {
+  element<K extends keyof Tags>(type: K, props: Tags[K]): NativeView;
+  readonly Fragment: "column";
+  mount(options: Mount): Promise<true>;
+  unmount(options: { slot: Slot | "root"; windowId?: string }): Promise<true>;
+  dialog(options: { title: string; message: string; confirm?: string }): Promise<number>;
+  quickPick(options: { title: string; items: string[] }): Promise<number>;
+  notify(options: { message: string }): Promise<true>;
+  shortcut(options: { name: `ctrl-alt-shift-${ShortcutKey}`; command: string }): Promise<true>;
+  onResult(handler: Handler<DialogResult>): Disconnect;
+}
+
+type PageIntegration = { origin: string; world: "MAIN" | "ISOLATED" } & (
+  | { script: string; style?: string; extension?: never }
+  | { script?: never; style: string; extension?: never }
+  | { extension: string; script?: never; style?: never }
+);
+
 export interface BayPlugin extends Resources {
+  ui: NativeUI;
+  integrations: {
+    register(options: PageIntegration): Promise<true>;
+  };
   browser: {
     snapshot(): Promise<BrowserSnapshot>;
     mutate(action: Mutation): Promise<{ id: string }>;
@@ -142,4 +231,11 @@ export interface BayPlugin extends Resources {
 
 declare global {
   const bay: BayPlugin;
+  namespace JSX {
+    type Element = NativeView;
+    type IntrinsicElements = Tags;
+    interface ElementChildrenAttribute {
+      children: unknown;
+    }
+  }
 }

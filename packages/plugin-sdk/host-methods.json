@@ -275,16 +275,107 @@
   {
     "kind": "shortcuts",
     "scope": "named",
-    "description": "Register shortcuts",
-    "method": "shortcuts.register",
-    "available": false
+    "description": "Register a keyboard shortcut",
+    "method": "ui.shortcut",
+    "available": true
   },
   {
     "kind": "ui.replace",
     "scope": "named",
     "description": "Replace a UI slot or window root",
-    "method": "ui.replace",
-    "available": false
+    "method": "ui.mount",
+    "available": true
+  },
+  {
+    "kind": "ui.replace",
+    "scope": "named",
+    "description": "Replace a UI slot or window root",
+    "method": "ui.unmount",
+    "available": true
+  },
+  {
+    "kind": "ui.append",
+    "scope": "named",
+    "description": "Add a native view to a UI slot",
+    "method": "ui.mount",
+    "available": true
+  },
+  {
+    "kind": "ui.append",
+    "scope": "named",
+    "description": "Add a native view to a UI slot",
+    "method": "ui.unmount",
+    "available": true
+  },
+  {
+    "kind": "ui.dialog",
+    "scope": "named",
+    "description": "Show a dialog, quick pick or notification",
+    "method": "ui.dialog",
+    "available": true
+  },
+  {
+    "kind": "ui.dialog",
+    "scope": "named",
+    "description": "Show a dialog, quick pick or notification",
+    "method": "ui.quickPick",
+    "available": true
+  },
+  {
+    "kind": "ui.dialog",
+    "scope": "named",
+    "description": "Show a dialog, quick pick or notification",
+    "method": "ui.notify",
+    "available": true
+  },
+  {
+    "kind": "viewport",
+    "scope": "browser",
+    "description": "Present a live tab in a custom window",
+    "method": "ui.mount",
+    "available": true
+  },
+  {
+    "kind": "embed",
+    "scope": "origin",
+    "description": "Embed web content from this origin",
+    "method": "ui.mount",
+    "available": true
+  },
+  {
+    "kind": "page.origin",
+    "scope": "origin",
+    "description": "Run bundled page integrations on this origin",
+    "method": "integrations.register",
+    "available": true
+  },
+  {
+    "kind": "page.script",
+    "scope": "named",
+    "description": "Run a bundled page script",
+    "method": "integrations.register",
+    "available": true
+  },
+  {
+    "kind": "page.style",
+    "scope": "named",
+    "description": "Apply a bundled page stylesheet",
+    "method": "integrations.register",
+    "available": true
+  },
+  {
+    "kind": "page.world",
+    "scope": "named",
+    "description": "Use the requested script execution world",
+    "method": "integrations.register",
+    "available": true
+  },
+  {
+    "kind": "page.extension",
+    "scope": "named",
+    "description": "Install a bundled extension manifest",
+    "method": "integrations.register",
+    "available": true
   },
   {
     "kind": "hooks.register",

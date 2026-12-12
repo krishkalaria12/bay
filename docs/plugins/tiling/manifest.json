@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "tiling",
+  "name": "Tiling shell",
+  "version": "1.0.0",
+  "description": "Arrange the focused window’s live browser panes with an optional reference page.",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "browser.mutate", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "ui.replace", "scope": { "type": "named", "name": "root" } },
+    { "kind": "viewport", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "embed", "scope": { "type": "origin", "origin": "https://example.org" } }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "tile", "title": "Tile This Window" },
+      { "id": "reference", "title": "Tile With Reference Page" },
+      { "id": "restore", "title": "Restore Browser Layout" }
+    ]
+  }
+}

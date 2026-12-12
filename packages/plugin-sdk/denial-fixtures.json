@@ -449,7 +449,7 @@
     "error": "unsupported_api"
   },
   {
-    "method": "shortcuts.register",
+    "method": "ui.shortcut",
     "capability": {
       "kind": "shortcuts",
       "scope": {
@@ -460,9 +460,154 @@
     "error": "unsupported_api"
   },
   {
-    "method": "ui.replace",
+    "method": "ui.mount",
     "capability": {
       "kind": "ui.replace",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.unmount",
+    "capability": {
+      "kind": "ui.replace",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.mount",
+    "capability": {
+      "kind": "ui.append",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.unmount",
+    "capability": {
+      "kind": "ui.append",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.dialog",
+    "capability": {
+      "kind": "ui.dialog",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.quickPick",
+    "capability": {
+      "kind": "ui.dialog",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.notify",
+    "capability": {
+      "kind": "ui.dialog",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.mount",
+    "capability": {
+      "kind": "viewport",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.mount",
+    "capability": {
+      "kind": "embed",
+      "scope": {
+        "type": "origin",
+        "origin": "https://api.example.com"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "integrations.register",
+    "capability": {
+      "kind": "page.origin",
+      "scope": {
+        "type": "origin",
+        "origin": "https://api.example.com"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "integrations.register",
+    "capability": {
+      "kind": "page.script",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "integrations.register",
+    "capability": {
+      "kind": "page.style",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "integrations.register",
+    "capability": {
+      "kind": "page.world",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "integrations.register",
+    "capability": {
+      "kind": "page.extension",
       "scope": {
         "type": "named",
         "name": "example"

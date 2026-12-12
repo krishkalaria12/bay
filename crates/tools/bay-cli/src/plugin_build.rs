@@ -1,10 +1,13 @@
 //! Compile author sources without executing them or copying unrelated project files.
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use bay_cli::bundle::{BundleOptions, bundle_plugin};
+use bay_plugins::capabilities::{CapabilityKind, Scope};
 use bay_plugins::files;
+use bay_plugins::manifest::{Manifest, valid_path};
 use bay_script_engine::scratch::MAX_SOURCE;
 use serde_json::Value;
 
@@ -92,6 +95,7 @@ fn compile(folder: &Path, entry: Option<&Path>) -> io::Result<PathBuf> {
         stage.join(format!("{}.map", manifest.main)),
         serde_json::to_vec(&map)?,
     )?;
+    copy_page_assets(&root, &stage, &manifest)?;
     let package = files::check_package(&stage).map_err(|e| io::Error::other(e.0))?;
     if package.manifest != manifest {
         return Err(io::Error::other("manifest changed during build"));
@@ -118,6 +122,61 @@ fn compile(folder: &Path, entry: Option<&Path>) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+fn page_assets(manifest: &Manifest) -> BTreeSet<&str> {
+    manifest
+        .capabilities
+        .iter()
+        .flatten()
+        .filter_map(|grant| match (&grant.kind, &grant.scope) {
+            (
+                CapabilityKind::PageScript
+                | CapabilityKind::PageStyle
+                | CapabilityKind::PageExtension,
+                Scope::Named { name },
+            ) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Copy only explicitly declared inputs. Every extension file needs its own grant.
+/// create_new also refuses collisions with the generated manifest, entry and map.
+fn copy_page_assets(root: &Path, stage: &Path, manifest: &Manifest) -> io::Result<()> {
+    use io::Read;
+    let mut remaining = files::MAX_TOTAL_BYTES;
+    for name in page_assets(manifest) {
+        let invalid = || io::Error::other(format!("invalid page asset: {name}"));
+        if !valid_path(name)
+            || name
+                .split('/')
+                .next()
+                .is_some_and(|part| part.eq_ignore_ascii_case("dist"))
+        {
+            return Err(invalid());
+        }
+        let mut path = root.to_owned();
+        for part in name.split('/') {
+            path.push(part);
+            if fs::symlink_metadata(&path)?.is_symlink() {
+                return Err(invalid());
+            }
+        }
+        if !path.is_file() || !path.canonicalize()?.starts_with(root) {
+            return Err(invalid());
+        }
+        let target = stage.join(name);
+        fs::create_dir_all(target.parent().unwrap_or(stage))?;
+        let limit = remaining.min(files::MAX_FILE_BYTES);
+        let mut source = fs::File::open(path)?.take(limit + 1);
+        let copied = io::copy(&mut source, &mut fs::File::create_new(target)?)?;
+        if copied > limit {
+            return Err(io::Error::other("page assets exceed package size limits"));
+        }
+        remaining -= copied;
+    }
+    Ok(())
+}
+
 /// Rebuilds replace only intact generated output. Hidden files are omitted by the installer,
 /// so check those separately before replacing the directory.
 fn verify_previous(folder: &Path) -> io::Result<()> {
@@ -131,7 +190,12 @@ fn verify_previous(folder: &Path) -> io::Result<()> {
     {
         return Err(refuse());
     }
-    let entry = folder.join(&package.manifest.main);
+    let mut outputs = page_assets(&package.manifest)
+        .into_iter()
+        .map(|name| folder.join(name))
+        .collect::<Vec<_>>();
+    outputs.push(folder.join(&package.manifest.main));
+    outputs.push(folder.join(format!("{}.map", package.manifest.main)));
     let mut dirs = vec![folder.to_owned()];
     while let Some(dir) = dirs.pop() {
         for item in fs::read_dir(&dir)? {
@@ -139,12 +203,13 @@ fn verify_previous(folder: &Path) -> io::Result<()> {
             let path = item.path();
             if path == folder.join(".bay-build")
                 || path == folder.join("manifest.json")
-                || path == entry
-                || path == folder.join(format!("{}.map", package.manifest.main))
+                || (item.file_type()?.is_file() && outputs.contains(&path))
             {
                 continue;
             }
-            if !item.file_type()?.is_dir() || !entry.starts_with(&path) {
+            if !item.file_type()?.is_dir()
+                || !outputs.iter().any(|output| output.starts_with(&path))
+            {
                 return Err(refuse());
             }
             dirs.push(path);

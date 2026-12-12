@@ -34,6 +34,24 @@ pub enum CapabilityKind {
     Shortcuts,
     #[serde(rename = "ui.replace")]
     UiReplace,
+    #[serde(rename = "ui.append")]
+    UiAppend,
+    #[serde(rename = "ui.dialog")]
+    UiDialog,
+    #[serde(rename = "viewport")]
+    Viewport,
+    #[serde(rename = "embed")]
+    Embed,
+    #[serde(rename = "page.origin")]
+    PageOrigin,
+    #[serde(rename = "page.script")]
+    PageScript,
+    #[serde(rename = "page.style")]
+    PageStyle,
+    #[serde(rename = "page.world")]
+    PageWorld,
+    #[serde(rename = "page.extension")]
+    PageExtension,
     #[serde(rename = "hooks.register")]
     HooksRegister,
     #[serde(rename = "tools.register")]
@@ -98,6 +116,15 @@ impl CapabilityKind {
             Self::Timers => "named",
             Self::Shortcuts => "named",
             Self::UiReplace => "named",
+            Self::UiAppend => "named",
+            Self::UiDialog => "named",
+            Self::Viewport => "browser",
+            Self::Embed => "origin",
+            Self::PageOrigin => "origin",
+            Self::PageScript => "named",
+            Self::PageStyle => "named",
+            Self::PageWorld => "named",
+            Self::PageExtension => "named",
             Self::HooksRegister => "named",
             Self::ToolsRegister => "named",
             Self::ToolsCall => "named",
@@ -122,8 +149,17 @@ impl CapabilityKind {
             Self::Secrets => "Access a named secret",
             Self::Workers => "Run an isolated worker",
             Self::Timers => "Schedule a named timer",
-            Self::Shortcuts => "Register shortcuts",
+            Self::Shortcuts => "Register a keyboard shortcut",
             Self::UiReplace => "Replace a UI slot or window root",
+            Self::UiAppend => "Add a native view to a UI slot",
+            Self::UiDialog => "Show a dialog, quick pick or notification",
+            Self::Viewport => "Present a live tab in a custom window",
+            Self::Embed => "Embed web content from this origin",
+            Self::PageOrigin => "Run bundled page integrations on this origin",
+            Self::PageScript => "Run a bundled page script",
+            Self::PageStyle => "Apply a bundled page stylesheet",
+            Self::PageWorld => "Use the requested script execution world",
+            Self::PageExtension => "Install a bundled extension manifest",
             Self::HooksRegister => "Register a named browser hook",
             Self::ToolsRegister => "Offer a named plugin tool",
             Self::ToolsCall => "Call a named tool of another plugin",

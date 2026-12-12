@@ -293,3 +293,65 @@ fn plugin_build_rejects_escaping_entries_imports_and_unowned_output() {
     assert!(!build().status.success());
     assert_eq!(std::fs::read_to_string(user_file).unwrap(), "keep");
 }
+
+#[test]
+fn plugin_build_defaults_to_native_tsx_and_includes_only_declared_page_assets() {
+    let dir = plugin_project();
+    let root = dir.path();
+    let build = || bay(&["plugins", "build", root.to_str().unwrap()]);
+    let declare = |script: &str| {
+        let manifest = serde_json::json!({
+            "manifestVersion":2, "apiVersion":1, "id":"demo", "name":"Demo", "version":"1",
+            "capabilities":[
+                {"kind":"page.script", "scope":{"type":"named","name":script}},
+                {"kind":"page.style", "scope":{"type":"named","name":"page/style.css"}},
+                {"kind":"page.extension", "scope":{"type":"named","name":"page/manifest.json"}}
+            ]
+        });
+        std::fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+    };
+    let page = root.join("page");
+    std::fs::create_dir(&page).unwrap();
+    std::fs::write(page.join("manifest.json"), "{}").unwrap();
+    std::fs::write(page.join("script.js"), "hello").unwrap();
+    std::fs::write(page.join("style.css"), "body {}").unwrap();
+    std::fs::write(page.join("unused.js"), "private").unwrap();
+    std::fs::write(
+        root.join("main.tsx"),
+        "console.log(JSON.stringify(<><text>Hello</text></>));",
+    )
+    .unwrap();
+    declare("page/script.js");
+    let output = build();
+    assert!(output.status.success(), "{output:?}");
+    let dist = root.join("dist");
+    let code = std::fs::read_to_string(dist.join("main.js")).unwrap();
+    assert!(code.contains("bay.ui.element"));
+    assert!(code.contains("bay.ui.Fragment"));
+    assert!(!dist.join("page/unused.js").exists());
+    for file in ["script.js", "style.css", "manifest.json"] {
+        assert_eq!(
+            std::fs::read(dist.join("page").join(file)).unwrap(),
+            std::fs::read(page.join(file)).unwrap()
+        );
+    }
+    assert!(build().status.success());
+    for file in [
+        "../escape.js",
+        "dist/main.js",
+        "manifest.json",
+        "page/missing.js",
+    ] {
+        declare(file);
+        assert!(!build().status.success(), "{file}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&page, root.join("linked")).unwrap();
+        declare("linked/script.js");
+        assert!(!build().status.success());
+    }
+    declare("page/script.js");
+    std::fs::write(dist.join("page/script.js"), "edited").unwrap();
+    assert!(!build().status.success());
+}

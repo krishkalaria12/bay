@@ -24,3 +24,22 @@ per granting capability. For example, a stream read uses the grant that opened i
 Private `storage` operations require no extra capability and are omitted from the privileged
 method catalog. The resource interfaces in [runtime.d.ts](runtime.d.ts) describe each request
 and response, including binary chunks encoded as Base64.
+
+## Native views
+
+The [dashboard](../../docs/plugins/dashboard/main.tsx) uses the built-in TSX factory. Run
+`bay plugins build docs/plugins/dashboard` to compile it. To check the types separately, run
+`pnpm exec tsc --strict --noEmit --lib es2022 --target es2022 --module nodenext --jsx preserve docs/plugins/dashboard/main.tsx`.
+
+Call `bay.ui.mount` with a complete tree each time the view changes. Stable keys identify
+controls across renders. An input submits text on Enter, a toggle supplies its new boolean
+value and a button supplies null. The SDK keeps callback functions in the plugin process.
+Only a successful mount replaces callbacks for the same window and slot. To remove the
+view and its callbacks, call `bay.ui.unmount({ slot: "right" })`. Both methods default to
+the focused window and accept an explicit `windowId` to guard against a focus change.
+
+Declare `ui.append` or `ui.replace` for the named slot. The four edge slots support both
+modes. The `root` slot requires `ui.replace`. Dialogs and quick picks return a request ID.
+Register `bay.ui.onResult(({id, value}) => { ... })` before opening a prompt to receive
+the decision in a later event. Shortcuts bind a declared command to a granted chord
+such as `ctrl-alt-shift-k`. The final key must be a lowercase ASCII letter.

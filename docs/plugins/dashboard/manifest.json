@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "dashboard",
+  "name": "Focus dashboard",
+  "version": "1.0.0",
+  "description": "A native focus list for the current window.",
+  "capabilities": [{ "kind": "ui.append", "scope": { "type": "named", "name": "right" } }],
+  "contributes": {
+    "commands": [
+      { "id": "show", "title": "Show Focus Dashboard" },
+      { "id": "hide", "title": "Hide Focus Dashboard" }
+    ]
+  }
+}

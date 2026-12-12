@@ -98,3 +98,19 @@ bay.workers.run({ name: "compute", source: "value => value", input: () => null }
 bay.secrets.set({ name: "token", value: 123 });
 // @ts-expect-error storage migration requires the expected current version
 bay.storage.migrate({ values: {} });
+
+bay.ui.mount({ slot: "root", mode: "replace", windowId: "a", view: { type: "viewport", tabId: "first" } });
+bay.ui.mount({ slot: "left", mode: "append", view: { type: "toggle", label: "Show", action: (checked) => !checked } });
+bay.ui.onResult(({ id, value }) => [id, value]);
+bay.ui.shortcut({ name: "ctrl-alt-shift-k", command: "show" });
+bay.integrations.register({ origin: "https://example.org", world: "ISOLATED", script: "page.js" });
+// @ts-expect-error root has no append mode
+bay.ui.mount({ slot: "root", mode: "append", view: { type: "text", text: "hello" } });
+// @ts-expect-error toggle actions receive a boolean
+bay.ui.element("toggle", { label: "Toggle", action: (value: string) => value });
+// @ts-expect-error recovery chord belongs to the host
+bay.ui.shortcut({ name: "ctrl-alt-shift-escape", command: "show" });
+// @ts-expect-error unknown execution world
+bay.integrations.register({ origin: "https://example.org", world: "SYSTEM", script: "page.js" });
+// @ts-expect-error an extension and loose scripts cannot share a registration
+bay.integrations.register({ origin: "https://example.org", world: "ISOLATED", script: "page.js", extension: "ext/manifest.json" });

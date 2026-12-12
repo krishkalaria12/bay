@@ -40,9 +40,17 @@ The compiler looks for `main.ts`, `main.tsx`, then `main.js`. Override that choi
 `bay plugins build demo --entry src/plugin.ts`. Static relative imports must stay inside
 the entry's directory, including after symlink resolution. Put asynchronous work inside a
 function or handler. The module bundler uses synchronous wrappers and has no package resolver.
-For TSX, supply a local JSX implementation with `/** @jsxImportSource ./render */` and
-`render/jsx-runtime.ts`, or use `/** @jsxRuntime classic */` with `/** @jsx render */` and
-a local `render` function. TSX compilation does not provide a desktop renderer.
+By default, JSX compiles to `bay.ui.element` and fragments become columns. See the
+[focus dashboard](dashboard/main.tsx) for controls, function components and callbacks.
+Existing local JSX runtimes can opt in with `/** @jsxImportSource ./render */` and
+`render/jsx-runtime.ts`, or `/** @jsxRuntime classic */` and `/** @jsx render */` for a
+local factory.
+
+The compiler also copies the files named by `page.script`, `page.style` and `page.extension`
+grants. Use paths relative to the plugin folder, including for scripts and styles referenced
+by a nested extension manifest. For example, a manifest at `page/manifest.json` may list
+`theme.css` and the corresponding `page.style` grant names `page/theme.css`. Symlinks, paths
+under `dist` and collisions with generated files fail the build.
 
 The build stages and checks the manifest, script and adjacent source map before replacing
 previously generated output. If `dist` contains manual changes or unrelated files, move it

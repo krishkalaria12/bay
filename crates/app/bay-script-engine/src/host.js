@@ -65,8 +65,68 @@ Object.freeze((exchange, write) => {
     };
   }
 
+  // Native TSX uses the classic factory. Components produce descriptions only.
+  // The parent validates the entire view and retains no JavaScript references.
+  function element(type, props, ...children) {
+    const { children: supplied, ...attributes } = props ?? {};
+    const items = (children.length ? children : [supplied]).flat(16).filter((child) => child != null && typeof child !== "boolean");
+    if (typeof type === "function") return type(items.length ? { ...attributes, children: items } : attributes);
+    const node = { ...attributes, type };
+    if (["column", "row", "list"].includes(type)) {
+      node.children = items;
+    } else if (items.length) {
+      if (!["text", "markdown", "button"].includes(type) || items.some((item) => !["number", "string"].includes(typeof item))) {
+        throw new TypeError("Invalid children for " + type);
+      }
+      const field = type === "button" ? "label" : "text";
+      if (node[field] !== undefined) throw new TypeError("Use children or " + field);
+      node[field] = items.join("");
+    }
+    return node;
+  }
+
+  const mounted = new Map();
+  // A window can close without an explicit unmount from the plugin.
+  localListener("ui.disposed")(({ windowId, slot }) => {
+    mounted.delete(stringify([windowId, slot]));
+  });
+  let nextAction = 0;
+  async function mount({ slot, windowId, mode, view }) {
+    const actions = new Map();
+    function encode(node) {
+      const result = { ...node };
+      if (result.action !== undefined) {
+        if (typeof result.action !== "function") throw new TypeError("Expected an action handler");
+        const id = "v" + ++nextAction;
+        actions.set(id, result.action);
+        result.action = id;
+      }
+      if (Array.isArray(result.children)) result.children = result.children.map(encode);
+      return result;
+    }
+    // Keep the previous handlers if the host rejects a replacement. Never
+    // reuse an action ID, including for a new node with the same layout key.
+    const owner = request("ui.mount", { version: 1, windowId, slot, mode, view: encode(view) });
+    mounted.set(stringify([owner.windowId, slot]), actions);
+    return true;
+  }
+
+  async function unmount({ slot, windowId }) {
+    const owner = request("ui.unmount", { slot, windowId });
+    mounted.delete(stringify([owner.windowId, slot]));
+    return true;
+  }
+
   const hook = register(handlers.hook, "hooks.register");
   const bay = freeze({
+    ui: resource("ui", ["dialog", "quickPick", "notify", "shortcut"], {
+      element,
+      Fragment: "column",
+      mount,
+      unmount,
+      onResult: localListener("ui.result"),
+    }),
+    integrations: resource("integrations", ["register"]),
     storage: resource("storage", ["get", "set", "delete", "version", "migrate", "rollback", "append", "log"]),
     files: resource("files", ["pick", "read", "write", "watch"], { onPicked: localListener("files.picked") }),
     clipboard: resource("clipboard", ["read", "write"]),
@@ -120,6 +180,12 @@ Object.freeze((exchange, write) => {
       // A listener can add another listener during dispatch. Defer it to the next event.
       const snapshot = [...(listeners || [])];
       for (const listener of snapshot) await listener(data);
+      return "null";
+    }
+    if (turn.kind === "view") {
+      const { slot, windowId, version, value } = turn.args;
+      const handler = version === 1 && mounted.get(stringify([windowId, slot]))?.get(turn.id);
+      if (handler) await handler(value);
       return "null";
     }
     const id = turn.kind === "links" ? "links.decide" : turn.id;

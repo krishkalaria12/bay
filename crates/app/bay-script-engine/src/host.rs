@@ -371,6 +371,38 @@ mod tests {
     }
 
     #[test]
+    fn native_actions_stay_in_the_plugin_until_a_matching_view_event() {
+        let replies = turns(
+            r#"
+            bay.commands.on("show", () => bay.ui.mount({
+                slot: "right", mode: "append",
+                view: bay.ui.element("column", null, [
+                    bay.ui.element("input", { label: "Task", action: text => console.log(text) })
+                ])
+            }));
+            "#,
+            &[
+                json!({"kind":"command","id":"show"}),
+                json!({"ok":{"windowId":"a"}}),
+                json!({"kind":"view","id":"v1","args":{"slot":"right","version":1,"windowId":"b","value":"elsewhere"}}),
+                json!({"kind":"view","id":"v1","args":{"slot":"right","version":1,"windowId":"a","value":"read"}}),
+            ],
+        );
+        assert_eq!(
+            replies[1],
+            json!({
+                "call":"ui.mount",
+                "args":{"version":1,"slot":"right","mode":"append","view":{
+                    "type":"column","children":[{"type":"input","label":"Task","action":"v1"}]
+                }}
+            })
+        );
+        assert_eq!(replies[2]["result"], true);
+        assert_eq!(replies[3]["logs"], json!([]));
+        assert_eq!(replies[4]["logs"], json!(["read"]));
+    }
+
+    #[test]
     fn receives_subscriptions_settings_links_and_tools() {
         let replies = turns(
             r#"

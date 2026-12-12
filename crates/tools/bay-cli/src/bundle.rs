@@ -265,7 +265,11 @@ fn transform_module(
     if source_type_for(&path.to_string_lossy()).is_jsx() {
         // Lower JSX before replacing identifier references: JSX tag names cannot contain expressions.
         // This also makes generated JSX-runtime imports participate in normal dependency resolution.
-        let (lowered, input_map) = strip_types(source, path, sourcemap)?;
+        let (lowered, input_map) = if module_root.is_some() {
+            crate::transform::strip_plugin_jsx(source, path, sourcemap)?
+        } else {
+            strip_types(source, path, sourcemap)?
+        };
         let mut transformed = transform_module_body(&lowered, path, sourcemap, module_root)?;
         transformed.map = transformed
             .map

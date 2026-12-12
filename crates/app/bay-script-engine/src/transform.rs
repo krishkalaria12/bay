@@ -121,6 +121,25 @@ pub fn strip_types(
     path: &Path,
     sourcemap: bool,
 ) -> Result<(String, Option<SourceMap<'static>>), SyntaxError> {
+    lower(source, path, sourcemap, false)
+}
+
+/// Native plugin JSX defaults to the built-in factory. A module with its own
+/// JSX pragmas retains the existing compiler behavior and local runtime.
+pub fn strip_plugin_jsx(
+    source: &str,
+    path: &Path,
+    sourcemap: bool,
+) -> Result<(String, Option<SourceMap<'static>>), SyntaxError> {
+    lower(source, path, sourcemap, true)
+}
+
+fn lower(
+    source: &str,
+    path: &Path,
+    sourcemap: bool,
+    native_jsx: bool,
+) -> Result<(String, Option<SourceMap<'static>>), SyntaxError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(&path.to_string_lossy());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -135,7 +154,17 @@ pub fn strip_types(
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.into_scoping();
-    let options = TransformOptions::default();
+    let mut options = TransformOptions::default();
+    if native_jsx
+        && !program
+            .comments
+            .iter()
+            .any(|c| c.content_span().source_text(source).contains("@jsx"))
+    {
+        options.jsx.runtime = oxc_transformer::JsxRuntime::Classic;
+        options.jsx.pragma = Some("bay.ui.element".into());
+        options.jsx.pragma_frag = Some("bay.ui.Fragment".into());
+    }
     let transformed =
         Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
 
