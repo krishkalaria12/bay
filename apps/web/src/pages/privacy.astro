@@ -11,12 +11,12 @@ const title = "Privacy";
 const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
 
-const updated = "2026-11-21";
+const updated = "2026-12-12";
 
 // The app's own list (crates/ui/bay-app/src/settings/panes/privacy.rs, WHATS_SENT) says the same in
 // Settings › Privacy & Security.
 const shared = [
-  "A random install ID made on your computer, and a new one each time sharing is turned back on",
+  "A random install ID that stays the same until you reset it, and a new session ID on each launch",
   "Bay’s version, the engine’s version, your operating system’s version and the processor type",
   "Crashes and errors: their type, the function names involved, and the message with web addresses, file paths, names and quoted text taken out",
   "Counts: launches, updates, tabs and windows open, and which features you use, such as Split View, spaces, the command bar or a Settings section",
@@ -72,7 +72,7 @@ const sections = [
     id: "website",
     heading: "This website",
     body: [
-      "baybrowser.in counts page views and download clicks with PostHog, using a random ID kept in your browser so a visit and a download can be counted together. It sets no advertising cookies. The site is hosted by Cloudflare.",
+      "Bay counts page views by category and download clicks by platform. We measure page speed, visual stability and whether a script failed. These requests omit cookies, referrers and error messages. Each event has its own random ID. We keep no visitor ID or session recording. Cloudflare hosts the site.",
     ],
   },
   {
@@ -136,15 +136,26 @@ const schema: JsonLd[] = [
           Bay keeps what you do on your computer. It sends a little to baybrowser.in so it can update and so we can fix
           what breaks, and only what this page lists. We don’t sell data, show ads or share it with advertisers.
         </p>
-        <p class="mt-4 text-[13px] text-faint">Updated <time datetime={updated}>21 November 2026</time></p>
+        <p class="mt-4 text-[13px] text-faint">Updated <time datetime={updated}>12 December 2026</time></p>
       </header>
 
       <section class="mt-14" aria-labelledby="crash-reports">
         <h2 id="crash-reports" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Crash reports and usage stats</h2>
         <p class="mt-3 text-[16px] leading-relaxed text-muted">
           Off unless you turn them on, when Bay first opens or in Settings › Privacy & Security. They go to our own
-          collector at baybrowser.in, with no third parties. Turning sharing off stops it at once and deletes anything
+          collector at baybrowser.in/otel/v1/logs, hosted by Cloudflare. Turning sharing off stops it at once and deletes anything
           still waiting to be sent.
+        </p>
+        <p class="mt-3 text-[16px] leading-relaxed text-muted">
+          Even with sharing off, the desktop app sends a daily count with a fresh random ID, version, channel,
+          operating system family and major version, processor type and first-use, weekly and monthly flags.
+          We keep only totals for this count.
+        </p>
+        <p class="mt-3 text-[16px] leading-relaxed text-muted">
+          We keep individual events for 14 days on our current plan, up to 30 days if we upgrade.
+          Crashes, freezes and logs expire after 90 days. We keep daily totals indefinitely.
+          Reports you submit at baybrowser.in/api/feedback can include your description, contact details and
+          selected files. We keep reports indefinitely and delete attachments after 180 days.
         </p>
         <div class="mt-6 grid gap-3 sm:grid-cols-2">
           <div class="card p-5">

@@ -1,0 +1,51 @@
+<script>
+  import { onCLS, onFCP, onINP, onLCP, onTTFB, type Metric } from "web-vitals";
+  import { capture, downloadPlatform, pageCategory } from "../lib/telemetry";
+
+  if (import.meta.env.PROD && location.origin === "https://baybrowser.in" && typeof crypto.randomUUID === "function") {
+    // Retire identifiers from the old site without reading their values.
+    try {
+      localStorage.removeItem("bay_download_visitor_id");
+      localStorage.removeItem("bay_analytics_session");
+    } catch {
+      // Storage may be disabled.
+    }
+
+    const pageView = () => capture({ event: "site_page_view", page: pageCategory(location.pathname) });
+    document.addEventListener("astro:page-load", pageView);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) pageView();
+    });
+
+    function download(event: MouseEvent) {
+      if (event.defaultPrevented || !(event.target instanceof Element) || (event.type === "auxclick" && event.button !== 1)) return;
+      const link = event.target.closest<HTMLAnchorElement>("a[data-download-location]");
+      if (!link) return;
+      const platform = downloadPlatform(link.pathname);
+      if (platform) capture({ event: "site_download", platform });
+    }
+    document.addEventListener("click", download);
+    document.addEventListener("auxclick", download);
+
+    // Do not pass PerformanceEntry objects to capture. They can contain URLs, user text and DOM elements.
+    const vital = ({ name, value }: Metric) => {
+      if (Number.isFinite(value) && value >= 0) {
+        capture({ event: "site_vital", metric: name, value: name === "CLS" ? Math.round(value * 1000) / 1000 : Math.round(value) });
+      }
+    };
+    onCLS(vital);
+    onFCP(vital);
+    onINP(vital);
+    onLCP(vital);
+    onTTFB(vital);
+
+    const errors = new Set<string>();
+    function error(kind: "script" | "promise") {
+      if (errors.has(kind)) return;
+      errors.add(kind);
+      capture({ event: "site_error", kind });
+    }
+    window.addEventListener("error", () => error("script"));
+    window.addEventListener("unhandledrejection", () => error("promise"));
+  }
+</script>

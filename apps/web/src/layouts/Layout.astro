@@ -4,7 +4,7 @@ import "../styles/global.css";
 import handFont from "@fontsource/caveat/files/caveat-latin-600-normal.woff2?url";
 import { graph, site, type JsonLd } from "../site";
 import { ClientRouter } from "astro:transitions";
-import PostHog from "../components/PostHog.astro";
+import Telemetry from "../components/Telemetry.astro";
 
 interface Props {
   title?: string;
@@ -74,7 +74,7 @@ const jsonLd = { "@context": "https://schema.org", "@graph": [...graph, ...schem
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <!-- Links between pages swap in place with a view transition (fade), prefetched on hover. -->
     <ClientRouter />
-    <PostHog />
+    <Telemetry />
   </head>
   <body class="min-h-dvh overflow-x-clip">
     <slot />
