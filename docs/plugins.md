@@ -134,7 +134,9 @@ say `trusted: true`. This records the request for executable authority; it does 
 Bay asks separately before granting process trust. A program can use your account’s files and network
 outside the plugin API. Re-add plugins with older process declarations to review this authority.
 See [Local data, streams and background work](plugins/resources.md) for the resource APIs.
-Private browsing scopes, shortcuts and UI replacement are unavailable.
+Private browsing scopes remain unavailable. See [Native views and window layouts](plugins/views.md) for
+shortcuts, native controls and replacement permissions. The [page integration example](plugins/page-integration/)
+covers separately reviewed origins, scripts, styles and execution worlds.
 
 [`packages/plugin-sdk/contract.json`](../packages/plugin-sdk/contract.json) is the declaration source. Run
 `python3 packages/plugin-sdk/generate.py` to regenerate the editor schema, TypeScript declarations, Rust types,
@@ -158,6 +160,13 @@ allows two seconds to start and one second per ordinary turn. A stalled child is
 In Settings → Plugins, expand a plugin for recent logs, errors, denied calls, heap and resource counts.
 Reload starts a new generation. Safe Mode stops every plugin while preserving enable choices. Start with
 `BAY_PLUGIN_SAFE_MODE=1` to force it on for a launch. An unreadable Safe Mode preference pauses plugins.
+
+Press **Ctrl + Alt + Shift + Esc** (Control + Option + Shift + Esc on macOS) in Bay to restore the
+standard window and enter Safe Mode. A replacement window also has a **Restore Bay** button.
+Bay records a startup marker before the first window replacement. If Bay exits unexpectedly in
+the next 15 seconds, it starts in Safe Mode and stays there until you resume plugins in Settings.
+Disable the problematic plugin before resuming. A normal quit clears the marker immediately.
+If Bay cannot write the marker, it keeps the standard window.
 
 ### Browser events and integrations
 
