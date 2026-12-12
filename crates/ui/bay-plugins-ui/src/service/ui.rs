@@ -42,7 +42,7 @@ fn sequence() -> u64 {
 fn muted(id: &str, key: &str) -> bool {
     MODEL.with_borrow(|m| m.saved.muted.get(id).is_some_and(|keys| keys.contains(key)))
 }
-pub(crate) fn contributions(manifest: &Manifest) -> Vec<(String, bool)> {
+pub fn contributions(manifest: &Manifest) -> Vec<(String, bool)> {
     use bay_plugins::capabilities::Scope;
     let mut keys = BTreeSet::new();
     for c in manifest.capabilities.iter().flatten() {
@@ -63,7 +63,7 @@ pub(crate) fn contributions(manifest: &Manifest) -> Vec<(String, bool)> {
         .collect()
 }
 
-pub(crate) fn mute(id: &str, key: &str, off: bool, cx: &mut App) -> Result<(), String> {
+pub fn mute(id: &str, key: &str, off: bool, cx: &mut App) -> Result<(), String> {
     if !contributions(&manifest_of(id)?)
         .iter()
         .any(|(k, _)| k == key)
@@ -101,8 +101,8 @@ pub(super) fn stop(id: &str) {
     viewport::stop(id);
 }
 
-pub(super) fn prune(shell: &Shell) {
-    let open = |window: &str| shell.store.windows.contains_key(window);
+pub(super) fn prune(store: &Browser) {
+    let open = |window: &str| store.windows.contains_key(window);
     let disposed = UI.with_borrow_mut(|ui| {
         let disposed = ui
             .slots
@@ -123,10 +123,10 @@ pub(super) fn prune(shell: &Shell) {
             json!({"name":"ui.disposed","data":{"windowId":v.window,"slot":v.slot}}),
         );
     }
-    viewport::prune(shell);
+    viewport::prune(store);
 }
 
-pub(crate) fn owns_window(window: &str) -> bool {
+pub fn owns_window(window: &str) -> bool {
     UI.with_borrow(|ui| ui.roots.contains_key(window))
 }
 
@@ -166,17 +166,17 @@ fn visible(window: &str, profile: &str, slot: &str) -> Vec<Mount> {
     })
 }
 
-fn emit(mount: Mount) -> bay_plugins_ui::native::Emit {
+fn emit(mount: Mount) -> crate::native::Emit {
     Rc::new(move |action, value, cx| {
         let v = mount.clone();
         if !v.accepts(&action, &value) {
             return;
         }
         cx.spawn(async move |cx| {
-            let Some(shell) = MODEL.with_borrow(|m| m.shell.clone()) else {
+            let Some(desktop) = MODEL.with_borrow(|m| m.desktop.clone()) else {
                 return;
             };
-            let scope = cx.update(|cx| shell.read(cx).plugin_browser_scope());
+            let scope = cx.update(|cx| plugin_browser::scope(desktop.store(cx)));
             let displayed = UI.with_borrow(|ui| match ui.roots.get(&v.window) {
                 Some(owner) => v.slot == "root" && owner == &v.plugin,
                 None => v.slot != "root",
@@ -208,7 +208,7 @@ fn text(args: &Value, key: &str, max: usize) -> Result<String, String> {
 }
 
 pub(super) fn dispatch(
-    shell: &Entity<Shell>,
+    desktop: &Desktop,
     id: &str,
     turn: &Turn,
     method: &str,
@@ -218,7 +218,7 @@ pub(super) fn dispatch(
     if recovery::safe_mode() || halted() || !portable::valid(id, turn) {
         return Err("Plugin paused".into());
     }
-    let scope = shell.read(cx).plugin_browser_scope()?;
+    let scope = plugin_browser::scope(desktop.store(cx))?;
     let manifest = manifest_of(id)?;
     if !portable::allows_window(id, turn, &scope, &manifest) {
         return Err("Window unavailable".into());
@@ -227,7 +227,7 @@ pub(super) fn dispatch(
     match method {
         "ui.mount" => {
             let v = Mount::parse(&manifest, turn.generation, sequence(), &scope, args)?;
-            viewport::validate(&manifest, &shell.read(cx).store, &v.slot, &v.view)?;
+            viewport::validate(&manifest, desktop.store(cx), &v.slot, &v.view)?;
             UI.with_borrow_mut(|ui| ui.slots.insert(v))?;
             cx.refresh_windows();
             Ok(json!({"windowId":window}))
@@ -280,10 +280,10 @@ pub(super) fn dispatch(
                 ui.notifications.insert(id.into(), Instant::now());
                 Ok(())
             })?;
-            crate::toast::show(
+            desktop.toast(
                 cx,
                 window,
-                crate::toast::Toast::plain(format!("Plugin · {id}")).message(message),
+                bay_host::Toast::plain(format!("Plugin · {id}")).message(message),
             );
             Ok(json!(true))
         }
@@ -415,9 +415,9 @@ pub(super) fn shortcut(handle: gpui::AnyWindowHandle, name: &str, cx: &mut App) 
         return false;
     }
     let Some((window, profile)) = MODEL.with_borrow(|m| {
-        let shell = m.shell.as_ref()?.read(cx);
-        let scope = shell.plugin_browser_scope().ok()?;
-        (shell.window_handle(&scope.0) == Some(handle)).then_some(scope)
+        let desktop = m.desktop.as_ref()?;
+        let scope = plugin_browser::scope(desktop.store(cx)).ok()?;
+        (desktop.window_handle(&scope.0, cx) == Some(handle)).then_some(scope)
     }) else {
         return false;
     };
@@ -448,14 +448,8 @@ pub(super) fn shortcut(handle: gpui::AnyWindowHandle, name: &str, cx: &mut App) 
 }
 
 // A modal wait must never extend a child process turn or its user activation.
-pub(super) fn finish_prompt(
-    shell: &Entity<Shell>,
-    id: &str,
-    turn: &Turn,
-    ok: bool,
-    cx: &mut AsyncApp,
-) {
-    use crate::prompts::{ConfirmOptions, confirm};
+pub(super) fn finish_prompt(desktop: &Desktop, id: &str, turn: &Turn, ok: bool, cx: &mut AsyncApp) {
+    use bay_runtime::prompts::dialog::ConfirmOptions;
     use bay_widgets::MenuItem;
     let generation = turn.generation;
     let valid = ok && with_live(id, generation, |l| l.runs.contains_key(&turn.id)).unwrap_or(false);
@@ -473,7 +467,7 @@ pub(super) fn finish_prompt(
     let Some((body, window, title, request)) = prompt else {
         return;
     };
-    let shell = shell.clone();
+    let desktop = desktop.clone();
     let id = id.to_owned();
     cx.update(|cx| {
         cx.defer(move |cx| {
@@ -487,25 +481,21 @@ pub(super) fn finish_prompt(
             if !current(&id) {
                 return;
             }
-            let parent = shell.read(cx).menu_parent(&window);
+            let parent = desktop.menu_parent(&window, cx);
             let origin = window.clone();
             let allowed = move |id: &str, cx: &App| {
                 !muted(id, key)
                     && !recovery::safe_mode()
                     && !halted()
-                    && shell
-                        .read(cx)
-                        .plugin_browser_scope()
-                        .is_ok_and(|(w, profile)| {
-                            w == origin
-                                && with_live(id, generation, |l| {
-                                    l.portable.as_ref().is_some_and(|p| {
-                                        p.approved()
-                                            && p.scope.as_ref().is_some_and(|s| s.1 == profile)
-                                    })
+                    && plugin_browser::scope(desktop.store(cx)).is_ok_and(|(w, profile)| {
+                        w == origin
+                            && with_live(id, generation, |l| {
+                                l.portable.as_ref().is_some_and(|p| {
+                                    p.approved() && p.scope.as_ref().is_some_and(|s| s.1 == profile)
                                 })
-                                .unwrap_or(false)
-                        })
+                            })
+                            .unwrap_or(false)
+                    })
             };
             if !allowed(&id, cx) {
                 UI.with_borrow_mut(|ui| ui.prompts.remove(&id));
@@ -524,10 +514,10 @@ pub(super) fn finish_prompt(
                 }
             };
             match body {
-                Body::Dialog(message, label) => confirm(
+                Body::Dialog(message, label) => bay_host::host(cx).confirm(
                     ConfirmOptions::new(&title, &message, &label).within(&window),
                     cx,
-                    move |answer, _, cx| done(json!(answer), cx),
+                    Box::new(move |answer, _, cx| done(json!(answer), cx)),
                 ),
                 Body::Choices(items) => {
                     let Some(parent) = parent else {
@@ -569,15 +559,15 @@ pub(super) fn failed(id: &str, generation: u64, cx: &mut App) {
     }
 }
 
-pub(crate) fn root(
+pub fn root(
     id: &str,
     profile: Option<&str>,
-    shell: &Entity<Shell>,
+    desktop: &dyn PluginHost,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<(AnyElement, bool)> {
-    use bay_plugins_ui::native;
+    use crate::native;
     let selected = profile.and_then(|p| visible(id, p, "root").into_iter().next());
     let previous = UI.with_borrow_mut(|ui| ui.roots.remove(id));
     if let Some(owner) = &previous
@@ -598,7 +588,7 @@ pub(crate) fn root(
             &manifest_of(&v.plugin).ok()?,
             &v.view,
             id,
-            shell,
+            desktop,
             window,
             cx,
         )?;
@@ -608,7 +598,7 @@ pub(crate) fn root(
         native::render(&v, emit(v.clone()), None, theme, cx)
     };
     UI.with_borrow_mut(|ui| ui.roots.insert(id.into(), v.plugin.clone()));
-    let restore = crate::settings::kit::push_button(
+    let restore = bay_settings::kit::push_button(
         "restore-stock",
         "Restore Bay",
         false,
@@ -641,7 +631,7 @@ pub(crate) fn root(
 }
 
 #[derive(Default)]
-pub(crate) struct Docks {
+pub struct Docks {
     pub left: Option<AnyElement>,
     pub right: Option<AnyElement>,
     pub top: Option<AnyElement>,
@@ -649,7 +639,7 @@ pub(crate) struct Docks {
     pub width: f32,
     pub height: f32,
 }
-pub(crate) fn docks(
+pub fn docks(
     id: &str,
     profile: Option<&str>,
     theme: &Theme,
@@ -673,7 +663,7 @@ pub(crate) fn docks(
             container.flex_row().h(px(height)).w_full()
         };
         for v in mounts {
-            let view = bay_plugins_ui::native::render(&v, emit(v.clone()), None, theme, cx);
+            let view = crate::native::render(&v, emit(v.clone()), None, theme, cx);
             container = container.child(
                 div()
                     .flex_1()

@@ -59,6 +59,7 @@ pub mod plugin_host;
 pub mod plugin_install;
 pub mod plugin_integration;
 pub mod plugin_net;
+pub mod plugin_page;
 pub mod plugin_policy;
 pub mod plugin_process;
 pub mod plugin_resources;

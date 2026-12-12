@@ -80,3 +80,6 @@ pub fn color(text: &str) -> gpui::Rgba {
         },
     )
 }
+
+mod rounded_page;
+pub use rounded_page::rounded_page;

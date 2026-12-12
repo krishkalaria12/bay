@@ -1,7 +1,7 @@
 //! The Chromium adapter owns the extension id. A stale callback can only disable
 //! its own install. Teardown revokes authorization before contacting Chromium.
 use super::*;
-use crate::platform::extensions as engine;
+use bay_platform::extensions as engine;
 use bay_runtime::{
     plugin_install,
     plugin_integration::{self, Integration},
@@ -24,7 +24,7 @@ thread_local! {
 }
 
 pub(super) async fn register(
-    shell: &Entity<Shell>,
+    desktop: &Desktop,
     id: &str,
     turn: &Turn,
     args: Value,
@@ -33,7 +33,7 @@ pub(super) async fn register(
     if turn.kind != "start" || SESSIONS.with_borrow(|m| m.contains_key(id)) {
         return Err("Register one page integration during startup".into());
     }
-    let scope = cx.update(|cx| shell.read(cx).plugin_browser_scope())?;
+    let scope = cx.update(|cx| plugin_browser::scope(desktop.store(cx)))?;
     let (package, resources) = with_live(id, turn.generation, |live| {
         let p = live.portable.as_ref()?;
         (p.scope.as_ref() == Some(&scope)).then(|| (p.package.clone(), p.resources.clone()))
@@ -61,7 +61,8 @@ pub(super) async fn register(
             })
         })
         .await?;
-    if !portable::valid(id, turn) || cx.update(|cx| shell.read(cx).plugin_browser_scope())? != scope
+    if !portable::valid(id, turn)
+        || cx.update(|cx| plugin_browser::scope(desktop.store(cx)))? != scope
     {
         return Err("Integration startup expired".into());
     }

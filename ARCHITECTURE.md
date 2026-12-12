@@ -83,9 +83,9 @@ A feature leaves bay-app by naming what it needs from the app as a trait, so it 
 2. Use `AppHost` for store changes, observations, engine calls, icons, prompts, commands and telemetry.
    Extend it only for feature-specific operations, as `SettingsHost` does. A feature crate can depend directly
    on another in one direction. Keep the reverse callback on the app adapter.
-3. Let the app add to the feature through that trait. Panes that depend on other app features (Sync, Live Folders,
-   Plugins) stay in bay-app's `settings_host` and are offered through `pane`, `sections` and `sheet`. They keep their
-   state in the window's typed slots.
+3. Let the app add to the feature through that trait. The app's `settings_host` supplies panes through
+   `pane`, `sections` and `sheet`. Sync and Live Folders live there. The Plugins pane lives in
+   `bay-plugins-ui` and uses the same typed window slots.
 4. Keep the feature's own bookkeeping in a GPUI global of its own (Settings' window registry), not on `Shell`.
 5. Move the module into `crates/ui/<crate>`. bay-app implements the trait over `Shell` and calls the feature through
    it.
@@ -135,6 +135,9 @@ bay-app, bay-library and bay-platform also exercise engine-free modules directly
   stay in the tools layer. It receives approved requests over private pipes.
 - **bay-script-engine** runs v2 JavaScript in a child process and shares TypeScript transformation
   with the CLI. Browser access goes through requests to the parent.
-- **bay-app** connects plugin requests to the active window and engine in `src/plugins`.
-  The toolbar and sidebar panel live in bay-plugins-ui behind `PluginViews`. The command bar requests
-  plugin suggestions through `CommandBarHost` and checks the provider generation before showing results.
+- **bay-plugins-ui** owns the desktop plugin service, installation prompts, Settings pane, recovery,
+  toolbar, sidebar and native layouts. It coordinates plugin events and requests using the process
+  and resource services in bay-runtime. The runtime's `plugin_page` validates page targets and sessions.
+- **bay-app** implements `PluginHost` on `ShellHost` in `src/plugin_host.rs`. It supplies window handles,
+  live pages and native surfaces, applies browser mutations and routes external links. The command bar
+  requests plugin suggestions through `CommandBarHost` and checks the provider generation before showing results.

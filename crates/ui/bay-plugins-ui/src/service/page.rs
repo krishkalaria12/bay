@@ -1,13 +1,12 @@
 //! One page attachment per plugin generation. All calls are to an existing page
 //! handle. The plugin never gets an engine endpoint, script evaluator or frame ID.
-#[path = "page_policy.rs"]
-mod policy;
+use bay_runtime::plugin_page as policy;
 
-use crate::app::Shell;
+use super::{Desktop, PluginHost};
 use bay_runtime::plugin_process::Turn;
 use futures::channel::oneshot;
 use futures::future::{Either, select};
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AsyncApp};
 use policy::{Action, Request, STALE, Target, attach, session};
 pub(super) use policy::{attached, stop};
 use serde_json::{Value, json};
@@ -16,21 +15,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const MAX_REPLY: usize = 112 * 1024;
 const DEADLINE: Duration = Duration::from_millis(500);
 
-pub(super) fn prune(shell: &Shell) {
+pub(super) fn prune(host: &dyn PluginHost, cx: &App) {
     policy::retain(|expected| {
-        shell.live(&expected.tab).is_some_and(|live| {
-            !live.warm
-                && Target::resolve(&shell.store, &expected.tab, live.document_stamp()).as_ref()
-                    == Some(expected)
+        host.page(&expected.tab, cx).is_some_and(|(_, stamp)| {
+            Target::resolve(host.store(cx), &expected.tab, stamp).as_ref() == Some(expected)
         })
     });
 }
 
-fn target(shell: &Shell, tab: &str, cx: &App) -> Option<Target> {
-    let live = shell.live(tab)?;
-    let target = Target::resolve(&shell.store, tab, live.document_stamp())?;
-    let window = shell.window_handle(&target.window)?;
-    if live.warm || cx.active_window().is_some_and(|active| active != window) {
+fn target(host: &dyn PluginHost, tab: &str, cx: &App) -> Option<Target> {
+    let (_, stamp) = host.page(tab, cx)?;
+    let target = Target::resolve(host.store(cx), tab, stamp)?;
+    let window = host.window_handle(&target.window, cx)?;
+    if cx.active_window().is_some_and(|active| active != window) {
         return None;
     }
     Some(target)
@@ -92,7 +89,7 @@ fn result(action: &Action<'_>, target: &Target, reply: Value) -> Result<Value, S
 }
 
 pub(super) async fn control(
-    shell: &Entity<Shell>,
+    desktop: &Desktop,
     plugin: &str,
     turn: &Turn,
     args: Value,
@@ -120,15 +117,15 @@ pub(super) async fn control(
         let active = existing.as_ref().ok_or(STALE)?;
         let (tx, rx) = oneshot::channel();
         cx.update(|cx| -> Result<(), String> {
-            let shell = shell.read(cx);
-            if target(shell, req.tab, cx).as_ref() != Some(&active.target) {
+            let desktop = desktop.as_ref();
+            if target(desktop, req.tab, cx).as_ref() != Some(&active.target) {
                 return Err(STALE.into());
             }
             let script = expression(&Action::Attach, &active.target, Some(active.time_origin))?;
-            shell
-                .live(req.tab)
+            desktop
+                .page(req.tab, cx)
                 .ok_or(STALE)?
-                .page()
+                .0
                 .evaluate(&script, move |reply| {
                     let _ = tx.send(reply);
                 });
@@ -150,9 +147,9 @@ pub(super) async fn control(
     }
     let (tx, rx) = oneshot::channel();
     let expected = cx.update(|cx| -> Result<Target, String> {
-        let shell = shell.read(cx);
-        let Some(expected) =
-            target(shell, req.tab, cx).filter(|t| existing.as_ref().is_none_or(|s| s.target == *t))
+        let desktop = desktop.as_ref();
+        let Some(expected) = target(desktop, req.tab, cx)
+            .filter(|t| existing.as_ref().is_none_or(|s| s.target == *t))
         else {
             stop(plugin);
             return Err(STALE.into());
@@ -160,7 +157,7 @@ pub(super) async fn control(
         if !super::portable::valid(plugin, turn) {
             return Err(STALE.into());
         }
-        let page = shell.live(req.tab).ok_or(STALE)?.page();
+        let page = desktop.page(req.tab, cx).ok_or(STALE)?.0;
         let done = move |answer: Option<String>| {
             let _ = tx.send(answer);
         };
@@ -187,7 +184,7 @@ pub(super) async fn control(
     if existing.is_some() {
         session(plugin, generation, &req)?;
     }
-    if !cx.update(|cx| target(shell.read(cx), req.tab, cx).as_ref() == Some(&expected)) {
+    if !cx.update(|cx| target(desktop.as_ref(), req.tab, cx).as_ref() == Some(&expected)) {
         stop(plugin);
         return Err(STALE.into());
     }

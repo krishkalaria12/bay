@@ -1,10 +1,10 @@
 //! Settings › Plugins (components/settings/panes/Plugins.tsx): the plugins in Bay's plugins folder, each on or off, its
-//! details and settings, Add Plugin…, and the folders there Bay can't run. crate::plugins runs them and keeps what's on.
+//! details and settings, Add Plugin…, and the folders there Bay can't run. The plugin service owns their state.
 
 use std::collections::BTreeMap;
 
-use crate::platform::files::FileAction;
-use crate::platform::files::file_action;
+use bay_platform::files::FileAction;
+use bay_platform::files::file_action;
 use bay_plugins::manifest::Setting;
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugin_resources::inspector;
@@ -19,11 +19,12 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::plugins::{self, Entry, recovery};
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::{group, icon_row, row, toggle};
-use crate::settings::kit::{self, Choice, push_button, rich_row};
+use crate as plugins;
+use crate::{Entry, recovery};
+use bay_settings::SettingsWindow;
+use bay_settings::controls::centered;
+use bay_settings::controls::{group, icon_row, row, toggle};
+use bay_settings::kit::{self, Choice, push_button, rich_row};
 
 /// What Plugins keeps while Settings is open: the details sheet.
 #[derive(Default)]
@@ -153,7 +154,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
     let manifest = &entry.manifest;
     let id = manifest.id.clone();
     let on = entry.enabled;
-    let details = crate::settings::controls::push_button(
+    let details = bay_settings::controls::push_button(
         SharedString::from(format!("plugin-details-{id}")),
         "Details…",
         false,
@@ -223,7 +224,7 @@ fn setting_field(
                 save(view, cx);
             }
         }))
-        .child(crate::settings::controls::field_box(theme, field, None))
+        .child(bay_settings::controls::field_box(theme, field, None))
         .into_any_element()
 }
 
@@ -329,7 +330,7 @@ fn setting_row(
 }
 
 /// A plugin's details (PluginSheet), while they show.
-pub(super) fn plugin_sheet(
+pub fn plugin_sheet(
     view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
@@ -504,7 +505,7 @@ pub(super) fn plugin_sheet(
             .child(remove)
             .child(div().flex_1())
             .child(
-                crate::settings::controls::push_button("plugin-done", "Done", true, theme)
+                bay_settings::controls::push_button("plugin-done", "Done", true, theme)
                     .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx))),
             )
             .into_any_element(),
@@ -520,7 +521,7 @@ pub(super) fn plugin_sheet(
 }
 
 /// Settings › Plugins (PluginsPane).
-pub(super) fn pane(
+pub fn pane(
     _view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
@@ -665,7 +666,7 @@ pub(super) fn pane(
     if !problems.is_empty() {
         let again = div()
             .id("plugins-check-again")
-            .child(crate::settings::controls::push_button(
+            .child(bay_settings::controls::push_button(
                 "plugins-check-again-button",
                 "Check Again",
                 false,

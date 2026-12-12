@@ -31,10 +31,10 @@ impl ExtensionsHost for ShellHost {
     }
 
     fn plugin_count(&self) -> usize {
-        bay_plugins_ui::toolbar::count(&crate::plugins::Views)
+        bay_plugins_ui::toolbar::count()
     }
 
     fn plugin_buttons(&self, window: &str, theme: &Theme) -> Vec<AnyElement> {
-        bay_plugins_ui::toolbar::render(&crate::plugins::Views, window, theme)
+        bay_plugins_ui::toolbar::render(window, theme)
     }
 }

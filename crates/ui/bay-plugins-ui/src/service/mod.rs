@@ -1,65 +1,65 @@
-//! Plugins (lib/plugins/pluginService.ts, pluginHost.ts, pluginStore.ts): each turned-on plugin's sandbox (a WebKit
-//! page of its own, swift/Plugins.swift), the calls it makes (checked by bay_plugins::protocol against its manifest)
-//! and the handlers Bay runs in it: commands, live sources, a sidebar view's items and the links decide hook. What
-//! windows show of plugins is read here; no secret's value is ever kept, only which secrets are set.
-
+//! Desktop plugin lifecycle, sandbox messages and user contributions.
 pub mod add;
-mod browser;
+
 mod calls;
-pub(crate) mod control;
+pub mod control;
 mod development;
-pub(crate) mod distribution;
+pub mod distribution;
 mod integrations;
 mod page;
 mod portable;
-pub(crate) mod ui;
-pub(crate) mod viewport;
-pub(crate) use portable::{provider, purge_profile, suggest};
+pub mod ui;
+mod viewport;
+pub use portable::{provider, purge_profile, suggest};
 use ui::{shortcut, shortcut_names};
+pub use viewport::page_event;
 pub mod recovery;
 mod run;
-use bay_plugins_ui::{panel, toolbar};
+use crate::{panel, toolbar};
 pub use run::run_in_plugin;
-pub struct Views;
-impl bay_plugins_ui::PluginViews for Views {
-    fn active(&self) -> Vec<Manifest> {
-        active()
-    }
-    fn toolbar_state(&self, key: &str) -> Option<Value> {
-        toolbar_state(key)
-    }
-    fn view_items(&self, key: &str) -> Option<Vec<Value>> {
-        view_items(key)
-    }
-    fn select_item(&self, plugin: &str, view: &str, item: &str, cx: &mut App) {
-        select_item(plugin, view, item, cx)
-    }
-    fn run_toolbar_command(&self, window: &str, plugin: &str, command: &str, cx: &mut App) {
-        run_command(window, plugin, command, Source::Toolbar, None, cx)
-    }
-}
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::platform::services;
 use bay_live::FolderKind;
 use bay_live::sources::{SourceInfo, set_plugin_sources};
+use bay_platform::services;
 use bay_plugins::manifest::Manifest;
 use bay_plugins::protocol::{self, LinkDecision, Message};
-use bay_runtime::little_bay::open_link;
+
 use bay_runtime::plugin_host::{self as host, Saved};
 pub use bay_runtime::plugin_host::{PluginStatus as Status, key, parse_source_id, source_id};
 use bay_secrets::Secrets;
 use bay_widgets::MenuItem;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{App, AsyncApp, Context, Entity};
+use gpui::{App, AsyncApp};
 use serde_json::{Map, Value, json};
 
-use crate::app::Shell;
+use bay_host::AppHost;
+use bay_platform::shell::PageView;
+use bay_runtime::plugin_browser;
+use bay_state::Browser;
+use std::rc::Rc;
+
+/// The desktop supplies live browser objects. A warm tab has no usable page,
+/// and host-owned overlays take precedence over a plugin's tab surface.
+pub trait PluginHost: AppHost {
+    fn window_handle(&self, id: &str, cx: &App) -> Option<gpui::AnyWindowHandle>;
+    fn page<'a>(&self, tab: &str, cx: &'a App) -> Option<(&'a PageView, (u64, u64))>;
+    fn tab_surface(&self, tab: &str, cx: &App) -> Option<(gpui::NativeView, String)>;
+    fn embed(
+        &self,
+        token: u64,
+        profile: &str,
+        document: &str,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> Option<(PageView, gpui::NativeView)>;
+    fn mutate(&self, args: Value, cx: &mut App) -> Answer;
+}
+type Desktop = Rc<dyn PluginHost>;
 
 const READY_MS: u64 = 10_000;
 const RUN_MS: u64 = 30_000;
@@ -90,7 +90,7 @@ struct Running {
     runs: BTreeMap<u64, oneshot::Sender<Answer>>,
     next: u64,
     fetches: usize,
-    requests: Vec<crate::platform::net::RequestToken>,
+    requests: Vec<bay_platform::net::RequestToken>,
     /// Runs the person started (a command, an item): bay.tabs.open works only during one.
     personal: usize,
     notified_at: Option<Instant>,
@@ -99,7 +99,7 @@ struct Running {
 #[derive(Default)]
 struct Model {
     refresh_source: Option<fn(&str, &mut App)>,
-    shell: Option<Entity<Shell>>,
+    desktop: Option<Desktop>,
     saved: Saved,
     /// A failed initial read blocks changes so empty defaults cannot replace the existing document.
     saved_error: Option<String>,
@@ -120,25 +120,25 @@ struct Model {
 
 thread_local! { static MODEL: RefCell<Model> = RefCell::default(); }
 
-use crate::app::data_dir;
+use bay_platform::data_dir;
 
 /// Bay's plugins folder: Plugins beside the documents (PluginFolder.root).
 pub fn root() -> Option<PathBuf> {
-    crate::app::data_dir().map(|dir| dir.root().join("Plugins"))
+    data_dir().map(|dir| dir.root().join("Plugins"))
 }
 
 /// Host-only approval journals, beside rather than inside Plugins.
 fn approvals() -> Option<PathBuf> {
-    crate::app::data_dir().map(|dir| dir.root().join(bay_runtime::plugin_install::APPROVALS_DIR))
+    data_dir().map(|dir| dir.root().join(bay_runtime::plugin_install::APPROVALS_DIR))
 }
 
-pub(crate) fn resource_root() -> Result<PathBuf, String> {
+pub fn resource_root() -> Result<PathBuf, String> {
     data_dir()
         .map(|dir| dir.root().join("PluginData"))
         .ok_or_else(|| "Plugin storage unavailable".into())
 }
 
-pub(crate) fn shutdown() {
+pub fn shutdown() {
     development::stop();
     recovery::clean_exit();
     let ids = MODEL.with_borrow(|m| m.running.keys().cloned().collect::<Vec<_>>());
@@ -220,7 +220,7 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
     if let Some(live) = live {
         live.requests
             .into_iter()
-            .for_each(crate::platform::net::cancel_request);
+            .for_each(bay_platform::net::cancel_request);
         if let Some(instance) = live.portable {
             instance.resources.stop();
             instance.host.stop();
@@ -284,7 +284,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
     }
     stop_one(&id, Status::Starting, None);
     let v2 = manifest.manifest_version == 2;
-    if !v2 && !crate::platform::capabilities::CURRENT.plugin_processes {
+    if !v2 && !bay_platform::capabilities::CURRENT.plugin_processes {
         return stop_one(
             &id,
             Status::Failed,
@@ -419,10 +419,15 @@ pub fn reload(cx: &mut App) {
 }
 
 /// Starts the plugin service: its saved state, the sandboxes' messages, and the plugins that are on.
-pub fn start(shell: &Entity<Shell>, refresh_source: fn(&str, &mut App), cx: &mut App) {
+pub fn start(desktop: Desktop, halted: bool, refresh_source: fn(&str, &mut App), cx: &mut App) {
     recovery::install(cx);
     set_plugin_sources(live_source);
-    cx.observe(shell, |shell, cx| portable::changed(shell.read(cx)))
+    let observer = desktop.clone();
+    desktop
+        .subscribe(
+            cx,
+            Box::new(move |cx| portable::changed(observer.as_ref(), cx)),
+        )
         .detach();
     let saved = data_dir()
         .ok_or_else(|| "The plugin data folder isn't available".to_owned())
@@ -437,10 +442,10 @@ pub fn start(shell: &Entity<Shell>, refresh_source: fn(&str, &mut App), cx: &mut
     };
     let secret_jobs = bay_platform::secret_queue::SecretQueue::start(cx);
     MODEL.with_borrow_mut(|m| {
-        m.shell = Some(shell.clone());
+        m.desktop = Some(desktop);
         m.saved = saved;
         m.saved_error = saved_error;
-        m.halted = crate::kill_switches::off("plugins");
+        m.halted = halted;
         m.secret_jobs = secret_jobs;
         m.refresh_source = Some(refresh_source);
     });
@@ -460,7 +465,7 @@ pub fn start(shell: &Entity<Shell>, refresh_source: fn(&str, &mut App), cx: &mut
 /// A kill switch turned plugins off or on again: they stop or start, and what the person chose stays saved.
 pub fn set_halted(halted: bool, cx: &mut App) {
     let changed = MODEL.with_borrow_mut(|m| std::mem::replace(&mut m.halted, halted) != halted);
-    if changed && MODEL.with_borrow(|m| m.shell.is_some()) {
+    if changed && MODEL.with_borrow(|m| m.desktop.is_some()) {
         reload(cx);
     }
 }
@@ -937,10 +942,8 @@ pub fn run_command(
     }
     if manifest.manifest_version == 2
         && !MODEL.with_borrow(|m| {
-            m.shell.as_ref().is_some_and(|s| {
-                s.read(cx)
-                    .plugin_browser_scope()
-                    .is_ok_and(|scope| scope.0 == window_id)
+            m.desktop.as_ref().is_some_and(|s| {
+                plugin_browser::scope(s.store(cx)).is_ok_and(|scope| scope.0 == window_id)
             })
         })
     {
@@ -948,9 +951,9 @@ pub fn run_command(
     }
     let tab = if manifest.permissions.tabs {
         MODEL
-            .with_borrow(|m| m.shell.clone())
-            .map_or(Value::Null, |shell| {
-                calls::command_page(&shell.read(cx).store, window_id, tab_id)
+            .with_borrow(|m| m.desktop.clone())
+            .map_or(Value::Null, |desktop| {
+                calls::command_page(desktop.store(cx), window_id, tab_id)
             })
     } else {
         Value::Null
@@ -1144,7 +1147,7 @@ pub fn decides_links() -> bool {
 
 /// Asks the plugins that decide links where one from another app opens: the first answer, in the plugins' order, that
 /// isn't null. Each has a moment to answer; one that's slow or fails leaves the link to Bay's rules.
-async fn decide_link(link: Value, cx: &mut AsyncApp) -> Option<LinkDecision> {
+pub async fn decide_link(link: Value, cx: &mut AsyncApp) -> Option<LinkDecision> {
     let asks = deciders().into_iter().map(|id| {
         let (link, mut cx) = (link.clone(), cx.clone());
         async move {
@@ -1156,26 +1159,6 @@ async fn decide_link(link: Value, cx: &mut AsyncApp) -> Option<LinkDecision> {
     });
     let answers = futures::future::join_all(asks).await;
     answers.into_iter().flatten().next()
-}
-
-/// Opens links from another app, each where a plugin decides, else where the rules say (openExternalUrls).
-pub fn open_links(urls: Vec<String>, source_app: Option<String>, cx: &mut Context<Shell>) {
-    cx.spawn(async move |shell, cx| {
-        for url in urls {
-            let Ok(question) = shell.read_with(cx, |shell, _| {
-                host::link_question(&shell.store, &url, source_app.as_deref())
-            }) else {
-                return;
-            };
-            let decision = decide_link(question, cx).await;
-            let _ = shell.update(cx, |shell, cx| {
-                let decided = decision.and_then(|d| host::link_destination(&shell.store, d));
-                open_link(&mut shell.store, &url, source_app.as_deref(), decided);
-                shell.changed(cx);
-            });
-        }
-    })
-    .detach();
 }
 
 // MARK: Harness
@@ -1225,8 +1208,8 @@ pub fn dev(request: &Value, cx: &mut App) {
     let window = text("window");
     let window = if window.is_empty() {
         MODEL
-            .with_borrow(|m| m.shell.clone())
-            .and_then(|s| s.read(cx).store.ui.focused_window_id.clone())
+            .with_borrow(|m| m.desktop.clone())
+            .and_then(|s| s.store(cx).ui.focused_window_id.clone())
             .unwrap_or_default()
     } else {
         window
@@ -1277,7 +1260,7 @@ pub fn dev(request: &Value, cx: &mut App) {
                 cx,
             );
         }
-        "button" => toolbar::press(&Views, &window, &id, &text("button"), cx),
+        "button" => toolbar::press(&window, &id, &text("button"), cx),
         "select" => select_item(&id, &text("view"), &text("item"), cx),
         "closePanel" => panel::close(&window, cx),
         "source" => {

@@ -10,12 +10,13 @@ use bay_runtime::{
 use gpui::App;
 use serde_json::Value;
 
-use crate::prompts::{ConfirmOptions, SETTINGS, confirm, when_confirmed};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 
+const SETTINGS: &str = "settings";
 /// A terminal request can arrive without a Settings window. Keep consent in
 /// Bay's focused window, even when it contains a plugin layout.
 pub(super) fn parent(options: ConfirmOptions, cx: &App) -> ConfirmOptions {
-    if crate::settings::window(cx).is_some() {
+    if bay_settings::window(cx).is_some() {
         options.within(SETTINGS)
     } else {
         options
@@ -24,11 +25,11 @@ pub(super) fn parent(options: ConfirmOptions, cx: &App) -> ConfirmOptions {
 
 /// The person picks the folder.
 pub fn choose(cx: &mut App) {
-    let parent = crate::platform::services::ServiceParent::capture(cx, Some(SETTINGS));
-    crate::platform::answer(
+    let parent = bay_platform::services::ServiceParent::capture(cx, Some(SETTINGS));
+    bay_platform::answer(
         cx,
         |done| {
-            crate::platform::files::choose_folder_titled(
+            bay_platform::files::choose_folder_titled(
                 parent,
                 "Add Plugin",
                 "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
@@ -49,7 +50,7 @@ pub fn add(folder: &Path, cx: &mut App) {
 
 pub(super) fn error(message: &str, cx: &mut App) {
     let options = ConfirmOptions::new("Bay couldn’t change the plugin", message, "OK");
-    when_confirmed(parent(options, cx), cx, |_| {});
+    bay_host::host(cx).when_confirmed(parent(options, cx), cx, Box::new(|_| {}));
 }
 
 fn activate(prepared: Prepared, decision: ReviewDecision, cx: &mut App) {
@@ -150,7 +151,7 @@ pub(super) fn review(prepared: Prepared, cx: &mut App) {
             "Add Plugin"
         },
     );
-    confirm(parent(options, cx), cx, move |confirmed, _, cx| {
+    bay_host::host(cx).confirm(parent(options, cx), cx, Box::new(move |confirmed, _, cx| {
         if !confirmed {
             return;
         }
@@ -175,7 +176,7 @@ pub(super) fn review(prepared: Prepared, cx: &mut App) {
                 ),
                 "Trust Programs",
             );
-            when_confirmed(parent(options, cx), cx, activate);
+            bay_host::host(cx).when_confirmed(parent(options, cx), cx, Box::new(activate));
         }
-    });
+    }));
 }

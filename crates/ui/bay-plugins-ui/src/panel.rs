@@ -10,7 +10,6 @@ use bay_widgets::{Icon, color};
 use gpui::{AnyElement, App, Role, SharedString, div, prelude::*, px, rgba};
 use serde_json::{Value, json};
 
-use crate::PluginViews;
 use bay_host::HostExt;
 use bay_runtime::plugin_host::key;
 use bay_widgets::layout;
@@ -50,14 +49,7 @@ pub fn describe() -> Value {
     SHOWN.with_borrow(|s| json!(s))
 }
 
-fn row(
-    host: &'static dyn PluginViews,
-    window_id: &str,
-    plugin: &str,
-    view_id: &str,
-    item: &Value,
-    theme: &Theme,
-) -> AnyElement {
+fn row(window_id: &str, plugin: &str, view_id: &str, item: &Value, theme: &Theme) -> AnyElement {
     let text = |name: &str| {
         item.get(name)
             .and_then(Value::as_str)
@@ -133,32 +125,26 @@ fn row(
                     },
                 );
             }),
-            None => host.select_item(&plugin, &view_id, &id, cx),
+            None => crate::select_item(&plugin, &view_id, &id, cx),
         })
         .into_any_element()
 }
 
 /// The panel and the room it takes beside the page (PluginSidePanel); a plugin turned off takes its view with it.
-pub fn render(
-    host: &'static dyn PluginViews,
-    window_id: &str,
-    theme: &Theme,
-    cx: &App,
-) -> Option<(f32, AnyElement)> {
+pub fn render(window_id: &str, theme: &Theme, cx: &App) -> Option<(f32, AnyElement)> {
     let window = bay_host::host(cx).store(cx).windows.get(window_id)?;
     if window.is_small() {
         return None;
     }
     let (plugin, view_id) = SHOWN.with_borrow(|s| s.get(window_id).cloned())?;
-    let spec = host
-        .active()
+    let spec = crate::active()
         .into_iter()
         .find(|m| m.id == plugin)?
         .contributes
         .sidebar_views
         .into_iter()
         .find(|v| v.id == view_id)?;
-    let items = host.view_items(&key(&plugin, &view_id));
+    let items = crate::view_items(&key(&plugin, &view_id));
     let gap = layout::CARD_INSET - 1.;
     let window = window_id.to_owned();
     let mut list = div()
@@ -172,7 +158,7 @@ pub fn render(
             list = list.children(
                 items
                     .iter()
-                    .map(|i| row(host, window_id, &plugin, &view_id, i, theme)),
+                    .map(|i| row(window_id, &plugin, &view_id, i, theme)),
             );
         }
         other => {

@@ -19,7 +19,7 @@ impl CommandBarHost for ShellHost {
         query: &str,
         cx: &App,
     ) -> Option<(String, u64, String)> {
-        crate::plugins::provider(self.0.read(cx), window, query)
+        crate::plugins::provider(&self.0.read(cx).store, window, query)
     }
 
     fn plugin_suggestions(

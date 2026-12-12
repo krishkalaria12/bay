@@ -273,7 +273,7 @@ pub(crate) fn launch() {
         crate::desktop::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
         crate::kill_switches::start(&shell, cx);
-        crate::plugins::start(&shell, crate::live::refresh_source, cx);
+        crate::plugin_host::start(&shell, crate::live::refresh_source, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
         crate::updates::start(&shell, cx);
@@ -1791,7 +1791,7 @@ impl Shell {
                 cx.defer(move |cx| crate::window::switcher_input(&shell, &input, cx));
             }
             Inbound::Page { token, name, json } => {
-                if crate::plugins::viewport::page_event(token, &name, cx)
+                if crate::plugins::page_event(token, &name, cx)
                     || crate::extensions::page_event(token, &name, &json, cx)
                 {
                     return;
@@ -2079,7 +2079,7 @@ impl Shell {
                     );
                 }
                 if crate::plugins::decides_links() {
-                    crate::plugins::open_links(urls, source_app, cx);
+                    crate::plugin_host::open_links(urls, source_app, cx);
                 } else {
                     bay_runtime::little_bay::open_external(
                         &mut self.store,

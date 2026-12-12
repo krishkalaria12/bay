@@ -1,6 +1,6 @@
 //! Validation shared by the desktop adapter and its headless integration tests.
+use crate::plugin_browser;
 use bay_plugins::protocol::web_address;
-use bay_runtime::plugin_browser;
 use bay_state::Browser;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};

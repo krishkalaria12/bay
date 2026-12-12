@@ -66,7 +66,7 @@ async fn fetch_steps(
             "maxResponseBytes": MAX_FETCH_BODY,
         });
         let (to, answer) = oneshot::channel();
-        let token = crate::platform::net::request_cancellable(&spec.to_string(), move |text| {
+        let token = bay_platform::net::request_cancellable(&spec.to_string(), move |text| {
             let _ = to.send(text);
         });
         with_live(id, generation, |live| live.requests.push(token));
@@ -135,9 +135,9 @@ pub(super) async fn execute(
     if !current(id, generation) {
         return Err("The plugin stopped".into());
     }
-    let shell = || {
+    let desktop = || {
         MODEL
-            .with_borrow(|m| m.shell.clone())
+            .with_borrow(|m| m.desktop.clone())
             .ok_or_else(|| "Plugins aren't running".to_owned())
     };
     match call {
@@ -148,9 +148,9 @@ pub(super) async fn execute(
                     "bay.tabs.open works only while a command or item the person chose runs".into(),
                 );
             }
-            let shell = shell()?;
+            let desktop = desktop()?;
             cx.update(|cx| {
-                crate::app::update_store(&shell, cx, |b| {
+                bay_host::HostExt::edit(desktop.as_ref(), cx, |b| {
                     match plugin_host::front_public_window(b) {
                         Some(window) => {
                             b.new_tab(
@@ -174,9 +174,9 @@ pub(super) async fn execute(
             Ok(Value::Null)
         }
         Call::ActiveTab => {
-            let shell = shell()?;
+            let desktop = desktop()?;
             Ok(cx.update(|cx| {
-                plugin_host::front_page(&shell.read(cx).store).map_or(
+                plugin_host::front_page(desktop.store(cx)).map_or(
                     Value::Null,
                     |(url, title)| json!({ "url": url, "title": title }),
                 )
@@ -225,7 +225,7 @@ pub(super) async fn execute(
             if allowed.is_none() {
                 return Err("A plugin notifies at most every 10 seconds".into());
             }
-            crate::platform::services::call(
+            bay_platform::services::call(
                 "notifications.post",
                 &json!({
                     "id": format!("plugin:{id}:{}", bay_platform::now_ms()),

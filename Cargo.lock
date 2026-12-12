@@ -1242,12 +1242,18 @@ name = "bay-plugins-ui"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bay-core",
  "bay-host",
+ "bay-live",
+ "bay-platform",
  "bay-plugins",
  "bay-runtime",
+ "bay-secrets",
+ "bay-settings",
  "bay-state",
  "bay-theme",
  "bay-widgets",
+ "futures",
  "gpui",
  "image",
  "serde_json",

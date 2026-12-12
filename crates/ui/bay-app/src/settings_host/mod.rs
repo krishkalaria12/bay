@@ -4,7 +4,7 @@
 mod advanced;
 mod coding_agents;
 mod live_folders;
-mod plugins;
+use bay_plugins_ui::settings as plugins;
 pub mod sync;
 
 use crate::host::ShellHost;

@@ -2,7 +2,7 @@
 //! Keep disk and signature work off the UI thread. Fetch only after metadata
 //! validation, with no cookies or redirect to a different endpoint.
 use super::*;
-use crate::prompts::{ConfirmOptions, when_confirmed};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::{
     plugin_catalog as catalog,
     plugin_install::{self, Prepared},
@@ -11,7 +11,7 @@ use std::path::Path;
 
 async fn send(spec: String, cx: &AsyncApp) -> Result<String, String> {
     let (tx, rx) = oneshot::channel();
-    let request = crate::platform::net::request_cancellable(&spec, move |reply| {
+    let request = bay_platform::net::request_cancellable(&spec, move |reply| {
         let _ = tx.send(reply);
     });
     let timeout = cx.background_executor().timer(Duration::from_secs(45));
@@ -21,7 +21,7 @@ async fn send(spec: String, cx: &AsyncApp) -> Result<String, String> {
             .flatten()
             .ok_or_else(|| "Plugin download failed".into()),
         futures::future::Either::Right(_) => {
-            crate::platform::net::cancel_request(request);
+            bay_platform::net::cancel_request(request);
             Err("Plugin download timed out".into())
         }
     }
@@ -132,7 +132,7 @@ pub(super) fn folder(path: &Path, cx: &mut App) {
 }
 
 fn version() -> Result<String, String> {
-    crate::platform::about::version().ok_or_else(|| "Could not determine this Bay version".into())
+    bay_platform::about::version().ok_or_else(|| "Could not determine this Bay version".into())
 }
 
 fn remove(id: &str, cx: &mut App) -> Answer {
@@ -146,16 +146,20 @@ fn remove(id: &str, cx: &mut App) -> Answer {
         "Remove Plugin",
     )
     .destructive();
-    when_confirmed(add::parent(options, cx), cx, move |cx| {
-        if manifest_of(&manifest.id).as_ref() == Ok(&manifest) {
-            delete(&manifest.id, cx);
-        } else {
-            add::error(
-                "The plugin changed. Review the installed version and retry.",
-                cx,
-            );
-        }
-    });
+    bay_host::host(cx).when_confirmed(
+        add::parent(options, cx),
+        cx,
+        Box::new(move |cx| {
+            if manifest_of(&manifest.id).as_ref() == Ok(&manifest) {
+                delete(&manifest.id, cx);
+            } else {
+                add::error(
+                    "The plugin changed. Review the installed version and retry.",
+                    cx,
+                );
+            }
+        }),
+    );
     Ok(json!({"queued":true}))
 }
 
@@ -211,7 +215,7 @@ pub(crate) fn request(op: &str, args: &Value, cx: &mut App) -> Answer {
     submit(input, cx)
 }
 
-pub(crate) fn select(id: &str, update: bool, cx: &mut App) {
+pub fn select(id: &str, update: bool, cx: &mut App) {
     if let Err(e) = request(
         if update { "update" } else { "install" },
         &json!({"id":id}),
@@ -221,7 +225,7 @@ pub(crate) fn select(id: &str, update: bool, cx: &mut App) {
     }
 }
 
-pub(crate) fn versions() -> &'static BTreeMap<&'static str, String> {
+pub fn versions() -> &'static BTreeMap<&'static str, String> {
     static VERSIONS: std::sync::OnceLock<BTreeMap<&'static str, String>> =
         std::sync::OnceLock::new();
     VERSIONS.get_or_init(|| {

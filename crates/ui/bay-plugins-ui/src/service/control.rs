@@ -3,7 +3,7 @@
 use super::*;
 use bay_runtime::cli::plugins::{Request, exports, parse, source_status};
 
-pub(crate) async fn request(frame: &Value, cx: &mut AsyncApp) -> Answer {
+pub async fn request(frame: &Value, cx: &mut AsyncApp) -> Answer {
     match parse(frame)? {
         Request::List => {
             if !loaded() {
@@ -76,7 +76,7 @@ fn allowed(id: &str, command: &str, cx: &App) -> Option<u64> {
         return None;
     }
     MODEL.with_borrow(|model| {
-        let scope = model.shell.as_ref()?.read(cx).plugin_browser_scope().ok()?;
+        let scope = plugin_browser::scope(model.desktop.as_ref()?.store(cx)).ok()?;
         let live = model.running.get(id)?;
         let instance = live.portable.as_ref()?;
         (live.ready

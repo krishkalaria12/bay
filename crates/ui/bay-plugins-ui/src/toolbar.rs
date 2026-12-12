@@ -7,12 +7,12 @@ use bay_widgets::{Icon, color};
 use gpui::{AnyElement, App, SharedString, div, prelude::*, px, rgb};
 use serde_json::Value;
 
-use super::{PluginViews, panel};
+use super::panel;
 use bay_runtime::plugin_host::key;
 
 /// The buttons the active plugins add, each with its plugin (usePluginButtons).
-fn buttons(host: &dyn PluginViews) -> Vec<(String, ToolbarButton)> {
-    host.active()
+fn buttons() -> Vec<(String, ToolbarButton)> {
+    crate::active()
         .into_iter()
         .flat_map(|m| {
             let id = m.id;
@@ -24,40 +24,34 @@ fn buttons(host: &dyn PluginViews) -> Vec<(String, ToolbarButton)> {
         .collect()
 }
 
-pub fn count(host: &dyn PluginViews) -> usize {
-    buttons(host).len()
+pub fn count() -> usize {
+    buttons().len()
 }
 
-fn act(
-    host: &dyn PluginViews,
-    window_id: &str,
-    plugin: &str,
-    button: &ToolbarButton,
-    cx: &mut App,
-) {
+fn act(window_id: &str, plugin: &str, button: &ToolbarButton, cx: &mut App) {
     if let Some(view) = &button.view {
         panel::toggle(window_id, plugin, view, cx);
     } else if let Some(command) = &button.command {
-        host.run_toolbar_command(window_id, plugin, command, cx);
+        crate::run_command(window_id, plugin, command, crate::Source::Toolbar, None, cx);
     }
 }
 
 /// Presses a button by its id (the dev harness's way in).
-pub fn press(host: &dyn PluginViews, window_id: &str, plugin: &str, button: &str, cx: &mut App) {
-    if let Some((id, b)) = buttons(host)
+pub fn press(window_id: &str, plugin: &str, button: &str, cx: &mut App) {
+    if let Some((id, b)) = buttons()
         .into_iter()
         .find(|(id, b)| id == plugin && b.id == button)
     {
-        act(host, window_id, &id, &b, cx);
+        act(window_id, &id, &b, cx);
     }
 }
 
 /// The buttons for the window's toolbar (PluginButton).
-pub fn render(host: &'static dyn PluginViews, window_id: &str, theme: &Theme) -> Vec<AnyElement> {
-    buttons(host)
+pub fn render(window_id: &str, theme: &Theme) -> Vec<AnyElement> {
+    buttons()
         .into_iter()
         .map(|(plugin, button)| {
-            let state = host.toolbar_state(&key(&plugin, &button.id));
+            let state = crate::toolbar_state(&key(&plugin, &button.id));
             let text = |name: &str| {
                 state
                     .as_ref()
@@ -100,7 +94,7 @@ pub fn render(host: &'static dyn PluginViews, window_id: &str, theme: &Theme) ->
             })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                act(host, &window, &plugin, &button, cx);
+                act(&window, &plugin, &button, cx);
             })
             .into_any_element()
         })

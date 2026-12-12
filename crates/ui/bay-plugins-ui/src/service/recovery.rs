@@ -86,7 +86,7 @@ pub(crate) fn clean_exit() {
     MODE.with_borrow_mut(|mode| mode.clean_exit(data_dir().as_ref()));
 }
 
-pub(crate) fn window_context(window: &str) -> gpui::KeyContext {
+pub fn window_context(window: &str) -> gpui::KeyContext {
     let mut context = gpui::KeyContext::default();
     context.add("BrowserWindow");
     if !safe_mode() && !halted() {

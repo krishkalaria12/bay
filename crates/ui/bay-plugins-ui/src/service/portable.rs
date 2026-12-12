@@ -103,10 +103,10 @@ pub(super) fn start(
     )
     .map_err(|e| e.0)?;
 
-    let shell = MODEL
-        .with_borrow(|m| m.shell.clone())
+    let desktop = MODEL
+        .with_borrow(|m| m.desktop.clone())
         .ok_or("Browser not ready")?;
-    let scope = shell.read(cx).plugin_browser_scope().ok();
+    let scope = plugin_browser::scope(desktop.store(cx)).ok();
     let resources = Arc::new(Resources::new(
         package.manifest.clone(),
         scope.as_ref().map_or("", |(_, profile)| profile.as_str()),
@@ -167,7 +167,7 @@ pub(super) fn start(
                     reply,
                 } => {
                     let started = Instant::now();
-                    let answer = dispatch(&shell, &id, &turn, &method, args, cx).await;
+                    let answer = dispatch(&desktop, &id, &turn, &method, args, cx).await;
                     with_live(&id, generation, |live| {
                         if let Some(p) = &mut live.portable {
                             p.inspector
@@ -202,8 +202,8 @@ pub(super) fn start(
                         }
                     });
                     if turn.user_activation {
-                        super::ui::finish_prompt(&shell, &id, &turn, error.is_none(), cx);
-                        resources::finish_picker(&shell, &id, &turn, error.is_none(), cx);
+                        super::ui::finish_prompt(&desktop, &id, &turn, error.is_none(), cx);
+                        resources::finish_picker(&desktop, &id, &turn, error.is_none(), cx);
                     }
                     with_live(&id, generation, |live| {
                         if let Some(p) = &mut live.portable {
@@ -353,9 +353,10 @@ fn fingerprint(snapshot: &Value) -> u64 {
 }
 
 /// No wakeups while idle. Coalesce notifications while a handler is busy.
-pub(super) fn changed(shell: &Shell) {
-    page::prune(shell);
-    super::ui::prune(shell);
+pub(super) fn changed(host: &dyn super::PluginHost, cx: &App) {
+    let store = host.store(cx);
+    page::prune(host, cx);
+    super::ui::prune(store);
     if !MODEL.with_borrow(|m| {
         m.running
             .values()
@@ -363,10 +364,10 @@ pub(super) fn changed(shell: &Shell) {
     }) {
         return;
     }
-    let Ok(scope) = shell.plugin_browser_scope() else {
+    let Ok(scope) = plugin_browser::scope(store) else {
         return;
     };
-    let Ok(snapshot) = shell.plugin_browser_snapshot() else {
+    let Ok(snapshot) = plugin_browser::snapshot(store) else {
         return;
     };
     let hash = fingerprint(&snapshot);
@@ -390,7 +391,7 @@ pub(super) fn changed(shell: &Shell) {
 }
 
 async fn dispatch(
-    shell: &Entity<Shell>,
+    desktop: &Desktop,
     id: &str,
     turn: &Turn,
     method: &str,
@@ -401,10 +402,10 @@ async fn dispatch(
         return Err("Stale or delegated call".into());
     }
     if method.starts_with("ui.") {
-        return cx.update(|cx| super::ui::dispatch(shell, id, turn, method, args, cx));
+        return cx.update(|cx| super::ui::dispatch(desktop, id, turn, method, args, cx));
     }
     if method == "integrations.register" {
-        return super::integrations::register(shell, id, turn, args, cx).await;
+        return super::integrations::register(desktop, id, turn, args, cx).await;
     }
     if matches!(
         method.split_once('.').map(|p| p.0),
@@ -419,7 +420,7 @@ async fn dispatch(
                 | "timers"
         )
     ) {
-        return resources::dispatch(shell, id, turn, method, args, cx).await;
+        return resources::dispatch(desktop, id, turn, method, args, cx).await;
     }
     let manifest = manifest_of(id)?;
     let name = args["name"].as_str().unwrap_or_default();
@@ -477,7 +478,7 @@ async fn dispatch(
         "page.control" if turn.user_activation => Kind::PageControl,
         _ => return Err("Unknown call or missing user activation".into()),
     };
-    let scope = cx.update(|cx| shell.read(cx).plugin_browser_scope())?;
+    let scope = cx.update(|cx| plugin_browser::scope(desktop.store(cx)))?;
     if !policy::browser(&manifest, kind, &scope) {
         return Err("Browser scope not approved".into());
     }
@@ -495,18 +496,16 @@ async fn dispatch(
         return Err("The window or profile changed. Reload the plugin.".into());
     }
     match method {
-        "browser.snapshot" => cx.update(|cx| shell.read(cx).plugin_browser_snapshot()),
+        "browser.snapshot" => cx.update(|cx| plugin_browser::snapshot(desktop.store(cx))),
         "browser.mutate" => cx.update(|cx| {
-            shell.update(cx, |s, cx| {
-                if !valid(id, turn) || s.plugin_browser_scope()? != scope {
-                    return Err("Stale plugin action".into());
-                }
-                s.plugin_browser_mutate(args, cx)
-            })
+            if !valid(id, turn) || plugin_browser::scope(desktop.store(cx))? != scope {
+                return Err("Stale plugin action".into());
+            }
+            desktop.mutate(args, cx)
         }),
-        "page.control" => page::control(shell, id, turn, args, cx).await,
+        "page.control" => page::control(desktop, id, turn, args, cx).await,
         "events.subscribe" if name == "browser.changed" => {
-            let snapshot = cx.update(|cx| shell.read(cx).plugin_browser_snapshot())?;
+            let snapshot = cx.update(|cx| plugin_browser::snapshot(desktop.store(cx)))?;
             instance(id, turn, |p| {
                 p.last = Some(fingerprint(&snapshot));
                 p.subscribed = true;
@@ -526,9 +525,9 @@ fn instance(id: &str, turn: &Turn, action: impl FnOnce(&mut Instance) -> Answer)
 }
 
 /// The prefix is an explicit choice of provider. Never broadcast typed text.
-pub(crate) fn provider(shell: &Shell, window: &str, text: &str) -> Option<(String, u64, String)> {
+pub fn provider(store: &Browser, window: &str, text: &str) -> Option<(String, u64, String)> {
     let (id, query) = text.strip_prefix('!')?.split_once(' ')?;
-    let scope = shell.plugin_browser_scope().ok()?;
+    let scope = plugin_browser::scope(store).ok()?;
     if scope.0 != window || query.is_empty() || query.len() > 512 {
         return None;
     }
@@ -543,7 +542,7 @@ pub(crate) fn provider(shell: &Shell, window: &str, text: &str) -> Option<(Strin
     })
 }
 
-pub(crate) async fn suggest(
+pub async fn suggest(
     id: &str,
     generation: u64,
     query: &str,
@@ -586,7 +585,7 @@ pub(crate) async fn suggest(
 
 /// Discard the process heap, queued callbacks, cursors, diagnostics and attachments.
 /// Profile deletion separately removes persisted data. History changes only invalidate live state.
-pub(crate) fn purge_profile(profile: &str) -> bool {
+pub fn purge_profile(profile: &str) -> bool {
     let profile = if profile.is_empty() {
         bay_state::store::DEFAULT_SPACE_ID
     } else {

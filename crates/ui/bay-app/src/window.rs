@@ -1077,14 +1077,14 @@ impl Render for BrowserWindow {
                 .ok()
                 .filter(|_| {
                     !b.active_tab_id(&self.id, None)
-                        .is_some_and(|id| crate::plugins::viewport::needs_card(shell, &id, cx))
+                        .is_some_and(|id| crate::plugin_host::needs_card(shell, &id, cx))
                 })
                 .map(|(_, p)| p)
         };
         if let Some((root, acquired)) = crate::plugins::ui::root(
             &self.id,
             plugin_profile.as_deref(),
-            &self.shell,
+            self.host.as_ref(),
             &theme,
             window,
             cx,
@@ -1132,8 +1132,7 @@ impl Render for BrowserWindow {
             window.request_animation_frame();
         }
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
-        let plugin_panel =
-            bay_plugins_ui::panel::render(&crate::plugins::Views, &self.id, &theme, cx);
+        let plugin_panel = bay_plugins_ui::panel::render(&self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
             .into_iter()
             .flatten()

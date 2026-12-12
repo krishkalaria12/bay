@@ -14,8 +14,8 @@ pub(crate) fn deliver(id: &str, generation: u64, event: Value) -> bool {
     .unwrap_or(false)
 }
 
-fn bound(shell: &Shell, id: &str, generation: u64) -> bool {
-    let Ok(scope) = shell.plugin_browser_scope() else {
+fn bound(store: &Browser, id: &str, generation: u64) -> bool {
+    let Ok(scope) = plugin_browser::scope(store) else {
         return false;
     };
     with_live(id, generation, |l| {
@@ -27,14 +27,14 @@ fn bound(shell: &Shell, id: &str, generation: u64) -> bool {
 }
 
 pub(super) async fn dispatch(
-    shell: &Entity<Shell>,
+    desktop: &Desktop,
     id: &str,
     turn: &Turn,
     method: &str,
     args: Value,
     cx: &mut AsyncApp,
 ) -> Answer {
-    if !args.is_object() || !cx.update(|cx| bound(shell.read(cx), id, turn.generation)) {
+    if !args.is_object() || !cx.update(|cx| bound(desktop.store(cx), id, turn.generation)) {
         return Err("Resource unavailable in this window or profile".into());
     }
     let (resources, host, package) = with_live(id, turn.generation, |l| {
@@ -138,7 +138,7 @@ pub(super) async fn dispatch(
                 .await
         }
     };
-    if !cx.update(|cx| bound(shell.read(cx), id, generation)) {
+    if !cx.update(|cx| bound(desktop.store(cx), id, generation)) {
         return Err("Profile changed".into());
     }
     result
@@ -146,13 +146,7 @@ pub(super) async fn dispatch(
 
 // Opening a native panel can take longer than a JavaScript turn. Only open
 // after a successful command. Its eventual answer carries no user activation.
-pub(super) fn finish_picker(
-    shell: &Entity<Shell>,
-    id: &str,
-    turn: &Turn,
-    ok: bool,
-    cx: &mut AsyncApp,
-) {
+pub(super) fn finish_picker(desktop: &Desktop, id: &str, turn: &Turn, ok: bool, cx: &mut AsyncApp) {
     let generation = turn.generation;
     let Some((name, resources)) = with_live(id, generation, |l| {
         let p = l.portable.as_mut()?;
@@ -169,15 +163,15 @@ pub(super) fn finish_picker(
     .flatten() else {
         return;
     };
-    let shell = shell.clone();
+    let desktop = desktop.clone();
     let id = id.to_owned();
     cx.update(|cx| {
         cx.spawn(async move |cx| {
             let (tx, rx) = oneshot::channel();
             cx.update(|cx| {
-                if bound(shell.read(cx), &id, generation) {
+                if bound(desktop.store(cx), &id, generation) {
                     let parent = services::ServiceParent::capture(cx, None);
-                    crate::platform::files::choose_folder_titled(
+                    bay_platform::files::choose_folder_titled(
                         parent,
                         "Grant Folder Access",
                         &resources.folder_prompt(&name),
@@ -189,7 +183,7 @@ pub(super) fn finish_picker(
             });
             let folder = rx.await.ok().flatten();
             let granted = if let Some(path) = folder
-                && cx.update(|cx| bound(shell.read(cx), &id, generation))
+                && cx.update(|cx| bound(desktop.store(cx), &id, generation))
             {
                 let root = name.clone();
                 cx.background_executor()
