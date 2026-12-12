@@ -128,3 +128,84 @@ fn scratch_bounds_entry_and_log_data() {
     assert!(!run.status.success());
     assert!(String::from_utf8_lossy(&run.stderr).contains("exceeds"));
 }
+
+fn plugin_project() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("manifest.json"),
+        r#"{"manifestVersion":2,"apiVersion":1,"id":"demo","name":"Demo","version":"1","main":"built/main.js"}"#).unwrap();
+    folder
+}
+
+#[test]
+fn plugin_build_emits_portable_tsx_and_maps_and_preserves_modified_output() {
+    let dir = plugin_project();
+    let root = dir.path();
+    let build = || bay(&["plugins", "build", root.to_str().unwrap()]);
+    std::fs::write(root.join("math.ts"), "export const answer: number = 42;").unwrap();
+    std::fs::write(
+        root.join("main.tsx"),
+        r#"/** @jsx render */
+/** @jsxRuntime classic */
+import { answer } from './math';
+const render = (name: string, props: {n:number}) => name + ':' + props.n;
+console.log(<result n={answer} />);"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("unused.txt"), "private").unwrap();
+    let first = build();
+    assert!(first.status.success(), "{first:?}");
+    let dist = root.join("dist");
+    let script = dist.join("built/main.js");
+    let code = std::fs::read_to_string(&script).unwrap();
+    let encoded = std::fs::read_to_string(dist.join("built/main.js.map")).unwrap();
+    let map: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(map["sources"], serde_json::json!(["math.ts", "main.tsx"]));
+    assert!(map["mappings"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(code.contains("//# sourceMappingURL="));
+    assert!(!code.contains(root.canonicalize().unwrap().to_str().unwrap()));
+    assert!(!encoded.contains(root.canonicalize().unwrap().to_str().unwrap()));
+    assert!(!dist.join("unused.txt").exists());
+    let output = bay(&["plugins", "test", dist.to_str().unwrap()]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("result:42"));
+    assert!(build().status.success());
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), code);
+    std::fs::write(&script, "manual edits").unwrap();
+    assert!(!build().status.success());
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "manual edits");
+}
+
+#[test]
+fn plugin_build_rejects_escaping_entries_imports_and_unowned_output() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = plugin_project();
+    let root = dir.path();
+    let outside = parent.path().join("elsewhere.ts");
+    std::fs::write(&outside, "throw new Error('outside')").unwrap();
+    let build = || bay(&["plugins", "build", root.to_str().unwrap()]);
+    let entry = root.join("main.ts");
+    std::fs::write(
+        &entry,
+        format!("import '{}';", outside.to_string_lossy().replace('\\', "/")),
+    )
+    .unwrap();
+    assert!(!build().status.success());
+    assert!(
+        !bay(&[
+            "plugins",
+            "build",
+            root.to_str().unwrap(),
+            "--entry",
+            outside.to_str().unwrap()
+        ])
+        .status
+        .success()
+    );
+    assert!(!root.join("dist").exists());
+    std::fs::write(entry, "const a: number = 1;").unwrap();
+    std::fs::create_dir(root.join("dist")).unwrap();
+    let user_file = root.join("dist/author.txt");
+    std::fs::write(&user_file, "keep").unwrap();
+    assert!(!build().status.success());
+    assert_eq!(std::fs::read_to_string(user_file).unwrap(), "keep");
+}

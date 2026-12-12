@@ -1,5 +1,6 @@
 //! `bay`: the command's argument tree and how each command ends.
 
+mod plugin_build;
 mod plugin_test;
 use std::io::{IsTerminal, Read};
 
@@ -52,7 +53,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// check or test plugin packages offline
+    /// build, check or test plugin packages offline
     Plugins {
         #[command(subcommand)]
         command: PluginsCommand,
@@ -76,6 +77,14 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PluginsCommand {
+    /// compile a v2 plugin with TypeScript or TSX into a self-contained dist folder
+    Build {
+        #[arg(default_value = ".")]
+        folder: std::path::PathBuf,
+        /// entry relative to the plugin folder (defaults to main.ts, main.tsx or main.js)
+        #[arg(long)]
+        entry: Option<std::path::PathBuf>,
+    },
     /// execute a v2 entry in a disposable QuickJS process with no browser APIs
     Test {
         #[arg(default_value = ".")]
@@ -296,6 +305,9 @@ fn seconds(text: &str) -> Result<f64, String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--internal-plugin-host"] {
+        std::process::exit(i32::from(bay_script_engine::host::serve().is_err()));
+    }
     if args == [plugin_test::HOST] {
         std::process::exit(i32::from(plugin_test::host().is_err()));
     }
@@ -313,6 +325,15 @@ fn run(args: &[String]) -> i32 {
 
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
+        Command::Plugins {
+            command: PluginsCommand::Build { folder, entry },
+        } => match plugin_build::build(&folder, entry.as_deref()) {
+            Ok(path) => {
+                say(&format!("Built {}", path.display()));
+                0
+            }
+            Err(error) => fail(1, &format!("bay plugins build: {error}")).status,
+        },
         Command::Plugins {
             command: PluginsCommand::Test { folder },
         } => block_on(async {
@@ -337,7 +358,7 @@ fn run(args: &[String]) -> i32 {
                         package.manifest.id, package.manifest.manifest_version, package.digest
                     ));
                     if !runnable {
-                        say("v2 declarations are valid; execution requires a future Bay runtime.");
+                        say("v2 declarations are valid; desktop execution requires host approval.");
                     }
                 }
                 0

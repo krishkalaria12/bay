@@ -46,6 +46,7 @@ struct Bundler {
     forbidden: HashSet<(u64, u64)>,
     tree: Option<(u64, u64)>,
     entry_dir: PathBuf,
+    module_root: Option<PathBuf>,
     shallow: bool,
     entry: Option<(u64, u64)>,
     seen: HashMap<PathBuf, ()>,
@@ -81,6 +82,20 @@ pub fn bundle_with_map(
     options: &BundleOptions,
     sourcemap: bool,
 ) -> Result<Bundle, BundleError> {
+    bundle_impl(entry, options, sourcemap, false)
+}
+
+/// Distributable bundles use portable module IDs so paths do not expose the author's home folder.
+pub fn bundle_plugin(entry: &Path, options: &BundleOptions) -> Result<Bundle, BundleError> {
+    bundle_impl(entry, options, true, true)
+}
+
+fn bundle_impl(
+    entry: &Path,
+    options: &BundleOptions,
+    sourcemap: bool,
+    portable: bool,
+) -> Result<Bundle, BundleError> {
     let entry = std::fs::canonicalize(entry)
         .map_err(|error| BundleError(format!("{}: {error}", entry.display())))?;
     let mut roots = options.data_dirs.clone();
@@ -104,6 +119,7 @@ pub fn bundle_with_map(
     let mut bundler = Bundler {
         forbidden,
         tree,
+        module_root: portable.then(|| entry_dir.clone()),
         entry_dir,
         shallow,
         entry: identity(&entry),
@@ -160,14 +176,15 @@ impl Bundler {
         self.seen.insert(path.to_path_buf(), ());
         let source = std::fs::read_to_string(path)
             .map_err(|error| BundleError(format!("{}: {error}", path.display())))?;
-        let transformed = transform_module(&source, path, self.sourcemap)?;
+        let transformed =
+            transform_module(&source, path, self.sourcemap, self.module_root.as_deref())?;
 
         for (_specifier, dep) in transformed.imports {
             self.check_input(&dep)?;
             self.load(&dep)?;
         }
 
-        let key = serde_json::to_string(&path.to_string_lossy()).unwrap_or_default();
+        let key = module_key(path, self.module_root.as_deref())?;
         self.modules.push(Module {
             key,
             body: transformed.body,
@@ -209,7 +226,7 @@ impl Bundler {
              return module.exports;\n}\n",
         );
 
-        let key = serde_json::to_string(&entry.to_string_lossy()).unwrap_or_default();
+        let key = module_key(entry, self.module_root.as_deref())?;
 
         out.push_str(&format!("__bay_require({key});\n}})();\n"));
         let sourcemap = self
@@ -223,30 +240,47 @@ impl Bundler {
     }
 }
 
+fn module_key(path: &Path, root: Option<&Path>) -> Result<String, BundleError> {
+    let Some(root) = root else {
+        return Ok(json_text(&path.to_string_lossy()));
+    };
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| BundleError(format!("imports must stay inside {}", root.display())))?;
+    Ok(json_text(&format!(
+        "./{}",
+        relative
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/")
+    )))
+}
+
 /// The module's body with TypeScript stripped and imports/exports connected through live bindings.
 fn transform_module(
     source: &str,
     path: &Path,
     sourcemap: bool,
+    module_root: Option<&Path>,
 ) -> Result<TransformedModule, BundleError> {
     if source_type_for(&path.to_string_lossy()).is_jsx() {
         // Lower JSX before replacing identifier references: JSX tag names cannot contain expressions.
         // This also makes generated JSX-runtime imports participate in normal dependency resolution.
         let (lowered, input_map) = strip_types(source, path, sourcemap)?;
-        let mut transformed = transform_module_body(&lowered, path, sourcemap)?;
+        let mut transformed = transform_module_body(&lowered, path, sourcemap, module_root)?;
         transformed.map = transformed
             .map
             .zip(input_map)
             .map(|(output, input)| output.compose(input));
         return Ok(transformed);
     }
-    transform_module_body(source, path, sourcemap)
+    transform_module_body(source, path, sourcemap, module_root)
 }
 
 fn transform_module_body(
     source: &str,
     path: &Path,
     sourcemap: bool,
+    module_root: Option<&Path>,
 ) -> Result<TransformedModule, BundleError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(&path.to_string_lossy());
@@ -308,7 +342,7 @@ fn transform_module_body(
                 let requested = import.source.value.as_str().unwrap_or_default().to_owned();
                 let resolved = resolve_specifier(&requested, dir)?;
                 imports.push((requested, resolved.clone()));
-                let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
+                let key = module_key(&resolved, module_root)?;
 
                 for specifier in &specifiers {
                     let (local, expression) = match specifier {
@@ -370,7 +404,7 @@ fn transform_module_body(
                 let requested = from.source.value.as_str().unwrap_or_default().to_owned();
                 let resolved = resolve_specifier(&requested, dir)?;
                 imports.push((requested, resolved.clone()));
-                let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
+                let key = module_key(&resolved, module_root)?;
 
                 for specifier in &from.specifiers {
                     if specifier.export_kind.is_type() {
@@ -396,7 +430,7 @@ fn transform_module_body(
                 let requested = all.source.value.as_str().unwrap_or_default().to_owned();
                 let resolved = resolve_specifier(&requested, dir)?;
                 imports.push((requested, resolved.clone()));
-                let key = serde_json::to_string(&resolved.to_string_lossy()).unwrap_or_default();
+                let key = module_key(&resolved, module_root)?;
 
                 let code = match &all.exported {
                     Some(exported) => {
@@ -480,7 +514,7 @@ fn transform_module_body(
     for (_, dependency) in &imports {
         body.push_str(&format!(
             "__bay_require({});",
-            json_text(&dependency.to_string_lossy())
+            module_key(dependency, module_root)?
         ));
     }
     body.push('\n');
