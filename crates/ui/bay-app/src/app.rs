@@ -2,6 +2,8 @@
 //! windows and NNCoreWebView pages), and what they report back. Everything runs on the main thread inside Chromium's
 //! loop; the engine's and AppKit's reports are queued and handled on the next turn, so none runs inside a GPUI update.
 
+mod media_host;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -240,6 +242,7 @@ pub(crate) fn launch() {
         crate::ask::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
         let shell = cx.new(|_| Shell::new(sender.clone()));
+        bay_host::install(crate::host::host(&shell), cx);
         #[cfg(any(
             target_os = "windows",
             target_os = "linux",
@@ -259,10 +262,10 @@ pub(crate) fn launch() {
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::library::start(cx);
         crate::new_tab::start(cx);
-        crate::live::start(&shell, cx);
-        crate::extensions::start(&shell, cx);
+        crate::live::start(&crate::live_host::host(&shell), cx);
+        crate::extensions::start(std::rc::Rc::new(crate::host::ShellHost(shell.clone())), cx);
         crate::site::start(&shell, cx);
-        crate::sharing::folders::start(&shell, cx);
+        crate::sharing::folders::start(&crate::library_host::host(&shell), cx);
         crate::prompts::start(&shell, cx);
         crate::chrome_tabs::start(&shell, cx);
         crate::window::start_switcher_capture(&shell, cx);
@@ -270,7 +273,7 @@ pub(crate) fn launch() {
         crate::desktop::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
         crate::kill_switches::start(&shell, cx);
-        crate::plugins::start(&shell, cx);
+        crate::plugins::start(&shell, crate::live::refresh_source, cx);
         crate::tidy::start(&shell);
         crate::sync::start(&shell, cx);
         crate::updates::start(&shell, cx);
@@ -532,7 +535,7 @@ impl Shell {
         self.menu.install(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
         });
-        crate::onboarding::at_launch(self, cx);
+        crate::onboarding::at_launch(self.store.resolve_window_id(None), cx);
         // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
         let now = self.store.now();
         let (memory, low_power, on_battery) = host::system_state();
@@ -1144,9 +1147,18 @@ impl Shell {
         crate::sidebar::tab_pictures::follow(self, cx);
         self.little_bay.follow(&self.store);
         crate::capture::follow(self, cx);
-        crate::extensions::follow(self, cx);
-        crate::media::follow(self);
-        crate::translate::follow(self, cx);
+        crate::extensions::follow(
+            &self.store,
+            |tab| {
+                self.live(tab).map(|live| bay_media::Page {
+                    view: live.page(),
+                    document: live.document_stamp(),
+                })
+            },
+            cx,
+        );
+        self.with_media(crate::media::follow);
+        crate::translate::follow(&self.store, cx);
         crate::prompts::follow(self, cx);
         crate::desktop::follow(self, cx);
         crate::profile_cleanup::follow(self, cx);
@@ -1182,7 +1194,12 @@ impl Shell {
         let effects = self.store.take_effects();
         for effect in self.engine.dispatch(effects) {
             if let bay_state::store::Effect::OpenAppUrl { url, window_id } = &effect
-                && crate::sharing::catch_link(url, Some(window_id), cx)
+                && crate::sharing::catch_link(
+                    crate::library_host::host(&cx.entity()),
+                    url,
+                    Some(window_id),
+                    cx,
+                )
             {
                 continue;
             }
@@ -1798,7 +1815,9 @@ impl Shell {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
-                crate::media::page_event(self, &tab_id, &name, &payload, cx);
+                self.with_media(|media| {
+                    crate::media::page_event(media, &tab_id, &name, &payload, cx)
+                });
                 crate::desktop::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
@@ -1844,7 +1863,9 @@ impl Shell {
                         == Some(false)
                 {
                     let (entity, tab) = (cx.entity(), tab_id.clone());
-                    cx.defer(move |cx| crate::translate::detect(&entity, &tab, cx));
+                    cx.defer(move |cx| {
+                        crate::translate::detect(&crate::translate_host::host(&entity), &tab, cx)
+                    });
                 }
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
             }
@@ -1910,8 +1931,8 @@ impl Shell {
                 }
             }
             Inbound::ToolbarHistory(reply) => self.toolbar_history_read(reply),
-            Inbound::Capture(reply) => crate::capture::reply(self, reply, cx),
-            Inbound::Media(reply) => crate::media::reply(self, reply, cx),
+            Inbound::Capture(reply) => crate::capture::reply(self, reply, cx, crate::site::quoted),
+            Inbound::Media(reply) => self.with_media(|media| crate::media::reply(media, reply, cx)),
             Inbound::HistoryMenu {
                 request,
                 tab_id,
@@ -1975,7 +1996,12 @@ impl Shell {
             }
             Inbound::App(AppEvent::OpenUrls { urls, source_app }) => {
                 for url in &urls {
-                    crate::sharing::catch_link(url, None, cx);
+                    crate::sharing::catch_link(
+                        crate::library_host::host(&cx.entity()),
+                        url,
+                        None,
+                        cx,
+                    );
                 }
                 if crate::plugins::decides_links() {
                     crate::plugins::open_links(urls, source_app, cx);
@@ -2225,7 +2251,7 @@ impl Shell {
         let page_facts = &self.pages;
         let waiting = self.harness.as_mut().is_some_and(bay_dev::Harness::waiting);
         let space_panel = if waiting {
-            crate::space_panel::describe(self, cx)
+            crate::space_panel_host::describe(self, cx)
         } else {
             serde_json::Value::Null
         };
@@ -2337,7 +2363,7 @@ impl Shell {
                         let shell = cx.entity();
                         let args = command.clone();
                         cx.defer(move |cx| {
-                            crate::boosts::dev(&shell, &args, cx);
+                            crate::boosts::dev(&crate::library_host::host(&shell), &args, cx);
                         });
                         Some(Ok(crate::boosts::describe(cx)))
                     }
@@ -2461,7 +2487,7 @@ impl Shell {
                     "spacePanel" => {
                         let request = command.clone();
                         let shell = cx.entity();
-                        cx.defer(move |cx| crate::space_panel::dev(&request, &shell, cx));
+                        cx.defer(move |cx| crate::space_panel_host::dev(&request, &shell, cx));
                         Some(Ok(space_panel.clone()))
                     }
                     // Set up Bay and the import window: `{"app": "onboarding" | "import", …}` (onboarding::dev and
@@ -2526,7 +2552,7 @@ impl Shell {
                     // The Easel page's commands (easel::dev): `{"app": "easel", "do": …}`.
                     "easel" => Some(Ok(crate::easel::dev(command, cx))),
                     // Sharing's commands (sharing::dev): `{"app": "sharing", "do": …}`.
-                    "sharing" => Some(crate::sharing::dev(command, cx)),
+                    "sharing" => Some(crate::sharing::dev(crate::library_host::host(&cx.entity()), command, cx)),
                     // The Mac's ties (mac::dev): Finder files, notifications, scripts, Handoff, the Dock. It runs once
                     // this poll is done and answers in the log.
                     "mac" => {
@@ -2616,7 +2642,7 @@ impl Shell {
                     }
                     "translate" => {
                         let (entity, request) = (cx.entity(), command.clone());
-                        cx.defer(move |cx| crate::translate::dev(&request, &entity, cx));
+                        cx.defer(move |cx| crate::translate::dev(&request, &crate::translate_host::host(&entity), cx));
                         Some(Ok(crate::translate::describe(
                             command
                                 .get("tab")
@@ -2667,14 +2693,14 @@ impl Shell {
             crate::prompts::dev(self, &dev, cx);
         }
         if let Some(dev) = capture_dev {
-            crate::capture::dev(self, &dev, cx);
+            crate::capture::dev(self, &dev, crate::capture_host::host(&cx.entity()), cx);
         }
         if let Some(command) = media {
-            crate::media::dev(self, &command, cx);
+            self.with_media(|media| crate::media::dev(media, &command, cx));
+            self.changed(cx);
         }
         if let Some(command) = live {
-            let shell = cx.entity();
-            cx.defer(move |cx| crate::live::dev(command, &shell, cx));
+            cx.defer(move |cx| crate::live::dev(command, &crate::live::host(cx), cx));
         }
         if let Some(command) = extensions {
             cx.defer(move |cx| crate::extensions::dev(command, cx));

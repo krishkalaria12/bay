@@ -23,7 +23,14 @@ pub(super) fn websites(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<A
         false,
         false,
         theme,
-        move |_, cx| crate::library::open_library_page(&super::shell(cx), None, Some("boosts"), cx),
+        move |_, cx| {
+            crate::library::open_library_page(
+                &crate::library_host::host(&super::shell(cx)),
+                None,
+                Some("boosts"),
+                cx,
+            )
+        },
     );
     let switch = toggle("setting-boosts", on, false, theme)
         .aria_label("Boosts")

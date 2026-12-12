@@ -35,17 +35,7 @@ actions!(
     ]
 );
 
-/// The window's metrics.
-pub mod layout {
-    pub const SIDEBAR_WIDTH: f32 = 228.;
-    pub const SIDEBAR_HEADER: f32 = 46.;
-    pub const SIDEBAR_INSET: f32 = 6.;
-    pub const CARD_TOP: f32 = 6.;
-    pub const CARD_INSET: f32 = 7.;
-    pub const CARD_RADIUS: f32 = 10.;
-    /// The top tab strip's height, and the card's inset under it (window/constants.ts).
-    pub const TOP_STRIP_HEIGHT: f32 = 42.;
-}
+pub use bay_widgets::layout;
 
 pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
@@ -63,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
 
 pub struct BrowserWindow {
     pub shell: Entity<Shell>,
+    pub host: std::rc::Rc<crate::host::ShellHost>,
     pub id: String,
     pub command_bar: Entity<CommandBar>,
     /// The downloads palette, shown while the window's downloads are open.
@@ -188,14 +179,10 @@ impl BrowserWindow {
             .active_tab_id(&id, None)
             .into_iter()
             .collect();
-        let command_bar = cx.new(|cx| CommandBar::new(shell.clone(), id.clone(), window, cx));
+        let host = std::rc::Rc::new(crate::host::ShellHost(shell.clone()));
+        let command_bar = cx.new(|cx| CommandBar::new(host.clone(), id.clone(), window, cx));
         let downloads_panel = cx.new(|cx| {
-            crate::pages::downloads_panel::DownloadsPanel::new(
-                shell.clone(),
-                id.clone(),
-                window,
-                cx,
-            )
+            crate::pages::downloads_panel::DownloadsPanel::new(host.clone(), id.clone(), window, cx)
         });
         let view = cx.entity().downgrade();
         let handle = window.window_handle();
@@ -211,6 +198,7 @@ impl BrowserWindow {
             }
         });
         Self {
+            host,
             shell,
             id,
             command_bar,
@@ -293,10 +281,17 @@ impl BrowserWindow {
             .filter(|(w, _, _)| *w == self.id);
         match wanted {
             Some((_, space, at_look)) if self.space_panel.is_none() => {
-                let (shell, w) = (self.shell.clone(), self.id.clone());
+                let w = self.id.clone();
                 let space = (!space.is_empty()).then_some(space);
                 self.space_panel = Some(cx.new(|cx| {
-                    crate::space_panel::SpacePanel::new(shell, w, space, at_look, window, cx)
+                    crate::space_panel::SpacePanel::new(
+                        self.host.clone(),
+                        w,
+                        space,
+                        at_look,
+                        window,
+                        cx,
+                    )
                 }));
             }
             None if self.space_panel.is_some() => {
@@ -320,10 +315,12 @@ impl BrowserWindow {
             let had = self.bookmark_dialog.take().is_some();
             match wanted {
                 Some(request) => {
-                    let shell = self.shell.clone();
                     self.bookmark_dialog = Some(cx.new(|cx| {
                         crate::pages::bookmark_dialog::BookmarkDialogView::new(
-                            shell, request, window, cx,
+                            self.host.clone(),
+                            request,
+                            window,
+                            cx,
                         )
                     }));
                 }
@@ -755,7 +752,7 @@ impl BrowserWindow {
         };
         let text = self.rename_field.read(cx).text().trim().to_owned();
         if let Some(folder) = key.strip_prefix("l:") {
-            crate::live::rename_folder(&self.shell, &self.id, folder, &text, cx);
+            crate::live::rename_folder(&crate::live::host(cx), &self.id, folder, &text, cx);
             return window.focus(&self.focus_handle_for_page(cx), cx);
         }
         let (shell, w) = (self.shell.clone(), self.id.clone());
@@ -817,9 +814,9 @@ impl BrowserWindow {
         };
         self.pages
             .keep(|tab, page| shown.iter().any(|(t, p)| t == tab && *p == page));
-        let shell = self.shell.clone();
+        let host: bay_pages::Host = self.host.clone();
         for (tab, page) in &shown {
-            self.pages.view(&shell, &self.id, tab, page, window, cx);
+            self.pages.view(&host, &self.id, tab, page, window, cx);
         }
     }
 
@@ -1033,7 +1030,8 @@ impl Focusable for BrowserWindow {
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme(window, cx);
-        crate::boosts::follow(self, &theme, cx);
+        let library_host = crate::library_host::host(&self.shell);
+        crate::boosts::follow(&library_host, &self.id, &theme, cx);
         if theme.glass != self.see_through {
             self.see_through = theme.glass;
             window.set_background_appearance(if theme.glass {
@@ -1060,21 +1058,22 @@ impl Render for BrowserWindow {
             })
         };
         if !tabs_visible && crate::library::sidebar_section(&self.id, cx).is_some() {
-            crate::library::toggle_library(&self.shell, &self.id, cx);
+            crate::library::toggle_library(&library_host, &self.id, cx);
         }
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
-        let current_library = crate::library::shown_sidebar(&self.shell, &self.id, window, cx);
+        let current_library = crate::library::shown_sidebar(&library_host, &self.id, window, cx);
         if self.animating(cx) {
             window.request_animation_frame();
         }
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
-        let plugin_panel = crate::plugins::panel::render(self, &theme, cx);
+        let plugin_panel =
+            bay_plugins_ui::panel::render(&crate::plugins::Views, &self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
             .into_iter()
             .flatten()
             .map(|(room, _)| *room)
             .sum();
-        let extension_overlays = crate::extensions::overlays::render(self, &theme, window, cx);
+        let extension_overlays = crate::extensions::overlays::render(&self.id, &theme, window, cx);
         sidebar::settle_resize(self, cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;
@@ -1364,7 +1363,7 @@ impl Render for BrowserWindow {
                     .filter(|_| !fullscreen_page)
                     .map(|(_, panel)| panel),
             );
-        let live_icon = crate::live::icons::render(self, &theme, cx);
+        let live_icon = crate::live_host::icons::render(self, &theme, cx);
         let shown_width = if sidebar_open { sidebar_width } else { 0. };
         div()
             .relative()

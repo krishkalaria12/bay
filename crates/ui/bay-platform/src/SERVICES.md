@@ -55,7 +55,7 @@ routed verbs use `call`/`services::answer`.
 | translate.* | none (BayTranslate is in the contracts, not implemented) | same | unsupported (`on_device_translation`): `translate::available()` is false |
 | tidyTabs.*, tidyNames.*, askPage.* | none | none | unsupported (`on_device_model`): status parses as unavailable |
 | import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
-| import.list / begin / read / write / unlock / forget / extensions / extension / debug | import/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
+| import.list / begin / read / write / unlock / forget / extensions / extension / debug | bay-import-ui/src/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting, feedback draft) | none | none | unsupported (`mac_integration`) |
 | accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
@@ -68,7 +68,7 @@ routed verbs use `call`/`services::answer`.
 | profiles.deleteData | BayCEF.deleteProfileData [profile] | same | wired; preserves `{remaining}` and queued retry on failure |
 | webkit.* | none | none | unsupported (`webkit_pages`) |
 
-Import runs in process (import/native.rs): each job's session holds what was unlocked for it and the cookies and
+Import runs in process (bay-import-ui/src/native.rs): each job's session holds what was unlocked for it and the cookies and
 cards read for the engine, behind a single-use token that expires ten minutes after the read; a write hands back a
 successor token for the next destination. Forgetting a job cancels its reads and drops what it kept. Cookies and card
 values never cross the host bus. Extensions offered are the enabled Chrome Web Store ones, written by
@@ -240,32 +240,32 @@ Remaining non-Phase-5 gaps:
 
 ## Literal service and event call sites
 
-Paths below are relative to `bay-app/src`. The backend column applies to both Windows and Linux unless the service matrix above names a platform difference. Dynamic import job verbs and the typed capability functions are listed in the preceding tables.
+Paths below are relative to `bay-app/src` unless they name another crate under `crates/ui`. The backend column applies to both Windows and Linux unless the service matrix above names a platform difference. Dynamic import job verbs and the typed capability functions are listed in the preceding tables.
 
 | Verb or event | App call sites | Windows / Linux backend and status |
 | --- | --- | --- |
 | `accessibility.start` | `a11y.rs:34`, `a11y.rs:57` | BayShell.accessibilityPreferences + BayShell.onAppEvent (`type: "accessibility"`), wired |
 | `askPage.ask` | `ask.rs:171` | unsupported; see capability/UI policy above |
 | `askPage.status` | `ask.rs:62` | unsupported; see capability/UI policy above |
-| `calendar.shortDate` | `calendar/mod.rs:125` | unsupported; see capability/UI policy above |
+| `calendar.shortDate` | `bay-calendar/src/lib.rs:131` | unsupported; see capability/UI policy above |
 | `engine.tabStrip` | `chrome_tabs.rs:17` | BayCEF.onTabStrip, wired event |
 | `engine.tabStripCommand` | `chrome_tabs.rs:33` | BayCEF.tabStripCommand, wired |
 | `engine.tabStrips` | `chrome_tabs.rs:22` | BayCEF.tabStrips, wired |
-| `import.begin` | `import/flow.rs:427` | in process (import/native.rs) |
-| `import.diaStatus` | `import/flow/run.rs:448`, `import/flow/run.rs:481` | unsupported; see capability/UI policy above |
-| `import.diaTabs` | `import/flow/run.rs:494` | unsupported; see capability/UI policy above |
-| `import.extension` | `import/flow/run.rs:108` | in process (import/native.rs) |
-| `import.forget` | `import/flow.rs:417`, `import/flow/run.rs:134`, `import/flow/run.rs:329`, `import/flow/run.rs:386`, `import/flow/run.rs:410`, `import/flow/run.rs:579` | in process (import/native.rs) |
-| `import.openDia` | `import/flow.rs:291` | unsupported; see capability/UI policy above |
-| `import.read` | `import/flow/run.rs:302`, `import/flow/run.rs:69` | in process (import/native.rs) |
-| `import.safari` | `import/flow/run.rs:367` | unsupported; see capability/UI policy above |
-| `import.safariAccess` | `import/flow.rs:136`, `import/flow.rs:255`, `import/flow/run.rs:350` | unsupported; see capability/UI policy above |
-| `import.settings` | `import/window.rs:1507` | unsupported; Safari/Dia privacy controls are capability-disabled |
-| `import.unlock` | `import/flow.rs:215`, `import/flow/run.rs:292`, `import/flow/run.rs:63` | in process (import/native.rs) |
-| `import.write` | `import/flow/run.rs:394`, `import/flow/run.rs:88` | in process (import/native.rs) |
+| `import.begin` | `bay-import-ui/src/flow.rs:467` | in process (bay-import-ui/src/native.rs) |
+| `import.diaStatus` | `bay-import-ui/src/flow/run.rs:457`, `bay-import-ui/src/flow/run.rs:490` | unsupported; see capability/UI policy above |
+| `import.diaTabs` | `bay-import-ui/src/flow/run.rs:503` | unsupported; see capability/UI policy above |
+| `import.extension` | `bay-import-ui/src/flow/run.rs:100` | in process (bay-import-ui/src/native.rs) |
+| `import.forget` | `bay-import-ui/src/flow.rs:457`, `bay-import-ui/src/flow/run.rs:125`, `bay-import-ui/src/flow/run.rs:346`, `bay-import-ui/src/flow/run.rs:400`, `bay-import-ui/src/flow/run.rs:425`, `bay-import-ui/src/flow/run.rs:587` | in process (bay-import-ui/src/native.rs) |
+| `import.openDia` | `bay-import-ui/src/flow.rs:305` | unsupported; see capability/UI policy above |
+| `import.read` | `bay-import-ui/src/flow/run.rs:63`, `bay-import-ui/src/flow/run.rs:319` | in process (bay-import-ui/src/native.rs) |
+| `import.safari` | `bay-import-ui/src/flow/run.rs:382` | unsupported; see capability/UI policy above |
+| `import.safariAccess` | `bay-import-ui/src/flow.rs:558` | unsupported; see capability/UI policy above |
+| `import.settings` | `bay-import-ui/src/window.rs:1513` | unsupported; Safari/Dia privacy controls are capability-disabled |
+| `import.unlock` | `bay-import-ui/src/flow.rs:232`, `bay-import-ui/src/flow/run.rs:57`, `bay-import-ui/src/flow/run.rs:309` | in process (bay-import-ui/src/native.rs) |
+| `import.write` | `bay-import-ui/src/flow/run.rs:80`, `bay-import-ui/src/flow/run.rs:408` | in process (bay-import-ui/src/native.rs) |
 | `integration.command` | `mac/integration.rs:24` | unsupported; see capability/UI policy above |
 | `integration.feedbackDraft` | `feedback.rs:18` | unsupported; see capability/UI policy above |
-| `integration.iconChanged` | `settings/panes/app_icon.rs:132` | unsupported; see capability/UI policy above |
+| `integration.iconChanged` | `bay-settings/src/panes/app_icon.rs:129` | unsupported; see capability/UI policy above |
 | `integration.inspect` | `mac/integration.rs:161` | unsupported; see capability/UI policy above |
 | `integration.publish` | `mac/integration.rs:57` | unsupported; see capability/UI policy above |
 | `integration.reply` | `mac/integration.rs:82` | unsupported; see capability/UI policy above |
@@ -280,39 +280,39 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `localFiles.watch` | `desktop/files.rs:68` | unsupported; see capability/UI policy above |
 | `notifications.openSettings` | `desktop/notifications.rs:121` | BayApp.openNotificationSettings, wired |
 | `notifications.permission` | `desktop/notifications.rs:105` | BayApp.notificationPermission, wired |
-| `notifications.post` | `desktop/notifications.rs:187`, `desktop/notifications.rs:86`, `plugins/calls.rs:241` | BayApp.postNotification, wired |
+| `notifications.post` | `desktop/notifications.rs:187`, `desktop/notifications.rs:86`, `plugins/calls.rs:229` | BayApp.postNotification, wired |
 | `notifications.remove` | `desktop/notifications.rs:200`, `desktop/notifications.rs:96` | BayApp.removeNotifications, wired |
 | `notifications.request` | `desktop/notifications.rs:111` | BayApp.requestNotificationPermission, wired |
 | `notifications.response` | `desktop/notifications.rs:37` | BayApp.onNotificationResponse, wired event |
 | `notifications.standIn` | `desktop/notifications.rs:232` | unsupported; see capability/UI policy above |
 | `notifications.start` | `desktop/notifications.rs:34` | implicit HostSession/DesktopServices startup; legacy verb returns null |
-| `onboarding.intro` | `onboarding/intro.rs:82` | unsupported; see capability/UI policy above |
-| `onboarding.introFrame` | `onboarding/intro.rs:95` | unsupported; see capability/UI policy above |
-| `onboarding.introSkip` | `onboarding/intro.rs:60` | unsupported; see capability/UI policy above |
-| `onboarding.introStop` | `onboarding/intro.rs:47` | unsupported; see capability/UI policy above |
-| `onboarding.mute` | `onboarding/intro.rs:194` | unsupported; see capability/UI policy above |
-| `onboarding.reduceMotion` | `onboarding/mod.rs:281` | unsupported; see capability/UI policy above |
-| `onboarding.system` | `onboarding/steps.rs:166`, `onboarding/steps.rs:50` | unsupported; see capability/UI policy above |
-| `pages.dateText` | `library/sections.rs:35` | unsupported; see capability/UI policy above |
+| `onboarding.intro` | `bay-onboarding/src/intro.rs:79` | unsupported; see capability/UI policy above |
+| `onboarding.introFrame` | `bay-onboarding/src/intro.rs:92` | unsupported; see capability/UI policy above |
+| `onboarding.introSkip` | `bay-onboarding/src/intro.rs:57` | unsupported; see capability/UI policy above |
+| `onboarding.introStop` | `bay-onboarding/src/intro.rs:44` | unsupported; see capability/UI policy above |
+| `onboarding.mute` | `bay-onboarding/src/intro.rs:194` | unsupported; see capability/UI policy above |
+| `onboarding.reduceMotion` | `bay-onboarding/src/lib.rs:266` | unsupported; see capability/UI policy above |
+| `onboarding.system` | `bay-onboarding/src/steps.rs:51`, `bay-onboarding/src/steps.rs:158` | unsupported; see capability/UI policy above |
+| `pages.dateText` | `bay-library/src/library/sections.rs:28` | unsupported; see capability/UI policy above |
 | `pinnedTile.render` | `sidebar/tiles.rs:71` | unsupported; see capability/UI policy above |
-| `plugins.exit` | `plugins/mod.rs:300` | event adapter missing; no event delivered |
-| `plugins.message` | `plugins/mod.rs:312` | event adapter missing; no event delivered |
-| `plugins.post` | `plugins/mod.rs:109` | unsupported; see capability/UI policy above |
-| `plugins.start` | `plugins/mod.rs:184` | unsupported; see capability/UI policy above |
-| `plugins.stop` | `plugins/mod.rs:140` | unsupported; see capability/UI policy above |
+| `plugins.exit` | `plugins/mod.rs:372` | event adapter missing; no event delivered |
+| `plugins.message` | `plugins/mod.rs:384` | event adapter missing; no event delivered |
+| `plugins.post` | `plugins/mod.rs:151` | unsupported; see capability/UI policy above |
+| `plugins.start` | `plugins/mod.rs:237` | unsupported; see capability/UI policy above |
+| `plugins.stop` | `plugins/mod.rs:182` | unsupported; see capability/UI policy above |
 | `profiles.deleteData` | `profile_cleanup.rs:48` | BayCEF.deleteProfileData, wired |
-| `settings.blockerChanged` | `settings/mod.rs:227` | event adapter missing; no event delivered |
-| `settings.colorsChanged` | `settings/mod.rs:229` | event adapter missing; no event delivered |
-| `settings.focusRing` | `settings/focus_ring.rs:32` | unsupported; see capability/UI policy above |
-| `settings.grouped` | `settings/mod.rs:261` | unsupported; see capability/UI policy above |
-| `settings.icon` | `settings/panes/engine_icons.rs:68` | unsupported; see capability/UI policy above |
-| `settings.watch` | `settings/mod.rs:234` | unsupported; see capability/UI policy above |
-| `sharing.file` | `sharing/sheet.rs:10` | unsupported; see capability/UI policy above |
-| `sharing.folder` | `sharing/sheet.rs:18` | unsupported; see capability/UI policy above |
-| `sharing.folderChanged` | `sharing/folders.rs:75` | BaySharedFolders.onChange, wired session event |
-| `sharing.openText` | `boosts.rs:341` | BayShell.openTextFile, wired (captured parent) |
-| `sharing.saveText` | `boosts.rs:311`, `library/mod.rs:781` | BayShell.saveTextFile, wired (captured parent) |
-| `sharing.watch` | `sharing/folders.rs:103` | BaySharedFolders.watch, wired |
+| `settings.blockerChanged` | `bay-settings/src/lib.rs:291` | event adapter missing; no event delivered |
+| `settings.colorsChanged` | `bay-settings/src/lib.rs:293` | event adapter missing; no event delivered |
+| `settings.focusRing` | `bay-settings/src/focus_ring.rs:53` | unsupported; see capability/UI policy above |
+| `settings.grouped` | `bay-settings/src/lib.rs:329` | unsupported; see capability/UI policy above |
+| `settings.icon` | `bay-settings/src/panes/engine_icons.rs:68` | unsupported; see capability/UI policy above |
+| `settings.watch` | `bay-settings/src/lib.rs:298` | unsupported; see capability/UI policy above |
+| `sharing.file` | `bay-library/src/sharing/sheet.rs:10` | unsupported; see capability/UI policy above |
+| `sharing.folder` | `bay-library/src/sharing/sheet.rs:18` | unsupported; see capability/UI policy above |
+| `sharing.folderChanged` | `bay-library/src/sharing/folders.rs:92` | BaySharedFolders.onChange, wired session event |
+| `sharing.openText` | `bay-library/src/boosts.rs:376` | BayShell.openTextFile, wired (captured parent) |
+| `sharing.saveText` | `bay-library/src/boosts.rs:353`, `bay-library/src/library/mod.rs:839` | BayShell.saveTextFile, wired (captured parent) |
+| `sharing.watch` | `bay-library/src/sharing/folders.rs:128` | BaySharedFolders.watch, wired |
 | `switcher.capture` | `tab_switcher.rs:19` | unsupported; see capability/UI policy above |
 | `switcher.fixture` | `overlay_probe.rs:73` | unsupported; see capability/UI policy above |
 | `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, wired |
@@ -324,15 +324,15 @@ Paths below are relative to `bay-app/src`. The backend column applies to both Wi
 | `tidyNames.suggest` | `tidy/downloads.rs:68` | unsupported; see capability/UI policy above |
 | `tidyTabs.group` | `tidy/mod.rs:85` | unsupported; see capability/UI policy above |
 | `tidyTabs.status` | `tidy/mod.rs:52` | unsupported; see capability/UI policy above |
-| `translate.available` | `translate/mod.rs:35` | unsupported; see capability/UI policy above |
-| `translate.blocks` | `translate/mod.rs:358` | unsupported; see capability/UI policy above |
-| `translate.detect` | `translate/mod.rs:108` | unsupported; see capability/UI policy above |
-| `translate.languageName` | `translate/mod.rs:43` | unsupported; see capability/UI policy above |
-| `translate.prepare` | `translate/mod.rs:511` | unsupported; see capability/UI policy above |
-| `translate.status` | `translate/mod.rs:208` | unsupported; see capability/UI policy above |
-| `translate.supportedLanguages` | `translate/view.rs:103` | unsupported; see capability/UI policy above |
-| `translate.texts` | `translate/mod.rs:368` | unsupported; see capability/UI policy above |
-| `translate.userLanguages` | `translate/mod.rs:50` | unsupported; see capability/UI policy above |
+| `translate.available` | `bay-translate/src/lib.rs:43` | unsupported; see capability/UI policy above |
+| `translate.blocks` | `bay-translate/src/lib.rs:334` | unsupported; see capability/UI policy above |
+| `translate.detect` | `bay-translate/src/lib.rs:104` | unsupported; see capability/UI policy above |
+| `translate.languageName` | `bay-translate/src/lib.rs:51` | unsupported; see capability/UI policy above |
+| `translate.prepare` | `bay-translate/src/lib.rs:481` | unsupported; see capability/UI policy above |
+| `translate.status` | `bay-translate/src/lib.rs:195` | unsupported; see capability/UI policy above |
+| `translate.supportedLanguages` | `bay-translate/src/view.rs:128` | unsupported; see capability/UI policy above |
+| `translate.texts` | `bay-translate/src/lib.rs:344` | unsupported; see capability/UI policy above |
+| `translate.userLanguages` | `bay-translate/src/lib.rs:58` | unsupported; see capability/UI policy above |
 | `updater.action` | `updates.rs:107`, `updates.rs:53` | BayApp updater actions then updaterState, wired (except Windows `setUpdateChannel`, pinned by signed resource) |
 | `updater.actions` | `updates.rs:111` | unsupported; see capability/UI policy above |
 | `updater.changed` | `updates.rs:71` | BayApp.onUpdatePending, wired event |

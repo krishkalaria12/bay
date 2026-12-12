@@ -46,8 +46,23 @@ bay-dev = { path = "crates/app/bay-dev" }
 bay-runtime = { path = "crates/app/bay-runtime" }
 bay-sync-engine = { path = "crates/app/bay-sync-engine" }
 bay-app = { path = "crates/ui/bay-app" }
+bay-calendar = { path = "crates/ui/bay-calendar" }
+bay-capture = { path = "crates/ui/bay-capture" }
+bay-command-bar = { path = "crates/ui/bay-command-bar" }
+bay-extensions = { path = "crates/ui/bay-extensions" }
+bay-host = { path = "crates/ui/bay-host" }
+bay-import-ui = { path = "crates/ui/bay-import-ui" }
+bay-library = { path = "crates/ui/bay-library" }
+bay-live-ui = { path = "crates/ui/bay-live-ui" }
+bay-media = { path = "crates/ui/bay-media" }
+bay-new-tab = { path = "crates/ui/bay-new-tab" }
+bay-onboarding = { path = "crates/ui/bay-onboarding" }
+bay-pages = { path = "crates/ui/bay-pages" }
 bay-platform = { path = "crates/ui/bay-platform" }
+bay-plugins-ui = { path = "crates/ui/bay-plugins-ui" }
 bay-settings = { path = "crates/ui/bay-settings" }
+bay-space-panel = { path = "crates/ui/bay-space-panel" }
+bay-translate = { path = "crates/ui/bay-translate" }
 bay-widgets = { path = "crates/ui/bay-widgets" }
 bay-desktop = { path = "crates/ffi/bay-desktop" }
 

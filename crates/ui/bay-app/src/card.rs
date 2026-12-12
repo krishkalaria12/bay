@@ -11,7 +11,7 @@ use bay_theme::Theme;
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
-    SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
+    SharedString, Stateful, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::app::update_store;
@@ -19,7 +19,7 @@ use crate::sidebar::KeyboardControl;
 use crate::window::{BrowserWindow, layout};
 
 /// The toolbar's height and buttons (lib/constants.ts layout, window/constants.ts).
-pub const TOOLBAR_HEIGHT: f32 = 41.;
+pub use bay_widgets::layout::TOOLBAR_HEIGHT;
 const TOOLBAR_BUTTON: f32 = 30.;
 const TOOLBAR_BUTTON_MID: f32 = 21.2;
 const ICON_CENTERS: [f32; 4] = [21., 56., 92., 127.];
@@ -114,14 +114,7 @@ pub struct DividerDrag {
     total: f64,
 }
 
-/// What the drag shows under the pointer: nothing (the panes move instead).
-pub struct NoPreview;
-
-impl Render for NoPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
+pub use bay_widgets::NoPreview;
 
 /// The panes the card shows and their places: the full-screen page over everything, else the shown tab's split, else
 /// the tab alone (cardPanes).
@@ -431,7 +424,8 @@ fn pane(
         // The New Tab page's extras (NewTabExtras.tsx): Personalize.
         if !in_split {
             body = body.children(crate::new_tab::extras(
-                view,
+                &view.id,
+                bay_host::host(cx),
                 theme,
                 (rect.width as f32, page_height as f32),
                 cx,
@@ -503,7 +497,7 @@ fn pane(
             cx,
         ));
         // The Boost editor over its page (TabPageCard's BoostEditor).
-        body = body.children(crate::boosts::overlay(view, tab_id, cx));
+        body = body.children(crate::boosts::overlay(&view.id, tab_id, cx));
         // What the page asks, and what Chrome offers for it (prompts/view.rs).
         body = body.children(crate::prompts::overlays(
             theme,
@@ -522,7 +516,7 @@ fn pane(
         ));
         // A capture over the page (capture/layer.rs), under the toolbar.
         body = body.children(crate::capture::layer(
-            view,
+            || crate::capture_host::host(&view.shell),
             tab_id,
             (rect.width, page_height),
             cx,
@@ -753,7 +747,7 @@ fn toolbar_bar(
         } else {
             0.
         };
-    let marks = crate::media::toolbar_marks(&view.shell, &tab.id, cx);
+    let marks = crate::media::toolbar_marks(&bay_media::MediaWindow::media_host(view), &tab.id, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + end
         + crate::extensions::toolbar::width(view, cx)
@@ -896,7 +890,12 @@ fn toolbar_bar(
                                             (view.shell.clone(), view.id.clone(), tab.id.clone());
                                         move |_, _, cx| {
                                             cx.stop_propagation();
-                                            crate::sharing::split_menu(&shell, &w, &tab, cx);
+                                            crate::sharing::split_menu(
+                                                &crate::library_host::host(&shell),
+                                                &w,
+                                                &tab,
+                                                cx,
+                                            );
                                         }
                                     }),
                             )

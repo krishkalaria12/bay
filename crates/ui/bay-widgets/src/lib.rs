@@ -6,20 +6,28 @@ pub mod clock;
 pub mod controls;
 pub mod frames;
 
+pub mod motion_probe;
+pub mod popover;
+
 mod backdrop;
+mod browser;
 mod color_field;
+mod fade;
 mod glass;
 mod icon;
 mod lifted;
 mod list_layout;
 mod menu;
+pub mod palette;
 pub mod text_input;
 pub mod tokens;
 mod tooltip;
 mod virtual_list;
 
 pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
+pub use browser::{NoPreview, layout, space_glyph};
 pub use color_field::ColorField;
+pub use fade::{fade_text, fade_text_over};
 pub use glass::{GlassPanel, glass_tint};
 pub use icon::{Icon, SymbolPixels, draw_symbol};
 pub use lifted::{Lifted, lifted};

@@ -10,6 +10,7 @@ description = "The desktop app's building blocks in GPUI: icons, text input, fra
 serde.workspace = true
 serde_json.workspace = true
 
+bay-runtime.workspace = true
 bay-theme.workspace = true
 gpui.workspace = true
 image = { version = "0.25", default-features = false }

@@ -1,0 +1,32 @@
+[package]
+name = "bay-live-ui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Live Folders sidebar, account flows, refresh and persistence for the desktop app."
+
+# Links Chromium through bay-platform. Folder and browser decisions are tested separately.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+base64 = "0.22"
+bay-core.workspace = true
+bay-host.workspace = true
+bay-live.workspace = true
+bay-new-tab.workspace = true
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-secrets.workspace = true
+bay-state.workspace = true
+bay-theme.workspace = true
+bay-widgets.workspace = true
+futures = "0.3"
+gpui.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

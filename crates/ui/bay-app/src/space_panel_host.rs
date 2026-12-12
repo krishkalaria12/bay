@@ -1,0 +1,109 @@
+//! Connect the space editor to the window that owns it.
+use crate::{app::Shell, host::ShellHost};
+use bay_space_panel::{SpacePanel, SpacePanelHost};
+use gpui::{App, AppContext, Entity};
+use serde_json::Value;
+
+impl SpacePanelHost for ShellHost {
+    fn close_panel(&self, w: &str, cx: &mut App) {
+        self.0.update(cx, |shell, cx| {
+            if shell
+                .edit_space
+                .as_ref()
+                .is_some_and(|(win, _, _)| win == w)
+            {
+                shell.edit_space = None;
+            }
+            shell.changed(cx);
+        });
+    }
+    fn set_appearance(&self, mode: &str) {
+        crate::app::set_appearance(mode)
+    }
+    fn plugin_themes(&self) -> Vec<(String, Vec<String>)> {
+        crate::plugins::active()
+            .into_iter()
+            .flat_map(|p| p.contributes.themes)
+            .map(|t| (t.name, t.colors))
+            .collect()
+    }
+}
+
+/// Change Icon… opens the existing space editor with its icon chooser already showing.
+pub fn open_icon(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
+    let Some((handle, view)) = shell.read(cx).window_view(window_id, cx) else {
+        return;
+    };
+    let (window, space) = (window_id.to_owned(), space_id.to_owned());
+    shell.update(cx, |s, cx| {
+        s.edit_space = Some((window.clone(), space.clone(), false));
+        s.changed(cx);
+    });
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, native, cx| {
+            let _ = view.update(cx, |view, cx| {
+                let panel = cx.new(|cx| {
+                    SpacePanel::new(view.host.clone(), window, Some(space), false, native, cx)
+                });
+                panel.update(cx, SpacePanel::pick_icon);
+                view.space_panel = Some(panel);
+                cx.notify();
+            });
+        });
+    });
+}
+
+pub fn describe(shell: &Shell, cx: &App) -> Value {
+    let Some(window) = shell.store.resolve_window_id(None) else {
+        return Value::Null;
+    };
+    let Some((_, view)) = shell.window_view(&window, cx) else {
+        return Value::Null;
+    };
+    let Some(view) = view.upgrade() else {
+        return Value::Null;
+    };
+    let Some(panel) = &view.read(cx).space_panel else {
+        return Value::Null;
+    };
+    bay_space_panel::describe(panel, cx)
+}
+
+pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) {
+    let Some(window) = shell
+        .read(cx)
+        .store
+        .resolve_window_id(request["window"].as_str())
+    else {
+        return;
+    };
+    if let Some(kind) = request["open"].as_str() {
+        shell.update(cx, |shell, cx| {
+            let space = if kind == "look" {
+                shell
+                    .store
+                    .windows
+                    .get(&window)
+                    .map(|w| w.space_id.clone())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            shell.edit_space = Some((window.clone(), space, kind == "look"));
+            shell.changed(cx);
+        });
+        return;
+    }
+    let Some((handle, view)) = shell.read(cx).window_view(&window, cx) else {
+        return;
+    };
+    let Some(view) = view.upgrade() else {
+        return;
+    };
+    let Some(panel) = view.read(cx).space_panel.clone() else {
+        return;
+    };
+    let _ = handle.update(cx, |_, window, cx| {
+        bay_space_panel::dev(request, &panel, window, cx);
+    });
+}

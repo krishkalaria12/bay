@@ -1,0 +1,136 @@
+//! Services shared by desktop features. The app installs one host before opening any windows.
+mod toast;
+pub use toast::{Toast, ToastAction};
+
+use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
+use bay_state::{Browser, DataDir};
+use gpui::{App, Context, Global, Image, Subscription, Window};
+use serde_json::Value;
+use std::{rc::Rc, sync::Arc};
+
+struct Services(Rc<dyn AppHost>);
+impl Global for Services {}
+
+pub fn install(host: Rc<dyn AppHost>, cx: &mut App) {
+    cx.set_global(Services(host));
+}
+
+pub fn host(cx: &App) -> Rc<dyn AppHost> {
+    cx.global::<Services>().0.clone()
+}
+
+pub type Confirmation = Box<dyn FnOnce(bool, bool, &mut App)>;
+pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
+
+pub trait AppHost {
+    fn store<'a>(&self, cx: &'a App) -> &'a Browser;
+    /// Apply the change exactly once and schedule persistence and redraw.
+    fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser));
+    fn subscribe(&self, cx: &mut App, changed: Box<dyn FnMut(&mut App)>) -> Subscription;
+    fn call_engine(
+        &self,
+        name: &str,
+        profile: &str,
+        args: Value,
+        cx: &App,
+        reply: Box<dyn FnOnce(Value)>,
+    );
+    fn tab_command(&self, tab: &str, command: &str, cx: &App);
+    fn sharing(&self) -> bool;
+    fn refresh(&self, cx: &mut App);
+    fn profile_icon(
+        &self,
+        profile: &str,
+        url: &str,
+        icon: Option<&str>,
+        cx: &mut App,
+    ) -> Option<Arc<Image>>;
+    fn favicon(&self, url: &str, cx: &mut App) -> Option<Arc<Image>> {
+        self.profile_icon("", url, None, cx)
+    }
+    fn hide_toast(&self, cx: &mut App, window: &str, key: &str);
+    fn describe_toasts(&self, cx: &App) -> Value;
+    fn bundled_icon(&self, url: &str, dark: bool) -> Option<Arc<Image>>;
+    fn site_icon(&self, url: &str, dark: bool, cx: &mut App) -> Option<Arc<Image>> {
+        self.favicon(url, cx)
+            .or_else(|| self.bundled_icon(url, dark))
+    }
+    fn menu_parent(&self, window_id: &str, cx: &App) -> Option<bay_platform::menus::MenuParent>;
+    fn data_dir(&self) -> Option<DataDir>;
+    fn toast(&self, cx: &mut App, window_id: &str, toast: Toast);
+    fn confirm(&self, options: ConfirmOptions, cx: &mut App, done: Confirmation);
+    fn when_confirmed(
+        &self,
+        options: ConfirmOptions,
+        cx: &mut App,
+        done: Box<dyn FnOnce(&mut App)>,
+    ) {
+        self.confirm(
+            options,
+            cx,
+            Box::new(move |yes, _, cx| {
+                if yes {
+                    done(cx)
+                }
+            }),
+        );
+    }
+    fn prompt(&self, options: PromptOptions, cx: &mut App, done: PromptReply<String>);
+    fn prompt_result(
+        &self,
+        options: PromptOptions,
+        cx: &mut App,
+        done: PromptReply<Option<String>>,
+    );
+    fn open_settings(&self, pane: Option<&str>, space: Option<&str>, cx: &mut App);
+    fn run_command(&self, window: &str, command: &str, cx: &mut App);
+    fn move_tab_to_space(&self, tab: &str, space: &str, window: &str, cx: &mut App);
+    fn ask_done(&self) -> bool;
+    fn set_sharing(&self, on: bool, cx: &mut App);
+    fn dismiss_ask(&self, cx: &mut App);
+}
+
+/// Typed conveniences for feature-specific host trait objects.
+pub trait HostExt: AppHost {
+    fn edit<R>(&self, cx: &mut App, change: impl FnOnce(&mut Browser) -> R) -> R {
+        let mut change = Some(change);
+        let mut result = None;
+        self.edit_store(cx, &mut |b| {
+            result = Some(change.take().expect("edit called twice")(b));
+        });
+        result.expect("host skipped store edit")
+    }
+
+    fn observe<T: 'static>(&self, cx: &mut Context<T>) -> Subscription {
+        let view = cx.weak_entity();
+        let subscription = self.subscribe(
+            cx,
+            Box::new(move |cx| {
+                if let Some(view) = view.upgrade() {
+                    cx.notify(view.entity_id());
+                }
+            }),
+        );
+        cx.on_release(move |_, _| drop(subscription))
+    }
+
+    fn observe_in<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        mut changed: impl FnMut(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        let view = cx.weak_entity();
+        let window = window.window_handle();
+        let subscription = self.subscribe(
+            cx,
+            Box::new(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| changed(this, window, cx));
+                });
+            }),
+        );
+        cx.on_release(move |_, _| drop(subscription))
+    }
+}
+impl<H: AppHost + ?Sized> HostExt for H {}

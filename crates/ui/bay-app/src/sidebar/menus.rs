@@ -389,7 +389,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     let split = shell.read(cx).store.split_of(&tab).map(|s| s.id.clone());
                     if let Some(split) = split {
                         crate::sharing::share_collection(
-                            shell,
+                            &crate::library_host::host(shell),
                             window_id,
                             bay_runtime::sharing::collections::CollectionSource::Split(split),
                             cx,
@@ -588,7 +588,7 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
             }
             if choice == "share" {
                 return crate::sharing::share_collection(
-                    shell,
+                    &crate::library_host::host(shell),
                     window_id,
                     bay_runtime::sharing::collections::CollectionSource::Selection(ids),
                     cx,
@@ -820,7 +820,7 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
                 "rename" => return begin_rename_in(shell, window_id, &format!("f:{folder}"), cx),
                 "share" => {
                     return crate::sharing::share_collection(
-                        shell,
+                        &crate::library_host::host(shell),
                         window_id,
                         bay_runtime::sharing::collections::CollectionSource::Folder(folder),
                         cx,
@@ -828,7 +828,11 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
                 }
                 shared if shared.starts_with("shared:") => {
                     return crate::sharing::folders::run_menu(
-                        shell, window_id, &folder, shared, cx,
+                        &crate::library_host::host(shell),
+                        window_id,
+                        &folder,
+                        shared,
+                        cx,
                     );
                 }
                 "copy" | "copyMd" => {
@@ -909,18 +913,26 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 return;
             }
             if choice.starts_with("export:") {
-                return crate::library::export_pinned(shell, window_id, space_id, &choice, cx);
+                return crate::library::export_pinned(
+                    &crate::library_host::host(shell),
+                    window_id,
+                    space_id,
+                    &choice,
+                    cx,
+                );
             }
             if choice.starts_with("live:") {
                 update_store(shell, cx, |b| b.switch_space(window_id, space_id));
-                crate::live::menus::run_new_folder(shell, window_id, &choice, cx);
+                crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx);
                 return;
             }
             match choice.as_str() {
                 "settings" => {
                     return crate::settings_host::open(shell, Some("spaces"), Some(space_id), cx);
                 }
-                "icon" => return crate::space_panel::open_icon(shell, window_id, space_id, cx),
+                "icon" => {
+                    return crate::space_panel_host::open_icon(shell, window_id, space_id, cx);
+                }
                 "rename" | "look" => {
                     let w = window_id.to_owned();
                     return shell.update(cx, |shell, cx| {
@@ -986,7 +998,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             if crate::sync::menu::open(shell, window_id, &choice, cx) {
                 return;
             }
-            if crate::live::menus::run_new_folder(shell, window_id, &choice, cx) {
+            if crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx) {
                 return;
             }
             if choice == "newTab" {

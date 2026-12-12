@@ -24,8 +24,8 @@ use gpui::{App, AsyncApp, Context, Entity, Global};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
-use crate::capture::toast::{Toast, show};
 use crate::prompts::ConfirmOptions;
+use crate::toast::{Toast, show};
 
 pub mod view;
 

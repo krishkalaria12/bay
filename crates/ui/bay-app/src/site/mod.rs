@@ -5,9 +5,8 @@
 mod address;
 mod controls;
 pub mod developer;
-mod fade;
 pub mod palette;
-pub mod popover;
+pub use bay_widgets::popover;
 mod preview;
 mod selection;
 pub mod toolbar;
@@ -22,15 +21,15 @@ use gpui::{AnyElement, App, Context, Entity, Global};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
-use crate::capture::toast::{Toast, show};
 use crate::prompts::{ConfirmOptions, when_confirmed};
+use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 pub(crate) use address::{copy_page_url, url_menu};
 pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
 pub use bay_widgets::copy_text;
+pub use bay_widgets::{fade_text, fade_text_over};
 pub use controls::sidebar_controls;
-pub use fade::{fade_text, fade_text_over};
 pub use selection::{copy_link_to_selection, quoted};
 
 /// Every tab's site chrome.

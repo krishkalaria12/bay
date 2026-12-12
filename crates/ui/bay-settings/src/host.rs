@@ -1,8 +1,8 @@
 //! The app's side of Settings: the browser state Settings shows and edits, the engine it asks, the app services a few
 //! rows drive, and the panes and sections the app's features add. Settings reaches the app through this alone.
 
+use bay_host::HostExt;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use bay_runtime::kill_switches::Active;
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -11,7 +11,7 @@ use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
 use bay_state::Browser;
 use bay_theme::Theme;
-use gpui::{AnyElement, AnyView, App, Context, Image, KeyDownEvent, Subscription, Window};
+use gpui::{AnyElement, AnyView, App, Context, KeyDownEvent, Window};
 use serde_json::{Map, Value};
 
 use super::SettingsWindow;
@@ -29,37 +29,13 @@ pub enum Place {
 }
 
 /// What the app gives Settings. One per app, shared by every Settings window it opens.
-pub trait SettingsHost {
-    // The browser's state.
-
-    fn store<'a>(&self, cx: &'a App) -> &'a Browser;
-    /// Changes the browser's state; the app saves it and redraws what shows it.
-    fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser));
-    /// Redraws the window whenever the browser's state changes.
-    fn observe(&self, window: &mut Window, cx: &mut Context<SettingsWindow>) -> Subscription;
-
-    // The engine.
-
-    /// One engine call for a profile ("" for the default one); `reply` gets its answer.
-    fn call_engine(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        cx: &App,
-        reply: Box<dyn FnOnce(Value)>,
-    );
-    /// A site's icon: the engine's, else one Bay ships for the site.
-    fn site_icon(&self, url: &str, dark: bool, cx: &mut App) -> Option<Arc<Image>>;
-
+pub trait SettingsHost: bay_host::AppHost {
     // Browser windows, dialogs and pickers.
 
     /// Opens the New Space panel (an empty `space`), or a space's look, in the frontmost browser window.
     fn edit_space(&self, space: &str, at_look: bool, cx: &mut App);
     /// Asks whether to delete a space, over Settings, and deletes it.
     fn delete_space(&self, space: &str, cx: &mut App);
-    /// Asks over Settings; `confirmed` runs only when the person agrees.
-    fn confirm(&self, options: ConfirmOptions, cx: &mut App, confirmed: Box<dyn FnOnce(&mut App)>);
     /// The app's dialog over Settings, while one is asking.
     fn dialog(&self, cx: &mut App) -> Option<AnyView>;
     /// The Settings window closed: what asked over it is answered as cancelled.
@@ -95,9 +71,6 @@ pub trait SettingsHost {
     fn calendar_fixture(&self) -> Option<Vec<Value>>;
     /// Settings showed a pane.
     fn pane_shown(&self, pane: &str);
-    fn sharing_usage(&self) -> bool;
-    fn set_sharing_usage(&self, on: bool, cx: &mut App);
-    /// Why the last usage report didn't send, if it didn't.
     fn sharing_error(&self) -> Option<String>;
 
     // Extensions.
@@ -162,12 +135,7 @@ impl Host {
 
     /// Changes the browser's state; the app saves it and redraws what shows it.
     pub fn edit(&self, cx: &mut App, change: impl FnOnce(&mut Browser)) {
-        let mut change = Some(change);
-        self.0.edit_store(cx, &mut |b| {
-            if let Some(change) = change.take() {
-                change(b);
-            }
-        });
+        self.0.edit(cx, change);
     }
 
     /// One engine call for a profile ("" for the default one); `reply` gets its answer.
@@ -190,8 +158,8 @@ impl Host {
         done: impl FnOnce(&mut T, &mut Context<T>) + 'static,
     ) {
         let asker = cx.weak_entity();
-        self.0.confirm(
-            options,
+        self.0.when_confirmed(
+            options.within("settings"),
             cx,
             Box::new(move |cx| {
                 let _ = asker.update(cx, done);

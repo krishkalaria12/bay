@@ -7,19 +7,16 @@ mod live_folders;
 mod plugins;
 pub mod sync;
 
-use std::sync::Arc;
+use crate::host::ShellHost;
 
 use bay_runtime::kill_switches::Active;
-use bay_runtime::prompts::dialog::ConfirmOptions;
+
 use bay_runtime::settings_panes::extensions::Extension;
 use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
 use bay_state::Browser;
 use bay_theme::Theme;
-use gpui::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, Global, Image, KeyDownEvent,
-    Subscription, Window,
-};
+use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, Global, KeyDownEvent, Window};
 use serde_json::{Map, Value};
 
 use crate::app::{Shell, update_store};
@@ -65,38 +62,7 @@ pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
     );
 }
 
-struct ShellHost(Entity<Shell>);
-
 impl SettingsHost for ShellHost {
-    fn store<'a>(&self, cx: &'a App) -> &'a Browser {
-        &self.0.read(cx).store
-    }
-
-    fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser)) {
-        update_store(&self.0, cx, change);
-    }
-
-    fn observe(&self, window: &mut Window, cx: &mut Context<SettingsWindow>) -> Subscription {
-        cx.observe_in(&self.0, window, |_, _, _, cx| cx.notify())
-    }
-
-    fn call_engine(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        cx: &App,
-        reply: Box<dyn FnOnce(Value)>,
-    ) {
-        self.0.read(cx).engine.call(name, profile, args, reply);
-    }
-
-    fn site_icon(&self, url: &str, dark: bool, cx: &mut App) -> Option<Arc<Image>> {
-        self.0
-            .update(cx, |shell, _| shell.engine.favicon("", url, None))
-            .or_else(|| crate::engine::bundled::site_icon(url, dark))
-    }
-
     fn edit_space(&self, space: &str, at_look: bool, cx: &mut App) {
         let space = space.to_owned();
         self.0.update(cx, |shell, cx| {
@@ -109,10 +75,6 @@ impl SettingsHost for ShellHost {
 
     fn delete_space(&self, space: &str, cx: &mut App) {
         crate::prompts::delete_space(&self.0, SETTINGS, space, cx);
-    }
-
-    fn confirm(&self, options: ConfirmOptions, cx: &mut App, confirmed: Box<dyn FnOnce(&mut App)>) {
-        crate::prompts::when_confirmed(options.within(SETTINGS), cx, confirmed);
     }
 
     fn dialog(&self, cx: &mut App) -> Option<AnyView> {
@@ -152,7 +114,9 @@ impl SettingsHost for ShellHost {
 
     fn clear_data(&self, space: &str, done: Box<dyn Fn(&mut App)>, cx: &mut App) -> AnyView {
         let (shell, space) = (self.0.clone(), space.to_owned());
-        let dialog = cx.new(|_| crate::pages::clear_data::ClearData::new(shell, space, None));
+        let dialog = cx.new(|_| {
+            crate::pages::clear_data::ClearData::new(crate::pages_host::host(&shell), space, None)
+        });
         cx.subscribe(
             &dialog,
             move |_, _: &crate::pages::clear_data::ClearDataDone, cx| done(cx),
@@ -210,14 +174,6 @@ impl SettingsHost for ShellHost {
 
     fn pane_shown(&self, pane: &str) {
         crate::telemetry::settings(pane);
-    }
-
-    fn sharing_usage(&self) -> bool {
-        crate::telemetry::sharing()
-    }
-
-    fn set_sharing_usage(&self, on: bool, cx: &mut App) {
-        crate::telemetry::set_sharing(on, cx);
     }
 
     fn sharing_error(&self) -> Option<String> {

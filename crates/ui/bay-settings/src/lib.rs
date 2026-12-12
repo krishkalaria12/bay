@@ -362,7 +362,8 @@ impl SettingsWindow {
             |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
         )
         .detach();
-        let observing = host.observe(window, cx);
+        use bay_host::HostExt;
+        let observing = host.observe_in(window, cx, |_, _, cx| cx.notify());
         let host_for_close = host.clone();
         let settings_for_close = cx.entity().downgrade();
         let id = window.window_handle().window_id();

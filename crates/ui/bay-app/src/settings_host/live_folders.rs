@@ -68,7 +68,7 @@ fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// Takes the Connect sheet away; a sign-in it was waiting on ends with it, and its tab goes too.
 pub(super) fn end_sheet(view: &mut SettingsWindow, cx: &mut gpui::App) {
     if let Some(sheet) = view.slot::<LivePane>().sheet.take() {
-        live::accounts::cancel_flow(&super::shell(cx), &sheet.source, cx);
+        live::accounts::cancel_flow(&live::host(cx), &sheet.source, cx);
     }
 }
 
@@ -158,14 +158,14 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let done = finished(cx.entity().downgrade(), request);
     if source == "github" {
         live::accounts::start_device_flow(
-            &super::shell(cx),
+            &live::host(cx),
             fields.get(1).map_or("", String::as_str),
             cx,
             done,
         );
     } else {
         let f = |i: usize| fields.get(i).map_or("", String::as_str).to_owned();
-        live::accounts::sign_in_with_google(&super::shell(cx), &f(0), &f(1), cx, done);
+        live::accounts::sign_in_with_google(&live::host(cx), &f(0), &f(1), cx, done);
     }
 }
 
@@ -224,9 +224,7 @@ pub(super) fn connect_sheet(
             .child(kit::sheet_title(format!("Connect {}", info.name)))
             .into_any_element(),
     ];
-    let flow = live::with(|m| m.flow.clone())
-        .flatten()
-        .filter(|f| f.source == source);
+    let flow = live::sign_in().filter(|f| f.source == source);
     let actions = |children: Vec<AnyElement>| {
         div()
             .mt(px(6.))
@@ -267,7 +265,7 @@ pub(super) fn connect_sheet(
             body.push(actions(vec![
                 crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
                     .on_click(cx.listener(|view, _, _, cx| {
-                        live::accounts::cancel_flow(&super::shell(cx), "github", cx);
+                        live::accounts::cancel_flow(&live::host(cx), "github", cx);
                         if let Some(sheet) = view.slot::<LivePane>().sheet.as_mut() {
                             sheet.busy = false;
                             sheet.error = None;
@@ -284,7 +282,7 @@ pub(super) fn connect_sheet(
                     move |_, cx| {
                         let window = host.store(cx).resolve_window_id(None);
                         if let Some(window) = window {
-                            live::open_url(&super::shell(cx), &window, &uri, cx);
+                            live::open_url(&live::host(cx), &window, &uri, cx);
                         }
                     },
                 ),
@@ -483,7 +481,7 @@ pub(super) fn pane(
                                     "Delete",
                                     theme,
                                     move |_, cx| {
-                                        live::delete_folder(&super::shell(cx), &delete_id, cx)
+                                        live::delete_folder(&live::host(cx), &delete_id, cx)
                                     },
                                 ),
                             ])
@@ -500,7 +498,7 @@ pub(super) fn pane(
     out.push(section_header(theme, "Documents", None));
     let docs = ["notion", "confluence", "gdrive"].map(|id| source_row(view, id, theme, cx));
     out.push(group(theme, docs.into()));
-    if live::with(|m| m.endpoints.mock.is_some()) == Some(true) {
+    if live::uses_mock() {
         out.push(
             div()
                 .id("live-mock-note")

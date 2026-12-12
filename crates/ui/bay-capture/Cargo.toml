@@ -1,0 +1,28 @@
+[package]
+name = "bay-capture"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The capture layer, markup editor and quote cards."
+
+# The engine framework only loads inside the app bundle. Capture logic is tested in bay-runtime.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bay-host.workspace = true
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-state.workspace = true
+bay-theme.workspace = true
+bay-widgets.workspace = true
+bay-library.workspace = true
+bay-media.workspace = true
+image = { version = "0.25", default-features = false }
+gpui.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

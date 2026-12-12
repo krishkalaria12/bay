@@ -15,7 +15,7 @@ use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 
 const ICON: &str = "rectangle.stack";
 
@@ -149,7 +149,7 @@ pub fn dev(command: &Value, cx: &mut App) {
         }
         "tabs" => tidy_tabs(window, cx),
         "toast" => {
-            crate::capture::toast::press_action(cx, window);
+            crate::toast::press_action(cx, window);
         }
         "download" => {
             if let Some(shell) = shell() {

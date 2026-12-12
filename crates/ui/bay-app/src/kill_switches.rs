@@ -95,7 +95,7 @@ fn follow(cx: &mut App) {
         update_store(&shell, cx, |b| b.set_webkit_on(webkit));
     }
     crate::plugins::set_halted(off("plugins"), cx);
-    crate::sharing::folders::sync_all(&shell, cx);
+    crate::sharing::folders::sync_all(&crate::library_host::host(&shell), cx);
     cx.refresh_windows();
 }
 

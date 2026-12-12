@@ -36,7 +36,7 @@ layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code 
 | `core` | Portable data work: parsing, formats, crypto, list bookkeeping, the store. No GPUI, no async runtime, no network, no clock. The host gives results, time and unlocked secrets. A crate may read and write its own files in a folder the host names. | bay-core, bay-state, bay-theme, bay-sync, bay-sync-protocol, bay-adblock, bay-lists, bay-import, bay-plugins, bay-live |
 | `platform` | The OS and the engine, kept thin: the engine's interface and its NNCore/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
 | `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side. Deterministic and tested against the store alone. | bay-runtime, bay-sync-engine, bay-dev |
-| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-settings, bay-widgets, bay-platform |
+| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
 | `tools` | Command-line programs. | bay-cli, uniffi-bindgen, xtask |
 
@@ -67,18 +67,22 @@ input / host events ─▶ bay-app (GPUI views) ─▶ bay-state store ─▶ ef
   on every desktop. bay-platform does not depend on the app: the app passes its callbacks once at startup
   (`bay_platform::hooks`), before any host operation runs. On Windows and Linux the browser calls the app's
   `bay_gpui_app_start`, which bay-app defines.
-- **bay-app** is the GPUI app. `Shell` holds the store, the windows and the engine, and the views read and update
-  it.
-- **Feature crates** such as bay-settings hold one feature's GPUI views without depending on bay-app. They reach the
-  app only through a host trait of their own (below).
+- **bay-app** owns the window, sidebar, site toolbar, tab strip, menus and commands. Its `Shell` owns the browser
+  store, windows and engine. Dialogs, toasts and the animation driver also live here.
+- **bay-host** defines the shared `AppHost` services. At startup bay-app installs `ShellHost` before starting
+  the features. Each browser window shares one reference-counted adapter across its views.
+- **Feature crates** own their GPUI views. For example, bay-library groups Library, Boosts, Easels and sharing.
+  It uses bay-pages directly. Its requests to Capture go through `LibraryHost` because bay-capture uses bay-library.
+  The app supplies plugin contributions to Live Folders, Extensions, the command bar and the space panel.
 
 ## Splitting a feature out of bay-app
 
 A feature leaves bay-app by naming what it needs from the app as a trait, so it never touches `Shell`:
 
 1. Move the decisions that need neither GPUI nor the app into `bay-runtime`, with tests.
-2. Give the feature a host trait: the store it reads and edits, the engine calls it makes, and the app services it
-   uses. Settings' is `SettingsHost`, and bay-settings holds it as `Host`.
+2. Use `AppHost` for store changes, observations, engine calls, icons, prompts, commands and telemetry.
+   Extend it only for feature-specific operations, as `SettingsHost` does. A feature crate can depend directly
+   on another in one direction. Keep the reverse callback on the app adapter.
 3. Let the app add to the feature through that trait. Panes that depend on other app features (Sync, Live Folders,
    Plugins) stay in bay-app's `settings_host` and are offered through `pane`, `sections` and `sheet`. They keep their
    state in the window's typed slots.
@@ -86,8 +90,13 @@ A feature leaves bay-app by naming what it needs from the app as a trait, so it 
 5. Move the module into `crates/ui/<crate>`. bay-app implements the trait over `Shell` and calls the feature through
    it.
 
-Code that needs neither GPUI nor `Shell` goes in `bay-runtime` (portable) or `bay-widgets` (GPUI building blocks),
-not bay-app.
+For a view embedded in the browser, pass the window ID, theme and host to a render function or GPUI entity.
+When a view needs window operations, define a small trait in the feature crate, such as `CalendarWindow`.
+Implement it on `BrowserWindow` in bay-app. Share rendering primitives through bay-widgets.
+
+During a `Shell` update, pass borrowed state directly (see `Shell::with_media`) or defer the host call until
+the update returns. Reading the same GPUI entity through its host during the update would panic. Use
+`HostExt::observe_in` for window-bound subscriptions so releasing the view also removes the observer.
 
 ## Boundaries between languages
 
@@ -113,11 +122,13 @@ cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude
 cargo xtask check        # layers and C headers
 ```
 
-bay-app, bay-settings and bay-platform link the engine framework, which loads only from inside the app bundle. Their
-libraries are therefore not unit-tested. bay-app's and bay-platform's engine-free code runs in each crate's
-`tests/integration.rs`, included by path. Settings' testable decisions live in bay-runtime.
+The desktop UI libraries that link the engine framework disable library tests because the framework loads
+inside the app bundle. Their portable decisions are tested in bay-runtime. The integration targets in
+bay-app, bay-library and bay-platform also exercise engine-free modules directly.
 
 ## Known structural debt
 
-- **Most features still live in bay-app** (about 87k lines), and they read and update `Shell` directly. Each one can
-  leave the same way Settings did (above), one feature at a time.
+- **Plugin runtime integration** remains in `bay-app/src/plugins` while `feat/plugin-platform` changes the
+  runtime. The toolbar and sidebar panel live in bay-plugins-ui behind `PluginViews`. Reconcile the runtime
+  and installation flows after that branch merges. The rest of bay-app (about 41k lines including plugins)
+  consists primarily of browser chrome, app services and feature adapters.

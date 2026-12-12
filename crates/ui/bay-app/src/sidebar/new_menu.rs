@@ -171,9 +171,14 @@ impl Panel {
                     shell.changed(cx);
                 }),
                 Some("easel") => {
-                    crate::library::new_easel(&shell, &id, "", cx);
+                    crate::library::new_easel(&crate::library_host::host(&shell), &id, "", cx);
                 }
-                Some("library") => crate::library::open_library(&shell, Some(&id), None, cx),
+                Some("library") => crate::library::open_library(
+                    &crate::library_host::host(&shell),
+                    Some(&id),
+                    None,
+                    cx,
+                ),
                 Some("folder") => update_store(&shell, cx, |b| {
                     b.record_sidebar_edit(Some(&id), |b| {
                         b.new_pinned_folder(&id, &[], "New Folder", None, None, None);

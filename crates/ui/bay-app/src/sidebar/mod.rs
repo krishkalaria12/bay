@@ -29,7 +29,7 @@ use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, ExternalPaths, KeyBinding,
-    MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, actions, div, prelude::*, px,
+    MouseButton, Pixels, Point, Role, Stateful, Window, actions, div, prelude::*, px,
 };
 
 use crate::app::update_store;
@@ -89,18 +89,7 @@ pub(crate) trait KeyboardControl: StatefulInteractiveElement {
 
 impl<E: StatefulInteractiveElement> KeyboardControl for E {}
 
-/// A tab's name in its row (components/sidebar/actions.ts tabTitle).
-pub fn tab_title(t: &bay_state::model::Tab) -> String {
-    for name in [t.custom_title.as_deref(), Some(t.title.as_str())]
-        .into_iter()
-        .flatten()
-    {
-        if !name.is_empty() {
-            return name.to_owned();
-        }
-    }
-    t.label()
-}
+pub use bay_runtime::library::lists::tab_title;
 
 /// A row, tile or block being dragged, and its name for the card under the pointer.
 #[derive(Clone, Debug)]
@@ -776,10 +765,15 @@ fn footer(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     // The Library button (LibraryButton.tsx) where the Downloads button was.
-    let downloads = crate::library::library_button(&view.shell, &view.id, theme, cx)
-        .absolute()
-        .left(px(layout::SIDEBAR_INSET))
-        .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
+    let downloads = crate::library::library_button(
+        &crate::library_host::host(&view.shell),
+        &view.id,
+        theme,
+        cx,
+    )
+    .absolute()
+    .left(px(layout::SIDEBAR_INSET))
+    .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
     let menu_present = new_menu::is_open(&view.id, cx);
     let now = crate::motion::now();
     let turn = view
@@ -851,36 +845,7 @@ pub fn icon_window(count: usize, current: Option<usize>, room: f32) -> Vec<bool>
         .collect()
 }
 
-/// A space's icon (spaces/SpaceGlyph.tsx): its symbol in its colour, its emoji, or its name's initial.
-pub fn space_glyph(icon: Option<&str>, name: &str, size: f32, theme: &Theme) -> AnyElement {
-    let ink = if theme.dark { 0xffffff } else { 0x000000 };
-    if let Some(symbol) = icon.and_then(|i| i.strip_prefix("symbol:")) {
-        let tint = bay_runtime::symbol_colors::icon_color(icon, theme.dark).unwrap_or(ink);
-        return Icon::new(symbol)
-            .size(size - 2.)
-            .weight(600)
-            .color(gpui::rgb(tint))
-            .into_any_element();
-    }
-    let text = match icon {
-        Some(emoji) => emoji.to_owned(),
-        None => name
-            .trim()
-            .chars()
-            .next()
-            .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect()),
-    };
-    div()
-        .text_size(px(if icon.is_some() {
-            size
-        } else {
-            (size * 0.8).round()
-        }))
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(gpui::rgb(ink))
-        .child(SharedString::from(text))
-        .into_any_element()
-}
+pub use bay_widgets::space_glyph;
 
 /// The sidebar's inner edge: dragged, it sets the sidebar's width (sidebar/ResizeHandle.tsx).
 fn resize_handle(right: bool, cx: &mut Context<BrowserWindow>) -> AnyElement {
@@ -1282,7 +1247,9 @@ impl BrowserWindow {
         if self.file_key(&key, crate::desktop::files::Key::Enter, window, cx) {
             return;
         }
-        if let Some(opened) = crate::live::keyboard::open(&self.shell, &self.id, &key, cx) {
+        if let Some(opened) =
+            crate::live::keyboard::open(&crate::live::host(cx), &self.id, &key, cx)
+        {
             match opened {
                 crate::live::keyboard::Opened::Page => {
                     self.sidebar.keyboard_row = None;

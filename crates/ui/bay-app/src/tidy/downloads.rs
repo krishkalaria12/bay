@@ -13,8 +13,8 @@ use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
-use crate::capture::toast::{Toast, show};
 use crate::engine::EngineLink;
+use crate::toast::{Toast, show};
 
 thread_local! {
     static DOWNLOADS: RefCell<TidyDownloads> = RefCell::default();
@@ -88,7 +88,9 @@ fn named(shell: Entity<Shell>, job: &NameJob, answer: Option<&str>, cx: &mut App
     let Some(d) = b.downloads.iter().find(|d| d.id == job.id).cloned() else {
         return;
     };
-    if crate::pages::tidy_name::rename(&shell, &d, &name.filename, cx).is_some() {
+    if crate::pages::tidy_name::rename(&crate::pages_host::host(&shell), &d, &name.filename, cx)
+        .is_some()
+    {
         show_renamed(shell, &d, &job.window_id, cx);
     }
 }
@@ -101,7 +103,9 @@ pub fn rename_by_hand(
     window_id: &str,
     cx: &mut App,
 ) {
-    if crate::pages::tidy_name::rename(shell, d, &suggestion.filename, cx).is_some() {
+    if crate::pages::tidy_name::rename(&crate::pages_host::host(shell), d, &suggestion.filename, cx)
+        .is_some()
+    {
         show_renamed(shell.clone(), d, window_id, cx);
     } else {
         let toast = Toast::new(
@@ -138,7 +142,9 @@ fn undo(shell: &Entity<Shell>, id: &str, filename: &str, window_id: &str, cx: &m
         .iter()
         .find(|d| d.id == id)
         .cloned();
-    let path = current.and_then(|d| crate::pages::tidy_name::rename(shell, &d, filename, cx));
+    let path = current.and_then(|d| {
+        crate::pages::tidy_name::rename(&crate::pages_host::host(shell), &d, filename, cx)
+    });
     let toast = match path {
         Some(path) => {
             let name = std::path::Path::new(&path)

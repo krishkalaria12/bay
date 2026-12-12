@@ -6,9 +6,26 @@
 pub mod add;
 mod calls;
 mod run;
+use bay_plugins_ui::{panel, toolbar};
 pub use run::run_in_plugin;
-pub mod panel;
-pub mod toolbar;
+pub struct Views;
+impl bay_plugins_ui::PluginViews for Views {
+    fn active(&self) -> Vec<Manifest> {
+        active()
+    }
+    fn toolbar_state(&self, key: &str) -> Option<Value> {
+        toolbar_state(key)
+    }
+    fn view_items(&self, key: &str) -> Option<Vec<Value>> {
+        view_items(key)
+    }
+    fn select_item(&self, plugin: &str, view: &str, item: &str, cx: &mut App) {
+        select_item(plugin, view, item, cx)
+    }
+    fn run_toolbar_command(&self, window: &str, plugin: &str, command: &str, cx: &mut App) {
+        run_command(window, plugin, command, Source::Toolbar, None, cx)
+    }
+}
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +84,7 @@ struct Running {
 
 #[derive(Default)]
 struct Model {
+    refresh_source: Option<fn(&str, &mut App)>,
     shell: Option<Entity<Shell>>,
     saved: Saved,
     /// A failed initial read blocks changes so empty defaults cannot replace the existing document.
@@ -81,7 +99,7 @@ struct Model {
     running: BTreeMap<String, Running>,
     generation: u64,
     halted: bool,
-    secret_jobs: crate::live::SecretQueue,
+    secret_jobs: bay_platform::secret_queue::SecretQueue,
     secret_gens: BTreeMap<(String, String), u64>,
 }
 
@@ -294,7 +312,7 @@ pub fn reload(cx: &mut App) {
 }
 
 /// Starts the plugin service: its saved state, the sandboxes' messages, and the plugins that are on.
-pub fn start(shell: &Entity<Shell>, cx: &mut App) {
+pub fn start(shell: &Entity<Shell>, refresh_source: fn(&str, &mut App), cx: &mut App) {
     set_plugin_sources(live_source);
     let saved = data_dir()
         .ok_or_else(|| "The plugin data folder isn't available".to_owned())
@@ -307,7 +325,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             Some(format!("Couldn't read plugins.json: {error}")),
         ),
     };
-    let secret_jobs = crate::live::SecretQueue::start(cx);
+    let secret_jobs = bay_platform::secret_queue::SecretQueue::start(cx);
     MODEL.with_borrow_mut(|m| {
         m.shell = Some(shell.clone());
         m.saved = saved;
@@ -315,6 +333,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
             || crate::kill_switches::off("plugins");
         m.secret_jobs = secret_jobs;
+        m.refresh_source = Some(refresh_source);
     });
     let (to, mut events) = mpsc::unbounded();
     services::subscribe("plugins", move |name, payload| {
@@ -1069,7 +1088,7 @@ pub fn dev(request: &Value, cx: &mut App) {
                 cx,
             );
         }
-        "button" => toolbar::press(&window, &id, &text("button"), cx),
+        "button" => toolbar::press(&Views, &window, &id, &text("button"), cx),
         "select" => select_item(&id, &text("view"), &text("item"), cx),
         "closePanel" => panel::close(&window, cx),
         "source" => {

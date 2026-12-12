@@ -807,11 +807,11 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     "share-diagnostics",
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
-                    host.sharing_usage(),
+                    host.sharing(),
                     true,
                     {
                         let host = host.clone();
-                        move |_, _, cx| host.set_sharing_usage(!host.sharing_usage(), cx)
+                        move |_, _, cx| host.set_sharing(!host.sharing(), cx)
                     },
                 ),
                 kit::pressable_row(

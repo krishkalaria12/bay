@@ -3,17 +3,14 @@
 //! destroys something. The window under it dims and takes no clicks. With no window to show it, the system's alert
 //! asks instead (bay_engine's shell::confirm and shell::prompt).
 
-use std::sync::Arc;
-
 use crate::platform::dialogs;
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 use bay_runtime::prompts::{DialogAnswer, DialogKind, DialogRequest};
 use bay_widgets::color;
 use bay_widgets::text_input::TextInput;
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
-    KeyBinding, MouseButton, Role, SharedString, Window, actions, div, img, prelude::*, px, rgb,
-    rgba,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
+    Role, SharedString, Window, actions, div, img, prelude::*, px, rgb, rgba,
 };
 use serde_json::json;
 
@@ -33,13 +30,6 @@ pub fn bind_keys(cx: &mut App) {
 pub const SETTINGS: &str = "settings";
 
 const DESTRUCTIVE: u32 = 0xd9271c;
-
-thread_local! {
-    static APP_ICON: Arc<Image> = Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        include_bytes!("../../assets/app-icon.png").to_vec(),
-    ));
-}
 
 /// Asks in the window `options` names, else the focused one; `done` gets (confirmed, suppressed). It asks once the
 /// current update is over, so the shell's own commands can ask too.
@@ -69,18 +59,6 @@ pub fn when_confirmed(
         if confirmed {
             done(cx);
         }
-    });
-}
-
-/// As `when_confirmed`, with the view that asked (nothing if it's gone).
-pub fn when_confirmed_in<T: 'static>(
-    options: ConfirmOptions,
-    cx: &mut Context<T>,
-    done: impl FnOnce(&mut T, &mut Context<T>) + 'static,
-) {
-    let asker = cx.weak_entity();
-    when_confirmed(options, cx, move |cx| {
-        let _ = asker.update(cx, done);
     });
 }
 
@@ -395,10 +373,9 @@ impl Render for AppDialogView {
             id => Some(id.to_owned()),
         };
         let theme = crate::pages::page_theme(
-            &self.shell,
+            &self.shell.read(cx).store,
             dressed_as.as_deref().unwrap_or_default(),
             window,
-            cx,
         );
         let dark = theme.dark;
         let message = request.message().map(|m| {
@@ -502,7 +479,7 @@ impl Render for AppDialogView {
                                 spread_radius: px(0.),
                                 inset: false,
                             }])
-                            .child(img(APP_ICON.with(Arc::clone)).size(px(28.))),
+                            .child(img(crate::import::app_icon()).size(px(28.))),
                     )
                     .child(
                         div()

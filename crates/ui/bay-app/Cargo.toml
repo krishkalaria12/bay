@@ -21,33 +21,45 @@ test = false
 # Data and service dependencies are shared with future Chromium desktop hosts.
 [dependencies]
 anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+bay-calendar.workspace = true
+bay-capture.workspace = true
+bay-command-bar.workspace = true
 bay-core.workspace = true
+bay-dev.workspace = true
 bay-engine.workspace = true
-bay-import.workspace = true
+bay-extensions.workspace = true
+bay-host.workspace = true
+bay-import-ui.workspace = true
+bay-library.workspace = true
+bay-live-ui.workspace = true
 bay-live.workspace = true
+bay-media.workspace = true
+bay-new-tab.workspace = true
+bay-onboarding.workspace = true
+bay-pages.workspace = true
 bay-platform.workspace = true
+bay-plugins-ui.workspace = true
 bay-plugins.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true
 bay-settings.workspace = true
-bay-dev.workspace = true
+bay-space-panel.workspace = true
 bay-state.workspace = true
-bay-sync.workspace = true
 bay-sync-engine.workspace = true
-async-trait = "0.1"
-chrono = "0.4"
-zeroize = "1"
+bay-sync.workspace = true
 bay-theme.workspace = true
-base64 = "0.22"
-futures = "0.3"
-serde_json.workspace = true
-
+bay-translate.workspace = true
 bay-widgets.workspace = true
-raw-window-handle = "0.6"
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+chrono = "0.4"
+futures = "0.3"
 gpui.workspace = true
 gpui_renderer_wgpu.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+serde_json.workspace = true
+zeroize = "1"
 
 # Each desktop's GPUI backend. The standalone binary runs on macOS; Windows and Linux start the app from their
 # Chromium hosts (crates/ffi/bay-desktop-app).

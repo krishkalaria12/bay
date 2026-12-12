@@ -14,7 +14,7 @@ use gpui::{AnyElement, App, Context, Entity, MouseButton, SharedString, div, pre
 
 use super::{copy_text, toggle};
 use crate::app::Shell;
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 use crate::window::{BrowserWindow, layout};
 
 /// The sidebar's address field's place in the window: left, top, width, height.
@@ -307,7 +307,11 @@ pub fn toolbar_accessories(
             .bottom_0()
             .flex()
             .items_center()
-            .children(crate::translate::view::button(shell, theme, tab_id))
+            .children(crate::translate::view::button(
+                || crate::translate_host::host(shell),
+                theme,
+                tab_id,
+            ))
             .when(indicator_shown(zoom), |d| {
                 d.child(zoom_button(shell, theme, tab_id, zoom))
             })
@@ -435,7 +439,7 @@ pub fn label(view: &BrowserWindow, theme: &Theme, tab: &Tab, cx: &App) -> AnyEle
             .inset_0()
             .flex()
             .items_center()
-            .child(super::fade::fade_text(text))
+            .child(super::fade_text(text))
     };
     let (shell, id) = (view.shell.clone(), tab.id.clone());
     div()
@@ -529,7 +533,8 @@ pub fn sidebar_field_accessories(
         })
     };
     let zoomed = indicator_shown(zoom);
-    let translate = crate::translate::view::button(shell, theme, &tab_id);
+    let translate =
+        crate::translate::view::button(|| crate::translate_host::host(shell), theme, &tab_id);
     let translate_width = if translate.is_some() { 24. } else { 0. };
     let (popups, popups_open) = crate::prompts::popups(&tab_id, cx);
     out.push(

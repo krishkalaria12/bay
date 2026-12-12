@@ -1,0 +1,28 @@
+[package]
+name = "bay-command-bar"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The desktop command bar and its menus, suggestions and navigation."
+
+# The engine framework loads only inside the app bundle.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bay-core.workspace = true
+bay-host.workspace = true
+bay-library.workspace = true
+bay-pages.workspace = true
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-state.workspace = true
+bay-theme.workspace = true
+bay-widgets.workspace = true
+gpui.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

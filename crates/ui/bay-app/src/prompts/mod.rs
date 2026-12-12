@@ -34,8 +34,7 @@ use crate::app::Shell;
 pub use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 pub use dev::{describe, dev};
 pub use dialog::{
-    SETTINGS, confirm, dialog_overlay, prompt, prompt_result, when_confirmed, when_confirmed_in,
-    window_gone,
+    SETTINGS, confirm, dialog_overlay, prompt, prompt_result, when_confirmed, window_gone,
 };
 pub use move_tab::move_tab_to_space;
 pub use view::overlays;

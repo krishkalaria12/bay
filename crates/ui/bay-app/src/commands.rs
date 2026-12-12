@@ -176,7 +176,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return;
     }
     if command == "toolTour" {
-        return crate::onboarding::start_tour(shell, cx);
+        return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
     }
     if command == "quit" {
         return match owner {
@@ -208,7 +208,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return crate::import::open(arg.map(str::to_owned), cx);
     }
     if command == "cast" {
-        return crate::media::toggle_cast(shell, owner);
+        return shell.with_media(|media| crate::media::toggle_cast(media, owner));
     }
     if command == "toggleAdaptiveDarkModeForSite" {
         let tab = target
@@ -254,7 +254,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return;
     }
     if command == "showOnboarding" {
-        return crate::onboarding::start(shell, None, cx);
+        return crate::onboarding::start(shell.store.resolve_window_id(None), cx);
     }
     // Clear Browsing Data…: History, with its dialog.
     if command == "clearBrowsingData" {
@@ -780,7 +780,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "openExtension" | "addExtension" | "pinExtensions" => {
-            crate::extensions::command(shell, &window_id, command, arg, cx)
+            crate::extensions::command(&mut shell.store, &window_id, command, arg, cx)
         }
         "moveTabToWindow" => {
             if let (Some(t), Some(to)) = (&tab, arg) {
@@ -994,26 +994,7 @@ pub fn cycle_space(shell: &gpui::Entity<Shell>, window_id: &str, delta: isize, c
     });
 }
 
-/// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
-pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
-    let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
-        b.tabs
-            .get(id)
-            .is_some_and(|t| bay_state::model::internal_page_of(t.destination()) == Some(page))
-    });
-    match existing {
-        Some(id) => b.activate(&id, Some(window_id)),
-        None => {
-            b.new_tab(
-                window_id,
-                NewTab {
-                    url: Some(format!("bay://{page}")),
-                    ..Default::default()
-                },
-            );
-        }
-    }
-}
+pub use bay_runtime::pages::open_internal_page;
 
 /// ⇧⌘M: the spaces to switch to, and New Space and Edit Theme (spaces/SpaceIndicator.tsx).
 fn space_menu(shell: &mut Shell, window_id: &str) {

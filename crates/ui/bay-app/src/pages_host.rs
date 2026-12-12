@@ -1,0 +1,87 @@
+//! Browser-window actions and contributed pages for bay-pages.
+use crate::{app::Shell, host::ShellHost};
+use bay_core::tidy_downloads::TidyName;
+use bay_pages::{Host, PagesHost};
+use bay_runtime::bookmark_dialog::DialogRequest;
+use bay_state::model::Download;
+use gpui::{AnyView, App, AppContext, Entity, Window};
+use std::rc::Rc;
+
+pub fn host(shell: &Entity<Shell>) -> Host {
+    Rc::new(ShellHost(shell.clone()))
+}
+
+impl PagesHost for ShellHost {
+    fn weak(&self) -> Box<dyn FnOnce() -> Option<Host>> {
+        let weak = self.0.downgrade();
+        Box::new(move || weak.upgrade().as_ref().map(host))
+    }
+
+    fn extra_page(
+        &self,
+        page: &str,
+        window_id: &str,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let host = crate::library_host::host(&self.0);
+        Some(match page {
+            "library" => cx
+                .new(|cx| crate::library::LibraryPage::new(host, window_id, tab_id, window, cx))
+                .into(),
+            "easel" => cx
+                .new(|cx| crate::easel::EaselPage::new(host, window_id, tab_id, window, cx))
+                .into(),
+            _ => return None,
+        })
+    }
+    fn show_bookmark_dialog(&self, request: DialogRequest, cx: &mut App) {
+        self.0.update(cx, |shell, cx| {
+            shell.bookmark_dialog = Some(request);
+            cx.notify();
+        })
+    }
+    fn close_bookmark_dialog(&self, request: &DialogRequest, cx: &mut App) {
+        self.0.update(cx, |shell, cx| {
+            if shell.bookmark_dialog.as_ref() == Some(request) {
+                shell.bookmark_dialog = None;
+                cx.notify();
+            }
+        })
+    }
+    fn take_clear_request(&self, window_id: &str, cx: &mut App) -> bool {
+        self.0.update(cx, |shell, _| {
+            shell
+                .clear_data_request
+                .take_if(|r| r == window_id)
+                .is_some()
+        })
+    }
+    fn download_command(&self, command: &str, id: &str, cx: &mut App) {
+        let shell = self.0.read(cx);
+        shell.engine.download_command(&shell.store, command, id);
+    }
+    fn open_when_done(&self, id: &str, cx: &App) -> bool {
+        self.0.read(cx).engine.open_when_done.contains(id)
+    }
+    fn toggle_open_when_done(&self, id: &str, cx: &mut App) {
+        self.0.update(cx, |shell, _| {
+            if !shell.engine.open_when_done.remove(id) {
+                shell.engine.open_when_done.insert(id.to_owned());
+            }
+        })
+    }
+    fn rename_by_hand(
+        &self,
+        download: &Download,
+        suggestion: &TidyName,
+        window_id: &str,
+        cx: &mut App,
+    ) {
+        crate::tidy::downloads::rename_by_hand(&self.0, download, suggestion, window_id, cx);
+    }
+    fn drag_out(&self, window_id: &str, path: &str) {
+        crate::desktop::files::drag_out(window_id, path, None);
+    }
+}

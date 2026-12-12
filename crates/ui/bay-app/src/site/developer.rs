@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 const INSPECTOR: &str = include_str!(concat!(env!("OUT_DIR"), "/inspector.js"));
@@ -19,7 +19,7 @@ const JSON_VIEWER: &str = include_str!(concat!(env!("OUT_DIR"), "/json_viewer.js
 pub const HEIGHT: f32 = 38.;
 
 pub fn label(url: String) -> impl IntoElement {
-    super::fade::fade_text(url)
+    super::fade_text(url)
 }
 
 pub fn enabled(shell: &Shell, tab: &str) -> bool {
@@ -272,7 +272,7 @@ pub fn bar(
                 .font_family(bay_widgets::tokens::mono_font())
                 .text_color(color(&theme.text_primary))
                 .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .child(super::fade::fade_text(url))
+                .child(super::fade_text(url))
                 .on_click(move |_, _, cx| {
                     update_store(&shell, cx, |b| b.open_panel(&window, &address));
                 }),

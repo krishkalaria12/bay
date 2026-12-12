@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 fn answered(tab_id: &str, generation: u64, summary: String, cx: &mut App) {

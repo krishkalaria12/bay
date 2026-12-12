@@ -2,9 +2,7 @@
 //! switch, and rows that change one of the store's settings.
 
 use bay_theme::Theme;
-use bay_theme::form::{
-    FIELD_HEIGHT, FIELD_PADDING, FIELD_RADIUS, SEARCH_HEIGHT, SEARCH_RADIUS, form_colors,
-};
+use bay_theme::form::{FIELD_PADDING, SEARCH_HEIGHT, SEARCH_RADIUS, form_colors};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -653,22 +651,8 @@ pub fn field_box(
     field: &Entity<bay_widgets::text_input::TextInput>,
     width: Option<f32>,
 ) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .relative()
+    bay_widgets::controls::field_box(theme, field, width)
         .child(probe(format!("field-{:?}", field.entity_id())))
-        .when_some(width, |d, w| d.w(px(w)).flex_none())
-        .when(width.is_none(), |d| d.w_full())
-        .h(px(FIELD_HEIGHT))
-        .px(px(FIELD_PADDING))
-        .flex()
-        .items_center()
-        .rounded(px(FIELD_RADIUS))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().child(field.clone()))
         .into_any_element()
 }
 

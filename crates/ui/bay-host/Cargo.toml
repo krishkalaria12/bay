@@ -1,0 +1,21 @@
+[package]
+name = "bay-host"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Shared desktop services supplied by Bay to feature views."
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-state.workspace = true
+gpui.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/ui/bay-app/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="crates/ui/bay-import-ui/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -287,8 +287,8 @@ fix, open an issue first so we can agree on the approach before you spend time o
 
 Some things to know:
 
-- **Desktop UI** lives in `crates/ui/bay-app`, with portable orchestration in `bay-runtime` and
-  saved browser state in `bay-state`. The desktop uses GPUI.
+- **Desktop UI** lives in `crates/ui`. The GPUI window and browser chrome in `bay-app` compose feature views
+  through `bay-host`. Portable orchestration lives in `bay-runtime` and saved browser state in `bay-state`.
 - **Native adapters** live in `crates/platform/bay-engine`, `crates/ui/bay-platform` (GPUI on each desktop's
   windows and services), `packages/*/macos` and the Chromium host.
   Rebuild the app after changing Rust, Swift or Objective-C++.
@@ -412,7 +412,7 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 | `app-icons/*.svg` | The icons people can switch to in Settings › Appearance: Navy, Coral, Noir, Cobalt and Bridge (the Golden Gate, Bay's first icon) |
 | `new-tab-bay.svg` | The mark in one colour, on tabs with no page yet |
 
-`app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
+`crates/ui/bay-import-ui/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
 task manager. `packaging/macos/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
 `AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons
