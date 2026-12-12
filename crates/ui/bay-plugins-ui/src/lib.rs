@@ -1,4 +1,5 @@
 //! Plugin contributions to the browser window. The app runs plugins and owns their state.
+pub mod native;
 pub mod panel;
 pub mod toolbar;
 

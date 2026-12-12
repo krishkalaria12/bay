@@ -12,6 +12,8 @@ test = false
 doctest = false
 
 [dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
 bay-host.workspace = true
 bay-runtime.workspace = true
 bay-plugins.workspace = true
