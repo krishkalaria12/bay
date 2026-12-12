@@ -62,3 +62,23 @@ bundled artifacts with reviewed builds signed under a fresh pin and ship the upd
 Revocation takes precedence over duplicate active pins. It blocks future verification on updated
 clients. Existing approved installations can still start offline. Disable or remove affected copies
 and review them separately. Older clients retain their previous trust configuration until upgraded.
+
+## Test release and reload behavior
+
+Run `cargo test -p bay-runtime plugin_catalog` to exercise the signed download and approval
+paths with a simulated HTTP transport. The tests use a separate key, check the requested
+endpoints, and reject incompatible metadata before requesting a payload. Production builds
+only use the pinned catalog keys.
+
+For a macOS development build, run the following from the repository root. Use a Chromium
+framework built with the matching terminal control changes.
+
+```sh
+cargo build -p bay-cli
+node scripts/gpui/test-plugin-distribution.mjs "target/gpui/Bay GPUI.app/Contents/MacOS/bay"
+```
+
+The test creates an isolated profile under `target`. It checks folder consent, catalog
+conflicts, rejected updates, offline restart and repeated saves with an active timer and view.
+It checks that each old host exits and an unrelated plugin keeps its original process.
+A passing run removes the profile. A failed run prints the profile path for inspection.

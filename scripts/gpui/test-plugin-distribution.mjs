@@ -121,6 +121,20 @@ try {
   request("install", "--catalog", "tiling");
   await review(false, /Add/);
   assert(!existsSync(file("Plugins/tiling")));
+  const catalogEntry = (id) => request("catalog").find((item) => item.id === id);
+  assert.equal(catalogEntry("dashboard").installed, catalogEntry("dashboard").version);
+  assert.equal(catalogEntry("tiling").idInUse, false);
+  request("install", resolve("docs/plugins/tiling"));
+  await review(true, /Add/);
+  await until("local catalog ID", async () => await find("tiling"));
+  assert.equal(catalogEntry("tiling").installed, null);
+  assert.equal(catalogEntry("tiling").idInUse, true);
+  request("update", "--catalog", "tiling");
+  await review(true, /couldn.t change/);
+  request("remove", "tiling");
+  await review(true, /Remove/);
+  await until("local removal", async () => !(await find("tiling")));
+  assert.equal(catalogEntry("tiling").idInUse, false);
   request("update", dist);
   await review(false, /Update/);
   assert(request("list").some((item) => item.id === "sample"));
@@ -161,6 +175,57 @@ try {
   await until("terminal control", () => existsSync(file("Chromium/BayControl.json")));
   await until("offline restart", async () => (await find("dashboard"))?.status === "running" && (await find("sample"))?.status === "running");
   assert.equal(invoke().count, 4);
+
+  // A rejected change stays pending across restart. Approve it with a timer
+  // and a view, then prove each subsequent save replaces the previous host.
+  original.capabilities.push({ kind: "timers", scope: { type: "named", name: "refresh" } });
+  writeFileSync(manifest, JSON.stringify(original));
+  const source =
+    readFileSync(script, "utf8") +
+    `
+    bay.timers.set({name:"refresh",ms:60000});
+    bay.ui.mount({slot:"right",mode:"append",view:{type:"text",text:"Reload test"}});
+  `;
+  writeFileSync(script, source);
+  request("dev", dist);
+  await review(true, /Update/);
+  const host = async (id) => {
+    const plugin = await find(id);
+    return Number(plugin?.diagnostics.find((line) => line.startsWith("Host PID"))?.split(" ")[2]);
+  };
+  const ready = async (previous) =>
+    until("single live timer and view", async () => {
+      const pid = await host("sample");
+      if (!pid || pid === previous) return false;
+      const state = await plugins();
+      const sample = state.plugins.find((item) => item.id === "sample");
+      return (
+        sample?.status === "running" &&
+        sample.diagnostics[0].startsWith("1 timers ") &&
+        state.nativeViews.filter((view) => view.plugin === "sample").length === 1 &&
+        pid
+      );
+    });
+  const unaffected = await host("dashboard");
+  assert(unaffected > 0);
+  let pid = await ready();
+  for (let n = 0; n < 2; n++) {
+    const previous = pid;
+    writeFileSync(script, source + "// save " + n);
+    pid = await ready(previous);
+    await until("previous host exit", () => {
+      try {
+        process.kill(previous, 0);
+        return false;
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+        return true;
+      }
+    });
+    assert.equal(await host("dashboard"), unaffected);
+    assert.equal(invoke().count, 5 + n);
+  }
+  console.log("Repeated reloads replaced the host, timer and view without restarting dashboard");
   await quit();
   passed = true;
   console.log("Authenticated plugin commands, reload and offline restart passed");
