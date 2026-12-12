@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 /// The manifest format this Bay reads.
 pub const MANIFEST_VERSION: u64 = 1;
-/// Opt-in declarations for the future runtime. These packages cannot execute in v1.
+/// Opt-in declarations for the portable runtime. These packages cannot execute in v1.
 pub use crate::capabilities_generated::{API_VERSION, NEXT_MANIFEST_VERSION};
 
 fn legacy_version(version: &u64) -> bool {
@@ -144,12 +144,12 @@ pub struct Theme {
 }
 
 impl Manifest {
-    /// Phase 1 must never send a v2 plugin through the legacy bridge.
+    /// Never send a v2 plugin through the legacy bridge.
     pub fn legacy_runtime(&self) -> Result<(), String> {
         if self.manifest_version == MANIFEST_VERSION && self.api_version.is_none() {
             Ok(())
         } else {
-            Err("unsupported_api: this Bay can validate and approve v2 plugins, but cannot run them yet; use manifestVersion 1 for the existing runtime".into())
+            Err("unsupported_api: the legacy bridge requires manifestVersion 1; v2 requires the portable runtime".into())
         }
     }
 }

@@ -4,11 +4,12 @@ A plugin is a folder with a `manifest.json` and a script. Settings › Plugins �
 Bay's plugins folder, says what the plugin may do, and turns it on. Changing the original folder changes nothing until
 you add it again (which updates it in place).
 
-[`plugins/hello-bay`](plugins/hello-bay) uses every part of the format; start from a copy of it.
+Start with [a v2 organizer](plugins/organizer) or [the original v1 example](plugins/hello-bay).
+For the current API, see [Desktop v2 runtime](#desktop-v2-runtime).
 
-## Where it runs
+## Where v1 runs
 
-Each plugin runs in a web page of its own: WebKit's on the Mac, a `chrome-untrusted://bay-plugin/` frame of Bay's own
+Each v1 plugin runs in a web page of its own, WebKit's on the Mac, a `chrome-untrusted://bay-plugin/` frame of Bay's own
 document on Windows and Linux. Either way it's a renderer process apart from Bay and from your pages, sandboxed into a
 unique origin, under a content security policy that allows only the plugin's own files: no network, no frames, no
 workers, no storage of its own. Everything else goes through `bay`, which Bay checks against the manifest.
@@ -105,15 +106,17 @@ package still needs host consent before installation. Checking includes contribu
 paths, main-script presence, symlinks, file-count/size limits and typed capabilities. It does not compile JavaScript,
 verify a publisher signature, prove runtime behavior or exercise a future API.
 
-The existing format remains `manifestVersion: 1`. Its defaults, permissions and bridge are retained. The normalized
+The original format remains `manifestVersion: 1`. Its defaults, permissions and bridge are retained. The normalized
 v1 manifest passed to native consumers still omits `manifestVersion`. Existing enabled v1 installations acquire a
 host approval record on their next start, using their existing permission choices. If that write fails, startup stops
 until the host can save the approval. The plugin enable/settings document keeps its existing shape.
 
 `manifestVersion: 2` opts into declarations and requires the separate `apiVersion: 1`. It uses `capabilities` instead
 of `permissions`. An example is [`v2-declarations`](plugins/v2-declarations/manifest.json). These packages can be
-checked, reviewed and installed now. Desktop execution remains disabled. The legacy host page, file bridge, host-call
-validator and app startup reject v2 execution. Future APIs and their isolation runtime are separate work.
+checked, reviewed and installed in Settings → Plugins. Approved v2 entries run in a dedicated QuickJS process.
+The v1 host page, file bridge and host-call validator still reject v2. The declaration example intentionally throws
+when executed. Use [Workspace organizer](plugins/organizer/manifest.json) or [Page reader](plugins/page-reader/manifest.json)
+for runnable examples.
 
 Each capability has a `kind` and a typed `scope`:
 
@@ -128,13 +131,55 @@ Browser read, mutation and page control are separate declarations. Browser scope
 require an explicit private-access boolean. Other scopes name network origins, file roots and operations, trusted
 executables, clipboard operations, secrets, workers, shortcuts or UI replacement targets. A process request must
 say `trusted: true`. This records the request for executable authority; it does not promise a process sandbox.
-Scope names are declarations only in Phase 1. There is no effectful v2 implementation or SDK runtime shim.
+Only the browser, page, hook and tool APIs below have desktop implementations. Private scopes are currently refused.
+Network, filesystem, process, worker, secret, clipboard and UI replacement capabilities remain reserved.
 
 [`packages/plugin-sdk/contract.json`](../packages/plugin-sdk/contract.json) is the declaration source. Run
 `python3 packages/plugin-sdk/generate.py` to regenerate the editor schema, TypeScript declarations, Rust types,
 reserved host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
-Generated methods are marked unavailable. The schema helps editors; `bay plugins check` remains the authoritative
+The generated catalog marks availability per method. The schema helps editors; `bay plugins check` remains the authoritative
 static validator, including contribution references and canonical origin checks.
+
+## Desktop v2 runtime
+
+[Build a plugin](plugins/build.md) from TypeScript or TSX, or supply a self-contained JavaScript module.
+Each enabled plugin gets a child process with an empty working directory, a cleared environment and no native
+module loader. QuickJS exposes the documented bridge and console. This is process isolation with a restricted
+JavaScript API. The process itself has no additional OS sandbox. Install only code you trust.
+
+Each start rechecks the approved digest. Calls are tied to the live generation and invocation. Reload and disable
+discard pending work, listeners, the JS heap and page attachments. The host allows 16 queued turns, 64 bridge
+calls per turn, 1 MiB of source, 1 MiB of ordinary inbound data and 256 KiB of outbound data per frame.
+QuickJS has a 16 MiB heap, 512 KiB stack and 250 ms wall-clock budget, including bridge calls. The supervisor
+allows two seconds to start and one second per ordinary turn. A stalled child is terminated. Idle children sleep.
+
+In Settings → Plugins, expand a plugin for recent logs, errors, denied calls, heap and resource counts.
+Reload starts a new generation. Safe Mode stops every plugin while preserving enable choices. Start with
+`BAY_PLUGIN_SAFE_MODE=1` to force it on for a launch. An unreadable Safe Mode preference pauses plugins.
+
+### Browser events and integrations
+
+- [Browser actions](plugins/browser.md) address the public window and profile bound at start. Reload to bind
+  another window or profile. Mutations and [page control](plugins/page.md) require a user-started invocation.
+  Page control can read authenticated content and perform actions with the user's access.
+- `bay.events.on("browser.changed", listener)` requires `browser.read`. Notifications contain a cursor.
+  Busy subscribers receive a coalesced notification. `await bay.events.since(cursor)` returns up to 64
+  invalidations. On expiry, restart or first use, `resync` requests a new snapshot. Store the returned cursor.
+  The journal retains no history text, page addresses or profile files. Deleting history clears the affected
+  process and starts fresh. Deleting a profile discards its process state.
+- Manifest commands appear in the command bar and can be referenced by tab menu items. Register with
+  `bay.commands.on(id, handler)`. Settings changes go to `bay.settings.onChange`. V2 secret fields return
+  null. Use `bay.liveSources.on` for live folders. Existing v1 installations keep their original sandbox.
+- Declare `hooks.register` with a named scope of `address.suggest` for `bay.hooks.on("address.suggest", handler)`.
+  Type `!organizer example` with the organizer installed. Only that provider receives `{query:"example"}`.
+  Replies may contain five HTTP(S) results with a title and URL. Suggestions require enabled search suggestions
+  and a public window. Stale replies are discarded and the provider has 180 ms.
+- A named `links.decide` grant enables `bay.links.decide(handler)`. Deciders run concurrently in manifest
+  order. The first valid decision in that order wins. Bay falls back to normal routing after 400 ms.
+- A plugin named `sorter` can export `bay.tools.register("sort", handler)` with a named `tools.register`
+  grant for `sort`. Callers need a named `tools.call` grant for `sorter.sort` to use
+  `await bay.tools.call("sorter", "sort", args)`. Tool calls have 200 ms, no activation and no nested host
+  access. Only pass data you intend to share with the other plugin.
 
 ## Run a v2 scratch test
 

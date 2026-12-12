@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "page-reader",
+  "name": "Page reader",
+  "version": "1.0.0",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "page.control", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } }
+  ],
+  "contributes": { "commands": [{ "id": "count", "title": "Count Page Words", "needs": "page" }] }
+}

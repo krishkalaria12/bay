@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "organizer",
+  "name": "Workspace organizer",
+  "version": "1.0.0",
+  "description": "Remember a split and restore it from the command bar.",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "browser.mutate", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "hooks.register", "scope": { "type": "named", "name": "address.suggest" } }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "save", "title": "Remember Split" },
+      { "id": "restore", "title": "Restore Split" }
+    ],
+    "tabMenu": [{ "id": "restore", "title": "Restore Split", "command": "restore" }]
+  }
+}
