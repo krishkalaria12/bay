@@ -719,8 +719,10 @@ pub fn delete(id: &str, cx: &mut App) {
             cx,
         ));
     }
-    if let Some(root) = root() {
-        bay_plugins::files::remove(&root, id);
+    if let Some((root, grants)) = root().zip(approvals())
+        && let Err(error) = bay_runtime::plugin_install::uninstall(&root, &grants, id)
+    {
+        eprintln!("bay: plugin {id} removal failed: {}", error.0);
     }
     reload(cx);
 }
@@ -1081,6 +1083,7 @@ pub fn describe() -> Value {
     MODEL.with_borrow(|m| {
         json!({
             "halted": m.halted,
+            "safeMode": recovery::safe_mode(),
             "loaded": m.loaded,
             "savedError": m.saved_error,
             "plugins": m.entries.iter().map(|e| json!({
@@ -1088,6 +1091,7 @@ pub fn describe() -> Value {
                 "enabled": e.enabled,
                 "status": format!("{:?}", e.status).to_lowercase(),
                 "error": e.error,
+                "diagnostics": portable::diagnostics(&e.manifest.id),
             })).collect::<Vec<_>>(),
             "problems": m.problems.iter().map(|(f, e)| json!({"folder": f, "error": e})).collect::<Vec<_>>(),
             "running": m.running.keys().collect::<Vec<_>>(),
@@ -1129,6 +1133,8 @@ pub fn dev(request: &Value, cx: &mut App) {
     };
     match text("do").as_str() {
         "reload" => reload(cx),
+        "restart" => recovery::restart(&id, cx),
+        "safeMode" => recovery::set_safe_mode(request["on"].as_bool().unwrap_or(true), cx),
         "add" => add::add(std::path::Path::new(&text("path")), cx),
         "enable" => set_enabled(&id, request.get("on") != Some(&Value::Bool(false)), cx),
         "remove" => delete(&id, cx),

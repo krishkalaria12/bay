@@ -142,6 +142,28 @@ pub fn recover(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
     recover_locked(root, approvals, id)
 }
 
+/// Revoke before removing the folder. Even an interrupted removal must not restore
+/// the active grant on the next launch or qualify a reinstall for retained access.
+pub fn uninstall(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
+    let _guard = lock(approvals, id)?;
+    recover_locked(root, approvals, id)?;
+    write(
+        approvals,
+        &Record {
+            format: 1,
+            id: id.to_owned(),
+            pending: None,
+            active: None,
+        },
+    )?;
+    if !files::remove(root, id) {
+        return Err(error("could not remove the plugin folder"));
+    }
+    files::sync_directory(root).map_err(error)?;
+    fs::remove_file(location(approvals, id)?).map_err(error)?;
+    files::sync_directory(approvals).map_err(error)
+}
+
 /// Permit pre-ledger v1 installations unchanged; managed copies must match durable approval.
 /// This also runs recovery for interrupted replacement before a sandbox may start.
 pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<Package, Refusal> {
@@ -275,6 +297,7 @@ impl Prepared {
             .or_else(|| {
                 self.baseline
                     .as_ref()
+                    .filter(|p| p.manifest.legacy_runtime().is_ok())
                     .map(|p| Approval::new(p, root.join(id).to_string_lossy().into_owned()))
             });
         let mut record = Record {
@@ -653,5 +676,16 @@ mod tests {
         assert!(!still_approved(&f.grants, &package));
         assert!(f.executable().is_err());
         assert!(portable_entry(&f.root, &f.grants, &package).is_err());
+    }
+
+    #[test]
+    fn removing_a_package_revokes_its_grant_and_reinstall_requires_consent() {
+        let f = Fixture::new();
+        f.install();
+        let p = files::check_package(&f.root.join("hello")).unwrap();
+        uninstall(&f.root, &f.grants, "hello").unwrap();
+        assert!(!still_approved(&f.grants, &p));
+        assert!(!f.root.join("hello").exists());
+        assert!(f.prepare().diff().requires_review());
     }
 }
