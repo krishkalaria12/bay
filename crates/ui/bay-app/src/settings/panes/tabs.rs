@@ -37,14 +37,7 @@ pub(super) fn tabs(
             s.str("newTabPosition") == Some("top"),
             s.value("cleanUpInactiveTabsAfterHours")
                 .and_then(Value::as_f64),
-            s.value("awakeSites")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
+            bay_runtime::settings_panes::awake_sites::sites(host.store(cx)),
         )
     };
     let new_tab_title = if top {
@@ -171,20 +164,8 @@ pub(super) fn tabs(
                         theme,
                     )
                     .on_click(move |_, _, cx| {
-                        let site = site_owned.clone();
                         host.edit(cx, |b| {
-                            let kept: Vec<Value> = b
-                                .settings
-                                .value("awakeSites")
-                                .and_then(Value::as_array)
-                                .map(|a| {
-                                    a.iter()
-                                        .filter(|v| v.as_str() != Some(site.as_str()))
-                                        .cloned()
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            b.update_settings([("awakeSites".to_owned(), Value::Array(kept))]);
+                            bay_runtime::settings_panes::awake_sites::remove(b, &site_owned)
                         });
                     })
                     .into_any_element(),

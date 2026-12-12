@@ -9,6 +9,7 @@ mod motion_probe;
 mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of};
+use bay_runtime::settings_panes::awake_sites;
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
 use bay_widgets::{Icon, color};
@@ -830,22 +831,11 @@ impl SettingsWindow {
     /// Keep awake › Add (AwakeSites add): the site as the setting keeps it, once.
     fn add_awake_site(&mut self, cx: &mut Context<Self>) {
         let input = self.awake_field.read(cx).text().to_owned();
-        let Some(site) = bay_state::store::normalize_awake_site(&input) else {
+        let Some(site) = awake_sites::site_of(&input) else {
             self.awake_error = Some("Enter a website such as example.com.".to_owned());
             return cx.notify();
         };
-        self.host.edit(cx, |b| {
-            let mut sites: Vec<serde_json::Value> = b
-                .settings
-                .value("awakeSites")
-                .and_then(serde_json::Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if !sites.iter().any(|s| s.as_str() == Some(site.as_str())) {
-                sites.push(serde_json::Value::String(site.clone()));
-                b.update_settings([("awakeSites".to_owned(), serde_json::Value::Array(sites))]);
-            }
-        });
+        self.host.edit(cx, |b| awake_sites::add(b, &site));
         self.awake_field.update(cx, |f, cx| f.set_text("", cx));
         self.awake_error = None;
         cx.notify();

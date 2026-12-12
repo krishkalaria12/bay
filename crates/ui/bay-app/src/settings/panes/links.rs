@@ -12,28 +12,8 @@ use serde_json::{Value, json};
 
 use super::kit::{self, Choice, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
-use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
-
-fn spaces(host: &Host, cx: &App) -> Vec<(String, String)> {
-    let b = host.store(cx);
-    b.space_order
-        .iter()
-        .filter_map(|id| b.spaces.get(id))
-        .filter(|s| !bay_state::store::is_incognito_space(&s.id))
-        .map(|s| (s.id.clone(), s.name.clone()))
-        .collect()
-}
-
-fn raw_rules(host: &Host, cx: &App) -> Vec<Value> {
-    host.store(cx)
-        .settings
-        .value("externalLinkRules")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
 
 /// Opens the rule editor on a rule, or empty to add one (showRuleEditor).
 fn open_rule_sheet(
@@ -43,7 +23,7 @@ fn open_rule_sheet(
     cx: &mut Context<SettingsWindow>,
 ) {
     let rule = editing.as_ref().and_then(|id| {
-        raw_rules(&view.host, cx)
+        links::rules(view.host.store(cx))
             .into_iter()
             .find(|r| r.get("id").and_then(Value::as_str) == Some(id))
     });
@@ -97,7 +77,7 @@ pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWind
         return;
     };
     let host = view.host.clone();
-    let rules = raw_rules(&host, cx);
+    let rules = links::rules(host.store(cx));
     let original = sheet.editing.as_ref().and_then(|id| {
         rules
             .iter()
@@ -126,7 +106,7 @@ pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWind
     );
     match result {
         Ok(next) => {
-            set_setting(&host, "externalLinkRules", Value::Array(next), cx);
+            host.edit(cx, |b| links::save_rules(b, next));
             view.pane_state.rule_sheet = None;
         }
         Err(error) => {
@@ -145,11 +125,7 @@ fn delete_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         .as_ref()
         .and_then(|s| s.editing.clone())
     {
-        let kept: Vec<Value> = raw_rules(&view.host, cx)
-            .into_iter()
-            .filter(|r| r.get("id").and_then(Value::as_str) != Some(&id))
-            .collect();
-        set_setting(&view.host, "externalLinkRules", Value::Array(kept), cx);
+        view.host.edit(cx, |b| links::delete_rule(b, &id));
     }
     view.pane_state.rule_sheet = None;
     cx.notify();
@@ -162,7 +138,7 @@ pub(super) fn rule_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = view.pane_state.rule_sheet.as_ref()?;
-    let spaces = spaces(&view.host, cx);
+    let spaces = links::rule_spaces(view.host.store(cx));
     let editing = sheet.editing.is_some();
     let this = cx.entity().downgrade();
     let set = move |apply: Box<dyn Fn(&mut RuleSheet)>| {
@@ -343,7 +319,7 @@ fn link_rules(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let spaces = spaces(&host, cx);
+    let spaces = links::rule_spaces(host.store(cx));
     let (default, rules) = {
         let s = &host.store(cx).settings;
         (
@@ -402,21 +378,7 @@ fn link_rules(
             let (host, id) = (host.clone(), rule.id.clone());
             kit::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, theme)
                 .when(!off, |d| {
-                    d.on_click(move |_, _, cx| {
-                        host.edit(cx, |b| {
-                            let rules = b
-                                .settings
-                                .value("externalLinkRules")
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            let next = links::moved(&rules, &id, dir);
-                            b.update_settings([(
-                                "externalLinkRules".to_owned(),
-                                Value::Array(next),
-                            )]);
-                        })
-                    })
+                    d.on_click(move |_, _, cx| host.edit(cx, |b| links::move_rule(b, &id, dir)))
                 })
                 .into_any_element()
         };

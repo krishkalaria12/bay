@@ -2,8 +2,7 @@
 //! and Delete, and the services they read from with who each is connected as, Connect… (its sheet: a token, a site,
 //! GitHub's device flow, Google's sign-in) and Disconnect. The state is crate::live's.
 
-use bay_live::LiveAccount;
-use bay_live::gitlab::GITLAB_SITE;
+use bay_runtime::settings_panes::live_folders as live_text;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
 use gpui::{
@@ -17,36 +16,6 @@ use crate::live;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, icon_row, section_header};
 
-/// What each service's row says when it isn't connected (DESCRIPTIONS).
-fn description(id: &str) -> &'static str {
-    match id {
-        "github" => {
-            "Your open pull requests and the ones waiting for your review, with checks and conflicts."
-        }
-        "gitlab" => {
-            "Your open merge requests and the ones waiting for your review, on GitLab.com or your own site, with pipelines."
-        }
-        "bitbucket" => "Your open pull requests on Bitbucket Cloud, with build status.",
-        "notion" => "Pages recently edited in your workspace.",
-        "confluence" => "Pages you created, edited or watch.",
-        _ => "Documents recently changed in your Drive.",
-    }
-}
-
-/// Who an account is (connectedAs).
-fn connected_as(id: &str, account: &LiveAccount) -> String {
-    match account.name.as_deref() {
-        Some(name) if !name.is_empty() && name != account.login => {
-            if id == "github" || id == "gdrive" {
-                format!("{name} ({})", account.login)
-            } else {
-                name.to_owned()
-            }
-        }
-        _ => account.login.clone(),
-    }
-}
-
 /// A service's Connect sheet (ConnectSheet): its fields, and whether a check is running.
 pub struct LiveSheet {
     pub source: String,
@@ -54,78 +23,6 @@ pub struct LiveSheet {
     pub busy: bool,
     pub error: Option<String>,
     request: Arc<()>,
-}
-
-/// Each field: its label, placeholder, and the value it starts with.
-fn field_specs(source: &str) -> Vec<(&'static str, &'static str, String)> {
-    let config = live::read(|s| s.config.clone());
-    match source {
-        "github" => vec![
-            ("Personal access token", "ghp_…", String::new()),
-            ("OAuth app client ID", "Iv1.…", config.github_client_id),
-        ],
-        "gitlab" => vec![
-            (
-                "Site",
-                GITLAB_SITE,
-                if config.gitlab_site.is_empty() {
-                    GITLAB_SITE.to_owned()
-                } else {
-                    config.gitlab_site
-                },
-            ),
-            ("Personal access token", "glpat-…", String::new()),
-        ],
-        "bitbucket" => vec![
-            (
-                "Email or username",
-                "you@example.com",
-                config.bitbucket_user,
-            ),
-            ("API token", "", String::new()),
-        ],
-        "notion" => vec![("Internal integration secret", "ntn_…", String::new())],
-        "confluence" => vec![
-            (
-                "Site",
-                "https://your-team.atlassian.net",
-                config.confluence_site,
-            ),
-            ("Email", "you@example.com", config.confluence_email),
-            ("API token", "", String::new()),
-        ],
-        _ => vec![
-            (
-                "Client ID",
-                "…apps.googleusercontent.com",
-                config.google_client_id,
-            ),
-            ("Client secret", "", String::new()),
-        ],
-    }
-}
-
-fn help(source: &str) -> &'static str {
-    match source {
-        "github" => {
-            "Paste a personal access token (classic: \"repo\" and \"read:org\" scopes; fine-grained: read access to pull requests, checks and metadata)."
-        }
-        "gitlab" => {
-            "Create a personal access token with the read_api scope (your avatar › Edit profile › Access tokens). For a self-managed GitLab, enter its address instead of GitLab.com."
-        }
-        "bitbucket" => {
-            "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests."
-        }
-        "notion" => {
-            "Create an internal integration at notion.so/my-integrations (read content; read user information for editor names), copy its secret, and share the pages or teamspaces you want with it (••• › Connections)."
-        }
-        "confluence" => {
-            "Create an API token at id.atlassian.com › Security › API tokens, then enter your Confluence Cloud site and account email."
-        }
-        _ => {
-            "In Google Cloud Console, enable the Drive API and create an OAuth client of type \"Desktop app\" (add yourself as a test user). Bay opens Google's consent page in a tab and reads the result from its redirect; it asks only to see your files' names and dates."
-        }
-    }
 }
 
 /// Opens a service's Connect sheet.
@@ -138,16 +35,17 @@ pub fn open_sheet(
     if let Some(sheet) = view.pane_state.live_sheet.take() {
         live::accounts::cancel_flow(view.host.shell(), &sheet.source, cx);
     }
-    let fields: Vec<Entity<TextInput>> = field_specs(source)
-        .into_iter()
-        .map(|(label, placeholder, value)| {
-            let field = kit::text_field(placeholder, &value, cx);
-            let secret = label.to_ascii_lowercase().contains("token")
-                || label.to_ascii_lowercase().contains("secret");
-            field.update(cx, |field, cx| field.set_masked(secret, cx));
-            field
-        })
-        .collect();
+    let fields: Vec<Entity<TextInput>> =
+        live_text::field_specs(source, live::read(|s| s.config.clone()))
+            .into_iter()
+            .map(|(label, placeholder, value)| {
+                let field = kit::text_field(placeholder, &value, cx);
+                let secret = label.to_ascii_lowercase().contains("token")
+                    || label.to_ascii_lowercase().contains("secret");
+                field.update(cx, |field, cx| field.set_masked(secret, cx));
+                field
+            })
+            .collect();
     view.pane_state.live_sheet = Some(LiveSheet {
         source: source.to_owned(),
         fields,
@@ -308,7 +206,7 @@ pub(super) fn connect_sheet(
         .collect();
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
-    let specs = field_specs(&source);
+    let specs = live_text::field_specs(&source, live::read(|s| s.config.clone()));
     let icon = super::site_icon_size(&view.host, &info.site, 22., theme, cx);
     let mut body = vec![
         div()
@@ -387,7 +285,7 @@ pub(super) fn connect_sheet(
             ]));
         }
         _ => {
-            body.push(connect_help(theme, help(&source)));
+            body.push(connect_help(theme, live_text::connect_help(&source)));
             // GitHub's token is the first field; its device flow's client ID comes after a divider.
             let token_fields = if source == "github" { 1 } else { fields.len() };
             for (i, field) in fields.iter().enumerate().take(token_fields) {
@@ -485,8 +383,8 @@ fn source_row(
     let info = bay_live::sources::source_info(id);
     let account = live::read(|s| s.accounts.get(id).cloned());
     let text = account.as_ref().map_or_else(
-        || description(id).to_owned(),
-        |a| format!("Connected as {}", connected_as(id, a)),
+        || live_text::description(id).to_owned(),
+        |a| format!("Connected as {}", live_text::connected_as(id, a)),
     );
     let source = id.to_owned();
     let control = if account.is_some() {

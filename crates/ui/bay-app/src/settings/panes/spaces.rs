@@ -396,8 +396,9 @@ pub(super) fn space_details(
                     )),
             )
             .child(
-                text_in(12., &theme.text_secondary)
-                    .child(SharedString::from(space_stats(host.store(cx), space))),
+                text_in(12., &theme.text_secondary).child(SharedString::from(
+                    bay_runtime::settings_panes::spaces::stats(host.store(cx), space),
+                )),
             )
             .into_any_element(),
         section_header(theme, "Space", None),
@@ -621,19 +622,6 @@ pub(super) fn space_details(
 }
 
 /// "120 pages in history · 8 bookmarks" (the space's details).
-fn space_stats(b: &bay_state::Browser, space: &str) -> String {
-    let pages = b.history.get(space).map_or(0, Vec::len);
-    let bookmarks = b.bookmarks.roots.get(space).map_or(0, |r| {
-        b.bookmarks.folder_links(&r.bar).len() + b.bookmarks.folder_links(&r.other).len()
-    });
-    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
-    format!(
-        "{} in history · {}",
-        plural(pages, "page"),
-        plural(bookmarks, "bookmark")
-    )
-}
-
 /// A row including its separator (PROFILE_ROW_HEIGHT).
 const SPACE_ROW: f32 = 46.;
 

@@ -1,12 +1,15 @@
 //! Settings › Links (components/settings/panes/LinkRules.tsx, LittleBaySettings.tsx): the link rules' list and its
 //! editor, where links go when no rule matches, and Little Bay's shortcut and put-away time.
 
+use bay_state::Browser;
 use bay_state::store::{
     LinkDestination, LinkMatchType, normalize_external_link_rules, validate_link_pattern,
 };
 use serde_json::{Value, json};
 
 use crate::shortcuts::{Combo, MenuShortcut, Overrides, combo_id, effective, format_shortcut};
+
+const RULES: &str = "externalLinkRules";
 
 /// A destination as the pop-ups name it: "space:<id>", "mostRecentSpace", "littleBay" or "newWindow".
 pub fn selected_of(destination: &Value) -> String {
@@ -82,6 +85,41 @@ pub fn moved(rules: &[Value], id: &str, direction: i32) -> Vec<Value> {
         next.swap(from, to as usize);
     }
     next
+}
+
+/// The rules as saved.
+pub fn rules(b: &Browser) -> Vec<Value> {
+    b.settings
+        .value(RULES)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn save_rules(b: &mut Browser, rules: Vec<Value>) {
+    b.update_settings([(RULES.to_owned(), Value::Array(rules))]);
+}
+
+/// Moves a saved rule up (-1) or down (1).
+pub fn move_rule(b: &mut Browser, id: &str, direction: i32) {
+    let next = moved(&rules(b), id, direction);
+    save_rules(b, next);
+}
+
+pub fn delete_rule(b: &mut Browser, id: &str) {
+    let mut next = rules(b);
+    next.retain(|r| r.get("id").and_then(Value::as_str) != Some(id));
+    save_rules(b, next);
+}
+
+/// The spaces a rule can send links to, in the sidebar's order: (id, name), private ones left out.
+pub fn rule_spaces(b: &Browser) -> Vec<(String, String)> {
+    b.space_order
+        .iter()
+        .filter_map(|id| b.spaces.get(id))
+        .filter(|s| !bay_state::store::is_incognito_space(&s.id))
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect()
 }
 
 /// What the rule editor holds when saved.
@@ -346,5 +384,29 @@ mod tests {
         assert_eq!(moved(&rules, "b", -1)[0]["id"], "b");
         assert_eq!(moved(&rules, "a", -1)[0]["id"], "a");
         assert_eq!(moved(&rules, "b", 1)[1]["id"], "b");
+    }
+
+    #[test]
+    fn moves_and_deletes_saved_rules() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let rule = |id: &str| json!({"id": id, "pattern": format!("{id}.com"), "matchType": "contains", "destination": {"kind": "mostRecentSpace"}});
+        save_rules(&mut b, vec![rule("a"), rule("b"), rule("c")]);
+        let ids = |b: &Browser| -> Vec<String> {
+            rules(b)
+                .iter()
+                .filter_map(|r| r["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+        move_rule(&mut b, "c", -1);
+        assert_eq!(ids(&b), ["a", "c", "b"]);
+        move_rule(&mut b, "a", -1);
+        assert_eq!(ids(&b), ["a", "c", "b"]);
+        delete_rule(&mut b, "c");
+        assert_eq!(ids(&b), ["a", "b"]);
+        assert!(
+            rule_spaces(&b)
+                .iter()
+                .all(|(id, _)| !bay_state::store::is_incognito_space(id))
+        );
     }
 }

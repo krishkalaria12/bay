@@ -2,11 +2,14 @@
 //! Sync): the engine's answers read into rows, and the words the rows say. The app draws them.
 
 pub mod autofill;
+pub mod awake_sites;
 pub mod extensions;
+pub mod live_folders;
 pub mod passwords;
 pub mod privacy;
 pub mod reorder;
 pub mod scroll;
+pub mod spaces;
 pub mod sync;
 pub mod toggle;
 
