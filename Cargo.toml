@@ -43,6 +43,7 @@ bay-engine = { path = "crates/platform/bay-engine" }
 bay-engine-api = { path = "crates/platform/bay-engine-api" }
 bay-secrets = { path = "crates/platform/bay-secrets" }
 bay-dev = { path = "crates/app/bay-dev" }
+bay-script-engine = { path = "crates/app/bay-script-engine" }
 bay-runtime = { path = "crates/app/bay-runtime" }
 bay-sync-engine = { path = "crates/app/bay-sync-engine" }
 bay-app = { path = "crates/ui/bay-app" }

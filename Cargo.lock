@@ -814,6 +814,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-plugins",
+ "bay-script-engine",
  "chrono",
  "clap",
  "futures-util",
@@ -821,12 +822,10 @@ dependencies = [
  "libc",
  "oxc_allocator",
  "oxc_ast",
- "oxc_codegen",
  "oxc_parser",
  "oxc_semantic",
  "oxc_sourcemap",
  "oxc_span",
- "oxc_transformer",
  "percent-encoding",
  "rcgen",
  "regex",
@@ -1025,6 +1024,22 @@ dependencies = [
  "tempfile",
  "unicode-normalization",
  "url",
+]
+
+[[package]]
+name = "bay-script-engine"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_sourcemap",
+ "oxc_span",
+ "oxc_transformer",
+ "rquickjs",
+ "serde",
 ]
 
 [[package]]

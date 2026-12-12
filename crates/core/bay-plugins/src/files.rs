@@ -172,6 +172,22 @@ pub fn check_package(source: &Path) -> Result<Package, Refusal> {
     inspect_package(source, |_, _| {})
 }
 
+/// Capture the exact entry bytes included in the digest, without reopening a mutable path.
+pub fn checked_entry(source: &Path, limit: usize) -> Result<(Package, Vec<u8>), Refusal> {
+    let main = manifest_in(source)?.main;
+    let mut entry = None;
+    let package = inspect_package(source, |path, bytes| {
+        if path == main && bytes.len() <= limit {
+            entry = Some(bytes.to_vec());
+        }
+    })?;
+    if package.manifest.main != main {
+        return refuse("Plugin entry changed during inspection");
+    }
+    let entry = entry.ok_or_else(|| Refusal(format!("Plugin entry exceeds {limit} bytes")))?;
+    Ok((package, entry))
+}
+
 fn inspect_package(
     source: &Path,
     mut inspect: impl FnMut(&str, &[u8]),

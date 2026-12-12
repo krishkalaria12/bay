@@ -11,6 +11,7 @@ name = "bay"
 path = "src/main.rs"
 
 [dependencies]
+bay-script-engine.workspace = true
 bay-plugins.workspace = true
 percent-encoding = "2"
 base64 = "0.22"
@@ -20,12 +21,10 @@ futures-util = "0.3"
 idna = "1"
 oxc_allocator = "0.161"
 oxc_ast = "0.161"
-oxc_codegen = "0.161"
 oxc_parser = "0.161"
 oxc_semantic = "0.161"
 oxc_span = "0.161"
 oxc_sourcemap = "10.0.1"
-oxc_transformer = "0.161"
 regex.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
 rquickjs = { version = "0.15", features = ["futures", "macro"] }

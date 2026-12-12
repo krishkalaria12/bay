@@ -1,0 +1,21 @@
+[package]
+name = "bay-script-engine"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rquickjs = "0.15"
+serde.workspace = true
+oxc_allocator = "0.161"
+oxc_ast = "0.161"
+oxc_codegen = "0.161"
+oxc_parser = "0.161"
+oxc_semantic = "0.161"
+oxc_span = "0.161"
+oxc_sourcemap = "10.0.1"
+oxc_transformer = "0.161"
+
+[lints]
+workspace = true

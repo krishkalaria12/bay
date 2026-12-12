@@ -112,7 +112,7 @@ until the host can save the approval. The plugin enable/settings document keeps 
 
 `manifestVersion: 2` opts into declarations and requires the separate `apiVersion: 1`. It uses `capabilities` instead
 of `permissions`. An example is [`v2-declarations`](plugins/v2-declarations/manifest.json). These packages can be
-checked, reviewed and installed now, but cannot execute in this Bay. The legacy host page, file bridge, host-call
+checked, reviewed and installed now. Desktop execution remains disabled. The legacy host page, file bridge, host-call
 validator and app startup reject v2 execution. Future APIs and their isolation runtime are separate work.
 
 Each capability has a `kind` and a typed `scope`:
@@ -135,6 +135,24 @@ Scope names are declarations only in Phase 1. There is no effectful v2 implement
 reserved host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
 Generated methods are marked unavailable. The schema helps editors; `bay plugins check` remains the authoritative
 static validator, including contribution references and canonical origin checks.
+
+## Run a v2 scratch test
+
+Run `bay plugins test docs/plugins/v2-scratch` from the repository root. The example logs `Answer 42`.
+The command validates the package, captures the exact JavaScript entry used in its digest and sends only those
+bytes to a fresh QuickJS process. It neither installs the plugin nor changes approvals. Use a self-contained
+JavaScript module. There is no import resolver, browser bridge, network API, filesystem API or timer.
+Declared capabilities grant no access here. The child runs with a cleared environment in a temporary directory.
+This prototype has no OS-level sandbox. Use it for development with code you trust.
+
+The JSON report includes logs, an error or null, elapsed milliseconds, and QuickJS heap usage at the end of the
+run. The command exits with status 1 on failure. Package or process failures go to stderr. An unresolved
+top-level await fails immediately when there are no runnable jobs. Ctrl-C cancels the child.
+
+Initial limits are 1 MiB of source, a 16 MiB QuickJS heap, a 512 KiB JavaScript stack, a 250 ms execution
+budget and a two-second parent timeout for the exchange. The parent accepts one reply up to 128 KiB.
+The runner drops messages longer than 512 bytes or beyond 32 lines and marks the report as truncated.
+These are development defaults. The heap limit does not cap total process memory.
 
 ## Approval and updates
 

@@ -1,5 +1,6 @@
 //! `bay`: the command's argument tree and how each command ends.
 
+mod plugin_test;
 use std::io::{IsTerminal, Read};
 
 use clap::{Args, Parser, Subcommand};
@@ -51,7 +52,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// validate plugin packages offline, without executing code or contacting Bay
+    /// check or test plugin packages offline
     Plugins {
         #[command(subcommand)]
         command: PluginsCommand,
@@ -75,6 +76,11 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PluginsCommand {
+    /// execute a v2 entry in a disposable QuickJS process with no browser APIs
+    Test {
+        #[arg(default_value = ".")]
+        folder: std::path::PathBuf,
+    },
     /// check manifest versions, declared access, paths and contribution references
     Check {
         #[arg(default_value = ".")]
@@ -290,6 +296,9 @@ fn seconds(text: &str) -> Result<f64, String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == [plugin_test::HOST] {
+        std::process::exit(i32::from(plugin_test::host().is_err()));
+    }
     let status = run(&args);
 
     std::process::exit(status);
@@ -304,6 +313,17 @@ fn run(args: &[String]) -> i32 {
 
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
+        Command::Plugins {
+            command: PluginsCommand::Test { folder },
+        } => block_on(async {
+            match plugin_test::run(&folder).await {
+                Ok(report) => {
+                    say(&serde_json::json!(report).to_string());
+                    i32::from(report.error.is_some())
+                }
+                Err(error) => fail(1, &format!("bay plugins test: {error}")).status,
+            }
+        }),
         Command::Plugins {
             command: PluginsCommand::Check { folder, json },
         } => match bay_plugins::files::check_package(&folder) {

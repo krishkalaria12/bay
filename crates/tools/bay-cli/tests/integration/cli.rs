@@ -61,3 +61,70 @@ fn plugin_check_is_offline_reports_versions_and_never_executes_scripts() {
     assert_eq!(result["valid"], false);
     assert!(result["error"].as_str().unwrap().contains("directory"));
 }
+
+fn scratch(source: &str) -> std::process::Output {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("manifest.json"),
+        r#"{"manifestVersion":2,"apiVersion":1,"id":"scratch","name":"Test","version":"1","capabilities":[]}"#).unwrap();
+    std::fs::write(folder.path().join("main.js"), source).unwrap();
+    bay(&["plugins", "test", folder.path().to_str().unwrap()])
+}
+
+#[test]
+fn scratch_runs_modules_without_browser_or_native_authority() {
+    let run = scratch(
+        "await Promise.resolve(); console.log(typeof bay, typeof fetch, typeof process, typeof require, typeof browser);",
+    );
+    assert!(run.status.success(), "{run:?}");
+    let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(
+        report["logs"][0],
+        "undefined undefined undefined undefined undefined"
+    );
+    assert!(report["heapBytes"].as_i64().unwrap() > 0);
+    assert!(report["error"].is_null());
+}
+
+#[test]
+fn scratch_interrupts_loops_and_recovers_after_failure() {
+    let run = scratch("for (;;) {}");
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("deadline exceeded"),
+        "{run:?}"
+    );
+    assert!(scratch("console.log('recovered')").status.success());
+}
+
+#[test]
+fn scratch_rejects_failed_or_unfinished_jobs_and_memory_exhaustion() {
+    for source in [
+        "throw new Error('failed')",
+        "await new Promise(() => {})",
+        "Promise.reject('lost')",
+        "new ArrayBuffer(64 * 1024 * 1024)",
+        "import './missing.js'",
+    ] {
+        let run = scratch(source);
+        assert!(!run.status.success(), "{source}: {run:?}");
+        let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert!(report["error"].is_string(), "{source}: {report}");
+    }
+    assert!(
+        scratch("Promise.reject('handled').catch(() => {})")
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn scratch_bounds_entry_and_log_data() {
+    let run = scratch("for (let i=0; i<500; ++i) console.log(i)");
+    assert!(run.status.success(), "{run:?}");
+    let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(report["logs"].as_array().unwrap().len(), 32);
+    assert_eq!(report["truncated"], true);
+    let run = scratch(&" ".repeat(1024 * 1024 + 1));
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("exceeds"));
+}

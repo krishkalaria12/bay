@@ -24,7 +24,7 @@ pub mod scripts_store;
 pub mod scripts_test;
 pub(crate) mod signals;
 pub mod skills;
-pub mod transform;
+pub use bay_script_engine::transform;
 pub mod urlmatch;
 pub mod userscript;
 pub mod util;

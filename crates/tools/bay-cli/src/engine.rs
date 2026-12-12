@@ -74,10 +74,10 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
     let interrupt = runtime::Interrupt::new().map_err(ExecFailure::Internal)?;
     let interrupt_flag = interrupt.flag.clone();
     runtime
-        .set_interrupt_handler(Some(Box::new(move || {
-            interrupt_flag.load(std::sync::atomic::Ordering::SeqCst)
-                || deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        })))
+        .set_interrupt_handler(Some(Box::new(bay_script_engine::interrupt_handler(
+            interrupt_flag,
+            deadline,
+        ))))
         .await;
     let interrupt_event = interrupt.event.clone();
     let context = AsyncContext::full(&runtime)

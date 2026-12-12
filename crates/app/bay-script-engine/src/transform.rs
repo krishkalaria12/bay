@@ -7,9 +7,10 @@ use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ArrowFunctionBody, Expression, Program, Statement};
-use oxc_codegen::Codegen;
+use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
+use oxc_sourcemap::SourceMap;
 use oxc_span::{GetSpan, SourceType};
 use oxc_transformer::{TransformOptions, Transformer};
 
@@ -113,6 +114,45 @@ pub fn source_type_for(filename: &str) -> SourceType {
     } else {
         SourceType::ts()
     }
+}
+
+pub fn strip_types(
+    source: &str,
+    path: &Path,
+    sourcemap: bool,
+) -> Result<(String, Option<SourceMap<'static>>), SyntaxError> {
+    let allocator = Allocator::default();
+    let source_type = source_type_for(&path.to_string_lossy());
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+
+    if let Some(diagnostic) = parsed.diagnostics.first() {
+        return Err(SyntaxError(format!(
+            "build couldn't build {}:\n{diagnostic}",
+            path.display()
+        )));
+    }
+
+    let mut program = parsed.program;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
+    let scoping = semantic.into_scoping();
+    let options = TransformOptions::default();
+    let transformed =
+        Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
+
+    if let Some(diagnostic) = transformed.diagnostics.first() {
+        return Err(SyntaxError(format!(
+            "build couldn't build {}:\n{diagnostic}",
+            path.display()
+        )));
+    }
+
+    let generated = Codegen::new()
+        .with_options(CodegenOptions {
+            source_map_path: sourcemap.then(|| path.to_path_buf()),
+            ..Default::default()
+        })
+        .build(&program);
+    Ok((generated.code, generated.map.map(SourceMap::into_owned)))
 }
 
 #[cfg(test)]
