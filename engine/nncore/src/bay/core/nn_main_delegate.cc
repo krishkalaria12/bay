@@ -201,8 +201,8 @@ void QuietIdleTimers(base::CommandLine* command_line) {
   g_bay_hybrid_scan_on_demand = !EnvIs("BAY_HYBRID_SCAN_ON_DEMAND", "off");
 }
 
-// The host turns V8's memory reducer off (its mark-compacts after each page load kept every renderer busy). An
-// extension's background process keeps it, so its heap still shrinks when idle.
+// Keep V8's default idle collections in long-lived extension processes, including
+// with an older host that disabled the memory reducer for page renderers.
 void KeepMemoryReducer(base::CommandLine* command_line) {
   const std::string flags =
       command_line->GetSwitchValueASCII(blink::switches::kJavaScriptFlags);
@@ -211,7 +211,8 @@ void KeepMemoryReducer(base::CommandLine* command_line) {
   for (const std::string& flag :
        base::SplitString(flags, " ,", base::TRIM_WHITESPACE,
                          base::SPLIT_WANT_NONEMPTY)) {
-    if (flag == "--no-memory-reducer" || flag == "--no_memory_reducer") {
+    if (flag == "--no-memory-reducer" || flag == "--no_memory_reducer" ||
+        flag == "--memory-reducer-gc-count=1") {
       dropped = true;
     } else {
       kept.push_back(flag);

@@ -1761,11 +1761,14 @@ impl App {
         })
     }
 
-    pub(crate) fn open_window_sync<V: 'static + Render>(
+    /// Open and lay out an existing host window on this turn. Call outside a view
+    /// update or draw so the new root can read the rest of the app.
+    pub fn open_window_sync<V: 'static + Render>(
         &mut self,
         options: crate::WindowOptions,
         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> anyhow::Result<WindowHandle<V>> {
+        anyhow::ensure!(!self.quitting, "app is quitting");
         self.open_window_with_backend(options, None, build_root_view)
     }
 

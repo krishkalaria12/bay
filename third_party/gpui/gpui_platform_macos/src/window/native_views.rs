@@ -97,6 +97,9 @@ struct AttachedView {
     container: Retained<NSView>,
     /// Where the view was last placed, or `None` while it is hidden.
     placement: Option<Placement>,
+    /// Painting transparently while the next scene is pending. Still absent
+    /// from hit testing and first responder selection until actually placed.
+    preparing: bool,
     /// Whether the last placement was applied while the view was outside its
     /// container, which leaves the view itself to be placed once it returns.
     placed_while_away: bool,
@@ -371,6 +374,7 @@ pub(super) unsafe fn attach(
         view,
         container,
         placement: None,
+        preparing: false,
         placed_while_away: false,
         corner_radii: [0.; 4],
         corners: CornerShape::Square,
@@ -380,6 +384,32 @@ pub(super) unsafe fn attach(
         window_state: Rc::downgrade(window_state),
         id,
     }))
+}
+
+/// Chromium only resumes a renderer once no ancestor is hidden. Let it start
+/// producing tiles at the last viewport size in parallel with GPUI's next frame.
+/// New views need a real layout first. Leave full-screen views with their owner.
+pub(super) fn prepare_to_show(window_state: &Rc<Mutex<MacWindowState>>, id: NativeViewId) {
+    let container = {
+        let mut state = window_state.lock();
+        let Some(view) = state.native_views.views.iter_mut().find(|v| v.id == id) else {
+            return;
+        };
+        if view.placement.is_some() || view.preparing || !view.is_in_container() {
+            return;
+        }
+        let size = view.view.bounds().size;
+        if size.width <= 0. || size.height <= 0. {
+            return;
+        }
+        view.preparing = true;
+        view.container.clone()
+    };
+    // AppKit can call the window back while unhiding its children.
+    with_disabled_actions(|| {
+        container.setAlphaValue(0.);
+        container.setHidden(false);
+    });
 }
 
 /// The class of the view each native view is put inside.
@@ -572,6 +602,7 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
                 .iter_mut()
                 .find(|attached| attached.id == id)
             {
+                attached.preparing = false;
                 attached.placement = placement;
                 attached.placed_while_away = !attached.is_in_container();
                 let corners = placement
@@ -984,7 +1015,10 @@ impl AttachedView {
     }
 
     fn needs_placement(&self, placement: Option<Placement>) -> bool {
-        self.placement != placement || (self.placed_while_away && self.is_in_container())
+        // A second switch before this frame can leave a prepared view off screen.
+        self.preparing
+            || self.placement != placement
+            || (self.placed_while_away && self.is_in_container())
     }
 
     fn covers(&self, position_in_window: NSPoint) -> bool {

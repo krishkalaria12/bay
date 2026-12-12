@@ -100,6 +100,7 @@
 #include "bay/core/nn_lifetime.h"
 #include "bay/core/nn_main_delegate.h"
 #include "bay/core/nn_page_channel.h"
+#include "bay/core/nn_page_picture.h"
 #include "bay/filter/nn_request_filter.h"
 #include "bay/core/nn_password_prompt.h"
 #include "bay/core/nn_tab_info.h"
@@ -2203,6 +2204,17 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
     return chrome::ExecuteCommand(browser, command);
   }
   return NO;
+}
+
+- (void)capturePagePicture:(double)scale
+                completion:(void (^)(NSString* data))completion {
+  nncore::CapturePagePicture(
+      _contents, scale,
+      base::BindOnce(
+          [](void (^completion)(NSString*), std::string data) {
+            completion(data.empty() ? nil : NS(data));
+          },
+          completion));
 }
 
 - (void)devToolsCall:(NSString*)method

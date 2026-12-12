@@ -236,6 +236,15 @@ impl NativeView {
         self.0.id
     }
 
+    /// Let a previously laid-out view resume painting ahead of the next scene.
+    pub fn prepare_to_show(&self, cx: &mut App) {
+        let _ = self.0.window.update(cx, |_, window, _| {
+            window.platform_window.prepare_native_view(self.0.id);
+            // Schedule placement without invalidating unrelated cached views.
+            window.invalidator.set_dirty(true);
+        });
+    }
+
     /// Sets the color shown where the view has not caught up with its element.
     ///
     /// The platform moves the view through its own compositor, so for a frame

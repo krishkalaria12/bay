@@ -2473,6 +2473,10 @@ impl PlatformWindow for MacWindow {
         unsafe { native_views::attach(&self.0, id, view) }
     }
 
+    fn prepare_native_view(&self, id: gpui::NativeViewId) {
+        native_views::prepare_to_show(&self.0, id);
+    }
+
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
         native_views::set_focused(&self.0, id);
     }

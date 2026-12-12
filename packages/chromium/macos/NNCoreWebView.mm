@@ -865,11 +865,15 @@ const char kPageReportsKey = 0;
 - (void)announceOpenedTab:(NNCoreTab *)tab adoptId:(NSString *)adoptId disposition:(NSString *)disposition tries:(int)tries {
   if (tab.closed) return;
   NSString *url = tab.url;
-  if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 20) {
+  if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 21) {
     __weak NNCoreWebView *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    dispatch_block_t retry = ^{
       [weakSelf announceOpenedTab:tab adoptId:adoptId disposition:disposition tries:tries + 1];
-    });
+    };
+    // Chrome often starts navigation in the same task as insertion. Check as
+    // soon as that task unwinds, then keep the half-second window for popups.
+    if (tries == 0) dispatch_async(dispatch_get_main_queue(), retry);
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), dispatch_get_main_queue(), retry);
     return;
   }
   NSMutableDictionary *payload = [@{
@@ -1684,10 +1688,18 @@ const char kPageReportsKey = 0;
 // view's frame in its window from the top-left; nil after a second (a hung or unpainted page).
 - (void)capturePicture:(double)scale completion:(void (^)(NSDictionary<NSString *, id> *))completion {
   NSWindow *window = self.window;
-  if (!_tab || !window || self.hidden || ![_tab respondsToSelector:@selector(devToolsCall:params:completion:)]) return completion(nil);
+  if (!_tab || !window || self.hidden) return completion(nil);
   NSRect inWindow = [self convertRect:self.bounds toView:nil];
   CGFloat top = NSHeight(window.contentView.frame);
   NSArray *frame = @[ @(NSMinX(inWindow)), @(top - NSMaxY(inWindow)), @(NSWidth(inWindow)), @(NSHeight(inWindow)) ];
+  if ([_tab respondsToSelector:@selector(capturePagePicture:completion:)]) {
+    [_tab capturePagePicture:scale completion:^(NSString *data) {
+      completion(data ? @{@"data" : data, @"frame" : frame} : nil);
+    }];
+    return;
+  }
+  // Older engines only offer a full-size DevTools screenshot.
+  if (![_tab respondsToSelector:@selector(devToolsCall:params:completion:)]) return completion(nil);
   __block BOOL answered = NO;
   void (^answer)(NSDictionary *) = ^(NSDictionary *result) {
     if (answered) return;
