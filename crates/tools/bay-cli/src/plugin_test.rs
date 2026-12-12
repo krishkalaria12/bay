@@ -1,22 +1,99 @@
-//! A single scratch run. The child receives only the validated entry bytes on stdin.
-use bay_script_engine::scratch::{self, MAX_REPLY, MAX_SOURCE, Report};
-use std::io::{self, Read};
+//! Scratch runs use the desktop JS bridge. Only the parent may touch its throwaway
+//! profile. Even an approved plugin cannot reach desktop resources from this CLI.
+use bay_plugins::{
+    capabilities::{CapabilityKind as Kind, ClipboardAccess, Scope},
+    disk::Disk,
+    manifest::Manifest,
+};
+use bay_script_engine::scratch::{MAX_REPLY, MAX_SOURCE, Report};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 pub const HOST: &str = "--internal-plugin-test-host";
 
-pub fn host() -> Result<(), Box<dyn std::error::Error>> {
-    let mut source = Vec::new();
-    io::stdin()
-        .take(MAX_SOURCE as u64 + 1)
-        .read_to_end(&mut source)?;
-    let report = scratch::evaluate(source, Default::default())?;
-    serde_json::to_writer(io::stdout().lock(), &report)?;
-    Ok(())
+pub fn host() -> io::Result<()> {
+    bay_script_engine::host::serve_scratch()
+}
+
+struct Profile<'a> {
+    manifest: &'a Manifest,
+    picker: Option<String>,
+    activated: bool,
+    disk: Disk,
+    clipboard: Option<String>,
+    secrets: BTreeMap<String, String>,
+}
+
+impl Profile<'_> {
+    fn call(&mut self, method: &str, args: Value) -> Result<Value, String> {
+        if !args.is_object() {
+            return Err("Invalid resource request".to_owned());
+        }
+        let name = args["name"].as_str().unwrap_or_default();
+        let grants = || self.manifest.capabilities.iter().flatten();
+        let clipboard = |want| {
+            self.activated
+                && grants().any(|g| {
+                    g.kind == Kind::Clipboard
+                        && matches!(&g.scope, Scope::Clipboard { access } if *access == want)
+                })
+        };
+        match method {
+            "clipboard.read" if clipboard(ClipboardAccess::Read) => Ok(json!(self.clipboard)),
+            "clipboard.write" if clipboard(ClipboardAccess::Write) => {
+                let text = args["text"]
+                    .as_str()
+                    .filter(|s| s.len() <= 64 * 1024)
+                    .ok_or("Invalid clipboard text")?;
+                self.clipboard = Some(text.to_owned());
+                Ok(Value::Bool(true))
+            }
+            "secrets.get" | "secrets.set" | "secrets.delete"
+                if grants().any(|g| {
+                    g.kind == Kind::Secrets
+                        && matches!(&g.scope, Scope::Named { name: key } if key == name)
+                }) =>
+            {
+                if method == "secrets.get" {
+                    return Ok(json!(self.secrets.get(name)));
+                }
+                if method == "secrets.set" {
+                    let value = args["value"]
+                        .as_str()
+                        .filter(|s| !s.is_empty() && s.len() <= 4096)
+                        .ok_or("Invalid secret")?;
+                    self.secrets.insert(name.to_owned(), value.to_owned());
+                } else {
+                    self.secrets.remove(name);
+                }
+                Ok(Value::Bool(true))
+            }
+            "files.pick"
+                if self.activated
+                    && self.picker.is_none()
+                    && !matches!(name, "private" | "profile" | "") =>
+            {
+                if !grants().any(|g| {
+                    g.kind == Kind::Files
+                        && matches!(&g.scope, Scope::Root { name: key, .. } if key == name)
+                }) {
+                    return Err("Folder not granted".to_owned());
+                }
+                self.picker = Some(name.to_owned());
+                Ok(Value::Bool(true))
+            }
+            m if m.starts_with("files.") || m.starts_with("storage.") => {
+                self.disk.call(self.manifest, method, args)
+            }
+            _ => Err("Not granted or unavailable in scratch mode".to_owned()),
+        }
+    }
 }
 
 pub async fn run(folder: &Path) -> Result<Report, String> {
@@ -26,6 +103,21 @@ pub async fn run(folder: &Path) -> Result<Report, String> {
         return Err("scratch tests require v2; use the existing sandbox for v1".into());
     }
     let profile = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut services = Profile {
+        manifest: &package.manifest,
+        picker: None,
+        // Starting a test simulates one user command. Generated events cannot
+        // open further pickers or reach even the simulated clipboard.
+        activated: true,
+        disk: Disk::new(
+            profile.path().join("PluginData"),
+            &package.manifest.id,
+            "scratch",
+        ),
+        clipboard: None,
+        secrets: BTreeMap::new(),
+    };
+    let source = std::str::from_utf8(&source).map_err(|_| "Plugin entry must be UTF-8")?;
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .arg(HOST)
         .env_clear()
@@ -37,24 +129,73 @@ pub async fn run(folder: &Path) -> Result<Report, String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     let mut input = child.stdin.take().ok_or("missing host input")?;
-    let mut output = child
-        .stdout
-        .take()
-        .ok_or("missing host output")?
-        .take(MAX_REPLY as u64 + 1);
+    let mut output = BufReader::new(child.stdout.take().ok_or("missing host output")?);
     let exchange = async {
-        input.write_all(&source).await?;
+        let mut request = json!({"kind":"start","source":source}).to_string();
+        let mut calls = 0;
+        let report = loop {
+            request.push('\n');
+            input.write_all(request.as_bytes()).await?;
+            let mut bytes = Vec::new();
+            (&mut output)
+                .take(256 * 1024 + 1)
+                .read_until(b'\n', &mut bytes)
+                .await?;
+            if bytes.pop() != Some(b'\n') {
+                return Err(io::Error::other("oversized or incomplete host frame"));
+            }
+            let mut frame: Value = serde_json::from_slice(&bytes)?;
+            let Some(method) = frame.get_mut("call").map(Value::take) else {
+                if bytes.len() > MAX_REPLY {
+                    return Err(io::Error::other("oversized host reply"));
+                }
+                let mut report = serde_json::from_value::<Report>(frame)?;
+                if report.error.is_none()
+                    && let Some(name) = services.picker.take()
+                {
+                    services.activated = false;
+                    let granted = services.disk.grant_scratch(&name).is_ok();
+                    request = json!({
+                        "kind": "event",
+                        "event": {"name":"files.picked","data":{"name":name,"granted":granted}}
+                    })
+                    .to_string();
+                    continue;
+                }
+                if package
+                    .manifest
+                    .capabilities
+                    .iter()
+                    .flatten()
+                    .any(|c| c.kind == Kind::Secrets)
+                {
+                    report.logs.clear();
+                    report.error = report
+                        .error
+                        .map(|_| "Plugin failed (private diagnostics)".into());
+                }
+                break report;
+            };
+            calls += 1;
+            if calls > 64 {
+                return Err(io::Error::other("too many host calls"));
+            }
+            request =
+                match services.call(method.as_str().unwrap_or_default(), frame["args"].take()) {
+                    Ok(value) => json!({"ok":value}),
+                    Err(error) => json!({"error":error}),
+                }
+                .to_string();
+            if request.len() >= 1024 * 1024 {
+                request = r#"{"error":"host response too large"}"#.to_owned();
+            }
+        };
         drop(input);
-        let mut bytes = Vec::new();
-        output.read_to_end(&mut bytes).await?;
-        if bytes.len() > MAX_REPLY {
-            return Err(io::Error::other("oversized host reply"));
-        }
         let status = child.wait().await?;
         if !status.success() {
             return Err(io::Error::other(format!("host exited with {status}")));
         }
-        Ok(serde_json::from_slice::<Report>(&bytes)?)
+        Ok(report)
     };
     let result = tokio::select! {
         result = tokio::time::timeout(Duration::from_secs(2), exchange) => match result {

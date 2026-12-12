@@ -7,10 +7,16 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
+cap-fs-ext = "4"
+cap-tempfile = "4"
 serde.workspace = true
 serde_json.workspace = true
 url = "2"
 sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true

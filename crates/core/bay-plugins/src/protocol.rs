@@ -256,7 +256,7 @@ pub enum Call {
 const METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 
 /// What the network stack sets itself, or what would let a plugin pose as a page or as Bay.
-fn forbidden_header(name: &str) -> bool {
+pub(crate) fn forbidden_header(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with("proxy-")
         || lower.starts_with("sec-")
@@ -312,7 +312,7 @@ fn web_text(value: &Value) -> Option<String> {
     value.as_str().filter(|s| web_address(s)).map(str::to_owned)
 }
 
-fn fetch_init(value: &Value) -> Option<FetchInit> {
+pub(crate) fn fetch_init(value: &Value) -> Option<FetchInit> {
     let init = strict(value, &["method", "headers", "body"])?;
     let method = init
         .get("method")?

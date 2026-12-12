@@ -20,7 +20,13 @@ const TURN: Duration = Duration::from_millis(250);
 
 /// Runs the child protocol until EOF, a fatal transport error, or a poisoned generation.
 pub fn serve() -> io::Result<()> {
-    run(BufReader::new(io::stdin()), io::stdout())
+    run(BufReader::new(io::stdin()), io::stdout(), false)
+}
+
+/// Scratch turns use the desktop bridge and execution limits, returning a
+/// cumulative CLI report after loading and after each simulated picker event.
+pub fn serve_scratch() -> io::Result<()> {
+    run(BufReader::new(io::stdin()), io::stdout(), true)
 }
 
 fn read_frame(input: &mut impl BufRead, limit: usize) -> io::Result<Option<Value>> {
@@ -46,6 +52,7 @@ struct Bridge<R, W> {
     calls: usize,
     failed: bool,
     logs: Vec<String>,
+    truncated: bool,
     deadline: Instant,
 }
 
@@ -96,13 +103,18 @@ fn js_error(ctx: &Ctx<'_>, error: rquickjs::Error) -> String {
     text.chars().take(512).collect()
 }
 
-fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Result<()> {
+fn run(
+    input: impl BufRead + 'static,
+    output: impl Write + 'static,
+    scratch: bool,
+) -> io::Result<()> {
     let bridge = Rc::new(RefCell::new(Bridge {
         input,
         output,
         calls: 0,
         failed: false,
         logs: Vec::new(),
+        truncated: false,
         deadline: Instant::now(),
     }));
     let setup_error = |error: rquickjs::Error| io::Error::other(error.to_string());
@@ -131,6 +143,8 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
                 let mut channel = sink.borrow_mut();
                 if channel.logs.len() < 32 && message.len() <= 512 {
                     channel.logs.push(message);
+                } else {
+                    channel.truncated = true;
                 }
             })?;
             let bootstrap = ctx.eval::<Function, _>(include_str!("host.js"))?;
@@ -140,6 +154,7 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
         .map_err(setup_error)?;
 
     let mut starting = true;
+    let mut elapsed = Duration::ZERO;
     loop {
         let limit = if starting { MAX_START } else { MAX_INPUT };
         let Some(mut turn) = read_frame(&mut bridge.borrow_mut().input, limit)? else {
@@ -148,7 +163,8 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
         if turn["kind"].as_str().is_none() || (turn["kind"] == "start") != starting {
             return Err(io::Error::other("invalid plugin turn"));
         }
-        let deadline = Instant::now() + TURN;
+        let started = Instant::now();
+        let deadline = started + TURN;
         {
             let mut channel = bridge.borrow_mut();
             channel.calls = 0;
@@ -247,6 +263,22 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
         } else {
             (result.unwrap_or_default(), None)
         };
+        if scratch {
+            elapsed += started.elapsed();
+            let report = crate::scratch::Report {
+                logs: channel.logs.clone(),
+                truncated: channel.truncated,
+                error,
+                elapsed_ms: elapsed.as_millis() as u64,
+                heap_bytes: runtime.memory_usage().memory_used_size,
+            };
+            write_frame(&mut channel.output, &serde_json::to_vec(&report)?)?;
+            if fatal || report.error.is_some() {
+                return Ok(());
+            }
+            starting = false;
+            continue;
+        }
         let mut reply = json!({"done":true,"result":value,"error":error,
             "logs":std::mem::take(&mut channel.logs),"heapBytes":runtime.memory_usage().memory_used_size});
         let mut encoded = serde_json::to_vec(&reply)?;
@@ -287,7 +319,7 @@ mod tests {
             write_frame(&mut input, &serde_json::to_vec(frame).unwrap()).unwrap();
         }
         let sink = Sink::default();
-        run(Cursor::new(input), sink.clone()).unwrap();
+        run(Cursor::new(input), sink.clone(), false).unwrap();
         let output = sink.0.borrow();
         serde_json::Deserializer::from_slice(&output)
             .into_iter::<Value>()
@@ -435,10 +467,10 @@ mod tests {
             for msg in [start, frame] {
                 write_frame(&mut input, &serde_json::to_vec(&msg).unwrap()).unwrap();
             }
-            assert!(run(Cursor::new(input), io::sink()).is_err());
+            assert!(run(Cursor::new(input), io::sink(), false).is_err());
         }
         let start = "{\"kind\":\"start\",\"source\":\"\"}\n";
-        assert!(run(Cursor::new(start.repeat(2)), io::sink()).is_err());
+        assert!(run(Cursor::new(start.repeat(2)), io::sink(), false).is_err());
     }
 
     #[test]

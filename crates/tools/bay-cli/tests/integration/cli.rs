@@ -63,9 +63,15 @@ fn plugin_check_is_offline_reports_versions_and_never_executes_scripts() {
 }
 
 fn scratch(source: &str) -> std::process::Output {
+    scratch_with(source, serde_json::json!([]))
+}
+
+fn scratch_with(source: &str, capabilities: serde_json::Value) -> std::process::Output {
     let folder = tempfile::tempdir().unwrap();
-    std::fs::write(folder.path().join("manifest.json"),
-        r#"{"manifestVersion":2,"apiVersion":1,"id":"scratch","name":"Test","version":"1","capabilities":[]}"#).unwrap();
+    let manifest = serde_json::json!({
+        "manifestVersion":2,"apiVersion":1,"id":"scratch","name":"Test","version":"1","capabilities":capabilities
+    });
+    std::fs::write(folder.path().join("manifest.json"), manifest.to_string()).unwrap();
     std::fs::write(folder.path().join("main.js"), source).unwrap();
     bay(&["plugins", "test", folder.path().to_str().unwrap()])
 }
@@ -79,10 +85,88 @@ fn scratch_runs_modules_without_browser_or_native_authority() {
     let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(
         report["logs"][0],
-        "undefined undefined undefined undefined undefined"
+        "object undefined undefined undefined undefined"
     );
     assert!(report["heapBytes"].as_i64().unwrap() > 0);
     assert!(report["error"].is_null());
+}
+
+#[test]
+fn scratch_runs_private_storage_and_picker_callbacks_in_disposable_profiles() {
+    let grants = serde_json::json!([
+        {"kind":"files","scope":{"type":"root","name":"private","access":"write"}},
+        {"kind":"files","scope":{"type":"root","name":"private","access":"read"}},
+        {"kind":"files","scope":{"type":"root","name":"project","access":"write"}},
+        {"kind":"files","scope":{"type":"root","name":"project","access":"read"}},
+        {"kind":"clipboard","scope":{"type":"clipboard","access":"read"}},
+        {"kind":"clipboard","scope":{"type":"clipboard","access":"write"}}
+    ]);
+    let source = r#"
+        const key = "count";
+        if (await bay.storage.get({ key }) !== null || await bay.clipboard.read() !== null)
+            throw new Error("Previous run survived");
+        await bay.storage.set({ key, value: 42 });
+        await bay.clipboard.write({text: "demo"});
+        console.log(await bay.storage.get({ key }), await bay.clipboard.read());
+        const path = "test.txt", data = "AAEC/w==";
+        await bay.files.write({root:"private",path,data});
+        console.log(await bay.files.read({root:"private",path}));
+        bay.files.onPicked(async ({name:root,granted}) => {
+            if (!granted) throw new Error("Missing grant");
+            const denied = await bay.clipboard.read().then(() => false, () => true);
+            if (!denied) throw new Error("Borrowed user gesture");
+            await bay.files.write({root,path,data});
+            console.log(root,await bay.files.read({root,path}));
+        });
+        await bay.files.pick({name:"project"});
+        const denied = await bay.files.write({root:"project",path,data}).then(() => false, () => true);
+        if (!denied) throw new Error("Premature grant");
+    "#;
+    for _ in 0..2 {
+        let run = scratch_with(source, grants.clone());
+        assert!(run.status.success(), "{run:?}");
+        let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(
+            report["logs"],
+            serde_json::json!(["42 demo", "AAEC/w==", "project AAEC/w=="])
+        );
+    }
+}
+
+#[test]
+fn scratch_keeps_secrets_in_memory_and_denies_ambient_authority() {
+    let grants = serde_json::json!([
+        {"kind":"secrets","scope":{"type":"named","name":"key"}},
+        {"kind":"network","scope":{"type":"origin","origin":"https://example.org"}},
+        {"kind":"processes","scope":{"type":"executable","path":"/bin/echo","trusted":true}}
+    ]);
+    let run = scratch_with(
+        r#"
+        const name = "key", value = "mock-password";
+        if (await bay.secrets.get({name}) !== null) throw new Error("Nonempty secret");
+        await bay.secrets.set({name,value});
+        if (await bay.secrets.get({name}) !== value) throw new Error("Missing secret");
+        console.log(await bay.secrets.get({name}));
+        await bay.secrets.delete({name});
+        if (await bay.secrets.get({name}) !== null) throw new Error("Secret survived");
+        for (const call of [
+            () => bay.secrets.get({name:"other"}),
+            () => bay.files.pick({name:"other"}),
+            () => bay.files.write({root:"private",path:"test",data:"AA=="}),
+            () => bay.clipboard.read(),
+            () => bay.clipboard.write({text:"test"}),
+            () => bay.browser.snapshot(),
+            () => bay.network.fetch({url:"https://example.org"}),
+            () => bay.process.spawn({path:"/bin/echo"})
+        ]) {
+            try { await call(); } catch { continue; }
+            throw new Error("Unexpected permission");
+        }
+    "#,
+        grants,
+    );
+    assert!(run.status.success(), "{run:?}");
+    assert!(!String::from_utf8_lossy(&run.stdout).contains("mock-password"));
 }
 
 #[test]

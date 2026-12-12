@@ -8,8 +8,10 @@
 
 pub mod capabilities;
 mod capabilities_generated;
+pub mod disk;
 pub mod ffi;
 pub mod files;
 pub mod grants;
 pub mod manifest;
+pub mod network;
 pub mod protocol;
