@@ -95,7 +95,8 @@ pub fn settings_pane(id: &str) -> bool {
     match id {
         "calendar" => CURRENT.system_calendar,
         "engines" => CURRENT.webkit_pages,
-        "plugins" => CURRENT.plugin_processes,
+        // The portable plugin host ships on each desktop. plugin_processes denotes the legacy page service.
+        "plugins" => true,
         _ => true,
     }
 }

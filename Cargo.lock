@@ -789,6 +789,7 @@ dependencies = [
  "bay-platform",
  "bay-plugins",
  "bay-runtime",
+ "bay-script-engine",
  "bay-secrets",
  "bay-state",
  "bay-sync",

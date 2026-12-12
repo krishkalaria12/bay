@@ -4,7 +4,12 @@
 //! windows show of plugins is read here; no secret's value is ever kept, only which secrets are set.
 
 pub mod add;
+mod browser;
 mod calls;
+mod page;
+mod portable;
+pub(crate) use portable::{provider, purge_profile, suggest};
+pub mod recovery;
 mod run;
 pub use run::run_in_plugin;
 pub mod panel;
@@ -52,6 +57,7 @@ pub struct Entry {
 }
 
 struct Running {
+    portable: Option<portable::Instance>,
     manifest: Manifest,
     generation: u64,
     ready: bool,
@@ -154,6 +160,7 @@ fn set_entry(m: &mut Model, id: &str, status: Option<Status>, error: Option<Opti
 
 /// Stops a plugin's sandbox: what it was running fails, and its buttons and views go (stopOne).
 fn stop_one(id: &str, status: Status, error: Option<&str>) {
+    page::stop(id);
     if let Some(root) = root() {
         bay_plugins::files::stop_files(&root, id);
     }
@@ -169,7 +176,11 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
         live.requests
             .into_iter()
             .for_each(crate::platform::net::cancel_request);
-        services::call("plugins.stop", &json!({ "id": id }), |_| {});
+        if let Some(instance) = live.portable {
+            instance.host.stop();
+        } else {
+            services::call("plugins.stop", &json!({ "id": id }), |_| {});
+        }
         for (_, run) in live.runs {
             let _ = run.send(Err(error.unwrap_or("The plugin stopped").to_owned()));
         }
@@ -199,6 +210,9 @@ fn current(id: &str, generation: u64) -> bool {
 
 fn start_one(manifest: Manifest, cx: &mut App) {
     let id = manifest.id.clone();
+    if recovery::safe_mode() {
+        return stop_one(&id, Status::Off, Some(recovery::PAUSED));
+    }
     let checked = root()
         .zip(approvals())
         .ok_or_else(|| {
@@ -216,7 +230,15 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         return stop_one(&id, Status::Off, Some(HALTED));
     }
     stop_one(&id, Status::Starting, None);
-    if let Err(error) = bay_plugins::files::approve_files(&root, &package) {
+    let v2 = manifest.manifest_version == 2;
+    if !v2 && !crate::platform::capabilities::CURRENT.plugin_processes {
+        return stop_one(
+            &id,
+            Status::Failed,
+            Some("The legacy plugin runtime is unavailable"),
+        );
+    }
+    if !v2 && let Err(error) = bay_plugins::files::approve_files(&root, &package) {
         return stop_one(&id, Status::Failed, Some(&error.0));
     }
     let generation = MODEL.with_borrow_mut(|m| {
@@ -224,6 +246,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         m.running.insert(
             id.clone(),
             Running {
+                portable: None,
                 manifest,
                 generation: m.generation,
                 ready: false,
@@ -238,6 +261,12 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         );
         m.generation
     });
+    if v2 {
+        if let Err(error) = portable::start(&id, generation, package, cx) {
+            stop_one(&id, Status::Failed, Some(&error));
+        }
+        return;
+    }
     let started = id.clone();
     services::call(
         "plugins.start",
@@ -316,6 +345,8 @@ pub fn reload(cx: &mut App) {
             stop_one(&manifest.id, Status::Off, None);
         } else if halted {
             stop_one(&manifest.id, Status::Off, Some(HALTED));
+        } else if recovery::safe_mode() {
+            stop_one(&manifest.id, Status::Off, Some(recovery::PAUSED));
         } else if live != Some(true) {
             start_one(manifest, cx);
         }
@@ -326,6 +357,8 @@ pub fn reload(cx: &mut App) {
 /// Starts the plugin service: its saved state, the sandboxes' messages, and the plugins that are on.
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     set_plugin_sources(live_source);
+    cx.observe(shell, |shell, cx| portable::changed(shell.read(cx)))
+        .detach();
     let saved = data_dir()
         .ok_or_else(|| "The plugin data folder isn't available".to_owned())
         .and_then(|d| d.read(host::DOC).map_err(|e| e.to_string()))
@@ -342,8 +375,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         m.shell = Some(shell.clone());
         m.saved = saved;
         m.saved_error = saved_error;
-        m.halted = !crate::platform::capabilities::CURRENT.plugin_processes
-            || crate::kill_switches::off("plugins");
+        m.halted = crate::kill_switches::off("plugins");
         m.secret_jobs = secret_jobs;
     });
     let (to, mut events) = mpsc::unbounded();
@@ -361,7 +393,6 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 
 /// A kill switch turned plugins off or on again: they stop or start, and what the person chose stays saved.
 pub fn set_halted(halted: bool, cx: &mut App) {
-    let halted = halted || !crate::platform::capabilities::CURRENT.plugin_processes;
     let changed = MODEL.with_borrow_mut(|m| std::mem::replace(&mut m.halted, halted) != halted);
     if changed && MODEL.with_borrow(|m| m.shell.is_some()) {
         reload(cx);
@@ -375,7 +406,7 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
     if !MODEL.with_borrow(|m| {
         m.running
             .get(id)
-            .is_some_and(|p| host::current_event(payload, p.generation))
+            .is_some_and(|p| p.portable.is_none() && host::current_event(payload, p.generation))
     }) {
         return;
     }
@@ -486,7 +517,11 @@ async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
     let secret_keys: Vec<(String, String)> = manifest
         .settings
         .iter()
-        .filter(|setting| setting.kind == "secret" && secrets.contains(&setting.key))
+        .filter(|setting| {
+            manifest.manifest_version == 1
+                && setting.kind == "secret"
+                && secrets.contains(&setting.key)
+        })
         .map(|setting| {
             (
                 setting.key.clone(),
@@ -537,6 +572,9 @@ fn settings_changed(id: &str, cx: &mut App) {
         cx.spawn(async move |cx| {
             let data = settings_of(&manifest, cx).await;
             if current(&id, generation) {
+                if portable::settings(&id, generation, &data) {
+                    return;
+                }
                 post(
                     &id,
                     &json!({ "t": "event", "name": "settings", "data": data }),
@@ -576,7 +614,9 @@ pub fn active() -> Vec<Manifest> {
     MODEL.with_borrow(|m| {
         m.entries
             .iter()
-            .filter(|e| e.enabled && !m.halted && e.status != Status::Failed)
+            .filter(|e| {
+                e.enabled && !m.halted && !recovery::safe_mode() && e.status != Status::Failed
+            })
             .map(|e| e.manifest.clone())
             .collect()
     })
@@ -793,6 +833,17 @@ pub fn run_command(
     {
         return;
     }
+    if manifest.manifest_version == 2
+        && !MODEL.with_borrow(|m| {
+            m.shell.as_ref().is_some_and(|s| {
+                s.read(cx)
+                    .plugin_browser_scope()
+                    .is_ok_and(|scope| scope.0 == window_id)
+            })
+        })
+    {
+        return;
+    }
     let tab = if manifest.permissions.tabs {
         MODEL
             .with_borrow(|m| m.shell.clone())
@@ -953,10 +1004,13 @@ pub fn sources_for(kind: FolderKind) -> Vec<String> {
 
 /// Whether a plugin is turned on.
 pub fn enabled(id: &str) -> bool {
-    if !crate::platform::capabilities::CURRENT.plugin_processes {
-        return false;
-    }
-    MODEL.with_borrow(|m| m.entries.iter().any(|e| e.manifest.id == id && e.enabled))
+    MODEL.with_borrow(|m| {
+        !m.halted
+            && !recovery::safe_mode()
+            && m.entries
+                .iter()
+                .any(|e| e.manifest.id == id && e.enabled && e.status != Status::Failed)
+    })
 }
 
 /// The running plugins that decide links, in the plugins' order.
@@ -965,8 +1019,13 @@ fn deciders() -> Vec<String> {
         m.entries
             .iter()
             .filter(|e| {
-                e.manifest.permissions.links
-                    && m.running.get(&e.manifest.id).is_some_and(|p| p.ready)
+                m.running.get(&e.manifest.id).is_some_and(|p| {
+                    p.ready
+                        && (e.manifest.permissions.links
+                            || p.portable
+                                .as_ref()
+                                .is_some_and(|instance| instance.hooks.contains("links.decide")))
+                })
             })
             .map(|e| e.manifest.id.clone())
             .collect()

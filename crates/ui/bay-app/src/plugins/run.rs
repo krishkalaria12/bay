@@ -51,6 +51,17 @@ pub async fn run_in_plugin(
     {
         return Err(not_running());
     }
+    if with_live(id, generation, |live| live.portable.is_some()) == Some(true) {
+        return super::portable::invoke(
+            id,
+            generation,
+            json!({"kind":kind,"id":handler,"args":args}),
+            personal,
+            timeout_ms,
+            cx,
+        )
+        .await;
+    }
     let (tx, rx) = oneshot::channel();
     let n = with_live(id, generation, |live| {
         live.next += 1;

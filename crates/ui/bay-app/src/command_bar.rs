@@ -476,6 +476,35 @@ impl CommandBar {
             cx.notify();
             return;
         }
+        if self.suggestions_allowed(cx)
+            && let Some((provider, generation, input)) =
+                crate::plugins::provider(self.shell.read(cx), &self.window_id, &query)
+        {
+            self.items.clear();
+            self.completion.clear();
+            self.actions.clear();
+            self.one_section();
+            if let Some(request) = self.requests.begin() {
+                cx.spawn(async move |bar, cx| {
+                    let rows = crate::plugins::suggest(&provider, generation, &input, cx).await;
+                    let _ = bar.update(cx, |bar, cx| {
+                        bar.sync_requests(cx);
+                        if bar.requests.finish(request)
+                            && crate::plugins::provider(bar.shell.read(cx), &bar.window_id, &query)
+                                == Some((provider, generation, input))
+                        {
+                            bar.items = rows;
+                            bar.one_section();
+                            bar.selected = (!bar.items.is_empty()).then_some(0);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            cx.notify();
+            return;
+        }
         let engine = self.engine(cx);
         let shell = self.shell.read(cx);
         let b = &shell.store;

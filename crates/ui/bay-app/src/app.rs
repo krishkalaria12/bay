@@ -1924,6 +1924,15 @@ impl Shell {
                 json,
             } => self.swipe_list(&tab_id, generation, json.as_deref()),
             Inbound::Engine(event) => {
+                if event.topic == "history.changed"
+                    && bay_runtime::plugin_policy::deletes_history(&event.payload)
+                    && crate::plugins::purge_profile(
+                        event.payload["profile"].as_str().unwrap_or_default(),
+                    )
+                {
+                    cx.spawn(async move |_, cx| cx.update(crate::plugins::reload))
+                        .detach();
+                }
                 crate::tidy::downloads::engine_event(&self.engine, &event, cx);
                 if !crate::cli::engine_event(&event, cx) {
                     self.engine.event(&mut self.store, &self.pages, event);

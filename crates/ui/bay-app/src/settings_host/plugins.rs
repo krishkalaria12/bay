@@ -18,7 +18,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::plugins::{self, Entry};
+use crate::plugins::{self, Entry, recovery};
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, icon_row, row, toggle};
@@ -348,17 +348,60 @@ pub(super) fn plugin_sheet(
             .child(SharedString::from(text))
             .into_any_element()
     };
+    let reload_id = manifest.id.clone();
+    let reload = push_button(
+        "plugin-reload",
+        "Reload",
+        false,
+        !entry.enabled || recovery::safe_mode() || plugins::halted(),
+        theme,
+        move |_, cx| recovery::restart(&reload_id, cx),
+    );
+    let enabled = entry.enabled;
+    let id = manifest.id.clone();
+    let switch = push_button(
+        "plugin-toggle",
+        if enabled { "Disable" } else { "Enable" },
+        false,
+        false,
+        theme,
+        move |_, cx| plugins::set_enabled(&id, !enabled, cx),
+    );
     let mut body = vec![
         kit::sheet_title(format!("{} {}", manifest.name, manifest.version)),
-        small(byline, &theme.text_secondary, 4.),
+        div()
+            .mt(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_1().child(SharedString::from(format!(
+                "Inspector · v{}",
+                manifest.manifest_version
+            ))))
+            .child(reload)
+            .child(switch)
+            .into_any_element(),
+    ];
+    let mut details = Vec::new();
+    if let Some(error) = entry.error {
+        details.push(small(error, &theme.text_primary, 6.));
+    }
+    details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
+        kit::note(&line, 11., &theme.text_secondary)
+            .font_family(bay_widgets::tokens::mono_font())
+            .mt(px(3.))
+            .into_any_element()
+    }));
+    details.extend([
+        small(byline, &theme.text_secondary, 12.),
         div()
             .mt(px(12.))
             .text_size(px(12.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child("It can")
+            .child("Access and contributions")
             .into_any_element(),
-    ];
-    body.extend(
+    ]);
+    details.extend(
         summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
             .into_iter()
             .map(|line| small(format!("• {line}"), &theme.text_secondary, 3.)),
@@ -369,13 +412,25 @@ pub(super) fn plugin_sheet(
         .map(|s| setting_row(&manifest.id, s, fields.get(&s.key), theme, cx))
         .collect();
     if !settings.is_empty() {
-        body.push(
+        details.push(
             div()
                 .mt(px(14.))
                 .child(group(theme, settings))
                 .into_any_element(),
         );
     }
+    body.push(
+        div()
+            .id(SharedString::from(format!(
+                "plugin-details-scroll-{}",
+                manifest.id
+            )))
+            .mt(px(8.))
+            .max_h(px(380.))
+            .overflow_y_scroll()
+            .children(details)
+            .into_any_element(),
+    );
     let remove = {
         let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
         kit::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
@@ -444,10 +499,42 @@ pub(super) fn pane(
         theme,
         "Plugins",
         Some(
-            "A plugin is a folder with a manifest.json and a script. Bay runs each in a page of its own, apart from your pages, and it reaches only what its manifest asks for.",
+            "Review each plugin’s access before adding it. Open Details to inspect activity, reload a plugin or change its settings.",
         ),
         actions,
     )];
+    let paused = recovery::safe_mode();
+    let forced = recovery::forced();
+    let explanation = if forced {
+        "BAY_PLUGIN_SAFE_MODE is set. Restart Bay without it to use the saved setting."
+    } else if paused {
+        "All plugins are paused. Disable any problem plugins before leaving Safe Mode."
+    } else {
+        "Pause all plugins until you turn Safe Mode off. Your enabled plugins and settings stay saved."
+    };
+    let safe_mode = toggle("plugin-safe-mode", paused, forced, theme)
+        .aria_label("Plugin Safe Mode")
+        .when(!forced, |control| {
+            control.on_click(move |_, _, cx| {
+                recovery::set_safe_mode(!paused, cx);
+            })
+        })
+        .into_any_element();
+    let mut recovery_rows = vec![row(
+        theme,
+        "Plugin Safe Mode",
+        Some(explanation),
+        Some(safe_mode),
+    )];
+    if let Some(error) = recovery::error() {
+        recovery_rows.push(row(
+            theme,
+            "Recovery setting unavailable",
+            Some(&error),
+            None,
+        ));
+    }
+    out.push(group(theme, recovery_rows));
     if halted {
         out.push(group(
             theme,

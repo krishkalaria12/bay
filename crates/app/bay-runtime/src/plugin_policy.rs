@@ -74,12 +74,28 @@ impl Journal {
     }
 }
 
+pub fn deletes_history(payload: &Value) -> bool {
+    payload["kind"] == "deleted"
+        || (payload["kind"] == "batch"
+            && payload["changes"]
+                .as_array()
+                .is_some_and(|changes| changes.iter().any(|change| change["kind"] == "deleted")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bay_plugins::manifest::check;
     fn plugin(id: &str, caps: Value) -> Manifest {
         check(&json!({"id":id,"name":"Example","version":"1","manifestVersion":2,"apiVersion":1,"capabilities":caps}).to_string()).unwrap()
+    }
+    #[test]
+    fn history_deletions_in_batches_invalidate_the_profile() {
+        assert!(deletes_history(&json!({"kind":"deleted"})));
+        assert!(deletes_history(
+            &json!({"kind":"batch","changes":[{"kind":"visit"},{"kind":"deleted"}]})
+        ));
+        assert!(!deletes_history(&json!({"kind":"visit"})));
     }
     #[test]
     fn journal_expires_and_resyncs_across_restarts() {

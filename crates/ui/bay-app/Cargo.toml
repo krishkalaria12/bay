@@ -51,6 +51,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 # Each desktop's GPUI backend. The standalone binary runs on macOS; Windows and Linux start the app from their
 # Chromium hosts (crates/ffi/bay-desktop-app).
 [target.'cfg(target_os = "macos")'.dependencies]
+bay-script-engine.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

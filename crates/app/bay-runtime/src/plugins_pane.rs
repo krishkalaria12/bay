@@ -18,7 +18,7 @@ pub fn summary(manifest: &Value) -> Vec<String> {
     let contributes = manifest.get("contributes");
     let mut lines = Vec::new();
     if manifest.get("manifestVersion").and_then(Value::as_u64) == Some(2) {
-        lines.push("This package uses v2 declarations. This Bay cannot run it yet.".into());
+        lines.push("Run JavaScript in a separate plugin process".into());
         if let Some(capabilities) = manifest.get("capabilities").and_then(Value::as_array) {
             for capability in capabilities {
                 lines.push(format!("Request {}", access_line(&capability.to_string())));
@@ -125,4 +125,134 @@ pub fn access_line(claim: &str) -> String {
         }
     }
     claim.into()
+}
+
+/// Kept outside plugins.json so a broken plugin document cannot prevent recovery.
+const SAFE_MODE_DOC: &str = "plugin-safe-mode.json";
+
+#[derive(Debug)]
+pub struct SafeMode {
+    enabled: bool,
+    forced: bool,
+    error: Option<String>,
+}
+
+impl SafeMode {
+    pub fn load(dir: Option<&bay_state::DataDir>, env: Option<&str>) -> Self {
+        let forced = env.is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        });
+        let saved = dir
+            .ok_or_else(|| "Plugin data folder unavailable".to_owned())
+            .and_then(|dir| dir.read(SAFE_MODE_DOC).map_err(|e| e.to_string()))
+            .and_then(|text| match text {
+                None => Ok(false),
+                Some(text) => serde_json::from_str::<bool>(&text).map_err(|e| e.to_string()),
+            });
+        Self {
+            enabled: forced || saved.as_ref().copied().unwrap_or(true),
+            forced,
+            error: saved
+                .err()
+                .map(|e| format!("Safe Mode is on because Bay couldn't read its setting. {e}")),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn forced(&self) -> bool {
+        self.forced
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Enter immediately even on a full disk. Only resume after saving the change.
+    pub fn set(&mut self, enabled: bool, dir: Option<&bay_state::DataDir>) {
+        if self.forced {
+            return;
+        }
+        let result = dir
+            .ok_or_else(|| "Plugin data folder unavailable".to_owned())
+            .and_then(|dir| {
+                dir.write(SAFE_MODE_DOC, if enabled { "true" } else { "false" })
+                    .map_err(|e| e.to_string())
+            });
+        self.enabled = enabled || result.is_err();
+        self.error = result.err().map(|e| {
+            format!("Plugins remain paused for this session. Bay couldn't save the Safe Mode setting. {e}")
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::DataDir;
+
+    #[test]
+    fn safe_mode_survives_restart_without_rewriting_plugin_preferences() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        dir.write(crate::plugin_host::DOC, "damaged").unwrap();
+        let mut mode = SafeMode::load(Some(&dir), None);
+        assert!(!mode.enabled());
+        mode.set(true, Some(&dir));
+        let mut restored = SafeMode::load(Some(&dir), Some("0"));
+        assert!(restored.enabled());
+        restored.set(false, Some(&dir));
+        assert!(!SafeMode::load(Some(&dir), None).enabled());
+        assert_eq!(
+            dir.read(crate::plugin_host::DOC).unwrap().as_deref(),
+            Some("damaged")
+        );
+    }
+
+    #[test]
+    fn process_override_cannot_be_disabled_or_persisted_by_the_ui() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let mut mode = SafeMode::load(Some(&dir), Some("1"));
+        mode.set(false, Some(&dir));
+        assert!(mode.enabled() && mode.forced());
+        assert_eq!(dir.read(SAFE_MODE_DOC).unwrap(), None);
+        assert!(!SafeMode::load(Some(&dir), None).enabled());
+    }
+
+    #[test]
+    fn unreadable_recovery_state_and_failed_writes_pause_plugins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        dir.write(SAFE_MODE_DOC, "{").unwrap();
+        let mut mode = SafeMode::load(Some(&dir), None);
+        assert!(mode.enabled() && mode.error().is_some());
+        mode.set(false, Some(&dir));
+        assert!(!mode.enabled() && mode.error().is_none());
+        mode.set(true, None);
+        assert!(mode.enabled() && mode.error().is_some());
+        mode.set(false, None);
+        assert!(mode.enabled() && mode.error().is_some());
+    }
+
+    #[test]
+    fn page_control_consent_explains_signed_in_access() {
+        let lines = summary(&serde_json::json!({
+            "manifestVersion": 2,
+            "capabilities": [{"kind":"page.control","scope":{
+                "type":"browser","profile":"current","window":"current","private":false
+            }}]
+        }));
+        assert!(
+            lines.iter().any(
+                |line| line.contains("signed-in") && line.contains("excluding private windows")
+            )
+        );
+        assert!(!lines.iter().any(|line| line.contains("cannot run")));
+    }
 }

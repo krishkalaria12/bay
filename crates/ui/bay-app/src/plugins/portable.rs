@@ -1,0 +1,512 @@
+//! The desktop owns approvals, invocation identity and all effects. The child owns JS only.
+use super::*;
+use bay_plugins::{capabilities::CapabilityKind as Kind, files::Package};
+use bay_runtime::{
+    plugin_install, plugin_policy as policy,
+    plugin_process::{HostEvent, PluginHost, Turn},
+};
+use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) struct Instance {
+    pub(super) host: PluginHost,
+    package: Package,
+    scope: Option<(String, String)>,
+    journal: policy::Journal,
+    subscribed: bool,
+    last: Option<u64>,
+    event_pending: Option<u64>,
+    dirty: Option<Value>,
+    pub(super) hooks: BTreeSet<String>,
+    tools: BTreeSet<String>,
+    logs: VecDeque<String>,
+    heap: u64,
+    denied: u64,
+}
+
+impl Instance {
+    fn log(&mut self, line: String) {
+        if self.logs.len() == 32 {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(line.chars().take(512).collect());
+    }
+    fn approved(&self) -> bool {
+        approvals().is_some_and(|path| plugin_install::still_approved(&path, &self.package))
+    }
+    fn flush_event(&mut self) {
+        if self.event_pending.is_none()
+            && let Some(event) = self.dirty.as_ref()
+            && let Ok(n) = self.host.send(json!({"kind":"event","event":event}), false)
+        {
+            self.event_pending = Some(n);
+            self.dirty = None;
+        }
+    }
+}
+
+pub(super) fn diagnostics(id: &str) -> Vec<String> {
+    MODEL.with_borrow(|m| {
+        let Some(p) = m.running.get(id).and_then(|l| l.portable.as_ref()) else {
+            return vec![];
+        };
+        let mut lines = vec![
+            format!("{} page attachments", usize::from(page::attached(id))),
+            format!("{} KiB heap · {} denied calls", p.heap / 1024, p.denied),
+            format!(
+                "{} subscriptions · {} hooks · {} tools",
+                usize::from(p.subscribed),
+                p.hooks.len(),
+                p.tools.len()
+            ),
+        ];
+        lines.extend(p.logs.iter().rev().take(8).cloned());
+        lines
+    })
+}
+
+fn executable() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if cfg!(target_os = "macos") {
+        return Ok(exe);
+    }
+    Ok(exe
+        .parent()
+        .ok_or("Missing app folder")?
+        .join("bay-cli")
+        .join(if cfg!(windows) { "bay.exe" } else { "bay" }))
+}
+
+pub(super) fn start(
+    id: &str,
+    generation: u64,
+    package: Package,
+    cx: &mut App,
+) -> Result<(), String> {
+    let source = plugin_install::portable_entry(
+        &root().ok_or("No plugin root")?,
+        &approvals().ok_or("No grant directory")?,
+        &package,
+    )
+    .map_err(|e| e.0)?;
+    let (host, receiver) = PluginHost::spawn(&executable()?, generation, &source)?;
+    let shell = MODEL
+        .with_borrow(|m| m.shell.clone())
+        .ok_or("Browser not ready")?;
+    let scope = shell.read(cx).plugin_browser_scope().ok();
+    let epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    with_live(id, generation, |live| {
+        live.portable = Some(Instance {
+            host,
+            package,
+            scope,
+            journal: policy::Journal::new(format!("{epoch}-{generation}")),
+            subscribed: false,
+            last: None,
+            event_pending: None,
+            dirty: None,
+            hooks: Default::default(),
+            tools: Default::default(),
+            logs: Default::default(),
+            heap: 0,
+            denied: 0,
+        })
+    })
+    .ok_or("Plugin stopped")?;
+    let id = id.to_owned();
+    cx.spawn(async move |cx| {
+        while let Ok(event) = receiver.recv().await {
+            if !current(&id, generation) {
+                return;
+            }
+            match event {
+                HostEvent::Call {
+                    turn,
+                    method,
+                    args,
+                    reply,
+                } => {
+                    let answer = dispatch(&shell, &id, &turn, &method, args, cx).await;
+                    if let Err(e) = &answer {
+                        with_live(&id, generation, |live| {
+                            if let Some(p) = &mut live.portable {
+                                p.denied += 1;
+                                p.log(format!("{method}: {e}"));
+                            }
+                        });
+                    }
+                    if valid(&id, &turn) {
+                        reply.respond(answer);
+                    }
+                }
+                HostEvent::Done {
+                    turn,
+                    result,
+                    error,
+                    logs,
+                    heap_bytes,
+                } => {
+                    if turn.generation != generation {
+                        continue;
+                    }
+                    with_live(&id, generation, |live| {
+                        if let Some(p) = &mut live.portable {
+                            p.heap = heap_bytes;
+                            for line in logs {
+                                p.log(line);
+                            }
+                            if let Some(e) = &error {
+                                p.log(e.clone());
+                            }
+                            if p.event_pending == Some(turn.id) {
+                                p.event_pending = None;
+                            }
+                            p.flush_event();
+                        }
+                    });
+                    if turn.kind != "event" || error.is_some() {
+                        cx.update(|cx| cx.refresh_windows());
+                    }
+                    if turn.id == 0 {
+                        if let Some(error) = error {
+                            stop_one(&id, Status::Failed, Some(&error));
+                        } else {
+                            cx.update(|cx| on_message(&id, Message::Ready, cx));
+                        }
+                    } else {
+                        let answer = error.map_or(Ok(result), Err);
+                        cx.update(|cx| on_message(&id, Message::Done { n: turn.id, answer }, cx));
+                    }
+                }
+                HostEvent::Failed {
+                    generation: g,
+                    error,
+                } => {
+                    if g == generation {
+                        stop_one(&id, Status::Failed, Some(&error));
+                    }
+                    cx.update(|cx| cx.refresh_windows());
+                    return;
+                }
+            }
+        }
+        if current(&id, generation) {
+            stop_one(&id, Status::Failed, Some("The plugin process exited"));
+            cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+fn valid(id: &str, turn: &Turn) -> bool {
+    with_live(id, turn.generation, |l| {
+        l.portable.as_ref().is_some_and(|p| {
+            p.host.is_current(turn)
+                && (matches!(turn.kind.as_str(), "start" | "event" | "settings")
+                    || l.runs.contains_key(&turn.id))
+                && p.approved()
+        })
+    })
+    .unwrap_or(false)
+}
+
+pub(super) async fn invoke(
+    id: &str,
+    generation: u64,
+    payload: Value,
+    personal: bool,
+    timeout: u64,
+    cx: &mut AsyncApp,
+) -> Answer {
+    let (send, receive) = oneshot::channel();
+    let budget = Duration::from_millis(timeout.min(1000));
+    let n = with_live(id, generation, |live| -> Result<_, String> {
+        let p = live.portable.as_ref().ok_or("Plugin stopped")?;
+        if !p.approved() {
+            return Err("Approval revoked".into());
+        }
+        let n = p.host.send_with_timeout(payload, personal, budget)?;
+        live.runs.insert(n, send);
+        Ok(n)
+    })
+    .ok_or("Plugin stopped")??;
+    let pending = Pending { id, generation, n };
+    let answer = match futures::future::select(receive, cx.background_executor().timer(budget))
+        .await
+    {
+        futures::future::Either::Left((r, _)) => r.unwrap_or_else(|_| Err("Plugin stopped".into())),
+        _ => Err("Plugin deadline exceeded".into()),
+    };
+    drop(pending);
+    if !with_live(id, generation, |live| {
+        live.portable.as_ref().is_some_and(Instance::approved)
+    })
+    .unwrap_or(false)
+    {
+        return Err("Stale plugin result".into());
+    }
+    answer
+}
+
+struct Pending<'a> {
+    id: &'a str,
+    generation: u64,
+    n: u64,
+}
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        with_live(self.id, self.generation, |l| l.runs.remove(&self.n));
+    }
+}
+
+pub(super) fn settings(id: &str, generation: u64, data: &Value) -> bool {
+    with_live(id, generation, |l| {
+        let Some(p) = &mut l.portable else {
+            return false;
+        };
+        if p.approved()
+            && let Err(e) = p
+                .host
+                .send(json!({"kind":"settings","settings":data}), false)
+        {
+            p.log(e);
+        }
+        true
+    })
+    .unwrap_or(true)
+}
+
+fn fingerprint(snapshot: &Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    snapshot.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// No wakeups while idle. Coalesce notifications while a handler is busy.
+pub(super) fn changed(shell: &Shell) {
+    page::prune(shell);
+    if !MODEL.with_borrow(|m| {
+        m.running
+            .values()
+            .any(|l| l.portable.as_ref().is_some_and(|p| p.subscribed))
+    }) {
+        return;
+    }
+    let Ok(scope) = shell.plugin_browser_scope() else {
+        return;
+    };
+    let Ok(snapshot) = shell.plugin_browser_snapshot() else {
+        return;
+    };
+    let hash = fingerprint(&snapshot);
+    MODEL.with_borrow_mut(|m| {
+        for live in m.running.values_mut() {
+            let Some(p) = live.portable.as_mut() else {
+                continue;
+            };
+            if !p.subscribed
+                || p.scope.as_ref() != Some(&scope)
+                || p.last == Some(hash)
+                || !p.approved()
+            {
+                continue;
+            }
+            p.last = Some(hash);
+            p.dirty = Some(p.journal.changed());
+            p.flush_event();
+        }
+    });
+}
+
+async fn dispatch(
+    shell: &Entity<Shell>,
+    id: &str,
+    turn: &Turn,
+    method: &str,
+    args: Value,
+    cx: &mut AsyncApp,
+) -> Answer {
+    if !valid(id, turn) || turn.kind == "tool" {
+        return Err("Stale or delegated call".into());
+    }
+    let manifest = manifest_of(id)?;
+    let name = args["name"].as_str().unwrap_or_default();
+    match method {
+        "settings.get" => return Ok(settings_of(&manifest, cx).await),
+        "hooks.register" | "tools.register" => {
+            let hook = method == "hooks.register";
+            let kind = if hook {
+                Kind::HooksRegister
+            } else {
+                Kind::ToolsRegister
+            };
+            if (hook && !matches!(name, "links.decide" | "address.suggest"))
+                || !policy::named(&manifest, kind, name)
+            {
+                return Err("Registration not approved".into());
+            }
+            return instance(id, turn, |p| {
+                if hook {
+                    p.hooks.insert(name.into());
+                } else {
+                    p.tools.insert(name.into());
+                }
+                Ok(Value::Null)
+            });
+        }
+        "tools.call" => {
+            let target = args["plugin"].as_str().ok_or("Missing tool recipient")?;
+            let recipient = manifest_of(target)?;
+            if !policy::tool(&manifest, &recipient, name) {
+                return Err("Tool not approved".into());
+            }
+            let generation = MODEL
+                .with_borrow(|m| {
+                    let live = m.running.get(target)?;
+                    let p = live.portable.as_ref()?;
+                    (live.ready && p.tools.contains(name)).then_some(live.generation)
+                })
+                .ok_or("Tool unavailable")?;
+            return invoke(
+                target,
+                generation,
+                json!({"kind":"tool","id":name,"args":args["args"]}),
+                false,
+                200,
+                cx,
+            )
+            .await;
+        }
+        _ => {}
+    }
+    let kind = match method {
+        "browser.snapshot" | "events.subscribe" | "events.since" => Kind::BrowserRead,
+        "browser.mutate" if turn.user_activation => Kind::BrowserMutate,
+        "page.control" if turn.user_activation => Kind::PageControl,
+        _ => return Err("Unknown call or missing user activation".into()),
+    };
+    let scope = cx.update(|cx| shell.read(cx).plugin_browser_scope())?;
+    if !policy::browser(&manifest, kind, &scope) {
+        return Err("Browser scope not approved".into());
+    }
+    instance(id, turn, |p| {
+        if p.scope.as_ref() != Some(&scope) {
+            return Err("The window or profile changed. Reload the plugin.".into());
+        }
+        Ok(Value::Null)
+    })?;
+    match method {
+        "browser.snapshot" => cx.update(|cx| shell.read(cx).plugin_browser_snapshot()),
+        "browser.mutate" => {
+            cx.update(|cx| shell.update(cx, |s, cx| s.plugin_browser_mutate(args, cx)))
+        }
+        "page.control" => page::control(shell, id, turn.generation, args, cx).await,
+        "events.subscribe" if name == "browser.changed" => {
+            let snapshot = cx.update(|cx| shell.read(cx).plugin_browser_snapshot())?;
+            instance(id, turn, |p| {
+                p.last = Some(fingerprint(&snapshot));
+                p.subscribed = true;
+                Ok(Value::Null)
+            })
+        }
+        "events.since" => instance(id, turn, |p| Ok(p.journal.since(args["cursor"].as_str()))),
+        _ => Err("Unsupported subscription".into()),
+    }
+}
+
+fn instance(id: &str, turn: &Turn, action: impl FnOnce(&mut Instance) -> Answer) -> Answer {
+    with_live(id, turn.generation, |live| {
+        action(live.portable.as_mut().ok_or("No portable runtime")?)
+    })
+    .ok_or("Plugin stopped")?
+}
+
+/// The prefix is an explicit choice of provider. Never broadcast typed text.
+pub(crate) fn provider(shell: &Shell, window: &str, text: &str) -> Option<(String, u64, String)> {
+    let (id, query) = text.strip_prefix('!')?.split_once(' ')?;
+    let scope = shell.plugin_browser_scope().ok()?;
+    if scope.0 != window || query.is_empty() || query.len() > 512 {
+        return None;
+    }
+    MODEL.with_borrow(|m| {
+        let live = m.running.get(id)?;
+        let p = live.portable.as_ref()?;
+        (live.ready
+            && p.scope.as_ref() == Some(&scope)
+            && p.hooks.contains("address.suggest")
+            && p.approved())
+        .then(|| (id.to_owned(), live.generation, query.to_owned()))
+    })
+}
+
+pub(crate) async fn suggest(
+    id: &str,
+    generation: u64,
+    query: &str,
+    cx: &mut AsyncApp,
+) -> Vec<bay_core::input::suggest::Suggestion> {
+    let Ok(Value::Array(rows)) = invoke(
+        id,
+        generation,
+        json!({"kind":"hook","id":"address.suggest","args":{"query":query}}),
+        false,
+        180,
+        cx,
+    )
+    .await
+    else {
+        return vec![];
+    };
+    rows.iter()
+        .take(5)
+        .filter_map(|row| {
+            let url = row["url"].as_str()?;
+            let title = row["title"].as_str()?.trim();
+            if !protocol::web_address(url)
+                || url.len() > 4096
+                || title.is_empty()
+                || title.len() > 160
+                || title.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some(bay_core::input::suggest::Suggestion::Result {
+                title: title.into(),
+                url: url.into(),
+                detail: format!("{id} · {url}"),
+                image: None,
+            })
+        })
+        .collect()
+}
+
+/// Discard the process heap, queued callbacks, cursors, diagnostics and attachments.
+/// There is no persistent profile storage in the portable host.
+pub(crate) fn purge_profile(profile: &str) -> bool {
+    let profile = if profile.is_empty() {
+        bay_state::store::DEFAULT_SPACE_ID
+    } else {
+        profile
+    };
+    let ids = MODEL.with_borrow(|m| {
+        m.running
+            .iter()
+            .filter_map(|(id, l)| {
+                let p = l.portable.as_ref()?;
+                p.scope
+                    .as_ref()
+                    .filter(|(_, bound)| bound == profile)
+                    .map(|_| id.clone())
+            })
+            .collect::<Vec<_>>()
+    });
+    for id in &ids {
+        stop_one(id, Status::Off, None);
+    }
+    !ids.is_empty()
+}
