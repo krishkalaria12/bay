@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Example heading",
+  "version": "1.0",
+  "content_scripts": [
+    {
+      "matches": ["https://example.com/*"],
+      "world": "ISOLATED",
+      "js": ["highlight.js"],
+      "css": ["highlight.css"]
+    }
+  ]
+}

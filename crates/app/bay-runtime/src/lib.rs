@@ -55,6 +55,7 @@ pub mod plugin_browser;
 pub mod plugin_child;
 pub mod plugin_host;
 pub mod plugin_install;
+pub mod plugin_integration;
 pub mod plugin_net;
 pub mod plugin_policy;
 pub mod plugin_process;

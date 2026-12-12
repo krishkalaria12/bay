@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "page-integration",
+  "name": "Example page highlight",
+  "version": "1.0.0",
+  "description": "Highlight the Example Domain heading in public tabs.",
+  "capabilities": [
+    { "kind": "page.origin", "scope": { "type": "origin", "origin": "https://example.com" } },
+    { "kind": "page.world", "scope": { "type": "named", "name": "ISOLATED" } },
+    { "kind": "page.extension", "scope": { "type": "named", "name": "extension/manifest.json" } },
+    { "kind": "page.script", "scope": { "type": "named", "name": "extension/highlight.js" } },
+    { "kind": "page.style", "scope": { "type": "named", "name": "extension/highlight.css" } }
+  ]
+}

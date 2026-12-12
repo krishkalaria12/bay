@@ -15,6 +15,8 @@ bay-engine-api.workspace = true
 bay-live.workspace = true
 bay-state.workspace = true
 base64 = "0.22"
+sha2.workspace = true
+getrandom.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 semver = "1"
 bay-plugins.workspace = true

@@ -188,6 +188,24 @@ pub fn checked_entry(source: &Path, limit: usize) -> Result<(Package, Vec<u8>), 
     Ok((package, entry))
 }
 
+/// Capture only the requested assets from the same reads as the approved digest.
+pub fn checked_assets(
+    source: &Path,
+    expected: &Package,
+    paths: &std::collections::BTreeSet<String>,
+) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
+    let mut assets = BTreeMap::new();
+    let actual = inspect_package(source, |path, bytes| {
+        if paths.contains(path) {
+            assets.insert(path.to_owned(), bytes.to_vec());
+        }
+    })?;
+    if &actual != expected || assets.len() != paths.len() {
+        return refuse("The approved package changed or a declared asset is missing");
+    }
+    Ok(assets)
+}
+
 fn inspect_package(
     source: &Path,
     mut inspect: impl FnMut(&str, &[u8]),
