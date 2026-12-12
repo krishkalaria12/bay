@@ -51,6 +51,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// validate plugin packages offline, without executing code or contacting Bay
+    Plugins {
+        #[command(subcommand)]
+        command: PluginsCommand,
+    },
     /// run code against the running Bay
     #[command(long_about = EXEC_LONG)]
     Exec(ExecArgs),
@@ -66,6 +71,18 @@ enum Command {
     /// run a program when something happens in Bay
     #[command(long_about = hooks::ON_DESCRIPTION)]
     On(OnArgs),
+}
+
+#[derive(Subcommand)]
+enum PluginsCommand {
+    /// check manifest versions, declared access, paths and contribution references
+    Check {
+        #[arg(default_value = ".")]
+        folder: std::path::PathBuf,
+        /// print a machine-readable result; 0 valid, 1 invalid
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args)]
@@ -287,6 +304,33 @@ fn run(args: &[String]) -> i32 {
 
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
+        Command::Plugins {
+            command: PluginsCommand::Check { folder, json },
+        } => match bay_plugins::files::check_package(&folder) {
+            Ok(package) => {
+                let runnable = package.manifest.legacy_runtime().is_ok();
+                if json {
+                    say(&serde_json::json!({"valid":true,"id":package.manifest.id,"manifestVersion":package.manifest.manifest_version,"apiVersion":package.manifest.api_version,"sha256":package.digest,"legacyRuntime":runnable}).to_string());
+                } else {
+                    say(&format!(
+                        "{}: valid manifest v{}, SHA-256 {}",
+                        package.manifest.id, package.manifest.manifest_version, package.digest
+                    ));
+                    if !runnable {
+                        say("v2 declarations are valid; execution requires a future Bay runtime.");
+                    }
+                }
+                0
+            }
+            Err(error) => {
+                if json {
+                    say(&serde_json::json!({"valid":false,"error":error.0}).to_string());
+                } else {
+                    complain(&format!("bay plugins check: {error}"));
+                }
+                1
+            }
+        },
         Command::Exec(args) => run_exec(args),
         Command::Skills(args) => match args.command {
             SkillsCommand::Install { target, project } => {
@@ -476,10 +520,12 @@ fn block_on<F: std::future::Future<Output = i32>>(future: F) -> i32 {
 }
 
 fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
-    let top = args
-        .first()
-        .map(String::as_str)
-        .filter(|arg| matches!(*arg, "exec" | "skills" | "scripts" | "mcp" | "on"));
+    let top = args.first().map(String::as_str).filter(|arg| {
+        matches!(
+            *arg,
+            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins"
+        )
+    });
     let command = match top {
         Some(sub) => format!("bay {sub}"),
         None => "bay".to_owned(),

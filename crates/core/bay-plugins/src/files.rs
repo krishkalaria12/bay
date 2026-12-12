@@ -2,9 +2,12 @@
 //! copy of a folder the person picked, so changing or deleting the original changes nothing; its sandbox reads only
 //! from its own folder ([`read`]), and only plain files: no links out of it, nothing hidden.
 
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
@@ -39,6 +42,9 @@ fn read_limited(path: &Path, max: u64) -> Option<Vec<u8>> {
 
 /// The manifest in `folder`, checked.
 pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
+    if !fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        return refuse("The plugin folder must be a real directory, not a link");
+    }
     let path = folder.join("manifest.json");
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() => {}
@@ -94,7 +100,9 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
     while let Some((dir, prefix, depth)) = stack.pop() {
         let entries =
             fs::read_dir(&dir).map_err(|e| Refusal(format!("Couldn't read the folder: {e}")))?;
-        for entry in entries.filter_map(Result::ok) {
+        for entry in entries {
+            let entry =
+                entry.map_err(|e| Refusal(format!("Couldn't enumerate the plugin: {e}")))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             // Hidden files (.git, .DS_Store) stay behind.
             if name.starts_with('.') {
@@ -136,6 +144,8 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
                         MAX_TOTAL_BYTES / 1024 / 1024
                     ));
                 }
+            } else {
+                return refuse(format!("{relative} is not a plain file or directory"));
             }
         }
     }
@@ -150,58 +160,244 @@ fn stamp() -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-/// Copies the plugin in `source` into `root`, replacing an older copy of it; its manifest once it's in place.
-pub fn install(root: &Path, source: &Path) -> Result<Manifest, Refusal> {
+/// Static package validation and a SHA-256 provenance digest of the sorted, length-prefixed file contents.
+/// Hidden development files are excluded, exactly as they are during installation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Package {
+    pub manifest: Manifest,
+    pub digest: String,
+}
+
+pub fn check_package(source: &Path) -> Result<Package, Refusal> {
+    inspect_package(source, |_, _| {})
+}
+
+fn inspect_package(
+    source: &Path,
+    mut inspect: impl FnMut(&str, &[u8]),
+) -> Result<Package, Refusal> {
     let manifest = manifest_in(source)?;
     let files = files_in(source)?;
     if !files.contains(&manifest.main) {
         return refuse(format!("The plugin's script {} is missing", manifest.main));
     }
+    let mut digest = Sha256::new();
+    for file in files {
+        let bytes = read_limited(&source.join(&file), MAX_FILE_BYTES)
+            .ok_or_else(|| Refusal(format!("Couldn't read {file}")))?;
+        if file == "manifest.json" {
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| Refusal("manifest.json isn't UTF-8".into()))?;
+            if manifest::check(text)? != manifest {
+                return refuse("manifest.json changed during validation; check the package again");
+            }
+        }
+        digest.update((file.len() as u64).to_le_bytes());
+        digest.update(file.as_bytes());
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(&bytes);
+        inspect(&file, &bytes);
+    }
+    Ok(Package {
+        manifest,
+        digest: digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    })
+}
 
+struct ApprovedFiles {
+    manifest: Manifest,
+    hashes: BTreeMap<String, [u8; 32]>,
+}
+
+// Native scheme handlers may request files on a different thread from startup. Keep only
+// hashes, rather than a full copy of each plugin's assets, and check the exact returned bytes.
+type FileApprovals = BTreeMap<(PathBuf, String), Option<Arc<ApprovedFiles>>>;
+static FILE_APPROVALS: OnceLock<Mutex<FileApprovals>> = OnceLock::new();
+
+fn file_approvals() -> &'static Mutex<FileApprovals> {
+    FILE_APPROVALS.get_or_init(Mutex::default)
+}
+
+/// Bind native file requests to this verified package until it stops or restarts.
+pub fn approve_files(root: &Path, expected: &Package) -> Result<(), Refusal> {
+    expected.manifest.legacy_runtime().map_err(Refusal)?;
+    let mut hashes = BTreeMap::new();
+    let package = inspect_package(&root.join(&expected.manifest.id), |path, bytes| {
+        hashes.insert(path.to_owned(), Sha256::digest(bytes).into());
+    })?;
+    if package != *expected {
+        return refuse("The plugin changed before native loading; review the package again");
+    }
+    let key = (
+        root.canonicalize().map_err(|e| Refusal(e.to_string()))?,
+        expected.manifest.id.clone(),
+    );
+    file_approvals()
+        .lock()
+        .map_err(|_| Refusal("The plugin file approval lock failed".into()))?
+        .insert(
+            key,
+            Some(Arc::new(ApprovedFiles {
+                manifest: package.manifest,
+                hashes,
+            })),
+        );
+    Ok(())
+}
+
+/// Release file hashes while continuing to deny late requests from a stopped native host.
+pub fn stop_files(root: &Path, id: &str) {
+    if let Ok(root) = root.canonicalize()
+        && let Ok(mut approvals) = file_approvals().lock()
+    {
+        approvals.insert((root, id.to_owned()), None);
+    }
+}
+
+/// An inert copy retained while the host reviews access. Dropping it rejects the candidate.
+#[derive(Debug)]
+pub struct Staged {
+    folder: PathBuf,
+    package: Package,
+}
+
+impl Staged {
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+    pub fn package(&self) -> &Package {
+        &self.package
+    }
+
+    /// Recheck the exact staged bytes immediately before recording approval or activating.
+    pub fn verify(&self) -> Result<(), Refusal> {
+        if check_package(&self.folder)? != self.package {
+            return refuse("The staged plugin changed; choose its folder and review it again");
+        }
+        Ok(())
+    }
+
+    /// Keep the previous copy in `backup` until the host durably finishes its transaction.
+    pub fn activate(&self, root: &Path, backup: &Path) -> Result<(), Refusal> {
+        self.verify()?;
+        let target = root.join(&self.package.manifest.id);
+        if backup.exists() {
+            return refuse("An earlier plugin replacement needs recovery");
+        }
+        let had_old = target.exists();
+        if had_old {
+            fs::rename(&target, backup)
+                .map_err(|e| Refusal(format!("Couldn't replace the plugin: {e}")))?;
+        }
+        if let Err(error) = fs::rename(&self.folder, &target) {
+            if had_old {
+                let _ = fs::rename(backup, &target);
+            }
+            return refuse(format!("Couldn't add the plugin: {error}"));
+        }
+        sync_directory(root)
+            .map_err(|e| Refusal(format!("Couldn't persist the plugin replacement: {e}")))?;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Flush directory entries on platforms that support opening directories.
+pub fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(path)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Copy and validate before exposing any executable candidate at its installed path.
+pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
+    let package = check_package(source)?;
     fs::create_dir_all(root)
         .map_err(|e| Refusal(format!("Couldn't make the plugins folder: {e}")))?;
+    let staging = root.join(format!(".adding-{}-{}", package.manifest.id, stamp()));
+    fs::create_dir(&staging).map_err(|e| Refusal(format!("Couldn't stage the plugin: {e}")))?;
+    let staged = Staged {
+        folder: staging,
+        package,
+    };
+    for file in files_in(source)? {
+        let to = staged.folder.join(&file);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| Refusal(e.to_string()))?;
+        }
+        let copy = || -> std::io::Result<u64> {
+            let input = fs::File::open(source.join(file))?;
+            let permissions = input.metadata()?.permissions();
+            // Keep the writable creation handle for FlushFileBuffers on Windows, including
+            // when the source's read-only permissions are restored on the staged copy.
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to)?;
+            let copied = std::io::copy(&mut input.take(MAX_FILE_BYTES + 1), &mut output)?;
+            output.set_permissions(permissions)?;
+            output.sync_all()?;
+            Ok(copied)
+        };
+        if copy().map_err(|e| Refusal(format!("Couldn't copy the plugin: {e}")))? > MAX_FILE_BYTES {
+            return refuse("A plugin file grew beyond its size limit during staging");
+        }
+    }
+    staged.verify()?;
+    // Flush nested directory entries as well as the root before durable approval.
+    let mut dirs = vec![staged.folder.clone()];
+    let mut index = 0;
+    while index < dirs.len() {
+        for entry in fs::read_dir(&dirs[index]).map_err(|e| Refusal(e.to_string()))? {
+            let entry = entry.map_err(|e| Refusal(e.to_string()))?;
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(entry.path());
+            }
+        }
+        index += 1;
+    }
+    for dir in dirs.iter().rev() {
+        sync_directory(dir).map_err(|e| Refusal(e.to_string()))?;
+    }
+    sync_directory(root).map_err(|e| Refusal(e.to_string()))?;
+    if let Some(parent) = root.parent() {
+        sync_directory(parent).map_err(|e| Refusal(e.to_string()))?;
+    }
+    Ok(staged)
+}
+
+/// Compatibility install API for existing hosts. Consent-aware hosts use `stage` first.
+pub fn install(root: &Path, source: &Path) -> Result<Manifest, Refusal> {
+    let manifest = check_package(source)?.manifest;
     let target = root.join(&manifest.id);
-    // A plugin added from its own place in the plugins folder is already there.
-    if let (Ok(a), Ok(b)) = (source.canonicalize(), target.canonicalize())
-        && a == b
+    if source
+        .canonicalize()
+        .ok()
+        .zip(target.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b)
     {
         return Ok(manifest);
     }
-
-    let staging = root.join(format!(".adding-{}-{}", manifest.id, stamp()));
-    let copied = (|| -> std::io::Result<()> {
-        fs::create_dir(&staging)?;
-        for file in &files {
-            let to = staging.join(file);
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(source.join(file), to)?;
-        }
-        Ok(())
-    })();
-    if let Err(error) = copied {
-        let _ = fs::remove_dir_all(&staging);
-        return refuse(format!("Couldn't copy the plugin: {error}"));
-    }
-
-    // The old copy steps aside first, so a failed move leaves it as it was.
+    let staged = stage(root, source)?;
+    let manifest = staged.package().manifest.clone();
     let old = root.join(format!(".removing-{}-{}", manifest.id, stamp()));
-    let had_old = target.exists();
-    if had_old && let Err(error) = fs::rename(&target, &old) {
-        let _ = fs::remove_dir_all(&staging);
-        return refuse(format!("Couldn't replace the plugin: {error}"));
-    }
-    if let Err(error) = fs::rename(&staging, &target) {
-        if had_old {
-            let _ = fs::rename(&old, &target);
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return refuse(format!("Couldn't add the plugin: {error}"));
-    }
-    if had_old {
-        let _ = fs::remove_dir_all(&old);
-    }
+    staged.activate(root, &old)?;
+    let _ = fs::remove_dir_all(old);
     Ok(manifest)
 }
 
@@ -260,6 +456,9 @@ fn url_path(path: &str) -> String {
 
 /// The page a sandbox opens: the runtime, then the plugin's script.
 pub fn host_page(manifest: &Manifest) -> String {
+    if manifest.legacy_runtime().is_err() {
+        return "<!doctype html><title>Unsupported plugin API</title>".into();
+    }
     format!(
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<script src=\"runtime.js\"></script>\n<script src=\"../{}\"></script>\n</head><body></body></html>\n",
         manifest.id,
@@ -275,14 +474,27 @@ fn plugin_folder(root: &Path, id: &str) -> Option<PathBuf> {
 /// else a plain file in the plugin's own folder. None for anything else.
 pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let folder = plugin_folder(root, id)?;
+    let approval = file_approvals()
+        .lock()
+        .ok()?
+        .get(&(root.canonicalize().ok()?, id.to_owned()))
+        .cloned();
+    let approved = match approval {
+        Some(None) => return None,
+        Some(Some(approved)) => Some(approved),
+        None => None, // Legacy native hosts retain their existing file API.
+    };
+    // Defense in depth for native/FFI consumers that bypass the GPUI start gate.
+    let manifest = match &approved {
+        Some(approved) => approved.manifest.clone(),
+        None => manifest_in(&folder).ok()?,
+    };
+    manifest.legacy_runtime().ok()?;
     let path = path.split(['?', '#']).next().unwrap_or_default();
 
     match path {
         "__bay/host.html" => {
-            return Some((
-                host_page(&manifest_in(&folder).ok()?).into_bytes(),
-                "text/html",
-            ));
+            return Some((host_page(&manifest).into_bytes(), "text/html"));
         }
         "__bay/runtime.js" => return Some((RUNTIME.as_bytes().to_vec(), "text/javascript")),
         _ => {}
@@ -304,7 +516,13 @@ pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)
     if !real.starts_with(&real_folder) || !fs::metadata(&real).ok()?.is_file() {
         return None;
     }
-    Some((read_limited(&real, MAX_FILE_BYTES)?, mime_type(path)))
+    let bytes = read_limited(&real, MAX_FILE_BYTES)?;
+    if let Some(approved) = approved
+        && approved.hashes.get(path)? != &<[u8; 32]>::from(Sha256::digest(&bytes))
+    {
+        return None;
+    }
+    Some((bytes, mime_type(path)))
 }
 
 #[cfg(test)]

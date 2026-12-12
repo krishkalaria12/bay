@@ -95,3 +95,74 @@ A handler that takes longer than 30 seconds is stopped. Uncaught errors show as 
 A plugin's folder holds at most 500 files and 25 MB, each file at most 10 MB, and no links. Hidden files (`.git`) are
 left out when it's added. Bay can turn plugins off for a release with a kill switch (the feature `plugins`, signed by
 `scripts/release/sign-switches.mjs`).
+
+## Static checking and v2 declarations
+
+`bay plugins check ./my-plugin` checks a package offline. It reads no browser data and never runs the script.
+Use `--json` for a report containing `valid`, the manifest/API versions, the package SHA-256 and whether the existing
+runtime supports it. Exit status is 0 for a valid static package, 1 for a refusal or unreadable package. A valid
+package still needs host consent before installation. Checking includes contribution references, safe relative
+paths, main-script presence, symlinks, file-count/size limits and typed capabilities. It does not compile JavaScript,
+verify a publisher signature, prove runtime behavior or exercise a future API.
+
+The existing format remains `manifestVersion: 1`. Its defaults, permissions and bridge are retained. The normalized
+v1 manifest passed to native consumers still omits `manifestVersion`. Existing enabled v1 installations acquire a
+host approval record on their next start, using their existing permission choices. If that write fails, startup stops
+until the host can save the approval. The plugin enable/settings document keeps its existing shape.
+
+`manifestVersion: 2` opts into declarations and requires the separate `apiVersion: 1`. It uses `capabilities` instead
+of `permissions`. An example is [`v2-declarations`](plugins/v2-declarations/manifest.json). These packages can be
+checked, reviewed and installed now, but cannot execute in this Bay. The legacy host page, file bridge, host-call
+validator and app startup reject v2 execution. Future APIs and their isolation runtime are separate work.
+
+Each capability has a `kind` and a typed `scope`:
+
+```json
+{
+  "kind": "browser.read",
+  "scope": { "type": "browser", "profile": "current", "window": "current", "private": false }
+}
+```
+
+Browser read, mutation and page control are separate declarations. Browser scopes name a profile and window and
+require an explicit private-access boolean. Other scopes name network origins, file roots and operations, trusted
+executables, clipboard operations, secrets, workers, shortcuts or UI replacement targets. A process request must
+say `trusted: true`. This records the request for executable authority; it does not promise a process sandbox.
+Scope names are declarations only in Phase 1. There is no effectful v2 implementation or SDK runtime shim.
+
+[`packages/plugin-sdk/contract.json`](../packages/plugin-sdk/contract.json) is the declaration source. Run
+`python3 packages/plugin-sdk/generate.py` to regenerate the editor schema, TypeScript declarations, Rust types,
+reserved host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
+Generated methods are marked unavailable. The schema helps editors; `bay plugins check` remains the authoritative
+static validator, including contribution references and canonical origin checks.
+
+## Approval and updates
+
+Add Plugin stages and validates a copy before asking for consent. Declining leaves the installed code, grants and
+enable choice unchanged. Approval is saved under `PluginApprovals`, beside `Plugins` and `plugins.json`, before the
+candidate can replace executable files. Plugin settings, code and storage cannot supply their own approval.
+
+Each record binds the plugin id, author, manifest/API versions, canonical local source folder, package SHA-256 and
+requested scopes. Local source paths are provenance, not authenticated publisher identities. Signature verification
+belongs to the later package-verification work. Identity or source changes and added access require review. An
+update with unchanged or reduced access can retain the remaining grants. Scope comparisons are conservative:
+removing exact declarations retains the rest; rewriting a scope, including narrowing a wildcard, requests review.
+The Add Plugin UI still offers confirmation for every update.
+
+A versioned journal keeps the old approval during replacement. On startup, a candidate already at its final path
+must match its durable pending approval before recovery can finish it. If replacement stopped after moving the
+previous copy aside, recovery restores that approved copy. Staging alone never authorizes execution. Recovery and
+retries are idempotent. Malformed approval files, unavailable storage and changed managed packages fail closed.
+Restore the approved package or host-owned journal backup before retrying a managed package that was edited in
+place. Keep release copies immutable and add updates from their source folder.
+
+Desktop startup also binds native file loading to the verified package's per-file hashes. Every returned script or
+asset must match its approved bytes; newly added files are refused. Stopping the plugin releases the hashes and
+denies late native file requests until the next approved start. Existing native hosts that own their own consent
+flow retain the legacy file API until they opt into this binding.
+
+The legacy installer API remains available for hosts that own their own consent flow. The desktop Add flow uses the
+new approval transaction. Older Bay versions can continue reading installed v1 code and `plugins.json`; they ignore
+the separate approval journals and reject v2 manifests. After rolling forward again, changes made by an older host
+to a managed package need review/restoration. Hidden interrupted staging or backup folders are inert and excluded
+from plugin discovery. They are not grants.

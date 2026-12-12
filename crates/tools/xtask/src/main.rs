@@ -11,6 +11,7 @@ const USAGE: &str = "usage: cargo xtask <command>
 commands:
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
   layers    check that each crate depends only on its own layer and the ones below (ARCHITECTURE.md)
+  plugin-contract  check generated plugin declarations for drift
   check     run every check";
 
 fn main() -> ExitCode {
@@ -18,7 +19,10 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         Some("headers") => headers::check(&repo()),
         Some("layers") => layers::check(&repo()),
-        Some("check") => layers::check(&repo()).and_then(|()| headers::check(&repo())),
+        Some("plugin-contract") => plugin_contract(),
+        Some("check") => layers::check(&repo())
+            .and_then(|()| headers::check(&repo()))
+            .and_then(|()| plugin_contract()),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -36,4 +40,17 @@ fn main() -> ExitCode {
 fn repo() -> PathBuf {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     repo.canonicalize().unwrap_or(repo)
+}
+
+fn plugin_contract() -> Result<(), String> {
+    let status = std::process::Command::new("python3")
+        .arg(repo().join("packages/plugin-sdk/generate.py"))
+        .arg("--check")
+        .status()
+        .map_err(|e| format!("Plugin contract generation check: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Plugin contract artifacts drifted; run python3 packages/plugin-sdk/generate.py".into())
+    }
 }

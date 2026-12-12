@@ -1,0 +1,131 @@
+[
+  {
+    "method": "browser.snapshot",
+    "capability": {
+      "kind": "browser.read",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "browser.mutate",
+    "capability": {
+      "kind": "browser.mutate",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "page.control",
+    "capability": {
+      "kind": "page.control",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "network.fetch",
+    "capability": {
+      "kind": "network",
+      "scope": {
+        "type": "origin",
+        "origin": "https://api.example.com"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "files.access",
+    "capability": {
+      "kind": "files",
+      "scope": {
+        "type": "root",
+        "name": "documents",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "processes.spawn",
+    "capability": {
+      "kind": "processes",
+      "scope": {
+        "type": "executable",
+        "path": "tool",
+        "trusted": true
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "clipboard.access",
+    "capability": {
+      "kind": "clipboard",
+      "scope": {
+        "type": "clipboard",
+        "access": "read"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "secrets.access",
+    "capability": {
+      "kind": "secrets",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "workers.start",
+    "capability": {
+      "kind": "workers",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "shortcuts.register",
+    "capability": {
+      "kind": "shortcuts",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "ui.replace",
+    "capability": {
+      "kind": "ui.replace",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  }
+]

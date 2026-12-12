@@ -6,7 +6,10 @@
 //! ([`files::RUNTIME`]) and its content security policy ([`files::CSP`]). What a plugin may do once it runs is the
 //! app's to check (bay-app plugins).
 
+pub mod capabilities;
+mod capabilities_generated;
 pub mod ffi;
 pub mod files;
+pub mod grants;
 pub mod manifest;
 pub mod protocol;

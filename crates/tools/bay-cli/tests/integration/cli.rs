@@ -36,3 +36,28 @@ fn redacts_control_tokens_from_parser_errors() {
         );
     }
 }
+
+#[test]
+fn plugin_check_is_offline_reports_versions_and_never_executes_scripts() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for (fixture, version, runtime) in [("hello-bay", 1, true), ("v2-declarations", 2, false)] {
+        let folder = root.join("docs/plugins").join(fixture);
+        let output = bay(&["plugins", "check", folder.to_str().unwrap(), "--json"]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["valid"], true);
+        assert_eq!(result["manifestVersion"], version);
+        assert_eq!(result["legacyRuntime"], runtime);
+        assert_eq!(result["sha256"].as_str().unwrap().len(), 64);
+    }
+    let output = bay(&["plugins", "check", "/nonexistent/plugin", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["valid"], false);
+    assert!(result["error"].as_str().unwrap().contains("directory"));
+}

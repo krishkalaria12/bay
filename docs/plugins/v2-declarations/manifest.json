@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "v2-declarations",
+  "name": "V2 declarations",
+  "version": "1.0.0",
+  "description": "Static validation example. Requires a future runtime to execute.",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "profile": "current", "window": "current", "private": false } },
+    { "kind": "network", "scope": { "type": "origin", "origin": "https://api.example.com" } }
+  ]
+}

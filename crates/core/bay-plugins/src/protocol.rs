@@ -405,6 +405,7 @@ fn named(value: Option<&Value>) -> String {
 
 /// The call a sandbox asked for, if its plugin may make it; otherwise why not, in a sentence for the plugin.
 pub fn check(manifest: &Manifest, method: &str, args: &[Value]) -> Result<Call, String> {
+    manifest.legacy_runtime()?;
     let first = args.first();
     let second = args.get(1);
     let text = first.and_then(Value::as_str);

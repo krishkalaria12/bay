@@ -6,6 +6,12 @@ use serde_json::{Map, Value};
 
 /// The manifest format this Bay reads.
 pub const MANIFEST_VERSION: u64 = 1;
+/// Opt-in declarations for the future runtime. These packages cannot execute in v1.
+pub use crate::capabilities_generated::{API_VERSION, NEXT_MANIFEST_VERSION};
+
+fn legacy_version(version: &u64) -> bool {
+    *version == MANIFEST_VERSION
+}
 
 /// How many of each thing a plugin can add.
 const MAX_ITEMS: usize = 20;
@@ -16,6 +22,13 @@ const MAX_THEME_COLORS: usize = 3;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
+    // Preserve the exact v1 JSON shape consumed by native hosts.
+    #[serde(skip_serializing_if = "legacy_version")]
+    pub manifest_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<std::collections::BTreeSet<crate::capabilities::Capability>>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -128,6 +141,17 @@ pub struct Theme {
     pub name: String,
     /// One to three colours, "#RRGGBB".
     pub colors: Vec<String>,
+}
+
+impl Manifest {
+    /// Phase 1 must never send a v2 plugin through the legacy bridge.
+    pub fn legacy_runtime(&self) -> Result<(), String> {
+        if self.manifest_version == MANIFEST_VERSION && self.api_version.is_none() {
+            Ok(())
+        } else {
+            Err("unsupported_api: this Bay can validate and approve v2 plugins, but cannot run them yet; use manifestVersion 1 for the existing runtime".into())
+        }
+    }
 }
 
 /// Why a manifest was refused, in a sentence for Settings.
@@ -355,6 +379,8 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
     let root = Fields::new(&value, "The manifest")?;
     root.only(&[
         "manifestVersion",
+        "apiVersion",
+        "capabilities",
         "id",
         "name",
         "version",
@@ -366,15 +392,36 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         "contributes",
     ])?;
 
-    match value.get("manifestVersion").and_then(Value::as_u64) {
-        Some(MANIFEST_VERSION) => {}
+    let manifest_version = match value.get("manifestVersion").and_then(Value::as_u64) {
+        Some(version @ (MANIFEST_VERSION | NEXT_MANIFEST_VERSION)) => version,
         Some(other) => {
             return refuse(format!(
-                "The manifest is version {other}; this Bay reads version {MANIFEST_VERSION}"
+                "Unsupported manifestVersion {other}; use 1 or 2, or update Bay"
             ));
         }
         None => return refuse("The manifest has no manifestVersion"),
-    }
+    };
+    let (api_version, capabilities) = if manifest_version == NEXT_MANIFEST_VERSION {
+        if value.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
+            return refuse(
+                "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
+            );
+        }
+        if value.get("permissions").is_some() {
+            return refuse("manifestVersion 2 uses capabilities instead of permissions");
+        }
+        let capabilities = value
+            .get("capabilities")
+            .map(crate::capabilities::parse)
+            .transpose()?
+            .unwrap_or_default();
+        (Some(API_VERSION), Some(capabilities))
+    } else {
+        if value.get("apiVersion").is_some() || value.get("capabilities").is_some() {
+            return refuse("apiVersion and capabilities require manifestVersion 2");
+        }
+        (None, None)
+    };
 
     let id = root.required("id", 40)?;
     if !valid_id(&id) {
@@ -427,6 +474,9 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
     };
 
     Ok(Manifest {
+        manifest_version,
+        api_version,
+        capabilities,
         name: root.required("name", 60)?,
         version: root.required("version", 20)?,
         description: root.text("description", 300)?.unwrap_or_default(),
@@ -687,7 +737,7 @@ mod tests {
         for (extra, expect) in [
             (json!({ "id": "Hello" }), "lowercase"),
             (json!({ "id": "a" }), "2–40"),
-            (json!({ "manifestVersion": 2 }), "version 2"),
+            (json!({ "manifestVersion": 2 }), "requires apiVersion 1"),
             (json!({ "nmae": "x" }), "unknown field \"nmae\""),
             (json!({ "main": "../escape.js" }), "isn't a .js file"),
             (json!({ "main": "__bay/runtime.js" }), "isn't a .js file"),

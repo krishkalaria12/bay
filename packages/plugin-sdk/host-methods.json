@@ -1,0 +1,79 @@
+[
+  {
+    "kind": "browser.read",
+    "scope": "browser",
+    "description": "Read browser data",
+    "method": "browser.snapshot",
+    "available": false
+  },
+  {
+    "kind": "browser.mutate",
+    "scope": "browser",
+    "description": "Change browser data",
+    "method": "browser.mutate",
+    "available": false
+  },
+  {
+    "kind": "page.control",
+    "scope": "browser",
+    "description": "Control pages",
+    "method": "page.control",
+    "available": false
+  },
+  {
+    "kind": "network",
+    "scope": "origin",
+    "description": "Send network requests",
+    "method": "network.fetch",
+    "available": false
+  },
+  {
+    "kind": "files",
+    "scope": "root",
+    "description": "Access a named file root",
+    "method": "files.access",
+    "available": false
+  },
+  {
+    "kind": "processes",
+    "scope": "executable",
+    "description": "Run a trusted executable with its own authority",
+    "method": "processes.spawn",
+    "available": false
+  },
+  {
+    "kind": "clipboard",
+    "scope": "clipboard",
+    "description": "Access the clipboard",
+    "method": "clipboard.access",
+    "available": false
+  },
+  {
+    "kind": "secrets",
+    "scope": "named",
+    "description": "Access a named secret",
+    "method": "secrets.access",
+    "available": false
+  },
+  {
+    "kind": "workers",
+    "scope": "named",
+    "description": "Run workers",
+    "method": "workers.start",
+    "available": false
+  },
+  {
+    "kind": "shortcuts",
+    "scope": "named",
+    "description": "Register shortcuts",
+    "method": "shortcuts.register",
+    "available": false
+  },
+  {
+    "kind": "ui.replace",
+    "scope": "named",
+    "description": "Replace a UI slot or window root",
+    "method": "ui.replace",
+    "available": false
+  }
+]

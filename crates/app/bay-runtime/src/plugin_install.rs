@@ -1,0 +1,608 @@
+//! Consent-aware installation. Inert staging, durable host approval, then file activation.
+//! Recovery never infers approval from a candidate's presence in the Plugins folder.
+
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use bay_plugins::{
+    files::{self, Package, Staged},
+    grants::{AccessDiff, Approval, Pending, Record},
+    manifest::{Manifest, Refusal, valid_id},
+};
+
+/// Sibling of Plugins, outside settings and any plugin-owned storage.
+pub const APPROVALS_DIR: &str = "PluginApprovals";
+
+fn error(e: impl std::fmt::Display) -> Refusal {
+    Refusal(format!("Plugin approval: {e}"))
+}
+
+fn location(approvals: &Path, id: &str) -> Result<PathBuf, Refusal> {
+    if !valid_id(id) {
+        return Err(error("invalid plugin identity"));
+    }
+    Ok(approvals.join(format!("{id}.json")))
+}
+
+fn read(approvals: &Path, id: &str) -> Result<Option<Record>, Refusal> {
+    let path = location(approvals, id)?;
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+        Ok(_) => return Err(error("the grant journal must be a plain file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(error(e)),
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(error)?
+        .take(256 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.len() > 256 * 1024 {
+        return Err(error("the grant journal is too large"));
+    }
+    let record: Record = serde_json::from_slice(&bytes).map_err(error)?;
+    record.validate(id)?;
+    Ok(Some(record))
+}
+
+/// A single host writer per plugin. The OS releases the lock after interruption.
+fn lock(approvals: &Path, id: &str) -> Result<fs::File, Refusal> {
+    location(approvals, id)?;
+    fs::create_dir_all(approvals).map_err(error)?;
+    if !fs::symlink_metadata(approvals).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        return Err(error("the host approval folder must be a real directory"));
+    }
+    if let Some(parent) = approvals.parent() {
+        files::sync_directory(parent).map_err(error)?;
+    }
+    let lock_path = approvals.join(format!("{id}.lock"));
+    if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file() || m.file_type().is_symlink()) {
+        return Err(error("the host approval lock must be a plain file"));
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+        .map_err(error)?;
+    lock.try_lock().map_err(error)?;
+    Ok(lock)
+}
+
+fn write(approvals: &Path, record: &Record) -> Result<(), Refusal> {
+    record.validate(&record.id)?;
+    let target = location(approvals, &record.id)?;
+    let draft = approvals.join(format!("{}.next", record.id));
+    match fs::symlink_metadata(&draft) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+            fs::remove_file(&draft).map_err(error)?
+        }
+        Ok(_) => return Err(error("the grant draft must be a plain file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(error(e)),
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&draft)
+        .map_err(error)?;
+    file.write_all(&serde_json::to_vec(record).map_err(error)?)
+        .map_err(error)?;
+    file.sync_all().map_err(error)?;
+    fs::rename(&draft, &target).map_err(error)?;
+    files::sync_directory(approvals).map_err(error)
+}
+
+/// Recover only an already durably approved candidate. Otherwise restore the previous code.
+fn recover_locked(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
+    let Some(mut record) = read(approvals, id)? else {
+        return Ok(());
+    };
+    let Some(pending) = record.pending.clone() else {
+        return Ok(());
+    };
+    let target = root.join(id);
+    let backup = root.join(&pending.backup);
+    let candidate = files::check_package(&target).ok();
+    if candidate
+        .as_ref()
+        .is_some_and(|p| pending.approval.matches(p))
+    {
+        record.active = Some(pending.approval);
+    } else if let Some(active) = &record.active {
+        if !candidate.as_ref().is_some_and(|p| active.matches(p)) {
+            let old = files::check_package(&backup)?;
+            if !active.matches(&old) {
+                return Err(error("the rollback copy does not match its approval"));
+            }
+            if target.exists() {
+                return Err(error(
+                    "the installed copy changed during recovery; retained the approved backup",
+                ));
+            }
+            fs::rename(&backup, &target).map_err(error)?;
+            files::sync_directory(root).map_err(error)?;
+        }
+    } else if target.exists() {
+        return Err(error("the candidate does not match its durable approval"));
+    }
+    record.pending = None;
+    write(approvals, &record)?;
+    let _ = fs::remove_dir_all(root.join(pending.staging));
+    let _ = fs::remove_dir_all(backup);
+    Ok(())
+}
+
+pub fn recover(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
+    let _guard = lock(approvals, id)?;
+    recover_locked(root, approvals, id)
+}
+
+/// Permit pre-ledger v1 installations unchanged; managed copies must match durable approval.
+/// This also runs recovery for interrupted replacement before a sandbox may start.
+pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<Package, Refusal> {
+    let _guard = lock(approvals, &manifest.id)?;
+    recover_locked(root, approvals, &manifest.id)?;
+    manifest.legacy_runtime().map_err(error)?;
+    let package = files::check_package(&root.join(&manifest.id))?;
+    if package.manifest != *manifest {
+        return Err(error("the installed manifest changed before startup"));
+    }
+    if let Some(record) = read(approvals, &manifest.id)? {
+        if !record.active.as_ref().is_some_and(|a| a.matches(&package)) {
+            return Err(error(
+                "the installed package has no matching approval; restore the approved copy before retrying",
+            ));
+        }
+    } else {
+        // Retain existing v1 enable/permission semantics, then bind subsequent starts to these bytes.
+        let record = Record {
+            format: 1,
+            id: manifest.id.clone(),
+            pending: None,
+            active: Some(Approval::new(
+                &package,
+                root.join(&manifest.id).to_string_lossy().into_owned(),
+            )),
+        };
+        write(approvals, &record)?;
+    }
+    Ok(package)
+}
+
+/// The host either explicitly approves this review or retains already-approved reduced/unchanged access.
+/// Rejecting an update is represented by dropping `Prepared`, never by an activation decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewDecision {
+    Approved,
+    RetainExisting,
+}
+
+/// An immutable consent candidate. Reject by dropping; no installed code or enable state changes.
+#[derive(Debug)]
+pub struct Prepared {
+    staged: Staged,
+    approval: Approval,
+    baseline: Option<Package>,
+    record: Option<Record>,
+    diff: AccessDiff,
+}
+
+impl Prepared {
+    pub fn manifest(&self) -> &Manifest {
+        &self.staged.package().manifest
+    }
+
+    pub fn diff(&self) -> &AccessDiff {
+        &self.diff
+    }
+
+    pub fn source(&self) -> &str {
+        &self.approval.source
+    }
+
+    /// Unchanged/reduced access may retain grants. New access always needs explicit host approval.
+    pub fn activate(
+        self,
+        root: &Path,
+        approvals: &Path,
+        decision: ReviewDecision,
+    ) -> Result<Manifest, Refusal> {
+        let id = &self.approval.id;
+        let _guard = lock(approvals, id)?;
+        if self.diff.requires_review() && decision != ReviewDecision::Approved {
+            return Err(error("access review was declined"));
+        }
+        if read(approvals, id)? != self.record {
+            return Err(error("approval state changed; review the candidate again"));
+        }
+        let current = if root.join(id).exists() {
+            Some(files::check_package(&root.join(id))?)
+        } else {
+            None
+        };
+        if current != self.baseline {
+            return Err(error(
+                "the installed code changed; review the candidate again",
+            ));
+        }
+        self.staged.verify()?;
+        let staging = self
+            .staged
+            .folder()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| error("invalid staging path"))?
+            .to_owned();
+        let backup = staging.replacen(".adding-", ".removing-", 1);
+        let active = self
+            .record
+            .as_ref()
+            .and_then(|r| r.active.clone())
+            .or_else(|| {
+                self.baseline
+                    .as_ref()
+                    .map(|p| Approval::new(p, root.join(id).to_string_lossy().into_owned()))
+            });
+        let mut record = Record {
+            format: 1,
+            id: id.clone(),
+            active,
+            pending: Some(Pending {
+                approval: self.approval.clone(),
+                staging,
+                backup: backup.clone(),
+            }),
+        };
+        // No executable path is changed unless this write, including its flush, succeeds.
+        write(approvals, &record)?;
+        self.staged.activate(root, &root.join(&backup))?;
+        record.active = Some(self.approval.clone());
+        record.pending = None;
+        write(approvals, &record)?;
+        let _ = fs::remove_dir_all(root.join(backup));
+        Ok(self.manifest().clone())
+    }
+}
+
+pub fn prepare(root: &Path, approvals: &Path, source: &Path) -> Result<Prepared, Refusal> {
+    let staged = files::stage(root, source)?;
+    let id = &staged.package().manifest.id;
+    let _guard = lock(approvals, id)?;
+    recover_locked(root, approvals, id)?;
+    let record = read(approvals, id)?;
+    let baseline = if root.join(id).exists() {
+        Some(files::check_package(&root.join(id))?)
+    } else {
+        None
+    };
+    // Never adopt changed managed code as the baseline authority.
+    if let Some(record) = &record
+        && baseline
+            .as_ref()
+            .is_some_and(|p| !record.active.as_ref().is_some_and(|a| a.matches(p)))
+    {
+        return Err(error(
+            "installed code differs from its grant; restore the approved copy before updating",
+        ));
+    }
+    let canonical = source.canonicalize().map_err(error)?;
+    let source = canonical
+        .to_str()
+        .ok_or_else(|| error("the source folder path must be UTF-8"))?
+        .to_owned();
+    let approval = Approval::new(staged.package(), source);
+    let diff = AccessDiff::between(record.as_ref().and_then(|r| r.active.as_ref()), &approval);
+    Ok(Prepared {
+        staged,
+        approval,
+        baseline,
+        record,
+        diff,
+    })
+}
+
+/// Recover journals even when interruption left the installed folder temporarily absent.
+pub fn recover_all(root: &Path, approvals: &Path) -> Vec<(String, String)> {
+    let entries = match fs::read_dir(approvals) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => return vec![(APPROVALS_DIR.into(), error(e).0)],
+    };
+    let mut problems = Vec::new();
+    for entry in entries {
+        let result = entry.map_err(error).and_then(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".json") else {
+                return Ok(());
+            };
+            recover(root, approvals, id)
+        });
+        if let Err(e) = result {
+            problems.push((APPROVALS_DIR.into(), e.0));
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        root: PathBuf,
+        grants: PathBuf,
+        source: PathBuf,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("Plugins");
+            let grants = dir.path().join(APPROVALS_DIR);
+            let source = dir.path().join("source");
+            fs::create_dir(&source).unwrap();
+            let f = Self {
+                dir,
+                root,
+                grants,
+                source,
+            };
+            f.package(false, "// old");
+            f
+        }
+        fn package(&self, tabs: bool, code: &str) {
+            fs::write(self.source.join("manifest.json"), json!({"manifestVersion":1,"id":"hello","name":"Hello","version":"1","permissions":{"tabs":tabs}}).to_string()).unwrap();
+            fs::write(self.source.join("main.js"), code).unwrap();
+        }
+        fn prepare(&self) -> Prepared {
+            prepare(&self.root, &self.grants, &self.source).unwrap()
+        }
+        fn install(&self) {
+            self.prepare()
+                .activate(&self.root, &self.grants, ReviewDecision::Approved)
+                .unwrap();
+        }
+        fn code(&self) -> String {
+            fs::read_to_string(self.root.join("hello/main.js")).unwrap()
+        }
+        fn executable(&self) -> Result<(), Refusal> {
+            executable(
+                &self.root,
+                &self.grants,
+                &files::manifest_in(&self.root.join("hello"))?,
+            )
+            .map(|_| ())
+        }
+        fn pending(&self, p: &Prepared) -> Record {
+            let staging = p
+                .staged
+                .folder()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            Record {
+                format: 1,
+                id: "hello".into(),
+                active: read(&self.grants, "hello").unwrap().and_then(|r| r.active),
+                pending: Some(Pending {
+                    approval: p.approval.clone(),
+                    backup: staging.replacen(".adding-", ".removing-", 1),
+                    staging,
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn rejection_keeps_code_enable_settings_and_grants_untouched() {
+        let f = Fixture::new();
+        f.install();
+        fs::write(
+            f.dir.path().join("plugins.json"),
+            r#"{"enabled":{"hello":true}}"#,
+        )
+        .unwrap();
+        let old = fs::read(f.grants.join("hello.json")).unwrap();
+        f.package(true, "// new");
+        let p = f.prepare();
+        assert!(p.diff.requires_review());
+        drop(p);
+        assert_eq!(f.code(), "// old");
+        assert_eq!(fs::read(f.grants.join("hello.json")).unwrap(), old);
+        assert!(
+            fs::read_to_string(f.dir.path().join("plugins.json"))
+                .unwrap()
+                .contains("true")
+        );
+        assert!(
+            f.prepare()
+                .activate(&f.root, &f.grants, ReviewDecision::RetainExisting)
+                .is_err()
+        );
+        assert_eq!(f.code(), "// old");
+        assert!(f.executable().is_ok());
+    }
+
+    #[test]
+    fn grant_write_failure_never_replaces_an_executable_package_and_retry_works() {
+        let f = Fixture::new();
+        f.install();
+        f.package(true, "// new");
+        let p = f.prepare();
+        // A deterministic write failure, including when tests run as an administrator.
+        fs::create_dir(f.grants.join("hello.next")).unwrap();
+        assert!(
+            p.activate(&f.root, &f.grants, ReviewDecision::Approved)
+                .is_err()
+        );
+        assert_eq!(f.code(), "// old");
+        assert!(f.executable().is_ok());
+        fs::remove_dir(f.grants.join("hello.next")).unwrap();
+        f.install();
+        assert_eq!(f.code(), "// new");
+        assert!(f.executable().is_ok());
+    }
+
+    #[test]
+    fn failed_first_grant_write_leaves_no_executable_candidate() {
+        let f = Fixture::new();
+        let p = f.prepare();
+        fs::create_dir(f.grants.join("hello.next")).unwrap();
+        assert!(
+            p.activate(&f.root, &f.grants, ReviewDecision::Approved)
+                .is_err()
+        );
+        assert!(!f.root.join("hello").exists());
+        assert!(files::manifests(&f.root).0.is_empty());
+    }
+
+    #[test]
+    fn recovery_at_each_durable_transaction_boundary_is_idempotent() {
+        // 0 staged; 1 grants durable; 2 old moved aside; 3 candidate moved; 4 final ledger durable.
+        for keep_staging in [false, true] {
+            for boundary in 0..=4 {
+                let f = Fixture::new();
+                f.install();
+                f.package(true, "// candidate");
+                let p = f.prepare();
+                let mut r = f.pending(&p);
+                let pending = r.pending.clone().unwrap();
+                let backup = f.root.join(&pending.backup);
+                if boundary >= 1 {
+                    write(&f.grants, &r).unwrap();
+                }
+                if boundary >= 2 {
+                    fs::rename(f.root.join("hello"), &backup).unwrap();
+                }
+                if boundary >= 3 {
+                    fs::rename(p.staged.folder(), f.root.join("hello")).unwrap();
+                }
+                if boundary >= 4 {
+                    r.active = Some(pending.approval);
+                    r.pending = None;
+                    write(&f.grants, &r).unwrap();
+                }
+                // Dropping imitates cleanup; the durable record must suffice with or without staging.
+                if keep_staging {
+                    std::mem::forget(p);
+                } else {
+                    drop(p);
+                }
+                assert!(
+                    recover_all(&f.root, &f.grants).is_empty(),
+                    "boundary {boundary}"
+                );
+                assert!(recover_all(&f.root, &f.grants).is_empty());
+                assert_eq!(
+                    f.code(),
+                    if boundary >= 3 {
+                        "// candidate"
+                    } else {
+                        "// old"
+                    },
+                    "boundary {boundary}"
+                );
+                assert!(f.executable().is_ok(), "boundary {boundary}");
+                // Every interruption permits another update.
+                f.package(false, "// retry");
+                f.install();
+                assert_eq!(f.code(), "// retry");
+            }
+        }
+    }
+
+    #[test]
+    fn first_install_interruption_never_infers_approval_from_presence() {
+        let f = Fixture::new();
+        let p = f.prepare();
+        let r = f.pending(&p);
+        write(&f.grants, &r).unwrap();
+        drop(p);
+        assert!(recover_all(&f.root, &f.grants).is_empty());
+        // A manually copied candidate is managed but unapproved, even if enabled in plugins.json.
+        files::install(&f.root, &f.source).unwrap();
+        assert!(f.executable().is_err());
+        assert!(prepare(&f.root, &f.grants, &f.source).is_err());
+        fs::remove_dir_all(f.root.join("hello")).unwrap();
+        assert!(f.prepare().diff.requires_review());
+    }
+
+    #[test]
+    fn malformed_journals_and_tampered_packages_fail_closed() {
+        let f = Fixture::new();
+        f.install();
+        let original = fs::read(f.grants.join("hello.json")).unwrap();
+        for bytes in [
+            b"{".as_slice(),
+            br#"{"format":9,"id":"hello","active":null,"pending":null}"#,
+        ] {
+            fs::write(f.grants.join("hello.json"), bytes).unwrap();
+            assert!(f.executable().is_err());
+            assert!(prepare(&f.root, &f.grants, &f.source).is_err());
+        }
+        fs::write(f.grants.join("hello.json"), original).unwrap();
+        fs::write(f.root.join("hello/main.js"), "// tampered").unwrap();
+        assert!(f.executable().is_err());
+        assert!(prepare(&f.root, &f.grants, &f.source).is_err());
+    }
+
+    #[test]
+    fn v1_transition_rollback_and_scope_reapproval() {
+        let f = Fixture::new();
+        files::install(&f.root, &f.source).unwrap();
+        assert!(f.executable().is_ok()); // existing installs retain v1 semantics
+        f.package(true, "// approved");
+        f.install();
+        f.package(false, "// reduced");
+        let p = f.prepare();
+        assert!(!p.diff.requires_review());
+        p.activate(&f.root, &f.grants, ReviewDecision::RetainExisting)
+            .unwrap();
+        f.package(true, "// expanded");
+        assert!(
+            f.prepare()
+                .activate(&f.root, &f.grants, ReviewDecision::RetainExisting)
+                .is_err()
+        );
+        assert_eq!(f.code(), "// reduced");
+        // An older Bay still parses the installed v1 copy and unchanged plugins.json.
+        assert!(
+            files::manifest_in(&f.root.join("hello"))
+                .unwrap()
+                .legacy_runtime()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn stale_reviews_and_staged_tampering_cannot_activate() {
+        let f = Fixture::new();
+        f.install();
+        f.package(true, "// candidate");
+        let first = f.prepare();
+        let second = f.prepare();
+        first
+            .activate(&f.root, &f.grants, ReviewDecision::Approved)
+            .unwrap();
+        assert!(
+            second
+                .activate(&f.root, &f.grants, ReviewDecision::Approved)
+                .is_err()
+        );
+        let p = f.prepare();
+        fs::write(p.staged.folder().join("main.js"), "// tampered").unwrap();
+        assert!(
+            p.activate(&f.root, &f.grants, ReviewDecision::Approved)
+                .is_err()
+        );
+        assert_eq!(f.code(), "// candidate");
+    }
+}

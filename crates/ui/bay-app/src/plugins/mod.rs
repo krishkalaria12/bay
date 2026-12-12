@@ -94,6 +94,11 @@ pub fn root() -> Option<PathBuf> {
     crate::app::data_dir().map(|dir| dir.root().join("Plugins"))
 }
 
+/// Host-only approval journals, beside rather than inside Plugins.
+fn approvals() -> Option<PathBuf> {
+    crate::app::data_dir().map(|dir| dir.root().join(bay_runtime::plugin_install::APPROVALS_DIR))
+}
+
 fn secret_account(plugin: &str, key: &str) -> String {
     format!("plugin:{plugin}:{key}")
 }
@@ -149,6 +154,9 @@ fn set_entry(m: &mut Model, id: &str, status: Option<Status>, error: Option<Opti
 
 /// Stops a plugin's sandbox: what it was running fails, and its buttons and views go (stopOne).
 fn stop_one(id: &str, status: Status, error: Option<&str>) {
+    if let Some(root) = root() {
+        bay_plugins::files::stop_files(&root, id);
+    }
     let live = MODEL.with_borrow_mut(|m| {
         let live = m.running.remove(id);
         let mine = format!("{id}/");
@@ -191,10 +199,26 @@ fn current(id: &str, generation: u64) -> bool {
 
 fn start_one(manifest: Manifest, cx: &mut App) {
     let id = manifest.id.clone();
+    let checked = root()
+        .zip(approvals())
+        .ok_or_else(|| {
+            bay_plugins::manifest::Refusal("The plugin approval folder isn't available".into())
+        })
+        .and_then(|(root, approvals)| {
+            bay_runtime::plugin_install::executable(&root, &approvals, &manifest)
+                .map(|package| (root, package))
+        });
+    let (root, package) = match checked {
+        Ok(checked) => checked,
+        Err(error) => return stop_one(&id, Status::Failed, Some(&error.0)),
+    };
     if MODEL.with_borrow(|m| m.halted) {
         return stop_one(&id, Status::Off, Some(HALTED));
     }
     stop_one(&id, Status::Starting, None);
+    if let Err(error) = bay_plugins::files::approve_files(&root, &package) {
+        return stop_one(&id, Status::Failed, Some(&error.0));
+    }
     let generation = MODEL.with_borrow_mut(|m| {
         m.generation += 1;
         m.running.insert(
@@ -243,8 +267,14 @@ fn start_one(manifest: Manifest, cx: &mut App) {
 
 /// Lists the plugins folder again: new plugins come in off, changed ones restart, removed ones stop (reloadPlugins).
 pub fn reload(cx: &mut App) {
-    let (manifests, problems) =
+    let recovery = root()
+        .zip(approvals())
+        .map_or_else(Vec::new, |(root, approvals)| {
+            bay_runtime::plugin_install::recover_all(&root, &approvals)
+        });
+    let (manifests, mut problems) =
         root().map_or_else(Default::default, |r| bay_plugins::files::manifests(&r));
+    problems.extend(recovery);
     let gone: Vec<String> = MODEL.with_borrow(|m| {
         m.running
             .keys()
