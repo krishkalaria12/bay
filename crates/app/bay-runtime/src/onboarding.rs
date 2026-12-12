@@ -149,6 +149,22 @@ impl Onboarding {
 /// The postcard lists this many of your choices.
 pub const POSTCARD_LINES: usize = 8;
 
+/// Returns the saved mute preference when the intro should play, or None to skip it.
+pub fn intro_music_muted(
+    saved: Option<&str>,
+    step: Step,
+    supported: bool,
+    reduced: bool,
+) -> Option<bool> {
+    if !supported || reduced || step != FIRST_STEP {
+        return None;
+    }
+    let doc = saved
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_default();
+    (doc["introSeen"] != true).then(|| doc["introMusicMuted"] == true)
+}
+
 /// The saved document with `patch` over it: version 1, not completed unless it says so.
 pub fn patched(saved: Option<&str>, patch: &Value) -> String {
     let mut doc = json!({"version": 1, "completedAt": null});
@@ -591,6 +607,26 @@ pub const SHORTCUTS: [(&str, &str); 3] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intro_plays_once_and_respects_motion_and_music_preferences() {
+        let music = r#"{"introMusicMuted":true}"#;
+        assert_eq!(
+            intro_music_muted(None, FIRST_STEP, true, false),
+            Some(false)
+        );
+        assert_eq!(
+            intro_music_muted(Some(music), FIRST_STEP, true, false),
+            Some(true)
+        );
+        assert_eq!(intro_music_muted(Some(music), FIRST_STEP, true, true), None);
+        assert_eq!(intro_music_muted(None, FIRST_STEP, false, false), None);
+        assert_eq!(intro_music_muted(None, Step::Search, true, false), None);
+        assert_eq!(
+            intro_music_muted(Some(r#"{"introSeen":true}"#), FIRST_STEP, true, false),
+            None
+        );
+    }
 
     #[test]
     fn steps_go_on_and_skips_forget_their_lines() {

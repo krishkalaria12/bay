@@ -315,6 +315,18 @@ pub fn is_never_translated(
             .is_some_and(|list| list.iter().any(|h| h.as_str() == Some(&host)))
 }
 
+/// Whether this tab inherits a translation exclusion for its current site.
+pub fn never_translate_tab(browser: &bay_state::Browser, tab: &str) -> bool {
+    browser.tabs.get(tab).is_some_and(|t| {
+        is_never_translated(
+            browser.settings.value("neverTranslateSites"),
+            browser.settings.str("defaultSpaceId").unwrap_or("default"),
+            &t.space_id,
+            &t.url,
+        )
+    })
+}
+
 /// The neverTranslateSites setting with the page's site added to the space's list, or taken off it
 /// (setNeverTranslate). None for a private window or a page with no site.
 pub fn never_translate_sites(
@@ -702,6 +714,28 @@ impl Translations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_uses_its_space_translation_exclusions() {
+        use bay_state::store::{CreateWindow, NewTab, resolve_typed};
+        let mut browser = bay_state::Browser::new(resolve_typed);
+        let window = browser.create_window(CreateWindow::default());
+        let tab = browser
+            .new_tab(
+                &window,
+                NewTab {
+                    url: Some("https://www.example.org/news".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("example tab");
+        assert!(!never_translate_tab(&browser, &tab));
+        let space = &browser.tabs[&tab].space_id;
+        let sites = serde_json::json!({ (space): ["example.org"] });
+        browser.update_settings([("neverTranslateSites".into(), sites)]);
+        assert!(never_translate_tab(&browser, &tab));
+        assert!(!never_translate_tab(&browser, "missing"));
+    }
 
     #[test]
     fn a_language_is_its_base_and_chinese_keeps_its_script() {

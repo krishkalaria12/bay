@@ -481,6 +481,35 @@ fn a_tab_an_extension_opened_goes_to_a_window_of_its_profile() {
 }
 
 #[test]
+fn opening_extension_tabs_preserves_background_selection_and_uses_the_store_profile() {
+    let (mut b, normal, _) = windows();
+    let active = b.active_tab_id(&normal, None);
+    let count = b.tabs.len();
+    tabs::open_requested_tab(&mut b, &TabsRequest::default());
+    assert_eq!(b.tabs.len(), count);
+
+    let request = TabsRequest {
+        window: Some(normal.clone()),
+        url: "https://opened.example".into(),
+        active: Some(false),
+        ..Default::default()
+    };
+    tabs::open_requested_tab(&mut b, &request);
+    assert_eq!(b.tabs.len(), count + 1);
+    assert_eq!(b.active_tab_id(&normal, None), active);
+
+    let store = TabsRequest {
+        url: WEB_STORE_EXTENSIONS.into(),
+        window: Some("settings".into()),
+        ..Default::default()
+    };
+    tabs::open_in_profile(&mut b, &store);
+    let id = b.active_tab_id(&normal, None).unwrap();
+    assert_eq!(b.tabs[&id].url, WEB_STORE_EXTENSIONS);
+    assert_eq!(b.windows.len(), 2);
+}
+
+#[test]
 fn unfocused_extension_windows_and_background_polling_keep_focus_and_cpu_quiet() {
     let b = bay_state::Browser::new(bay_state::store::resolve_typed);
     let request = TabsRequest {

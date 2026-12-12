@@ -2,12 +2,44 @@
 //! opens (actions.ts libraryFitsSidebar) and how wide its sidebar is (sidebarState.ts libraryWidth).
 
 use bay_state::Browser;
-use bay_state::model::{Tab, TabSnapshot};
+use bay_state::model::{Download, Tab, TabSnapshot};
 use bay_state::store::is_incognito_space;
 use chrono::{Datelike, Local, TimeZone, Timelike};
 
 use super::doc::{Easel, LibraryData, LibraryMedia};
 use crate::history_page::{host_label, matches_query};
+
+/// The Library button combines active transfers by byte count, including paused ones.
+pub struct DownloadProgress {
+    pub count: usize,
+    pub fraction: f64,
+    pub all_paused: bool,
+}
+
+pub fn download_progress<'a>(
+    downloads: impl IntoIterator<Item = &'a Download>,
+) -> DownloadProgress {
+    let mut count = 0;
+    let mut total = 0.;
+    let mut received = 0.;
+    let mut all_paused = true;
+    for d in downloads.into_iter().filter(|d| d.state == "downloading") {
+        count += 1;
+        total += d.total.map_or(0., |n| n.0.max(0.));
+        received += d.received.map_or(0., |n| n.0.max(0.));
+        all_paused &= d.paused == Some(true);
+    }
+    let fraction = if total > 0. {
+        (received / total).min(1.)
+    } else {
+        0.2
+    };
+    DownloadProgress {
+        count,
+        fraction,
+        all_paused,
+    }
+}
 
 /// The Library's sections, shared by its page and its sidebar (sections.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -555,6 +587,24 @@ pub fn date_time_label(ms: f64) -> String {
 mod tests {
     use super::*;
     use crate::library::doc::LibraryData;
+
+    #[test]
+    fn progress_includes_paused_transfers_but_not_finished_ones() {
+        let downloads: Vec<Download> = serde_json::from_value(serde_json::json!([
+            {"id":"a", "state":"downloading", "received":3, "total":4, "paused":true},
+            {"id":"b", "state":"downloading", "received":2, "total":6},
+            {"id":"c", "state":"complete", "received":70, "total":70},
+            {"id":"d", "state":"downloading"}
+        ]))
+        .unwrap();
+        let progress = download_progress(&downloads);
+        assert_eq!(progress.count, 3);
+        assert_eq!(progress.fraction, 0.5);
+        assert!(!progress.all_paused);
+        assert!(download_progress(&downloads[..1]).all_paused);
+        assert_eq!(download_progress(&downloads[3..]).fraction, 0.2);
+        assert_eq!(download_progress(&downloads[2..3]).count, 0);
+    }
 
     fn library() -> LibraryData {
         LibraryData::parse(Some(

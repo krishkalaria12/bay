@@ -9,6 +9,27 @@ use serde_json::Value;
 
 pub mod motion;
 
+/// Adds `id` to the list, or takes it out.
+pub fn toggle(list: &mut Vec<String>, id: &str) {
+    if let Some(at) = list.iter().position(|x| x == id) {
+        list.remove(at);
+    } else {
+        list.push(id.to_owned());
+    }
+}
+
+/// Use the focused window’s space unless it is private or missing.
+pub fn default_target(b: &bay_state::Browser) -> String {
+    b.ui.focused_window_id
+        .as_ref()
+        .and_then(|id| b.windows.get(id))
+        .filter(|w| !w.incognito)
+        .map_or_else(
+            || b.settings.default_space_id().to_owned(),
+            |w| w.space_id.clone(),
+        )
+}
+
 /// A space in an Arc profile (SpaceSummary).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -869,6 +890,33 @@ pub fn welcome_subtitle(counts: &Counts, failures: &[Failure]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_targets_the_focused_space_but_never_a_private_one() {
+        let mut browser = bay_state::Browser::new(bay_state::store::resolve_typed);
+        let fallback = browser.settings.default_space_id().to_owned();
+        assert_eq!(default_target(&browser), fallback);
+        let work = browser.create_space("Work", None, None, None, None);
+        browser.create_window(bay_state::store::CreateWindow {
+            space_id: Some(work.clone()),
+            ..Default::default()
+        });
+        assert_eq!(default_target(&browser), work);
+        browser.create_window(bay_state::store::CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        assert_eq!(default_target(&browser), fallback);
+    }
+
+    #[test]
+    fn toggling_a_profile_preserves_the_order_of_the_other_profiles() {
+        let mut selected = vec!["a".to_owned(), "b".to_owned()];
+        toggle(&mut selected, "a");
+        assert_eq!(selected, ["b"]);
+        toggle(&mut selected, "a");
+        assert_eq!(selected, ["b", "a"]);
+    }
 
     fn profile(id: &str, default: bool, available: &[&str]) -> BrowserProfile {
         BrowserProfile {

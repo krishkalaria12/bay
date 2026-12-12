@@ -586,3 +586,17 @@ fn older_engine_document_epochs_use_loading_starts_and_document_urls() {
         "explicit loads invalidate before any callback"
     );
 }
+
+#[test]
+fn opening_an_internal_page_reuses_the_windows_existing_tab() {
+    let mut b = browser();
+    let (w, first) = window(&mut b, "https://example.com/");
+    bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
+    let downloads = b.active_tab_id(&w, None).unwrap();
+    assert_ne!(downloads, first);
+    assert_eq!(b.tabs[&downloads].destination(), "bay://downloads");
+    b.activate(&first, Some(&w));
+    bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
+    assert_eq!(b.active_tab_id(&w, None), Some(downloads));
+    assert_eq!(b.view_tab_ids(&w, None).len(), 2);
+}

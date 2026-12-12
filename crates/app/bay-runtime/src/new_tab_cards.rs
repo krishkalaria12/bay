@@ -13,6 +13,28 @@ pub fn check_in_due(onboarding: &Value, now: f64) -> bool {
         && onboarding["defaultBrowserCheckInDoneAt"].is_null()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Banner {
+    CheckIn,
+    Diagnostics,
+}
+
+/// The trial check-in can accompany a release postcard. Diagnostics waits for both to clear.
+pub fn banner(
+    onboarding: &Value,
+    now: f64,
+    notes: bool,
+    asked: impl FnOnce() -> bool,
+) -> Option<Banner> {
+    if check_in_due(onboarding, now) {
+        Some(Banner::CheckIn)
+    } else if !notes && !asked() {
+        Some(Banner::Diagnostics)
+    } else {
+        None
+    }
+}
+
 /// Notes currently bundled with the app. Unknown releases never claim to have notes.
 pub fn has_notes(version: &str) -> bool {
     version == "1.0"
@@ -52,6 +74,22 @@ mod tests {
         doc["defaultBrowserCheckInDoneAt"] = json!(CHECK_IN_AFTER + 1000.);
         assert!(!check_in_due(&doc, CHECK_IN_AFTER * 2.));
         assert!(!check_in_due(&json!({}), CHECK_IN_AFTER * 2.));
+    }
+
+    #[test]
+    fn diagnostics_waits_for_check_in_and_notes() {
+        let mut doc = json!({"defaultBrowserTrialStartedAt":0.});
+        assert_eq!(
+            banner(&doc, CHECK_IN_AFTER, true, || false),
+            Some(Banner::CheckIn)
+        );
+        doc["defaultBrowserCheckInDoneAt"] = json!(CHECK_IN_AFTER);
+        assert_eq!(banner(&doc, CHECK_IN_AFTER, true, || false), None);
+        assert_eq!(
+            banner(&doc, CHECK_IN_AFTER, false, || false),
+            Some(Banner::Diagnostics)
+        );
+        assert_eq!(banner(&doc, CHECK_IN_AFTER, false, || true), None);
     }
 
     #[test]

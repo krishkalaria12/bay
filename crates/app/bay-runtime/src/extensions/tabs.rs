@@ -2,6 +2,7 @@
 //! (chrome.windows.create), placed in one of the app's windows.
 
 use bay_state::Browser;
+use bay_state::store::{CreateWindow, NewTab};
 use serde_json::Value;
 
 /// The engine's request (TabsRequest).
@@ -171,7 +172,6 @@ pub fn open_from_extension_page(
     page_profile: &str,
     request: &crate::pages::OpenRequest,
 ) -> bool {
-    use bay_state::store::{CreateWindow, NewTab};
     let Some(w) = b.windows.get(window_id).cloned() else {
         return false;
     };
@@ -209,4 +209,71 @@ pub fn open_from_extension_page(
         }
     }
     request.disposition != "background"
+}
+
+/// A page in a tab of a window with that profile, else a new window of it.
+pub fn open_in_profile(b: &mut Browser, request: &TabsRequest) {
+    if let Some(window_id) = window_of_profile(b, request) {
+        let options = NewTab {
+            url: Some(request.url.clone()),
+            ..Default::default()
+        };
+        b.new_tab(&window_id, options);
+        return;
+    }
+    let space_id = b
+        .space_order
+        .iter()
+        .find(|s| b.engine_profile(s) == request.profile)
+        .cloned();
+    b.create_window(CreateWindow {
+        url: Some(request.url.clone()),
+        space_id,
+        ..Default::default()
+    });
+}
+
+pub fn open_requested_tab(b: &mut Browser, request: &TabsRequest) {
+    match route(b, request) {
+        TabRoute::None => {}
+        TabRoute::NewTab {
+            window_id,
+            url,
+            background,
+            adopt_id,
+            space_id,
+        } => {
+            b.new_tab(
+                &window_id,
+                NewTab {
+                    url: Some(url),
+                    background,
+                    adopt_id,
+                    space_id,
+                    ..Default::default()
+                },
+            );
+        }
+        TabRoute::AdoptInWindow {
+            url,
+            adopt_id,
+            space_id,
+            background,
+        } => {
+            b.create_window(CreateWindow {
+                url: Some(url),
+                adopt_id: Some(adopt_id),
+                space_id: Some(space_id),
+                background,
+                ..Default::default()
+            });
+        }
+        TabRoute::Window { url, background } => {
+            b.create_window(CreateWindow {
+                url: Some(url),
+                background,
+                ..Default::default()
+            });
+        }
+    }
 }

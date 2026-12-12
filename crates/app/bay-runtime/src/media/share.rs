@@ -86,6 +86,19 @@ impl Shares {
         self.requests.get(tab_id).map(|p| &p.request)
     }
 
+    /// A picker selection remains valid only while its tab or display is still offered.
+    pub fn chosen(&self, tab_id: &str, offers_tab: impl FnOnce(&str) -> bool) -> Option<String> {
+        let choice = self.selected.get(tab_id)?;
+        let offered = match choice.strip_prefix(TAB_CHOICE) {
+            Some(tab) => offers_tab(tab),
+            None => self
+                .sources
+                .get(tab_id)
+                .is_some_and(|sources| sources.iter().any(|source| source.id == *choice)),
+        };
+        offered.then(|| choice.clone())
+    }
+
     /// The request is taken off the list before it's answered: a second choice finds nothing to answer.
     pub fn take(&mut self, tab_id: &str, request_id: &str) -> bool {
         if self.request_of(tab_id).is_none_or(|r| r.id != request_id) {
@@ -314,6 +327,25 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_picker_cannot_confirm_a_source_no_longer_on_offer() {
+        let mut shares = Shares::default();
+        shares.request("t", request("one"), "https://meet.example/");
+        shares.selected.insert("t".into(), "screen:1".into());
+        assert_eq!(shares.chosen("t", |_| false).as_deref(), Some("screen:1"));
+        shares.refreshed("t", "one", Vec::new());
+        assert_eq!(shares.chosen("t", |_| true), None);
+
+        shares.selected.insert("t".into(), "tab:docs".into());
+        assert_eq!(
+            shares.chosen("t", |id| id == "docs").as_deref(),
+            Some("tab:docs")
+        );
+        assert_eq!(shares.chosen("t", |_| false), None);
+        shares.request("t", request("two"), "https://meet.example/");
+        assert_eq!(shares.chosen("t", |_| true), None);
     }
 
     #[test]

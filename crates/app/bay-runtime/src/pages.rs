@@ -1054,3 +1054,24 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
     );
     true
 }
+
+/// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
+pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+    let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
+        b.tabs
+            .get(id)
+            .is_some_and(|t| bay_state::model::internal_page_of(t.destination()) == Some(page))
+    });
+    match existing {
+        Some(id) => b.activate(&id, Some(window_id)),
+        None => {
+            b.new_tab(
+                window_id,
+                NewTab {
+                    url: Some(format!("bay://{page}")),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
