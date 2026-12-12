@@ -52,6 +52,7 @@ pub mod palette_start;
 pub mod peek_motion;
 pub mod plugin_host;
 pub mod plugin_install;
+pub mod plugin_process;
 pub mod plugins_pane;
 pub mod profile_cleanup;
 pub mod prompts;

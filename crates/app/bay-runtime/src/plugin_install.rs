@@ -147,7 +147,7 @@ pub fn recover(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
 pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<Package, Refusal> {
     let _guard = lock(approvals, &manifest.id)?;
     recover_locked(root, approvals, &manifest.id)?;
-    manifest.legacy_runtime().map_err(error)?;
+
     let package = files::check_package(&root.join(&manifest.id))?;
     if package.manifest != *manifest {
         return Err(error("the installed manifest changed before startup"));
@@ -159,6 +159,10 @@ pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<
             ));
         }
     } else {
+        // Only v1 predates the ledger. Losing a v2 grant must never restore authority.
+        manifest
+            .legacy_runtime()
+            .map_err(|_| error("v2 requires an explicit approval"))?;
         // Retain existing v1 enable/permission semantics, then bind subsequent starts to these bytes.
         let record = Record {
             format: 1,
@@ -172,6 +176,31 @@ pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<
         write(approvals, &record)?;
     }
     Ok(package)
+}
+
+/// Match the exact running package on every privileged request, including after revocation.
+pub fn still_approved(approvals: &Path, package: &Package) -> bool {
+    read(approvals, &package.manifest.id).is_ok_and(|record| {
+        record.is_some_and(|record| {
+            record.pending.is_none() && record.active.is_some_and(|grant| grant.matches(package))
+        })
+    })
+}
+
+/// The child gets only bytes captured while computing the approved digest.
+pub fn portable_entry(
+    root: &Path,
+    approvals: &Path,
+    expected: &Package,
+) -> Result<String, Refusal> {
+    let (actual, bytes) = files::checked_entry(&root.join(&expected.manifest.id), 1024 * 1024)?;
+    if actual != *expected
+        || expected.manifest.manifest_version != 2
+        || !still_approved(approvals, expected)
+    {
+        return Err(error("the portable plugin changed or lost approval"));
+    }
+    String::from_utf8(bytes).map_err(error)
 }
 
 /// The host either explicitly approves this review or retains already-approved reduced/unchanged access.
@@ -604,5 +633,25 @@ mod tests {
                 .is_err()
         );
         assert_eq!(f.code(), "// candidate");
+    }
+
+    #[test]
+    fn portable_start_and_calls_require_a_live_matching_grant() {
+        let f = Fixture::new();
+        fs::write(f.source.join("manifest.json"),r#"{"manifestVersion":2,"apiVersion":1,"id":"hello","name":"Hello","version":"1","capabilities":[]}"#).unwrap();
+        f.install();
+        let package = files::check_package(&f.root.join("hello")).unwrap();
+        f.executable().unwrap();
+        assert_eq!(
+            portable_entry(&f.root, &f.grants, &package).unwrap(),
+            "// old"
+        );
+        fs::write(f.root.join("hello/main.js"), "// replacement").unwrap();
+        assert!(portable_entry(&f.root, &f.grants, &package).is_err());
+        fs::write(f.root.join("hello/main.js"), "// old").unwrap();
+        fs::remove_file(f.grants.join("hello.json")).unwrap();
+        assert!(!still_approved(&f.grants, &package));
+        assert!(f.executable().is_err());
+        assert!(portable_entry(&f.root, &f.grants, &package).is_err());
     }
 }

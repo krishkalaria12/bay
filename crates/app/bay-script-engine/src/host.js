@@ -1,0 +1,101 @@
+// Installed before the module runs. Keep the raw transport and dispatcher out of globalThis.
+// The parent rechecks every request against the live generation, grant and invocation.
+Object.freeze((exchange, write) => {
+  "use strict";
+  const { parse, stringify } = JSON;
+  const { freeze } = Object;
+
+  function request(method, args) {
+    const reply = parse(exchange(method, stringify(args)));
+    if (Object.hasOwn(reply, "error")) throw new Error(reply.error);
+    return reply.ok;
+  }
+
+  const log = (...args) => write(args.map(String).join(" "));
+  Object.defineProperty(globalThis, "console", { value: freeze({ log, info: log, warn: log, error: log }) });
+
+  const handlers = {
+    command: new Map(),
+    source: new Map(),
+    item: new Map(),
+    hook: new Map(),
+    tool: new Map(),
+  };
+  const events = new Map();
+  const settings = new Set();
+
+  function validate(name, handler) {
+    if (typeof name !== "string" || !name || name.length > 256) throw new TypeError("Invalid handler name");
+    if (typeof handler !== "function") throw new TypeError("Expected a function");
+  }
+
+  const register = (map, method) => (name, handler) => {
+    validate(name, handler);
+    if (method && !map.has(name)) request(method, { name });
+    map.set(name, handler);
+    return () => {
+      if (map.get(name) === handler) map.delete(name);
+    };
+  };
+
+  function listen(listeners, handler) {
+    listeners.add(handler);
+    return () => {
+      listeners.delete(handler);
+    };
+  }
+
+  const hook = register(handlers.hook, "hooks.register");
+  const bay = freeze({
+    commands: freeze({ on: register(handlers.command) }),
+    liveSources: freeze({ on: register(handlers.source) }),
+    views: freeze({ onSelect: register(handlers.item) }),
+    links: freeze({ decide: (handler) => hook("links.decide", handler) }),
+    browser: freeze({
+      snapshot: async (options = {}) => request("browser.snapshot", options),
+      mutate: async (action) => request("browser.mutate", action),
+    }),
+    page: freeze({ control: async (action) => request("page.control", action) }),
+    settings: freeze({
+      get: async () => request("settings.get", {}),
+      onChange(handler) {
+        validate("settings", handler);
+        return listen(settings, handler);
+      },
+    }),
+    events: freeze({
+      since: async (cursor) => request("events.since", { cursor }),
+      on(name, handler) {
+        validate(name, handler);
+        if (!events.has(name)) {
+          request("events.subscribe", { name });
+          events.set(name, new Set());
+        }
+        return listen(events.get(name), handler);
+      },
+    }),
+    hooks: freeze({ on: hook }),
+    tools: freeze({
+      register: register(handlers.tool, "tools.register"),
+      call: async (plugin, name, args = null) => request("tools.call", { plugin, name, args }),
+    }),
+  });
+  Object.defineProperty(globalThis, "bay", { value: bay, enumerable: true });
+
+  return async (text) => {
+    const turn = parse(text);
+    if (turn.kind === "event" || turn.kind === "settings") {
+      const changes = turn.kind === "settings" || turn.event.name === "settings";
+      const listeners = changes ? settings : events.get(turn.event.name);
+      const data = changes ? (turn.settings ?? turn.event?.data) : turn.event;
+      // A listener can add another listener during dispatch. Defer it to the next event.
+      const snapshot = [...(listeners || [])];
+      for (const listener of snapshot) await listener(data);
+      return "null";
+    }
+    const id = turn.kind === "links" ? "links.decide" : turn.id;
+    const handler = handlers[turn.kind === "links" ? "hook" : turn.kind]?.get(id);
+    if (!handler) throw new Error(`No ${turn.kind} handler for ${id}`);
+    return stringify((await handler(turn.args)) ?? null);
+  };
+});

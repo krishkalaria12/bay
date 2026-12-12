@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 rquickjs = "0.15"
 serde.workspace = true
+serde_json.workspace = true
 oxc_allocator = "0.161"
 oxc_ast = "0.161"
 oxc_codegen = "0.161"

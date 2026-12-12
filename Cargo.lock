@@ -1006,6 +1006,7 @@ dependencies = [
 name = "bay-runtime"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "base64 0.22.1",
  "bay-core",
  "bay-engine-api",
@@ -1040,6 +1041,7 @@ dependencies = [
  "oxc_transformer",
  "rquickjs",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
