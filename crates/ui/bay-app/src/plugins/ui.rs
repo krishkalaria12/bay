@@ -126,6 +126,10 @@ pub(super) fn prune(shell: &Shell) {
     viewport::prune(shell);
 }
 
+pub(crate) fn owns_window(window: &str) -> bool {
+    UI.with_borrow(|ui| ui.roots.contains_key(window))
+}
+
 pub(super) fn describe() -> Value {
     UI.with_borrow(|ui| {
         Value::Array(

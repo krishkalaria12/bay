@@ -152,6 +152,16 @@ impl BrowserWindow {
             }
         })
         .detach();
+        // A plugin can replace the entire layout from a button action. If
+        // that button disappears, Tab still needs a live ancestor to start from.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if crate::plugins::ui::owns_window(&this.id)
+                && let Some(target) = window.focus_lost_restore_target(cx)
+            {
+                window.focus(&target, cx);
+            }
+        })
+        .detach();
         cx.observe_in(&shell, window, |this, _, window, cx| {
             this.follow(window, cx);
             cx.notify();
