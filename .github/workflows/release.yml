@@ -133,6 +133,19 @@ jobs:
       - run: pnpm fmt:check
       - run: pnpm lint
       - run: pnpm typecheck
+      - name: Telemetry Worker
+        working-directory: apps/telemetry
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+      - name: Check the live telemetry route and D1 readback
+        if: github.ref == 'refs/heads/main' && vars.TELEMETRY_D1_ID != ''
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TELEMETRY_D1_ID: ${{ vars.TELEMETRY_D1_ID }}
+          TELEMETRY_D1_TOKEN: ${{ secrets.TELEMETRY_D1_TOKEN }}
+        run: node scripts/telemetry/selftest.mjs
       - name: Tests
         run: |
           for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do

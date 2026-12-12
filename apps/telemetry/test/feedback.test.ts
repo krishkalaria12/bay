@@ -1,6 +1,6 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 import { feedback, publicIssue } from "../src/feedback";
 import type { Env } from "../src/env";
 
@@ -46,7 +46,7 @@ test("one private R2 object and one receipt survive retries", async () => {
     upload_token: token,
     upload_urls,
   } = await created.json<{ id: string; name: string; upload_token: string; upload_urls: Record<string, string> }>();
-  expect(name).toBe("Calm Seal");
+  expect(name).toBe("Calm Badger");
   const path = "/" + id + "/files/" + file.name;
   expect(upload_urls[file.name]).toBe("/api/feedback" + path);
   const complete = () => send("/" + id + "/complete", undefined, token);
@@ -82,4 +82,32 @@ test("multipart recordings resume and assemble in order", async () => {
   const object = await bindings.REPORTS.get("feedback/" + id + "/" + file.name);
   expect(object?.size).toBe(partSize + 3);
   expect((await object?.text())?.slice(-4)).toBe("0abc");
+});
+
+test("a rejected issue can be retried without exposing report contents or duplicating a published issue", async () => {
+  const created = await send("", JSON.stringify(report));
+  const { id, upload_token: token } = await created.json<{ id: string; upload_token: string }>();
+  const configured = { ...bindings, GITHUB_REPO: "example/private", GITHUB_TOKEN: "fixture" };
+  const complete = () =>
+    feedback(
+      new Request("https://baybrowser.in/api/feedback/" + id + "/complete", {
+        method: "POST",
+        headers: { "X-Bay-Key": "bay-cli-v1", Authorization: "Bearer " + token },
+      }),
+      configured,
+    );
+  const post = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ number: 43 }));
+  try {
+    expect((await complete()).status).toBe(503);
+    expect((await complete()).status).toBe(200);
+    expect((await complete()).status).toBe(200);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1]?.body).toBe(JSON.stringify(publicIssue(id, report.kind)));
+    expect(await bindings.DB.prepare("SELECT issue_number FROM feedback WHERE id=?").bind(id).first("issue_number")).toBe(43);
+  } finally {
+    post.mockRestore();
+  }
 });

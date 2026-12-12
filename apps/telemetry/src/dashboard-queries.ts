@@ -10,7 +10,7 @@ const measured = `
       OR p.key GLOB 'frame_*' OR p.key GLOB 'journey_*' OR p.key GLOB 'stall_*')`;
 const incidents = (event: "$exception" | "app_freeze") => `
   WITH grouped AS (
-    SELECT app_version, os, coalesce(props->>'$.signature',props->>'$.crash_type',props->>'$.source','unknown') AS signature,
+    SELECT app_version, os, coalesce(props->>'$.signature',props->>'$.crash_type',props->>'$.mobile_reason',props->>'$.source','unknown') AS signature,
       count(*) AS incidents, count(DISTINCT install_id) AS installs, max(ts) AS latest, props
     FROM events WHERE event='${event}' AND ${recent}
     GROUP BY app_version,os,signature ORDER BY latest DESC LIMIT 100

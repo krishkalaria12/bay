@@ -60,7 +60,7 @@ const views={
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function link(text,href){const n=node('a',text);n.href=href;return n}
 function person(id){
- const byte=i=>parseInt(id.slice(i,i+2),16)%8;
+ const tail=id.slice(-6),byte=i=>parseInt(tail.slice(i,i+2),16)%8;
  const adjective=['Amber','Bright','Calm','Daring','Gentle','Merry','Quiet','Swift'][byte(0)];
  const animal=['Badger','Finch','Fox','Heron','Lynx','Otter','Panda','Seal'][byte(2)];
  const colors=['#00796B','#0288D1','#3949AB','#6A1B9A','#AD1457','#D84315','#F9A825','#66BB6A'];

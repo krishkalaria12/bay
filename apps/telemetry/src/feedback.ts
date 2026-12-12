@@ -32,7 +32,9 @@ const fail = (status: number, error: string, message: string) => reply({ error, 
 const unavailable = () => fail(503, "storage", "Temporarily unavailable. Retry this request.");
 const digest = (token: string) => createHash("sha256").update(token).digest();
 
-function displayName(id: string) {
+function displayName(value: string) {
+  // UUIDv7 starts with a timestamp. The random suffix distinguishes installations.
+  const id = value.slice(-6);
   const word = ["Amber", "Bright", "Calm", "Daring", "Gentle", "Merry", "Quiet", "Swift"];
   const animal = ["Badger", "Finch", "Fox", "Heron", "Lynx", "Otter", "Panda", "Seal"];
   return word[parseInt(id.slice(0, 2), 16) % 8] + " " + animal[parseInt(id.slice(2, 4), 16) % 8];
@@ -112,7 +114,7 @@ async function create(request: Request, env: Env) {
 // Deliberately construct public text solely from generated and enumerated
 // fields. No redactor can reliably identify every secret in a free-form report.
 export function publicIssue(id: string, kind: string) {
-  return { title: `Bay feedback ${id} (${kind})`, body: `A ${kind} report was submitted. Maintainers can review ${id} in the private feedback inbox.` };
+  return { title: `Bay feedback ${id} (${kind})`, body: `Maintainers can review report ${id} in the private feedback inbox.` };
 }
 
 async function issueNumber(env: Env, row: Report) {
@@ -136,7 +138,12 @@ async function issueNumber(env: Env, row: Report) {
     if (existing) return existing.number;
   }
   const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/issues`, { method: "POST", headers, body: JSON.stringify(issue) });
-  if (!response.ok) throw new Error("Issue creation failed");
+  if (!response.ok) {
+    // A definitive rejection can be retried at once. A transport failure
+    // instead leaves the lease in place for reconciliation on the next try.
+    await env.DB.prepare("UPDATE feedback SET issue_claimed_at=NULL WHERE id=? AND issue_claimed_at=?").bind(row.id, now).run();
+    throw new Error("Issue creation failed");
+  }
   return (await response.json<{ number: number }>()).number;
 }
 
