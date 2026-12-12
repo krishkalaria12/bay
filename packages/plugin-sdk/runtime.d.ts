@@ -26,7 +26,7 @@ export type Mutation = { windowId: string; profileId: string } & (
   | { action: "split"; tabIds: string[]; orientation: Orientation; sizes?: number[] }
   | { action: "unsplit"; splitId: string }
   | { action: "switchSpace"; spaceId: string }
-  | { action: "createSpace"; name: string }
+  | { action: "createSpace" | "createProfile"; name: string }
   | { action: "renameSpace"; spaceId: string; name: string }
 );
 

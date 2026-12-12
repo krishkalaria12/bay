@@ -172,6 +172,9 @@ enum Action {
     CreateSpace {
         name: String,
     },
+    CreateProfile {
+        name: String,
+    },
     RenameSpace {
         space_id: String,
         name: String,
@@ -356,6 +359,11 @@ pub fn mutate(b: &mut Browser, mut args: Value) -> Result<Mutation, String> {
             }
             b.switch_space(&window, &space_id);
             space_id
+        }
+        // A new independent space creates a fresh profile. Keep focus and the
+        // plugin binding on the original profile. No sign-ins are copied.
+        Action::CreateProfile { name } => {
+            b.create_space(checked_name(&name)?, None, None, None, None)
         }
         Action::CreateSpace { name } => {
             let current = b.windows[&window].space_id.clone();
@@ -613,5 +621,17 @@ mod tests {
         let (mut b, _, tab) = setup();
         b.tabs.get_mut(&tab).unwrap().title = "x".repeat(MAX_SNAPSHOT);
         assert!(snapshot(&b).unwrap_err().contains("message limit"));
+    }
+
+    #[test]
+    fn creating_a_profile_never_extends_the_callers_scope() {
+        let (mut b, _, _) = setup();
+        let before = scope(&b).unwrap();
+        let id = apply(&mut b, json!({"action":"createProfile","name":"Separate"}));
+        assert_eq!(scope(&b).unwrap(), before);
+        assert_eq!(profile_id_of(&b.spaces[&id]), id);
+        assert!(!snapshot(&b).unwrap().to_string().contains("Separate"));
+        let switch = request(&b, json!({"action":"switchSpace","spaceId":id}));
+        assert!(mutate(&mut b, switch).is_err());
     }
 }
