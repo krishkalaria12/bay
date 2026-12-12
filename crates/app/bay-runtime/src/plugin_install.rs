@@ -264,6 +264,18 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    pub fn package_sha256(&self) -> &str {
+        &self.approval.package_sha256
+    }
+
+    pub fn baseline(&self) -> Option<&Package> {
+        self.baseline.as_ref()
+    }
+
+    pub(super) fn previous_grant(&self) -> Option<&Approval> {
+        self.record.as_ref()?.active.as_ref()
+    }
+
     pub fn manifest(&self) -> &Manifest {
         &self.staged.package().manifest
     }
@@ -341,7 +353,84 @@ impl Prepared {
     }
 }
 
+pub(super) fn active_grant(approvals: &Path, id: &str) -> Result<Option<Approval>, Refusal> {
+    match read(approvals, id)? {
+        Some(record) if record.pending.is_some() => Err(error("installation recovery pending")),
+        Some(record) => Ok(record.active),
+        None => Ok(None),
+    }
+}
+
+pub fn active_source(approvals: &Path, id: &str) -> Result<Option<String>, Refusal> {
+    Ok(active_grant(approvals, id)?.map(|grant| grant.source))
+}
+
 pub fn prepare(root: &Path, approvals: &Path, source: &Path) -> Result<Prepared, Refusal> {
+    prepare_from(root, approvals, source, None)
+}
+
+pub(super) const DEVELOPMENT: &str = "development:";
+
+/// The folder is registered only by activating this review. The same journal transaction
+/// also removes registration on uninstall or replacement by an ordinary package.
+pub fn prepare_development(
+    root: &Path,
+    approvals: &Path,
+    source: &Path,
+) -> Result<Prepared, Refusal> {
+    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        return Err(error("select a real development directory"));
+    }
+    let canonical = source.canonicalize().map_err(error)?;
+    for managed in [root, approvals] {
+        fs::create_dir_all(managed).map_err(error)?;
+        let managed = managed.canonicalize().map_err(error)?;
+        if canonical.starts_with(&managed) || managed.starts_with(&canonical) {
+            return Err(error(
+                "development folders must be separate from installed plugins and approvals",
+            ));
+        }
+    }
+    // A plugin can write beneath its own data folder. Never let those writes
+    // turn into another plugin's code through an automatic reload.
+    if let Some(parent) = root.parent() {
+        for sibling in ["PluginData", "PluginPages"] {
+            let managed = parent.join(sibling);
+            if managed.try_exists().map_err(error)?
+                && canonical.starts_with(managed.canonicalize().map_err(error)?)
+            {
+                return Err(error("development folders cannot be inside plugin storage"));
+            }
+        }
+    }
+    let path = canonical
+        .to_str()
+        .ok_or_else(|| error("the development folder path must be UTF-8"))?;
+    let prepared = prepare_from(
+        root,
+        approvals,
+        &canonical,
+        Some(format!("{DEVELOPMENT}{path}")),
+    )?;
+    if (prepared.baseline.is_some() || prepared.previous_grant().is_some())
+        && prepared
+            .previous_grant()
+            .is_none_or(|grant| grant.source != prepared.source())
+    {
+        return Err(error(
+            "use a different plugin id or remove the existing installation first",
+        ));
+    }
+    Ok(prepared)
+}
+
+/// Only trusted package verifiers and the explicit development flow can supply provenance.
+pub(super) fn prepare_from(
+    root: &Path,
+    approvals: &Path,
+    source: &Path,
+    provenance: Option<String>,
+) -> Result<Prepared, Refusal> {
     let staged = files::stage(root, source)?;
     let id = &staged.package().manifest.id;
     let _guard = lock(approvals, id)?;
@@ -367,7 +456,7 @@ pub fn prepare(root: &Path, approvals: &Path, source: &Path) -> Result<Prepared,
         .to_str()
         .ok_or_else(|| error("the source folder path must be UTF-8"))?
         .to_owned();
-    let approval = Approval::new(staged.package(), source);
+    let approval = Approval::new(staged.package(), provenance.unwrap_or(source));
     let diff = AccessDiff::between(record.as_ref().and_then(|r| r.active.as_ref()), &approval);
     Ok(Prepared {
         staged,

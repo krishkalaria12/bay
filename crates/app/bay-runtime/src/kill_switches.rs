@@ -192,7 +192,7 @@ fn verify(feed: &[u8], signature: &str, keys: &[&str]) -> bool {
 
 /// The release a version string names, without its pre-release or build: "1.6.2-nightly.3" is 1.6.2, so a nightly is
 /// switched off with its release. A missing part reads as 0 ("1.6" is 1.6.0).
-fn release(version: &str) -> Option<Version> {
+pub(crate) fn release(version: &str) -> Option<Version> {
     let core = version
         .trim()
         .trim_start_matches('v')
