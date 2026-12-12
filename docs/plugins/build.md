@@ -60,6 +60,12 @@ Use the ID from the catalog for signed releases. A queued request may still need
 Check the prompt in Bay and confirm the outcome with `bay plugins list`. Local folders
 always go through review. Signed updates that expand access also need approval.
 
+The catalog reports the signed version in `installed` only when the approval matches the
+publisher and plugin ID. If a local or development copy occupies the same ID, Settings
+shows **ID in use** and the CLI returns `"installed": null` and `"idInUse": true`.
+Keep using that copy or remove it before installing from the catalog. Removal also deletes
+the plugin’s settings, secrets and stored data.
+
 ## Create a minimal project by hand
 
 Put a v2 `manifest.json` alongside `main.ts`, `main.tsx` or `main.js`. The manifest's `main`

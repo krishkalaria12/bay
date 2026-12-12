@@ -19,7 +19,7 @@ pub struct Approval {
     pub manifest_version: u64,
     pub api_version: Option<u64>,
     pub package_sha256: String,
-    /// Canonical local source folder. Publisher signatures are deferred to package verification.
+    /// Canonical local path, explicit development registration or verified publisher channel.
     pub source: String,
     pub access: BTreeSet<String>,
 }

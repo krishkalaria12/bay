@@ -75,6 +75,7 @@ type Answer = Result<Value, String>;
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub manifest: Manifest,
+    pub catalog: bool,
     pub enabled: bool,
     pub status: Status,
     pub error: Option<String>,
@@ -355,6 +356,7 @@ pub fn reload(cx: &mut App) {
     let (manifests, mut problems) =
         root().map_or_else(Default::default, |r| bay_plugins::files::manifests(&r));
     problems.extend(recovery);
+    let grants = approvals();
     let gone: Vec<String> = MODEL.with_borrow(|m| {
         m.running
             .keys()
@@ -371,6 +373,9 @@ pub fn reload(cx: &mut App) {
             .map(|manifest| {
                 let was = m.entries.iter().find(|e| e.manifest.id == manifest.id);
                 Entry {
+                    catalog: grants.as_deref().is_some_and(|dir| {
+                        bay_runtime::plugin_catalog::installed(dir, &manifest.id)
+                    }),
                     manifest: manifest.clone(),
                     enabled: m.saved.enabled.get(&manifest.id) == Some(&true),
                     status: was

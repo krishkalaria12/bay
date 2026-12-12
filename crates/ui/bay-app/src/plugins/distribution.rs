@@ -160,16 +160,29 @@ fn remove(id: &str, cx: &mut App) -> Answer {
 }
 
 pub(crate) fn request(op: &str, args: &Value, cx: &mut App) -> Answer {
-    if op == "catalog" {
-        let bay = version()?;
-        return catalog::CATALOG.iter().map(|item|{
-            let verified=catalog::verify(item.id,item.metadata,&bay)?;
-            let m=verified.metadata();
-            Ok(json!({"id":item.id,"name":item.name,"description":item.description,"publisher":m.publisher,"version":m.version,"sha256":m.package_sha256,"installed":manifest_of(item.id).ok().map(|m|m.version)}))
-        }).collect::<Result<Vec<_>,String>>().map(Value::Array);
-    }
     if !loaded() {
         return Err("Bay is still loading plugins".into());
+    }
+    if op == "catalog" {
+        let bay = version()?;
+        let entries = entries();
+        return catalog::CATALOG
+            .iter()
+            .map(|item| {
+                let verified = catalog::verify(item.id, item.metadata, &bay)?;
+                let m = verified.metadata();
+                let current = entries.iter().find(|entry| entry.manifest.id == item.id);
+                let installed = current
+                    .filter(|entry| entry.catalog)
+                    .map(|entry| &entry.manifest.version);
+                Ok(json!({
+                    "id":item.id, "name":item.name, "description":item.description,
+                    "publisher":m.publisher, "version":m.version, "sha256":m.package_sha256,
+                    "installed":installed, "idInUse":current.is_some_and(|entry| !entry.catalog)
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map(Value::Array);
     }
     let id = args["id"].as_str();
     if op == "remove" {

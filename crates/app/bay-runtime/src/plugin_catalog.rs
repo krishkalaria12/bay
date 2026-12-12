@@ -56,6 +56,18 @@ pub fn entry(id: &str) -> Result<&'static Entry, String> {
         .ok_or_else(|| "Unknown catalog plugin".into())
 }
 
+fn channel(id: &str) -> String {
+    format!("release:{PUBLISHER}:{id}")
+}
+
+/// A local install can share both the ID and version of a catalog entry.
+/// Only a durable approval from this publisher makes it a catalog install.
+pub fn installed(approvals: &Path, id: &str) -> bool {
+    entry(id).is_ok()
+        && plugin_install::active_source(approvals, id)
+            .is_ok_and(|source| source.as_deref() == Some(channel(id).as_str()))
+}
+
 pub fn verify(id: &str, metadata: &[u8], bay: &str) -> Result<Verified, String> {
     verify_with(id, metadata, bay, KEYS)
 }
@@ -200,7 +212,7 @@ pub fn prepare(
 ) -> Result<Prepared, String> {
     let metadata = release.metadata();
     let id = &metadata.id;
-    let source = format!("release:{}:{id}", metadata.publisher);
+    let source = channel(id);
     fs::create_dir_all(approvals).map_err(|e| e.to_string())?;
     let extracted = release.0.extract(payload, approvals)?;
     let candidate = plugin_install::prepare_from(root, approvals, extracted.path(), Some(source))
@@ -387,6 +399,7 @@ mod tests {
         let first = stage("1.0.0", &["left", "top"], false).unwrap();
         assert!(first.diff().requires_review());
         let one = first.activate(&root, &approvals, Approved).unwrap();
+        assert!(installed(&approvals, "dashboard"));
         let expanded = stage("2.0.0", &["left", "right"], true).unwrap();
         assert!(
             expanded
@@ -437,6 +450,7 @@ mod tests {
                     .unwrap_err()
                     .contains("different source")
             );
+            assert!(!installed(&approvals, item.id));
             executable(&root, &approvals, &m).unwrap();
         }
     }

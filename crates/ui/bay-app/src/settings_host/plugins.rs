@@ -635,6 +635,7 @@ pub(super) fn pane(
             let status = match (version, current) {
                 (None, _) => "Unavailable",
                 (Some(_), None) => "Install…",
+                (Some(_), Some(old)) if !old.catalog => "ID in use",
                 (Some(v), Some(old))
                     if bay_runtime::plugin_catalog::newer(v, &old.manifest.version) =>
                 {
@@ -652,7 +653,12 @@ pub(super) fn pane(
             );
             let title =
                 version.map_or_else(|| item.name.to_owned(), |v| format!("{} {}", item.name, v));
-            row(theme, &title, Some(item.description), Some(button))
+            let description = if current.is_some_and(|old| !old.catalog) {
+                "A plugin from another source uses this ID. Remove it before switching to the catalog."
+            } else {
+                item.description
+            };
+            row(theme, &title, Some(description), Some(button))
         })
         .collect();
     out.push(group(theme, catalog));
