@@ -6,7 +6,12 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["manifestVersion", "id", "name", "version"],
+      "required": [
+        "manifestVersion",
+        "id",
+        "name",
+        "version"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -58,7 +63,12 @@
                 "maxLength": 300
               },
               "type": {
-                "enum": ["text", "secret", "toggle", "choice"]
+                "enum": [
+                  "text",
+                  "secret",
+                  "toggle",
+                  "choice"
+                ]
               },
               "default": {},
               "options": {
@@ -79,11 +89,18 @@
                       "maxLength": 60
                     }
                   },
-                  "required": ["value", "title"]
+                  "required": [
+                    "value",
+                    "title"
+                  ]
                 }
               }
             },
-            "required": ["key", "title", "type"]
+            "required": [
+              "key",
+              "title",
+              "type"
+            ]
           }
         },
         "contributes": {
@@ -123,7 +140,10 @@
                     "const": "page"
                   }
                 },
-                "required": ["id", "title"]
+                "required": [
+                  "id",
+                  "title"
+                ]
               }
             },
             "sidebarViews": {
@@ -147,7 +167,10 @@
                     "pattern": "^[a-z0-9.]{1,60}$"
                   }
                 },
-                "required": ["id", "title"]
+                "required": [
+                  "id",
+                  "title"
+                ]
               }
             },
             "toolbar": {
@@ -179,18 +202,29 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
                   }
                 },
-                "required": ["id", "title"],
+                "required": [
+                  "id",
+                  "title"
+                ],
                 "oneOf": [
                   {
-                    "required": ["command"],
+                    "required": [
+                      "command"
+                    ],
                     "not": {
-                      "required": ["view"]
+                      "required": [
+                        "view"
+                      ]
                     }
                   },
                   {
-                    "required": ["view"],
+                    "required": [
+                      "view"
+                    ],
                     "not": {
-                      "required": ["command"]
+                      "required": [
+                        "command"
+                      ]
                     }
                   }
                 ]
@@ -217,7 +251,11 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
                   }
                 },
-                "required": ["id", "title", "command"]
+                "required": [
+                  "id",
+                  "title",
+                  "command"
+                ]
               }
             },
             "liveSources": {
@@ -237,7 +275,10 @@
                     "maxLength": 60
                   },
                   "kind": {
-                    "enum": ["pullRequests", "documents"]
+                    "enum": [
+                      "pullRequests",
+                      "documents"
+                    ]
                   },
                   "site": {
                     "type": "string",
@@ -245,7 +286,11 @@
                     "maxLength": 200
                   }
                 },
-                "required": ["id", "name", "kind"]
+                "required": [
+                  "id",
+                  "name",
+                  "kind"
+                ]
               }
             },
             "themes": {
@@ -274,7 +319,11 @@
                     }
                   }
                 },
-                "required": ["id", "name", "colors"]
+                "required": [
+                  "id",
+                  "name",
+                  "colors"
+                ]
               }
             }
           },
@@ -310,7 +359,13 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["manifestVersion", "id", "name", "version", "apiVersion"],
+      "required": [
+        "manifestVersion",
+        "id",
+        "name",
+        "version",
+        "apiVersion"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -362,7 +417,12 @@
                 "maxLength": 300
               },
               "type": {
-                "enum": ["text", "secret", "toggle", "choice"]
+                "enum": [
+                  "text",
+                  "secret",
+                  "toggle",
+                  "choice"
+                ]
               },
               "default": {},
               "options": {
@@ -383,11 +443,18 @@
                       "maxLength": 60
                     }
                   },
-                  "required": ["value", "title"]
+                  "required": [
+                    "value",
+                    "title"
+                  ]
                 }
               }
             },
-            "required": ["key", "title", "type"]
+            "required": [
+              "key",
+              "title",
+              "type"
+            ]
           }
         },
         "contributes": {
@@ -427,7 +494,10 @@
                     "const": "page"
                   }
                 },
-                "required": ["id", "title"]
+                "required": [
+                  "id",
+                  "title"
+                ]
               }
             },
             "sidebarViews": {
@@ -451,7 +521,10 @@
                     "pattern": "^[a-z0-9.]{1,60}$"
                   }
                 },
-                "required": ["id", "title"]
+                "required": [
+                  "id",
+                  "title"
+                ]
               }
             },
             "toolbar": {
@@ -483,18 +556,29 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
                   }
                 },
-                "required": ["id", "title"],
+                "required": [
+                  "id",
+                  "title"
+                ],
                 "oneOf": [
                   {
-                    "required": ["command"],
+                    "required": [
+                      "command"
+                    ],
                     "not": {
-                      "required": ["view"]
+                      "required": [
+                        "view"
+                      ]
                     }
                   },
                   {
-                    "required": ["view"],
+                    "required": [
+                      "view"
+                    ],
                     "not": {
-                      "required": ["command"]
+                      "required": [
+                        "command"
+                      ]
                     }
                   }
                 ]
@@ -521,7 +605,11 @@
                     "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
                   }
                 },
-                "required": ["id", "title", "command"]
+                "required": [
+                  "id",
+                  "title",
+                  "command"
+                ]
               }
             },
             "liveSources": {
@@ -541,7 +629,10 @@
                     "maxLength": 60
                   },
                   "kind": {
-                    "enum": ["pullRequests", "documents"]
+                    "enum": [
+                      "pullRequests",
+                      "documents"
+                    ]
                   },
                   "site": {
                     "type": "string",
@@ -549,7 +640,11 @@
                     "maxLength": 200
                   }
                 },
-                "required": ["id", "name", "kind"]
+                "required": [
+                  "id",
+                  "name",
+                  "kind"
+                ]
               }
             },
             "themes": {
@@ -578,7 +673,11 @@
                     }
                   }
                 },
-                "required": ["id", "name", "colors"]
+                "required": [
+                  "id",
+                  "name",
+                  "colors"
+                ]
               }
             }
           },
@@ -599,7 +698,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "browser.read"
@@ -607,7 +709,12 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "profile", "window", "private"],
+                    "required": [
+                      "type",
+                      "profile",
+                      "window",
+                      "private"
+                    ],
                     "properties": {
                       "type": {
                         "const": "browser"
@@ -632,7 +739,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "browser.mutate"
@@ -640,7 +750,12 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "profile", "window", "private"],
+                    "required": [
+                      "type",
+                      "profile",
+                      "window",
+                      "private"
+                    ],
                     "properties": {
                       "type": {
                         "const": "browser"
@@ -665,7 +780,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "page.control"
@@ -673,7 +791,12 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "profile", "window", "private"],
+                    "required": [
+                      "type",
+                      "profile",
+                      "window",
+                      "private"
+                    ],
                     "properties": {
                       "type": {
                         "const": "browser"
@@ -698,7 +821,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "network"
@@ -706,7 +832,10 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "origin"],
+                    "required": [
+                      "type",
+                      "origin"
+                    ],
                     "properties": {
                       "type": {
                         "const": "origin"
@@ -723,7 +852,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "files"
@@ -731,7 +863,11 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "name", "access"],
+                    "required": [
+                      "type",
+                      "name",
+                      "access"
+                    ],
                     "properties": {
                       "type": {
                         "const": "root"
@@ -741,7 +877,11 @@
                         "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
                       },
                       "access": {
-                        "enum": ["read", "write", "watch"]
+                        "enum": [
+                          "read",
+                          "write",
+                          "watch"
+                        ]
                       }
                     }
                   }
@@ -750,7 +890,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "processes"
@@ -758,7 +901,11 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "path", "trusted"],
+                    "required": [
+                      "type",
+                      "path",
+                      "trusted"
+                    ],
                     "properties": {
                       "type": {
                         "const": "executable"
@@ -778,7 +925,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "clipboard"
@@ -786,13 +936,19 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "access"],
+                    "required": [
+                      "type",
+                      "access"
+                    ],
                     "properties": {
                       "type": {
                         "const": "clipboard"
                       },
                       "access": {
-                        "enum": ["read", "write"]
+                        "enum": [
+                          "read",
+                          "write"
+                        ]
                       }
                     }
                   }
@@ -801,7 +957,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "secrets"
@@ -809,7 +968,10 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "name"],
+                    "required": [
+                      "type",
+                      "name"
+                    ],
                     "properties": {
                       "type": {
                         "const": "named"
@@ -826,7 +988,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "workers"
@@ -834,7 +999,10 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "name"],
+                    "required": [
+                      "type",
+                      "name"
+                    ],
                     "properties": {
                       "type": {
                         "const": "named"
@@ -851,7 +1019,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "shortcuts"
@@ -859,7 +1030,10 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "name"],
+                    "required": [
+                      "type",
+                      "name"
+                    ],
                     "properties": {
                       "type": {
                         "const": "named"
@@ -876,7 +1050,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "scope"],
+                "required": [
+                  "kind",
+                  "scope"
+                ],
                 "properties": {
                   "kind": {
                     "const": "ui.replace"
@@ -884,7 +1061,103 @@
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["type", "name"],
+                    "required": [
+                      "type",
+                      "name"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "named"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "scope"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "hooks.register"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "named"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "scope"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "tools.register"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "named"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "scope"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "tools.call"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "name"
+                    ],
                     "properties": {
                       "type": {
                         "const": "named"

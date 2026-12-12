@@ -13,6 +13,32 @@
     "error": "unsupported_api"
   },
   {
+    "method": "events.subscribe",
+    "capability": {
+      "kind": "browser.read",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "events.since",
+    "capability": {
+      "kind": "browser.read",
+      "scope": {
+        "type": "browser",
+        "profile": "current",
+        "window": "current",
+        "private": false
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
     "method": "browser.mutate",
     "capability": {
       "kind": "browser.mutate",
@@ -121,6 +147,39 @@
     "method": "ui.replace",
     "capability": {
       "kind": "ui.replace",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "hooks.register",
+    "capability": {
+      "kind": "hooks.register",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "tools.register",
+    "capability": {
+      "kind": "tools.register",
+      "scope": {
+        "type": "named",
+        "name": "example"
+      }
+    },
+    "error": "unsupported_api"
+  },
+  {
+    "method": "tools.call",
+    "capability": {
+      "kind": "tools.call",
       "scope": {
         "type": "named",
         "name": "example"

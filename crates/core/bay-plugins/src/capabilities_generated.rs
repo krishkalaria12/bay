@@ -26,6 +26,12 @@ pub enum CapabilityKind {
     Shortcuts,
     #[serde(rename = "ui.replace")]
     UiReplace,
+    #[serde(rename = "hooks.register")]
+    HooksRegister,
+    #[serde(rename = "tools.register")]
+    ToolsRegister,
+    #[serde(rename = "tools.call")]
+    ToolsCall,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
@@ -80,6 +86,9 @@ impl CapabilityKind {
             Self::Workers => "named",
             Self::Shortcuts => "named",
             Self::UiReplace => "named",
+            Self::HooksRegister => "named",
+            Self::ToolsRegister => "named",
+            Self::ToolsCall => "named",
         }
     }
 }
@@ -88,7 +97,7 @@ impl CapabilityKind {
         match self {
             Self::BrowserRead => "Read browser data",
             Self::BrowserMutate => "Change browser data",
-            Self::PageControl => "Control pages",
+            Self::PageControl => "Read signed-in page content and perform actions as you",
             Self::Network => "Send network requests",
             Self::Files => "Access a named file root",
             Self::Processes => "Run a trusted executable with its own authority",
@@ -97,6 +106,9 @@ impl CapabilityKind {
             Self::Workers => "Run workers",
             Self::Shortcuts => "Register shortcuts",
             Self::UiReplace => "Replace a UI slot or window root",
+            Self::HooksRegister => "Register a named browser hook",
+            Self::ToolsRegister => "Offer a named plugin tool",
+            Self::ToolsCall => "Call a named tool of another plugin",
         }
     }
 }

@@ -4,21 +4,35 @@
     "scope": "browser",
     "description": "Read browser data",
     "method": "browser.snapshot",
-    "available": false
+    "available": true
+  },
+  {
+    "kind": "browser.read",
+    "scope": "browser",
+    "description": "Read browser data",
+    "method": "events.subscribe",
+    "available": true
+  },
+  {
+    "kind": "browser.read",
+    "scope": "browser",
+    "description": "Read browser data",
+    "method": "events.since",
+    "available": true
   },
   {
     "kind": "browser.mutate",
     "scope": "browser",
     "description": "Change browser data",
     "method": "browser.mutate",
-    "available": false
+    "available": true
   },
   {
     "kind": "page.control",
     "scope": "browser",
-    "description": "Control pages",
+    "description": "Read signed-in page content and perform actions as you",
     "method": "page.control",
-    "available": false
+    "available": true
   },
   {
     "kind": "network",
@@ -75,5 +89,26 @@
     "description": "Replace a UI slot or window root",
     "method": "ui.replace",
     "available": false
+  },
+  {
+    "kind": "hooks.register",
+    "scope": "named",
+    "description": "Register a named browser hook",
+    "method": "hooks.register",
+    "available": true
+  },
+  {
+    "kind": "tools.register",
+    "scope": "named",
+    "description": "Offer a named plugin tool",
+    "method": "tools.register",
+    "available": true
+  },
+  {
+    "kind": "tools.call",
+    "scope": "named",
+    "description": "Call a named tool of another plugin",
+    "method": "tools.call",
+    "available": true
   }
 ]

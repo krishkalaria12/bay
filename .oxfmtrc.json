@@ -7,6 +7,10 @@
     "engine/**",
     "**/*.md",
     "packages/mobile-pagescripts/resources/**",
-    "crates/ui/bay-widgets/assets/lucide-symbols.json"
+    "crates/ui/bay-widgets/assets/lucide-symbols.json",
+    "packages/plugin-sdk/index.d.ts",
+    "packages/plugin-sdk/manifest.schema.json",
+    "packages/plugin-sdk/host-methods.json",
+    "packages/plugin-sdk/denial-fixtures.json"
   ]
 }

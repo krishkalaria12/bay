@@ -36,3 +36,26 @@ void network;
 // @ts-expect-error v1 must not acquire v2 access through the legacy runtime
 const legacy: Manifest = { manifestVersion: 1, id: "example", name: "Example", version: "1", capabilities: [] };
 void legacy;
+
+bay.commands.on("pin-active", async () => {
+  const { window, profile } = await bay.browser.snapshot();
+  if (window.activeTabId) {
+    await bay.browser.mutate({ action: "pin", tabId: window.activeTabId, pinned: true, windowId: window.id, profileId: profile.id });
+    const { session } = await bay.page.control({ action: "attach", tabId: window.activeTabId });
+    const { text } = await bay.page.control({ action: "snapshot", tabId: window.activeTabId, session });
+    await bay.tools.call("example", "index", { text });
+  }
+});
+bay.events.on("browser.changed", (event) => event.name);
+bay.tools.register("echo", (args) => args);
+bay.settings.onChange((settings) => settings.enabled);
+bay.hooks.on("example", () => null);
+
+// @ts-expect-error desktop mutations require both scope IDs
+bay.browser.mutate({ action: "close", tabId: "tab" });
+// @ts-expect-error operations after attachment require a session
+bay.page.control({ action: "snapshot", tabId: "tab" });
+// @ts-expect-error there is no arbitrary engine dispatch
+bay.page.control({ action: "Runtime.evaluate", tabId: "tab", session: "id" });
+// @ts-expect-error tools exchange JSON
+bay.tools.call("owner", "tool", () => null);
