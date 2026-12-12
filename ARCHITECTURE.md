@@ -129,7 +129,10 @@ bay-app, bay-library and bay-platform also exercise engine-free modules directly
 ## Plugin runtime integration
 
 - **bay-plugins** validates manifests, grants and protocol messages. **bay-runtime** stages approved
-  installs, supervises plugin processes and checks browser actions against the store.
+  installs, supervises plugin processes and checks browser actions against the store. Each generation owns
+  its disk grants, network streams, local programs, workers and timers through `plugin_resources`.
+  The bundled CLI runs the network transport in a helper process so HTTP and async runtime dependencies
+  stay in the tools layer. It receives approved requests over private pipes.
 - **bay-script-engine** runs v2 JavaScript in a child process and shares TypeScript transformation
   with the CLI. Browser access goes through requests to the parent.
 - **bay-app** connects plugin requests to the active window and engine in `src/plugins`.

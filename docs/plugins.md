@@ -131,12 +131,14 @@ Browser read, mutation and page control are separate declarations. Browser scope
 require an explicit private-access boolean. Other scopes name network origins, file roots and operations, trusted
 executables, clipboard operations, secrets, workers, shortcuts or UI replacement targets. A process request must
 say `trusted: true`. This records the request for executable authority; it does not promise a process sandbox.
-Only the browser, page, hook and tool APIs below have desktop implementations. Private scopes are currently refused.
-Network, filesystem, process, worker, secret, clipboard and UI replacement capabilities remain reserved.
+Bay asks separately before granting process trust. A program can use your account’s files and network
+outside the plugin API. Re-add plugins with older process declarations to review this authority.
+See [Local data, streams and background work](plugins/resources.md) for the resource APIs.
+Private browsing scopes, shortcuts and UI replacement are unavailable.
 
 [`packages/plugin-sdk/contract.json`](../packages/plugin-sdk/contract.json) is the declaration source. Run
 `python3 packages/plugin-sdk/generate.py` to regenerate the editor schema, TypeScript declarations, Rust types,
-reserved host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
+host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
 The generated catalog marks availability per method. The schema helps editors; `bay plugins check` remains the authoritative
 static validator, including contribution references and canonical origin checks.
 
@@ -166,7 +168,7 @@ Reload starts a new generation. Safe Mode stops every plugin while preserving en
   Busy subscribers receive a coalesced notification. `await bay.events.since(cursor)` returns up to 64
   invalidations. On expiry, restart or first use, `resync` requests a new snapshot. Store the returned cursor.
   The journal retains no history text, page addresses or profile files. Deleting history clears the affected
-  process and starts fresh. Deleting a profile discards its process state.
+  process and starts fresh. Deleting a profile also removes its profile-scoped storage and files.
 - Manifest commands appear in the command bar and can be referenced by tab menu items. Register with
   `bay.commands.on(id, handler)`. Settings changes go to `bay.settings.onChange`. V2 secret fields return
   null. Use `bay.liveSources.on` for live folders. Existing v1 installations keep their original sandbox.
@@ -186,8 +188,11 @@ Reload starts a new generation. Safe Mode stops every plugin while preserving en
 Run `bay plugins test docs/plugins/v2-scratch` from the repository root. The example logs `Answer 42`.
 The command validates the package, captures the exact JavaScript entry used in its digest and sends only those
 bytes to a fresh QuickJS process. It neither installs the plugin nor changes approvals. Use a self-contained
-JavaScript module. There is no import resolver, browser bridge, network API, filesystem API or timer.
-Declared capabilities grant no access here. The child runs with a cleared environment in a temporary directory.
+JavaScript module. The frozen `bay` bridge supports disposable storage, private files and simulated folder
+selection, clipboard and secrets. It checks the manifest grants. The initial module simulates a user gesture
+and the folder callback runs without one. The scratch profile disappears when the command exits.
+Real browser access, network, processes, timers and workers are unavailable. The child runs with a cleared
+environment in a temporary directory. Plugins with secret access have their logs and custom errors suppressed.
 This prototype has no OS-level sandbox. Use it for development with code you trust.
 
 The JSON report includes logs, an error or null, elapsed milliseconds, and QuickJS heap usage at the end of the
@@ -195,7 +200,7 @@ run. The command exits with status 1 on failure. Package or process failures go 
 top-level await fails immediately when there are no runnable jobs. Ctrl-C cancels the child.
 
 Initial limits are 1 MiB of source, a 16 MiB QuickJS heap, a 512 KiB JavaScript stack, a 250 ms execution
-budget and a two-second parent timeout for the exchange. The parent accepts one reply up to 128 KiB.
+budget and a two-second parent timeout for the exchange. The final report is limited to 128 KiB.
 The runner drops messages longer than 512 bytes or beyond 32 lines and marks the report as truncated.
 These are development defaults. The heap limit does not cap total process memory.
 
