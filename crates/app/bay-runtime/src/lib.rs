@@ -54,6 +54,7 @@ pub mod peek_motion;
 pub mod plugin_browser;
 pub mod plugin_host;
 pub mod plugin_install;
+pub mod plugin_net;
 pub mod plugin_policy;
 pub mod plugin_process;
 pub mod plugins_pane;

@@ -61,6 +61,8 @@ if [ "$distribution" = 1 ]; then
   cargo_args+=(--config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
 fi
 (cd "$workspace" && cargo "${cargo_args[@]}")
+# The trusted plugin broker shares the CLI's TLS stack. Never look for a command on PATH.
+(cd "$workspace" && cargo build -p bay-cli --bin bay --profile "$profile" --locked)
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
 binary="$workspace/target/$target_dir/bay-gpui"
 
@@ -77,6 +79,7 @@ contents="$app/Contents"
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 cp "$binary" "$contents/MacOS/$executable"
+cp "$workspace/target/$target_dir/bay" "$contents/MacOS/bay-plugin-network"
 cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)
@@ -144,6 +147,7 @@ else
   rm -f "$contents/Resources/bay-cli.sha256"
 fi
 
+codesign --force --sign - "$contents/MacOS/bay-plugin-network"
 codesign --force --sign - "$contents/MacOS/$executable"
 codesign --force --sign - "$app"
 echo "$app"
