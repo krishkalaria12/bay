@@ -6,6 +6,7 @@ pub(crate) mod controls;
 mod focus_ring;
 mod host;
 mod motion_probe;
+mod note;
 mod panes;
 
 use bay_runtime::settings_nav::{Nav, item_of};
@@ -800,7 +801,7 @@ impl SettingsWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
-            contrast: crate::a11y::increase_contrast(),
+            contrast: crate::platform::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -1199,7 +1200,7 @@ impl Render for SettingsWindow {
                 .track_focus(&self.modal_focus)
                 .child(top)
         });
-        let caption_buttons = crate::caption::render_buttons(
+        let caption_buttons = crate::platform::caption::render_buttons(
             "settings",
             &theme,
             f32::from(window.viewport_size().width),
@@ -1254,7 +1255,7 @@ impl Render for SettingsWindow {
                             .h(px(TOOLBAR_HEIGHT))
                             .flex_none()
                             .px(px(14.))
-                            .pr(px(14. + crate::caption::room().right))
+                            .pr(px(14. + crate::platform::caption::room().right))
                             .flex()
                             .items_center()
                             .gap(px(12.))
@@ -1267,7 +1268,7 @@ impl Render for SettingsWindow {
                             })
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
-                                crate::caption::on_titlebar_right_click,
+                                crate::platform::caption::on_titlebar_right_click,
                             )
                             .child(self.back_forward(&theme, cx))
                             .child(

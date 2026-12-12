@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use crate::platform::services;
+use crate::services;
 use futures::{StreamExt, channel::mpsc};
 use gpui::App;
 use serde_json::{Value, json};

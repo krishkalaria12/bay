@@ -209,7 +209,7 @@ pub(super) fn general(
     ];
     if crate::updates::state(cx).available {
         out.extend([
-        crate::tidy::note::header(
+        crate::settings::note::header(
             theme,
             "Downloads",
             "Apple's on-device model writes the new names. Nothing leaves this Mac.",

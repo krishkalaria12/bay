@@ -980,6 +980,7 @@ dependencies = [
  "bay-runtime",
  "bay-secrets",
  "bay-state",
+ "bay-theme",
  "bay-widgets",
  "futures",
  "gpui",

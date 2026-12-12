@@ -80,7 +80,7 @@ impl ImportWindow {
 
     fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
-            contrast: crate::a11y::increase_contrast(),
+            contrast: crate::platform::a11y::increase_contrast(),
             app_dark: matches!(
                 window.appearance(),
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -167,7 +167,7 @@ impl Render for ImportWindow {
             Step::Done => self.done(&theme, cx),
         };
         let error = self.flow.read(cx).error.clone();
-        let caption_buttons = crate::caption::render_buttons(
+        let caption_buttons = crate::platform::caption::render_buttons(
             "import",
             &theme,
             f32::from(window.viewport_size().width),
@@ -257,7 +257,7 @@ impl Render for ImportWindow {
                     })
                     .on_mouse_down(
                         gpui::MouseButton::Right,
-                        crate::caption::on_titlebar_right_click,
+                        crate::platform::caption::on_titlebar_right_click,
                     ),
             )
             .children(caption_buttons)

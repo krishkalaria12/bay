@@ -288,8 +288,7 @@ pub fn sync_caption(
         if unchanged {
             return;
         }
-        let Some(chrome) = crate::platform::chromium::registered_window(window.window_handle())
-        else {
+        let Some(chrome) = crate::chromium::registered_window(window.window_handle()) else {
             return;
         };
         let native_id = chrome.id().to_owned();

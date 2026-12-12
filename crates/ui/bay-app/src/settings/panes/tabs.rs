@@ -101,7 +101,7 @@ pub(super) fn tabs(
                 ),
             ],
         ),
-        crate::tidy::note::header(
+        crate::settings::note::header(
             theme,
             "Tab groups",
             "Apple's on-device model sorts your tabs by topic. Nothing leaves this Mac.",

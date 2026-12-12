@@ -304,7 +304,10 @@ pub fn render(
                         window.start_window_move();
                     }
                 })
-                .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    crate::platform::caption::on_titlebar_right_click,
+                )
                 .children(header_el)
                 .children(field_el),
         )
@@ -378,7 +381,7 @@ fn header_tools(
         (live, has_page, tab, history)
     };
     let top = LIGHTS_Y - BUTTON / 2.;
-    let room = crate::caption::room();
+    let room = crate::platform::caption::room();
     let leading = if right {
         EDGE + BUTTON / 2.
     } else if room.left > 0. {

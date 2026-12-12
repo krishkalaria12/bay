@@ -5,13 +5,11 @@
 //! `platform`); UI modules call capability adapters selected for each desktop, and `host_hooks` gives it the app's
 //! callbacks.
 
-mod a11y;
 mod adaptive_dark;
 mod app;
 mod ask;
 mod boosts;
 mod calendar;
-mod caption;
 mod capture;
 mod card;
 mod change_probe;

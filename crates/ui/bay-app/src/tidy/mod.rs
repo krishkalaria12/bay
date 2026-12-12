@@ -4,12 +4,12 @@
 
 pub mod divider;
 pub mod downloads;
-pub mod note;
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use crate::platform::services;
+use crate::platform::tidy::model_status;
 use bay_runtime::tidy_tabs::{self, MINIMUM_RUN_MS, ModelStatus, Outcome, TidyTabs};
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
@@ -42,14 +42,6 @@ pub fn shell() -> Option<Entity<Shell>> {
 /// A service's answer.
 pub async fn ask(name: &str, args: Value) -> Value {
     services::answer(name, args).await
-}
-
-/// Where the Mac's model stands now: Apple Intelligence can be turned on, or finish downloading, while Bay runs.
-pub fn model_status() -> ModelStatus {
-    if !crate::platform::capabilities::CURRENT.on_device_model {
-        return ModelStatus::Unavailable;
-    }
-    ModelStatus::parse(&services::ask("tidyTabs.status", &json!({})))
 }
 
 /// Tidy Tabs, from the divider, the menus and the command bar (runTidyTabs): sorts the loose tabs of the window's space,

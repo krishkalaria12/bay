@@ -36,7 +36,7 @@ fn leading_room(floating: bool) -> f32 {
     if floating {
         return 8.;
     }
-    let room = crate::caption::room();
+    let room = crate::platform::caption::room();
     if cfg!(target_os = "macos") {
         LIGHTS_ROOM + 8.
     } else if room.left > 0. {
@@ -50,7 +50,7 @@ fn trailing_caption_room(floating: bool) -> f32 {
     if floating {
         0.
     } else {
-        crate::caption::room().right
+        crate::platform::caption::room().right
     }
 }
 
@@ -196,7 +196,10 @@ fn render_in(
                 window.start_window_move();
             }
         })
-        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
+        .on_mouse_down(
+            MouseButton::Right,
+            crate::platform::caption::on_titlebar_right_click,
+        )
         .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
         .child(
             div()

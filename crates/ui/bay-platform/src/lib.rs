@@ -12,6 +12,10 @@ pub mod adoption;
 pub mod hooks;
 pub mod hosted;
 
+// The window chrome every desktop draws: its accessibility settings, and the Windows/Linux caption buttons.
+pub mod a11y;
+pub mod caption;
+
 // Native capabilities the app's features use, one module each. Each module re-exports the macOS engine's items
 // unchanged on macOS; Windows/Linux implement the same items over the Chromium host's services.
 pub mod about;
@@ -42,6 +46,7 @@ pub mod privacy;
 pub mod prompts;
 pub mod services;
 pub mod site;
+pub mod tidy;
 pub mod webkit;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]

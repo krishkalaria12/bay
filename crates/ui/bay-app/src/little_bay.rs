@@ -383,7 +383,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             })
         }
     });
-    let room = crate::caption::room();
+    let room = crate::platform::caption::room();
     let field_left = if cfg!(target_os = "macos") {
         FIELD_LEFT
     } else if room.left > 0. {
@@ -405,7 +405,10 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
                 window.start_window_move();
             }
         })
-        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
+        .on_mouse_down(
+            MouseButton::Right,
+            crate::platform::caption::on_titlebar_right_click,
+        )
         .child(
             div()
                 .absolute()

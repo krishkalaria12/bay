@@ -102,7 +102,7 @@ pub fn window_theme(
     cx: &App,
 ) -> std::rc::Rc<Theme> {
     let look = bay_theme::LookInputs {
-        contrast: crate::a11y::increase_contrast(),
+        contrast: crate::platform::a11y::increase_contrast(),
         app_dark: matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark

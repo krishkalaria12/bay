@@ -470,7 +470,10 @@ impl Render for LibrarySidebar {
                             window.start_window_move();
                         }
                     })
-                    .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click),
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        crate::platform::caption::on_titlebar_right_click,
+                    ),
             )
             .child(rail)
             .child(list)

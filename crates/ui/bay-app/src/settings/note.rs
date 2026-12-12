@@ -41,7 +41,7 @@ pub fn header(
     cx: &mut App,
 ) -> AnyElement {
     read_again(cx);
-    let (note, link) = model_note(super::model_status(), available, fallback);
+    let (note, link) = model_note(crate::platform::tidy::model_status(), available, fallback);
     let description = if link {
         let range = note.len()..note.len() + LINK.len();
         let style = HighlightStyle {

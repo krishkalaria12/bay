@@ -61,7 +61,7 @@ impl CardLayout {
         let clear_lights =
             leading && !self.tab_layout_top && !strip && (!self.sidebar_open || self.sidebar_right);
         let caption_end = trailing && !strip && (!self.sidebar_open || !self.sidebar_right);
-        let room = crate::caption::room();
+        let room = crate::platform::caption::room();
         let offset = if clear_lights {
             if cfg!(target_os = "macos") {
                 TRAFFIC_LIGHTS_OFFSET
@@ -779,7 +779,10 @@ fn toolbar_bar(
                 window.start_window_move();
             }
         })
-        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click)
+        .on_mouse_down(
+            MouseButton::Right,
+            crate::platform::caption::on_titlebar_right_click,
+        )
         .child(
             div()
                 .size_full()

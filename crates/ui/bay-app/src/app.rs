@@ -233,8 +233,8 @@ pub(crate) fn launch() {
     }
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
-        crate::a11y::start(cx);
-        crate::caption::start(cx);
+        crate::platform::a11y::start(cx);
+        crate::platform::caption::start(cx);
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);
@@ -2246,7 +2246,7 @@ impl Shell {
             // its key bindings and text fields, as the keyboard does (and never into another app).
             changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
-                    "a11y" => Some(Ok(crate::a11y::dev(command, cx))),
+                    "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))

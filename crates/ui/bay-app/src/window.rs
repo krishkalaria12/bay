@@ -155,7 +155,7 @@ impl BrowserWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|view, _| {
-            crate::caption::forget(&view.id);
+            crate::platform::caption::forget(&view.id);
             if view.switcher.is_some() {
                 switcher::capture(false);
             }
@@ -833,7 +833,7 @@ impl BrowserWindow {
             ),
         };
         let look = LookInputs {
-            contrast: crate::a11y::increase_contrast(),
+            contrast: crate::platform::a11y::increase_contrast(),
             app_dark: dark,
             ..Default::default()
         };
@@ -1130,7 +1130,7 @@ impl Render for BrowserWindow {
         let panel_room = if fullscreen_page { 0. } else { panel_room };
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
-        let caption_layout = crate::caption::layout();
+        let caption_layout = crate::platform::caption::layout();
         let page_corner_left = !tab_layout_top && address_in_sidebar && (right || !sidebar_open);
         let page_corner_right = !tab_layout_top && address_in_sidebar && (!right || !sidebar_open);
         let caption_bar = !fullscreen_page
@@ -1138,7 +1138,7 @@ impl Render for BrowserWindow {
             && !caption_layout.is_empty()
             && ((page_corner_left && !caption_layout.left.is_empty())
                 || (page_corner_right && !caption_layout.right.is_empty()));
-        let caption_revealed = caption_bar && crate::caption::revealed(&self.id);
+        let caption_revealed = caption_bar && crate::platform::caption::revealed(&self.id);
         let caption_height = if small {
             crate::little_bay::BAR_HEIGHT
         } else if tab_layout_top && w_sidebar_open {
@@ -1179,7 +1179,7 @@ impl Render for BrowserWindow {
             .then(|| {
                 let shell = self.shell.clone();
                 let window_id = self.id.clone();
-                crate::caption::render_buttons(
+                crate::platform::caption::render_buttons(
                     &self.id,
                     &theme,
                     viewport_width,
@@ -1402,7 +1402,7 @@ impl Render for BrowserWindow {
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
             )
-            .on_key_down(crate::a11y::tab_navigation)
+            .on_key_down(crate::platform::a11y::tab_navigation)
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
@@ -1456,7 +1456,7 @@ impl Render for BrowserWindow {
                             })
                             .on_mouse_down(
                                 MouseButton::Right,
-                                crate::caption::on_titlebar_right_click,
+                                crate::platform::caption::on_titlebar_right_click,
                             ),
                     )
                 },
@@ -1485,7 +1485,10 @@ impl Render for BrowserWindow {
                                 window.start_window_move();
                             }
                         })
-                        .on_mouse_down(MouseButton::Right, crate::caption::on_titlebar_right_click),
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            crate::platform::caption::on_titlebar_right_click,
+                        ),
                 )
             })
             .children(caption_buttons)

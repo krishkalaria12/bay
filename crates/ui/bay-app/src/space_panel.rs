@@ -1085,7 +1085,7 @@ impl Render for SpacePanel {
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
             );
             let look = bay_theme::LookInputs {
-                contrast: crate::a11y::increase_contrast(),
+                contrast: crate::platform::a11y::increase_contrast(),
                 app_dark: dark,
                 preview: self.preview(),
             };
