@@ -2,7 +2,6 @@
 //! instead of as a tab of its own. The peek's page is a tab no list holds, marked `peek_of` its opener. Closing it
 //! throws it away; keeping it lists it after its opener; splitting it pairs it with its opener. One per window.
 
-use super::model::{TabList, pinned_first};
 use super::{
     Browser, CreateWindow, LinkDestination, OpenPane, SplitSide, TabLive, matching_link_rule,
     normalize_external_link_rules,
@@ -191,22 +190,15 @@ impl Browser {
             .get(window_id)
             .filter(|p| self.tabs.contains_key(&p.tab_id))
             .cloned()?;
-        let mut tab = self.tabs[&peek.tab_id].clone();
-        tab.peek_of = None;
+        self.tabs[&peek.tab_id].peek_of = None;
+        let tab = &self.tabs[&peek.tab_id];
         let key = self.space_list_key(&tab.space_id);
-        let mut list = TabList {
-            key: key.clone(),
-            tab_ids: self.list_ids(&key).to_vec(),
-        };
-        self.tabs.insert(tab.id.clone(), tab.clone());
-        let at = self.insertion_index(&list, &tab, background);
-        list.tab_ids
-            .insert(at.min(list.tab_ids.len()), tab.id.clone());
+        let at = self.insertion_index(self.list_ids(&key), tab, background);
+        let opener = tab.opener_id.clone();
         self.peeks.remove(window_id);
-        list.tab_ids = pinned_first(&list.tab_ids, &self.tabs);
-        self.set_list(list);
-        if let Some(opener) = &tab.opener_id {
-            self.group_with_opener(&tab.id, opener, background);
+        self.insert_tab_id(key, at, peek.tab_id.clone());
+        if let Some(opener) = opener {
+            self.group_with_opener(&peek.tab_id, &opener, background);
         }
         Some(peek)
     }

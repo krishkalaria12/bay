@@ -142,30 +142,37 @@ impl Browser {
 
     /// A tab shown with an address and no page yet loads it (runtime/tabCommands.ts wakeTab).
     pub fn wake_tab(&mut self, id: &str) {
-        let Some(mut t) = self.tabs.get(id).cloned() else {
-            return;
-        };
-        if t.url.is_empty() || t.navigation.is_some() || t.adopt_id.is_some() {
+        let Some(tab) = self.tabs.get(id) else { return };
+        if tab.url.is_empty() || tab.is_loaded() {
             return;
         }
-        super::model::wake(self, &mut t);
-        let patch = TabPatch {
-            navigation: Some(t.navigation),
-            adopt_id: Some(t.adopt_id),
-            wake_adopt_id: Some(t.wake_adopt_id),
-            ..Default::default()
-        };
-        self.update_tab(id, patch, None);
+        if tab.wake_adopt_id.is_some() {
+            let tab = &mut self.tabs[id];
+            tab.adopt_id = tab.wake_adopt_id.take();
+        } else {
+            let navigation = self.navigation_to(&tab.url, false);
+            self.tabs[id].navigation = Some(navigation);
+        }
     }
 
     /// Every pane a window shows loads, not only its shown tab (TabPageCard's panes effect): a split's other tabs,
     /// restored or created without a page, get theirs when the split shows.
     pub fn wake_shown_panes(&mut self) {
+        if self.splits.is_empty() {
+            return;
+        }
         let panes: Vec<(String, String)> = self
             .windows
             .keys()
             .filter_map(|w| Some((w, self.split_of(self.active_tab_id_ref(w, None)?)?)))
-            .flat_map(|(window, split)| split.tab_ids.iter().map(|id| (window.clone(), id.clone())))
+            .flat_map(|(window, split)| split.tab_ids.iter().map(move |id| (window, id)))
+            .filter(|(_, id)| {
+                self.tabs.get(*id).is_some_and(|tab| {
+                    !self.windows.contains_key(&tab.window_id)
+                        || (!tab.url.is_empty() && !tab.is_loaded())
+                })
+            })
+            .map(|(window, id)| (window.clone(), id.clone()))
             .collect();
         for (window, id) in panes {
             if let Some(tab) = self.tabs.get_mut(&id)
@@ -189,20 +196,20 @@ impl Browser {
             && (matches!(patch.navigation, Some(Some(_)))
                 || matches!(patch.adopt_id, Some(Some(_)))
                 || url_changes);
-        let mut next = tab.clone();
-        if url_changes {
-            let url = patch.url.clone().unwrap_or_default();
+        // Only a URL change needs the old page and the rest of the store
+        // together (site mutes and pinned destinations).
+        if let Some(url) = patch.url.as_deref().filter(|_| url_changes) {
+            let mut next = tab.clone();
             if tab.url.split('#').next() != url.split('#').next() {
                 next.favicon = None;
             }
-            self.on_url_change(&mut next, &url);
+            self.on_url_change(&mut next, url);
+            self.tabs[id] = next;
         }
-        apply(&mut next, patch);
+        let tab = &mut self.tabs[id];
+        apply(tab, patch);
         if supersedes {
-            next.wake_adopt_id = None;
-        }
-        if next != *tab {
-            self.tabs.insert(id.to_owned(), next);
+            tab.wake_adopt_id = None;
         }
         if let Some(live) = live {
             self.update_live(id, live);
