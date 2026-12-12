@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use rquickjs::promise::{PromiseHookType, PromiseState};
 use rquickjs::{Context, Ctx, Function, Module, Persistent, Promise, Runtime};
 use serde_json::{Value, json};
 
@@ -154,6 +155,20 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
             channel.deadline = deadline;
         }
         runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        // A dormant continuation could otherwise be resumed under a later user gesture.
+        // Retain a bounded set until the job queue drains, including promises detached
+        // from the return value. Never carry a pending promise into another invocation.
+        const MAX_PROMISES: usize = 4096;
+        let promises = Rc::new(RefCell::new(Vec::new()));
+        let created = promises.clone();
+        runtime.set_promise_hook(Some(Box::new(move |ctx, event, value, _| {
+            if matches!(event, PromiseHookType::Init) {
+                let mut list = created.borrow_mut();
+                if list.len() <= MAX_PROMISES {
+                    list.push(Persistent::save(&ctx, value));
+                }
+            }
+        })));
         let mut fatal = false;
         let result = context.with(|ctx| -> Result<Value, String> {
             let promise = if starting {
@@ -200,6 +215,23 @@ fn run(input: impl BufRead + 'static, output: impl Write + 'static) -> io::Resul
             }
             serde_json::from_str(&result).map_err(|_| "invalid plugin result".into())
         });
+        runtime.set_promise_hook(None);
+        let unfinished = context.with(|ctx| {
+            let mut list = promises.borrow_mut();
+            list.len() > MAX_PROMISES
+                || list.drain(..).any(|value| {
+                    value.restore(&ctx).map_or(true, |v| {
+                        v.as_promise()
+                            .is_some_and(|p| matches!(p.state(), PromiseState::Pending))
+                    })
+                })
+        });
+        let result = if unfinished {
+            fatal = true;
+            result.and_then(|_| Err("unfinished or excessive asynchronous work".to_owned()))
+        } else {
+            result
+        };
         runtime.set_interrupt_handler(None);
         let mut channel = bridge.borrow_mut();
         if channel.failed {
@@ -435,5 +467,25 @@ mod tests {
             assert_eq!(replies.len(), 2);
             assert_eq!(replies[1]["error"], expected);
         }
+    }
+
+    #[test]
+    fn a_detached_promise_cannot_resume_with_another_turns_gesture() {
+        let replies = turns(
+            r#"
+          let release;
+          bay.commands.on("arm", () => {
+            new Promise(resolve => {release=resolve}).then(() => bay.browser.mutate({action:"close"}));
+          });
+          bay.commands.on("other", () => release());
+        "#,
+            &[
+                json!({"kind":"command","id":"arm"}),
+                json!({"kind":"command","id":"other"}),
+            ],
+        );
+        assert_eq!(replies.len(), 2);
+        assert!(replies[1]["error"].as_str().unwrap().contains("unfinished"));
+        assert!(replies.iter().all(|reply| reply.get("call").is_none()));
     }
 }
