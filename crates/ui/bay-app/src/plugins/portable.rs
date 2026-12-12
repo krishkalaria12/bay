@@ -203,7 +203,7 @@ pub(super) fn start(
     Ok(())
 }
 
-fn valid(id: &str, turn: &Turn) -> bool {
+pub(super) fn valid(id: &str, turn: &Turn) -> bool {
     with_live(id, turn.generation, |l| {
         l.portable.as_ref().is_some_and(|p| {
             p.host.is_current(turn)
@@ -402,10 +402,15 @@ async fn dispatch(
     })?;
     match method {
         "browser.snapshot" => cx.update(|cx| shell.read(cx).plugin_browser_snapshot()),
-        "browser.mutate" => {
-            cx.update(|cx| shell.update(cx, |s, cx| s.plugin_browser_mutate(args, cx)))
-        }
-        "page.control" => page::control(shell, id, turn.generation, args, cx).await,
+        "browser.mutate" => cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                if !valid(id, turn) || s.plugin_browser_scope()? != scope {
+                    return Err("Stale plugin action".into());
+                }
+                s.plugin_browser_mutate(args, cx)
+            })
+        }),
+        "page.control" => page::control(shell, id, turn, args, cx).await,
         "events.subscribe" if name == "browser.changed" => {
             let snapshot = cx.update(|cx| shell.read(cx).plugin_browser_snapshot())?;
             instance(id, turn, |p| {

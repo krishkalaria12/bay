@@ -4,6 +4,7 @@
 mod policy;
 
 use crate::app::Shell;
+use bay_runtime::plugin_process::Turn;
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use gpui::{App, AsyncApp, Entity};
@@ -49,7 +50,13 @@ fn expression(action: &Action<'_>, target: &Target, origin: Option<f64>) -> Resu
         _ => return Err("Unsupported engine operation".into()),
     };
     // The renderer may receive this after a reload, even at the exact same URL.
-    let expires = (SystemTime::now() + DEADLINE)
+    // Once committed to the renderer a click cannot be recalled. Refuse delayed execution.
+    let ttl = if matches!(action, Action::Click(_) | Action::Scroll(_)) {
+        Duration::from_millis(50)
+    } else {
+        DEADLINE
+    };
+    let expires = (SystemTime::now() + ttl)
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Invalid system clock")?
         .as_millis();
@@ -87,12 +94,13 @@ fn result(action: &Action<'_>, target: &Target, reply: Value) -> Result<Value, S
 pub(super) async fn control(
     shell: &Entity<Shell>,
     plugin: &str,
-    generation: u64,
+    turn: &Turn,
     args: Value,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
+    let generation = turn.generation;
     let req = Request::parse(&args)?;
-    if !super::current(plugin, generation) {
+    if !super::portable::valid(plugin, turn) {
         return Err(STALE.into());
     }
     let existing = if req.action == Action::Attach {
@@ -106,6 +114,40 @@ pub(super) async fn control(
         return Ok(Value::Bool(true));
     }
 
+    // A wedged renderer should only have a read-only probe queued. Reauthorize
+    // after it replies, immediately before submitting a side effect.
+    if matches!(req.action, Action::Click(_) | Action::Scroll(_)) {
+        let active = existing.as_ref().ok_or(STALE)?;
+        let (tx, rx) = oneshot::channel();
+        cx.update(|cx| -> Result<(), String> {
+            let shell = shell.read(cx);
+            if target(shell, req.tab, cx).as_ref() != Some(&active.target) {
+                return Err(STALE.into());
+            }
+            let script = expression(&Action::Attach, &active.target, Some(active.time_origin))?;
+            shell
+                .live(req.tab)
+                .ok_or(STALE)?
+                .page()
+                .evaluate(&script, move |reply| {
+                    let _ = tx.send(reply);
+                });
+            Ok(())
+        })?;
+        let probe = match select(
+            rx,
+            cx.background_executor().timer(Duration::from_millis(100)),
+        )
+        .await
+        {
+            Either::Left((Ok(Some(value)), _)) => value,
+            _ => return Err(STALE.into()),
+        };
+        if serde_json::from_str::<f64>(&probe).ok() != Some(active.time_origin) {
+            return Err(STALE.into());
+        }
+        session(plugin, generation, &req)?;
+    }
     let (tx, rx) = oneshot::channel();
     let expected = cx.update(|cx| -> Result<Target, String> {
         let shell = shell.read(cx);
@@ -115,6 +157,9 @@ pub(super) async fn control(
             stop(plugin);
             return Err(STALE.into());
         };
+        if !super::portable::valid(plugin, turn) {
+            return Err(STALE.into());
+        }
         let page = shell.live(req.tab).ok_or(STALE)?.page();
         let done = move |answer: Option<String>| {
             let _ = tx.send(answer);
@@ -136,7 +181,7 @@ pub(super) async fn control(
         Either::Left((reply, _)) => reply.ok().flatten().ok_or(STALE)?,
         Either::Right(_) => return Err("Page operation timed out".into()),
     };
-    if !super::current(plugin, generation) {
+    if !super::portable::valid(plugin, turn) {
         return Err(STALE.into());
     }
     if existing.is_some() {

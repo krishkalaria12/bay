@@ -57,3 +57,8 @@ Each page reply must fit within 112 KiB and arrive within 500 ms, subject to the
 overall command deadline. A navigation can invalidate a reply even when a click
 has already taken effect. Check the page before deciding whether to retry.
 Disabling or reloading a plugin clears its attachment.
+
+Before a click or scroll, Bay probes the current document, then checks the invocation, grant and
+attachment again. A stalled probe fails after 100 ms. The renderer refuses an action delayed more than
+50 ms after submission. Disabling a plugin stops new requests and discards late answers. It cannot undo
+a click or scroll already submitted to Chromium.
