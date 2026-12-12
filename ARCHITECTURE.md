@@ -69,6 +69,25 @@ input / host events ─▶ bay-app (GPUI views) ─▶ bay-state store ─▶ ef
   `bay_gpui_app_start`, which bay-app defines.
 - **bay-app** is the GPUI app. `Shell` holds the store, the windows and the engine, and the views read and update
   it.
+- **Feature crates** such as bay-settings hold one feature's GPUI views without depending on bay-app. They reach the
+  app only through a host trait of their own (below).
+
+## Splitting a feature out of bay-app
+
+A feature leaves bay-app by naming what it needs from the app as a trait, so it never touches `Shell`:
+
+1. Move the decisions that need neither GPUI nor the app into `bay-runtime`, with tests.
+2. Give the feature a host trait: the store it reads and edits, the engine calls it makes, and the app services it
+   uses. Settings' is `SettingsHost`, and bay-settings holds it as `Host`.
+3. Let the app add to the feature through that trait. Panes that depend on other app features (Sync, Live Folders,
+   Plugins) stay in bay-app's `settings_host` and are offered through `pane`, `sections` and `sheet`. They keep their
+   state in the window's typed slots.
+4. Keep the feature's own bookkeeping in a GPUI global of its own (Settings' window registry), not on `Shell`.
+5. Move the module into `crates/ui/<crate>`. bay-app implements the trait over `Shell` and calls the feature through
+   it.
+
+Code that needs neither GPUI nor `Shell` goes in `bay-runtime` (portable) or `bay-widgets` (GPUI building blocks),
+not bay-app.
 
 ## Boundaries between languages
 
@@ -94,15 +113,11 @@ cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude
 cargo xtask check        # layers and C headers
 ```
 
-bay-app and bay-platform link the engine framework, which loads only from inside the app bundle. Their libraries
-are therefore not unit-tested. Their engine-free code runs in each crate's `tests/integration.rs`, included by path.
+bay-app, bay-settings and bay-platform link the engine framework, which loads only from inside the app bundle. Their
+libraries are therefore not unit-tested. bay-app's and bay-platform's engine-free code runs in each crate's
+`tests/integration.rs`, included by path. Settings' testable decisions live in bay-runtime.
 
 ## Known structural debt
 
-- **bay-app is one crate of about 100k lines.** Its modules form a cycle through `app::Shell`, which nearly every
-  feature reads and updates directly. Splitting features into crates first needs a narrower interface than `Shell`.
-  That interface would cover the store, the windows, the engine handle and a way to queue work for one feature.
-  Until then, code that needs neither GPUI nor `Shell` should go in `bay-runtime` (portable) or `bay-widgets` (GPUI
-  building blocks), not bay-app.
-  Settings shows the way out: bay-settings reaches the app only through its `SettingsHost` trait, and the app's
-  features add their panes and sections to it from bay-app's `settings_host`.
+- **Most features still live in bay-app** (about 87k lines), and they read and update `Shell` directly. Each one can
+  leave the same way Settings did (above), one feature at a time.
