@@ -41,6 +41,11 @@ pub fn close(window_id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// A later generation must not reopen panels left by a stopped plugin.
+pub fn stop(plugin: &str) {
+    SHOWN.with_borrow_mut(|shown| shown.retain(|_, (owner, _)| owner != plugin));
+}
+
 pub fn describe() -> Value {
     SHOWN.with_borrow(|s| json!(s))
 }

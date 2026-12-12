@@ -203,6 +203,7 @@ fn set_entry(m: &mut Model, id: &str, status: Option<Status>, error: Option<Opti
 /// Stops a plugin's sandbox: what it was running fails, and its buttons and views go (stopOne).
 fn stop_one(id: &str, status: Status, error: Option<&str>) {
     ui::stop(id);
+    panel::stop(id);
     integrations::stop(id);
     page::stop(id);
     if let Some(root) = root() {
