@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "local-tool",
+  "name": "Local stream demo",
+  "version": "1.0.0",
+  "description": "Send two lines to the local cat program and show its output in the plugin inspector.",
+  "capabilities": [
+    { "kind": "processes", "scope": { "type": "executable", "path": "/bin/cat", "trusted": true } },
+    { "kind": "timers", "scope": { "type": "named", "name": "read" } }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "start", "title": "Start Local Stream" },
+      { "id": "finish", "title": "Finish Local Stream" },
+      { "id": "cancel", "title": "Cancel Local Stream" }
+    ]
+  }
+}

@@ -87,6 +87,9 @@ pub fn summary(manifest: &Value) -> Vec<String> {
 
 /// A canonical grant claim as a sentence in the consent diff.
 pub fn access_line(claim: &str) -> String {
+    if claim == "process.trust.v1" {
+        return "Run programs outside the plugin sandbox with your file and network access".into();
+    }
     use bay_plugins::capabilities::{Capability, Scope};
     if let Ok(capability) = serde_json::from_str::<Capability>(claim) {
         let scope = match capability.scope {

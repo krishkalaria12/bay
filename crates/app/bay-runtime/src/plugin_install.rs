@@ -97,6 +97,14 @@ fn write(approvals: &Path, record: &Record) -> Result<(), Refusal> {
     files::sync_directory(approvals).map_err(error)
 }
 
+// A pre-process-trust journal can identify an installed or rollback copy for
+// review. It cannot authorize execution. Keep the old grant unchanged until
+// the user approves the new process authority.
+fn installed_copy(grant: &Approval, package: &Package) -> bool {
+    let mut expected = Approval::new(package, grant.source.clone());
+    *grant == expected || (expected.access.remove("process.trust.v1") && *grant == expected)
+}
+
 /// Recover only an already durably approved candidate. Otherwise restore the previous code.
 fn recover_locked(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal> {
     let Some(mut record) = read(approvals, id)? else {
@@ -110,13 +118,16 @@ fn recover_locked(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal
     let candidate = files::check_package(&target).ok();
     if candidate
         .as_ref()
-        .is_some_and(|p| pending.approval.matches(p))
+        .is_some_and(|p| installed_copy(&pending.approval, p))
     {
         record.active = Some(pending.approval);
     } else if let Some(active) = &record.active {
-        if !candidate.as_ref().is_some_and(|p| active.matches(p)) {
+        if !candidate
+            .as_ref()
+            .is_some_and(|p| installed_copy(active, p))
+        {
             let old = files::check_package(&backup)?;
-            if !active.matches(&old) {
+            if !installed_copy(active, &old) {
                 return Err(error("the rollback copy does not match its approval"));
             }
             if target.exists() {
@@ -175,6 +186,15 @@ pub fn executable(root: &Path, approvals: &Path, manifest: &Manifest) -> Result<
         return Err(error("the installed manifest changed before startup"));
     }
     if let Some(record) = read(approvals, &manifest.id)? {
+        if record
+            .active
+            .as_ref()
+            .is_some_and(|a| !a.matches(&package) && installed_copy(a, &package))
+        {
+            return Err(error(
+                "Add this plugin again to review trusted program access",
+            ));
+        }
         if !record.active.as_ref().is_some_and(|a| a.matches(&package)) {
             return Err(error(
                 "the installed package has no matching approval; restore the approved copy before retrying",
@@ -336,7 +356,7 @@ pub fn prepare(root: &Path, approvals: &Path, source: &Path) -> Result<Prepared,
     if let Some(record) = &record
         && baseline
             .as_ref()
-            .is_some_and(|p| !record.active.as_ref().is_some_and(|a| a.matches(p)))
+            .is_some_and(|p| !record.active.as_ref().is_some_and(|a| installed_copy(a, p)))
     {
         return Err(error(
             "installed code differs from its grant; restore the approved copy before updating",
@@ -687,5 +707,37 @@ mod tests {
         assert!(!still_approved(&f.grants, &p));
         assert!(!f.root.join("hello").exists());
         assert!(f.prepare().diff().requires_review());
+    }
+
+    #[test]
+    fn dormant_process_grants_require_review_without_reinstalling() {
+        let f = Fixture::new();
+        fs::write(f.source.join("manifest.json"),json!({
+            "manifestVersion":2,"apiVersion":1,"id":"hello","name":"Hello","version":"1",
+            "capabilities":[{"kind":"processes","scope":{"type":"executable","path":"/bin/cat","trusted":true}}]
+        }).to_string()).unwrap();
+        f.install();
+        let mut old = read(&f.grants, "hello").unwrap().unwrap();
+        assert!(
+            old.active
+                .as_mut()
+                .unwrap()
+                .access
+                .remove("process.trust.v1")
+        );
+        write(&f.grants, &old).unwrap();
+        assert!(f.executable().is_err());
+        let candidate = f.prepare();
+        assert!(candidate.diff().added.contains("process.trust.v1"));
+        assert!(
+            candidate
+                .activate(&f.root, &f.grants, ReviewDecision::RetainExisting)
+                .is_err()
+        );
+        assert!(f.executable().is_err());
+        f.install();
+        f.executable().unwrap();
+        fs::write(f.root.join("hello/main.js"), "changed").unwrap();
+        assert!(prepare(&f.root, &f.grants, &f.source).is_err());
     }
 }

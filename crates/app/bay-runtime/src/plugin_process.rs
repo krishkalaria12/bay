@@ -117,10 +117,22 @@ impl PluginHost {
         generation: u64,
         source: &str,
     ) -> Result<(Self, Receiver<HostEvent>), String> {
+        Self::spawn_with_cleanup(exe, generation, source, || {})
+    }
+
+    /// Run generation cleanup on the watchdog even if the UI is still awaiting
+    /// a filesystem or keychain reply when the JavaScript process dies.
+    pub fn spawn_with_cleanup(
+        exe: &Path,
+        generation: u64,
+        source: &str,
+        cleanup: impl FnOnce() + Send + 'static,
+    ) -> Result<(Self, Receiver<HostEvent>), String> {
         Self::launch(
             Command::new(exe).arg("--internal-plugin-host"),
             generation,
             source,
+            cleanup,
         )
     }
 
@@ -128,6 +140,7 @@ impl PluginHost {
         command: &mut Command,
         generation: u64,
         source: &str,
+        cleanup: impl FnOnce() + Send + 'static,
     ) -> Result<(Self, Receiver<HostEvent>), String> {
         if source.len() > INPUT {
             return Err("plugin entry exceeds 1 MiB".into());
@@ -210,6 +223,7 @@ impl PluginHost {
             .spawn(move || {
                 let result = worker.run(start, inbox);
                 let stopped = worker.state.stopped.swap(true, Ordering::SeqCst);
+                cleanup();
                 if let Err(error) = result
                     && !stopped
                 {
@@ -311,9 +325,14 @@ impl PluginHost {
         Ok(id)
     }
 
-    pub fn stop(&self) {
+    /// Wake the watchdog without waiting for the child and pipe threads to exit.
+    pub(crate) fn request_stop(&self) {
         self.state.stopped.store(true, Ordering::SeqCst);
         let _ = self.signals.try_send(Signal::Stop);
+    }
+
+    pub fn stop(&self) {
+        self.request_stop();
         if let Some(task) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = task.join();
         }
@@ -537,7 +556,13 @@ mod tests {
 
     #[cfg(unix)]
     fn host(script: &str) -> (PluginHost, Receiver<HostEvent>) {
-        PluginHost::launch(Command::new("/bin/sh").args(["-c", script]), 42, "entry").unwrap()
+        PluginHost::launch(
+            Command::new("/bin/sh").args(["-c", script]),
+            42,
+            "entry",
+            || {},
+        )
+        .unwrap()
     }
 
     #[cfg(unix)]
@@ -685,5 +710,20 @@ mod tests {
             events.recv_blocking(),
             Ok(HostEvent::Failed { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_exit_runs_cleanup_without_waiting_for_the_event_consumer() {
+        let (done, wait) = mpsc::sync_channel(1);
+        let (host, _unread) = PluginHost::launch(
+            Command::new("/bin/sh").args(["-c", "read -r start; exit 1"]),
+            42,
+            "entry",
+            move || done.send(()).unwrap(),
+        )
+        .unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        host.stop();
     }
 }

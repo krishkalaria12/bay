@@ -52,6 +52,11 @@ pub fn access(manifest: &Manifest) -> BTreeSet<String> {
     let mut claims = BTreeSet::new();
     if let Some(capabilities) = &manifest.capabilities {
         for capability in capabilities {
+            // Earlier approvals described a dormant process declaration. Only a
+            // fresh review with the separate trust prompt enables execution.
+            if capability.kind == crate::capabilities::CapabilityKind::Processes {
+                claims.insert("process.trust.v1".into());
+            }
             claims.insert(canonical(json!(capability)));
         }
     } else {
