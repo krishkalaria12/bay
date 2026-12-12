@@ -35,8 +35,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
 };
 
-use super::SettingsWindow;
 use super::controls::not_yet;
+use super::{Host, SettingsWindow};
 use crate::settings::controls::centered;
 use crate::settings::controls::text_in;
 use crate::settings::focus_ring::{Focus, toggled};
@@ -184,23 +184,23 @@ pub(super) fn mini_window(dark: bool, accent_row: Option<usize>, accent: gpui::R
 
 /// A site's favicon (Favicon), from the default profile's icons; a globe until it's known.
 pub(super) fn site_icon(
-    shell: &gpui::Entity<crate::app::Shell>,
+    host: &Host,
     url: &str,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    site_icon_size(shell, url, 16., theme, cx)
+    site_icon_size(host, url, 16., theme, cx)
 }
 
 pub(super) fn site_icon_size(
-    shell: &gpui::Entity<crate::app::Shell>,
+    host: &Host,
     url: &str,
     size: f32,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    match shell
-        .update(cx, |shell, _| shell.engine.favicon("", url, None))
+    match host
+        .favicon(url, cx)
         .or_else(|| crate::engine::bundled::site_icon(url, theme.dark))
     {
         Some(image) => gpui::img(image)

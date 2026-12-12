@@ -235,7 +235,7 @@ pub fn pop_up(
 
 /// The spaces in their order, by id and name.
 pub fn spaces(view: &SettingsWindow, cx: &App) -> Vec<(String, String)> {
-    let b = &view.shell.read(cx).store;
+    let b = view.host.store(cx);
     b.space_order
         .iter()
         .filter_map(|id| b.spaces.get(id))
@@ -253,9 +253,8 @@ pub fn shown_space(view: &SettingsWindow, pane: &'static str, cx: &App) -> Strin
         .clone()
         .filter(|_| matches!(pane, "passwords" | "autofill"))
         .unwrap_or_else(|| {
-            view.shell
-                .read(cx)
-                .store
+            view.host
+                .store(cx)
                 .settings
                 .str("defaultSpaceId")
                 .unwrap_or_default()

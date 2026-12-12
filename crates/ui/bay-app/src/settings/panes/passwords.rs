@@ -138,19 +138,17 @@ fn import_csv_file(
             return cx.notify();
         }
     };
-    let (shell, profile) = (this.shell.clone(), profile.to_owned());
+    let (host, profile) = (this.host.clone(), profile.to_owned());
     cx.spawn(async move |this, cx| {
         let mut saved = 0;
         let mut failure = None;
         for (origin, username, password) in rows {
             let (tx, rx) = futures::channel::oneshot::channel::<Value>();
             let args = json!({ "origin": origin, "username": username, "password": password });
-            shell.update(cx, |shell, _| {
-                shell
-                    .engine
-                    .call("nn_passwords_add", &profile, args, move |a| {
-                        let _ = tx.send(a);
-                    })
+            cx.update(|cx| {
+                host.engine_call("nn_passwords_add", &profile, args, cx, move |a| {
+                    let _ = tx.send(a);
+                })
             });
             match rx.await {
                 Ok(a) if a.get("error").is_none() => saved += 1,
@@ -384,7 +382,7 @@ pub(super) fn pane(
                     theme,
                     icon_row(
                         theme,
-                        site_icon(&view.shell, &login.origin, theme, cx),
+                        site_icon(&view.host, &login.origin, theme, cx),
                         &host_label(&login.origin),
                         Some(model::username_label(&login.username)),
                         None,
@@ -439,7 +437,7 @@ pub(super) fn pane(
                     );
                     icon_row(
                         theme,
-                        site_icon(&view.shell, origin, theme, cx),
+                        site_icon(&view.host, origin, theme, cx),
                         &host_label(origin),
                         None,
                         Some(remove),
@@ -706,7 +704,7 @@ pub(super) fn sheet(
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(site_icon(&view.shell, &login.origin, theme, cx))
+            .child(site_icon(&view.host, &login.origin, theme, cx))
             .child(
                 div()
                     .flex_1()

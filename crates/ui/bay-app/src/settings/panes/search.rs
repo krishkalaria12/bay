@@ -10,7 +10,6 @@ use gpui::{
 use serde_json::Value;
 
 use super::engine_icons::render as site_icon;
-use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::push_button as button;
@@ -26,9 +25,9 @@ pub(super) fn search(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let (engines, selected, ddg, extension_engines) = {
-        let s = &shell.read(cx).store.settings;
+        let s = &host.store(cx).settings;
         (
             s.search_engines(),
             s.search_engine().id,
@@ -121,7 +120,7 @@ pub(super) fn search(
                     .child(text_in(12., &theme.text_secondary).child("Default")),
             )
         } else {
-            let (shell, id) = (shell.clone(), e.id.clone());
+            let (host, id) = (host.clone(), e.id.clone());
             controls.child(
                 crate::settings::controls::button(
                     SharedString::from(format!("engine-default-{}", e.id)),
@@ -134,7 +133,7 @@ pub(super) fn search(
                 .min_w(px(92.))
                 .on_click(move |_, _, cx| {
                     if !extensions_default {
-                        update_store(&shell, cx, |b| b.set_search_engine(&id));
+                        host.edit(cx, |b| b.set_search_engine(&id));
                     }
                 }),
             )
@@ -142,7 +141,7 @@ pub(super) fn search(
         crate::settings::controls::icon_row(
             theme,
             site_icon(
-                &shell,
+                &host,
                 &format!("https://{}", bay_core::input::engines::engine_host(&e.url)),
                 theme,
                 cx,
@@ -218,13 +217,13 @@ pub(super) fn search(
     let common: Vec<AnyElement> = bay_core::input::site_search::popular_shortcuts()
         .into_iter()
         .filter(|(_, _, keyword, _)| !custom_keywords.iter().any(|k| k == keyword))
-        .map(|(host, name, keyword, url)| {
+        .map(|(site, name, keyword, url)| {
             let description = if ddg {
                 format!("!{keyword} query")
             } else {
                 format!("{keyword} → Tab → query")
             };
-            let icon = site_icon(&shell, &format!("https://{host}"), theme, cx);
+            let icon = site_icon(&host, &format!("https://{site}"), theme, cx);
             crate::settings::controls::icon_row(
                 theme,
                 icon,
@@ -232,7 +231,7 @@ pub(super) fn search(
                 Some(&description),
                 Some(
                     button(
-                        SharedString::from(format!("common-{host}")),
+                        SharedString::from(format!("common-{site}")),
                         "Edit…",
                         false,
                         theme,
@@ -255,7 +254,7 @@ pub(super) fn search(
         group(
             theme,
             vec![{
-                let shell = shell.clone();
+                let host = host.clone();
                 pop_up_row(
                     theme,
                     "Shortcut mode",
@@ -268,12 +267,7 @@ pub(super) fn search(
                     if ddg { "duckduckgo" } else { "arc" },
                     160.,
                     move |v, cx| {
-                        set_setting(
-                            &shell,
-                            "searchShortcutMode",
-                            Value::String(v.to_owned()),
-                            cx,
-                        )
+                        set_setting(&host, "searchShortcutMode", Value::String(v.to_owned()), cx)
                     },
                 )
             }],
@@ -330,7 +324,7 @@ pub(super) fn search(
         group(
             theme,
             vec![setting_toggle(
-                &shell,
+                &host,
                 theme,
                 "searchSuggestions",
                 "Show search suggestions",
@@ -342,7 +336,7 @@ pub(super) fn search(
         group(
             theme,
             vec![setting_toggle(
-                &shell,
+                &host,
                 theme,
                 "calculatorEnabled",
                 "Calculator",

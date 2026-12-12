@@ -4,6 +4,7 @@
 
 pub(crate) mod controls;
 mod focus_ring;
+mod host;
 mod motion_probe;
 mod panes;
 
@@ -22,6 +23,7 @@ use crate::app::Shell;
 use crate::settings::controls::centered;
 use crate::settings::controls::text_in;
 use crate::settings::focus_ring::Focus;
+pub use crate::settings::host::Host;
 
 pub use panes::check_sync_sheet;
 pub use panes::open_sync_sheet;
@@ -44,7 +46,7 @@ const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
     _closed: gpui::Subscription,
-    shell: Entity<Shell>,
+    host: Host,
     focus: gpui::FocusHandle,
     modal_focus: gpui::FocusHandle,
     modal_active: bool,
@@ -366,7 +368,7 @@ impl SettingsWindow {
         });
         Self {
             _closed: closed,
-            shell,
+            host: Host::new(shell),
             modal_focus: cx.focus_handle().tab_stop(false),
             modal_active: false,
             background_focus: Some(focus.clone()),
@@ -396,7 +398,7 @@ impl SettingsWindow {
     /// Closing the window ends the connection just as dismissing its sheet does.
     fn cancel_live_connection(&mut self, cx: &mut App) {
         if let Some(sheet) = self.pane_state.live_sheet.take() {
-            crate::live::accounts::cancel_flow(&self.shell, &sheet.source, cx);
+            crate::live::accounts::cancel_flow(self.host.shell(), &sheet.source, cx);
         }
     }
 
@@ -439,7 +441,7 @@ impl SettingsWindow {
         };
         let editing = sheet.editing.clone();
         let mut result = Ok(());
-        crate::app::update_store(&self.shell, cx, |b| {
+        self.host.edit(cx, |b| {
             result = match &editing {
                 Some(id) => b.update_custom_engine(id, &input),
                 None => b.add_custom_engine(&input).map(|_| ()),
@@ -458,7 +460,7 @@ impl SettingsWindow {
 
     fn delete_engine(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.engine_sheet.as_ref().and_then(|s| s.editing.clone()) {
-            crate::app::update_store(&self.shell, cx, |b| b.remove_custom_engine(&id));
+            self.host.edit(cx, |b| b.remove_custom_engine(&id));
         }
         self.engine_sheet = None;
         cx.notify();
@@ -469,16 +471,15 @@ impl SettingsWindow {
         let name = field.read(cx).text().trim().to_owned();
         if name.is_empty() {
             let previous = self
-                .shell
-                .read(cx)
-                .store
+                .host
+                .store(cx)
                 .spaces
                 .get(id)
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
             field.update(cx, |field, cx| field.set_text(previous, cx));
         } else {
-            crate::app::update_store(&self.shell, cx, |b| {
+            self.host.edit(cx, |b| {
                 b.update_space(
                     id,
                     bay_state::store::SpacePatch {
@@ -501,9 +502,8 @@ impl SettingsWindow {
         }
         self.space_name = shown.map(|id| {
             let name = self
-                .shell
-                .read(cx)
-                .store
+                .host
+                .store(cx)
                 .spaces
                 .get(&id)
                 .map(|s| s.name.clone())
@@ -536,7 +536,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.go(&entry.pane, cx);
-        let top = self.shell.read(cx).store.settings.str("tabLayout") == Some("top");
+        let top = self.host.store(cx).settings.str("tabLayout") == Some("top");
         let title = entry
             .top_tabs_title
             .clone()
@@ -615,13 +615,12 @@ impl SettingsWindow {
             return cx.notify();
         }
         let current = self
-            .shell
-            .read(cx)
-            .store
+            .host
+            .store(cx)
             .spaces
             .get(space)
             .and_then(|s| s.icon.clone());
-        let shell = self.shell.clone();
+        let shell = self.host.shell().clone();
         let grid = cx.new(|cx| {
             crate::icon_grid::IconGrid::new(
                 shell,
@@ -639,7 +638,7 @@ impl SettingsWindow {
             &grid,
             move |this, _, chosen: &crate::icon_grid::IconChosen, cx| {
                 let (space, icon) = (space_id.clone(), chosen.0.clone());
-                crate::app::update_store(&this.shell, cx, |b| {
+                this.host.edit(cx, |b| {
                     b.update_space(
                         &space,
                         bay_state::store::SpacePatch {
@@ -697,7 +696,7 @@ impl SettingsWindow {
 
     /// A space's Clear… (ClearDataDialog over Settings).
     pub fn open_clear(&mut self, space: &str, cx: &mut Context<Self>) {
-        let shell = self.shell.clone();
+        let shell = self.host.shell().clone();
         let space = space.to_owned();
         let dialog = cx.new(|_| crate::pages::clear_data::ClearData::new(shell, space, None));
         cx.subscribe(
@@ -808,7 +807,7 @@ impl SettingsWindow {
             ..Default::default()
         };
         bay_theme::theme_for(&bay_theme::theme_key(
-            &self.shell.read(cx).store,
+            self.host.store(cx),
             None,
             None,
             &look,
@@ -835,7 +834,7 @@ impl SettingsWindow {
             self.awake_error = Some("Enter a website such as example.com.".to_owned());
             return cx.notify();
         };
-        crate::app::update_store(&self.shell, cx, |b| {
+        self.host.edit(cx, |b| {
             let mut sites: Vec<serde_json::Value> = b
                 .settings
                 .value("awakeSites")
@@ -1105,7 +1104,7 @@ impl Render for SettingsWindow {
             self.data.export_status.clear();
             self.data.extension_link = None;
         }
-        let spaces = &self.shell.read(cx).store.spaces;
+        let spaces = &self.host.store(cx).spaces;
         self.data
             .space
             .retain(|_, space| spaces.contains_key(space));
@@ -1145,7 +1144,7 @@ impl Render for SettingsWindow {
         self.awake_field
             .update(cx, |f, cx| f.style(tertiary, 13., cx));
         let title = {
-            let b = &self.shell.read(cx).store;
+            let b = self.host.store(cx);
             match (&self.nav.space_id, self.nav.pane.as_str()) {
                 (Some(space), "spaces") => b
                     .spaces

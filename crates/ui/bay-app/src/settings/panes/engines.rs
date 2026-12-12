@@ -5,14 +5,13 @@ use crate::platform::webkit;
 use bay_state::store::{CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, site_from_input};
 use bay_theme::Theme;
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
-    px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice};
 use super::pane_state::EngineRuleSheet;
-use crate::app::{Shell, update_store};
+use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{
     group, icon_row, row, section_header, set_setting, setting_toggle, toggle,
@@ -38,7 +37,7 @@ fn choices(options: &[(&str, &str)]) -> Vec<Choice> {
 }
 
 fn setting(
-    shell: &Entity<Shell>,
+    host: &Host,
     key: &'static str,
     current: &str,
     options: &[(&str, &str)],
@@ -46,7 +45,7 @@ fn setting(
     off: bool,
     theme: &Theme,
 ) -> AnyElement {
-    let shell = shell.clone();
+    let host = host.clone();
     kit::pop_up(
         format!("setting-{key}"),
         choices(options),
@@ -54,7 +53,7 @@ fn setting(
         width,
         off,
         theme,
-        move |value, cx| set_setting(&shell, key, json!(value), cx),
+        move |value, cx| set_setting(&host, key, json!(value), cx),
     )
 }
 
@@ -67,9 +66,8 @@ fn open_rule(
     let engine = editing
         .as_ref()
         .and_then(|site| {
-            view.shell
-                .read(cx)
-                .store
+            view.host
+                .store(cx)
                 .settings
                 .value("siteEngines")?
                 .get(site)?
@@ -98,7 +96,7 @@ fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         return cx.notify();
     };
     let (engine, editing) = (rule.engine.clone(), rule.editing.clone());
-    update_store(&view.shell, cx, |b| {
+    view.host.edit(cx, |b| {
         b.set_site_rule(&site, Some(&engine), editing.as_deref())
     });
     view.pane_state.engine_rule = None;
@@ -110,9 +108,9 @@ pub(super) fn pane(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let (mode, default, fallback, streaming, mut sites) = {
-        let settings = &shell.read(cx).store.settings;
+        let settings = &host.store(cx).settings;
         (
             settings.engine_mode().to_owned(),
             settings.default_engine().to_owned(),
@@ -153,7 +151,7 @@ pub(super) fn pane(
                     "Pages open in",
                     Some(why),
                     Some(setting(
-                        &shell,
+                        &host,
                         "engineMode",
                         &mode,
                         MODES,
@@ -171,7 +169,7 @@ pub(super) fn pane(
                         "Used in Automatic mode."
                     }),
                     Some(setting(
-                        &shell,
+                        &host,
                         "defaultEngine",
                         &default,
                         &[(CHROMIUM, "Chromium (recommended)"), (WEBKIT, "WebKit")],
@@ -209,8 +207,8 @@ pub(super) fn pane(
         .aria_label("Streaming sites")
         .when(automatic, |d| {
             d.on_click({
-                let shell = shell.clone();
-                move |_, _, cx| set_setting(&shell, "streamingInWebKit", json!(!streaming), cx)
+                let host = host.clone();
+                move |_, _, cx| set_setting(&host, "streamingInWebKit", json!(!streaming), cx)
             })
         })
         .into_any_element();
@@ -221,14 +219,14 @@ pub(super) fn pane(
     );
     let mut rules = vec![icon_row(
         theme,
-        super::site_icon(&shell, "https://www.netflix.com", theme, cx),
+        super::site_icon(&host, "https://www.netflix.com", theme, cx),
         "Streaming sites",
         Some(&streaming_text),
         Some(stream_switch),
     )];
     for (site, engine) in sites {
         let current = engine.as_str().unwrap_or(WEBKIT);
-        let (s, name) = (shell.clone(), site.clone());
+        let (s, name) = (host.clone(), site.clone());
         let picker = kit::pop_up(
             format!("engine-site-{site}"),
             choices(ENGINES),
@@ -236,7 +234,7 @@ pub(super) fn pane(
             110.,
             !automatic,
             theme,
-            move |value, cx| update_store(&s, cx, |b| b.set_site_rule(&name, Some(value), None)),
+            move |value, cx| s.edit(cx, |b| b.set_site_rule(&name, Some(value), None)),
         );
         let edit_site = site.clone();
         let edit = kit::icon_button(
@@ -250,7 +248,7 @@ pub(super) fn pane(
             open_rule(view, Some(edit_site.clone()), window, cx)
         }))
         .into_any_element();
-        let (s, name) = (shell.clone(), site.clone());
+        let (s, name) = (host.clone(), site.clone());
         let remove = kit::icon_button(
             format!("engine-remove-{site}"),
             "trash",
@@ -258,7 +256,7 @@ pub(super) fn pane(
             false,
             theme,
         )
-        .on_click(move |_, _, cx| update_store(&s, cx, |b| b.set_site_rule(&name, None, None)))
+        .on_click(move |_, _, cx| s.edit(cx, |b| b.set_site_rule(&name, None, None)))
         .into_any_element();
         let controls = div()
             .flex()
@@ -268,20 +266,20 @@ pub(super) fn pane(
             .into_any_element();
         rules.push(icon_row(
             theme,
-            super::site_icon(&shell, &format!("https://{site}"), theme, cx),
+            super::site_icon(&host, &format!("https://{site}"), theme, cx),
             &site,
             Some("And its subdomains"),
             Some(controls),
         ));
     }
     out.push(group(theme, rules));
-    out.extend([section_header(theme,"Protected video",None), group(theme,vec![row(theme,"When protected video won't play",Some("When a Chromium page's DRM video stalls, WebKit can usually play it."),Some(setting(&shell,"protectedVideoFallback",&fallback,FALLBACKS,150.,false,theme)))]),
+    out.extend([section_header(theme,"Protected video",None), group(theme,vec![row(theme,"When protected video won't play",Some("When a Chromium page's DRM video stalls, WebKit can usually play it."),Some(setting(&host,"protectedVideoFallback",&fallback,FALLBACKS,150.,false,theme)))]),
         section_header(theme,"Switching engines",None),group(theme,vec![
-            setting_toggle(&shell,theme,"engineSwitchKeepsPage","Keep the page in view while the other engine loads",Some("The page stays on screen until the other engine shows it, at the same scroll position and zoom."),cx),
-            setting_toggle(&shell,theme,"engineSwitchCarriesSignIns","Bring sign-ins along",Some("Copies the site's cookies and storage to the other engine, so you stay signed in. Never in private windows."),cx),
+            setting_toggle(&host,theme,"engineSwitchKeepsPage","Keep the page in view while the other engine loads",Some("The page stays on screen until the other engine shows it, at the same scroll position and zoom."),cx),
+            setting_toggle(&host,theme,"engineSwitchCarriesSignIns","Bring sign-ins along",Some("Copies the site's cookies and storage to the other engine, so you stay signed in. Never in private windows."),cx),
         ]),section_header(theme,"WebKit pages",None)]);
     let mut rows = vec![setting_toggle(
-        &shell,
+        &host,
         theme,
         "webKitFraudWarnings",
         "Warn about deceptive sites",

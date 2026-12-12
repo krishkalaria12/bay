@@ -12,7 +12,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use crate::app::{Shell, update_store};
+use crate::settings::Host;
 use crate::settings::focus_ring::{Focus, toggled};
 
 thread_local! {
@@ -384,32 +384,27 @@ pub fn switch_row(
 }
 
 /// A setting's value as a switch reads it.
-pub fn setting_on(shell: &Entity<Shell>, key: &str, cx: &App) -> bool {
-    shell
-        .read(cx)
-        .store
-        .settings
-        .value(key)
-        .is_some_and(|v| v.as_bool() == Some(true))
+pub fn setting_on(host: &Host, key: &str, cx: &App) -> bool {
+    host.store(cx).settings.flag(key) == Some(true)
 }
 
 /// Writes a setting (updateSettings).
-pub fn set_setting(shell: &Entity<Shell>, key: &str, value: Value, cx: &mut App) {
+pub fn set_setting(host: &Host, key: &str, value: Value, cx: &mut App) {
     let key = key.to_owned();
-    update_store(shell, cx, |b| b.update_settings([(key, value)]));
+    host.edit(cx, |b| b.update_settings([(key, value)]));
 }
 
 /// A row whose switch turns a setting on and off (SettingToggle).
 pub fn setting_toggle(
-    shell: &Entity<Shell>,
+    host: &Host,
     theme: &Theme,
     key: &'static str,
     title: &str,
     description: Option<&str>,
     cx: &App,
 ) -> AnyElement {
-    let on = setting_on(shell, key, cx);
-    let shell = shell.clone();
+    let on = setting_on(host, key, cx);
+    let host = host.clone();
     let switch = toggle(
         SharedString::from(format!("setting-{key}")),
         on,
@@ -420,14 +415,14 @@ pub fn setting_toggle(
     .when_some(description, |d, hint| {
         d.aria_description(SharedString::from(hint.to_owned()))
     })
-    .on_click(move |_, _, cx| set_setting(&shell, key, Value::Bool(!on), cx))
+    .on_click(move |_, _, cx| set_setting(&host, key, Value::Bool(!on), cx))
     .into_any_element();
     row(theme, title, description, Some(switch))
 }
 
 /// A row with a pop-up of choices for a setting (PopUp): `options` are (value, title).
 pub fn setting_pop_up(
-    shell: &Entity<Shell>,
+    host: &Host,
     theme: &Theme,
     key: &'static str,
     title: &str,
@@ -435,16 +430,15 @@ pub fn setting_pop_up(
     options: &'static [(&'static str, &'static str)],
     cx: &App,
 ) -> AnyElement {
-    let current = shell
-        .read(cx)
-        .store
+    let current = host
+        .store(cx)
         .settings
         .str(key)
         .unwrap_or_default()
         .to_owned();
     pop_up_row(theme, title, description, options, &current, 190., {
-        let shell = shell.clone();
-        move |value, cx| set_setting(&shell, key, Value::String(value.to_owned()), cx)
+        let host = host.clone();
+        move |value, cx| set_setting(&host, key, Value::String(value.to_owned()), cx)
     })
 }
 

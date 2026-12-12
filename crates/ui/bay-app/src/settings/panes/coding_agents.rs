@@ -36,7 +36,7 @@ pub(super) fn coding_agents(
     if found.agents.is_empty() && found.requests.is_empty() {
         return None;
     }
-    let b = &view.shell.read(cx).store;
+    let b = view.host.store(cx);
     let destructive = form_colors(theme.dark).destructive;
     let mut rows = Vec::new();
     for request in &found.requests {
@@ -135,7 +135,7 @@ pub(super) fn spaces_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = crate::cli::sheet(cx)?;
-    let spaces = agents::spaces(&view.shell.read(cx).store);
+    let spaces = agents::spaces(view.host.store(cx));
     let mut body = vec![
         kit::sheet_title(format!("Spaces {} Can Use", sheet.name)),
         text_in(12., &theme.text_secondary)

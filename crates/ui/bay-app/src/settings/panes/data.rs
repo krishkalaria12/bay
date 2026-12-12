@@ -132,11 +132,10 @@ pub fn ask(
     then: impl FnOnce(&mut SettingsWindow, Value, &mut Context<SettingsWindow>) + 'static,
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    view.shell.update(cx, |shell, _| {
-        shell.engine.call(name, profile, args, move |answer| {
+    view.host
+        .engine_call(name, profile, args, cx, move |answer| {
             let _ = tx.send(answer);
-        })
-    });
+        });
     answer_with(rx, cx, then);
 }
 
@@ -191,7 +190,7 @@ pub fn answer_with(
 
 /// The engine profile a space's pages run in.
 pub fn profile_of(view: &SettingsWindow, space: &str, cx: &gpui::App) -> String {
-    view.shell.read(cx).store.engine_profile(space)
+    view.host.store(cx).engine_profile(space)
 }
 
 /// The sheet one of these panes shows, drawn over Settings.

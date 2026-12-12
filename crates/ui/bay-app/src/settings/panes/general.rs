@@ -84,7 +84,7 @@ pub(super) fn general(
     use crate::platform::desktop::LoginItem;
     use crate::platform::desktop::login_item;
     use crate::platform::desktop::set_login_item;
-    let shell = &view.shell.clone();
+    let host = &view.host.clone();
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
     let login_row = switch_row(
@@ -108,7 +108,7 @@ pub(super) fn general(
             vec![
                 login_row,
                 setting_toggle(
-                    shell,
+                    host,
                     theme,
                     "warnBeforeQuitting",
                     "Warn before quitting",
@@ -119,7 +119,7 @@ pub(super) fn general(
                     cx,
                 ),
                 setting_toggle(
-                    shell,
+                    host,
                     theme,
                     "warnBeforeClosingWindow",
                     "Warn before closing a window with multiple tabs",
@@ -135,7 +135,7 @@ pub(super) fn general(
         group(
             theme,
             vec![setting_pop_up(
-                shell,
+                host,
                 theme,
                 "launchTab",
                 "Start on",
@@ -151,8 +151,8 @@ pub(super) fn general(
         group(
             theme,
             vec![{
-                let keep = crate::settings::controls::setting_on(shell, "restoreSession", cx);
-                let shell = shell.clone();
+                let keep = crate::settings::controls::setting_on(host, "restoreSession", cx);
+                let host = host.clone();
                 pop_up_row(
                     theme,
                     "Windows and tabs",
@@ -165,9 +165,7 @@ pub(super) fn general(
                     ],
                     if keep { "keep" } else { "close" },
                     190.,
-                    move |v, cx| {
-                        set_setting(&shell, "restoreSession", Value::Bool(v == "keep"), cx)
-                    },
+                    move |v, cx| set_setting(&host, "restoreSession", Value::Bool(v == "keep"), cx),
                 )
             }],
         ),
@@ -179,7 +177,7 @@ pub(super) fn general(
         group(
             theme,
             vec![setting_pop_up(
-                shell,
+                host,
                 theme,
                 "libraryIn",
                 "Open Library in",
@@ -196,7 +194,7 @@ pub(super) fn general(
         group(
             theme,
             vec![setting_pop_up(
-                shell,
+                host,
                 theme,
                 "commandBarPreference",
                 "When input looks like a website",
@@ -221,7 +219,7 @@ pub(super) fn general(
         group(
             theme,
             vec![setting_toggle(
-                shell,
+                host,
                 theme,
                 "tidyDownloads",
                 "Tidy Downloads",

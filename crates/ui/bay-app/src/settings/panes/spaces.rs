@@ -8,7 +8,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use crate::app::update_store;
 use crate::prompts::SETTINGS;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
@@ -19,33 +18,16 @@ use crate::settings::focus_ring::Focus;
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
-/// Opens the New Space panel, or a space's look, in the frontmost browser window (the editor shows there, on the
-/// window it tints).
-fn edit_space_in_window(
-    shell: &gpui::Entity<crate::app::Shell>,
-    space: &str,
-    at_look: bool,
-    cx: &mut gpui::App,
-) {
-    let space = space.to_owned();
-    shell.update(cx, |shell, cx| {
-        if let Some(w) = shell.store.resolve_window_id(None) {
-            shell.edit_space = Some((w, space, at_look));
-            cx.notify();
-        }
-    });
-}
-
 /// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
 pub(super) fn spaces(
     view: &mut SettingsWindow,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let form = form_colors(theme.dark);
     let (list, default) = {
-        let b = &shell.read(cx).store;
+        let b = host.store(cx);
         let list: Vec<SpaceSummary> = b
             .space_order
             .iter()
@@ -79,7 +61,7 @@ pub(super) fn spaces(
         .map_or("", |(_, n, ..)| n.as_str())
         .to_owned();
     let picker = {
-        let (shell, list, default) = (shell.clone(), list.clone(), default.clone());
+        let (host, list, default) = (host.clone(), list.clone(), default.clone());
         crate::settings::controls::pop_up("default-space", &default_name, 160., true, theme)
             .on_click(move |_, window, cx| {
                 let items: Vec<bay_widgets::MenuItem> = list
@@ -89,12 +71,11 @@ pub(super) fn spaces(
                             .checked(*id == default)
                     })
                     .collect();
-                let weak = shell.downgrade();
+                let host = host.clone();
                 crate::platform::menus::show(window, items, cx, move |answer, cx| {
                     let Ok(Some(id)) = answer else { return };
-                    let Some(shell) = weak.upgrade() else { return };
-                    if shell.read(cx).store.spaces.contains_key(&id) {
-                        update_store(&shell, cx, |b| b.set_default_space(&id));
+                    if host.store(cx).spaces.contains_key(&id) {
+                        host.edit(cx, |b| b.set_default_space(&id));
                     }
                 });
             })
@@ -108,7 +89,7 @@ pub(super) fn spaces(
         .enumerate()
         .map(|(index, (id, name, icon, colour, theme_colour))| {
             let is_default = *id == default;
-            let (open_id, menu_id, shell_menu) = (id.clone(), id.clone(), shell.clone());
+            let (open_id, menu_id, menu_host) = (id.clone(), id.clone(), host.clone());
             let press_id = id.clone();
             let lifted = view.space_reorder.lifted(id);
             let offset = view.space_reorder.offset(id, now) as f32;
@@ -156,7 +137,7 @@ pub(super) fn spaces(
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |_, _, window, cx| {
-                        let only = shell_menu.read(cx).store.space_order.len() <= 1;
+                        let only = menu_host.store(cx).space_order.len() <= 1;
                         let items = [
                             bay_widgets::MenuItem::action("details", "Show Space Details"),
                             bay_widgets::MenuItem::action("default", "Make Default Space")
@@ -173,17 +154,17 @@ pub(super) fn spaces(
                             move |answer, cx| {
                                 let Ok(choice) = answer else { return };
                                 let _ = this.update(cx, |this, cx| {
-                                    if !this.shell.read(cx).store.spaces.contains_key(&menu_id) {
+                                    if !this.host.store(cx).spaces.contains_key(&menu_id) {
                                         return;
                                     };
                                     match choice.as_deref() {
                                         Some("details") => this.nav.go("spaces", Some(&menu_id)),
-                                        Some("default") => update_store(&this.shell, cx, |b| {
-                                            b.set_default_space(&menu_id)
-                                        }),
+                                        Some("default") => {
+                                            this.host.edit(cx, |b| b.set_default_space(&menu_id))
+                                        }
                                         Some("delete") => {
                                             crate::prompts::delete_space(
-                                                &this.shell,
+                                                this.host.shell(),
                                                 SETTINGS,
                                                 &menu_id,
                                                 cx,
@@ -271,8 +252,8 @@ pub(super) fn spaces(
                 "Drag to reorder.",
             )),
             vec![crate::settings::controls::button("space-create", "Create Space", crate::settings::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
-                let shell = shell.clone();
-                move |_, _, cx| edit_space_in_window(&shell, "", false, cx)
+                let host = host.clone();
+                move |_, _, cx| host.edit_space("", false, cx)
             }).into_any_element()],
         ),
         space_list(theme, rows),
@@ -296,12 +277,12 @@ pub(super) fn space_details(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
-    let Some(profile) = shell.read(cx).store.spaces.get(space).cloned() else {
+    let host = view.host.clone();
+    let Some(profile) = host.store(cx).spaces.get(space).cloned() else {
         return vec![not_yet(theme, "square.stack.fill", "This space is gone")];
     };
     let (is_default, only) = {
-        let b = &shell.read(cx).store;
+        let b = host.store(cx);
         (
             b.settings.str("defaultSpaceId") == Some(space),
             b.space_order.len() <= 1,
@@ -319,7 +300,7 @@ pub(super) fn space_details(
         )
         .map(|(id, name, swatch)| {
             let chosen = custom_theme.is_none() && profile.color == *id;
-            let (shell, space, id) = (shell.clone(), space_owned.clone(), (*id).to_owned());
+            let (host, space, id) = (host.clone(), space_owned.clone(), (*id).to_owned());
             div()
                 .id(SharedString::from(format!("swatch-{id}")))
                 .focus_ring(theme.dark)
@@ -335,7 +316,7 @@ pub(super) fn space_details(
                 .aria_label(*name)
                 .on_click(move |_, _, cx| {
                     let (space, id) = (space.clone(), id.clone());
-                    update_store(&shell, cx, |b| {
+                    host.edit(cx, |b| {
                         b.update_space(
                             &space,
                             bay_state::store::SpacePatch {
@@ -359,10 +340,10 @@ pub(super) fn space_details(
         .filter(|(id, _)| id == space)
         .map(|(_, f)| f.clone());
     let patch = |patch: bay_state::store::SpacePatch| {
-        let (shell, space) = (shell.clone(), space_owned.clone());
+        let (host, space) = (host.clone(), space_owned.clone());
         move |cx: &mut gpui::App| {
             let (space, patch) = (space.clone(), patch.clone());
-            update_store(&shell, cx, |b| b.update_space(&space, patch))
+            host.edit(cx, |b| b.update_space(&space, patch))
         }
     };
     let remove_theme = patch(bay_state::store::SpacePatch {
@@ -415,10 +396,8 @@ pub(super) fn space_details(
                     )),
             )
             .child(
-                text_in(12., &theme.text_secondary).child(SharedString::from(space_stats(
-                    &shell.read(cx).store,
-                    space,
-                ))),
+                text_in(12., &theme.text_secondary)
+                    .child(SharedString::from(space_stats(host.store(cx), space))),
             )
             .into_any_element(),
         section_header(theme, "Space", None),
@@ -515,8 +494,8 @@ pub(super) fn space_details(
                                     theme,
                                 )
                                 .on_click({
-                                    let (shell, space) = (shell.clone(), space_owned.clone());
-                                    move |_, _, cx| edit_space_in_window(&shell, &space, true, cx)
+                                    let (host, space) = (host.clone(), space_owned.clone());
+                                    move |_, _, cx| host.edit_space(&space, true, cx)
                                 }),
                             )
                             .into_any_element(),
@@ -528,7 +507,7 @@ pub(super) fn space_details(
         group(
             theme,
             vec![{
-                let (shell, space) = (shell.clone(), space_owned.clone());
+                let (host, space) = (host.clone(), space_owned.clone());
                 pop_up_row(
                     theme,
                     "Clean up tabs I haven't used in",
@@ -545,7 +524,7 @@ pub(super) fn space_details(
                             n => n.parse::<f64>().ok().map(Some),
                         };
                         let space = space.clone();
-                        update_store(&shell, cx, |b| {
+                        host.edit(cx, |b| {
                             b.update_space(
                                 &space,
                                 bay_state::store::SpacePatch {
@@ -580,10 +559,10 @@ pub(super) fn space_details(
                             theme,
                         )
                         .on_click({
-                            let (shell, space) = (shell.clone(), space_owned.clone());
+                            let (host, space) = (host.clone(), space_owned.clone());
                             move |_, _, cx| {
                                 if !is_default {
-                                    update_store(&shell, cx, |b| b.set_default_space(&space));
+                                    host.edit(cx, |b| b.set_default_space(&space));
                                 }
                             }
                         })
@@ -624,7 +603,12 @@ pub(super) fn space_details(
                             button.on_click(cx.listener({
                                 let space = space_owned.clone();
                                 move |this, _, _, cx| {
-                                    crate::prompts::delete_space(&this.shell, SETTINGS, &space, cx)
+                                    crate::prompts::delete_space(
+                                        this.host.shell(),
+                                        SETTINGS,
+                                        &space,
+                                        cx,
+                                    )
                                 }
                             }))
                         })
@@ -725,7 +709,7 @@ pub fn drag_events(
                 let _ = released.update(cx, |view, cx| {
                     if let Some(order) = view.space_reorder.end(true, crate::motion::now(), reduced)
                     {
-                        update_store(&view.shell, cx, |b| b.reorder_spaces(&order));
+                        view.host.edit(cx, |b| b.reorder_spaces(&order));
                     }
                     cx.notify();
                 });

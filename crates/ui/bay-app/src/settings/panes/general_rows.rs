@@ -97,7 +97,7 @@ pub(super) fn updates(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<An
 
 /// The spaces' engine profiles, each once (the first is the one asked).
 fn profiles(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> {
-    let b = &view.shell.read(cx).store;
+    let b = view.host.store(cx);
     let mut out: Vec<String> = Vec::new();
     for id in &b.space_order {
         let profile = b.engine_profile(id);
@@ -118,10 +118,11 @@ pub(super) fn spelling(
         view.pane_state.asked_spelling = true;
         let first = profiles(view, cx).into_iter().next().unwrap_or_default();
         let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-        view.shell.read(cx).engine.call(
+        view.host.engine_call(
             "nn_prefs_get",
             &first,
             json!({ "name": SPELL_PREF }),
+            cx,
             move |answer| {
                 let _ = tx.send(answer);
             },
@@ -145,10 +146,11 @@ pub(super) fn spelling(
     let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
         view.pane_state.spell_check = Some(!on);
         for profile in profiles(view, cx) {
-            view.shell.read(cx).engine.call(
+            view.host.engine_call(
                 "nn_prefs_set",
                 &profile,
                 json!({ "name": SPELL_PREF, "value": !on }),
+                cx,
                 |_| {},
             );
         }

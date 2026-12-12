@@ -136,7 +136,7 @@ pub fn open_sheet(
     cx: &mut Context<SettingsWindow>,
 ) {
     if let Some(sheet) = view.pane_state.live_sheet.take() {
-        live::accounts::cancel_flow(&view.shell, &sheet.source, cx);
+        live::accounts::cancel_flow(view.host.shell(), &sheet.source, cx);
     }
     let fields: Vec<Entity<TextInput>> = field_specs(source)
         .into_iter()
@@ -161,7 +161,7 @@ pub fn open_sheet(
 fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     // The sheet closing while a sign-in waits ends the sign-in, and its tab goes with it.
     if let Some(sheet) = view.pane_state.live_sheet.take() {
-        live::accounts::cancel_flow(&view.shell, &sheet.source, cx);
+        live::accounts::cancel_flow(view.host.shell(), &sheet.source, cx);
     }
     cx.notify();
 }
@@ -251,17 +251,17 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         return;
     };
     let done = finished(cx.entity().downgrade(), request);
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     if source == "github" {
         live::accounts::start_device_flow(
-            &shell,
+            host.shell(),
             fields.get(1).map_or("", String::as_str),
             cx,
             done,
         );
     } else {
         let f = |i: usize| fields.get(i).map_or("", String::as_str).to_owned();
-        live::accounts::sign_in_with_google(&shell, &f(0), &f(1), cx, done);
+        live::accounts::sign_in_with_google(host.shell(), &f(0), &f(1), cx, done);
     }
 }
 
@@ -309,7 +309,7 @@ pub(super) fn connect_sheet(
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
     let specs = field_specs(&source);
-    let icon = super::site_icon_size(&view.shell, &info.site, 22., theme, cx);
+    let icon = super::site_icon_size(&view.host, &info.site, 22., theme, cx);
     let mut body = vec![
         div()
             .mb(px(12.))
@@ -343,7 +343,7 @@ pub(super) fn connect_sheet(
     ) {
         ("github", Some(code)) => {
             let uri = flow.and_then(|f| f.verification_uri).unwrap_or_default();
-            let shell = view.shell.clone();
+            let host = view.host.clone();
             body.push(connect_help(
                 theme,
                 "Enter this code on GitHub (it's on your clipboard), then approve Bay. This sheet closes when you're signed in.",
@@ -363,7 +363,7 @@ pub(super) fn connect_sheet(
             body.push(actions(vec![
                 crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
                     .on_click(cx.listener(|view, _, _, cx| {
-                        live::accounts::cancel_flow(&view.shell, "github", cx);
+                        live::accounts::cancel_flow(view.host.shell(), "github", cx);
                         if let Some(sheet) = view.pane_state.live_sheet.as_mut() {
                             sheet.busy = false;
                             sheet.error = None;
@@ -378,9 +378,9 @@ pub(super) fn connect_sheet(
                     false,
                     theme,
                     move |_, cx| {
-                        let window = shell.read(cx).store.resolve_window_id(None);
+                        let window = host.store(cx).resolve_window_id(None);
                         if let Some(window) = window {
-                            live::open_url(&shell, &window, &uri, cx);
+                            live::open_url(host.shell(), &window, &uri, cx);
                         }
                     },
                 ),
@@ -511,7 +511,7 @@ fn source_row(
             },
         )
     };
-    let icon = super::site_icon_size(&view.shell, &info.site, 18., theme, cx);
+    let icon = super::site_icon_size(&view.host, &info.site, 18., theme, cx);
     icon_row(theme, icon, &info.name, Some(&text), Some(control))
 }
 
@@ -541,13 +541,12 @@ pub(super) fn pane(
         ),
     )];
     if !folders.is_empty() {
-        let shell = view.shell.clone();
+        let host = view.host.clone();
         let rows = folders
             .iter()
             .map(|(f, status)| {
-                let space = shell
-                    .read(cx)
-                    .store
+                let space = host
+                    .store(cx)
                     .spaces
                     .get(&f.space_id)
                     .map_or_else(|| "Space".to_owned(), |s| s.name.clone());
@@ -557,8 +556,8 @@ pub(super) fn pane(
                     .map(|s| bay_live::sources::source_info(s).name.into_owned())
                     .collect();
                 let text = format!("{space} · {} · {status}", sources.join(", "));
-                let (refresh_id, delete_id, delete_shell) =
-                    (f.id.clone(), f.id.clone(), shell.clone());
+                let (refresh_id, delete_id, delete_host) =
+                    (f.id.clone(), f.id.clone(), host.clone());
                 rich_row(
                     theme,
                     SharedString::from(f.name.clone()),
@@ -580,7 +579,9 @@ pub(super) fn pane(
                                     SharedString::from(format!("live-delete-{}", f.id)),
                                     "Delete",
                                     theme,
-                                    move |_, cx| live::delete_folder(&delete_shell, &delete_id, cx),
+                                    move |_, cx| {
+                                        live::delete_folder(delete_host.shell(), &delete_id, cx)
+                                    },
                                 ),
                             ])
                             .into_any_element(),

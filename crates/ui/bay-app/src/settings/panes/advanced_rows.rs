@@ -21,14 +21,14 @@ pub(super) fn websites(
     let (on, count) = crate::library::state(cx)
         .map(|s| (s.boosts.on(), s.boosts.rows().len()))
         .unwrap_or((true, 0));
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let show = push_button(
         "advanced-boosts",
         "Show Boosts",
         false,
         false,
         theme,
-        move |_, cx| crate::library::open_library_page(&shell, None, Some("boosts"), cx),
+        move |_, cx| crate::library::open_library_page(host.shell(), None, Some("boosts"), cx),
     );
     let switch = toggle("setting-boosts", on, false, theme)
         .aria_label("Boosts")
@@ -88,7 +88,7 @@ pub(super) fn terminal(
                     )),
                 ),
                 setting_toggle(
-                    &view.shell,
+                    &view.host,
                     theme,
                     "cliControl",
                     "Let the bay command control Bay",

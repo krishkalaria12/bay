@@ -128,27 +128,27 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         });
     }
     if view.data.dns.want("") {
-        let shell = view.shell.clone();
         let (tx, rx) = futures::channel::oneshot::channel::<Value>();
         let (mode_tx, mode_rx) = futures::channel::oneshot::channel::<Value>();
-        shell.update(cx, |shell, _| {
-            shell.engine.call(
-                "nn_prefs_get",
-                "",
-                json!({ "name": "dns_over_https.mode" }),
-                move |a| {
-                    let _ = mode_tx.send(a);
-                },
-            );
-            shell.engine.call(
-                "nn_prefs_get",
-                "",
-                json!({ "name": "dns_over_https.templates" }),
-                move |a| {
-                    let _ = tx.send(a);
-                },
-            );
-        });
+        let host = &view.host;
+        host.engine_call(
+            "nn_prefs_get",
+            "",
+            json!({ "name": "dns_over_https.mode" }),
+            cx,
+            move |a| {
+                let _ = mode_tx.send(a);
+            },
+        );
+        host.engine_call(
+            "nn_prefs_get",
+            "",
+            json!({ "name": "dns_over_https.templates" }),
+            cx,
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
         cx.spawn(async move |this, cx| {
             let (mode, templates) = (mode_rx.await, rx.await);
             let dns = match (mode, templates) {
@@ -411,7 +411,7 @@ fn own_filters(
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(site_icon(&view.shell, &url, theme, cx))
+                .child(site_icon(&view.host, &url, theme, cx))
                 .child(
                     div()
                         .flex_1()
@@ -492,7 +492,7 @@ fn host_section(
             );
             icon_row(
                 theme,
-                site_icon(&view.shell, &format!("https://{host}"), theme, cx),
+                site_icon(&view.host, &format!("https://{host}"), theme, cx),
                 host,
                 None,
                 Some(again),
@@ -622,7 +622,7 @@ fn site_permissions(
                     theme,
                     icon_row(
                         theme,
-                        site_icon(&view.shell, origin, theme, cx),
+                        site_icon(&view.host, origin, theme, cx),
                         without_scheme(origin),
                         None,
                         None,
@@ -717,7 +717,7 @@ fn app_links(
                     .as_deref()
                     .and_then(|i| kit::data_image(&mut view.data.images, i))
                     .map(|img| gpui::img(img).size(px(20.)).into_any_element())
-                    .unwrap_or_else(|| site_icon(&view.shell, &a.origin, theme, cx));
+                    .unwrap_or_else(|| site_icon(&view.host, &a.origin, theme, cx));
                 let (p, origin, scheme) = (profile.clone(), a.origin.clone(), a.scheme.clone());
                 let remove = kit::action(
                     SharedString::from(format!("app-{}|{}", a.origin, a.scheme)),
@@ -782,7 +782,7 @@ fn zoom_levels(
             );
             icon_row(
                 theme,
-                site_icon(&view.shell, &format!("https://{host}"), theme, cx),
+                site_icon(&view.host, &format!("https://{host}"), theme, cx),
                 host,
                 Some(percent),
                 Some(reset),
@@ -1317,7 +1317,7 @@ fn site_sheet(
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(site_icon(&view.shell, &origin, theme, cx))
+            .child(site_icon(&view.host, &origin, theme, cx))
             .child(
                 div()
                     .flex_1()

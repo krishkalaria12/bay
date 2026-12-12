@@ -169,7 +169,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         }
         _ => None,
     };
-    if let (Some(field), Some(window)) = (field, view.shell.read(cx).settings_window) {
+    if let (Some(field), Some(window)) = (field, view.host.settings_window(cx)) {
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| field.focus(window, cx));
         });
@@ -674,7 +674,7 @@ fn on(
     ));
     type SpaceSummary = (String, String, String, Option<String>, Option<String>);
     let spaces: Vec<SpaceSummary> = {
-        let b = &view.shell.read(cx).store;
+        let b = view.host.store(cx);
         b.space_order
             .iter()
             .filter(|id| !bay_state::store::is_incognito_space(id))

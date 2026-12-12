@@ -7,7 +7,6 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::push_button as button;
 use crate::settings::controls::text_in;
@@ -41,13 +40,13 @@ pub(super) fn advanced(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
-    let show_import = !crate::settings::controls::setting_on(&shell, "hideBookmarksBarImport", cx);
+    let host = view.host.clone();
+    let show_import = !crate::settings::controls::setting_on(&host, "hideBookmarksBarImport", cx);
     let open_page = |id: &'static str, title: &'static str, page: &'static str| {
-        let shell = shell.clone();
+        let host = host.clone();
         button(id, title, false, theme)
             .on_click(move |_, _, cx| {
-                update_store(&shell, cx, |b| {
+                host.edit(cx, |b| {
                     if let Some(w) = b.resolve_window_id(None) {
                         crate::commands::open_internal_page(b, &w, page);
                     }
@@ -62,7 +61,7 @@ pub(super) fn advanced(
             theme,
             vec![
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "showFullUrl",
                     "Show full URL in the address bar",
@@ -70,7 +69,7 @@ pub(super) fn advanced(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "warnBeforeMovingTabsToSpace",
                     "Warn before moving tabs between spaces",
@@ -85,9 +84,9 @@ pub(super) fn advanced(
                     show_import,
                     true,
                     {
-                        let shell = shell.clone();
+                        let host = host.clone();
                         move |_, _, cx| {
-                            set_setting(&shell, "hideBookmarksBarImport", json!(show_import), cx)
+                            set_setting(&host, "hideBookmarksBarImport", json!(show_import), cx)
                         }
                     },
                 ),

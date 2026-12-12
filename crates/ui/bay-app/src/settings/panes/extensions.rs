@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 use super::data::{self, ask};
 use super::kit::{self, Kind};
-use crate::app::Shell;
 use crate::extensions::{SETTINGS_WINDOW, add_from_web_store, load_unpacked};
 use crate::prompts::{ConfirmOptions, SETTINGS, when_confirmed_in};
+use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::{group, row, section_header, toggle};
@@ -42,9 +42,9 @@ fn change(
 }
 
 /// Opens an address in a new tab of the last window (tabCommands.newTab).
-fn open_tab(shell: &Entity<Shell>, url: &str, cx: &mut App) {
+fn open_tab(host: &Host, url: &str, cx: &mut App) {
     let url = url.to_owned();
-    crate::app::update_store(shell, cx, |b| {
+    host.edit(cx, |b| {
         bay_runtime::open::open_url(b, &url, None, bay_runtime::open::OpenMode::Foreground)
     });
 }
@@ -189,14 +189,14 @@ pub(super) fn pane(
     };
     out.push(group(theme, rows));
     let store = {
-        let shell = view.shell.clone();
+        let host = view.host.clone();
         kit::action(
             "open-web-store",
             "Open Web Store",
             Kind::Default,
             true,
             theme,
-            move |_, _, cx| open_tab(&shell, model::WEB_STORE, cx),
+            move |_, _, cx| open_tab(&host, model::WEB_STORE, cx),
         )
     };
     let field = match &view.data.extension_link {
@@ -427,7 +427,7 @@ fn details(
         ("View in Chrome Web Store", ext.web_store_url()),
     ] {
         if let Some(url) = url {
-            let shell = view.shell.clone();
+            let host = view.host.clone();
             settings.push(row(
                 theme,
                 title,
@@ -438,7 +438,7 @@ fn details(
                     Kind::Default,
                     true,
                     theme,
-                    move |_, _, cx| open_tab(&shell, &url, cx),
+                    move |_, _, cx| open_tab(&host, &url, cx),
                 )),
             ));
         }

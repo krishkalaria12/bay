@@ -22,11 +22,11 @@ pub(super) fn appearance(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let form = form_colors(theme.dark);
     let accent = color(form.accent);
     let (mode, density, material, side, address, top) = {
-        let s = &shell.read(cx).store.settings;
+        let s = &host.store(cx).settings;
         let get = |k: &str, d: &str| s.str(k).unwrap_or(d).to_owned();
         (
             get("appearance", "auto"),
@@ -38,8 +38,8 @@ pub(super) fn appearance(
         )
     };
     let set = |key: &'static str, value: &'static str| {
-        let shell = shell.clone();
-        move |cx: &mut gpui::App| set_setting(&shell, key, json!(value), cx)
+        let host = host.clone();
+        move |cx: &mut gpui::App| set_setting(&host, key, json!(value), cx)
     };
     let modes =
         [("auto", "Automatic"), ("light", "Light"), ("dark", "Dark")].map(|(value, title)| {
@@ -185,7 +185,7 @@ pub(super) fn appearance(
             .child(group(
                 theme,
                 vec![setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "adaptiveDarkMode",
                     "Adaptive Dark Mode",
@@ -227,7 +227,7 @@ pub(super) fn appearance(
         let mut sidebar_rows = Vec::new();
         if cfg!(target_os = "macos") {
             sidebar_rows.push(setting_toggle(
-                &shell,
+                &host,
                 theme,
                 "showSidebarOnOption",
                 "Hold Option to show the hidden sidebar",
@@ -236,7 +236,7 @@ pub(super) fn appearance(
             ));
         }
         sidebar_rows.push(setting_toggle(
-            &shell,
+            &host,
             theme,
             "hideSingleSpaceHeader",
             "Hide the space header with only one space",

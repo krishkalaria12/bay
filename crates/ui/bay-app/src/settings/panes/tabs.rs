@@ -9,7 +9,6 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::app::update_store;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::centered;
 use crate::settings::controls::text_in;
@@ -30,9 +29,9 @@ pub(super) fn tabs(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let (top, new_tabs_on_top, clean_up, awake) = {
-        let s = &shell.read(cx).store.settings;
+        let s = &host.store(cx).settings;
         (
             s.str("tabLayout") == Some("top"),
             s.str("newTabPosition") == Some("top"),
@@ -66,7 +65,7 @@ pub(super) fn tabs(
             .child(group(
                 theme,
                 vec![setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "hideToolbarWhileScrolling",
                     "Hide toolbar while scrolling",
@@ -82,17 +81,17 @@ pub(super) fn tabs(
             theme,
             vec![
                 switch_row(theme, "setting-newTabPosition", new_tab_title, None, new_tabs_on_top, true, {
-                    let shell = shell.clone();
+                    let host = host.clone();
                     move |_, _, cx| {
                         let next = if new_tabs_on_top { "bottom" } else { "top" };
-                        set_setting(&shell, "newTabPosition", json!(next), cx);
+                        set_setting(&host, "newTabPosition", json!(next), cx);
                     }
                 }),
-                setting_toggle(&shell, theme, "warnBeforeClosingLastTab", "Warn before closing last tab in a Space", None, cx),
-                setting_toggle(&shell, theme, "tabReorderHaptics", "Haptic feedback when reordering tabs", None, cx),
-                setting_toggle(&shell, theme, "extendWebsiteColor", "Extend website color into tab bar", None, cx),
+                setting_toggle(&host, theme, "warnBeforeClosingLastTab", "Warn before closing last tab in a Space", None, cx),
+                setting_toggle(&host, theme, "tabReorderHaptics", "Haptic feedback when reordering tabs", None, cx),
+                setting_toggle(&host, theme, "extendWebsiteColor", "Extend website color into tab bar", None, cx),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "autoPictureInPicture",
                     "Automatic Picture in Picture",
@@ -100,7 +99,7 @@ pub(super) fn tabs(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "unreadBadges",
                     "Show unread counts on favorites",
@@ -120,7 +119,7 @@ pub(super) fn tabs(
             theme,
             vec![
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "autoGroupMeetingTabs",
                     "Automatically group tabs for meetings",
@@ -128,7 +127,7 @@ pub(super) fn tabs(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "tidyTabs",
                     "Tidy Tabs",
@@ -139,7 +138,7 @@ pub(super) fn tabs(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "tidyTabTitles",
                     "Tidy tab titles when pinning",
@@ -157,7 +156,7 @@ pub(super) fn tabs(
     let mut rows: Vec<AnyElement> = awake
         .iter()
         .map(|site| {
-            let (shell, site_owned) = (shell.clone(), site.clone());
+            let (host, site_owned) = (host.clone(), site.clone());
             row(
                 theme,
                 site,
@@ -173,7 +172,7 @@ pub(super) fn tabs(
                     )
                     .on_click(move |_, _, cx| {
                         let site = site_owned.clone();
-                        update_store(&shell, cx, |b| {
+                        host.edit(cx, |b| {
                             let kept: Vec<Value> = b
                                 .settings
                                 .value("awakeSites")
@@ -238,11 +237,11 @@ pub(super) fn tabs(
         group(
             theme,
             vec![
-                setting_toggle(&shell, theme, "previewFolders", "Folders and groups", Some("Their tabs."), cx),
+                setting_toggle(&host, theme, "previewFolders", "Folders and groups", Some("Their tabs."), cx),
                 super::calendar::preview_toggle(theme),
-                setting_toggle(&shell, theme, "previewGmail", "Gmail", Some("Unread mail, and Compose."), cx),
+                setting_toggle(&host, theme, "previewGmail", "Gmail", Some("Unread mail, and Compose."), cx),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "previewGithub",
                     "GitHub",
@@ -265,10 +264,10 @@ pub(super) fn tabs(
                 .items_center()
                 .gap(px(7.))
                 .on_click({
-                    let shell = shell.clone();
+                    let host = host.clone();
                     move |_, _, cx| {
                         let next = if on { Value::Null } else { json!(24) };
-                        set_setting(&shell, "cleanUpInactiveTabsAfterHours", next, cx);
+                        set_setting(&host, "cleanUpInactiveTabsAfterHours", next, cx);
                     }
                 })
                 .role(gpui::Role::CheckBox)
@@ -281,14 +280,14 @@ pub(super) fn tabs(
                     text_in(13., &theme.text_primary)
                         .child("Clean up tabs I haven't used in:"),
                 );
-            let shell = shell.clone();
+            let host = host.clone();
             let choices = CLEAN_UP_CHOICES
                 .iter()
                 .map(|(v, t)| super::kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
                 .collect();
             let picker = super::kit::pop_up("cleanup-after", choices, &hours, 120., !on, theme, move |v, cx| {
                 if let Ok(n) = v.parse::<u32>() {
-                    set_setting(&shell, "cleanUpInactiveTabsAfterHours", json!(n), cx);
+                    set_setting(&host, "cleanUpInactiveTabsAfterHours", json!(n), cx);
                 }
             });
             super::kit::rich_row(theme, check, None, vec![picker])
@@ -318,7 +317,7 @@ fn layout_choice(
         "#FFFFFF"
     });
     let accent = color(form.accent);
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let picture = if layout == "sidebar" {
         div()
             .flex()
@@ -374,7 +373,7 @@ fn layout_choice(
         .flex_col()
         .items_center()
         .gap(px(8.))
-        .on_click(move |_, _, cx| update_store(&shell, cx, |b| b.set_tab_layout(layout)))
+        .on_click(move |_, _, cx| host.edit(cx, |b| b.set_tab_layout(layout)))
         .child(
             div()
                 .w_full()

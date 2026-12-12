@@ -324,7 +324,7 @@ pub(super) fn pane(
         group(
             theme,
             vec![setting_toggle(
-                &view.shell,
+                &view.host,
                 theme,
                 "autoGroupMeetingTabs",
                 "Automatically group tabs for meetings",

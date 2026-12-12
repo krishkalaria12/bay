@@ -8,31 +8,31 @@ use bay_theme::Theme;
 use bay_theme::form::form_colors;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
 use super::kit::{self, Choice, WARNING, description, push_button, rich_row};
 use super::pane_state::{RecordTarget, Recording};
-use crate::app::Shell;
+use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::text_in;
 use crate::settings::controls::{group, section_header, set_setting};
 use crate::settings::focus_ring::Focus;
 
 /// The person's shortcuts, as the store has them.
-pub(super) fn overrides(shell: &Entity<Shell>, cx: &App) -> Overrides {
-    keys::overrides_of(shell.read(cx).store.settings.value("shortcuts"))
+pub(super) fn overrides(host: &Host, cx: &App) -> Overrides {
+    keys::overrides_of(host.store(cx).settings.value("shortcuts"))
 }
 
-fn save(shell: &Entity<Shell>, overrides: &Overrides, cx: &mut App) {
-    set_setting(shell, "shortcuts", keys::overrides_value(overrides), cx);
+fn save(host: &Host, overrides: &Overrides, cx: &mut App) {
+    set_setting(host, "shortcuts", keys::overrides_value(overrides), cx);
 }
 
 /// Sets an action's keys (None: back to its own).
-fn set_shortcut(shell: &Entity<Shell>, id: &str, combo: Option<&Combo>, cx: &mut App) {
-    let next = keys::with_shortcut(&overrides(shell, cx), id, combo);
-    save(shell, &next, cx);
+fn set_shortcut(host: &Host, id: &str, combo: Option<&Combo>, cx: &mut App) {
+    let next = keys::with_shortcut(&overrides(host, cx), id, combo);
+    save(host, &next, cx);
 }
 
 /// Starts recording for `target`: the next key pressed in the app is given to `done`, Escape alone stops.
@@ -205,11 +205,11 @@ fn action_row(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let (text, clash) = keys::row_description(items, overrides, item);
     let mut controls = Vec::new();
     if overrides.contains_key(&item.id) {
-        let (shell, id) = (shell.clone(), item.id.clone());
+        let (host, id) = (host.clone(), item.id.clone());
         controls.push(
             kit::icon_button(
                 format!("reset-{}", item.id),
@@ -218,26 +218,26 @@ fn action_row(
                 false,
                 theme,
             )
-            .on_click(move |_, _, cx| set_shortcut(&shell, &id, None, cx))
+            .on_click(move |_, _, cx| set_shortcut(&host, &id, None, cx))
             .into_any_element(),
         );
     }
     let target = RecordTarget::Action(item.id.clone());
     let recording = view.pane_state.recording(&target);
     let record = {
-        let (shell, item) = (shell.clone(), item.clone());
+        let (host, item) = (host.clone(), item.clone());
         move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-            let (shell, item) = (shell.clone(), item.clone());
+            let (host, item) = (host.clone(), item.clone());
             start_recording(view, target.clone(), cx, move |_, combo, cx| {
                 let kept = keys::recorded(&item, combo);
-                set_shortcut(&shell, &item.id, kept.as_ref(), cx);
+                set_shortcut(&host, &item.id, kept.as_ref(), cx);
             });
         }
     };
     let clear = {
         let item = item.clone();
         move |_: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-            set_shortcut(&shell, &item.id, keys::cleared(&item).as_ref(), cx);
+            set_shortcut(&host, &item.id, keys::cleared(&item).as_ref(), cx);
         }
     };
     controls.push(shortcut_field(
@@ -271,9 +271,9 @@ pub(super) fn pane(
         .shortcut_query
         .get_or_insert_with(|| kit::text_field("Search actions", "", cx))
         .clone();
-    let shell = view.shell.clone();
-    let items = crate::menu_bar::shortcut_list(&shell.read(cx).store);
-    let overrides = overrides(&shell, cx);
+    let host = view.host.clone();
+    let items = crate::menu_bar::shortcut_list(host.store(cx));
+    let overrides = overrides(&host, cx);
     let filter = view.pane_state.shortcut_filter;
     let typed = query.read(cx).text().to_owned();
     let shown = keys::shown(&items, &overrides, &typed, filter);
@@ -297,14 +297,14 @@ pub(super) fn pane(
         },
     );
     let reset_all = {
-        let shell = shell.clone();
+        let host = host.clone();
         push_button(
             "reset-all-shortcuts",
             "Reset All Shortcuts",
             false,
             overrides.is_empty(),
             theme,
-            move |_, cx| save(&shell, &Overrides::new(), cx),
+            move |_, cx| save(&host, &Overrides::new(), cx),
         )
     };
     let mut out = vec![

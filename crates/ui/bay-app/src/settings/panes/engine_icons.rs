@@ -8,17 +8,17 @@ use std::sync::Arc;
 use crate::platform::{net, services};
 use base64::Engine as _;
 use bay_theme::Theme;
-use gpui::{AnyElement, Context, Entity, Image, ImageFormat, IntoElement, Styled, px};
+use gpui::{AnyElement, Context, Image, ImageFormat, IntoElement, Styled, px};
 use serde_json::{Value, json};
 
-use crate::app::Shell;
+use crate::settings::Host;
 use crate::settings::SettingsWindow;
 
 type Icons = HashMap<String, Option<Arc<Image>>>;
 thread_local! { static ICONS: RefCell<Icons> = RefCell::default(); }
 
 pub(super) fn render(
-    shell: &Entity<Shell>,
+    host: &Host,
     url: &str,
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
@@ -42,7 +42,7 @@ pub(super) fn render(
             fetch(url, cx);
         }
     }
-    super::site_icon(shell, url, theme, cx)
+    super::site_icon(host, url, theme, cx)
 }
 
 fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {

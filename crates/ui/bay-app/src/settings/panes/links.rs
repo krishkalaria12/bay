@@ -5,19 +5,19 @@ use bay_runtime::links_pane as links;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
 use super::kit::{self, Choice, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
-use crate::app::{Shell, update_store};
+use crate::settings::Host;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
 
-fn spaces(shell: &Entity<Shell>, cx: &App) -> Vec<(String, String)> {
-    let b = &shell.read(cx).store;
+fn spaces(host: &Host, cx: &App) -> Vec<(String, String)> {
+    let b = host.store(cx);
     b.space_order
         .iter()
         .filter_map(|id| b.spaces.get(id))
@@ -26,10 +26,8 @@ fn spaces(shell: &Entity<Shell>, cx: &App) -> Vec<(String, String)> {
         .collect()
 }
 
-fn raw_rules(shell: &Entity<Shell>, cx: &App) -> Vec<Value> {
-    shell
-        .read(cx)
-        .store
+fn raw_rules(host: &Host, cx: &App) -> Vec<Value> {
+    host.store(cx)
         .settings
         .value("externalLinkRules")
         .and_then(Value::as_array)
@@ -45,7 +43,7 @@ fn open_rule_sheet(
     cx: &mut Context<SettingsWindow>,
 ) {
     let rule = editing.as_ref().and_then(|id| {
-        raw_rules(&view.shell, cx)
+        raw_rules(&view.host, cx)
             .into_iter()
             .find(|r| r.get("id").and_then(Value::as_str) == Some(id))
     });
@@ -71,9 +69,8 @@ fn open_rule_sheet(
         Some(d) => links::selected_of(d),
         None => {
             let default_space = view
-                .shell
-                .read(cx)
-                .store
+                .host
+                .store(cx)
                 .settings
                 .str("defaultSpaceId")
                 .unwrap_or_default()
@@ -99,8 +96,8 @@ pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWind
     let Some(sheet) = &view.pane_state.rule_sheet else {
         return;
     };
-    let shell = view.shell.clone();
-    let rules = raw_rules(&shell, cx);
+    let host = view.host.clone();
+    let rules = raw_rules(&host, cx);
     let original = sheet.editing.as_ref().and_then(|id| {
         rules
             .iter()
@@ -119,7 +116,7 @@ pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWind
         source_app: &source_app,
         destination,
     };
-    let b = &shell.read(cx).store;
+    let b = host.store(cx);
     let result = links::saved(
         &rules,
         sheet.editing.as_deref(),
@@ -129,7 +126,7 @@ pub(super) fn save_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWind
     );
     match result {
         Ok(next) => {
-            set_setting(&shell, "externalLinkRules", Value::Array(next), cx);
+            set_setting(&host, "externalLinkRules", Value::Array(next), cx);
             view.pane_state.rule_sheet = None;
         }
         Err(error) => {
@@ -148,11 +145,11 @@ fn delete_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         .as_ref()
         .and_then(|s| s.editing.clone())
     {
-        let kept: Vec<Value> = raw_rules(&view.shell, cx)
+        let kept: Vec<Value> = raw_rules(&view.host, cx)
             .into_iter()
             .filter(|r| r.get("id").and_then(Value::as_str) != Some(&id))
             .collect();
-        set_setting(&view.shell, "externalLinkRules", Value::Array(kept), cx);
+        set_setting(&view.host, "externalLinkRules", Value::Array(kept), cx);
     }
     view.pane_state.rule_sheet = None;
     cx.notify();
@@ -165,7 +162,7 @@ pub(super) fn rule_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = view.pane_state.rule_sheet.as_ref()?;
-    let spaces = spaces(&view.shell, cx);
+    let spaces = spaces(&view.host, cx);
     let editing = sheet.editing.is_some();
     let this = cx.entity().downgrade();
     let set = move |apply: Box<dyn Fn(&mut RuleSheet)>| {
@@ -345,10 +342,10 @@ fn link_rules(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
-    let spaces = spaces(&shell, cx);
+    let host = view.host.clone();
+    let spaces = spaces(&host, cx);
     let (default, rules) = {
-        let s = &shell.read(cx).store.settings;
+        let s = &host.store(cx).settings;
         (
             links::default_destination(
                 s.value("externalLinkDefault"),
@@ -371,7 +368,7 @@ fn link_rules(
         options.push(Choice::Option("newWindow".into(), "New window".into()));
     }
     let default_pop_up = {
-        let shell = shell.clone();
+        let host = host.clone();
         kit::pop_up(
             "link-default",
             options,
@@ -379,7 +376,7 @@ fn link_rules(
             180.,
             false,
             theme,
-            move |v, cx| set_setting(&shell, "externalLinkDefault", links::destination_of(v), cx),
+            move |v, cx| set_setting(&host, "externalLinkDefault", links::destination_of(v), cx),
         )
     };
     let mut rows = vec![row(
@@ -402,11 +399,11 @@ fn link_rules(
             spaces.iter().find(|(s, _)| s == id).map(|(_, n)| n.clone())
         });
         let mover = |dir: i32, icon: &str, tip: &str, off: bool| {
-            let (shell, id) = (shell.clone(), rule.id.clone());
+            let (host, id) = (host.clone(), rule.id.clone());
             kit::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, theme)
                 .when(!off, |d| {
                     d.on_click(move |_, _, cx| {
-                        update_store(&shell, cx, |b| {
+                        host.edit(cx, |b| {
                             let rules = b
                                 .settings
                                 .value("externalLinkRules")
@@ -473,26 +470,26 @@ fn little_bay(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let (shortcut, hours) = {
-        let s = &shell.read(cx).store.settings;
+        let s = &host.store(cx).settings;
         (
             links::little_bay_combo(s.value("littleBayShortcut")),
             s.value("littleBayPutAwayAfterHours")
                 .and_then(Value::as_f64),
         )
     };
-    let items = crate::menu_bar::shortcut_list(&shell.read(cx).store);
-    let overrides = super::shortcuts::overrides(&shell, cx);
+    let items = crate::menu_bar::shortcut_list(host.store(cx));
+    let overrides = super::shortcuts::overrides(&host, cx);
     let taken = crate::little_bay::shortcut_taken();
     let text = links::little_bay_description(shortcut.as_ref(), taken, &items, &overrides);
     let mut controls = Vec::new();
     if let Some(combo) = &shortcut {
         let recording = view.pane_state.recording(&RecordTarget::LittleBay);
         let record = {
-            let shell = shell.clone();
+            let host = host.clone();
             move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-                let shell = shell.clone();
+                let host = host.clone();
                 super::shortcuts::start_recording(
                     view,
                     RecordTarget::LittleBay,
@@ -504,16 +501,16 @@ fn little_bay(
                             bay_runtime::shortcuts::mac_key_code(&combo.key)
                         };
                         if let Some(value) = links::little_bay_shortcut_with_code(&combo, code) {
-                            set_setting(&shell, "littleBayShortcut", value, cx);
+                            set_setting(&host, "littleBayShortcut", value, cx);
                         }
                     },
                 );
             }
         };
         let clear = {
-            let shell = shell.clone();
+            let host = host.clone();
             move |_: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-                set_setting(&shell, "littleBayShortcut", Value::Null, cx)
+                set_setting(&host, "littleBayShortcut", Value::Null, cx)
             }
         };
         controls.push(super::shortcuts::shortcut_field(
@@ -534,21 +531,21 @@ fn little_bay(
         toggle("setting-littleBayShortcut", on, false, theme)
             .aria_label("Open Little Bay from any app")
             .on_click({
-                let shell = shell.clone();
+                let host = host.clone();
                 move |_, _, cx| {
                     let next = if on {
                         Value::Null
                     } else {
                         links::default_little_bay_shortcut()
                     };
-                    set_setting(&shell, "littleBayShortcut", next, cx);
+                    set_setting(&host, "littleBayShortcut", next, cx);
                 }
             })
             .into_any_element(),
     );
     let (value, choices) = links::put_away_choices(hours);
     let put_away = {
-        let shell = shell.clone();
+        let host = host.clone();
         kit::pop_up(
             "little-bay-put-away",
             choices
@@ -561,7 +558,7 @@ fn little_bay(
             theme,
             move |v, cx| {
                 let next = v.parse::<f64>().map_or(Value::Null, |h| json!(h));
-                set_setting(&shell, "littleBayPutAwayAfterHours", next, cx);
+                set_setting(&host, "littleBayPutAwayAfterHours", next, cx);
             },
         )
     };
@@ -577,7 +574,7 @@ fn little_bay(
                     controls,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "littleBayMenuBarItem",
                     "Show Little Bay in the menu bar",
@@ -603,7 +600,7 @@ pub(super) fn pane(
     theme: &Theme,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.clone();
+    let host = view.host.clone();
     let mut out = link_rules(view, theme, cx);
     if crate::platform::capabilities::CURRENT.little_bay_global {
         out.extend(little_bay(view, theme, cx));
@@ -614,7 +611,7 @@ pub(super) fn pane(
             theme,
             vec![
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "peekLinksFromPinnedTabs",
                     "Open a Peek window when clicking links to other sites",
@@ -625,7 +622,7 @@ pub(super) fn pane(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "cmdClickCreatesTabGroup",
                     crate::tokens::hint(
@@ -636,7 +633,7 @@ pub(super) fn pane(
                     cx,
                 ),
                 setting_toggle(
-                    &shell,
+                    &host,
                     theme,
                     "optShiftClickOpensInGroup",
                     crate::tokens::hint(
