@@ -5,6 +5,7 @@
 //! (cli); Settings › Advanced draws them (settings/panes/coding_agents.rs).
 
 mod dev;
+mod plugins;
 mod scripts;
 
 use std::collections::HashMap;
@@ -236,6 +237,9 @@ fn handle(msg: Msg, cx: &mut App) {
     match msg {
         Msg::Event(topic, payload) if topic == "cliAgents" => agents_changed(&payload, cx),
         Msg::Event(_, payload) => {
+            if let Some(key) = payload["plugin"].as_str() {
+                return plugins::claim(key, cx);
+            }
             if with(cx, |s| s.control.reported(&payload, on)) == Some(true) {
                 turn_control_off(&shell, cx);
             }

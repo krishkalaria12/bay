@@ -3,11 +3,24 @@
 
 use std::path::Path;
 
-use bay_runtime::plugins_pane::summary;
+use bay_runtime::{
+    plugin_install::{Prepared, ReviewDecision},
+    plugins_pane::summary,
+};
 use gpui::App;
 use serde_json::Value;
 
 use crate::prompts::{ConfirmOptions, SETTINGS, confirm, when_confirmed};
+
+/// A terminal request can arrive without a Settings window. Keep consent in
+/// Bay's focused window, even when it contains a plugin layout.
+pub(super) fn parent(options: ConfirmOptions, cx: &App) -> ConfirmOptions {
+    if crate::settings::window(cx).is_some() {
+        options.within(SETTINGS)
+    } else {
+        options
+    }
+}
 
 /// The person picks the folder.
 pub fn choose(cx: &mut App) {
@@ -31,17 +44,51 @@ pub fn choose(cx: &mut App) {
 }
 
 pub fn add(folder: &Path, cx: &mut App) {
-    let Some(root) = super::root() else { return };
-    let Some(approvals) = super::approvals() else {
+    super::distribution::folder(folder, cx);
+}
+
+pub(super) fn error(message: &str, cx: &mut App) {
+    let options = ConfirmOptions::new("Bay couldn’t change the plugin", message, "OK");
+    when_confirmed(parent(options, cx), cx, |_| {});
+}
+
+fn activate(prepared: Prepared, decision: ReviewDecision, cx: &mut App) {
+    let id = prepared.manifest().id.clone();
+    if super::removing(&id) {
+        return error("Retry Remove in Settings before adding this plugin.", cx);
+    }
+    if super::halted() {
+        return error(super::HALTED, cx);
+    }
+    let Some((root, approvals)) = super::root().zip(super::approvals()) else {
         return;
     };
-    let before = super::entries();
-    let prepared = match bay_runtime::plugin_install::prepare(&root, &approvals, folder) {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            let options = ConfirmOptions::new("Bay couldn't add the plugin", &error.0, "OK");
-            return when_confirmed(options.within(SETTINGS), cx, |_| {});
+    let update = prepared.baseline().is_some();
+    super::stop_one(&id, super::Status::Off, None);
+    match prepared.activate(&root, &approvals, decision) {
+        Ok(_) if !update => super::set_enabled(&id, true, cx),
+        Ok(_) => super::reload(cx),
+        Err(e) => {
+            super::reload(cx);
+            error(&e.0, cx);
         }
+    }
+}
+
+pub(super) fn review(prepared: Prepared, cx: &mut App) {
+    let update = prepared.baseline().is_some();
+    let signed = prepared.source().starts_with("release:");
+    if signed && update && !prepared.diff().requires_review() {
+        return activate(prepared, ReviewDecision::RetainExisting, cx);
+    }
+    let source = if let Some(path) = prepared.source().strip_prefix("development:") {
+        format!(
+            "Watch {path} for changes. Bay will automatically run saved code with the access you approve. New permissions require another review."
+        )
+    } else if signed {
+        format!("Verified publisher · Bay · {}", prepared.manifest().id)
+    } else {
+        format!("Local folder · {}", prepared.source())
     };
     let manifest = prepared.manifest().clone();
     let can: Vec<String> = summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
@@ -66,15 +113,13 @@ pub fn add(folder: &Path, cx: &mut App) {
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join("\n");
-    let previous = before.iter().find(|p| p.manifest.id == manifest.id);
-    let update = previous.is_some();
     let mut changes = Vec::new();
     if update {
         if prepared.diff().identity_changed {
             changes.push("The plugin identity changed.".to_owned());
         }
         if prepared.diff().provenance_changed {
-            changes.push("This update comes from a different folder.".to_owned());
+            changes.push("The installation source changed.".to_owned());
         }
         for claim in &prepared.diff().added {
             changes.push(format!(
@@ -98,18 +143,14 @@ pub fn add(folder: &Path, cx: &mut App) {
             if update { "Update" } else { "Add" },
             manifest.name
         ),
-        &format!(
-            "{message}\n\nFrom {}\n{}",
-            prepared.source(),
-            changes.join("\n")
-        ),
+        &format!("{source}\n\n{message}\n\n{}", changes.join("\n")),
         if update {
             "Update Plugin"
         } else {
             "Add Plugin"
         },
     );
-    confirm(options.within(SETTINGS), cx, move |confirmed, _, cx| {
+    confirm(parent(options, cx), cx, move |confirmed, _, cx| {
         if !confirmed {
             return;
         }
@@ -123,37 +164,7 @@ pub fn add(folder: &Path, cx: &mut App) {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let activate = move |cx: &mut App| {
-            if super::removing(&manifest.id) {
-                let options = ConfirmOptions::new(
-                    "Removal pending",
-                    "Retry Remove in Settings before adding this plugin.",
-                    "OK",
-                );
-                return when_confirmed(options.within(SETTINGS), cx, |_| {});
-            }
-            // Stop before swapping the files. Persisted enable state is retained on update.
-            super::stop_one(&manifest.id, super::Status::Off, None);
-            match prepared.activate(
-                &root,
-                &approvals,
-                bay_runtime::plugin_install::ReviewDecision::Approved,
-            ) {
-                Ok(_) => {
-                    if update {
-                        super::reload(cx);
-                    } else {
-                        super::set_enabled(&manifest.id, true, cx);
-                    }
-                }
-                Err(error) => {
-                    super::reload(cx);
-                    let options =
-                        ConfirmOptions::new("Bay couldn't activate the plugin", &error.0, "OK");
-                    when_confirmed(options.within(SETTINGS), cx, |_| {});
-                }
-            }
-        };
+        let activate = move |cx: &mut App| activate(prepared, ReviewDecision::Approved, cx);
         if programs.is_empty() {
             activate(cx);
         } else {
@@ -164,7 +175,7 @@ pub fn add(folder: &Path, cx: &mut App) {
                 ),
                 "Trust Programs",
             );
-            when_confirmed(options.within(SETTINGS), cx, activate);
+            when_confirmed(parent(options, cx), cx, activate);
         }
     });
 }

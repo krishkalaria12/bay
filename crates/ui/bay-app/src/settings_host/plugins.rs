@@ -7,6 +7,7 @@ use crate::platform::files::FileAction;
 use crate::platform::files::file_action;
 use bay_plugins::manifest::Setting;
 use bay_runtime::plugin_host::status_text;
+use bay_runtime::plugin_resources::inspector;
 use bay_runtime::plugins_pane::summary;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
@@ -35,6 +36,8 @@ pub struct PluginSheet {
     id: String,
     fields: BTreeMap<String, Entity<TextInput>>,
     _blurs: Vec<Subscription>,
+    // Dropping the sheet cancels the diagnostics refresh task.
+    _refresh: gpui::Task<()>,
 }
 
 fn open_sheet(
@@ -67,6 +70,16 @@ fn open_sheet(
         id,
         fields,
         _blurs: blurs,
+        _refresh: cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }),
     });
     cx.notify();
 }
@@ -175,7 +188,11 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
         Some(&status_text(
             on,
             entry.status,
-            entry.error.as_deref(),
+            entry
+                .error
+                .as_deref()
+                .map(|e| inspector::status(manifest, e))
+                .as_deref(),
             &manifest.description,
         )),
         Some(
@@ -382,8 +399,33 @@ pub(super) fn plugin_sheet(
             .child(switch)
             .into_any_element(),
     ];
-    let mut details = Vec::new();
-    for (key, off) in plugins::ui::contributions(&manifest) {
+    let heading = |title: &'static str| {
+        div()
+            .mt(px(12.))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(title)
+            .into_any_element()
+    };
+    let mut details = vec![heading("Runtime activity")];
+    if let Some(error) = entry.error {
+        details.push(small(
+            inspector::status(&manifest, &error),
+            &theme.text_primary,
+            6.,
+        ));
+    }
+    details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
+        kit::note(&line, 11., &theme.text_secondary)
+            .font_family(bay_widgets::tokens::mono_font())
+            .mt(px(3.))
+            .into_any_element()
+    }));
+    let contributions = plugins::ui::contributions(&manifest);
+    if !contributions.is_empty() {
+        details.push(heading("Contribution controls"));
+    }
+    for (key, off) in contributions {
         let id = manifest.id.clone();
         let button = push_button(
             SharedString::from(format!("mute-{key}")),
@@ -410,23 +452,9 @@ pub(super) fn plugin_sheet(
                 .into_any_element(),
         );
     }
-    if let Some(error) = entry.error {
-        details.push(small(error, &theme.text_primary, 6.));
-    }
-    details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
-        kit::note(&line, 11., &theme.text_secondary)
-            .font_family(bay_widgets::tokens::mono_font())
-            .mt(px(3.))
-            .into_any_element()
-    }));
     details.extend([
         small(byline, &theme.text_secondary, 12.),
-        div()
-            .mt(px(12.))
-            .text_size(px(12.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child("Access and contributions")
-            .into_any_element(),
+        heading("Access and contributions"),
     ]);
     details.extend(
         summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
@@ -590,6 +618,44 @@ pub(super) fn pane(
         entries.iter().map(|e| plugin_row(e, theme, cx)).collect()
     };
     out.push(group(theme, rows));
+    out.push(kit::header_with_action(
+        theme,
+        "Plugin Catalog",
+        Some("These signed examples are bundled with Bay. Review their access before installing."),
+        vec![],
+    ));
+    let versions = plugins::distribution::versions();
+    let catalog = bay_runtime::plugin_catalog::CATALOG
+        .iter()
+        .map(|item| {
+            let id = item.id;
+            let current = entries.iter().find(|entry| entry.manifest.id == id);
+            let update = current.is_some();
+            let version = versions.get(id);
+            let status = match (version, current) {
+                (None, _) => "Unavailable",
+                (Some(_), None) => "Install…",
+                (Some(v), Some(old))
+                    if bay_runtime::plugin_catalog::newer(v, &old.manifest.version) =>
+                {
+                    "Update"
+                }
+                _ => "Installed",
+            };
+            let button = push_button(
+                SharedString::from(format!("catalog-{id}")),
+                status,
+                false,
+                halted || !matches!(status, "Install…" | "Update"),
+                theme,
+                move |_, cx| plugins::distribution::select(id, update, cx),
+            );
+            let title =
+                version.map_or_else(|| item.name.to_owned(), |v| format!("{} {}", item.name, v));
+            row(theme, &title, Some(item.description), Some(button))
+        })
+        .collect();
+    out.push(group(theme, catalog));
     if !problems.is_empty() {
         let again = div()
             .id("plugins-check-again")

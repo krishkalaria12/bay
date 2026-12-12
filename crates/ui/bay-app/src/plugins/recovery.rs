@@ -61,6 +61,7 @@ pub fn diagnostics(id: &str) -> Vec<String> {
         }
         lines
     });
+    rows.extend(super::development::status(id));
     rows.extend(portable::diagnostics(id));
     rows
 }

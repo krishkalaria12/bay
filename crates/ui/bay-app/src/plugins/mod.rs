@@ -6,6 +6,9 @@
 pub mod add;
 mod browser;
 mod calls;
+pub(crate) mod control;
+mod development;
+pub(crate) mod distribution;
 mod integrations;
 mod page;
 mod portable;
@@ -135,6 +138,7 @@ pub(crate) fn resource_root() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn shutdown() {
+    development::stop();
     recovery::clean_exit();
     let ids = MODEL.with_borrow(|m| m.running.keys().cloned().collect::<Vec<_>>());
     for id in ids {
@@ -404,6 +408,7 @@ pub fn reload(cx: &mut App) {
             start_one(manifest, cx);
         }
     }
+    development::start(cx);
     cx.refresh_windows();
 }
 
@@ -1183,8 +1188,9 @@ pub fn describe() -> Value {
                 "id": e.manifest.id,
                 "enabled": e.enabled,
                 "status": format!("{:?}", e.status).to_lowercase(),
-                "error": e.error,
+                "error": e.error.as_deref().map(|message| bay_runtime::plugin_resources::inspector::status(&e.manifest,message)),
                 "diagnostics": portable::diagnostics(&e.manifest.id),
+                "development": development::status(&e.manifest.id),
             })).collect::<Vec<_>>(),
             "problems": m.problems.iter().map(|(f, e)| json!({"folder": f, "error": e})).collect::<Vec<_>>(),
             "running": m.running.keys().collect::<Vec<_>>(),
@@ -1234,6 +1240,8 @@ pub fn dev(request: &Value, cx: &mut App) {
             cx,
         )),
         "safeMode" => recovery::set_safe_mode(request["on"].as_bool().unwrap_or(true), cx),
+        "catalogInstall" => distribution::select(&id, false, cx),
+        "dev" => told(distribution::request("dev", &json!({"path":text("path")}), cx).map(|_| ())),
         "add" => add::add(std::path::Path::new(&text("path")), cx),
         "enable" => set_enabled(&id, request.get("on") != Some(&Value::Bool(false)), cx),
         "remove" => delete(&id, cx),
