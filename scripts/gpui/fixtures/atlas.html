@@ -1,0 +1,271 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Atlas</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #0c0e18;
+    color: #fff;
+    font:
+      14px -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
+    overflow: hidden;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+  }
+  main {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 5vh 5vw 4vh;
+  }
+  header,
+  footer,
+  nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  header {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+  }
+  strong {
+    color: var(--tint);
+    font-size: 28px;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  small,
+  dt,
+  nav {
+    font:
+      11px Menlo,
+      monospace;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+  }
+  article {
+    margin: auto 0;
+    width: 42%;
+    padding-bottom: 2vh;
+  }
+  small {
+    color: var(--tint);
+  }
+  h1 {
+    font: normal 11.5vw/0.98 Georgia;
+    letter-spacing: -0.064em;
+    margin: 18px 0 22px;
+  }
+  p {
+    font:
+      16px/1.55 -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
+    max-width: 31ch;
+    color: #e4e3ee;
+    margin: 0;
+  }
+  footer {
+    border-top: 1px solid #ffffff44;
+    padding-top: 3vh;
+  }
+  dl {
+    margin: 0;
+  }
+  dt {
+    font-size: 10px;
+    color: #c4c4d4;
+  }
+  dd {
+    margin: 8px 0 0;
+    font-size: 18px;
+    font-weight: 550;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  nav {
+    gap: 20px;
+  }
+  nav a:hover {
+    color: var(--tint);
+  }
+  @media (max-width: 650px) {
+    main {
+      padding: 4vh 6vw;
+    }
+    article {
+      margin: auto 0 6vh;
+      width: 100%;
+    }
+    h1 {
+      font-size: 16vw;
+      margin: 9px 0 12px;
+    }
+    p {
+      font-size: 14px;
+      max-width: 40ch;
+    }
+    dd {
+      font-size: 14px;
+    }
+    dt {
+      font-size: 9px;
+    }
+    nav {
+      gap: 10px;
+    }
+    footer dl:last-child {
+      display: none;
+    }
+  }
+  @media (max-height: 440px) {
+    p,
+    footer {
+      display: none;
+    }
+    h1 {
+      font-size: min(11vw, 23vh);
+    }
+  }
+</style>
+<canvas></canvas>
+<main>
+<header><div><strong>✳</strong> Atlas</div><nav><a href="/0">Saturn</a><a href="/1">Mars</a><a href="/2">Neptune</a></nav></header>
+<article><small></small><h1></h1><p></p></article>
+<footer></footer>
+</main>
+<script>
+  const worlds = [
+    [
+      "Saturn",
+      "06",
+      "A world of ice and dust. Its rings stretch across a distance wider than twenty Earths.",
+      "116,460 km",
+      "29.4 years",
+      "10.7 hours",
+      "Gas giant",
+      [251, 208, 148],
+    ],
+    [
+      "Mars",
+      "04",
+      "Iron in the dust gives this rocky desert its red sky and familiar rust-colored glow.",
+      "6,779 km",
+      "687 days",
+      "24.6 hours",
+      "Rocky planet",
+      [255, 123, 74],
+    ],
+    [
+      "Neptune",
+      "08",
+      "A blue world at the edge of the solar system, home to its fastest planetary winds.",
+      "49,244 km",
+      "164.8 years",
+      "16.1 hours",
+      "Ice giant",
+      [103, 168, 255],
+    ],
+  ];
+  const i = Number(location.pathname.slice(1)) || 0,
+    [name, num, description, ...detail] = worlds[i],
+    tint = detail.pop();
+  const $ = (s) => document.querySelector(s);
+  document.title = name + " · Atlas";
+  $("body").style.setProperty("--tint", "rgb(" + tint + ")");
+  $("small").textContent = "Solar system   /   " + num;
+  $("h1").textContent = name;
+  $("p").textContent = description;
+  ["Diameter", "Orbit", "Day length", "Type"].forEach((k, j) =>
+    $("footer").insertAdjacentHTML("beforeend", "<dl><dt>" + k + "</dt><dd>" + detail[j] + "</dd></dl>"),
+  );
+  const canvas = $("canvas"),
+    c = canvas.getContext("2d");
+  function paint() {
+    const w = innerWidth,
+      h = innerHeight,
+      d = Math.min(devicePixelRatio, 2);
+    canvas.width = w * d;
+    canvas.height = h * d;
+    c.scale(d, d);
+    const tall = w <= 650 && h > 440,
+      x = tall ? w * 0.54 : w * 0.73,
+      y = tall ? h * 0.31 : h * 0.46,
+      r = tall ? Math.min(w * 0.31, h * 0.19) : Math.min(w * 0.193, h * 0.31);
+    let seed = 73;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const g = c.createRadialGradient(x, y, 0, x, y, r * 2.4);
+    g.addColorStop(0, ["#665355", "#65343a", "#29458b"][i]);
+    g.addColorStop(1, "#0b0d17");
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+    for (let j = 0; j < 1350; j++) {
+      c.fillStyle = "rgba(247,234,220," + random() * 0.76 + ")";
+      let n = random() ** 4 * 1.65 + 0.25;
+      c.fillRect(random() * w, random() * h, n, n);
+    }
+    c.translate(x, y);
+    c.rotate(-0.36);
+    function rings(front) {
+      if (i !== 0) return;
+      for (let j = 0; j < 450; j++) {
+        const radius = r * (1.19 + j * 0.00239);
+        if ((j > 298 && j < 315) || (j > 410 && j < 418)) continue;
+        c.strokeStyle = "rgba(248,222,188," + (0.07 + random() * (j < 119 ? 0.16 : j < 298 ? 0.83 : 0.46)) + ")";
+        c.lineWidth = 0.6;
+        c.beginPath();
+        c.ellipse(0, 0, radius, radius * 0.25, 0, front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2);
+        c.stroke();
+      }
+    }
+    rings(false);
+    const n = Math.round(r * d),
+      tile = document.createElement("canvas");
+    tile.width = tile.height = n * 2;
+    const ctx = tile.getContext("2d"),
+      image = ctx.createImageData(n * 2, n * 2);
+    for (let a = 0; a < 2 * n; a++)
+      for (let b = 0; b < 2 * n; b++) {
+        const u = a / n - 1,
+          v = b / n - 1,
+          z = Math.sqrt(1 - u * u - v * v);
+        if (!(z >= 0)) continue;
+        const lat = v - 0.24 * z + 0.005 * Math.sin(u * 14 + v * 19),
+          l = Math.max(0, -0.74 * u - 0.44 * v + 0.39 * z);
+        let cloud = 0;
+        for (let k = 1; k < 160; k *= 2)
+          cloud += (Math.sin(k * (u * 8 + Math.sin(v * 15) + Math.sin(u * 5 + v * 9))) * Math.cos(k * v * 9 + u * 4)) / Math.sqrt(k);
+        const bands =
+          i === 1
+            ? 0.18 * cloud + 0.09 * Math.sin(u * 30 + v * 19 + cloud * 5)
+            : 0.06 * Math.sin(37 * lat) + 0.05 * Math.cos(lat * 82) + 0.03 * Math.sin(lat * 231) + 0.03 * cloud;
+        const light = (0.055 + Math.pow(l, 0.62)) * (1 + bands) + random() * 0.056;
+        const offset = (b * 2 * n + a) * 4;
+        for (let k = 0; k < 3; k++) image.data[offset + k] = tint[k] * light + (k + 1) * 5 + Math.pow(1 - z, 4) * 50 + (i === 1 && v < -0.91 ? 90 : 0);
+        image.data[offset + 3] = 255;
+      }
+    ctx.putImageData(image, 0, 0);
+    c.drawImage(tile, -r, -r, 2 * r, 2 * r);
+    rings(true);
+  }
+  let pending;
+  onresize = () => {
+    clearTimeout(pending);
+    pending = setTimeout(paint, 80);
+  };
+  paint();
+</script>

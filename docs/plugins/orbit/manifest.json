@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "orbit",
+  "name": "Orbit",
+  "version": "1.0.0",
+  "description": "A reading workspace with split panes, a focus clock and a private notebook.",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "browser.mutate", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "viewport", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "ui.replace", "scope": { "type": "named", "name": "root" } },
+    { "kind": "ui.append", "scope": { "type": "named", "name": "right" } },
+    { "kind": "shortcuts", "scope": { "type": "named", "name": "ctrl-alt-shift-o" } },
+    { "kind": "timers", "scope": { "type": "named", "name": "focus" } },
+    { "kind": "ui.dialog", "scope": { "type": "named", "name": "notify" } },
+    { "kind": "ui.dialog", "scope": { "type": "named", "name": "quickPick" } },
+    { "kind": "ui.dialog", "scope": { "type": "named", "name": "dialog" } }
+  ],
+  "contributes": {
+    "commands": [
+      { "id": "open", "title": "Open Orbit" },
+      { "id": "overview", "title": "Orbit — Workspace Overview" },
+      { "id": "focus", "title": "Orbit — Focus" },
+      { "id": "pair", "title": "Orbit — Compare Tabs" },
+      { "id": "notes", "title": "Orbit — Dock Notebook" },
+      { "id": "restore", "title": "Orbit — Restore Bay" }
+    ],
+    "tabMenu": [{ "id": "open", "title": "Open Orbit", "command": "open" }]
+  }
+}
