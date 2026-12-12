@@ -303,8 +303,17 @@ jobs:
           scripts/release.sh "${args[@]}"
       - name: Update signature
         run: .github/release/check-sparkle.sh "$DIST" "$VERSION"
-      - name: dSYMs
-        run: ditto -c -k --keepParent "$RUNNER_TEMP/build-in/Bay.xcarchive/dSYMs" "$DIST/Bay-$VERSION-dSYMs.zip"
+      - name: Index symbols by image UUID
+        id: symbols
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
+        run: |
+          archive="$RUNNER_TEMP/build-in/Bay.xcarchive/dSYMs"
+          app="$(dwarfdump --uuid "$archive/Bay.app.dSYM" | awk '/\(arm64\)/ {print toupper($2)}')"
+          engine="$(dwarfdump --uuid "$DIST/symbols/Chromium Framework.framework/Versions/Current/Chromium Framework" | awk '/\(arm64\)/ {print toupper($2)}')"
+          [[ "$app" =~ ^[A-F0-9-]{36}$ && "$engine" =~ ^[A-F0-9-]{36}$ ]]
+          echo "name=dsyms-$app-$engine-$TREE" >> "$GITHUB_OUTPUT"
+          ditto -c -k --keepParent "$archive" "$DIST/Bay-$VERSION-dSYMs.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: release
@@ -322,7 +331,7 @@ jobs:
       # Crash reports are symbolicated with these; Chromium's own symbols are the engine release's unstripped copy.
       - uses: actions/upload-artifact@v7
         with:
-          name: dsyms
+          name: ${{ steps.symbols.outputs.name }}
           path: ${{ needs.plan.outputs.dist }}/Bay-${{ needs.plan.outputs.version }}-dSYMs.zip
           if-no-files-found: error
           compression-level: 0

@@ -1,38 +1,31 @@
-// Read access to Bay's telemetry from this Mac. Credentials live in
-// ~/.config/bay/telemetry.env, outside the repo: CLICKHOUSE_URL/USER/PASSWORD (the read-only
-// "reader" user, through bay.com/_ch/) and REPLAYS_URL/TOKEN (session replays, read-only).
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+// Uses the telemetry Worker's pinned Wrangler and the operator's Wrangler login.
+// The CLI guard is for accidental mutations. Treat the underlying login as privileged.
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
-const FILE = join(homedir(), ".config/bay/telemetry.env");
-
-export function telemetryEnv() {
-  if (!existsSync(FILE)) throw new Error(`${FILE} is missing`);
-  const env = {};
-
-  for (const line of readFileSync(FILE, "utf8").split("\n")) {
-    const match = /^\s*([A-Z0-9_]+)=(.*)$/.exec(line);
-
-    if (match) env[match[1]] = match[2].trim();
+const worker = fileURLToPath(new URL("../apps/telemetry/", import.meta.url));
+export function readQuery(input) {
+  const sql = input.trim().replace(/;$/, "").trim();
+  // Only a subquery can run here. Forbid separators and comments even inside literals
+  // so Wrangler and SQLite can't disagree about where the one statement ends.
+  if (
+    !/^(?:SELECT|WITH)\b/i.test(sql) ||
+    /;|--|\/\*|\0|\b(?:insert|update|delete|replace|drop|alter|create|attach|detach|pragma|vacuum|load_extension|writefile)\b/i.test(sql)
+  ) {
+    throw new Error("Expected one read-only SELECT or WITH query");
   }
-
-  return env;
+  return `SELECT * FROM (\n${sql}\n) LIMIT 500`;
 }
 
-export const hasTelemetryEnv = () => existsSync(FILE);
-
-/** Runs a ClickHouse query as the read-only user and returns its rows as arrays. */
-export async function clickhouse(query) {
-  const env = telemetryEnv();
-
-  const res = await fetch(env.CLICKHOUSE_URL, {
-    method: "POST",
-    headers: { "X-ClickHouse-User": env.CLICKHOUSE_USER, "X-ClickHouse-Key": env.CLICKHOUSE_PASSWORD },
-    body: `${query}\nFORMAT JSONCompact`,
-  });
-
-  if (!res.ok) throw new Error(`ClickHouse: ${res.status} ${(await res.text()).slice(0, 500)}`);
-
-  return (await res.json()).data;
+export async function d1(query) {
+  const command = readQuery(query);
+  const { stdout } = await promisify(execFile)(
+    "pnpm",
+    ["exec", "wrangler", "d1", "execute", "bay-telemetry", process.env.BAY_D1_LOCAL === "1" ? "--local" : "--remote", "--json", "--command", command],
+    { cwd: worker, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  const result = JSON.parse(stdout);
+  if (result.length !== 1 || !result[0].success || !Array.isArray(result[0].results)) throw new Error("Unexpected D1 response");
+  return result[0].results;
 }

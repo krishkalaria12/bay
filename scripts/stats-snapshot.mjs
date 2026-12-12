@@ -1,54 +1,10 @@
 #!/usr/bin/env node
-// The growth numbers at a glance, as one JSON object: what the stats skill reports first, cheap enough to
-// poll (the live stats pane runs it every 15 minutes): one ClickHouse request of ~1 s server time, and
-// GitHub's numbers alongside.
-// usage: node scripts/stats-snapshot.mjs
+// One snapshot of GitHub downloads, opt-in health, daily counts and cookie-free
+// site traffic. Site numbers count events, never inferred unique visitors.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { clickhouse, hasTelemetryEnv } from "./telemetry-env.mjs";
-
+import { d1 } from "./telemetry-env.mjs";
 const REPO = "krishkalaria12/bay";
-
-// The queries read the two tables under telemetry.events directly: the view casts every row's property
-// map and reads with FINAL, which a unique count doesn't need (a duplicate row doesn't change it). Both
-// tables sort by (event, date), so a filter on the event skips most of each. `both` writes one SELECT per
-// table from a template: {p} is the property map, {ts} the raw timestamp column, {t} it as UTC, {e} the
-// event, {d} the distinct id, and {site}, {app}, {mac} the usual filters.
-const OTEL = {
-  table: "telemetry.otel_logs",
-  p: "LogAttributes",
-  ts: "Timestamp",
-  t: "toDateTime64(Timestamp, 6, 'UTC')",
-  e: "Event",
-  d: "DistinctId",
-  site: "ServiceName = 'bay-site' AND {p}['$lib'] IN ('web', 'bay-web') AND {p}['$host'] IN ('bay.com', 'www.bay.com')",
-  app: "ServiceName = 'bay-app' AND {p}['$lib'] = 'bay-telemetry'",
-  // What the view leaves out: the endpoints' self-tests.
-  base: "Event != '' AND ResourceAttributes['service.version'] != '0.0.0-selftest'",
-};
-
-const POSTHOG = {
-  table: "telemetry.posthog_events",
-  p: "properties",
-  ts: "timestamp",
-  t: "timestamp",
-  e: "event",
-  d: "distinct_id",
-  site: "{p}['$lib'] IN ('web', 'bay-web') AND {p}['$host'] IN ('bay.com', 'www.bay.com')",
-  app: "{p}['$lib'] = 'bay-telemetry'",
-  base: "1",
-};
-
-const fill = (sql, t) =>
-  sql
-    .replace(/\{(site|app)\}/g, (_, k) => `(${t[k]})`)
-    .replaceAll("{mac}", "({p}['$os'] = 'Mac OS X' AND {p}['$device_type'] = 'Desktop')")
-    .replace(/\{(p|ts|t|e|d)\}/g, (_, k) => t[k]);
-
-const both = (select, where, { final = false } = {}) =>
-  [OTEL, POSTHOG].map((t) => `SELECT ${fill(select, t)} FROM ${t.table}${final ? " FINAL" : ""} WHERE ${fill(where, t)} AND ${t.base}`).join(" UNION ALL ");
-
-const VERSION = "'^[0-9]+\\\\.[0-9]+\\\\.[0-9]+$'";
 
 const gh = async (path) => JSON.parse((await promisify(execFile)("gh", ["api", path])).stdout);
 const problems = [];
@@ -82,71 +38,37 @@ const github = attempt("github", async () => {
   };
 });
 
-const telemetry = {};
-
-if (hasTelemetryEnv()) {
-  // One request: each round trip to the server costs ~300 ms, more than any of these queries.
-  const firstHour = Math.floor(Date.now() / 3_600_000) - 23;
-  await attempt("telemetry", async () => {
-    const [[site, copies, app, exceptions]] = await clickhouse(`SELECT
-      (SELECT tuple(uniqExactIf(d, e = '$pageview'), uniqExactIf(d, e = '$pageview' AND t > now() - INTERVAL 24 HOUR),
-                    uniqExactIf(d, e = '$pageview' AND t > now() - INTERVAL 1 HOUR), uniqExactIf(d, e = 'download_clicked'),
-                    uniqExactIf(d, e = 'download_clicked' AND mac),
-                    uniqExactIf(d, e = 'download_clicked' AND mac AND t > now() - INTERVAL 24 HOUR),
-                    uniqExactIf(d, e = '$pageview' AND mac AND t > now() - INTERVAL 24 HOUR),
-                    uniqExactResample(${firstHour}, ${firstHour + 24}, 1)(d, if(e = '$pageview', intDiv(toUnixTimestamp(t), 3600), 0)))
-       FROM (${both("toString({e}) AS e, {d} AS d, {t} AS t, {mac} AS mac", "{e} IN ('$pageview', 'download_clicked') AND {site}")})),
-      -- A running copy checks 1–3 times a day (scripts/update-checks.mjs), so copies are a range per version.
-      (SELECT groupArray(tuple(v, yesterday, today, firstYesterday, firstToday, first)) FROM (
-         SELECT v, countIf(day = yesterday()) AS yesterday, countIf(day = today()) AS today,
-                countIf(isFirst AND day = yesterday()) AS firstYesterday, countIf(isFirst AND day = today()) AS firstToday,
-                countIf(isFirst) AS first
-         FROM (${both("{p}['version'] AS v, toDate({t}) AS day, {p}['first'] = 'true' AS isFirst", "{e} = 'update_check'", { final: true })})
-         WHERE match(v, ${VERSION}) GROUP BY v)),
-      (SELECT tuple(uniqExactIf(d, t >= today()), uniqExact(d))
-       FROM (${both("{d} AS d, {t} AS t", "{ts} > now() - INTERVAL 7 DAY AND {app}")})),
-      (SELECT groupArray(tuple(where, type, message, version, n, last)) FROM (
-         SELECT where,
-                -- Native crash reports carry only $exception_list.
-                coalesce(nullIf(JSONExtractString(types, 1), ''), JSONExtractString(list, 1, 'type')) AS type,
-                substring(coalesce(nullIf(JSONExtractString(vals, 1), ''), JSONExtractString(list, 1, 'value')), 1, 120) AS message,
-                version, count() AS n, toUnixTimestamp(max(t)) AS last
-         FROM (${both(
-           "if({app}, 'app', 'site') AS where, {p}['$exception_types'] AS types, {p}['$exception_values'] AS vals, " +
-             "{p}['$exception_list'] AS list, {p}['$app_version'] AS version, {t} AS t",
-           "{e} = '$exception' AND {ts} > now() - INTERVAL 24 HOUR AND ({site} OR {app})",
-           { final: true },
-         )})
-         GROUP BY where, type, message, version ORDER BY last DESC LIMIT 6))`);
-
-    const [allTime, day, hour, downloads, macDownloads, macClicked, macVisitors, hourly] = site;
-    telemetry.site = { allTime, day, hour, downloads, macDownloads };
-    telemetry.hourly = hourly.map(Number);
-    telemetry.macRate = { clicked: macClicked, visitors: macVisitors };
-
-    const range = (checks, firsts) => ({
-      low: copies.reduce((sum, r) => sum + Math.ceil(r[checks] / 3), 0),
-      high: copies.reduce((sum, r) => sum + r[checks], 0),
-      firsts: copies.reduce((sum, r) => sum + r[firsts], 0),
-    });
-
-    telemetry.copies = {
-      firstLaunches: copies.reduce((sum, r) => sum + r[5], 0),
-      yesterday: range(1, 3),
-      today: range(2, 4),
-    };
-    telemetry.appUsers = { today: app[0], week: app[1] };
-    telemetry.exceptions = exceptions.map(([where, type, message, version, count, last]) => ({
-      where,
-      type,
-      message,
-      version,
-      count,
-      last: last * 1000,
-    }));
-  });
-} else {
-  problems.push("telemetry: ~/.config/bay/telemetry.env is missing");
-}
+const telemetry = await attempt("telemetry", async () => {
+  const [row] = await d1(`WITH active AS (
+    SELECT day,sum(count) AS copies,sum(count*first) AS launches FROM daily_active
+    WHERE day >= date('now','-1 day') GROUP BY day
+  ), traffic AS (
+    SELECT CAST(ts / 3600000 AS INTEGER) AS hour,
+      sum(event = 'site_page_view') AS views, sum(event = 'site_download') AS clicks
+    FROM events WHERE event IN ('site_page_view','site_download') AND source='bay-site'
+      AND env='production' AND day>=date('now','-1 day') AND ts>=unixepoch('now','-24 hours')*1000
+    GROUP BY hour
+  ), errors AS (
+    SELECT source, app_version AS version, json_extract(props,'$.crash_type') AS type,
+       count(*) AS count, max(ts) AS last
+    FROM events WHERE event='$exception' AND env='production' AND day>=date('now','-1 day')
+      AND ts>=unixepoch('now','-24 hours')*1000 GROUP BY source,app_version,type ORDER BY last DESC LIMIT 6
+  )
+  SELECT (SELECT json_group_array(json_object('day',day,'active',copies,'firsts',launches)) FROM active) AS copies,
+    (SELECT json_group_array(json_object('hour',hour,'views',views,'clicks',clicks)) FROM traffic) AS traffic,
+    (SELECT json_group_array(json_object('source',source,'version',version,'type',type,'count',count,'last',last)) FROM errors) AS errors,
+    count(DISTINCT CASE WHEN day=date('now') THEN install_id END) AS today,
+    count(DISTINCT install_id) AS week FROM events
+    WHERE event='app_launched' AND day>=date('now','-6 days') AND env='production' AND install_id<>''`);
+  const traffic = JSON.parse(row.traffic);
+  const current = Math.floor(Date.now() / 3600000);
+  return {
+    copies: JSON.parse(row.copies),
+    appUsers: { today: row.today, week: row.week },
+    exceptions: JSON.parse(row.errors),
+    site: { views24h: traffic.reduce((sum, t) => sum + t.views, 0), clicks24h: traffic.reduce((sum, t) => sum + t.clicks, 0) },
+    hourly: Array.from({ length: 24 }, (_, i) => traffic.find((t) => t.hour === current - 23 + i)?.views ?? 0),
+  };
+});
 
 console.log(JSON.stringify({ at: Date.now(), github: await github, ...telemetry, problems }));
