@@ -110,8 +110,10 @@ impl crate::window::BrowserWindow {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         use gpui::ScrollPhase;
+        // A trackpad's coasting after the fingers lift outlasts the settle: left to the wheel's steps, it paged on
+        // past the space a swipe had just landed on.
         if event.momentum_phase != ScrollPhase::None {
-            return self.motion.travel.is_some() || self.motion.pager.moving();
+            return true;
         }
         if event.gesture_phase == ScrollPhase::None {
             return false;
