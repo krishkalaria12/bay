@@ -496,11 +496,19 @@ echo "==> Package"
 ditto -c -k --keepParent "$app" "$zip"
 staging="$dist/dmg"
 mkdir -p "$staging/.background"
-ditto "$app" "$staging/Bay.app"
+# A nightly installs as Bay Nightly.app, beside a stable Bay.app rather than over it (or as "Bay 2"). The bundle's
+# folder name isn't sealed, so the signed, stapled app keeps its signature.
+installed_name="Bay.app"
+layout="DS_Store"
+if [ "$channel" = nightly ]; then
+  installed_name="Bay Nightly.app"
+  layout="DS_Store-nightly"
+fi
+ditto "$app" "$staging/$installed_name"
 ln -s /Applications "$staging/Applications"
 # The window's look: its background and Finder's layout of it (scripts/release/dmg).
 cp "$root/scripts/release/dmg/background.tiff" "$staging/.background/"
-cp "$root/scripts/release/dmg/DS_Store" "$staging/.DS_Store"
+cp "$root/scripts/release/dmg/$layout" "$staging/.DS_Store"
 hdiutil create -volname Bay -srcfolder "$staging" -format ULMO -imagekey udif-chunk-size=8192 -ov "$dmg" >/dev/null
 rm -rf "$staging"
 sign "$dmg"
@@ -514,7 +522,7 @@ echo "==> Release notes"
 if [ "$notarize" = 1 ]; then
   install_line="Apple Silicon, macOS 14 or later. Signed with Developer ID and notarized by Apple: download, drag it to Applications, open it."
 else
-  install_line="Apple Silicon, macOS 14 or later. Signed with Developer ID but not notarized: on first launch macOS refuses to open it. Click Done, then System Settings › Privacy & Security › Open Anyway. Or run \`xattr -dr com.apple.quarantine /Applications/Bay.app\`."
+  install_line="Apple Silicon, macOS 14 or later. Signed with Developer ID but not notarized: on first launch macOS refuses to open it. Click Done, then System Settings › Privacy & Security › Open Anyway. Or run \`xattr -dr com.apple.quarantine \"/Applications/$installed_name\"\`."
 fi
 if [ "$channel" = nightly ]; then
   updates_line="A nightly: each day's changes, tested less than a stable release. It updates to newer nightlies and stable releases (Bay › Check for Updates…); Settings › General › Update channel switches back to Stable, which never downgrades."
