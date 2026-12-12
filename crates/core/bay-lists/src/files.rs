@@ -332,6 +332,15 @@ pub fn webkit_rules_key(directory: &Path, ids: &[String], extra: &str) -> String
 /// then the person's own `extra` rules. Network and element-hiding rules convert; scriptlets and other rules WebKit
 /// can't express are left out. Blocks on the disk and the CPU (seconds for the default lists).
 pub fn webkit_rules(directory: &Path, lists: &[ListSource], extra: &str) -> String {
+    bay_adblock::content_blocking_rules(&webkit_source(directory, lists, extra))
+}
+
+/// Arrays sized for WKContentRuleListStore, separated by newlines.
+pub fn webkit_rule_chunks(directory: &Path, lists: &[ListSource], extra: &str) -> String {
+    bay_adblock::content_blocking_rule_chunks(&webkit_source(directory, lists, extra), 50_000)
+}
+
+fn webkit_source(directory: &Path, lists: &[ListSource], extra: &str) -> String {
     let mut text = String::new();
     for list in lists {
         if let Ok(bytes) = std::fs::read(list_path(directory, &list.id)) {
@@ -340,7 +349,7 @@ pub fn webkit_rules(directory: &Path, lists: &[ListSource], extra: &str) -> Stri
         }
     }
     text.push_str(extra);
-    bay_adblock::content_blocking_rules(&text)
+    text
 }
 
 #[cfg(test)]

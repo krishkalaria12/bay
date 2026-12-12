@@ -96,6 +96,8 @@ void bay_lists_built_free(BayListsBuilt *built);
 // The rules block on the disk and the CPU.
 char *bay_lists_webkit_key(const char *directory, const char *lists, const char *extra);
 char *bay_lists_webkit_rules(const char *directory, const char *lists, const char *extra);
+// Same rules, split into newline-separated JSON arrays of up to 50,000 rules. Empty string for no rules.
+char *bay_lists_webkit_rule_chunks(const char *directory, const char *lists, const char *extra);
 
 #ifdef __cplusplus
 }

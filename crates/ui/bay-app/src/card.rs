@@ -11,7 +11,7 @@ use bay_theme::Theme;
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
-    SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
+    SharedString, Stateful, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::app::update_store;
@@ -19,7 +19,7 @@ use crate::sidebar::KeyboardControl;
 use crate::window::{BrowserWindow, layout};
 
 /// The toolbar's height and buttons (lib/constants.ts layout, window/constants.ts).
-pub const TOOLBAR_HEIGHT: f32 = 41.;
+pub use bay_widgets::layout::TOOLBAR_HEIGHT;
 const TOOLBAR_BUTTON: f32 = 30.;
 const TOOLBAR_BUTTON_MID: f32 = 21.2;
 const ICON_CENTERS: [f32; 4] = [21., 56., 92., 127.];
@@ -114,14 +114,7 @@ pub struct DividerDrag {
     total: f64,
 }
 
-/// What the drag shows under the pointer: nothing (the panes move instead).
-pub struct NoPreview;
-
-impl Render for NoPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
+pub use bay_widgets::NoPreview;
 
 /// The panes the card shows and their places: the full-screen page over everything, else the shown tab's split, else
 /// the tab alone (cardPanes).
@@ -362,7 +355,6 @@ fn pane(
     fullscreen: bool,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let swipe_icons = swipe_favicons(view, tab_id, cx);
     let shell = view.shell.read(cx);
     let b = &shell.store;
     let Some(tab) = b.tabs.get(tab_id).cloned() else {
@@ -371,14 +363,13 @@ fn pane(
     let geometry = card.geometry(rect);
     let toolbar = geometry.toolbar && !fullscreen;
     let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
-    let facts = shell.page_facts(tab_id);
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
     let internal = bay_state::model::internal_page_of(tab.destination());
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
     let blank = tab.url.is_empty();
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
-    let find = b.find.get(tab_id).cloned().filter(|f| f.open && !blank);
+    let find = b.find.get(tab_id).filter(|f| f.open && !blank).cloned();
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
     let auto_hide = toolbar
         && card.tab_layout_top
@@ -431,7 +422,8 @@ fn pane(
         // The New Tab page's extras (NewTabExtras.tsx): Personalize.
         if !in_split {
             body = body.children(crate::new_tab::extras(
-                view,
+                &view.id,
+                bay_host::host(cx),
                 theme,
                 (rect.width as f32, page_height as f32),
                 cx,
@@ -458,8 +450,10 @@ fn pane(
         }
         body = body.children(crate::ask::card(view, theme, tab_id, cx));
         if let Some(swipe) = nav_swipe {
-            body = body.child(swipe_capsule(theme, swipe, &swipe_icons));
+            let icons = swipe_favicons(view, tab_id, &swipe, cx);
+            body = body.child(swipe_capsule(theme, swipe, &icons));
         }
+        let facts = view.shell.read(cx).page_facts(tab_id);
         if !facts.status.is_empty() {
             let hidden_bottom = if auto_layout {
                 (f64::from(page_top) + page_height - rect.height).max(0.) as f32
@@ -479,8 +473,8 @@ fn pane(
         } else if facts.unresponsive {
             body = body.child(unresponsive(view, theme, tab_id));
         }
-        if let Some(blocked) = facts.blocked_page.clone() {
-            body = body.child(blocked_page(view, theme, tab_id, &blocked, can_go_back));
+        if let Some(blocked) = &facts.blocked_page {
+            body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
@@ -503,7 +497,7 @@ fn pane(
             cx,
         ));
         // The Boost editor over its page (TabPageCard's BoostEditor).
-        body = body.children(crate::boosts::overlay(view, tab_id, cx));
+        body = body.children(crate::boosts::overlay(&view.id, tab_id, cx));
         // What the page asks, and what Chrome offers for it (prompts/view.rs).
         body = body.children(crate::prompts::overlays(
             theme,
@@ -522,7 +516,7 @@ fn pane(
         ));
         // A capture over the page (capture/layer.rs), under the toolbar.
         body = body.children(crate::capture::layer(
-            view,
+            || crate::capture_host::host(&view.shell),
             tab_id,
             (rect.width, page_height),
             cx,
@@ -753,7 +747,7 @@ fn toolbar_bar(
         } else {
             0.
         };
-    let marks = crate::media::toolbar_marks(&view.shell, &tab.id, cx);
+    let marks = crate::media::toolbar_marks(&bay_media::MediaWindow::media_host(view), &tab.id, cx);
     let right = if in_split { 12. + 2. * 28. } else { 12. }
         + end
         + crate::extensions::toolbar::width(view, cx)
@@ -896,7 +890,12 @@ fn toolbar_bar(
                                             (view.shell.clone(), view.id.clone(), tab.id.clone());
                                         move |_, _, cx| {
                                             cx.stop_propagation();
-                                            crate::sharing::split_menu(&shell, &w, &tab, cx);
+                                            crate::sharing::split_menu(
+                                                &crate::library_host::host(&shell),
+                                                &w,
+                                                &tab,
+                                                cx,
+                                            );
                                         }
                                     }),
                             )
@@ -1633,21 +1632,20 @@ pub fn bind_keys(cx: &mut App) {
 fn swipe_favicons(
     view: &BrowserWindow,
     tab_id: &str,
+    swipe: &crate::app::NavSwipe,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<Option<crate::engine::Favicon>> {
+    let Some((items, _, _)) = &swipe.list else {
+        return Vec::new();
+    };
     view.shell.update(cx, |shell, _| {
-        let urls: Vec<String> = shell
-            .nav_swipes
-            .get(tab_id)
-            .and_then(|s| s.list.as_ref())
-            .map(|(items, _, _)| items.iter().map(|i| i.url.clone()).collect())
-            .unwrap_or_default();
-        let Some(space) = shell.store.tabs.get(tab_id).map(|t| t.space_id.clone()) else {
+        let Some(tab) = shell.store.tabs.get(tab_id) else {
             return Vec::new();
         };
-        let profile = shell.store.engine_profile(&space);
-        urls.iter()
-            .map(|url| shell.engine.favicon(&profile, url, None))
+        let profile = shell.store.engine_profile_ref(&tab.space_id);
+        items
+            .iter()
+            .map(|item| shell.engine.favicon(profile, &item.url, None))
             .collect()
     })
 }

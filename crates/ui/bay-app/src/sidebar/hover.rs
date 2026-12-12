@@ -16,6 +16,20 @@ use gpui::{
 use super::tab_title;
 use crate::window::BrowserWindow;
 
+impl bay_calendar::CalendarWindow for BrowserWindow {
+    fn window_id(&self) -> &str {
+        &self.id
+    }
+
+    fn row_top(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
+        self.row_top(key, cx)
+    }
+
+    fn dismiss_hover(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_hover(cx);
+    }
+}
+
 const SHOW_DELAY: Duration = Duration::from_millis(650);
 const HIDE_DELAY: Duration = Duration::from_millis(160);
 const CARD_WIDTH: f32 = 264.;
@@ -264,7 +278,7 @@ impl BrowserWindow {
                 (width, pad) = (crate::media::HOVER_SIZE.0, 0.);
                 player
             }
-            HoverTarget::Tab(id) if crate::calendar::preview::shows(self, id, cx) => {
+            HoverTarget::Tab(id) if crate::calendar::preview::shows(id, cx) => {
                 (width, pad) = (
                     crate::calendar::preview::WIDTH,
                     crate::calendar::preview::PAD,

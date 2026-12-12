@@ -781,20 +781,35 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "bay-calendar",
+ "bay-capture",
+ "bay-command-bar",
  "bay-core",
  "bay-dev",
  "bay-engine",
- "bay-import",
+ "bay-extensions",
+ "bay-host",
+ "bay-import-ui",
+ "bay-library",
  "bay-live",
+ "bay-live-ui",
+ "bay-media",
+ "bay-new-tab",
+ "bay-onboarding",
+ "bay-pages",
  "bay-platform",
  "bay-plugins",
+ "bay-plugins-ui",
  "bay-runtime",
  "bay-script-engine",
  "bay-secrets",
+ "bay-settings",
+ "bay-space-panel",
  "bay-state",
  "bay-sync",
  "bay-sync-engine",
  "bay-theme",
+ "bay-translate",
  "bay-widgets",
  "chrono",
  "futures",
@@ -804,9 +819,41 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "raw-window-handle",
- "resvg",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "bay-calendar"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-new-tab",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-capture"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-library",
+ "bay-media",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "image",
+ "serde_json",
 ]
 
 [[package]]
@@ -844,6 +891,23 @@ dependencies = [
  "toml_edit 0.25.21+spec-1.1.0",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bay-command-bar"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-host",
+ "bay-library",
+ "bay-pages",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]
@@ -925,6 +989,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-extensions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-host",
+ "bay-media",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-host"
+version = "0.1.0"
+dependencies = [
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
 name = "bay-import"
 version = "0.1.0"
 dependencies = [
@@ -950,6 +1042,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-import-ui"
+version = "0.1.0"
+dependencies = [
+ "bay-engine",
+ "bay-host",
+ "bay-import",
+ "bay-platform",
+ "bay-runtime",
+ "bay-secrets",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "bay-library"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-host",
+ "bay-pages",
+ "bay-platform",
+ "bay-runtime",
+ "bay-secrets",
+ "bay-state",
+ "bay-sync",
+ "bay-sync-engine",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
+ "resvg",
+ "serde_json",
+]
+
+[[package]]
 name = "bay-lists"
 version = "0.1.0"
 dependencies = [
@@ -969,6 +1101,93 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-live-ui"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-core",
+ "bay-host",
+ "bay-live",
+ "bay-new-tab",
+ "bay-platform",
+ "bay-runtime",
+ "bay-secrets",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-media"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-core",
+ "bay-host",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-new-tab"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-import-ui",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "image",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-onboarding"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-host",
+ "bay-import-ui",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-pages"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-host",
+ "bay-import-ui",
+ "bay-new-tab",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
  "serde_json",
 ]
 
@@ -1003,6 +1222,20 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "bay-plugins-ui"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-plugins",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]
@@ -1061,6 +1294,40 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "bay-settings"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-core",
+ "bay-host",
+ "bay-import",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-space-panel"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-platform",
+ "bay-runtime",
+ "bay-settings",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "gpui",
+ "serde_json",
 ]
 
 [[package]]
@@ -1158,9 +1425,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-translate"
+version = "0.1.0"
+dependencies = [
+ "bay-host",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
 name = "bay-widgets"
 version = "0.1.0"
 dependencies = [
+ "bay-runtime",
  "bay-theme",
  "cc",
  "gpui",

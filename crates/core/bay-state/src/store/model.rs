@@ -43,14 +43,17 @@ pub fn snapshot_tab(t: &Tab) -> TabSnapshot {
 
 /// A list's order keeps the Essentials first, then the pinned rows, then every other tab.
 pub fn pinned_first(ids: &[String], tabs: &IndexMap<String, Tab>) -> Vec<String> {
-    let rank = |id: &String| match tabs.get(id) {
+    let mut out = ids.to_vec();
+    sort_pinned_first(&mut out, tabs);
+    out
+}
+
+fn sort_pinned_first(ids: &mut [String], tabs: &IndexMap<String, Tab>) {
+    ids.sort_by_key(|id| match tabs.get(id) {
         Some(t) if t.pinned => 0,
         Some(t) if t.is_row() => 1,
         _ => 2,
-    };
-    let mut out = ids.to_vec();
-    out.sort_by_key(rank);
-    out
+    });
 }
 
 /// Two id lists as one, each id once, in order.
@@ -125,6 +128,13 @@ impl Browser {
         } else {
             self.tab_lists.insert(list.key, list.tab_ids);
         }
+    }
+
+    /// Insert in the existing list so adding one page never copies every tab id.
+    pub(crate) fn insert_tab_id(&mut self, key: String, index: usize, id: String) {
+        let ids = self.tab_lists.entry(key).or_default();
+        ids.insert(index.min(ids.len()), id);
+        sort_pinned_first(ids, &self.tabs);
     }
 
     /// The tabs the window lists for a space (its shown one by default), in the list's order.
@@ -362,14 +372,5 @@ impl Browser {
             tab.navigation = Some(self.navigation_to(url, false));
         }
         tab
-    }
-}
-
-/// What loads a tab that hasn't yet: the page it's to adopt, else its address.
-pub(crate) fn wake(browser: &Browser, t: &mut Tab) {
-    if let Some(adopt) = t.wake_adopt_id.take() {
-        t.adopt_id = Some(adopt);
-    } else {
-        t.navigation = Some(browser.navigation_to(&t.url, false));
     }
 }

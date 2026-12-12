@@ -128,6 +128,7 @@ source_set("bay") {
     "//components/os_crypt/common:switches",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/common",
+    "//components/performance_manager",
     "//components/prefs",
     "//components/search_engines",
     "//components/sessions",

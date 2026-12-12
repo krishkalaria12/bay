@@ -354,11 +354,10 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
       // Chrome otherwise starts in the profile last used (Local State), and Personal is the Default directory
       // (packages/cefPatches does the same, a4ffd530).
       "--profile-directory=Default",
-      // V8's memory reducer runs mark-compacts after each page load, which kept every renderer busy for half a minute
-      // after tabs loaded (idle CPU at 20 tabs about twice Chrome's); V8's allocation-driven GCs and Chrome's memory
-      // pressure path still run. Extension processes keep it (nn_main_delegate.cc). BAY_CHROMIUM_SWITCHES=
-      // --js-flags=--memory-reducer turns it back on in a scratch instance.
-      "--js-flags=--no-memory-reducer",
+      // Let idle pages reclaim their JS heaps. V8 normally follows the first idle collection
+      // with another even if it reclaimed little. Limit each cycle to one to avoid that
+      // second burst of work across background tabs. Extensions keep V8's defaults.
+      "--js-flags=--memory-reducer-gc-count=1",
   };
   // Test instances (a scratch data dir) and ad hoc builds keep off the login keychain, as the CEF releases did. Never
   // anything else: the installed data's cookies and passwords are encrypted with the real key, and Chrome drops what

@@ -129,6 +129,8 @@ struct Mounted {
 #[derive(Default)]
 pub struct Pages {
     mounted: HashMap<String, Mounted>,
+    /// Whether Chromium is currently throttling pages, independent of the saved preference.
+    pub battery_saver_active: bool,
     /// Pages handed off, by tab, with the profile and engine they're of.
     handed_off: HashMap<String, (String, String)>,
     facts: HashMap<String, PageFacts>,
@@ -137,7 +139,7 @@ pub struct Pages {
 struct Wanted<'a> {
     window_id: &'a str,
     space_id: &'a str,
-    profile_idx: usize,
+    profile: &'a str,
     warm: bool,
 }
 
@@ -147,8 +149,9 @@ impl Pages {
         self.mounted.get(tab_id).map(|m| m.window_id.as_str())
     }
 
-    pub fn facts(&self, tab_id: &str) -> PageFacts {
-        self.facts.get(tab_id).cloned().unwrap_or_default()
+    pub fn facts(&self, tab_id: &str) -> &PageFacts {
+        static EMPTY: std::sync::LazyLock<PageFacts> = std::sync::LazyLock::new(PageFacts::default);
+        self.facts.get(tab_id).unwrap_or(&EMPTY)
     }
 
     pub fn facts_mut(&mut self, tab_id: &str) -> &mut PageFacts {
@@ -158,22 +161,17 @@ impl Pages {
     /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows. Only windows that
     /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
     fn wanted<'a>(
+        &self,
         b: &'a Browser,
         ready: &dyn Fn(&str) -> bool,
-    ) -> (HashMap<&'a str, Wanted<'a>>, Vec<String>) {
+    ) -> HashMap<&'a str, Wanted<'a>> {
         let mut wanted: HashMap<&'a str, Wanted<'a>> = HashMap::with_capacity(b.tabs.len());
-        // Each space's profile, worked out once and stored by index to avoid cloning per tab.
-        let mut profiles: Vec<String> = Vec::with_capacity(b.spaces.len().max(4));
-        let mut space_profile: HashMap<&'a str, usize> =
-            HashMap::with_capacity(b.spaces.len().max(4));
-        let mut profile_of = |space: &'a str| -> usize {
-            if let Some(&idx) = space_profile.get(space) {
-                return idx;
-            }
-            let idx = profiles.len();
-            profiles.push(b.engine_profile(space));
-            space_profile.insert(space, idx);
-            idx
+        // Resolve a space's profile once, borrowing it until a new view needs its own copy.
+        let mut space_profile = HashMap::with_capacity(b.spaces.len());
+        let mut profile_of = |space: &'a str| {
+            *space_profile
+                .entry(space)
+                .or_insert_with(|| b.engine_profile_ref(space))
         };
         let on_screen: HashSet<&'a str> = b
             .windows
@@ -198,10 +196,13 @@ impl Pages {
                 Wanted {
                     window_id,
                     space_id: t.space_id.as_str(),
-                    profile_idx: profile_of(t.space_id.as_str()),
+                    profile: profile_of(t.space_id.as_str()),
                     warm: false,
                 },
             );
+        }
+        if self.battery_saver_active || b.space_order.len() < 2 {
+            return wanted;
         }
         // The spaces either side of each main window's: their shown tabs paint, hidden, for a swipe (ContentCard's
         // warm pages). A tab another window shows stays its.
@@ -239,13 +240,13 @@ impl Pages {
                     Wanted {
                         window_id: window_id.as_str(),
                         space_id: t.space_id.as_str(),
-                        profile_idx: profile_of(t.space_id.as_str()),
+                        profile: profile_of(t.space_id.as_str()),
                         warm: true,
                     },
                 );
             }
         }
-        (wanted, profiles)
+        wanted
     }
 
     /// What the engine must do so the page views are the store's: views that go first (handing their pages off),
@@ -257,7 +258,7 @@ impl Pages {
         quitting: bool,
         ready: &dyn Fn(&str) -> bool,
     ) -> Vec<PageOp> {
-        let (wanted, profiles) = Self::wanted(b, ready);
+        let wanted = self.wanted(b, ready);
         let mut ops = Vec::new();
         // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
         for window_id in b.windows.keys() {
@@ -275,9 +276,7 @@ impl Pages {
         let mut gone: Vec<String> = Vec::new();
         for (id, m) in &self.mounted {
             let stale = wanted.get(id.as_str()).is_none_or(|w| {
-                w.window_id != m.window_id
-                    || w.space_id != m.space_id
-                    || profiles[w.profile_idx] != m.profile
+                w.window_id != m.window_id || w.space_id != m.space_id || w.profile != m.profile
             }) || b.tab_engine_str(id) != m.engine;
             if stale {
                 gone.push(id.clone());
@@ -320,7 +319,7 @@ impl Pages {
                 .filter(|u| !u.is_empty());
             let peek_links = b.peeks_links(tab_id);
             let engine = b.tab_engine(tab_id);
-            let profile = profiles[w.profile_idx].clone();
+            let profile = w.profile.to_owned();
             self.mounted.insert(
                 tab_id.to_owned(),
                 Mounted {
@@ -382,7 +381,7 @@ impl Pages {
                     warm,
                 });
             }
-            let peek_links = peek_setting && b.peeks_links(tab_id);
+            let peek_links = peek_setting && t.pinned_page() && b.peeks_links(tab_id);
             if peek_links != m.peek_links {
                 m.peek_links = peek_links;
                 ops.push(PageOp::SetPeekLinks {
@@ -691,8 +690,8 @@ impl Pages {
 fn keeps_page(b: &Browser, tab_id: &str, profile: &str, engine: &str) -> bool {
     b.tabs
         .get(tab_id)
-        .is_some_and(|t| t.wants_page() && b.engine_profile(&t.space_id) == profile)
-        && b.tab_engine(tab_id) == engine
+        .is_some_and(|t| t.wants_page() && b.engine_profile_ref(&t.space_id) == profile)
+        && b.tab_engine_str(tab_id) == engine
 }
 
 fn is_blank(url: &str) -> bool {
@@ -1021,15 +1020,14 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
     let Some(tab) = b.tabs.get(tab_id) else {
         return false;
     };
-    let url = tab.destination().to_owned();
-    let Some(page) = bay_state::model::internal_page_of(&url) else {
+    let url = tab.destination();
+    let Some(page) = bay_state::model::internal_page_of(url) else {
         return false;
     };
     let title = bay_state::model::INTERNAL_PAGES
         .iter()
         .find(|(id, _)| *id == page)
-        .map_or(page, |(_, title)| title)
-        .to_owned();
+        .map_or(page, |(_, title)| *title);
     let live = b.live.get(tab_id);
     let settled = live
         .is_none_or(|l| !l.is_loading && !l.can_go_back && !l.can_go_forward && l.progress == 0.);
@@ -1039,8 +1037,8 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
     b.update_tab(
         tab_id,
         TabPatch {
-            url: Some(url),
-            title: Some(title),
+            url: Some(url.to_owned()),
+            title: Some(title.to_owned()),
             favicon: Some(None),
             ..Default::default()
         },
@@ -1053,4 +1051,25 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
         }),
     );
     true
+}
+
+/// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
+pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+    let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
+        b.tabs
+            .get(id)
+            .is_some_and(|t| bay_state::model::internal_page_of(t.destination()) == Some(page))
+    });
+    match existing {
+        Some(id) => b.activate(&id, Some(window_id)),
+        None => {
+            b.new_tab(
+                window_id,
+                NewTab {
+                    url: Some(format!("bay://{page}")),
+                    ..Default::default()
+                },
+            );
+        }
+    }
 }

@@ -76,6 +76,6 @@ pub fn open_window<V: 'static + gpui::Render>(
     _chrome: &shell::ChromeWindow,
     options: WindowOptions,
     build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
-) -> gpui::Task<gpui::Result<gpui::WindowHandle<V>>> {
-    cx.open_window(options, build)
+) -> gpui::Result<gpui::WindowHandle<V>> {
+    cx.open_window_sync(options, build)
 }

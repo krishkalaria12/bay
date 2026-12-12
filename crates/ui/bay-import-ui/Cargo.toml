@@ -1,0 +1,29 @@
+[package]
+name = "bay-import-ui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Bay's desktop browser import window, onboarding flow and in-process import service."
+
+# Chromium loads only inside the app bundle. Test the flow and import decisions in bay-runtime.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bay-engine.workspace = true
+bay-host.workspace = true
+bay-import.workspace = true
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-secrets.workspace = true
+bay-theme.workspace = true
+bay-widgets.workspace = true
+futures = "0.3"
+gpui.workspace = true
+serde_json.workspace = true
+zeroize = "1"
+
+[lints]
+workspace = true

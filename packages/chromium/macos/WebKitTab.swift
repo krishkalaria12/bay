@@ -210,6 +210,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
 
   private func begin() {
     guard !closed else { return }
+    WebKitContentRules.shared.start()
     if let key = transferKey {
       let handedOver = WebKitHub.shared.isPrepared(key) ? WebKitHub.shared.liveTab(key).flatMap { $0 === self ? nil : $0.relinquish() } : nil
       let parked = WebKitHub.shared.claimParked(key) as? BayWKWebView

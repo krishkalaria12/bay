@@ -235,3 +235,70 @@ pub fn checkbox_mark(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) ->
             )
         })
 }
+
+/// Standard text input frame shared by forms and bookmark dialogs.
+pub fn field_box(
+    theme: &Theme,
+    field: &gpui::Entity<crate::text_input::TextInput>,
+    width: Option<f32>,
+) -> Div {
+    use bay_theme::form::{FIELD_HEIGHT, FIELD_PADDING, FIELD_RADIUS};
+    let form = form_colors(theme.dark);
+    div()
+        .relative()
+        .when_some(width, |d, w| d.w(px(w)).flex_none())
+        .when(width.is_none(), |d| d.w_full())
+        .h(px(FIELD_HEIGHT))
+        .px(px(FIELD_PADDING))
+        .flex()
+        .items_center()
+        .rounded(px(FIELD_RADIUS))
+        .bg(color(form.field))
+        .border(px(1.))
+        .border_color(color(form.field_border))
+        .text_size(px(13.))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+/// A plugin or extension action beside the address field.
+pub fn toolbar_button(id: SharedString, theme: &Theme, open: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .size(px(bay_runtime::extensions::EXTENSION_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .role(gpui::Role::Button)
+        .when(open, |b| b.bg(color(&theme.toolbar_pressed)))
+        .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+}
+
+/// An icon action in a plugin or extension side panel header.
+pub fn panel_header_button(
+    id: &'static str,
+    symbol: &str,
+    size: f32,
+    weight: u16,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(30.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .role(gpui::Role::Button)
+        .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        .child(
+            Icon::new(symbol)
+                .size(size)
+                .weight(weight)
+                .color(color(&theme.icon)),
+        )
+}

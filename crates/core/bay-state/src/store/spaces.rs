@@ -233,23 +233,25 @@ impl Browser {
 
     /// The engine profile a space's pages run in: "" for the default one.
     pub fn engine_profile(&self, space_id: &str) -> String {
+        self.engine_profile_ref(space_id).to_owned()
+    }
+
+    pub fn engine_profile_ref<'a>(&'a self, space_id: &'a str) -> &'a str {
         if let Some(profile) = self
             .windows
             .values()
             .find(|w| w.incognito && w.space_id == space_id)
             .and_then(|w| w.private_context.as_deref())
         {
-            return profile.to_owned();
+            return profile;
         }
-        self.spaces.get(space_id).map_or_else(
-            || {
-                if space_id == DEFAULT_SPACE_ID {
-                    String::new()
-                } else {
-                    space_id.to_owned()
-                }
+        self.spaces.get(space_id).map_or(
+            if space_id == DEFAULT_SPACE_ID {
+                ""
+            } else {
+                space_id
             },
-            |s| engine_id_of(s).to_owned(),
+            engine_id_of,
         )
     }
 

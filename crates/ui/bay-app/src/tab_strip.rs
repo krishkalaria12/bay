@@ -554,7 +554,14 @@ fn tab_chip(
     };
     let compact = width < COMPACT_CHIP;
     let icon = favicon(view, theme, tab_id, 16., cx);
-    let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
+    let icon = crate::media::badged(
+        icon,
+        &view.shell.read(cx).media.state,
+        tab_id,
+        16.,
+        false,
+        theme.dark,
+    );
     let website = {
         let b = &view.shell.read(cx).store;
         (b.settings
@@ -729,7 +736,14 @@ fn pinned_cell(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let icon = favicon(view, theme, tab_id, 16., cx);
-    let icon = crate::media::badged(icon, view.shell.read(cx), tab_id, 16., false, theme.dark);
+    let icon = crate::media::badged(
+        icon,
+        &view.shell.read(cx).media.state,
+        tab_id,
+        16.,
+        false,
+        theme.dark,
+    );
     let tooltip = view
         .shell
         .read(cx)

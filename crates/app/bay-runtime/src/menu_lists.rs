@@ -27,35 +27,36 @@ pub struct BookmarkMenus {
 
 /// The ten most recently closed tabs (not private ones) and windows, newest first: (entry id, title).
 pub fn recently_closed(b: &Browser) -> Vec<(String, String)> {
-    let mut closed: Vec<(f64, String, String)> = b
+    enum Entry<'a> {
+        Tab(&'a bay_state::model::TabSnapshot),
+        Window(usize),
+    }
+    // Sort references first. Only the visible ten need titles and URL parsing.
+    let mut closed: Vec<_> = b
         .closed_tabs
         .iter()
         .filter(|c| !is_incognito_space(&c.tab.space_id))
-        .map(|c| {
-            let title = if !c.tab.title.is_empty() {
-                c.tab.title.clone()
-            } else if c.tab.url.is_empty() {
-                "New Tab".to_owned()
-            } else {
-                host_label(&c.tab.url)
-            };
-            (c.closed_at.0, c.id.clone(), title)
-        })
-        .chain(b.closed_windows.iter().map(|c| {
-            let n = c.tabs.len();
-            let title = if n == 1 {
-                "Window (1 Tab)".to_owned()
-            } else {
-                format!("Window ({n} Tabs)")
-            };
-            (c.closed_at.0, c.id.clone(), title)
-        }))
+        .map(|c| (c.closed_at.0, &c.id, Entry::Tab(&c.tab)))
+        .chain(
+            b.closed_windows
+                .iter()
+                .map(|c| (c.closed_at.0, &c.id, Entry::Window(c.tabs.len()))),
+        )
         .collect();
     closed.sort_by(|a, b| b.0.total_cmp(&a.0));
     closed
         .into_iter()
         .take(10)
-        .map(|(_, id, title)| (id, title))
+        .map(|(_, id, entry)| {
+            let title = match entry {
+                Entry::Tab(tab) if !tab.title.is_empty() => tab.title.clone(),
+                Entry::Tab(tab) if tab.url.is_empty() => "New Tab".to_owned(),
+                Entry::Tab(tab) => host_label(&tab.url),
+                Entry::Window(1) => "Window (1 Tab)".to_owned(),
+                Entry::Window(n) => format!("Window ({n} Tabs)"),
+            };
+            (id.clone(), title)
+        })
         .collect()
 }
 

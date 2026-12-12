@@ -281,9 +281,14 @@ impl RowContext {
                 (tab, el)
             })
             .collect();
+        let view = self.view.clone();
         let context = crate::live::block::BlockContext {
-            view: self.view.clone(),
-            shell: self.shell.clone(),
+            hover: std::rc::Rc::new(move |key, y, hovered, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.row_hover(super::hover::HoverTarget::Live(key), y, hovered, cx)
+                });
+            }),
+            host: crate::live::host(cx),
             window_id: self.window_id.clone(),
             theme: self.theme.clone(),
             row_y: r.y as f32,
@@ -428,7 +433,7 @@ impl RowContext {
                 }).flatten();
                 let icon = self.favicon(id, cx);
                 let icon =
-                    crate::media::badged(icon, self.shell.read(cx), id, 16., true, theme.dark);
+                    crate::media::badged(icon, &self.shell.read(cx).media.state, id, 16., true, theme.dark);
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
                 let tokens = sidebar_tokens(theme.dark);
                 let (back_shell, back_tab) = (self.shell.clone(), id.clone());
@@ -830,7 +835,14 @@ impl RowContext {
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
         let icon = self.favicon(tab_id, cx);
-        let icon = crate::media::badged(icon, self.shell.read(cx), tab_id, 16., true, theme.dark);
+        let icon = crate::media::badged(
+            icon,
+            &self.shell.read(cx).media.state,
+            tab_id,
+            16.,
+            true,
+            theme.dark,
+        );
         let (close_symbol, close_label) = match (is_row, is_unloaded) {
             (false, _) => (
                 "xmark",

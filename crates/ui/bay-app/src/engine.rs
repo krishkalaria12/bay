@@ -72,6 +72,7 @@ pub fn data_url(image: &Image) -> String {
 
 pub struct EngineLink {
     engine: ServiceEngine,
+    pub battery_saver: bay_runtime::engine_requests::BatterySaver,
     sender: UnboundedSender<Inbound>,
     /// Profiles whose history is watched and read.
     watched: HashSet<String>,
@@ -109,6 +110,7 @@ impl EngineLink {
         Self {
             engine,
             sender,
+            battery_saver: Default::default(),
             watched: HashSet::new(),
             favicons: bay_runtime::icon_cache::IconCache::new(FAVICONS_KEPT),
             let_go: Vec::new(),
@@ -166,15 +168,30 @@ impl EngineLink {
         )
     }
 
+    pub fn follow_battery_saver(&mut self, b: &Browser) {
+        if let Some(request) = self.battery_saver.follow(&b.settings) {
+            call(
+                &self.engine,
+                request,
+                Box::new(|answer| {
+                    if let Some(error) = answer.get("error").filter(|e| *e != "managed") {
+                        eprintln!("bay: could not set Chromium battery saver: {error}");
+                    }
+                }),
+            );
+        }
+    }
+
     /// Watches and reads each profile's history the first time a space uses it.
     pub fn follow_profiles(&mut self, b: &Browser) {
-        for profile in b.engine_profiles() {
-            if self.watched.insert(profile.clone()) {
-                self.send("nn_history_watch", &profile, json!({}), |_| {});
-                self.read_history(&profile);
+        for profile in b.space_engine_profiles() {
+            if !self.watched.contains(profile) {
+                self.watched.insert(profile.to_owned());
+                self.send("nn_history_watch", profile, json!({}), |_| {});
+                self.read_history(profile);
                 // The list starts the profile's download events, and reports what's in flight now.
-                let (to, owner) = (self.sender.clone(), profile.clone());
-                self.send("nn_downloads_list", &profile, json!({}), move |answer| {
+                let (to, owner) = (self.sender.clone(), profile.to_owned());
+                self.send("nn_downloads_list", profile, json!({}), move |answer| {
                     let _ = to.unbounded_send(Inbound::Answer(Answer::Downloads {
                         profile: owner,
                         answer,

@@ -159,11 +159,15 @@ fn respond(shell: &Entity<Shell>, response: &Response, cx: &mut App) {
 
 // MARK: Meetings
 
+pub fn tracking_meeting() -> bool {
+    crate::calendar::with(|c| c.alert.is_some()) || !POSTED_MEETINGS.with_borrow(Vec::is_empty)
+}
+
 /// The shell's tick: the due meeting's alert goes to Notification Center while the app is in the background, and a
 /// dismissed one's comes down.
 pub fn tick() {
     // Nothing to post or take down, or looked at less than a second ago: live.json isn't read.
-    if crate::calendar::with(|c| c.alert.is_none()) && POSTED_MEETINGS.with_borrow(Vec::is_empty) {
+    if !tracking_meeting() {
         return;
     }
     let now = std::time::Instant::now();

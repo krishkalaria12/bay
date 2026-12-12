@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::groups::{leave_groups, order_sections, sync_group_order};
-use super::model::{TabList, is_incognito_space, most_recent, pinned_first, snapshot_tab, wake};
+use super::model::{TabList, is_incognito_space, most_recent, snapshot_tab};
 use super::names::host_of;
 use super::splits::remove_from_splits;
 use super::{Browser, MAX_CLOSED_TABS, Panel, TabLive, keep_last};
@@ -89,16 +89,14 @@ impl Browser {
             return;
         };
         let now = JsNumber(self.now());
-        let mut next = tab.clone();
-        let lazy = !next.url.is_empty() && next.navigation.is_none() && next.adopt_id.is_none();
+        if !tab.url.is_empty() && !tab.is_loaded() {
+            self.wake_tab(id);
+        }
+        let next = &mut self.tabs[id];
         next.unloaded = None;
         next.window_id.clone_from(&wid);
         next.last_active_at = now;
-        if lazy {
-            wake(self, &mut next);
-        }
         let space_id = next.space_id.clone();
-        self.tabs.insert(id.to_owned(), next);
         if let Some(w) = self.windows.get_mut(&wid) {
             if !w.incognito {
                 w.space_id.clone_from(&space_id);
@@ -112,7 +110,7 @@ impl Browser {
 
     /// The new tab's id, or None when the window is gone.
     pub(crate) fn with_new_tab(&mut self, window_id: &str, o: &NewTab) -> Option<String> {
-        let w = self.windows.get(window_id)?.clone();
+        let w = self.windows.get(window_id)?;
         let space_id = match &o.space_id {
             _ if w.incognito => w.space_id.clone(),
             Some(space) if self.spaces.contains_key(space) => space.clone(),
@@ -160,21 +158,16 @@ impl Browser {
             tab.navigation = None;
         }
         let id = tab.id.clone();
-        let mut list = TabList {
-            key: key.clone(),
-            tab_ids: self.list_ids(&key).to_vec(),
-        };
+        let list = self.list_ids(&key);
         let at = o.index.unwrap_or_else(|| {
             if tab.pinned {
-                list.tab_ids
-                    .iter()
+                list.iter()
                     .rposition(|t| self.tabs.get(t).is_some_and(|t| t.pinned))
                     .map_or(0, |i| i + 1)
             } else {
-                self.insertion_index(&list, &tab, o.background)
+                self.insertion_index(list, &tab, o.background)
             }
         });
-        list.tab_ids.insert(at.min(list.tab_ids.len()), id.clone());
         self.tabs.insert(id.clone(), tab);
         self.live.insert(id.clone(), TabLive::default());
         if let Some(w) = self.windows.get_mut(window_id) {
@@ -182,8 +175,7 @@ impl Browser {
                 .entry(space_id)
                 .or_insert_with(|| id.clone());
         }
-        list.tab_ids = pinned_first(&list.tab_ids, &self.tabs);
-        self.set_list(list);
+        self.insert_tab_id(key, at, id.clone());
         if !o.background {
             self.activate_in(&id, Some(window_id));
         }
@@ -698,9 +690,8 @@ impl Browser {
         let Some(w) = self.window_for(tab, window_id) else {
             return;
         };
-        let shown = self.active_tab_id(&w, None);
-        let forget = shown
-            .as_deref()
+        let forget = self
+            .active_tab_id_ref(&w, None)
             .is_some_and(|s| s != id && !self.switch_keeps_openers(s, id));
         self.activate_in(id, Some(&w));
         if forget {

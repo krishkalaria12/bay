@@ -57,8 +57,9 @@ namespace nncore {
 namespace {
 
 // The page script this process runs; set by the browser before any frame exists here.
-std::string& PageScript() {
-  static base::NoDestructor<std::string> script;
+// Decode once and share Blink's immutable source across frames and navigations.
+blink::WebString& PageScript() {
+  static base::NoDestructor<blink::WebString> script;
   return *script;
 }
 
@@ -185,7 +186,7 @@ class NNPageObserver : public content::RenderFrameObserver,
   // script's document_end). Script can't run inside this notification (Blink forbids it
   // there): it runs in a task right after, if the frame still shows the same document.
   void DidDispatchDOMContentLoadedEvent() override {
-    if (!render_frame()->IsMainFrame()) {
+    if (!render_frame()->IsMainFrame() || Boosts().empty()) {
       return;
     }
     blink::WebDocument document = render_frame()->GetWebFrame()->GetDocument();
@@ -230,7 +231,8 @@ class NNPageObserver : public content::RenderFrameObserver,
   // The main frame's Boost sheets for the document it shows: the old ones out, the current
   // ones in (none when the document's site has no Boost on).
   void ApplyBoost() {
-    if (!render_frame()->IsMainFrame()) {
+    if (!render_frame()->IsMainFrame() ||
+        (Boosts().empty() && boost_sheets_.empty())) {
       return;
     }
     blink::WebDocument document = render_frame()->GetWebFrame()->GetDocument();
@@ -283,7 +285,7 @@ class NNPageObserver : public content::RenderFrameObserver,
     // parent removing the iframe: check after every call into it.
     base::WeakPtr<NNPageObserver> alive = weak_factory_.GetWeakPtr();
     RunScriptlets(frame);
-    if (!alive || PageScript().empty()) {
+    if (!alive || PageScript().IsEmpty()) {
       return;
     }
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
@@ -292,7 +294,7 @@ class NNPageObserver : public content::RenderFrameObserver,
     receive_.Reset();
     // Before the page's own scripts: the document's first script context.
     v8::Local<v8::Value> install = frame->ExecuteScriptAndReturnValue(
-        Source(PageScript(), "bay://page-script"));
+        blink::WebScriptSource(PageScript(), blink::WebURL(GURL("bay://page-script"))));
     if (!alive || install.IsEmpty() || !install->IsFunction()) {
       return;
     }
@@ -529,7 +531,7 @@ class NNRenderThreadObserver : public content::RenderThreadObserver,
 
   // mojom::NNRendererConfig:
   void SetPageScript(const std::string& script) override {
-    PageScript() = script;
+    PageScript() = blink::WebString::FromUtf8(script);
   }
 
   void SetBoosts(std::vector<mojom::NNBoostPtr> boosts) override {

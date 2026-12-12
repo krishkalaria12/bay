@@ -1113,12 +1113,15 @@
         ids.push(id);
       }
 
-      const list = el.classList;
+      // Reading classList creates a DOMTokenList even on elements without classes.
+      const list = el.getAttribute("class") ? el.classList : null;
 
       for (let i = 0; list && i < list.length && !full(); i++) {
-        if (seenClasses.has(list[i])) continue;
-        seenClasses.add(list[i]);
-        classes.push(list[i]);
+        const name = list[i];
+
+        if (seenClasses.has(name)) continue;
+        seenClasses.add(name);
+        classes.push(name);
       }
 
       if (full()) observer.disconnect();

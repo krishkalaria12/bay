@@ -557,6 +557,18 @@ pub fn initials(name: &str) -> String {
     if text.is_empty() { "?".into() } else { text }
 }
 
+/// The meeting whose alert is due now (alertEvent), by the alert's lead.
+pub fn alert_event(events: &[CalendarEvent], now: f64, doc: Option<&str>) -> Option<CalendarEvent> {
+    if events.is_empty() {
+        return None;
+    }
+    let lead = alert_lead_minutes(&crate::live_doc::calendar(doc).alert_lead)?;
+    let dismissed = crate::live_doc::dismissed_alerts(doc);
+    due_alerts(events, now, lead, &dismissed)
+        .first()
+        .map(|e| (*e).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,6 +748,19 @@ mod tests {
         assert_eq!(alert_lead_minutes("start"), Some(0.));
         assert_eq!(join_title(Some(Provider::Zoom)), "Join with Zoom");
         assert_eq!(join_title(None), "Join");
+    }
+
+    #[test]
+    fn alert_respects_preferences_and_picks_the_first_undismissed_occurrence() {
+        let events = [event("a", -1., 30.), event("b", 0.5, 30.)];
+        assert_eq!(id(alert_event(&events, NOW, None).as_ref()), Some("a"));
+        let doc = crate::live_doc::with_dismissed_alert(None, "a");
+        assert_eq!(
+            id(alert_event(&events, NOW, Some(&doc)).as_ref()),
+            Some("b")
+        );
+        let doc = crate::live_doc::with_calendar(None, serde_json::json!({"alertLead":"never"}));
+        assert!(alert_event(&events, NOW, Some(&doc)).is_none());
     }
 
     #[test]

@@ -24,7 +24,7 @@
 // `node scripts/lib/instance.mjs --self-test` checks the ownership rules.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -408,7 +408,10 @@ class Instance {
   async #eval(body, timeout) {
     const id = `e${Date.now()}-${process.pid}-${++this.evalSeq}`;
     const result = join(this.data, "dev-eval-result.json");
-    writeFileSync(join(this.data, "dev-eval.js"), `// ${id}\n${body}`);
+    // Publish a whole command even when the app wakes on the very first write.
+    const temp = join(this.data, `.dev-eval.${id}`);
+    writeFileSync(temp, `// ${id}\n${body}`);
+    renameSync(temp, join(this.data, "dev-eval.js"));
     const deadline = Date.now() + timeout;
 
     for (let polls = 0; Date.now() < deadline; polls++) {

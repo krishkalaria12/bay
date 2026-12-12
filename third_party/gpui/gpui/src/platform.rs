@@ -1396,6 +1396,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> Option<Box<dyn std::any::Any>> {
         None
     }
+    /// Start painting a hidden native view without exposing it or routing input
+    /// to it. The next scene still decides its final visibility and placement.
+    fn prepare_native_view(&self, _id: crate::NativeViewId) {}
     /// Gives keyboard input to the native view, or back to the window's own
     /// content for `None`.
     fn set_focused_native_view(&self, _id: Option<crate::NativeViewId>) {}

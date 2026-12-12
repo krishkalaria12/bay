@@ -42,6 +42,10 @@ pub struct LittleBay {
 }
 
 impl LittleBay {
+    pub fn next_due(&self, b: &Browser) -> Option<f64> {
+        bay_runtime::little_bay::put_away_needed(b).then_some(self.next_sweep)
+    }
+
     /// Registers the shortcut and shows the button when Settings › Links changes them (service.ts apply), and notes
     /// the window that came forward.
     pub fn follow(&mut self, b: &Browser) {

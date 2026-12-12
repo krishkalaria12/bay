@@ -61,8 +61,8 @@ extern NSNotificationName const NNCoreContentBlockerChangedNotification;
 // {"enabled": bool, "paused": [host…]}
 + (NSDictionary<NSString *, id> *)webKitRulesState NS_SWIFT_NAME(webKitRulesState());
 + (void)webKitRulesKey:(void (^)(NSString *key))completion NS_SWIFT_NAME(webKitRulesKey(_:));
-// The chosen lists as WKContentRuleList JSON (seconds for the default lists, off the main thread); null if unreadable.
-+ (void)webKitRules:(void (^)(NSString *_Nullable rules))completion NS_SWIFT_NAME(webKitRules(_:));
+// One WKContentRuleList JSON array per chunk (seconds for the default lists, off the main thread); null if unreadable.
++ (void)webKitRules:(void (^)(NSArray<NSString *> *_Nullable chunks))completion NS_SWIFT_NAME(webKitRules(_:));
 + (void)state:(void (^)(NSDictionary<NSString *, id> *state))completion NS_SWIFT_NAME(state(_:));
 + (void)setEnabled:(BOOL)enabled completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setEnabled(_:completion:));
 + (void)setList:(NSString *)listId enabled:(BOOL)enabled completion:(void (^)(NSString *_Nullable error))completion NS_SWIFT_NAME(setList(_:enabled:completion:));

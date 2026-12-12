@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
@@ -368,7 +368,10 @@ class Instance {
   async #eval(body, timeout) {
     const id = `e${Date.now()}-${process.pid}-${++this.evalSeq}`;
     const result = join(this.data, "dev-eval-result.json");
-    writeFileSync(join(this.data, "dev-eval.js"), `// ${id}\n${body}`);
+    // Publish a whole command even when the app wakes on the very first write.
+    const temp = join(this.data, `.dev-eval.${id}`);
+    writeFileSync(temp, `// ${id}\n${body}`);
+    renameSync(temp, join(this.data, "dev-eval.js"));
     const deadline = Date.now() + timeout;
     for (let polls = 0; Date.now() < deadline; polls++) {
       if (polls % 4 === 0 && !isAlive(this.pid)) throw Object.assign(new Error(`the app (pid ${this.pid}) exited`), { appDied: true });

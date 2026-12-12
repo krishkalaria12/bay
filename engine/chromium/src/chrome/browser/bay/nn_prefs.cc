@@ -7,11 +7,55 @@
 #include <string>
 #include <string_view>
 
+#include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
+#include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_service.h"
 
 namespace bay {
 namespace {
+
+using performance_manager::user_tuning::BatterySaverModeManager;
+using performance_manager::user_tuning::prefs::BatterySaverModeState;
+using performance_manager::user_tuning::prefs::kBatterySaverModeState;
+
+// One observer for all profiles. Follow actual interventions, including power
+// changes while Bay is running, without sampling the battery a second time.
+class BatterySaverWatch final : public BatterySaverModeManager::Observer {
+ public:
+  static void Start() {
+    static base::NoDestructor<BatterySaverWatch> watch;
+    if (watch->observation_.IsObserving() ||
+        !BatterySaverModeManager::HasInstance()) {
+      return;
+    }
+    auto* manager = BatterySaverModeManager::GetInstance();
+    watch->observation_.Observe(manager);
+    if (manager->IsBatterySaverActive() || manager->IsBatterySaverModeManaged()) {
+      watch->Publish();
+    }
+  }
+
+  void OnBatterySaverActiveChanged(bool active) override { Publish(); }
+  void OnBatterySaverModeChanged(bool enabled) override { Publish(); }
+  void OnBatterySaverModeManagerDestroyed() override { observation_.Reset(); }
+
+ private:
+  void Publish() {
+    auto* manager = observation_.GetSource();
+    Emit("batterySaver.changed", nullptr,
+         base::DictValue()
+             .Set("active", manager->IsBatterySaverActive())
+             .Set("managed", manager->IsBatterySaverModeManaged())
+             .Set("enabled", manager->IsBatterySaverModeEnabled()));
+  }
+
+  base::ScopedObservation<BatterySaverModeManager,
+                          BatterySaverModeManager::Observer>
+      observation_{this};
+};
 
 // Where a pref lives: the profile's prefs, or the browser's local state.
 enum class Scope { kProfile, kLocal };
@@ -29,6 +73,7 @@ constexpr struct {
     {"download.prompt_for_download", base::Value::Type::BOOLEAN},
     {"browser.enable_spellchecking", base::Value::Type::BOOLEAN},
     {"spellcheck.dictionaries", base::Value::Type::LIST},
+    {kBatterySaverModeState, base::Value::Type::INTEGER, Scope::kLocal},
     {"dns_over_https.mode", base::Value::Type::STRING, Scope::kLocal},
     {"dns_over_https.templates", base::Value::Type::STRING, Scope::kLocal},
 };
@@ -94,6 +139,9 @@ NN_ENGINE_CALL(nn_prefs_set) {
     return call.TakeReply().Error("value required");
   }
   if (!pref->IsUserModifiable()) {
+    if (pref->name() == bay::kBatterySaverModeState) {
+      bay::BatterySaverWatch::Start();
+    }
     return call.TakeReply().Error("managed");
   }
   if (pref->GetType() == base::Value::Type::INTEGER) {
@@ -102,7 +150,17 @@ NN_ENGINE_CALL(nn_prefs_set) {
     if (!number || !std::isfinite(*number) || *number != std::trunc(*number)) {
       return call.TakeReply().Error("value must be an integer");
     }
-    prefs->SetInteger(pref->name(), static_cast<int>(*number));
+    if (pref->name() == bay::kBatterySaverModeState) {
+      using Mode = bay::BatterySaverModeState;
+      if (*number != static_cast<int>(Mode::kDisabled) &&
+          *number != static_cast<int>(Mode::kEnabledBelowThreshold)) {
+        return call.TakeReply().Error("unsupported battery saver mode");
+      }
+      prefs->SetInteger(pref->name(), static_cast<int>(*number));
+      bay::BatterySaverWatch::Start();
+    } else {
+      prefs->SetInteger(pref->name(), static_cast<int>(*number));
+    }
   } else if (pref->GetType() == base::Value::Type::BOOLEAN) {
     if (!value->is_bool()) {
       return call.TakeReply().Error("value must be a boolean");

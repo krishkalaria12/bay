@@ -25,7 +25,7 @@ use super::popover::{
 };
 use super::{PopoverSide, copy_text, state};
 use crate::app::{Shell, update_store};
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 const WIDTH: f32 = 306.;
@@ -692,7 +692,13 @@ fn boosts(
                 ))
                 .build(theme)
                 .on_click(move |_, _, cx| {
-                    crate::boosts::open(&edit_shell, &edit_window, Some(&edit_id), false, cx)
+                    crate::boosts::open(
+                        &crate::library_host::host(&edit_shell),
+                        &edit_window,
+                        Some(&edit_id),
+                        false,
+                        cx,
+                    )
                 })
                 .into_any_element(),
         );
@@ -709,7 +715,15 @@ fn boosts(
         )
         .icon("plus")
         .build(theme)
-        .on_click(move |_, _, cx| crate::boosts::open(&shell, &window_id, None, true, cx))
+        .on_click(move |_, _, cx| {
+            crate::boosts::open(
+                &crate::library_host::host(&shell),
+                &window_id,
+                None,
+                true,
+                cx,
+            )
+        })
         .into_any_element(),
     );
     out
@@ -901,7 +915,12 @@ fn details(
         cx,
     ));
     if origin.is_some() {
-        col = col.children(crate::translate::view::rows(&shell, theme, tab_id, cx));
+        col = col.children(crate::translate::view::rows(
+            &crate::translate_host::host(&shell),
+            theme,
+            tab_id,
+            cx,
+        ));
         let settings = origin.and_then(|o| site.settings_of(o));
         let webkit = shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT;
         for p in PERMISSIONS {
@@ -1075,9 +1094,10 @@ pub fn run_media(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
             super::close(tab_id, cx);
             shell.update(cx, |shell, cx| {
                 if id == "pip" {
-                    crate::media::toggle_pip(shell, tab_id);
+                    shell.with_media(|media| crate::media::toggle_pip(media, tab_id));
                 } else {
-                    crate::media::toggle_cast(shell, Some(&tab.window_id));
+                    shell
+                        .with_media(|media| crate::media::toggle_cast(media, Some(&tab.window_id)));
                 }
                 shell.changed(cx);
             });
@@ -1201,7 +1221,7 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         return;
     };
     match id {
-        "translate" => crate::translate::toggle(shell, tab_id, cx),
+        "translate" => crate::translate::toggle(&crate::translate_host::host(shell), tab_id, cx),
         "clear" => super::clear_data(shell, tab_id, false, cx),
         "markdown" => {
             let title = tab

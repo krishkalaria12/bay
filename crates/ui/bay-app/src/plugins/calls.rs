@@ -228,7 +228,7 @@ pub(super) async fn execute(
             crate::platform::services::call(
                 "notifications.post",
                 &json!({
-                    "id": format!("plugin:{id}:{}", crate::live::now()),
+                    "id": format!("plugin:{id}:{}", bay_platform::now_ms()),
                     "title": manifest.name,
                     "body": message,
                 }),
@@ -248,7 +248,9 @@ pub(super) async fn execute(
         }
         Call::LiveRefresh { id: source } => {
             let source = plugin_host::source_id(id, &source);
-            cx.update(|cx| crate::live::refresh_source(&source, cx));
+            if let Some(refresh) = MODEL.with_borrow(|m| m.refresh_source) {
+                cx.update(|cx| refresh(&source, cx));
+            }
             Ok(Value::Null)
         }
     }

@@ -4,62 +4,69 @@
 //! invokes the app after engine startup. Native hosting is isolated in bay-platform (re-exported as
 //! `platform`); UI modules call capability adapters selected for each desktop, and `host_hooks` gives it the app's
 //! callbacks.
+//! The Settings window is bay-settings (used as `settings`); `settings_host` gives it the app and the app's own panes.
 
 mod adaptive_dark;
 mod app;
 mod ask;
-mod boosts;
-mod calendar;
-mod capture;
+mod capture_host;
 mod card;
 mod change_probe;
 mod chrome_tabs;
 mod cli;
-mod command_bar;
+mod command_bar_host;
 mod commands;
 mod desktop;
-mod easel;
 mod engine;
-mod extensions;
+mod extensions_host;
 mod feedback;
+mod host;
 mod host_hooks;
 mod icon_grid;
-mod import;
 mod kill_switches;
-mod library;
+mod library_host;
 mod little_bay;
-mod live;
+mod live_host;
 #[cfg(target_os = "macos")]
 mod mac;
-mod media;
 mod menu_bar;
 mod motion;
-mod new_tab;
-mod onboarding;
 mod overlay_probe;
 mod page_engines;
-mod pages;
+mod pages_host;
 mod peek;
 mod plugins;
 mod profile_cleanup;
 mod prompts;
-mod settings;
 mod settings_host;
-mod sharing;
 mod sidebar;
 mod site;
-mod space_panel;
+mod space_panel_host;
 mod sync;
 mod tab_strip;
 mod telemetry;
 mod tidy;
 mod toast;
 mod toolbar_actions;
-mod translate;
+mod translate_host;
 mod updates;
 mod window;
 
+use bay_calendar as calendar;
+use bay_capture as capture;
+use bay_command_bar as command_bar;
+use bay_extensions as extensions;
+use bay_import_ui as import;
+use bay_library::{boosts, easel, library, sharing};
+use bay_live_ui as live;
+use bay_media as media;
+use bay_new_tab as new_tab;
+use bay_onboarding as onboarding;
+use bay_pages as pages;
 pub use bay_platform as platform;
+use bay_settings as settings;
+use bay_space_panel as space_panel;
+use bay_translate as translate;
 
 /// Runs the app on the process's main thread and returns Chromium's exit code after shutdown.
 ///

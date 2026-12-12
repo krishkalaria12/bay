@@ -277,9 +277,39 @@ void bay_menu_bar_set(const char *json, void (*handler)(const char *id)) {
         if ([child.submenu.title isEqual:@"Services"]) NSApp.servicesMenu = child.submenu;
     }
     gCommandItems = [NSMutableDictionary dictionary];
-    gDisabled = gDisabled ?: [NSMutableSet set];
+    gDisabled = [NSMutableSet set];
     Collect(bar);
     NSApp.mainMenu = bar;
+  }
+}
+
+static void ForgetCommands(NSMenu *menu) {
+  for (NSMenuItem *item in menu.itemArray) {
+    if (item.submenu) ForgetCommands(item.submenu);
+    NSString *id = item.representedObject;
+    if (![id isKindOfClass:NSString.class]) continue;
+    NSMutableArray *items = gCommandItems[id];
+    [items removeObjectIdenticalTo:item];
+    if (!items.count) {
+      [gCommandItems removeObjectForKey:id];
+      [gDisabled removeObject:id];
+    }
+  }
+}
+
+// Keep the application, Services and Window menus installed when only an ordinary
+// submenu changes. Reindex the commands so no old submenu items stay retained.
+bool bay_menu_bar_replace(const char *title, const char *json) {
+  @autoreleasepool {
+    NSMenu *bar = NSApp.mainMenu;
+    NSMenuItem *item = [bar itemWithTitle:[NSString stringWithUTF8String:title]];
+    if (!gBarTarget || !item.submenu || item.submenu == NSApp.windowsMenu || item.submenu == NSApp.helpMenu) return false;
+    NSMenu *replacement = Build(Parse(json), gBarTarget);
+    replacement.title = item.title;
+    ForgetCommands(item.submenu);
+    item.submenu = replacement;
+    Collect(replacement);
+    return true;
   }
 }
 

@@ -6,6 +6,51 @@ use bay_state::JsNumber;
 use bay_state::store::Effect;
 use serde_json::{Value, json};
 
+/// Chromium defaults to enabling battery saver below 20%. Override that default
+/// at launch, even for an existing session without a saved choice. This is a
+/// browser-wide preference, so switching profiles never needs another write.
+#[derive(Default)]
+pub struct BatterySaver {
+    requested: Option<bool>,
+    managed: Option<bool>,
+}
+
+impl BatterySaver {
+    /// A policy overrides the local choice without replacing it. Once it goes
+    /// away, apply the user's saved choice again on the next sync.
+    pub fn set_managed(&mut self, managed: Option<bool>) -> bool {
+        if self.managed == managed {
+            return false;
+        }
+        self.managed = managed;
+        self.requested = None;
+        true
+    }
+
+    pub fn managed(&self) -> Option<bool> {
+        self.managed
+    }
+
+    pub fn follow(&mut self, settings: &bay_state::store::Settings) -> Option<Call> {
+        let enabled = settings.value("batterySaver").and_then(Value::as_bool) == Some(true);
+        if self.managed.is_some() || self.requested == Some(enabled) {
+            return None;
+        }
+        self.requested = Some(enabled);
+        // performance_manager::user_tuning::prefs::BatterySaverModeState
+        const DISABLED: i32 = 0;
+        const ENABLED_BELOW_THRESHOLD: i32 = 1;
+        Some(Call {
+            name: "nn_prefs_set".into(),
+            profile: String::new(),
+            args: json!({
+                "name": "performance_tuning.battery_saver_mode.state",
+                "value": if enabled { ENABLED_BELOW_THRESHOLD } else { DISABLED },
+            }),
+        })
+    }
+}
+
 /// What a store request needs: an engine call, or the app's own handling.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Routed {
@@ -83,7 +128,42 @@ mod tests {
     use bay_state::store::{Effect, HistoryRow};
     use serde_json::{Value, json};
 
-    use super::dispatch;
+    use super::{BatterySaver, dispatch};
+
+    #[test]
+    fn battery_saver_overrides_chromiums_default_once_and_follows_changes() {
+        let mut settings = bay_state::store::Settings::default();
+        let mut saver = BatterySaver::default();
+        let off = saver.follow(&settings).unwrap();
+        assert_eq!(off.name, "nn_prefs_set");
+        assert_eq!(off.profile, "");
+        assert_eq!(
+            off.args,
+            json!({"name": "performance_tuning.battery_saver_mode.state", "value": 0})
+        );
+        assert_eq!(saver.follow(&settings), None);
+        settings.0.insert("batterySaver".into(), json!(true));
+        assert_eq!(saver.follow(&settings).unwrap().args["value"], 1);
+        assert_eq!(saver.follow(&settings), None);
+        assert_eq!(
+            BatterySaver::default().follow(&settings).unwrap().args["value"],
+            1
+        );
+        settings.0.insert("batterySaver".into(), json!(false));
+        assert_eq!(saver.follow(&settings), Some(off));
+    }
+
+    #[test]
+    fn battery_saver_restores_the_local_choice_after_policy_is_removed() {
+        let settings = bay_state::store::Settings::default();
+        let mut saver = BatterySaver::default();
+        let off = saver.follow(&settings).unwrap();
+        assert!(saver.set_managed(Some(true)));
+        assert_eq!(saver.follow(&settings), None);
+        assert!(!saver.set_managed(Some(true)));
+        assert!(saver.set_managed(None));
+        assert_eq!(saver.follow(&settings), Some(off));
+    }
 
     #[test]
     fn dispatch_sends_the_stores_requests_and_returns_the_apps() {

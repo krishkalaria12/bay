@@ -135,12 +135,10 @@ impl Dynamic {
     }
 }
 
-impl PartialEq for Dynamic {
-    fn eq(&self, other: &Self) -> bool {
+impl Dynamic {
+    fn same_except_history(&self, other: &Self) -> bool {
         self.small == other.small
             && self.spaces == other.spaces
-            && self.closed == other.closed
-            && self.closed_groups == other.closed_groups
             && (Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks)
             && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
@@ -150,6 +148,14 @@ impl PartialEq for Dynamic {
                 .iter()
                 .zip(&other.windows)
                 .all(|(a, b)| a.0 == b.0)
+    }
+}
+
+impl PartialEq for Dynamic {
+    fn eq(&self, other: &Self) -> bool {
+        self.closed == other.closed
+            && self.closed_groups == other.closed_groups
+            && self.same_except_history(other)
     }
 }
 
@@ -291,6 +297,45 @@ impl MenuBar {
 }
 
 impl BarState {
+    /// Preserve the other menus and their last-sent state on a tab close.
+    #[cfg(target_os = "macos")]
+    fn replace_history(&mut self, dynamic: &Dynamic) -> bool {
+        if !self
+            .built
+            .as_ref()
+            .is_some_and(|old| old.same_except_history(dynamic))
+        {
+            return false;
+        }
+        let items = with_shortcuts(history_menu(dynamic), &dynamic.shortcuts);
+        if !bay_widgets::replace_submenu("History", &items) {
+            return false;
+        }
+
+        // Only the restore commands change identity. They form one contiguous
+        // range in the sorted index, even with thousands of bookmark commands.
+        let history = command_ids(&items);
+        let restores = history.iter().filter(|id| id.starts_with("restoreClosed|"));
+        let first = self
+            .ids
+            .partition_point(|id| id.as_str() < "restoreClosed|");
+        let count = self.ids[first..]
+            .iter()
+            .take_while(|id| id.starts_with("restoreClosed|"))
+            .count();
+        self.states.splice(
+            first..first + count,
+            restores.clone().map(|_| MenuState::default()),
+        );
+        self.ids.splice(first..first + count, restores.cloned());
+        for id in history {
+            if let Ok(i) = self.ids.binary_search(&id) {
+                self.states[i] = MenuState::default();
+            }
+        }
+        true
+    }
+
     fn refresh(
         &mut self,
         dynamic: Dynamic,
@@ -299,27 +344,34 @@ impl BarState {
         target: BarTarget<'_>,
     ) {
         if self.built.as_ref() != Some(&dynamic) {
-            let items = bar(&dynamic);
-            self.ids = command_ids(&items);
             match &target {
                 #[cfg(target_os = "macos")]
                 BarTarget::Application(sender) => {
-                    let items = with_shortcuts(items, &dynamic.shortcuts);
-                    let sender = (*sender).clone();
-                    set_menu_bar(&items, move |id| {
-                        let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
-                    });
+                    if !self.replace_history(&dynamic) {
+                        let items = bar(&dynamic);
+                        self.ids = command_ids(&items);
+                        self.states.clear();
+                        let items = with_shortcuts(items, &dynamic.shortcuts);
+                        let sender = (*sender).clone();
+                        set_menu_bar(&items, move |id| {
+                            let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
+                        });
+                    }
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
-                BarTarget::Window(native) => native.set(&native_items(
-                    items,
-                    b.settings.value("shortcuts"),
-                    cfg!(target_os = "linux"),
-                    dynamic.small,
-                )),
+                BarTarget::Window(native) => {
+                    let items = bar(&dynamic);
+                    self.ids = command_ids(&items);
+                    self.states.clear();
+                    native.set(&native_items(
+                        items,
+                        b.settings.value("shortcuts"),
+                        cfg!(target_os = "linux"),
+                        dynamic.small,
+                    ));
+                }
             }
             self.built = Some(dynamic.clone());
-            self.states.clear();
         }
         let mut states = match &target {
             #[cfg(target_os = "macos")]

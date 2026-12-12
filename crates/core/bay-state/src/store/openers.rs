@@ -7,7 +7,6 @@
 use std::collections::HashSet;
 
 use super::Browser;
-use super::model::TabList;
 use crate::model::Tab;
 
 /// Just past the last of `ids` in `list`, or None when none of them is there.
@@ -24,9 +23,9 @@ impl Browser {
     }
 
     /// Where a new unpinned tab goes: next to its opener, else at the top or bottom of the list (the setting).
-    pub(crate) fn insertion_index(&self, w: &TabList, tab: &Tab, background: bool) -> usize {
+    pub(crate) fn insertion_index(&self, ids: &[String], tab: &Tab, background: bool) -> usize {
         let opener = tab.opener_id.as_ref().and_then(|id| self.tabs.get(id));
-        let in_list = opener.is_some_and(|o| w.tab_ids.contains(&o.id));
+        let in_list = opener.is_some_and(|o| ids.contains(&o.id));
         let index = match opener {
             Some(opener)
                 if in_list && opener.space_id == tab.space_id && self.regular(&opener.id) =>
@@ -34,10 +33,10 @@ impl Browser {
                 // A split is one row: its tabs go after its last pane.
                 let panes = self
                     .split_of(&opener.id)
-                    .map_or_else(|| vec![opener.id.clone()], |v| v.tab_ids.clone());
-                let at = past_last_of(&w.tab_ids, &panes).unwrap_or(0);
+                    .map_or(std::slice::from_ref(&opener.id), |v| v.tab_ids.as_slice());
+                let at = past_last_of(ids, panes).unwrap_or(0);
                 if background {
-                    self.after_family(w, tab, at, &opener.id)
+                    self.after_family(ids, tab, at, &opener.id)
                 } else {
                     at
                 }
@@ -45,52 +44,51 @@ impl Browser {
             Some(opener) if in_list && opener.space_id == tab.space_id => {
                 // From a pinned tab: just below the pinned tabs, after the links it opened before (Dia gathers them).
                 match self.pinned_child_group(&opener.id, &tab.space_id) {
-                    Some(gathered) => past_last_of(&w.tab_ids, &gathered.tab_ids).unwrap_or(0),
-                    None => self.after_family(w, tab, self.first_regular(w, tab), &opener.id),
+                    Some(gathered) => past_last_of(ids, &gathered.tab_ids).unwrap_or(0),
+                    None => self.after_family(ids, tab, self.first_regular(ids, tab), &opener.id),
                 }
             }
             _ => {
-                let start = self.list_start(w, tab);
+                let start = self.list_start(ids, tab);
                 // An opener in another list (Little Bay) still keeps its tabs in order.
                 match opener {
-                    Some(opener) => self.after_family(w, tab, start, &opener.id),
+                    Some(opener) => self.after_family(ids, tab, start, &opener.id),
                     None => start,
                 }
             }
         };
-        self.outside_split(w, index)
+        self.outside_split(ids, index)
     }
 
-    fn first_regular(&self, w: &TabList, tab: &Tab) -> usize {
-        w.tab_ids
-            .iter()
+    fn first_regular(&self, ids: &[String], tab: &Tab) -> usize {
+        ids.iter()
             .position(|id| {
                 self.tabs
                     .get(id)
                     .is_some_and(|t| t.space_id == tab.space_id)
                     && self.regular(id)
             })
-            .unwrap_or(w.tab_ids.len())
+            .unwrap_or(ids.len())
     }
 
-    fn list_start(&self, w: &TabList, tab: &Tab) -> usize {
+    fn list_start(&self, ids: &[String], tab: &Tab) -> usize {
         if self.settings.new_tabs_at_top() {
-            self.first_regular(w, tab)
+            self.first_regular(ids, tab)
         } else {
-            w.tab_ids.len()
+            ids.len()
         }
     }
 
     /// Past the tabs the opener opened, and the tabs those opened, that follow `from` in the same group.
-    fn after_family(&self, w: &TabList, tab: &Tab, from: usize, opener_id: &str) -> usize {
+    fn after_family(&self, ids: &[String], tab: &Tab, from: usize, opener_id: &str) -> usize {
         let mut family: HashSet<&str> = HashSet::from([opener_id]);
-        let group = if w.tab_ids.iter().any(|id| id == opener_id) && self.regular(opener_id) {
-            self.group_of(opener_id).map(|g| g.id.clone())
+        let group = if ids.iter().any(|id| id == opener_id) && self.regular(opener_id) {
+            self.group_of(opener_id).map(|g| &g.id)
         } else {
             None
         };
         let mut index = from;
-        for (i, id) in w.tab_ids.iter().enumerate().skip(from) {
+        for (i, id) in ids.iter().enumerate().skip(from) {
             let Some(t) = self.tabs.get(id) else {
                 continue;
             };
@@ -98,7 +96,7 @@ impl Browser {
                 continue;
             }
             let joined = t.opener_id.as_deref().is_some_and(|o| family.contains(o));
-            if !joined || self.group_of(&t.id).map(|g| g.id.clone()) != group {
+            if !joined || self.group_of(&t.id).map(|g| &g.id) != group {
                 break;
             }
             family.insert(&t.id);
@@ -108,10 +106,10 @@ impl Browser {
     }
 
     /// A split's panes stay next to each other in the list.
-    fn outside_split(&self, w: &TabList, index: usize) -> usize {
+    fn outside_split(&self, ids: &[String], index: usize) -> usize {
         let (Some(before), Some(after)) = (
-            index.checked_sub(1).and_then(|i| w.tab_ids.get(i)),
-            w.tab_ids.get(index),
+            index.checked_sub(1).and_then(|i| ids.get(i)),
+            ids.get(index),
         ) else {
             return index;
         };
@@ -121,19 +119,18 @@ impl Browser {
         if !split.tab_ids.contains(after) {
             return index;
         }
-        past_last_of(&w.tab_ids, &split.tab_ids).unwrap_or(index)
+        past_last_of(ids, &split.tab_ids).unwrap_or(index)
     }
 
     /// Forgets the openers of a list's tabs, but `keep`'s.
     pub(crate) fn forget_openers(&mut self, list_key: &str, keep: Option<&str>) {
-        let ids: Vec<String> = self
-            .list_ids(list_key)
-            .iter()
-            .filter(|id| Some(id.as_str()) != keep)
-            .cloned()
-            .collect();
+        let Some(ids) = self.tab_lists.get(list_key) else {
+            return;
+        };
         for id in ids {
-            if let Some(t) = self.tabs.get_mut(&id) {
+            if Some(id.as_str()) != keep
+                && let Some(t) = self.tabs.get_mut(id)
+            {
                 t.opener_id = None;
             }
         }

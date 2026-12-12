@@ -1,10 +1,42 @@
 //! What the Library does to the store (components/library/actions.ts, pages/pageUrls.ts openInternalPage).
 
+use std::path::{Path, PathBuf};
+
 use bay_state::Browser;
 use bay_state::model::internal_page_of;
 use bay_state::store::{NewTab, TabPatch};
 
 use super::doc::{easel_id_of, easel_url};
+
+/// Filename shared by Library exports, captures and Easels. The host supplies the directory
+/// and occupancy check so this remains independent of the filesystem.
+pub fn available_path(dir: &Path, name: &str, ext: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let stem: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let stem = if stem.trim().is_empty() {
+        "Image".to_owned()
+    } else {
+        stem
+    };
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                dir.join(format!("{stem}.{ext}"))
+            } else {
+                dir.join(format!("{stem} {n}.{ext}"))
+            }
+        })
+        .find(|p| !taken(p))
+        .unwrap_or_else(|| dir.join(format!("{stem}.{ext}")))
+}
 
 /// The Library as a page in the window, at a section (`bay://library?q=easels`): the tab already showing it (sent
 /// to the section asked for), else the blank tab the window shows, else a new one.
@@ -105,6 +137,20 @@ mod tests {
     use bay_state::store::{Clock, CreateWindow};
 
     use super::*;
+
+    #[test]
+    fn exported_names_stay_in_the_directory_and_skip_taken_numbers() {
+        let dir = Path::new("downloads");
+        assert_eq!(
+            available_path(dir, r"a/b\c:d", "png", |_| false),
+            dir.join("a-b-c-d.png")
+        );
+        assert_eq!(
+            available_path(dir, " ", "html", |p| p == dir.join("Image.html")
+                || p == dir.join("Image 2.html")),
+            dir.join("Image 3.html")
+        );
+    }
 
     fn browser() -> (Browser, String) {
         let mut b = Browser::with_clock(

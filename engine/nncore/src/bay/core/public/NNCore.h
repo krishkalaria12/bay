@@ -741,6 +741,9 @@ NNCORE_EXPORT
 // BAY_TRACE_PIP=1: a line in /tmp/nn-pip-trace.log, with Chrome's auto PiP inputs for this
 // tab when `withInputs`.
 - (void)tracePictureInPicture:(NSString*)line withInputs:(BOOL)withInputs;
+// A scaled copy of the painted viewport as a base64 JPEG. Nil on failure or after a second.
+- (void)capturePagePicture:(double)scale
+                completion:(void (^)(NSString* _Nullable data))completion;
 // A DevTools protocol call on this tab's page, in process (CEF's ExecuteDevToolsMethod):
 // {method, params} through NNCore's own client (attached only while calls are pending, so
 // the page isn't left "debugged", which would hide its hangs; the remote-debugging port keeps

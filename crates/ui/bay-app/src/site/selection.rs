@@ -19,7 +19,7 @@ use gpui::{
 use super::popover::row_fill;
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
-use crate::capture::toast::{Toast, show};
+use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 /// The buttons' shaped text and fixed insets, matching `button` below.

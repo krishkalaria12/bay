@@ -16,6 +16,22 @@ pub const CLEANUP_IDLE_MS: f64 = 30. * 60_000.;
 /// How often the ended groups are looked at.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
 
+/// The window a call opens in (frontWindow): the focused main window, else the frontmost; never a private window or a
+/// Little Bay.
+pub fn front_window(b: &Browser) -> Option<String> {
+    b.ui.focused_window_id
+        .clone()
+        .filter(|w| is_main(b, w))
+        .or_else(|| b.window_order.iter().find(|w| is_main(b, w)).cloned())
+}
+
+/// A main window: neither private nor a Little Bay.
+pub fn is_main(b: &Browser, window_id: &str) -> bool {
+    b.windows
+        .get(window_id)
+        .is_some_and(|w| !w.incognito && !w.is_small())
+}
+
 /// Only regular, existing tab groups belong in the live document.
 pub fn regular_groups(b: &Browser, groups: &MeetingGroups) -> MeetingGroups {
     groups
@@ -386,6 +402,17 @@ mod tests {
     }
 
     const CALL: &str = "https://meet.google.com/abc-defg-hij";
+
+    #[test]
+    fn meeting_falls_back_to_a_regular_window_when_a_private_window_is_focused() {
+        let (mut b, main) = browser();
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        b.ui.focused_window_id = Some(private);
+        assert_eq!(front_window(&b), Some(main));
+    }
 
     #[test]
     fn private_calls_never_create_or_persist_meeting_metadata() {

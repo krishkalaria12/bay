@@ -31,11 +31,11 @@
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "bay/core/nn_devtools_call.h"
+#include "bay/core/nn_page_picture.h"
 #include "bay/core/nn_page_security.h"
 #include "bay/core/nn_page_channel.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -47,7 +47,6 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
@@ -66,7 +65,6 @@
 #include "extensions/common/mojom/view_type.mojom.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
-#include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
@@ -123,16 +121,6 @@ void CapturePicture(content::WebContents* contents,
     std::move(callback).Run(Success());
     return;
   }
-  // Copy the painted compositor viewport, so page zoom, scroll and pinch are
-  // already represented in the pixels. Output dimensions honor the requested
-  // scale in device pixels without resizing or emulating the live page.
-  const gfx::Size viewport = view->GetViewBounds().size();
-  const double factor =
-      std::min(scale * view->GetDeviceScaleFactor(),
-               4096.0 / std::max(viewport.width(), viewport.height()));
-  const gfx::Size output(
-      std::max(1, static_cast<int>(std::round(viewport.width() * factor))),
-      std::max(1, static_cast<int>(std::round(viewport.height() * factor))));
   gfx::Rect bounds = view->GetViewBounds();
   if (auto* widget = views::Widget::GetWidgetForNativeWindow(
           contents->GetTopLevelNativeWindow())) {
@@ -144,47 +132,20 @@ void CapturePicture(content::WebContents* contents,
   frame.Append(bounds.y());
   frame.Append(bounds.width());
   frame.Append(bounds.height());
-  auto pending = base::MakeRefCounted<PendingReply>(std::move(callback));
-  // The deadline includes compositor capture and off-thread JPEG encoding.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE, base::BindOnce(&ReplyOnce, pending, base::Value()),
-      base::Seconds(1));
-  view->CopyFromSurface(
-      gfx::Rect(), output, base::Seconds(1),
-      base::BindPostTaskToCurrentDefault(base::BindOnce(
-          [](scoped_refptr<PendingReply> pending, base::ListValue frame,
-             int quality, const content::CopyFromSurfaceResult& result) {
-            if (!pending->data)
-              return;
-            if (!result.has_value() || result->bitmap.drawsNothing()) {
-              ReplyOnce(std::move(pending), base::Value());
+  nncore::CapturePagePicture(
+      contents, scale,
+      base::BindOnce(
+          [](PageResponse callback, base::ListValue frame, std::string data) {
+            if (data.empty()) {
+              std::move(callback).Run(Success());
               return;
             }
-            base::ThreadPool::PostTaskAndReplyWithResult(
-                FROM_HERE, {base::TaskPriority::USER_VISIBLE},
-                base::BindOnce(
-                    [](SkBitmap bitmap,
-                       int quality) -> std::optional<std::string> {
-                      auto jpeg = gfx::JPEGCodec::Encode(bitmap, quality);
-                      return jpeg
-                                 ? std::make_optional(base::Base64Encode(*jpeg))
-                                 : std::nullopt;
-                    },
-                    result->bitmap, quality),
-                base::BindOnce(
-                    [](scoped_refptr<PendingReply> pending,
-                       base::ListValue frame, std::optional<std::string> data) {
-                      base::Value value;
-                      if (data)
-                        value =
-                            base::Value(base::DictValue()
-                                            .Set("data", std::move(*data))
-                                            .Set("frame", std::move(frame)));
-                      ReplyOnce(std::move(pending), std::move(value));
-                    },
-                    std::move(pending), std::move(frame)));
+            std::move(callback).Run(Success(base::Value(
+                base::DictValue()
+                    .Set("data", std::move(data))
+                    .Set("frame", std::move(frame)))));
           },
-          std::move(pending), std::move(frame), scale < 0.5 ? 55 : 75)));
+          std::move(callback), std::move(frame)));
 }
 
 void CaptureScreenshot(content::WebContents* contents, PageResponse callback) {

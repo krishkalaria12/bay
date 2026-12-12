@@ -16,6 +16,33 @@ pub mod session;
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
+/// Metadata retained with a Library capture. Clip coordinates prefer the document origin over the viewport.
+pub fn library_source(
+    url: &str,
+    title: &str,
+    profile: &str,
+    area: Option<&session::CaptureArea>,
+) -> Option<crate::library::doc::CaptureSource> {
+    crate::library::doc::web_link(url).then(|| crate::library::doc::CaptureSource {
+        url: url.to_owned(),
+        title: title.to_owned(),
+        clip: area.map(|a| {
+            [
+                a.x.unwrap_or(a.left),
+                a.y.unwrap_or(a.top),
+                a.width,
+                a.height,
+            ]
+            .into_iter()
+            .map(Into::into)
+            .collect()
+        }),
+        viewport_width: area.map(|a| a.viewport_width.into()),
+        viewport_height: area.map(|a| a.viewport_height.into()),
+        profile_id: Some(profile.to_owned()),
+    })
+}
+
 /// The space kept round a capture over its page, and its bar of actions (constants.ts).
 pub const CAPTURE_MARGIN: f64 = 16.;
 pub const CAPTURE_BAR_HEIGHT: f64 = 40.;
@@ -203,6 +230,30 @@ pub fn page_key(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_clips_prefer_document_coordinates_and_omit_non_web_sources() {
+        let area = session::CaptureArea {
+            x: Some(75.),
+            y: None,
+            left: 5.,
+            top: 12.,
+            width: 16.,
+            height: 42.,
+            viewport_width: 320.,
+            viewport_height: 640.,
+        };
+        let source = library_source("https://example.org", "Title", "work", Some(&area))
+            .expect("web source");
+        let clip = source.clip.expect("clip");
+        assert_eq!(
+            clip.iter().map(|n| n.0).collect::<Vec<_>>(),
+            [75., 12., 16., 42.]
+        );
+        assert_eq!(source.profile_id.as_deref(), Some("work"));
+        assert_eq!(source.viewport_height.map(|n| n.0), Some(640.));
+        assert!(library_source("file:///notes", "Notes", "work", None).is_none());
+    }
 
     #[test]
     fn a_capture_s_name_is_its_page_s_title_and_when_safe_for_a_file() {

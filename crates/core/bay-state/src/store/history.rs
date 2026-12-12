@@ -164,19 +164,26 @@ impl Browser {
     /// The engine profiles spaces use (private ones have none).
     pub fn engine_profiles(&self) -> Vec<String> {
         let mut seen = HashSet::new();
+        self.space_engine_profiles()
+            .filter(|&p| seen.insert(p))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Public spaces in display order, including any missing from the order.
+    /// Callers tracking profiles in a set can skip allocating a second set here.
+    pub fn space_engine_profiles(&self) -> impl Iterator<Item = &str> {
         self.space_order
             .iter()
             .chain(self.spaces.keys())
             .filter(|id| !is_incognito_space(id))
-            .map(|id| self.engine_profile(id))
-            .filter(|p| seen.insert(p.clone()))
-            .collect()
+            .map(|id| self.engine_profile_ref(id))
     }
 
     fn spaces_using(&self, engine: &str) -> Vec<String> {
         self.spaces
             .keys()
-            .filter(|id| !is_incognito_space(id) && self.engine_profile(id) == engine)
+            .filter(|id| !is_incognito_space(id) && self.engine_profile_ref(id) == engine)
             .cloned()
             .collect()
     }

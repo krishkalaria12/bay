@@ -160,6 +160,22 @@ fn newer_control_requests_win() {
 }
 
 #[test]
+fn disabled_cli_stops_following_tabs_but_still_notices_setting_changes() {
+    let mut control = Control::default();
+    let request = control.follow(false).unwrap();
+    control.answered(request.request, &json!({"state":"off"}), false);
+    assert!(!control.needs_shell_updates(false));
+    assert!(control.needs_shell_updates(true));
+    control.follow(true).unwrap();
+    assert!(control.needs_shell_updates(false));
+    control.follow(false).unwrap();
+    control.reported(&json!({"state":"on"}), false);
+    assert!(control.needs_shell_updates(false));
+    control.reported(&json!({"state":"off"}), false);
+    assert!(!control.needs_shell_updates(false));
+}
+
+#[test]
 fn the_active_tab_is_told_once_to_each_server() {
     let mut control = Control::default();
     let ask = control.follow(true).unwrap();

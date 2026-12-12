@@ -1,0 +1,151 @@
+//! Settings › Advanced (components/settings/panes/Advanced.tsx).
+
+use bay_runtime::kill_switches::switch_title;
+use bay_theme::Theme;
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+};
+use serde_json::json;
+
+use crate::controls::push_button as button;
+use crate::controls::text_in;
+use crate::controls::{group, row, section_header, set_setting, setting_toggle, switch_row};
+use crate::{Host, Place, SettingsWindow};
+
+/// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
+fn turned_off(host: &Host, theme: &Theme) -> Vec<AnyElement> {
+    let active = host.kill_switches();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let rows = active
+        .iter()
+        .map(|s| row(theme, switch_title(&s.feature), Some(&s.reason), None))
+        .collect();
+    vec![
+        section_header(
+            theme,
+            "Turned Off by Bay",
+            Some("Until a fix ships, these are off in this version. They come back by themselves."),
+        ),
+        group(theme, rows),
+    ]
+}
+
+/// Settings › Advanced (AdvancedPane): browsing preferences, and the way to History and Downloads.
+pub(super) fn advanced(
+    view: &SettingsWindow,
+    theme: &Theme,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let host = view.host.clone();
+    let show_import = !crate::controls::setting_on(&host, "hideBookmarksBarImport", cx);
+    let open_page = |id: &'static str, title: &'static str, page: &'static str| {
+        let host = host.clone();
+        button(id, title, false, theme)
+            .on_click(move |_, _, cx| host.open_internal_page(page, cx))
+            .into_any_element()
+    };
+    let mut out = turned_off(&host, theme);
+    out.extend([
+        section_header(theme, "Browsing", None),
+        group(
+            theme,
+            vec![
+                setting_toggle(
+                    &host,
+                    theme,
+                    "showFullUrl",
+                    "Show full URL in the address bar",
+                    Some("Instead of the site alone."),
+                    cx,
+                ),
+                setting_toggle(
+                    &host,
+                    theme,
+                    "warnBeforeMovingTabsToSpace",
+                    "Warn before moving tabs between spaces",
+                    Some("Some site data doesn't come along."),
+                    cx,
+                ),
+                switch_row(
+                    theme,
+                    "setting-showBookmarksImport",
+                    "Show the Import bookmarks button",
+                    Some("On an empty bookmarks bar."),
+                    show_import,
+                    true,
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| {
+                            set_setting(&host, "hideBookmarksBarImport", json!(show_import), cx)
+                        }
+                    },
+                ),
+            ],
+        ),
+    ]);
+    out.extend(
+        view.host
+            .clone()
+            .sections(Place::AdvancedWebsites, view, theme, cx),
+    );
+    out.extend([
+        section_header(theme, "Data", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "History",
+                    Some("Every page you visited, by day."),
+                    Some(open_page("advanced-history", "Show History", "history")),
+                ),
+                row(
+                    theme,
+                    "Downloads",
+                    Some("Files you downloaded, with where they're saved."),
+                    Some(open_page(
+                        "advanced-downloads",
+                        "Show Downloads",
+                        "downloads",
+                    )),
+                ),
+            ],
+        ),
+    ]);
+    out.extend(
+        view.host
+            .clone()
+            .sections(Place::AdvancedTerminal, view, theme, cx),
+    );
+    out.extend([
+        section_header(theme, "Web engine", None),
+        group(
+            theme,
+            vec![
+                row(
+                    theme,
+                    "Chromium",
+                    view.chromium_version.is_some().then_some("NNCore"),
+                    Some(
+                        text_in(13., &theme.text_secondary)
+                            .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
+                            .into_any_element(),
+                    ),
+                ),
+                row(
+                    theme,
+                    "Widevine (protected video)",
+                    Some(&match &view.widevine {
+                        None => "Checking…".to_owned(),
+                        Some(Some(version)) => format!("Version {version}"),
+                        Some(None) => "Not available in this build: video that needs it, like Netflix or Disney+, won't play.".to_owned(),
+                    }),
+                    None,
+                ),
+            ],
+        )
+    ]);
+    out
+}

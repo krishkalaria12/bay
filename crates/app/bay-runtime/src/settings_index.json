@@ -18,6 +18,12 @@
     "words": "confirm"
   },
   {
+    "id": "general.batterySaver",
+    "pane": "general",
+    "title": "Battery saver below 20%",
+    "words": "performance power energy battery saver low charge unplugged chromium"
+  },
+  {
     "id": "general.launchTab",
     "pane": "general",
     "title": "Start on",
