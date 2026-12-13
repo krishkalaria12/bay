@@ -10,7 +10,7 @@ pnpm migrate
 pnpm dev
 ```
 
-Run `node scripts/telemetry/contract.mjs` from the repository root to send synthetic Rust events to a fresh local Worker and verify D1 rows. Use [the local collector](FEEDBACK.md) for interactive testing. Point a scratch build at its printed URL using `BAY_TEST_TELEMETRY_ENDPOINT` and a separate `BAY_DATA_DIR`. The test endpoint must be loopback. Development copies without an endpoint simulate success without sending traffic.
+Run `node scripts/telemetry/contract.mjs` from the repository root to send synthetic Rust events to a fresh local Worker and verify D1 rows. Add the relative path to a development executable under `target` as an argument to run the desktop migration, freeze, quit, dry-run and opt-out checks as well. Use [the local collector](FEEDBACK.md) for interactive testing. Point a scratch build at its printed URL using `BAY_TEST_TELEMETRY_ENDPOINT` and a separate `BAY_DATA_DIR`. The test endpoint must be loopback. Development copies without an endpoint simulate success without sending traffic.
 
 ## Cutover
 
@@ -41,6 +41,6 @@ Run `node scripts/telemetry/selftest.mjs` from the repository root with the acco
 
 ## Maintenance
 
-At 00:30 UTC the Worker recomputes affected daily aggregates and removes expired data. The raw window is 14 days, with 90 days for logs, exceptions and freezes. Report text and anonymous daily aggregates persist. R2 expires attachments independently. Use D1 Time Travel for short-term recovery. Keep archival backups restricted to anonymous aggregates so they never extend raw event or contact retention. Restore into an isolated database first, validate totals and reapply expiry before connecting a Worker.
+At 00:30 UTC the Worker recomputes affected daily aggregates and removes expired data. The raw window is 14 days, with 90 days for logs, exceptions and freezes. Report text and anonymous daily aggregates persist. R2 expires attachments independently. Use D1 Time Travel for short-term recovery. Configure [weekly backups to R2](BACKUP.md). Keep archival backups restricted to anonymous aggregates so they never extend raw event or contact retention. Restore into an isolated database first, validate totals and reapply expiry before connecting a Worker.
 
 For an ingest outage, roll back to the previous compatible Worker or temporarily respond with 503. Do not point clients at an older schema. Monitor 429 and 503 responses, storage and daily row quotas. A malformed batch receives 400 and is discarded, so test both halves of a schema change together.

@@ -67,6 +67,10 @@ function statement(db: D1Database, source: string, resource: Attributes, record:
  ON CONFLICT DO UPDATE SET count=count+1`)
       .bind(date, app, channel, os, props.os_major, arch, ...flags.map(Number));
   }
+  // Once the raw rows expire, recomputing that day from an offline retry
+  // would overwrite the complete aggregate with a partial sample.
+  const retention = ["$exception", "app_freeze", "log"].includes(event) ? 90 : 14;
+  if (date < day(now - retention * 86400000)) return db.prepare("SELECT 1");
   const site = source === "bay-site";
   const install = site ? "" : match(a.distinct_id, uuid);
   const session = site ? "" : match(a.$session_id, uuid);

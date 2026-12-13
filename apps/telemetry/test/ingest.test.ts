@@ -64,6 +64,9 @@ test("only keyed, current batches are accepted atomically", async () => {
   expect(await db.prepare("SELECT uuid FROM events WHERE event='app_launched'").first()).toBeNull();
 });
 test("dedupe, filtering, cross-day rollups and retention", async () => {
+  const expired = payload([record("usage_counts", { tabs_opened: 33 }, now - 16 * 86400000)]);
+  expect((await post(expired)).status).toBe(200);
+  expect(await db.prepare("SELECT day FROM pending_days").first()).toBeNull();
   const batch = payload([
     record("usage_counts", { tabs_opened: 4, website: "https://private.test", ip: "1.2.3.4" }),
     record("perf_summary", { journey_switch_under_17: 2, stall_500_1000: 1 }),
