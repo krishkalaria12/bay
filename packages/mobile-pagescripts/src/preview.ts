@@ -14,8 +14,11 @@ export const KEEP_PREVIEW_SCRIPT = `
   }
   const restore = () => {
     if (controller.signal.aborted || location.href !== original) return;
+    if (Math.abs(window.scrollX - x) < 1 && Math.abs(window.scrollY - y) < 1) return;
     window.scrollTo({ left: x, top: y, behavior: "instant" });
   };
+  // Browser controls can adjust the visual offset *after* the last viewport resize.
+  window.addEventListener("scroll", restore, options);
   window.addEventListener("resize", () => {
     restore();
     requestAnimationFrame(restore);
