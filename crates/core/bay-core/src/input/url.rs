@@ -142,6 +142,81 @@ pub fn fixup_url(raw: &str) -> Option<String> {
     fixup(raw).map(|url| to_app_url(&url))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SelectedAddress {
+    pub url: String,
+    pub host: String,
+}
+
+/// Never hand a selection to the OS as a scheme or a path. Show the same ASCII host the browser will use.
+#[uniffi::export]
+pub fn selected_address(text: &str) -> Option<SelectedAddress> {
+    let text = js::trim(text);
+    if text.len() > 8192
+        || has_space(text)
+        || text.contains(['\\', '\0'])
+        || text.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let url = fixup_url(text)?;
+    let parts = parse_url(&url)?;
+    if !matches!(parts.scheme.as_str(), "https" | "http") || parts.host.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(&url).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    Some(SelectedAddress {
+        host: parsed.host_str()?.to_owned(),
+        url,
+    })
+}
+
+/// An empty string dismisses the actions. Ignore unrelated page events.
+#[uniffi::export]
+pub fn parse_page_selection(message: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Selection {
+        r#type: String,
+        text: String,
+    }
+    let selection: Selection = serde_json::from_str(message).ok()?;
+    (selection.r#type == "selection" && selection.text.len() <= 8192).then_some(selection.text)
+}
+
+#[test]
+fn selected_addresses_are_web_only() {
+    let address = selected_address(" example.com/a?x=1#test ").unwrap();
+    assert_eq!(address.url, "https://example.com/a?x=1#test");
+    assert_eq!(address.host, "example.com");
+    assert_eq!(
+        selected_address("http://Example.com:8080/test")
+            .unwrap()
+            .host,
+        "example.com"
+    );
+    for text in [
+        "read example.com",
+        "file:///tmp/a",
+        "javascript:alert(1)",
+        "/etc/hosts",
+        "data:text/plain,abc",
+        "https://good.com@evil.com",
+        "https://a.test/ more",
+        "https:///evil.test",
+        "https://example.com:99999",
+    ] {
+        assert_eq!(selected_address(text), None, "{text}");
+    }
+    assert_eq!(
+        parse_page_selection(r#"{"type":"selection","text":""}"#).as_deref(),
+        Some("")
+    );
+    assert!(parse_page_selection(r#"{"type":"media","text":"a"}"#).is_none());
+}
+
 fn fixup(raw: &str) -> Option<String> {
     let input = js::trim(raw);
     if input.is_empty() || (has_space(input) && !SCHEME_OR_PATH.is_match(input)) {
