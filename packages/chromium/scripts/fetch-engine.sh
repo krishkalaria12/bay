@@ -25,7 +25,7 @@ short=${tree:0:12}
 dest="$store/$short"
 valid_engine() {
   local binary="$1/$name.framework/Versions/Current/$name"
-  [ -f "$binary" ] && lipo -verify_arch arm64 "$binary"
+  [ -f "$binary" ] && lipo "$binary" -verify_arch arm64
 }
 if [ ! -f "$dest/.complete" ] || ! valid_engine "$dest"; then
   file="NNCore-$short.tar.xz"

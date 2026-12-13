@@ -34,7 +34,7 @@ run() {
 }
 
 [ -f "$framework/Versions/Current/Chromium Framework" ] || die "no Chromium Framework at $framework"
-[[ " $(lipo -archs "$framework/Versions/Current/Chromium Framework") " == *" arm64 "* ]] || die "$framework has no arm64 slice"
+[[ " $(lipo "$framework/Versions/Current/Chromium Framework" -archs) " == *" arm64 "* ]] || die "$framework has no arm64 slice"
 tree="$(git -C "$root" rev-parse HEAD:engine)"
 short="${tree:0:12}"
 tag="engine-$short"

@@ -275,7 +275,7 @@ fi
 # The engine must be built from this checkout's engine/ (scripts/lib/engine-fresh.sh); a prebuilt engine names the
 # engine/ tree it was built from instead.
 [ -d "$framework_src" ] || die "no NNCore framework at $framework_src (engine/nncore/apply.sh, then build chrome_framework)"
-[ "$phase" = sign ] || [[ " $(lipo -archs "$framework_src/Versions/Current/Chromium Framework" 2>/dev/null) " == *" arm64 "* ]] \
+[ "$phase" = sign ] || [[ " $(lipo "$framework_src/Versions/Current/Chromium Framework" -archs 2>/dev/null) " == *" arm64 "* ]] \
   || die "the NNCore framework at $framework_src has no arm64 slice"
 if [ "$phase" = sign ]; then
   [ -n "$provisioning_profile" ] || die "--phase sign exports the ad hoc archive --phase build made: set RELEASE_PROVISIONING_PROFILE"
@@ -445,7 +445,7 @@ if [ "$runtime" = gpui ]; then
   [ "$(info LSMinimumSystemVersion)" = 14.0 ] || die "GPUI must retain macOS 14.0 support"
 fi
 [ "$(info BayUpdateChannel)" = "$channel" ] || die "BayUpdateChannel is '$(info BayUpdateChannel)', not $channel"
-[ "$(lipo -archs "$app/Contents/MacOS/Bay")" = arm64 ] || die "the app's executable is $(lipo -archs "$app/Contents/MacOS/Bay"), not arm64"
+[ "$(lipo "$app/Contents/MacOS/Bay" -archs)" = arm64 ] || die "the app's executable is $(lipo "$app/Contents/MacOS/Bay" -archs), not arm64"
 for key in SUFeedURL SUPublicEDKey NSDockTilePlugIn NSCameraUsageDescription NSMicrophoneUsageDescription \
   NSBluetoothAlwaysUsageDescription NSLocationUsageDescription NSLocalNetworkUsageDescription; do
   [ -n "$(info "$key")" ] || die "Info.plist has no $key"
