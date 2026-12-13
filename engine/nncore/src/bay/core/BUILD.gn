@@ -29,8 +29,15 @@ source_set("shell_menu_types") {
   public_deps = [ "//base" ]
 }
 
+# Separate from the browser service graph so that asynchronous services can
+# snapshot their period before handing work to the network stack.
+source_set("telemetry") {
+  sources = [ "nn_telemetry.h" ]
+}
+
 source_set("portable") {
   public_deps = [
+    ":telemetry",
     ":shell_menu_types",
     "//ui/menus",
   ]
@@ -140,6 +147,7 @@ if (is_mac) {
   }
 
   source_set("core") {
+    public_deps = [ ":telemetry" ]
     sources = [
       "nn_autofill_prompt.h",
       "nn_autofill_prompt.mm",
@@ -363,9 +371,11 @@ test("bay_core_unittests") {
     "nn_shell_menu.cc",
     "nn_shell_menu.h",
     "nn_shell_menu_unittest.cc",
+    "nn_telemetry_unittest.cc",
   ]
   deps = [
     ":shell_menu_types",
+    ":telemetry",
     "//base",
     "//base/test:run_all_unittests",
     "//base/test:test_support",

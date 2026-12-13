@@ -11,6 +11,8 @@
 #include "base/functional/bind.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "bay/core/nn_telemetry.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
@@ -1259,6 +1261,10 @@ void TabBridge::PrimaryMainFrameRenderProcessGone(
       status == base::TERMINATION_STATUS_STILL_RUNNING) {
     return;
   }
+  bay::EngineMetrics().Count(
+      bay::EngineMetrics().Ticket(
+          base::Time::Now().InMillisecondsSinceUnixEpoch()),
+      &bay::EngineTotals::process_gone);
   NNCoreTab* tab = tab_;
   id<NNCoreTabDelegate> delegate = tab.delegate;
   if ([delegate respondsToSelector:@selector(tab:rendererGone:code:)]) {

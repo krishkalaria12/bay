@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 /// bookmarks, the preferences the engine allows, suggestions, spelling, the command-line agent, and the settings' saved
 /// passwords, autofill, extensions, site settings, zoom levels and external apps, Adaptive Dark Mode, and what an import
 /// from another browser writes (cookies, autofill, extensions).
-pub const SERVICES: [&str; 58] = [
+pub const SERVICES: [&str; 60] = [
+    "nn_telemetry_set_period",
+    "nn_telemetry_take",
     "nn_history_query",
     "nn_history_add",
     "nn_history_import",

@@ -15,6 +15,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
+#include "bay/core/nn_telemetry.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
@@ -38,6 +39,10 @@ class SuggestionsState : public ProfileState {
   void Fetch(std::string client, GURL url, Reply reply) {
     Cancel(client, "suggestion request superseded");
     if (requests_.size() >= 8) {
+      bay::EngineMetrics().Count(
+          bay::EngineMetrics().Ticket(
+              base::Time::Now().InMillisecondsSinceUnixEpoch()),
+          &bay::EngineTotals::suggest_throttled);
       reply.Error("too many suggestion requests");
       return;
     }
@@ -64,6 +69,8 @@ class SuggestionsState : public ProfileState {
   struct Request {
     Request(GURL address, Reply callback)
         : url(std::move(address)), reply(std::move(callback)) {}
+    const uint64_t ticket = EngineMetrics().Ticket(
+        base::Time::Now().InMillisecondsSinceUnixEpoch());
     GURL url;
     Reply reply;
     base::OneShotTimer timeout;
@@ -115,6 +122,7 @@ class SuggestionsState : public ProfileState {
       return;
     auto& job = *found->second;
     if (!Allowed(job.url)) {
+      EngineMetrics().Count(job.ticket, &EngineTotals::suggest_blocked);
       Cancel(client, "suggestion endpoint is not configured for this profile");
       return;
     }
@@ -147,9 +155,11 @@ class SuggestionsState : public ProfileState {
     if (entry.empty())
       return;
     if (!body || !base::IsStringUTF8(*body)) {
+      EngineMetrics().Count(entry.mapped()->ticket, &EngineTotals::suggest_failed);
       entry.mapped()->reply.Error("could not fetch search suggestions");
       return;
     }
+    EngineMetrics().Count(entry.mapped()->ticket, &EngineTotals::suggest_ok);
     entry.mapped()->reply.Send(base::DictValue().Set("body", std::move(*body)));
   }
 

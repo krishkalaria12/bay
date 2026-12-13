@@ -7,7 +7,9 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "bay/core/nn_telemetry.h"
 #include "chrome/browser/browser_process.h"
 #include "components/component_updater/component_updater_service.h"
 #include "components/update_client/crx_update_item.h"
@@ -90,4 +92,44 @@ NN_ENGINE_CALL(nn_components_list) {
     }
   }
   out.Send(base::DictValue().Set("components", std::move(components)));
+}
+
+NN_ENGINE_CALL(nn_telemetry_set_period) {
+  bay::Reply out(reply, context);
+  auto args = bay::ArgsOf(args_json, out);
+  if (!args) {
+    return;
+  }
+  uint64_t epoch;
+  const auto* token = args->FindString("epoch");
+  const auto since_ms = args->FindDouble("since_ms");
+  if (!token || !base::StringToUint64(*token, &epoch) || !since_ms ||
+      *since_ms < 0 || *since_ms > 9007199254740991.) {
+    out.Error("invalid telemetry period");
+    return;
+  }
+  bay::EngineMetrics().SetPeriod(epoch, static_cast<int64_t>(*since_ms));
+  out.Ok();
+}
+
+NN_ENGINE_CALL(nn_telemetry_take) {
+  bay::Reply out(reply, context);
+  auto args = bay::ArgsOf(args_json, out);
+  if (!args) {
+    return;
+  }
+  uint64_t epoch;
+  const auto* token = args->FindString("epoch");
+  if (!token || !base::StringToUint64(*token, &epoch)) {
+    out.Error("invalid telemetry epoch");
+    return;
+  }
+  const auto counts = bay::EngineMetrics().Take(epoch);
+  out.Send(base::DictValue()
+               .Set("engine_rejected", static_cast<double>(counts.rejected))
+               .Set("engine_process_gone", static_cast<double>(counts.process_gone))
+               .Set("omnibox_ok", static_cast<double>(counts.suggest_ok))
+               .Set("omnibox_failed", static_cast<double>(counts.suggest_failed))
+               .Set("omnibox_blocked", static_cast<double>(counts.suggest_blocked))
+               .Set("omnibox_throttled", static_cast<double>(counts.suggest_throttled)));
 }

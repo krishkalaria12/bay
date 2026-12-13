@@ -10,6 +10,8 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/time/time.h"
+#include "bay/core/nn_telemetry.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -80,6 +82,10 @@ Call::Call(const char* profile_dir,
     std::optional<base::Value> parsed = base::JSONReader::Read(
         args_json, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
     if (!parsed || !parsed->is_dict()) {
+      bay::EngineMetrics().Count(
+          bay::EngineMetrics().Ticket(
+              base::Time::Now().InMillisecondsSinceUnixEpoch()),
+          &bay::EngineTotals::rejected);
       reply_.Error("arguments are not a JSON object");
       return;
     }

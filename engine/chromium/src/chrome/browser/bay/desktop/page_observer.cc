@@ -11,6 +11,8 @@
 #include "base/strings/stringprintf.h"
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
+#include "bay/core/nn_telemetry.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
 #include "chrome/browser/bay/desktop/page_services.h"
@@ -358,6 +360,10 @@ void TabObserver::PrimaryMainFrameRenderProcessGone(
   if (status == base::TERMINATION_STATUS_NORMAL_TERMINATION ||
       status == base::TERMINATION_STATUS_STILL_RUNNING || !CanEmit())
     return;
+  bay::EngineMetrics().Count(
+      bay::EngineMetrics().Ticket(
+          base::Time::Now().InMillisecondsSinceUnixEpoch()),
+      &bay::EngineTotals::process_gone);
   crashed_ = true;
   Emit("onCrashed", base::DictValue()
                         .Set("status", static_cast<int>(status))

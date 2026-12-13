@@ -85,6 +85,7 @@ source_set("bay") {
   ]
 
   deps = [
+    "//bay/core:telemetry",
     ":adaptive_dark_policy",
     ":search_suggestions_policy",
     "//base",

@@ -17,5 +17,7 @@
 #include "chrome/browser/bay/nn_engine.h"
 
 NN_ENGINE_CALL(nn_components_list);
+NN_ENGINE_CALL(nn_telemetry_set_period);
+NN_ENGINE_CALL(nn_telemetry_take);
 
 #endif  // CHROME_BROWSER_BAY_NN_PROCESS_H_
