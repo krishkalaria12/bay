@@ -766,15 +766,15 @@ private fun Hero(parts: Run) {
             .then(if (step == WelcomeStep.WELCOME) Modifier.clearAndSetSemantics {} else Modifier),
     ) {
         AnimatedContent(
-            if (step == WelcomeStep.LINKS) "links.${run.linkShown}" else step.name,
+            step to (if (step == WelcomeStep.LINKS) run.linkShown else 0),
             transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(140)) }, label = "hero",
-        ) {
-            when (step) {
+        ) { frame ->
+            when (frame.first) {
                 WelcomeStep.WELCOME -> Box(Modifier.fillMaxSize())
                 WelcomeStep.DESKTOP -> DesktopLink(parts)
                 WelcomeStep.FIELD -> TypingField(parts)
                 WelcomeStep.PRIVATE -> PrivateField(parts)
-                WelcomeStep.LINKS -> TabCard(parts, run.content.links[run.linkShown])
+                WelcomeStep.LINKS -> TabCard(parts, run.content.links[frame.second])
                 WelcomeStep.END -> EndField(parts)
             }
         }

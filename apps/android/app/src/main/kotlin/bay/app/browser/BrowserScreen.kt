@@ -1,5 +1,6 @@
 package bay.app.browser
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.height
@@ -227,7 +228,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         } else if (browser.overlay == Overlay.NONE) {
             StartScreen(browser, strings)
         }
-        val activity = LocalContext.current as? android.app.Activity
+        val activity = LocalActivity.current
         if (browser.locked && browser.activeTab?.private == true && browser.overlay == Overlay.NONE) {
             PrivateLock(strings) { activity?.let(browser::unlock) }
         }
