@@ -8,6 +8,7 @@ import org.json.JSONObject
  * as the asset `pagescripts.json`. A script that takes arguments reads them from `args`.
  */
 enum class PageScript(val key: String) {
+  CLEAR_SITE_DATA("clear-site-data"),
   CLOSE_READER("close-reader"),
   FAVICON("favicon"),
   FIND("find"),
@@ -30,6 +31,8 @@ enum class PageScript(val key: String) {
   TOGGLE_MEDIA("toggle-media"),
   UPDATE_READER("update-reader"),
   WATCH_IMAGES("watch-images"),
+  WATCH_READING("watch-reading"),
+  WATCH_SELECTION("watch-selection"),
   WATCH_MEDIA("watch-media");
 
   /** The script's text, with `args` declared ahead of it as JSON when it takes arguments. */
