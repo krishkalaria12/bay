@@ -42,6 +42,10 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   private var snapshotURL: URL?
   private var startedLoading = false
   private var pendingInitialURL: String?
+  public var isLinkPreview = false
+  /// The sheet owns this press until it closes. WebKit can also deliver a link tap on finger-up.
+  public var presentedLink: String?
+
   /// The tab's saved state (B6), restored before its first load; the tab id, or nil for private tabs.
   public var stateKey: String? {
     didSet {
@@ -184,6 +188,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
     controller.addUserScript(WKUserScript(source: Self.failedLoadScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+    controller.addUserScript(WKUserScript(source: PageScript.imageBackdrop.source(), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     guard let script = BayContentBlocker.shared.scriptlets(for: url) else { return }
     NSLog("BayContentBlocker: scriptlets for %@: %d chars", url.host ?? "", script.count)
     controller.addUserScript(WKUserScript(source: "try{\(script)}catch(e){}", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
@@ -582,13 +587,17 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
       decisionHandler(.cancel, preferences)
       return
     }
+    if navigationAction.navigationType == .linkActivated, url.absoluteString == presentedLink {
+      decisionHandler(.cancel, preferences)
+      return
+    }
     if !isWebURL(url) {
       if navigationAction.targetFrame?.isMainFrame != false, isExternalURL(url) { requestExternal(url) }
       decisionHandler(.cancel, preferences)
       return
     }
     if navigationAction.shouldPerformDownload {
-      decisionHandler(.download, preferences)
+      decisionHandler(isLinkPreview ? .cancel : .download, preferences)
       return
     }
     // Open app links in (C12): a link tapped in the page to another site goes to the app that claims it, when one
@@ -635,13 +644,19 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
     let http = navigationResponse.response as? HTTPURLResponse
+    if navigationResponse.isForMainFrame && navigationResponse.canShowMIMEType {
+      // The generated viewer can appear a frame after the main response, especially on a slow image.
+      let image = navigationResponse.response.mimeType?.lowercased().hasPrefix("image/") == true
+      webView.underPageBackgroundColor = image ? UIColor(white: 36 / 255, alpha: 1) : nil
+    }
     if let status = http?.statusCode, status >= 400 {
       decisionHandler(.allow)
       return
     }
     let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
     let attachment = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
-    decisionHandler(attachment || !navigationResponse.canShowMIMEType ? .download : .allow)
+    let downloads = attachment || !navigationResponse.canShowMIMEType
+    decisionHandler(downloads ? (isLinkPreview ? .cancel : .download) : .allow)
   }
 
   public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -695,6 +710,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
     if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+      if url.absoluteString == presentedLink { return nil }
       if isWebURL(url) {
         // New windows (B19): a real tab, in this view's own session, that keeps this page as its opener. Loading it
         // here replaced the opener's page, which is how popup sign-ins lost it.

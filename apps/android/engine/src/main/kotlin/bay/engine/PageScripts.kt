@@ -18,6 +18,7 @@ enum class PageScript(val key: String) {
   HIDE_ELEMENTS("hide-elements"),
   IMAGE_BACKDROP("image-backdrop"),
   INSPECT("inspect"),
+  KEEP_PREVIEW("keep-preview"),
   MARKDOWN("markdown"),
   OPEN_READER("open-reader"),
   PAGE_COLOR("page-color"),
