@@ -38,6 +38,7 @@ const QUIT_DEADLINE: Duration = Duration::from_secs(15);
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 thread_local! {
+    static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static HANDLE: RefCell<Option<SyncHandle>> = const { RefCell::new(None) };
     /// What the harness's last asynchronous step answered.
     static LAST: RefCell<Value> = const { RefCell::new(Value::Null) };
@@ -70,6 +71,10 @@ pub fn ui() -> SyncUi {
     handle().map(|h| h.ui()).unwrap_or_default()
 }
 
+pub fn revision() -> u64 {
+    REVISION.get()
+}
+
 /// A test instance: its own data folder, or one kept in the background.
 fn test_instance() -> bool {
     std::env::var_os("BAY_DATA_DIR").is_some() || std::env::var_os("BAY_BACKGROUND").is_some()
@@ -87,6 +92,7 @@ pub fn relay_url() -> Option<String> {
 }
 
 struct AppHost {
+    reading: Arc<bay_core::reading::ReadingProgress>,
     main: UnboundedSender<MainWork>,
     name: OnceLock<String>,
 }
@@ -110,6 +116,10 @@ fn wait_for<T>(answer: &std::sync::mpsc::Receiver<T>) -> Option<T> {
 }
 
 impl Host for AppHost {
+    fn reading_percent(&self, tab: &str, url: &str) -> i32 {
+        self.reading.percent(tab, url, false, true)
+    }
+
     fn on_store(&self, work: StoreWork) {
         self.on_main(move |shell, cx| update_store(shell, cx, work));
     }
@@ -178,7 +188,10 @@ impl Host for AppHost {
     }
 
     fn changed(&self) {
-        self.on_main(|_, cx| cx.refresh_windows());
+        self.on_main(|_, cx| {
+            REVISION.set(REVISION.get().wrapping_add(1));
+            cx.refresh_windows();
+        });
     }
 
     fn going(&self) -> bool {
@@ -290,6 +303,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     };
     let (main, mut work) = unbounded::<MainWork>();
     let host = Arc::new(AppHost {
+        reading: shell.read(cx).reading.clone(),
         main: main.clone(),
         name: OnceLock::new(),
     });

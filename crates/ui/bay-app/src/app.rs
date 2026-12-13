@@ -424,6 +424,7 @@ impl Live {
 
 pub struct Shell {
     pub store: Browser,
+    pub(crate) sites: bay_core::input::discovery::SiteShortcuts,
     pub(crate) reading: std::sync::Arc<bay_core::reading::ReadingProgress>,
     windows: Windows,
     pages: Pages,
@@ -498,6 +499,9 @@ impl Shell {
         });
         Self {
             store,
+            sites: bay_core::input::discovery::SiteShortcuts::open(
+                data_dir().as_ref().map(|dir| dir.root()),
+            ),
             reading: bay_core::reading::ReadingProgress::new(
                 data_dir()
                     .map(|dir| dir.root().to_string_lossy().into_owned())
@@ -687,6 +691,7 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.store.record_tab_visits();
         for token in self.pending_offers.removed(&self.store) {
             host::release_page_offer(&token);
         }
@@ -1944,6 +1949,7 @@ impl Shell {
                         == Some(false)
                 {
                     self.watch_reading(&tab_id);
+                    self.discover_site(&tab_id, cx);
                     let (entity, tab) = (cx.entity(), tab_id.clone());
                     cx.defer(move |cx| {
                         crate::translate::detect(&crate::translate_host::host(&entity), &tab, cx)

@@ -45,6 +45,7 @@ mod reading;
 mod settings_host;
 mod sidebar;
 mod site;
+mod site_search;
 mod space_panel_host;
 mod sync;
 mod tab_strip;

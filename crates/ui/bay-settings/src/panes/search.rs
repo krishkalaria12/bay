@@ -304,6 +304,78 @@ pub(super) fn search(
         ),
         group(theme, custom_rows),
     ];
+    let space = super::kit::shown_space(view, "search", cx);
+    let profile = super::data::profile_of(view, &space, cx);
+    let picker = super::kit::space_picker(view, "search", theme, cx);
+    out.push(super::kit::header(theme, "Site search shortcuts",
+        Some("Sites that offer OpenSearch appear here for this profile. Type a site’s address and press Tab to search it."), picker));
+    let mut site_rows = Vec::new();
+    for site in view.host.site_shortcuts(cx).list(&profile) {
+        let (key, name, id) = (site.host.clone(), site.name.clone(), profile.clone());
+        let rename = button(
+            SharedString::from(format!("site-rename-{key}")),
+            "Rename…",
+            false,
+            theme,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let (key, id, weak) = (key.clone(), id.clone(), cx.weak_entity());
+            let options =
+                bay_runtime::prompts::dialog::PromptOptions::new("Rename shortcut", "Save")
+                    .value(&name)
+                    .message(&format!("{key} · Use up to 40 characters."))
+                    .within("settings");
+            this.host.prompt_result(
+                options,
+                cx,
+                Box::new(move |answer, cx| {
+                    if let Some(name) = answer {
+                        let _ = weak.update(cx, |view, cx| {
+                            view.host.site_shortcuts(cx).rename(&id, &key, &name);
+                            cx.notify();
+                        });
+                    }
+                }),
+            );
+        }));
+        let (key, id) = (site.host.clone(), profile.clone());
+        let remove = button(
+            SharedString::from(format!("site-remove-{key}")),
+            "Remove…",
+            false,
+            theme,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let (key, id) = (key.clone(), id.clone());
+            let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
+                "Remove shortcut?",
+                &format!("Bay will stop suggesting {key} for this profile."),
+                "Remove",
+            )
+            .destructive();
+            this.host.confirm_in(options, cx, move |view, cx| {
+                view.host.site_shortcuts(cx).remove(&id, &key);
+                cx.notify();
+            });
+        }));
+        site_rows.push(row(
+            theme,
+            &site.name,
+            Some(&site.host),
+            Some(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(rename)
+                    .child(remove)
+                    .into_any_element(),
+            ),
+        ));
+    }
+    if site_rows.is_empty() {
+        site_rows.push(row(theme, "No site shortcuts yet", None, None));
+    }
+    out.push(group(theme, site_rows));
     if !common.is_empty() {
         out.push(section_header(
             theme,

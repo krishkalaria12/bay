@@ -37,6 +37,22 @@ pub type Host = Rc<dyn CommandBarHost>;
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
+    fn sync_revision(&self) -> u64;
+    fn synced_tabs(
+        &self,
+        window: &str,
+        query: &str,
+        cx: &App,
+    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch>;
+    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App);
+    fn discovered_scope(
+        &self,
+        window: &str,
+        text: &str,
+        prefix: bool,
+        cx: &App,
+    ) -> Option<SearchScope>;
+    fn site_search_used(&self, window: &str, cx: &App);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
     fn plugin_provider(&self, window: &str, query: &str, cx: &App)
@@ -52,6 +68,7 @@ pub trait CommandBarHost: AppHost {
 }
 
 mod menu;
+mod synced;
 mod view;
 
 use bay_widgets::palette::footer_group;
@@ -159,6 +176,8 @@ pub struct CommandBar {
     /// The completion is off after a deletion, until the next character typed.
     suppress_completion: bool,
     items: Vec<Suggestion>,
+    sync_revision: u64,
+    synced_tabs: Vec<bay_core::sync::tab_search::SyncedTabMatch>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
     completion: String,
@@ -226,6 +245,8 @@ impl CommandBar {
             edited: false,
             suppress_completion: false,
             items: Vec::new(),
+            sync_revision: 0,
+            synced_tabs: Vec::new(),
             actions: Vec::new(),
             completion: String::new(),
             selected: None,
@@ -285,8 +306,23 @@ impl CommandBar {
         );
         let requests_changed = self.sync_requests(cx);
         if self.session == panel.session_id {
-            if requests_changed {
+            if requests_changed
+                || (self.sync_revision != self.host.sync_revision()
+                    && (self.search_tabs || self.edited)
+                    && self.scope.is_none()
+                    && !self.typed.trim().is_empty())
+            {
+                let menu_tab = self
+                    .menu
+                    .as_ref()
+                    .filter(|_| self.menu_presence.target())
+                    .and_then(|menu| menu.target.as_ref())
+                    .and_then(|row| self.synced_row(row))
+                    .cloned();
                 self.refresh(cx);
+                if menu_tab.is_some_and(|tab| !self.synced_tabs.contains(&tab)) {
+                    self.close_menu(window, cx);
+                }
             }
             return;
         }
@@ -464,10 +500,13 @@ impl CommandBar {
             .keyboard_selection
             .then(|| self.current_row())
             .flatten();
+        self.synced_tabs.clear();
+        self.sync_revision = self.host.sync_revision();
         let query = self.typed.trim().to_owned();
         if self.search_tabs {
             self.items = self.tab_rows(&query, cx);
             self.one_section();
+            self.add_synced_tabs(&query, cx);
             self.completion.clear();
             self.selected = Some(0);
             cx.notify();
@@ -566,7 +605,16 @@ impl CommandBar {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         };
-        let result = build_suggestions(&self.typed, &source, &options);
+        let mut result = build_suggestions(&self.typed, &source, &options);
+        if let Some(scope) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, true, cx)
+        {
+            // Keep the normal Return target. Choosing the row or pressing Tab enters the chip.
+            result
+                .items
+                .insert(result.items.len().min(1), Suggestion::Scope { scope });
+        }
         let url = b
             .active_tab_id(&self.window_id, None)
             .and_then(|id| b.tabs.get(&id))
@@ -581,6 +629,7 @@ impl CommandBar {
         let (lead, after) = shown_actions(&query, &actions);
         self.items = with_actions(result.items, lead.as_ref(), &after);
         self.one_section();
+        self.add_synced_tabs(&query, cx);
         self.actions = lead.into_iter().chain(after).collect();
         self.completion = if self.suppress_completion {
             String::new()
@@ -732,6 +781,9 @@ impl CommandBar {
         let Some(row) = self.current_row() else {
             return;
         };
+        if self.synced_row(&row).is_some() {
+            return self.synced_menu(row, window, cx);
+        }
         let host = self.selected_host();
         let primary = self.submit_label(
             Some(&row),
@@ -857,6 +909,12 @@ impl CommandBar {
         let Some(row) = target else {
             return Ok(());
         };
+        if id.starts_with("device:") || id.starts_with("resume:") || id.starts_with("behind:") {
+            return self
+                .open_synced(&row, id, Disposition::NewTab, cx)
+                .then_some(())
+                .ok_or_else(|| "This tab is no longer available.".to_owned());
+        }
         let url = row_url(&row);
         match id {
             "open" => self.choose(Some(row), Disposition::Current, false, window, cx),
@@ -1030,6 +1088,12 @@ impl CommandBar {
             .get(&self.window_id)
             .map(|w| w.space_id.clone())
             .unwrap_or_default();
+        if let Some(site) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, false, cx)
+        {
+            return Some(site);
+        }
         find_scope(&self.typed, &b.settings.search_engines(), || {
             let mut hosts: Vec<String> = b
                 .tabs
@@ -1177,7 +1241,7 @@ impl CommandBar {
         row: Option<Suggestion>,
         disposition: Disposition,
         background: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine(cx);
@@ -1208,6 +1272,18 @@ impl CommandBar {
                 cx,
             );
         };
+        if let Some(tab) = self.synced_row(&row) {
+            let first = &tab.sources[0];
+            if disposition == Disposition::Current && (tab.sources.len() > 1 || first.percent > 0) {
+                return self.synced_menu(row, window, cx);
+            }
+            let verb = if background { "behind" } else { "device" };
+            let action = format!("{verb}:{}", first.device_id);
+            if !self.open_synced(&row, &action, disposition, cx) {
+                self.refresh(cx);
+            }
+            return;
+        }
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
         }
@@ -1288,6 +1364,13 @@ impl CommandBar {
     ) {
         if url.is_empty() {
             return;
+        }
+        if !self.typed.trim().is_empty()
+            && let Some(scope) = self.scope.as_ref()
+            && scope.engine_id.as_deref() == Some("opensearch")
+            && url == scoped_search_url(scope.clone(), self.typed.clone(), String::new())
+        {
+            self.host.site_search_used(&self.window_id, cx);
         }
         let (w, url, new_tab) = (self.window_id.clone(), url.to_owned(), self.new_tab);
         self.host.edit(cx, |b| {
@@ -1397,6 +1480,7 @@ impl CommandBar {
             } if !suggested => engine.clone(),
             Suggestion::Calc { expression, .. } => expression.clone(),
             Suggestion::Result { detail, .. } => detail.clone(),
+            Suggestion::Scope { scope } => scope.host.clone(),
             _ => String::new(),
         };
         (!detail.is_empty()).then_some(detail)
@@ -1461,6 +1545,7 @@ impl CommandBar {
                 .into_any_element(),
             other => Icon::new(match other {
                 Suggestion::Scope { .. } => "magnifyingglass.circle",
+                Suggestion::Result { .. } if self.synced_row(s).is_some() => "desktopcomputer",
                 Suggestion::Result { .. } => "doc.text.magnifyingglass",
                 _ => "magnifyingglass",
             })
