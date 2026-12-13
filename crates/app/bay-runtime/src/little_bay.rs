@@ -85,7 +85,7 @@ pub fn default_destination(b: &Browser) -> LinkDestination {
         })
 }
 
-/// Where one incoming link goes: the first rule that matches it (and the app it came from), else the default. A
+/// Where one incoming link goes: the best matching rule for it and the app it came from, else the default. A
 /// rule's space that's gone falls back to the default too.
 pub fn destination_for(b: &Browser, url: &str, source_app: Option<&str>) -> LinkDestination {
     let rules = normalize_external_link_rules(b.settings.value("externalLinkRules"));
@@ -96,6 +96,26 @@ pub fn destination_for(b: &Browser, url: &str, source_app: Option<&str>) -> Link
         Some(found) => found,
         None => default_destination(b),
     }
+}
+
+/// A user opening a link in a tab still expects a tab. Reuse only Space destinations and never
+/// adopt a WebContents from a different profile. The caller excludes popups and same-tab requests.
+pub fn new_tab_space(b: &Browser, window_id: &str, url: &str) -> Option<String> {
+    let window = b.windows.get(window_id)?;
+    if window.incognito || !bay_core::input::space_routes::eligible_tab_link(url) {
+        return None;
+    }
+    // Legacy "Contains" can match the path or query of an unrelated site. Only explicit domain
+    // rules opt in to routing an in-browser navigation to a different sign-in.
+    let mut rules = normalize_external_link_rules(b.settings.value("externalLinkRules"));
+    rules.retain(|rule| rule.match_type == Some(bay_state::store::LinkMatchType::Domain));
+    let LinkDestination::Space { space_id, .. } =
+        &matching_link_rule(&rules, url, None)?.destination
+    else {
+        return None;
+    };
+    (b.spaces.contains_key(space_id) && !bay_state::store::is_incognito_space(space_id))
+        .then(|| space_id.clone())
 }
 
 /// Only web pages and files open in Little Bay; anything else goes to a main window.
@@ -269,6 +289,7 @@ pub const DISABLED_COMMANDS: &[&str] = &[
     "toggleTabLayout",
     "toggleAddressBar",
     "openSplitPane",
+    "splitActions",
     "focusNextPane",
     "focusPreviousPane",
     "removeFromSplit",
@@ -490,6 +511,72 @@ mod tests {
             destination_for(&b, "https://gone.example/", None),
             LinkDestination::MostRecentSpace
         );
+    }
+
+    #[test]
+    fn specific_domains_route_links_without_carrying_openers_across_profiles() {
+        use crate::pages::{OpenRequest, open_from_page};
+        let mut b = browser();
+        let main = b.main_window_for(None).unwrap();
+        let personal = b.windows[&main].space_id.clone();
+        let from = b.active_tab_id(&main, None).unwrap();
+        let work = b.create_space("Work", None, None, None, None);
+        set(
+            &mut b,
+            "externalLinkRules",
+            json!([
+                {"id":"legacy", "pattern":"example.org", "matchType":"contains", "destination":{"kind":"space", "spaceId":work}},
+                {"id":"parent", "pattern":"example.org", "matchType":"domain", "destination":{"kind":"space", "spaceId":personal}},
+                {"id":"child", "pattern":"Docs.example.org", "matchType":"domain", "destination":{"kind":"space", "spaceId":work}}
+            ]),
+        );
+        let url = "https://api.docs.example.org/news";
+        assert_eq!(new_tab_space(&b, &main, url), Some(work.clone()));
+        assert_eq!(
+            new_tab_space(&b, &main, "https://blog.example.org/"),
+            Some(personal.clone())
+        );
+        assert_eq!(
+            new_tab_space(&b, &main, "https://other.net/?u=example.org"),
+            None
+        );
+        assert!(
+            matches!(destination_for(&b, url, None), LinkDestination::Space {space_id, ..} if space_id == work)
+        );
+        assert_eq!(new_tab_space(&b, &main, "https://evil-example.org/"), None);
+        assert_eq!(
+            new_tab_space(&b, &main, "https://docs.example.org/login"),
+            None
+        );
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        assert_eq!(new_tab_space(&b, &private, url), None);
+        let request = |kind: &str| OpenRequest {
+            disposition: kind.into(),
+            url: url.into(),
+            adopt_id: Some("tab:42".into()),
+            point: None,
+        };
+        open_from_page(&mut b, &from, request("popup"));
+        assert_eq!(b.windows[&main].space_id, personal);
+        open_from_page(&mut b, &from, request("background"));
+        assert_eq!(b.windows[&main].space_id, personal);
+        let routed = b
+            .tabs
+            .values()
+            .find(|t| t.space_id == work && t.url == url)
+            .unwrap();
+        assert_eq!(routed.opener_id, None);
+        assert_eq!(routed.adopt_id, None);
+        open_from_page(&mut b, &from, request("current"));
+        assert_eq!(b.tabs[&from].space_id, personal);
+        open_from_page(&mut b, &from, request("foreground"));
+        assert_eq!(b.windows[&main].space_id, work);
+        b.delete_space(&work);
+        assert_eq!(new_tab_space(&b, &main, url), Some(personal));
+        assert_eq!(new_tab_space(&b, &main, "https://unrelated.net/"), None);
     }
 
     #[test]
