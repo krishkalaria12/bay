@@ -81,6 +81,9 @@ pub struct Theme {
     pub backdrop: BackdropTint,
     /// What a solid window shows, or a glass one when inactive.
     pub window_tint: [String; 2],
+    /// Start-page controls need their own surface on glass or where the endpoints disagree.
+    #[serde(skip)]
+    pub backdrop_plate: bool,
     /// Glass (Appearance › Window): the desktop shows through the window.
     pub glass: bool,
     pub power_up_color: Option<String>,
@@ -130,6 +133,7 @@ fn base(dark: bool) -> Theme {
     if dark {
         Theme {
             dark: true,
+            backdrop_plate: false,
             grain: 0.09,
             card: s("rgba(18,18,18,0.5)"),
             card_edge: s("rgba(0,0,0,0.35)"),
@@ -182,6 +186,7 @@ fn base(dark: bool) -> Theme {
     } else {
         Theme {
             dark: false,
+            backdrop_plate: false,
             grain: 0.05,
             card: s("rgba(255,255,255,0.7)"),
             card_edge: s("rgba(0,0,0,0.08)"),
@@ -500,7 +505,7 @@ pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
     if let Some(t) = CACHE.with(|c| c.borrow().get(key).cloned()) {
         return t;
     }
-    let theme = if let Some(own) = key.strip_suffix(CONTRAST) {
+    let mut theme = if let Some(own) = key.strip_suffix(CONTRAST) {
         contrasted(theme_for(own))
     } else if let Some(at) = key.find(SITE) {
         // A solid window filled with its page's colour, its space's theme in the look that reads on it.
@@ -514,6 +519,17 @@ pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
     } else {
         preset_theme(key)
     };
+    // Sample once when a window look enters the cache. Glass can reveal arbitrary desktop imagery.
+    theme.backdrop_plate = theme.glass
+        || theme.window_tint.iter().any(|stop| {
+            let light = tint::luminance(stop);
+            !light.is_finite()
+                || if theme.dark {
+                    light > 0.16
+                } else {
+                    light < 0.24
+                }
+        });
     let rc = std::rc::Rc::new(theme);
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
