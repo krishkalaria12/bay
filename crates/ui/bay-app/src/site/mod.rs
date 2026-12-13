@@ -90,7 +90,8 @@ pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
         return;
     };
     if origin_of(&tab.url).is_some() {
-        crate::platform::site::share(live.page(), &tab.url, page_title(tab));
+        let url = bay_core::input::clean::clean_url(&tab.url);
+        crate::platform::site::share(live.page(), &url, page_title(tab));
     }
 }
 

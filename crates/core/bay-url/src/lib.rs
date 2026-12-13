@@ -1,0 +1,99 @@
+//! Strip trackers without reserializing the URL or breaking signed requests.
+
+fn split_query(url: &str) -> Option<(&str, &str, &str)> {
+    let (address, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (base, query) = address.split_once('?')?;
+    Some((base, query, fragment))
+}
+
+fn name(pair: &str) -> String {
+    decode_name(pair.split_once('=').map_or(pair, |(key, _)| key))
+}
+
+fn signature(name: &str) -> bool {
+    // S3 and Cloud Storage v4, CloudFront and legacy signed URLs, and Azure SAS.
+    matches!(
+        name,
+        "x-amz-signature" | "x-goog-signature" | "signature" | "sig"
+    )
+}
+
+pub fn has_signature(url: &str) -> bool {
+    split_query(url)
+        .is_some_and(|(_, query, _)| query.split('&').any(|pair| signature(&name(pair))))
+}
+
+/// Return a replacement only if something was removed. The policy sees decoded names
+/// but the output always uses the original bytes, including duplicate keys and fragments.
+pub fn strip_tracking(url: &str, is_tracking: impl Fn(&str) -> bool) -> Option<String> {
+    let (base, query, fragment) = split_query(url)?;
+    let mut kept = Vec::new();
+    let mut changed = false;
+    for pair in query.split('&') {
+        let key = name(pair);
+        if signature(&key) {
+            return None;
+        }
+        if pair.is_empty() || is_tracking(&key) {
+            changed = true;
+        } else {
+            kept.push(pair);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let separator = if kept.is_empty() { "" } else { "?" };
+    Some(format!("{base}{separator}{}{fragment}", kept.join("&")))
+}
+
+/// `decodeURIComponent` of a parameter name, with `+` as a space, lowercased; the raw name if it isn't valid.
+fn decode_name(raw: &str) -> String {
+    let bytes = raw.replace('+', " ").into_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = bytes
+                .get(index + 1..index + 3)
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
+            match hex {
+                Some(byte) => {
+                    decoded.push(byte);
+                    index += 3;
+                    continue;
+                }
+                None => return raw.to_lowercase(),
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(decoded).map_or_else(|_| raw.to_lowercase(), |name| name.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_decoded_query_keys_can_protect_the_query() {
+        for key in [
+            "X-Amz-Signature",
+            "x-goog-%53ignature",
+            "SIGNATURE",
+            "%73ig",
+        ] {
+            let url = format!("https://example.org/?utm_source=1&&{key}=a%2Bb&k=1&k=2#end");
+            assert!(has_signature(&url));
+            assert_eq!(strip_tracking(&url, |_| true), None);
+        }
+        let url = "https://example.org/?a=sig&a=%2F&sig_other=2&utm_source=x#?Signature=z";
+        assert!(!has_signature(url));
+        assert_eq!(
+            strip_tracking(url, |key| key == "utm_source").as_deref(),
+            Some("https://example.org/?a=sig&a=%2F&sig_other=2#?Signature=z")
+        );
+    }
+}

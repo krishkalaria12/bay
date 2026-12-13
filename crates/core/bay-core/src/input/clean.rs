@@ -1,7 +1,5 @@
 //! Tracking parameters taken out of addresses (`utm_*`, `fbclid`, a site's own sharing marks).
 
-use crate::js;
-
 const GLOBAL_PARAMS: &[&str] = &[
     "gclid",
     "gclsrc",
@@ -176,12 +174,6 @@ fn site_rules(hostname: &str) -> impl Iterator<Item = &'static SiteParams> {
     })
 }
 
-fn decode_name(raw: &str) -> String {
-    js::decode_uri_component(&raw.replace('+', " "))
-        .unwrap_or_else(|| raw.to_owned())
-        .to_lowercase()
-}
-
 pub fn is_tracking_param(name: &str, hostname: &str) -> bool {
     let key = name.to_lowercase();
     if GLOBAL_PARAMS.contains(&key.as_str()) || GLOBAL_PREFIXES.iter().any(|p| key.starts_with(p)) {
@@ -210,10 +202,9 @@ pub fn tracking_parameters_json() -> String {
 /// The address without its tracking parameters.
 #[uniffi::export]
 pub fn clean_url(url: &str) -> String {
-    let hash_at = url.find('#').unwrap_or(url.len());
-    let Some(query_at) = url[..hash_at].find('?') else {
+    if !url.contains('?') {
         return url.to_owned();
-    };
+    }
     let Ok(parsed) = url::Url::parse(url) else {
         return url.to_owned();
     };
@@ -221,29 +212,27 @@ pub fn clean_url(url: &str) -> String {
         return url.to_owned();
     }
     let hostname = parsed.host_str().unwrap_or_default();
-    let (base, query, hash) = (
-        &url[..query_at],
-        &url[query_at + 1..hash_at],
-        &url[hash_at..],
-    );
-    let pairs: Vec<&str> = query.split('&').collect();
-    let kept: Vec<&str> = pairs
-        .iter()
-        .copied()
-        .filter(|pair| {
-            !pair.is_empty()
-                && !is_tracking_param(&decode_name(pair.split('=').next().unwrap_or("")), hostname)
-        })
-        .collect();
-    if kept.len() == pairs.len() {
-        return url.to_owned();
-    }
-    format!(
-        "{base}{}{hash}",
-        if kept.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", kept.join("&"))
+    bay_url::strip_tracking(url, |name| is_tracking_param(name, hostname))
+        .unwrap_or_else(|| url.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sharing_preserves_signed_links_byte_for_byte() {
+        for url in [
+            "https://bucket.s3.amazonaws.com/a%2Fb?utm_source=x&X-Amz-Signature=ab%2F&x=1&x=2#top",
+            "https://storage.googleapis.com/b/a?X-Goog-%53ignature=ab+cd&fbclid=q",
+            "https://d.example/file?Expires=5&gclid=x&Signature=xyz&Key-Pair-Id=1",
+            "https://youtu.be/clip?si=abc&SIG=ab%2Bc",
+        ] {
+            assert_eq!(clean_url(url), url);
         }
-    )
+        assert_eq!(
+            clean_url("https://youtu.be/clip?si=x&v=1&v=%2F&utm_source=sig#Signature"),
+            "https://youtu.be/clip?v=1&v=%2F#Signature"
+        );
+    }
 }

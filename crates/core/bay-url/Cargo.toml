@@ -1,0 +1,10 @@
+[package]
+name = "bay-url"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Shared, byte-preserving URL query filtering for Bay and its engines."
+
+[lints]
+workspace = true

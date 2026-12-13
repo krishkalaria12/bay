@@ -85,6 +85,7 @@ def shared_digest() -> str:
     for path in (ADBLOCK / "Cargo.toml", REPO / "Cargo.toml", REPO / "Cargo.lock", REPO / "rust-toolchain.toml"):
         value.update(bytes.fromhex(sha256(path)))
     value.update(tree_digest(ADBLOCK / "src").encode())
+    value.update(tree_digest(REPO / "crates/core/bay-url").encode())
     value.update(tree_digest(ADBLOCK / "include").encode())
     value.update(tree_digest(REPO / "third_party/adblock").encode())
     value.update(bytes.fromhex(sha256(ADBLOCK / "resources/resources.json")))

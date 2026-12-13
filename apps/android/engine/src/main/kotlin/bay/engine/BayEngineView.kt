@@ -17,7 +17,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
-import org.bay.engine.BayEngine
 import org.bay.engine.BayTab
 import org.bay.engine.BayTabClient
 import org.chromium.content_public.browser.RenderCoordinates
@@ -297,14 +296,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       return
     }
     cancelPageRequests()
-    val target = replacementFor(address)
+    // Use the same query policy as Copy and Share, even on older engine builds.
+    val target = bay.core.cleanUrl(address)
     current.loadUrl(target)
     // The engine reports a start once the request goes out; report the load now, as WebKit does.
     emitState(pending = target)
   }
-
-  /** The address without tracking parameters. The engine moves it to HTTPS when it can (BayHttpsUpgradeThrottle). */
-  private fun replacementFor(address: String): String = BayEngine.cleanUrl(address) ?: address
 
   /** Loads once, when the view is created, unless a navigation already started. Invalid addresses are ignored. */
   fun loadInitial(address: String?) {
