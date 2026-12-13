@@ -1,7 +1,11 @@
 package bay.app.browser
 
 import android.net.Uri
+import androidx.compose.animation.animateBounds
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.Animatable
@@ -284,10 +288,19 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
             val clearOfBar = with(LocalDensity.current) { (52.dp + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
-            LaunchedEffect(Unit) {
-                val card = snapshotFlow { browser.cardFrames[app.activeTabId]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
+            var lastCount by remember(app.activeSpaceId) { mutableStateOf<Int?>(null) }
+            LaunchedEffect(app.activeSpaceId, tabs.size) {
+                val before = lastCount
+                lastCount = tabs.size
+                val active = app.activeTabId
+                // Undo appends an active tab. Only reveal the added card, never chase selection after a close.
+                if (before != null && (tabs.size <= before || tabs.lastOrNull()?.id != active)) return@LaunchedEffect
+                if (tabs.none { it.id == active }) return@LaunchedEffect
+                val card = snapshotFlow { browser.cardFrames[active]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
                 val past = card.bottom - (viewport.bottom - clearOfBar)
-                if (past > 0f) scroll.scrollTo(scroll.value + past.toInt())
+                if (past <= 0f) return@LaunchedEffect
+                val target = scroll.value + past.toInt()
+                if (before == null) scroll.scrollTo(target) else scroll.animateScrollTo(target, tween(200))
             }
             Column(
                 Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot() }
@@ -375,11 +388,22 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                         }
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(GAP), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = COLUMNS) {
-                    tabs.forEachIndexed { index, tab ->
-                        // Keyed by tab, so a swiped card's place (and how far it went) never passes to the tab after it.
-                        androidx.compose.runtime.key(tab.id) {
-                            TabCard(browser, strings, tab, index, tabs.size, cardWidth, tab.id == app.activeTabId)
+                // Animate within the grid so a scroll never looks like a change of slots. Ease the
+                // last row away too, or a scrolled-to-bottom switcher jumps by a whole row.
+                LookaheadScope {
+                    FlowRow(
+                        Modifier.animateContentSize(tween(200)),
+                        horizontalArrangement = Arrangement.spacedBy(GAP),
+                        verticalArrangement = Arrangement.spacedBy(Space.lg),
+                        maxItemsInEachRow = COLUMNS,
+                    ) {
+                        tabs.forEachIndexed { index, tab ->
+                            androidx.compose.runtime.key(tab.id) {
+                                TabCard(
+                                    browser, strings, tab, index, tabs.size, cardWidth, tab.id == app.activeTabId,
+                                    Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }),
+                                )
+                            }
                         }
                     }
                 }
@@ -388,12 +412,22 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
     }
 }
 
+/** Signed exit position in pixels, or zero for a cancelled drag. Never turn back after a long swipe. */
+internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flingThreshold: Float): Float {
+    val flick = abs(velocity) > flingThreshold && velocity * distance > 0f
+    if (abs(distance) <= width * 0.4f && !flick) return 0f
+    val travel = maxOf(width * 1.6f, abs(distance) + width * 0.35f)
+    return if (distance > 0f) travel else -travel
+}
+
 /**
  * A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its site below. Swiped left
  * it goes to the archive; swiped right it closes for good, as the close button does. Up and down scroll the tabs.
  */
 @Composable
-private fun TabCard(browser: BrowserModel, strings: Strings, tab: BrowserTab, index: Int, count: Int, width: Dp, active: Boolean) {
+private fun TabCard(
+    browser: BrowserModel, strings: Strings, tab: BrowserTab, index: Int, count: Int, width: Dp, active: Boolean, modifier: Modifier,
+) {
     val app = browser.app
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -410,53 +444,74 @@ private fun TabCard(browser: BrowserModel, strings: Strings, tab: BrowserTab, in
     val title = tab.title.ifEmpty { if (tab.url.isEmpty()) strings.t("tabs.newTab") else displayUrl(tab.url) }
     val site = if (tab.url.isEmpty()) title else displayUrl(tab.url).removePrefix("www.").substringBefore('/')
     val shape = RoundedCornerShape(Radius.tile)
-    fun close() {
+    val exit = remember { Animatable(0f) }
+    var dismissing by remember { mutableStateOf(false) }
+    var exitTravel by remember { mutableFloatStateOf(0f) }
+
+    fun dismiss(archive: Boolean, target: Float = 0f, velocity: Float = 0f) {
+        if (dismissing) return
+        dismissing = true
         Haptics.tick(view)
-        browser.discard(tab.id)
+        exitTravel = if (target == 0f) 0f else target - swipe.value
+        val duration = when {
+            target == 0f -> 140
+            target * velocity <= 0f -> 180
+            else -> (1000f * abs(exitTravel / velocity)).toInt().coerceIn(100, 180)
+        }
+        scope.launch {
+            try {
+                exit.animateTo(1f, tween(duration, easing = LinearOutSlowInEasing))
+            } finally {
+                // Leaving the switcher during the exit mustn't cancel an accepted close.
+                if (app.allTabs.any { it.id == tab.id }) {
+                    if (archive) browser.archive(tab.id) else browser.discard(tab.id)
+                }
+            }
+        }
     }
-    fun archive() {
-        Haptics.tick(view)
-        browser.archive(tab.id)
-    }
+    DisposableEffect(tab.id) { onDispose { browser.cardFrames.remove(tab.id) } }
     Column(
-        Modifier.width(width).zIndex(if (carried != null) 1f else 0f)
+        modifier.width(width).zIndex(if (carried != null || dismissing || swipe.value != 0f) 1f else 0f)
             // Before the layer that moves the card, so the finger is followed in screen terms, not the moving card's.
             // Started on a card, a sideways drag is the card's, not the space's (TabSwitcher's own drag): thrown far
             // enough, or flicked, it goes off that side, left to the archive and right closed; short of that it comes back.
             .pointerInput(tab.id) {
                 val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                var distance = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { tracker.resetTracking() },
+                    onDragStart = {
+                        tracker.resetTracking()
+                        distance = swipe.value
+                    },
                     onDragEnd = {
+                        if (dismissing) return@detectHorizontalDragGestures
                         val speed = tracker.calculateVelocity().x
-                        val throwing = abs(swipe.value) > size.width * 0.4f || (abs(speed) > 1_200.dp.toPx() && speed * swipe.value > 0)
-                        scope.launch {
-                            if (throwing) {
-                                val closing = swipe.value > 0f
-                                swipe.animateTo((if (closing) -1 else 1) * size.width * 1.6f, tween(160))
-                                if (closing) close() else archive()
-                            } else {
-                                swipe.animateTo(0f, Motion.settle.spec())
-                            }
+                        val target = tabSwipeTarget(distance, size.width.toFloat(), speed, 1_200.dp.toPx())
+                        if (target != 0f) {
+                            dismiss(archive = target < 0f, target = target, velocity = speed)
+                        } else {
+                            scope.launch { swipe.animateTo(0f, Motion.settle.spec()) }
                         }
                     },
-                    onDragCancel = { scope.launch { swipe.animateTo(0f) } },
+                    onDragCancel = { if (!dismissing) scope.launch { swipe.animateTo(0f, Motion.settle.spec()) } },
                     onHorizontalDrag = { change, amount ->
                         change.consume()
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        scope.launch { swipe.snapTo(swipe.value + amount) }
+                        if (!dismissing) {
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            distance += amount
+                            scope.launch { swipe.snapTo(distance) }
+                        }
                     },
                 )
             }
             .graphicsLayer {
-                translationX = carried?.x ?: swipe.value
+                translationX = carried?.x ?: (swipe.value + exitTravel * exit.value)
                 translationY = carried?.y ?: 0f
-                scaleX = shrink
-                scaleY = shrink
+                scaleX = if (exitTravel == 0f) shrink * (1f - 0.1f * exit.value) else shrink
+                scaleY = scaleX
                 // While the page shrinks into this card, or grows out of it, the page is the card.
                 val morphing = browser.opening?.id == tab.id || browser.zoom?.tab?.id == tab.id
-                // Solid while it's dragged; it fades only on its way out.
-                alpha = if (morphing) 0f else 1f - ((abs(swipe.value) / size.width - 0.6f) / 0.6f).coerceIn(0f, 0.8f)
+                alpha = if (morphing) 0f else 1f - exit.value
             },
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
@@ -469,10 +524,10 @@ private fun TabCard(browser: BrowserModel, strings: Strings, tab: BrowserTab, in
                         stateDescription = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
                         role = Role.Button
                         selected = active
-                        onClick { browser.pick(tab, frame); true }
+                        onClick { if (!dismissing) browser.pick(tab, frame); true }
                         // TalkBack can't swipe or carry a card, so each card offers the archive and the other spaces.
                         customActions = listOf(
-                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { archive(); true },
+                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
                         ) + app.spaces.filter { it.id != tab.spaceId }.map { space ->
                             androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings)))) {
                                 browser.moveTab(tab, space.id)
@@ -491,6 +546,7 @@ private fun TabCard(browser: BrowserModel, strings: Strings, tab: BrowserTab, in
                     .pointerInput(tab.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
+                            if (dismissing) return@awaitEachGesture
                             var cancelled = false
                             val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                 waitForUpOrCancellation().also { if (it == null) cancelled = true }
@@ -549,7 +605,7 @@ private fun TabCard(browser: BrowserModel, strings: Strings, tab: BrowserTab, in
                 Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                     .testTag("tab-close-$index")
                     .clearAndSetSemantics { contentDescription = strings.t("tabs.closeLabel", mapOf("title" to title)); role = Role.Button }
-                    .pressFeedback(onClick = ::close)
+                    .pressFeedback { dismiss(archive = false) }
                     .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) { BayIconView(BayIcon.CLOSE, size = 12.dp, color = Color.White) }

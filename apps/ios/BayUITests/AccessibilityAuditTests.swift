@@ -51,6 +51,39 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("tab switcher")
   }
 
+  func testDismissTabAndUndo() throws {
+    app.launchArguments += ["-AppleLanguages", "(en)"]
+    try openPage()
+    app.buttons["bar-tabs"].tap()
+    let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-card-' AND selected == true")).firstMatch
+    XCTAssertTrue(selected.waitForExistence(timeout: 5))
+    let undo = app.buttons["toast-action"]
+    let toast = app.staticTexts["toast"]
+    let start = selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let direction: CGFloat = selected.frame.midX < app.frame.midX ? 1 : -1
+    let short = start.withOffset(CGVector(dx: direction * 30, dy: 0))
+    start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.15)
+    XCTAssertFalse(undo.exists)
+    XCTAssertTrue(selected.isHittable)
+
+    for right in [true, false] {
+      let from = selected.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.15 : 0.85, dy: 0.4))
+      let to = selected.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.85 : 0.15, dy: 0.4))
+      from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+      XCTAssertTrue(undo.waitForExistence(timeout: 3))
+      XCTAssertEqual(toast.label, right ? "Tab closed" : "Tab archived")
+      undo.tap()
+      XCTAssertTrue(selected.waitForExistence(timeout: 3))
+      XCTAssertTrue(selected.isHittable)
+    }
+    let close = selected.identifier.replacingOccurrences(of: "tab-card-", with: "tab-close-")
+    app.buttons[close].tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 3))
+    XCTAssertEqual(toast.label, "Tab closed")
+    undo.tap()
+    XCTAssertTrue(selected.waitForExistence(timeout: 3))
+  }
+
   func testSettings() throws {
     try startPage()
     app.buttons["bar-settings"].tap()

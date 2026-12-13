@@ -41,10 +41,29 @@ struct SpaceGlyph: View {
   }
 }
 
+/// A scroll view clamps its offset immediately when a grid loses a row. Release that
+/// row's height over the same animation as the cards moving into their new slots.
+private struct TabGridHeight: AnimatableModifier {
+  let rows: CGFloat
+  let pitch: CGFloat
+  nonisolated var animatableData: CGFloat
+
+  init(rows: Int, cardHeight: CGFloat) {
+    self.rows = CGFloat(rows)
+    pitch = cardHeight + Space.xs + TextVariant.caption.lineHeight + Space.lg
+    animatableData = CGFloat(rows)
+  }
+
+  func body(content: Content) -> some View {
+    content.padding(.bottom, max(0, animatableData - rows) * pitch)
+  }
+}
+
 /// The tab view as a space's page: its name over a wash of its colour, the pinned sites, its folders, and its tabs as
 /// a grid of cards. A sideways swipe moves to the next space, the page following the finger with the next space drawn
 /// beside it and the colours blending; past the first or last space it stretches. The bar below switches spaces too.
 struct TabSwitcher: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
@@ -91,6 +110,7 @@ struct TabSwitcher: View {
       GeometryReader { geometry in
         let inner = geometry.size.width - 2 * Space.gutter
         let cardWidth = floor((inner - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns))
+        let cardHeight = (cardWidth * Self.cardRatio).rounded()
         let essentialWidth = floor((inner - Self.gap * CGFloat(Self.essentialColumns - 1)) / CGFloat(Self.essentialColumns))
         ScrollViewReader { reader in
         ScrollView(showsIndicators: false) {
@@ -105,10 +125,13 @@ struct TabSwitcher: View {
             ) {
               ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 TabCard(
-                  tab: tab, index: index, count: tabs.count, width: cardWidth, height: (cardWidth * Self.cardRatio).rounded(),
+                  tab: tab, index: index, count: tabs.count, width: cardWidth, height: cardHeight,
                   active: tab.id == app.activeTabId, browser: browser)
+                  .transition(.opacity)
               }
             }
+            .modifier(TabGridHeight(rows: (tabs.count + Self.columns - 1) / Self.columns, cardHeight: cardHeight))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tabs.map(\.id))
           }
           .padding(.horizontal, Space.gutter)
           .padding(.top, Space.sm)
@@ -118,10 +141,17 @@ struct TabSwitcher: View {
         .onAppear {
           if browser.opening != nil { reader.scrollTo(app.activeTabId, anchor: .center) }
         }
+        // Undo appends a new active card. An entire row may have disappeared on close,
+        // leaving the restored card underneath the switcher's bottom controls.
+        .onChange(of: tabs.map(\.id)) { [count = tabs.count, space = app.activeSpaceId] ids in
+          guard space == app.activeSpaceId, ids.count > count, ids.last == app.activeTabId else { return }
+          withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            reader.scrollTo(app.activeTabId, anchor: .center)
+          }
+        }
         }
         .offset(x: shift)
         if shift != 0, let index {
-          let cardHeight = (cardWidth * Self.cardRatio).rounded()
           if index > 0 {
             SpacePreview(space: spaces[index - 1], cardWidth: cardWidth, cardHeight: cardHeight, gap: Self.gap, columns: Self.columns)
               .offset(x: shift - geometry.size.width)
@@ -629,6 +659,8 @@ struct FolderNameField: View {
 /// A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its site below. Swiped left
 /// it goes to the archive; swiped right it closes for good, as the close button does.
 private struct TabCard: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var dismissing = false
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @Environment(\.colorScheme) private var scheme
@@ -658,7 +690,7 @@ private struct TabCard: View {
           // Held, the card opened the pin sheet instead; swiped, it closed or came back.
           if held {
             held = false
-          } else if !swiping {
+          } else if !swiping && !dismissing {
             browser.pick(tab, frame: frame)
           }
         } label: {
@@ -669,17 +701,6 @@ private struct TabCard: View {
             .overlay(
               RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
                 .stroke(active ? BayColor.accent : BayColor.hairline, lineWidth: active ? 2.5 : 1 / UIScreen.main.scale))
-            .background(GeometryReader { geometry in
-              Color.clear
-                .onAppear {
-                  frame = geometry.frame(in: .global)
-                  browser.cardFrames[tab.id] = frame
-                }
-                .onChange(of: geometry.frame(in: .global)) {
-                  frame = $0
-                  browser.cardFrames[tab.id] = $0
-                }
-            })
         }
         .buttonStyle(.plain)
         .simultaneousGesture(hold)
@@ -692,12 +713,12 @@ private struct TabCard: View {
           Text(verbatim: strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])))
         .accessibilityAddTraits(active ? .isSelected : [])
         // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
-        .accessibilityAction(named: Text(verbatim: strings.t("tabs.archiveLabel", ["title": title]))) { archive() }
+        .accessibilityAction(named: Text(verbatim: strings.t("tabs.archiveLabel", ["title": title]))) { dismiss(archive: true) }
         .modifier(MoveToSpaceActions(tab: tab, browser: browser))
         .accessibilityIdentifier("tab-card-\(index)")
         // While the page shrinks into this card, or grows out of it, the page is the card.
         .opacity(browser.opening?.id == tab.id || browser.zoom?.tab.id == tab.id ? 0 : 1)
-        Button(action: close) {
+        Button { dismiss(archive: false) } label: {
           BayIconView(.close, size: 12, color: .white)
             .frame(width: 22, height: 22)
             .background(Color.black.opacity(0.45), in: Circle())
@@ -725,34 +746,51 @@ private struct TabCard: View {
       }
       .accessibilityHidden(true)
     }
-    // Shrunk where it sits, then moved, so the card stays under the finger.
     .scaleEffect(carried == nil ? 1 : (browser.cardDropSpace == nil ? 0.9 : 0.6), anchor: .center)
+    .scaleEffect(dismissing && slide == 0 && !reduceMotion ? 0.9 : 1)
     .offset(carried ?? CGSize(width: slide, height: 0))
-    .zIndex(carried == nil ? 0 : 1)
-    // Solid while it's dragged; it fades only on its way out.
-    .opacity(1 - Double(min(0.8, max(0, (abs(slide) / width - 0.6) / 0.6))))
+    .zIndex(carried != nil || slide != 0 ? 1 : 0)
+    .opacity(dismissing ? 0 : 1)
+    // Keep the slot stationary for the parent space gesture, even when the card moves past the finger's starting point.
+    .background(GeometryReader { geometry in
+      let slot = CGRect(origin: geometry.frame(in: .global).origin, size: CGSize(width: width, height: height))
+      Color.clear
+        .onAppear {
+          frame = slot
+          browser.cardFrames[tab.id] = slot
+        }
+        .onChange(of: slot) {
+          frame = $0
+          browser.cardFrames[tab.id] = $0
+        }
+        .onDisappear { browser.cardFrames[tab.id] = nil }
+    })
+    .allowsHitTesting(!dismissing)
+    .accessibilityHidden(dismissing)
     // Swiped left, the card goes off that side and the tab goes to the archive; swiped right, it closes for good, as the
     // close button does. Short of far enough it comes back. Up and down scroll the tabs.
     .simultaneousGesture(
-      DragGesture(minimumDistance: 16)
+      DragGesture(minimumDistance: 16, coordinateSpace: .global)
         .onChanged { value in
-          guard !held, abs(value.translation.width) > abs(value.translation.height) else { return }
+          guard !dismissing, !held, abs(value.translation.width) > abs(value.translation.height) else { return }
           swiping = true
           slide = value.translation.width
         }
         .onEnded { value in
-          guard !held, slide != 0 else { return }
+          guard !dismissing, !held, slide != 0 else { return }
           // After the lift's tap has gone by.
           DispatchQueue.main.async { swiping = false }
           let dx = value.translation.width
           let flung = value.predictedEndTranslation.width
-          guard abs(dx) > width * 0.4 || (abs(flung) > width && flung * dx > 0) else {
-            withAnimation(Motion.settle.animation) { slide = 0 }
+          guard abs(dx) > abs(value.translation.height),
+                abs(dx) > width * 0.4 || (abs(flung) > width && flung * dx > 0) else {
+            withAnimation(reduceMotion ? nil : Motion.settle.animation) { slide = 0 }
             return
           }
-          let closing = dx > 0
-          withAnimation(.easeOut(duration: 0.16)) { slide = (closing ? -1 : 1) * width * 1.6 }
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { closing ? close() : archive() }
+          // Carry the release momentum out on the same side, even after a drag longer than the usual exit.
+          let travel = max(width * 1.6, abs(dx) + width * 0.35)
+          let momentum = max(0, (flung - dx) * (dx > 0 ? 1 : -1)) / width
+          dismiss(archive: dx < 0, target: dx > 0 ? travel : -travel, duration: max(0.1, 0.18 - Double(momentum) * 0.04))
         })
   }
 
@@ -774,14 +812,18 @@ private struct TabCard: View {
     }
   }
 
-  private func close() {
+  private func dismiss(archive: Bool, target: CGFloat = 0, duration: Double = 0.14) {
+    guard !dismissing else { return }
     Haptics.tick()
-    browser.discard(tab.id)
-  }
-
-  private func archive() {
-    Haptics.tick()
-    browser.archive(tab.id)
+    let duration = reduceMotion ? 0.1 : duration
+    withAnimation(.easeOut(duration: duration)) {
+      dismissing = true
+      if !reduceMotion { slide = target }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+      guard app.allTabs.contains(where: { $0.id == tab.id }) else { return }
+      if archive { browser.archive(tab.id) } else { browser.discard(tab.id) }
+    }
   }
 
   /// Holding the card: let go where it was for its sheet (pinning it, its space); moved, it follows the finger, and
