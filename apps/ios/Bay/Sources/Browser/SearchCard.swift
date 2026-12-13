@@ -4,8 +4,7 @@ import BayEngine
 import SwiftUI
 import UIKit
 
-/// The search sheet's measures (U4): it sits on the keyboard, holding the field and four rows, so it never jumps
-/// while typing.
+/// The sheet hugs its contents on the keyboard. Longer lists scroll below the field.
 enum SearchSheet {
   static let topInset: CGFloat = 16
   static let fieldHeight: CGFloat = 48
@@ -15,12 +14,7 @@ enum SearchSheet {
   static let bottomInset: CGFloat = 8
   static let cornerRadius: CGFloat = 38
 
-  static func height(rows: Int = visibleRows) -> CGFloat {
-    topInset + fieldHeight + rowsTopGap + CGFloat(rows) * rowHeight + bottomInset
-  }
-
-  /// With nothing to list: the field alone.
-  static let bareHeight = topInset + fieldHeight + bottomInset + 4
+  static let resultsLimit = CGFloat(visibleRows) * rowHeight + bottomInset
 }
 
 /// Answers that follow typing, asked a moment after it stops with the latest kept: the engine's suggestions, or the
@@ -157,10 +151,8 @@ struct SearchCard: View {
 
   private var showsShortcuts: Bool { scope == nil && query.isEmpty && !shortcuts.isEmpty }
 
-  /// Nothing to list under the field (a new person, before typing): the sheet is just the field, on the keyboard.
-  private func bare(_ rows: [Suggestion]) -> Bool {
-    rows.isEmpty && !showsShortcuts && pageRow == nil && !privately && (query.isEmpty || untouched)
-  }
+  // Measure the stack inside the scroll view, including shortcuts, private notice and scaled text.
+  @State private var resultsHeight: CGFloat = SearchSheet.bottomInset
 
   /// Search was opened over a page: to edit its address, or from its bar for a new tab.
   private var overPage: Bool { browser.hasPage && browser.searchKeepsPage }
@@ -171,6 +163,7 @@ struct SearchCard: View {
   var body: some View {
     let completion = suppressed || scope != nil ? "" : result.completion
     let rows = rows
+    let hasResults = !rows.isEmpty || showsShortcuts || pageRow != nil || privately
     ZStack(alignment: .bottom) {
       // The page stays where it is, blurred and dimmed behind the sheet.
       if overPage {
@@ -218,11 +211,16 @@ struct SearchCard: View {
           }
           .padding(.horizontal, Space.sm)
           .padding(.bottom, SearchSheet.bottomInset)
+          .background(GeometryReader { geometry in
+            Color.clear
+              .onAppear { resultsHeight = min(geometry.size.height, SearchSheet.resultsLimit) }
+              .onChange(of: geometry.size.height) { resultsHeight = min($0, SearchSheet.resultsLimit) }
+          })
         }
-        .padding(.top, SearchSheet.rowsTopGap)
+        .frame(maxHeight: hasResults ? resultsHeight : 0)
+        .padding(.top, hasResults ? SearchSheet.rowsTopGap : SearchSheet.bottomInset + Space.xs)
       }
-      .frame(height: bare(rows) ? SearchSheet.bareHeight : SearchSheet.height())
-      .animation(Motion.settle.animation, value: bare(rows))
+      .animation(Motion.settle.animation, value: hasResults ? resultsHeight : 0)
       .background(
         (privately ? Color(RGBA(0x17, 0x17, 0x17)) : BayColor.background)
           .clipShape(RoundedCornerShape(radius: SearchSheet.cornerRadius))

@@ -113,7 +113,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** The search sheet's measures (U4): it sits on the keyboard, holding the field and four rows. */
+/** The search sheet's measures (U4): it sits on the keyboard, holding the field and up to four rows. */
 private object SearchSheet {
     val topInset = 16.dp
     val fieldHeight = 48.dp
@@ -122,9 +122,9 @@ private object SearchSheet {
     const val VISIBLE_ROWS = 4
     val bottomInset = 8.dp
     val cornerRadius = 38.dp
-    val height = topInset + fieldHeight + rowsTopGap + rowHeight * VISIBLE_ROWS + bottomInset
+    val maxHeight = topInset + fieldHeight + rowsTopGap + rowHeight * VISIBLE_ROWS + bottomInset
     /** With nothing to list: the field alone. */
-    val bareHeight = topInset + fieldHeight + bottomInset + 4.dp
+    val bareBottomInset = bottomInset + 4.dp
 }
 
 /** How long typing has to pause before the engine is asked for suggestions. */
@@ -354,7 +354,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     val showsShortcuts = chosen == null && query.isEmpty() && shortcuts.isNotEmpty()
     // The page under a new tab's search, until something is typed.
     val pageRow = page?.takeIf { address.isEmpty() && chosen == null && query.isEmpty() }
-    val bare = rows.isEmpty() && !showsShortcuts && pageRow == null && !privately && (query.isEmpty() || query == address)
+    val bare = rows.isEmpty() && !showsShortcuts && pageRow == null && !privately
 
     Box(Modifier.fillMaxSize().testTag("search-card")) {
         // The page stays where it is, blurred behind (BrowserScreen) and dimmed here.
@@ -373,8 +373,9 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                 .navigationBarsPadding()
                 .imePadding()
                 .animateContentSize(Motion.settle.spec())
-                .height(if (bare) SearchSheet.bareHeight else SearchSheet.height)
-                .testTag(if (privately) "search-card-private" else "search-sheet"),
+                .heightIn(max = SearchSheet.maxHeight)
+                .testTag(if (privately) "search-card-private" else "search-sheet")
+                .padding(bottom = if (bare) SearchSheet.bareBottomInset else SearchSheet.bottomInset),
         ) {
             Row(
                 Modifier.padding(top = SearchSheet.topInset, start = Space.lg, end = Space.lg)
@@ -455,7 +456,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                     privately = !privately
                 }
             }
-            Column(Modifier.padding(top = SearchSheet.rowsTopGap).weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.sm)) {
+            // Measure the actual rows, including shortcuts and wrapped private notices. Only overflow scrolls.
+            if (!bare) Column(Modifier.padding(top = SearchSheet.rowsTopGap).verticalScroll(rememberScrollState()).padding(horizontal = Space.sm)) {
                 if (privately) {
                     BayText(strings.t("search.privateNotice"), Modifier.padding(start = Space.lg, top = 2.dp).testTag("private-notice"), variant = TextVariant.FOOTNOTE, color = secondary)
                 }

@@ -18,6 +18,25 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("search card")
   }
 
+  func testShortSearchSheetEndsAtLastRow() throws {
+    try startPage()
+    app.buttons["start-screen"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    // GitHub has no remote suggestions, so the only result is the search action.
+    field.typeText("gh ")
+    XCTAssertTrue(app.buttons["scope-chip"].waitForExistence(timeout: 5))
+    let emptyFieldY = field.frame.midY
+    field.typeText("baylayoutfixture")
+    let row = app.buttons["suggestion-0"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["suggestion-1"].exists)
+    // The field rises by one row plus the 6pt gap, replacing the empty sheet's extra 4pt inset.
+    // Comparing positions keeps the check independent of the keyboard and home indicator.
+    XCTAssertTrue(row.isHittable)
+    XCTAssertEqual(emptyFieldY - field.frame.midY, row.frame.height + 2, accuracy: 2)
+  }
+
   func testPageMenu() throws {
     try openPage()
     app.buttons["bar-more"].tap()

@@ -3,6 +3,7 @@ package bay.app
 import android.view.View
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -17,6 +18,7 @@ import com.google.android.apps.common.testing.accessibility.framework.Accessibil
 import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
 import org.hamcrest.Description
 import org.hamcrest.TypeSafeMatcher
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,13 +40,23 @@ class AccessibilityAuditTest {
         .setSuppressingResultMatcher(matchesViews(engineViews))
 
     @Test
+    fun shortSearchSheetEndsAtLastRow() {
+        openSearchCard()
+        // GitHub has no remote suggestion endpoint. With no matching history this leaves exactly one row.
+        tag("address-input").performTextReplacement("!gh ")
+        await("scope-chip")
+        tag("address-input").performTextReplacement("baylayoutfixture")
+        await("suggestion-0")
+        tag("suggestion-1").assertDoesNotExist()
+        val row = tag("suggestion-0").getUnclippedBoundsInRoot()
+        val sheet = tag("search-sheet").getUnclippedBoundsInRoot()
+        assertEquals(8f, (sheet.bottom - row.bottom).value, 1f)
+    }
+
+    @Test
     fun mainScreens() {
         rule.enableAccessibilityChecks(validator)
-        tag("welcome-skip").takeIf { exists("welcome-skip") }?.performClick()
-
-        // Bay opens ready to type; else the bar's field opens the card.
-        if (!exists("address-input")) tag("bar-search").performClick()
-        await("address-input")
+        openSearchCard()
         check("search card")
 
         tag("address-input").performTextReplacement("https://example.com")
@@ -72,6 +84,13 @@ class AccessibilityAuditTest {
         tag("tab-card-0").performClick()
         await("start-screen")
         check("start page")
+    }
+
+    private fun openSearchCard() {
+        tag("welcome-skip").takeIf { exists("welcome-skip") }?.performClick()
+        // Bay opens ready to type; else the bar's field opens the card.
+        if (!exists("address-input")) tag("bar-search").performClick()
+        await("address-input")
     }
 
     private fun tag(tag: String): SemanticsNodeInteraction = rule.onNode(hasTestTag(tag), useUnmergedTree = true)
