@@ -367,7 +367,9 @@ pub fn toolbar_accessories(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         crate::app::update_store(&shell, cx, |b| {
-                            let _ = b.open_split_pane(
+                            let _ = crate::feature_metrics::split(
+                                b,
+                                "address",
                                 &window,
                                 bay_state::store::OpenPane {
                                     anchor_tab_id: Some(tab.clone()),

@@ -24,6 +24,7 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
             warnings: Vec::new(),
             error: Some("That isn't a link to an extension in the Chrome Web Store.".to_owned()),
             prompt: None,
+            store_id: None,
         };
         begin_install(cx);
         with(cx, |s| s.install = Some(request));
@@ -123,6 +124,7 @@ fn offer_unpacked(window_id: &str, profile: &str, path: String, pkg: Value, cx: 
         warnings: model::permission_warnings(&texts("permissions"), &texts("hostPermissions")),
         error,
         prompt: None,
+        store_id: None,
     };
     with(cx, |s| s.install = Some(request));
     cx.refresh_windows();
@@ -181,6 +183,7 @@ pub(super) fn install_prompt(payload: &Value, cx: &mut App) {
         warnings: permissions,
         error: None,
         prompt: Some((request_id, text("type"))),
+        store_id: Some(text("id")),
     };
     with(cx, |s| s.install = Some(request));
     cx.refresh_windows();
@@ -202,14 +205,27 @@ pub fn confirm_install(cx: &mut App) {
     if request.status != InstallStatus::Ready {
         return;
     }
-    if let Some((id, _)) = &request.prompt {
+    if let Some((id, kind)) = &request.prompt {
         with(cx, |s| {
             s.install = None;
             s.service.begin_install();
         });
         answer(id, true, cx);
         let now = now(cx);
-        with(cx, |s| s.service.after_install(&request.profile, now));
+        with(cx, |s| {
+            if kind == "install"
+                && let Some(period) = s.host.sharing_period()
+                && let Some(id) = request.store_id
+            {
+                s.store_pending.push(PendingInstall {
+                    profile: request.profile.clone(),
+                    id,
+                    period,
+                    deadline: now + 60_000.,
+                });
+            }
+            s.service.after_install(&request.profile, now);
+        });
         wake(cx);
         cx.refresh_windows();
         return;
@@ -222,6 +238,7 @@ pub fn confirm_install(cx: &mut App) {
     }) else {
         return;
     };
+    let period = state(cx).and_then(|s| s.host.sharing_period());
     let profile = request.profile.clone();
     engine::call(
         "install",
@@ -229,6 +246,7 @@ pub fn confirm_install(cx: &mut App) {
         &json!({ "path": request.path }),
         move |answer| {
             let _ = sender.unbounded_send(Msg::Installed {
+                period,
                 generation,
                 profile,
                 answer,
@@ -238,7 +256,13 @@ pub fn confirm_install(cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub(super) fn installed(generation: u64, profile: &str, answer: Option<String>, cx: &mut App) {
+pub(super) fn installed(
+    generation: u64,
+    profile: &str,
+    answer: Option<String>,
+    period: Option<u64>,
+    cx: &mut App,
+) {
     let error = match answer.as_deref() {
         None => Some("The extension couldn't be installed.".to_owned()),
         some => error_of(some),
@@ -271,6 +295,15 @@ pub(super) fn installed(generation: u64, profile: &str, answer: Option<String>, 
         refresh(profile, true, cx);
     }
     if current == Some(true) {
+        if let Some(s) = state(cx) {
+            s.host.finished(
+                period,
+                bay_host::FeatureOutcome::ExtensionInstalled {
+                    unpacked: true,
+                    success: error.is_none(),
+                },
+            );
+        }
         cx.refresh_windows();
     }
 }

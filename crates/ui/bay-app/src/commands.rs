@@ -129,6 +129,7 @@ const RUNS: &[&str] = &[
     "siteControls",
     "toolTour",
     "sendFeedback",
+    "copyLastFreeze",
     "toggleDeveloperMode",
     "autofill",
     "reopenInEngine",
@@ -175,6 +176,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if !crate::platform::capabilities::command(command) {
         return;
     }
+    let _command = crate::diagnostics::span("command");
+    if command == "copyLastFreeze" {
+        return crate::diagnostics::copy_last(cx);
+    }
+    crate::diagnostics::command(command);
     if command == "toolTour" {
         return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
     }
@@ -617,7 +623,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "inspectElements" => shell.page_dev_tools(&window_id, Some("inspect")),
         "javaScriptConsole" => shell.page_dev_tools(&window_id, Some("console")),
         "openSplitPane" => {
-            let _ = b.open_split_pane(&window_id, bay_state::store::OpenPane::default());
+            let _ = crate::feature_metrics::split(
+                b,
+                "command",
+                &window_id,
+                bay_state::store::OpenPane::default(),
+            );
         }
         "focusNextPane" => b.focus_pane(&window_id, 1),
         "focusPreviousPane" => b.focus_pane(&window_id, -1),
@@ -750,7 +761,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 .is_some_and(|ui| ui.downloads_open);
             b.set_downloads_open(&window_id, !open);
         }
-        "sendFeedback" => crate::feedback::open(shell, &window_id, cx),
+        "sendFeedback" => cx.defer(|cx| bay_host::host(cx).open_feedback(cx)),
         "openLibrary" => crate::library::open_library_in(b, &window_id, arg, cx),
         "undoPinnedFolderMove" => {
             if let Some(Some((kind, data))) = b.undo_sidebar_edit(&window_id) {
@@ -759,14 +770,14 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         "switchSpace" => {
             if let Some(space) = arg {
-                b.switch_space(&window_id, space);
+                crate::feature_metrics::switch(b, "command", &window_id, space);
             }
         }
         "nextSpace" | "previousSpace" => {
             if let Some(space) =
                 space_after(b, &window_id, if command == "nextSpace" { 1 } else { -1 })
             {
-                b.switch_space(&window_id, &space);
+                crate::feature_metrics::switch(b, "command", &window_id, &space);
             }
         }
         "moveTabToSpace" => {
@@ -989,7 +1000,7 @@ pub fn cycle_space(shell: &gpui::Entity<Shell>, window_id: &str, delta: isize, c
     let w = window_id.to_owned();
     crate::app::update_store(shell, cx, |b| {
         if let Some(space) = space_after(b, &w, delta) {
-            b.switch_space(&w, &space);
+            crate::feature_metrics::switch(b, "menu", &w, &space);
         }
     });
 }
@@ -1167,7 +1178,12 @@ impl PopupReply {
                     if let Some(space) = other.strip_prefix("space:")
                         && shell.store.spaces.contains_key(space)
                     {
-                        shell.store.switch_space(&self.window, space);
+                        crate::feature_metrics::switch(
+                            &mut shell.store,
+                            "menu",
+                            &self.window,
+                            space,
+                        );
                     }
                 }
             },

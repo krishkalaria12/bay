@@ -1,6 +1,6 @@
 //! New Tab's diagnostics request and default-browser trial check-in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use bay_runtime::motion::Spring;
@@ -20,6 +20,15 @@ struct State {
 #[derive(Default)]
 struct Banners(HashMap<(String, bool), State>);
 impl Global for Banners {}
+
+/// Count each tab only once across repaints. No tab identifiers are persisted.
+#[derive(Default)]
+struct AskTabs(HashSet<String>);
+impl Global for AskTabs {}
+
+pub fn ask_shown_tabs(cx: &App) -> usize {
+    cx.try_global::<AskTabs>().map_or(0, |shown| shown.0.len())
+}
 
 fn state(window: &str, check_in: bool, cx: &mut App) -> State {
     *cx.default_global::<Banners>()
@@ -81,7 +90,7 @@ fn leave(
                     host.run_command(&window, "sendFeedback", cx);
                 }
             } else if let Some(share) = share {
-                host.set_sharing(share, cx);
+                host.set_sharing(share, "ask", cx);
             } else {
                 host.dismiss_ask(cx);
             }
@@ -173,6 +182,12 @@ fn action(view: &NewTab, theme: &Theme, share: bool) -> AnyElement {
 }
 
 pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> AnyElement {
+    if !check_in
+        && ask_shown_tabs(cx) < 1000
+        && let Some(tab) = view.host.store(cx).active_tab_id(view.id, None)
+    {
+        cx.default_global::<AskTabs>().0.insert(tab);
+    }
     let s = state(view.id, check_in, cx);
     let id = if check_in { "check-in" } else { "telemetry" };
     let opacity = motion::timing(
@@ -314,12 +329,7 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
             )
     } else {
         let host = view.host.clone();
-        let space = host
-            .store(cx)
-            .windows
-            .get(view.id)
-            .map(|w| w.space_id.clone());
-        let body = "Share anonymous crash reports and usage stats. No sites, searches or typing. Ever. What's Sent";
+        let body = "Share anonymous crash reports and usage stats. A daily count is sent either way. What's Sent";
         let link = body.len() - "What's Sent".len()..body.len();
         let text = gpui::StyledText::new(body).with_highlights([(
             link.clone(),
@@ -377,11 +387,7 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
                                     .child(
                                         gpui::InteractiveText::new("telemetry-details", text)
                                             .on_click(vec![link], move |_, _, cx| {
-                                                host.open_settings(
-                                                    Some("privacy"),
-                                                    space.as_deref(),
-                                                    cx,
-                                                )
+                                                host.whats_sent(cx)
                                             }),
                                     ),
                             ),

@@ -77,10 +77,6 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
-	<key>NNFeedbackEmail</key>
-	<string></string>
-	<key>NNFeedbackURL</key>
-	<string>https://github.com/krishkalaria12/bay/issues/new?body=%s</string>
 	<key>NNReleaseNotesURL</key>
 	<string>https://baybrowser.in/mac/release-notes/</string>
 	<key>NNVideoTourURL</key>

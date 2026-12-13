@@ -1294,7 +1294,12 @@ impl RowContext {
 pub(crate) fn open_new_tab(shell: &Entity<Shell>, window_id: &str, split: bool, cx: &mut App) {
     update_store(shell, cx, |b| {
         if split {
-            let _ = b.open_split_pane(window_id, bay_state::store::OpenPane::default());
+            let _ = crate::feature_metrics::split(
+                b,
+                "sidebar",
+                window_id,
+                bay_state::store::OpenPane::default(),
+            );
         } else {
             b.open_new_tab_panel(window_id, None);
         }

@@ -315,6 +315,7 @@ impl SettingsWindow {
     }
 
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        host.observe_settings_frames(window, cx);
         cx.on_release(|view, cx| {
             view.host.clone().closing(view, cx);
         })
@@ -405,6 +406,12 @@ impl SettingsWindow {
             pane_state: panes::PaneState::default(),
             slots: Default::default(),
         }
+    }
+
+    pub fn whats_sent(&mut self, cx: &mut Context<Self>) {
+        self.data.follow("privacy");
+        self.data.sheet = Some(panes::data::Sheet::WhatsSent);
+        cx.notify();
     }
 
     /// The value of type `T` an app pane keeps in the window, made the first time it's asked for.

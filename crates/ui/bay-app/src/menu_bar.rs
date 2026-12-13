@@ -827,11 +827,12 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         MenuItem::submenu(
             "Help",
             vec![
-                key(cmd("Send Feedback…", "sendFeedback"), "i", CMD_OPT_SHIFT),
+                key(cmd("Report a Problem…", "sendFeedback"), "i", CMD_OPT_SHIFT),
                 cmd("Keyboard Shortcuts", "keyboardShortcuts"),
                 cmd("Tool Tour", "toolTour"),
                 MenuItem::separator(),
                 cmd("Copy Diagnostics", "copyDiagnostics"),
+                cmd("Copy Last Freeze", "copyLastFreeze"),
                 cmd("Record Performance Issue…", "recordPerformanceIssue"),
             ],
         )

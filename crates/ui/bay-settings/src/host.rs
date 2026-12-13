@@ -42,6 +42,7 @@ pub trait SettingsHost: bay_host::AppHost {
     /// The app's dialog over Settings, while one is asking.
     fn dialog(&self, cx: &mut App) -> Option<AnyView>;
     /// The Settings window closed: what asked over it is answered as cancelled.
+    fn observe_settings_frames(&self, window: &Window, cx: &App);
     fn window_closed(&self, cx: &mut App);
     /// The space icon picker; `chosen` gets each icon picked.
     fn icon_picker(
@@ -75,6 +76,9 @@ pub trait SettingsHost: bay_host::AppHost {
     /// Settings showed a pane.
     fn pane_shown(&self, pane: &str);
     fn sharing_error(&self) -> Option<String>;
+    fn diagnostic_id(&self) -> Option<String>;
+    fn reset_diagnostic_id(&self, cx: &mut App);
+    fn export_diagnostics(&self, cx: &mut App);
 
     // Extensions.
 

@@ -12,6 +12,9 @@ pub type Done = Box<dyn FnOnce(Value)>;
 
 /// The app's callbacks.
 pub struct Hooks {
+    /// Marks the main run loop active after wake and idle before waiting.
+    #[cfg(target_os = "macos")]
+    pub run_loop_busy: fn(bool),
     /// Queues a redraw after a native callback, including one delivered during a GPUI update.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub refresh_later: fn(),

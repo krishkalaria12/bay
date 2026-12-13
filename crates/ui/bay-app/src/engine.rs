@@ -600,6 +600,7 @@ impl EngineLink {
 
     /// Releases the decoded images of the icons the cache let go of.
     pub fn release_icons(&mut self, cx: &mut gpui::App) {
+        let _icons = crate::diagnostics::span("icon");
         for icon in self.let_go.drain(..) {
             icon.remove_asset(cx);
         }

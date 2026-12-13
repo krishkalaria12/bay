@@ -561,8 +561,8 @@ pub const SHARING_TITLE: &str = "Help us fix what breaks";
 pub const SHARING_ROW: &str =
     "Crashes, errors, feature counts and speed. Never your sites, typing or tabs.";
 pub const SHARING_SUBTITLE: &str =
-    "Off unless you turn it on. You can change it any time in Settings › Privacy & Security.";
-pub const SHARING_FOOTNOTE: &str = "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync.";
+    "Sharing is optional. Even with it off, Bay sends a daily count without your install ID.";
+pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Settings › Privacy. Bay keeps events for 14 days, errors and freezes for 90 days, and daily totals indefinitely. A local copy lasts up to 7 days.";
 
 // MARK: Default browser (steps.tsx DefaultBrowserStep)
 

@@ -36,6 +36,7 @@ pub type Host = Rc<dyn CommandBarHost>;
 
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
+    fn query_timing(&self, started: bool);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
     fn plugin_provider(&self, window: &str, query: &str, cx: &App)
@@ -409,6 +410,7 @@ impl CommandBar {
 
     /// The field changed: what was typed is what's before the selected completion.
     fn typed_changed(&mut self, text: String, cx: &mut Context<Self>) {
+        self.host.query_timing(true);
         // A deletion turns the completion off until the next character typed (CommandBar.tsx suppressCompletion).
         self.suppress_completion = text.len() < self.typed.len() || !text.starts_with(&self.typed);
         self.typed = text;
@@ -416,6 +418,7 @@ impl CommandBar {
         self.selected = Some(0);
         self.keyboard_selection = false;
         self.refresh(cx);
+        self.host.query_timing(false);
     }
 
     fn engine(&self, cx: &App) -> SearchEngine {
@@ -796,7 +799,7 @@ impl CommandBar {
         let is_default = desktop::is_default_browser();
         let mut actions = vec![PaletteAction::new(
             "sendFeedback",
-            "Send Feedback",
+            "Report a Problem",
             "text.bubble",
         )];
         if has_changelog {

@@ -693,6 +693,9 @@ fn list(
         ))
         .on_drop::<SidebarDrag>(cx.listener(move |this, drag: &SidebarDrag, _, cx| {
             if let Some(target) = this.sidebar.target.take() {
+                if !matches!(target.drop, bay_runtime::sidebar::Drop::None) {
+                    crate::diagnostics::hit("sidebar_drops");
+                }
                 let (w, source) = (window_id.clone(), drag.source.clone());
                 update_store(&shell, cx, |b| apply_drop(b, &w, &source, &target.drop));
             }

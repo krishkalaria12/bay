@@ -341,6 +341,7 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     view.slot::<SyncPane>().failure = None;
     cx.notify();
     let folder = crate::sync::folder_info().path;
+    let period = crate::telemetry::epoch();
     let answer = handle.turn_on(&folder);
     cx.spawn(async move |this, cx| {
         let result = answer
@@ -349,7 +350,10 @@ fn turn_on(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         let _ = this.update(cx, |view, cx| {
             view.slot::<SyncPane>().busy = false;
             match result {
-                Ok(()) => show(view, "kit", cx),
+                Ok(()) => {
+                    crate::feature_metrics::sync_changed(period, true);
+                    show(view, "kit", cx)
+                }
                 Err(error) => view.slot::<SyncPane>().failure = Some(error),
             }
             cx.notify();

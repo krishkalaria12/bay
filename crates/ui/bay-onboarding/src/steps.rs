@@ -127,7 +127,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             logic::pinned_titles(s.sites.len()).1
         }
         Step::Privacy => {
-            host.set_sharing(s.share, cx);
+            host.set_sharing(s.share, "onboarding", cx);
             host.dismiss_ask(cx);
             view.steps.share = host.sharing();
             if view.steps.share {
@@ -1102,6 +1102,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .child(line("Daily count", "SENT", false))
                 .children(SENT.map(|l| line(l, if on { "SENT" } else { "—" }, !on))),
         )
         .child(rule())

@@ -191,6 +191,7 @@ pub fn kick_tick() {
 
 #[cfg(target_os = "macos")]
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
+    crate::diagnostics::start_clock();
     use_dev_data_dir();
     crate::host_hooks::install_hooks();
     host::run(args, launch)
@@ -229,6 +230,7 @@ fn use_dev_data_dir() {
 }
 
 pub(crate) fn launch() {
+    crate::diagnostics::start_clock();
     // BAY_SPIKE_ENGINE_CHECK=1: one engine service call, its answer printed, then quit (the engine interface's check).
     if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
         return check_engine();
@@ -481,6 +483,7 @@ pub struct Shell {
 
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
+        let _restore = crate::diagnostics::span("restore");
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
         let saver = data_dir().and_then(|dir| match Saver::launch(&mut store, dir) {
@@ -558,6 +561,7 @@ impl Shell {
         self.lifecycle.system.physical_memory = memory;
         self.lifecycle.system.low_power = low_power;
         self.lifecycle.system.on_battery = on_battery;
+        crate::diagnostics::context(&self.store, self.lifecycle.system);
         self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
         self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
         let recent = self.lifecycle.recent_to_reload(&self.store, now);
@@ -1169,6 +1173,7 @@ impl Shell {
 
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        let _sync = crate::diagnostics::span("sync");
         crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
         self.engine.follow_battery_saver(&self.store);
@@ -1763,6 +1768,10 @@ impl Shell {
     }
 
     fn inbound(&mut self, event: Inbound, cx: &mut Context<Self>) {
+        let _incoming = crate::diagnostics::span(match &event {
+            Inbound::Engine(_) | Inbound::Answer(_) | Inbound::Page { .. } => "engine",
+            _ => "main",
+        });
         crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1823,6 +1832,9 @@ impl Shell {
                 }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
+                crate::diagnostics::page_event(token, &event, &payload, || {
+                    bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
+                });
                 if let PageEvent::Navigation(report) = &event
                     && let Some(live) = self.live.get_mut(&tab_id)
                 {
@@ -1859,6 +1871,18 @@ impl Shell {
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
+                }
+                if name == "pictureInPicture"
+                    && payload["active"] == true
+                    && !self.media.state.pip_open.contains_key(&tab_id)
+                {
+                    let kind = if payload["kind"] == "document" {
+                        "document"
+                    } else {
+                        "video"
+                    };
+                    crate::diagnostics::hit("pip_shown");
+                    crate::telemetry::record("pip_shown", serde_json::json!({"kind":kind}));
                 }
                 self.with_media(|media| {
                     crate::media::page_event(media, &tab_id, &name, &payload, cx)
@@ -2284,8 +2308,25 @@ impl Shell {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        crate::diagnostics::context(&self.store, self.lifecycle.system);
         let mut changed = false;
         crate::telemetry::tick(&self.store);
+        if let Some(window) = self.store.resolve_window_id(None)
+            && crate::telemetry::take_watch_ended_notice()
+        {
+            crate::toast::show(
+                cx,
+                &window,
+                bay_host::Toast::new(
+                    "checkmark",
+                    if crate::telemetry::sharing() {
+                        "Your 14-day problem report follow-up has ended."
+                    } else {
+                        "Your 14-day follow-up has ended. Sharing is off."
+                    },
+                ),
+            );
+        }
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
         if now >= self.next_sweep && !self.quitting {
@@ -2344,6 +2385,7 @@ impl Shell {
         let live_windows = &self.open;
         let preview_pages = &self.live;
         if waiting && let Some(harness) = &mut self.harness {
+            let _control = crate::diagnostics::span("control");
             self.harness_at = Some(std::time::Instant::now());
             // The app's own: `{"app": "keys", "keys": ["w", "down", "cmd-enter"]}` types into the focused window, through
             // its key bindings and text fields, as the keyboard does (and never into another app).
@@ -2862,10 +2904,15 @@ impl Shell {
         }
         self.engine.flush();
         self.engine.release_icons(cx);
+        let _save = crate::diagnostics::span("save");
         if !self.quitting
             && let Some(saver) = &mut self.saver
             && let Err(error) = saver.tick(&self.store)
         {
+            crate::telemetry::emit(
+                "log",
+                serde_json::json!({"level":"error","message":"Session save failed"}),
+            );
             eprintln!("bay: the session couldn't be saved: {error}");
         }
         if changed {

@@ -425,9 +425,10 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
         s.tabs.revert(tab);
         s.progress.start(tab, &window, generation);
     });
+    let period = host.sharing_period();
     let (host, tab, target) = (host.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
-        let outcome = run(&host, &tab, &target, generation, cx).await;
+        let outcome = run(&host, &tab, &target, generation, period, cx).await;
         cx.update(|cx| {
             hide_progress(
                 STATE.with_borrow_mut(|s| s.progress.finish(&tab, generation)),
@@ -435,6 +436,9 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
             );
             if !current(&tab, generation) {
                 return;
+            }
+            if !matches!(outcome, Outcome::Stopped) {
+                host.finished(period, bay_host::FeatureOutcome::Translated(false));
             }
             if let Some(title) = model::outcome_text(&outcome, language_name) {
                 toast(&host, &tab, title, cx);
@@ -445,7 +449,14 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
     .detach();
 }
 
-async fn run(host: &Host, tab: &str, target: &str, generation: u64, cx: &mut AsyncApp) -> Outcome {
+async fn run(
+    host: &Host,
+    tab: &str,
+    target: &str,
+    generation: u64,
+    period: Option<u64>,
+    cx: &mut AsyncApp,
+) -> Outcome {
     if !current(tab, generation) {
         return Outcome::Stopped;
     }
@@ -522,6 +533,7 @@ async fn run(host: &Host, tab: &str, target: &str, generation: u64, cx: &mut Asy
         }
     }
     STATE.with_borrow_mut(|s| s.tabs.translated(tab, &job.token));
+    host.finished(period, bay_host::FeatureOutcome::Translated(true));
     cx.update(|cx| {
         hide_progress(
             STATE.with_borrow_mut(|s| s.progress.finish(tab, generation)),

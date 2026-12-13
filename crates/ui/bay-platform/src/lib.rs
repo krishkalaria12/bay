@@ -28,6 +28,7 @@ pub mod calendar;
 pub mod capabilities;
 pub mod capture;
 pub mod desktop;
+pub mod diagnostics;
 pub mod dialogs;
 pub mod easel_live;
 pub mod extensions;

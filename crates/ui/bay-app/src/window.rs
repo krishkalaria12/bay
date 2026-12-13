@@ -105,7 +105,10 @@ pub struct BrowserWindow {
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
+    frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     last_placeholder: Option<gpui::Rgba>,
+    /// The only bands outside the page area a masked report may show.
+    pub(crate) report_bands: (f32, f32, bool),
 }
 
 impl BrowserWindow {
@@ -145,6 +148,18 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let small = shell
+            .read(cx)
+            .store
+            .windows
+            .get(&id)
+            .is_some_and(|w| w.is_small());
+        crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
+        let frame_pending = Rc::new(std::cell::Cell::new(None));
+        let submitted = frame_pending.clone();
+        window
+            .on_frame_presented(move |_, _, _| submitted.set(None))
+            .detach();
         cx.on_release(|view, _| {
             crate::platform::caption::forget(&view.id);
             if view.switcher.is_some() {
@@ -243,7 +258,9 @@ impl BrowserWindow {
             motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
+            frame_pending,
             last_placeholder: None,
+            report_bands: (0., 0., false),
         }
     }
 
@@ -1049,6 +1066,15 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _render = crate::diagnostics::span("render");
+        let period = crate::telemetry::epoch();
+        if self
+            .frame_pending
+            .replace(period)
+            .is_some_and(|prior| Some(prior) == period)
+        {
+            crate::diagnostics::replaced_frame();
+        }
         self.sync_pager(cx);
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
@@ -1260,6 +1286,7 @@ impl Render for BrowserWindow {
                 )
             })
             .flatten();
+        self.report_bands = (slot, top, right);
         let card_layout = CardLayout {
             width: (f32::from(viewport.width) - slot - end - panel_room - docks.width).max(0.),
             height: (f32::from(viewport.height) - top - bottom - docks.height).max(0.),

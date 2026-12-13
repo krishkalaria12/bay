@@ -57,9 +57,8 @@ routed verbs use `call`/`services::answer`.
 | import.safariAccess / safari / openDia / diaStatus / diaTabs | none | none | unsupported (`safari_and_dia_import`) |
 | import.list / begin / read / write / unlock / forget / extensions / extension / debug | bay-import-ui/src/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
-| integration.* (Handoff, Dock, Spotlight, scripting, feedback draft) | none | none | unsupported (`mac_integration`) |
+| integration.* (Handoff, Dock, Spotlight, scripting) | none | none | unsupported (`mac_integration`) |
 | accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
-| telemetry.id / info | none (BayApp.systemInfo differs) | same | unsupported: no telemetry id, nothing is sent |
 | settings.watch / grouped / focusRing / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
 | pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
 | onboarding.intro / introFrame / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): native intro is skipped; GPUI reduce-motion remains active |
@@ -141,7 +140,7 @@ Native Windows/Linux execution remains unverified.
 | set_appearance | shell | BayShell.setAppearance (shell_appearance) | same | wired |
 | haptic | shell | none | none | unsupported (`haptics`): no-op |
 | set_app_icon, default_string, set_default_string | system | none | none | unsupported (`app_icon`): pane hidden |
-| open_url | system (NSWorkspace) | BayApp.openExternalURL | same | wired; completion callback reports the native result; feedback falls back to copying its draft on failure |
+| open_url | system (NSWorkspace) | BayApp.openExternalURL | same | wired; completion callback reports the native result |
 | key_code, set_little_bay_hot_key, set_little_bay_menu_bar | engine (Carbon hot key, status item) | none (LittleBayAccess is macOS-only) | none | unsupported (`little_bay_global`): controls hidden, status Off |
 
 ## Privacy (`platform::privacy`)
@@ -264,7 +263,6 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `import.unlock` | `bay-import-ui/src/flow.rs:232`, `bay-import-ui/src/flow/run.rs:57`, `bay-import-ui/src/flow/run.rs:309` | in process (bay-import-ui/src/native.rs) |
 | `import.write` | `bay-import-ui/src/flow/run.rs:80`, `bay-import-ui/src/flow/run.rs:408` | in process (bay-import-ui/src/native.rs) |
 | `integration.command` | `mac/integration.rs:24` | unsupported; see capability/UI policy above |
-| `integration.feedbackDraft` | `feedback.rs:18` | unsupported; see capability/UI policy above |
 | `integration.iconChanged` | `bay-settings/src/panes/app_icon.rs:129` | unsupported; see capability/UI policy above |
 | `integration.inspect` | `mac/integration.rs:161` | unsupported; see capability/UI policy above |
 | `integration.publish` | `mac/integration.rs:57` | unsupported; see capability/UI policy above |
@@ -318,8 +316,6 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `sync.readPasswords` | `sync/mod.rs:124` | BaySync.readPasswords, wired |
 | `syncKit.pdf` | `sync/kit.rs:63` | unsupported; see capability/UI policy above |
 | `syncKit.preview` | `sync/kit.rs:73` | unsupported; see capability/UI policy above |
-| `telemetry.id` | `telemetry.rs:38` | unsupported; see capability/UI policy above |
-| `telemetry.info` | `telemetry.rs:104` | unsupported; see capability/UI policy above |
 | `tidyNames.available` | `app.rs:1993` | unsupported; see capability/UI policy above |
 | `tidyNames.suggest` | `tidy/downloads.rs:68` | unsupported; see capability/UI policy above |
 | `tidyTabs.group` | `tidy/mod.rs:85` | unsupported; see capability/UI policy above |

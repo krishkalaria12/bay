@@ -6,6 +6,7 @@ mod banners;
 mod cards;
 pub mod motion;
 mod postcard;
+pub use banners::ask_shown_tabs;
 pub use cards::start;
 
 use bay_runtime::new_tab::{

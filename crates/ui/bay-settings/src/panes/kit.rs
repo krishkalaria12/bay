@@ -560,3 +560,25 @@ pub fn space_badge(
     };
     badge.into_any_element()
 }
+
+/// A local counterpart of the inbox avatar. GPUI gradients have two stops.
+pub fn diagnostic_avatar(id: &str) -> AnyElement {
+    use gpui::{linear_color_stop, linear_gradient, rgb};
+    let [a, b, c] = bay_telemetry::disclosure::colors(id);
+    let band = |from, to| {
+        div().w_full().h(px(14.)).bg(linear_gradient(
+            180.,
+            linear_color_stop(rgb(from), 0.),
+            linear_color_stop(rgb(to), 1.),
+        ))
+    };
+    div()
+        .size(px(28.))
+        .rounded_full()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(band(a, b))
+        .child(band(b, c))
+        .into_any_element()
+}

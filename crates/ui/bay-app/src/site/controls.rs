@@ -692,6 +692,7 @@ fn boosts(
                 ))
                 .build(theme)
                 .on_click(move |_, _, cx| {
+                    crate::diagnostics::hit("boosts_opened");
                     crate::boosts::open(
                         &crate::library_host::host(&edit_shell),
                         &edit_window,
@@ -716,6 +717,7 @@ fn boosts(
         .icon("plus")
         .build(theme)
         .on_click(move |_, _, cx| {
+            crate::diagnostics::hit("boosts_opened");
             crate::boosts::open(
                 &crate::library_host::host(&shell),
                 &window_id,
@@ -1221,7 +1223,10 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         return;
     };
     match id {
-        "translate" => crate::translate::toggle(&crate::translate_host::host(shell), tab_id, cx),
+        "translate" => {
+            crate::diagnostics::hit("translate_opened");
+            crate::translate::toggle(&crate::translate_host::host(shell), tab_id, cx)
+        }
         "clear" => super::clear_data(shell, tab_id, false, cx),
         "markdown" => {
             let title = tab

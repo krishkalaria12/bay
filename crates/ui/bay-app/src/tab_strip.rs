@@ -1100,7 +1100,9 @@ fn controls_with_width(
                     if shell.read(cx).store.windows.contains_key(&id)
                         && shell.read(cx).store.spaces.contains_key(&space)
                     {
-                        update_store(&shell, cx, |b| b.switch_space(&id, &space));
+                        update_store(&shell, cx, |b| {
+                            crate::feature_metrics::switch(b, "strip", &id, &space)
+                        });
                     }
                 });
             })

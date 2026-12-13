@@ -190,7 +190,7 @@ impl crate::window::BrowserWindow {
                 self.motion
                     .pager
                     .release(now, event.gesture_phase == ScrollPhase::Cancelled);
-                self.page_to(self.motion.pager.selected, cx);
+                self.page_to(self.motion.pager.selected, "swipe", cx);
                 cx.notify();
                 return true;
             }
@@ -202,7 +202,7 @@ impl crate::window::BrowserWindow {
     /// Selects a footer icon with the same pager spring used by the trackpad.
     pub fn pager_select(&mut self, target: usize, cx: &mut gpui::Context<Self>) {
         self.motion.pager.step_to(target, now());
-        self.page_to(target, cx);
+        self.page_to(target, "sidebar", cx);
         cx.notify();
     }
 
@@ -217,18 +217,18 @@ impl crate::window::BrowserWindow {
             return;
         }
         self.motion.pager.step_to(target, now());
-        self.page_to(target, cx);
+        self.page_to(target, "sidebar", cx);
         cx.notify();
     }
 
-    fn page_to(&mut self, index: usize, cx: &mut gpui::Context<Self>) {
+    fn page_to(&mut self, index: usize, source: &'static str, cx: &mut gpui::Context<Self>) {
         let w = self.id.clone();
         crate::app::update_store(&self.shell, cx, |b| {
             let space = b.space_order.get(index).cloned();
             if let Some(space) =
                 space.filter(|s| b.windows.get(&w).is_some_and(|w| w.space_id != *s))
             {
-                b.switch_space(&w, &space);
+                crate::feature_metrics::switch(b, source, &w, &space);
             }
         });
     }

@@ -58,8 +58,7 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
-const SHARING_SUMMARY: &str = "Crashes, errors, rough feature counts and speed. Never the sites you visit, anything you type or search, or what's in your tabs.";
+use bay_telemetry::{SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure};
 const WHATS_SENT: &str = "What's Sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
@@ -72,53 +71,6 @@ pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &
         _ => false,
     }
 }
-
-const SENT: [(&str, &[&str]); 5] = [
-    (
-        "With everything",
-        &[
-            "A random install ID, made on this computer (a new one each time sharing is turned back on)",
-            "App version and build, operating system version, processor architecture, engine version",
-            "Whether it's a test build",
-        ],
-    ),
-    (
-        "Crashes and errors",
-        &[
-            "The error's type and message, with web addresses, paths, file names, quoted text and long numbers taken out",
-            "Function names, script file names and line numbers from the stack trace",
-            "After a crash: the exception type and name (never its message), and the function names where it was thrown and on the crashing thread, from this app's crash report",
-            "Warning and error log lines, cleaned the same way",
-        ],
-    ),
-    (
-        "Usage",
-        &[
-            "Launches, updates, and whether the last session ended cleanly",
-            "How many tabs and windows you open (a count, not which)",
-            "Opening split view, switching spaces and opening the command bar",
-            "The kind of command bar row you pick: history, bookmark, tab, address, search, calculator, emoji or action",
-            "Installing an extension, turning sync on or off, translating a page, and which Settings sections you open",
-        ],
-    ),
-    (
-        "Speed",
-        &[
-            "Time to the first window, space switch time, and command bar speed (a sample of keystrokes)",
-            "Memory use and the number of tabs, once an hour",
-        ],
-    ),
-    (
-        "Never",
-        &[
-            "Web addresses, site names or page titles",
-            "Anything you type or search for",
-            "History, bookmarks, passwords or what's in your tabs",
-            "Space, extension or file names",
-            "Screen recordings",
-        ],
-    ),
-];
 
 /// Reads what the pane shows that it hasn't yet.
 fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
@@ -811,7 +763,7 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     true,
                     {
                         let host = host.clone();
-                        move |_, _, cx| host.set_sharing(!host.sharing(), cx)
+                        move |_, _, cx| host.set_sharing(!host.sharing(), "settings", cx)
                     },
                 ),
                 kit::pressable_row(
@@ -819,12 +771,8 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     theme,
                     row(
                         theme,
-                        WHATS_SENT,
-                        Some(if cfg!(target_os = "macos") {
-                            "Every field, and what never leaves this Mac."
-                        } else {
-                            "Every field, and what never leaves this device."
-                        }),
+                        "What's sent and what's kept on this computer",
+                        Some("See what Bay collects, when it leaves this device and how long it’s kept."),
                         None,
                     ),
                 )
@@ -834,6 +782,22 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     cx.notify();
                 }))
                 .into_any_element(),
+                row(theme, "View My Data", Some("Save a ZIP of the local copy in Downloads."), Some(kit::action(
+                    "export-diagnostics", "Save ZIP", Kind::Default, true, theme,
+                    cx.listener(|this, _, _, cx| this.host.export_diagnostics(cx)),
+                ))),
+                if let Some(id) = host.diagnostic_id() {
+                    icon_row(theme, kit::diagnostic_avatar(&id), &disclosure::name(&id), Some("This name and picture are generated on this device from your anonymous ID."), Some(kit::action(
+                        "reset-diagnostic-id", "Reset my anonymous ID", Kind::Default, true, theme,
+                        cx.listener(|this, _, _, cx| {
+                            let prompt = ConfirmOptions::new("Reset your anonymous ID?", "This deletes the local copy and pending events, and starts a new session. It does not delete previous reports from the server.", "Reset ID");
+                            this.host.confirm_in(prompt, cx, |this,cx| { this.host.reset_diagnostic_id(cx); cx.notify(); });
+                        }),
+                    )))
+                } else {
+                    row(theme, "Anonymous ID", Some("No ID has been created on this computer."), None)
+                },
+
             ],
         ),
     ];
@@ -1499,34 +1463,37 @@ fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWind
 }
 
 fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
-    let sections: Vec<AnyElement> = SENT
+    let sections: Vec<AnyElement> = disclosure::groups()
         .iter()
-        .flat_map(|(title, items)| {
-            [
-                section_header(theme, title, None),
-                group(
-                    theme,
-                    items
-                        .iter()
-                        .map(|item| {
-                            div()
-                                .min_h(px(40.))
-                                .px(px(12.))
-                                .py(px(9.))
-                                .child(kit::note(item, 12.5, &theme.text_primary))
-                                .into_any_element()
-                        })
-                        .collect(),
-                ),
-            ]
-        })
+        .flat_map(
+            |disclosure::Group {
+                 title,
+                 lines: items,
+             }| {
+                [
+                    section_header(theme, title, None),
+                    group(
+                        theme,
+                        items
+                            .iter()
+                            .map(|item| {
+                                div()
+                                    .min_h(px(40.))
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .child(kit::note(item, 12.5, &theme.text_primary))
+                                    .into_any_element()
+                            })
+                            .collect(),
+                    ),
+                ]
+            },
+        )
         .collect();
     let body = vec![
         kit::sheet_title(WHATS_SENT),
         kit::note(
-            &format!(
-                "Only while “{SHARING_TOGGLE}” is on. baybrowser.in counts update checks by version and day, and whether it's this copy's first. Nothing else."
-            ),
+            "Bay sends diagnostics to baybrowser.in while sharing is on. A separate daily count uses no install ID. Sending a problem report is always your choice.",
             12.,
             &theme.text_secondary,
         )
@@ -1547,11 +1514,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
             .gap(px(10.))
             .child(
                 kit::note(
-                    if cfg!(target_os = "macos") {
-                        "Sent to baybrowser.in with a random ID made on this Mac, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync."
-                    } else {
-                        "Sent to baybrowser.in with a random ID made on this device, and kept on our own servers. No third parties. Turning this off stops it at once and deletes anything waiting to be sent. This setting doesn't sync."
-                    },
+                    "Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning off sharing clears the pending diagnostics queue.",
                     11.5,
                     &theme.text_tertiary,
                 )

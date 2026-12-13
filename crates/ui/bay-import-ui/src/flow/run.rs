@@ -18,6 +18,7 @@ fn active(
 fn begin(flow: &mut ImportFlow, kinds: &BTreeSet<String>, cx: &mut Context<ImportFlow>) {
     if flow.ready_job.take().is_none() {
         flow.prepare_job();
+        flow.sharing_period = flow.host.sharing_period();
     }
     flow.status = logic::KINDS
         .iter()
@@ -353,6 +354,7 @@ pub(super) fn unlock_primary(flow: &mut ImportFlow, password: &str, cx: &mut Con
             f.locked = outcome.remaining;
             f.settle();
             if f.locked.is_empty() {
+                f.report_import();
                 f.step = Step::Done;
             }
             cx.notify();
@@ -386,6 +388,7 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
         let _ = this.update(cx, |f, cx| {
             if let Some(error) = data["error"].as_str() {
                 f.error = Some(error.into());
+                f.report_import();
                 f.step = Step::Safari;
                 cx.notify();
                 return;

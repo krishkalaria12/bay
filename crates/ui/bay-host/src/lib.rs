@@ -22,7 +22,18 @@ pub fn host(cx: &App) -> Rc<dyn AppHost> {
 pub type Confirmation = Box<dyn FnOnce(bool, bool, &mut App)>;
 pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
 
+/// Completed browser operations. Feature implementations never pass a URL,
+/// profile name, extension ID, translated text or a native error message.
+pub enum FeatureOutcome {
+    ExtensionInstalled { unpacked: bool, success: bool },
+    ExtensionsLoaded(usize),
+    Translated(bool),
+    Imported { kind: &'static str, success: bool },
+}
+
 pub trait AppHost {
+    fn sharing_period(&self) -> Option<u64>;
+    fn finished(&self, period: Option<u64>, result: FeatureOutcome);
     fn store<'a>(&self, cx: &'a App) -> &'a Browser;
     /// Apply the change exactly once and schedule persistence and redraw.
     fn edit_store(&self, cx: &mut App, change: &mut dyn FnMut(&mut Browser));
@@ -88,7 +99,9 @@ pub trait AppHost {
     fn run_command(&self, window: &str, command: &str, cx: &mut App);
     fn move_tab_to_space(&self, tab: &str, space: &str, window: &str, cx: &mut App);
     fn ask_done(&self) -> bool;
-    fn set_sharing(&self, on: bool, cx: &mut App);
+    fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App);
+    fn open_feedback(&self, cx: &mut App);
+    fn whats_sent(&self, cx: &mut App);
     fn dismiss_ask(&self, cx: &mut App);
 }
 

@@ -1,323 +1,663 @@
-//! The diagnostics client (telemetry/client.ts): local consent and a bounded queue, sent by the native transport.
-//! Tests stay local; opt-out cancels requests and removes both the identity and queued records immediately.
-
-use std::cell::RefCell;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use crate::platform::services;
-use bay_runtime::telemetry::{Client, Event, QUEUE_DOC, STATE_DOC};
-pub use bay_runtime::telemetry::{SHARING_SUMMARY, SHARING_TITLE};
+//! UI-thread coordination for diagnostics. Only the native adapter starts HTTP.
+//! A single writer orders durable consent changes, queue snapshots, and quit.
+use crate::{
+    diagnostics,
+    platform::{about, net},
+};
+use bay_runtime::telemetry::{
+    self as runtime, Client, DAILY_DOC, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids,
+    keys,
+};
 use gpui::App;
 use serde_json::{Value, json};
+use std::{cell::RefCell, path::PathBuf, time::Instant};
+
+struct Launch {
+    period: Option<runtime::Consent>,
+    previous: &'static str,
+    previous_at: Option<f64>,
+    previous_version: Option<String>,
+    engine_match: Option<bool>,
+}
 
 struct Telemetry {
     client: Client,
+    daily: Daily,
+    worker: Worker,
     resource: Value,
-    launched_at: f64,
-    counts_at: f64,
+    launch: Option<Launch>,
+    launched_at: Instant,
+    watch_clock: Instant,
+    summary_at: Instant,
     last_pane: Option<String>,
-    request: Option<(u64, crate::platform::net::RequestToken)>,
+    observed: Option<[usize; 3]>,
+    opened: [usize; 3],
+    request: Option<(u64, net::RequestToken)>,
+    daily_request: Option<net::RequestToken>,
+    dirty_since: Option<Instant>,
+    last_save: Instant,
     error: Option<String>,
+    requests: u64,
+    dry_runs: u64,
 }
 
 thread_local! {
-    static CLIENT: RefCell<Option<Telemetry>> = const { RefCell::new(None) };
+    static CLIENT:RefCell<Option<Telemetry>>=const {RefCell::new(None)};
 }
 
 fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0., |d| d.as_millis() as f64)
+    chrono::Utc::now().timestamp_millis() as f64
 }
-
-fn dir() -> Option<bay_state::DataDir> {
-    crate::app::data_dir()
-}
-
 fn identity() -> String {
-    services::ask("telemetry.id", &json!({}))
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
+    runtime::identity(now())
 }
 
 fn isolated() -> bool {
-    !crate::app::DATA_DIR_CHOSEN.load(std::sync::atomic::Ordering::Relaxed)
+    let explicit = std::env::var_os("BAY_DATA_DIR").is_some_and(|s| !s.is_empty());
+    let chosen = cfg!(target_os = "macos")
+        && crate::app::DATA_DIR_CHOSEN.load(std::sync::atomic::Ordering::Relaxed);
+    explicit && !chosen
+}
+
+fn development() -> bool {
+    cfg!(debug_assertions)
         || std::env::var("BAY_BACKGROUND").as_deref() == Ok("1")
+        || (cfg!(target_os = "macos") && option_env!("BAY_DISTRIBUTION") != Some("1"))
 }
 
-fn persist() {
-    let docs = CLIENT.with_borrow(|c| {
-        c.as_ref()
-            .map(|c| (c.client.documents(), c.client.saved.sharing))
-    });
-    let Some(((state, queue), sharing)) = docs else {
-        return;
+pub fn endpoint() -> Option<String> {
+    runtime::collector(
+        development(),
+        isolated(),
+        std::env::var("BAY_TEST_TELEMETRY_ENDPOINT").ok().as_deref(),
+    )
+}
+
+fn resource() -> Value {
+    let version =
+        about::version().unwrap_or_else(|| option_env!("BAY_VERSION").unwrap_or("0").into());
+    let os = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        _ => "Linux",
     };
-    let Some(dir) = dir() else { return };
-    // Consent is written first: an interrupted opt-out must never replay the old queue next launch.
-    if let Err(error) = bay_runtime::telemetry::write_consent(&dir, &state, sharing) {
-        CLIENT.with_borrow_mut(|client| {
-            if let Some(client) = client.as_mut() {
-                client.client.set_sharing(false, String::new(), now());
-                client.error = Some("The sharing choice couldn't be saved. Sharing has stopped for this session. Check the data folder and available disk space before restarting Bay.".to_owned());
-            }
-        });
-        cancel_request();
-        let off = CLIENT.with_borrow(|client| client.as_ref().map(|c| c.client.documents()));
-        if let Some((off, empty)) = off {
-            let _ = bay_runtime::telemetry::write_consent(&dir, &off, false);
-            let _ = dir.write(QUEUE_DOC, &empty);
-        }
-        eprintln!("bay: telemetry consent couldn't be saved: {error}");
-        return;
-    }
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.error = None;
-        }
-    });
-    if let Err(error) = dir.write(QUEUE_DOC, &queue) {
-        eprintln!("bay: telemetry queue couldn't be saved: {error}");
-    }
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        a => a,
+    };
+    json!({"service.name":"bay-desktop","$app_version":version,
+        "$app_build":option_env!("BAY_BUILD").unwrap_or("0"),"channel":option_env!("BAY_UPDATE_CHANNEL").unwrap_or("stable"),
+        "$os":os,"$os_version":crate::platform::diagnostics::os_version(),"arch":arch,
+        "$environment":if isolated(){"test"}else if development(){"dev"}else{"production"},
+        "$lib":"bay-telemetry","$geoip_disable":true,"$process_person_profile":false})
 }
 
-pub fn error() -> Option<String> {
-    CLIENT.with_borrow(|client| client.as_ref().and_then(|c| c.error.clone()))
+impl Telemetry {
+    fn dirty(&mut self) {
+        self.dirty_since.get_or_insert_with(Instant::now);
+    }
+    fn record(&mut self, event: &str, props: Value) {
+        if self.client.sealed() {
+            return;
+        }
+        self.client.record(event, props, identity(), now());
+        self.dirty();
+    }
+    fn save(&mut self, blocking: bool, reset: bool) {
+        if self.client.sealed() {
+            return;
+        }
+        let result = self.worker.save(
+            &mut self.client,
+            &self.daily,
+            now(),
+            reset,
+            blocking.then(runtime::deadline),
+        );
+        if result
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+        {
+            self.dirty();
+            return;
+        }
+        if result.is_err() {
+            self.client.set_sharing(false, String::new(), now());
+            self.error=Some("Sharing stopped because the choice could not be saved. Check your data folder and free disk space.".to_owned());
+            let _ = self.worker.save(
+                &mut self.client,
+                &self.daily,
+                now(),
+                false,
+                Some(runtime::deadline()),
+            );
+        } else if blocking {
+            self.error = None;
+        }
+        self.last_save = Instant::now();
+        self.dirty_since = None;
+    }
+    fn clear_period(&mut self) {
+        self.last_pane = None;
+        self.observed = None;
+        self.opened = [0; 3];
+        self.summary_at = Instant::now();
+        self.launched_at = Instant::now();
+        self.launch = None;
+    }
+    fn observe(&mut self, b: &bay_state::Browser) {
+        let sizes = [b.tabs.len(), b.windows.len(), b.spaces.len()];
+        if let Some(previous) = self.observed.replace(sizes) {
+            for (i, n) in sizes.into_iter().enumerate() {
+                self.opened[i] += n.saturating_sub(previous[i]);
+            }
+        }
+        let today = ids::day(now());
+        if self.client.saved.settings_day.as_ref() != Some(&today) {
+            self.record("settings_snapshot",json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2]}));
+            self.client.saved.settings_day = Some(today);
+        }
+    }
+    fn summarize(&mut self, force: bool) {
+        let mut counts = diagnostics::counts();
+        for (key, n) in ["tabs_opened", "windows_opened", "spaces_opened"]
+            .into_iter()
+            .zip(std::mem::take(&mut self.opened))
+        {
+            if n > 0 {
+                counts[key] = json!(n);
+            }
+        }
+        if force || counts.as_object().is_some_and(|m| !m.is_empty()) {
+            counts["period_minutes"] = json!(self.summary_at.elapsed().as_secs() / 60);
+            self.record("usage_counts", counts);
+        }
+        self.summary_at = Instant::now();
+        let mut perf = diagnostics::performance();
+        let stats = std::mem::take(&mut self.client.stats);
+        for (field, n) in [
+            ("pipe_posts", stats.posts),
+            ("pipe_failed_posts", stats.failed_posts),
+            ("pipe_bytes_posted", stats.bytes_posted),
+            ("pipe_queue_bytes", self.client.documents().1.len() as u64),
+            ("pipe_lines", stats.local_lines),
+            ("pipe_bytes", stats.local_bytes),
+        ] {
+            if n > 0 {
+                perf[field] = json!(n);
+            }
+        }
+        if perf.as_object().is_some_and(|m| !m.is_empty()) {
+            self.record("perf_summary", perf);
+        }
+    }
 }
 
 pub fn start() {
     if CLIENT.with_borrow(Option::is_some) {
         return;
     }
-    let dir = dir();
-    let state = dir.as_ref().and_then(|d| d.read(STATE_DOC).ok().flatten());
-    let queue = dir.as_ref().and_then(|d| d.read(QUEUE_DOC).ok().flatten());
-    let mut client = Client::read(state.as_deref(), queue.as_deref());
-    let previous = if client.saved.session_open {
-        "unclean"
-    } else if client.saved.last_version.is_some() {
-        "clean"
-    } else {
-        "first"
+    let Some(dir) = crate::app::data_dir() else {
+        return;
     };
-    let mut resource = services::ask("telemetry.info", &json!({}));
-    if let Some(resource) = resource.as_object_mut() {
-        resource.insert(
-            "$environment".into(),
-            json!(if isolated() {
-                "test"
-            } else if cfg!(debug_assertions) {
-                "dev"
-            } else {
-                "production"
-            }),
-        );
-    }
+    let read = |name| runtime::read(&dir, name);
+    let mut client = Client::read(read(STATE_DOC).as_deref(), read(QUEUE_DOC).as_deref());
     let now = now();
-    if client.saved.sharing {
-        client.capture(Event::Launched { previous }, identity(), now);
-    }
-    client.saved.session_open = client.saved.sharing;
-    client.saved.last_version = resource
-        .get("$app_version")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    // An unchanged opt-out has no launch event or open session to persist.
-    // Still rewrite stale identity/queue data or a changed app version.
-    let needs_write = client.saved.sharing || {
-        let (saved, empty) = client.documents();
-        state.as_ref() != Some(&saved) || queue.as_ref() != Some(&empty)
+    client.expire_watch(now, 0.);
+    let resource = resource();
+    let previous = client.saved.previous_session();
+    let previous_at = client.saved.last_launch_at;
+    client.start_session(runtime::identity(now), now);
+    let launch = Some(Launch {
+        period: client.consent(),
+        previous,
+        previous_at,
+        previous_version: client.saved.last_version.clone(),
+        engine_match: None,
+    });
+    client.saved.last_version = resource["$app_version"].as_str().map(str::to_owned);
+    client.saved.last_build = resource["$app_build"].as_str().map(str::to_owned);
+    let daily = Daily::read(read(DAILY_DOC).as_deref(), now, random_jitter());
+    let Ok(worker) = Worker::start(dir) else {
+        return;
     };
+    let at = Instant::now();
     CLIENT.set(Some(Telemetry {
         client,
+        daily,
+        worker,
         resource,
-        launched_at: now,
-        counts_at: now,
+        launch,
+        launched_at: at,
+        summary_at: at,
+        watch_clock: at,
         last_pane: None,
+        observed: None,
+        opened: [0; 3],
         request: None,
+        daily_request: None,
+        dirty_since: Some(at),
+        last_save: at,
         error: None,
+        requests: 0,
+        dry_runs: 0,
     }));
-    if needs_write {
-        persist();
-    }
+    notify_period();
+    about::engine_info(|info| {
+        if let Some(info) = info
+            && let Some(version) = info["chromiumVersion"].as_str()
+            && version.len() <= 48
+            && version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            change(|c| {
+                c.resource["engine_version"] = json!(version);
+                if let Some(launch) = c.launch.as_mut() {
+                    launch.engine_match = info["engine"]
+                        .as_str()
+                        .map(|name| name.eq_ignore_ascii_case("nncore"));
+                }
+            });
+        }
+    });
+    change(|c| c.save(false, false));
 }
 
+fn random_jitter() -> u32 {
+    let seed = identity();
+    u32::from_str_radix(seed.get(28..).unwrap_or_default(), 16).unwrap_or_default() % 300_000
+}
+
+fn change(f: impl FnOnce(&mut Telemetry)) {
+    CLIENT.with_borrow_mut(|c| {
+        if let Some(c) = c {
+            f(c);
+        }
+    });
+}
+fn notify_period() {
+    let cursor = CLIENT.with_borrow(|c| c.as_ref().map_or(0., |c| c.client.saved.crash_cursor));
+    diagnostics::period_changed(epoch(), cursor);
+}
+
+pub fn set_crash_cursor(ms: f64) {
+    change(|c| {
+        c.client.saved.crash_cursor = ms;
+        c.dirty();
+    });
+}
+pub fn epoch() -> Option<u64> {
+    CLIENT.with_borrow(|c| c.as_ref()?.client.consent().map(|p| p.epoch))
+}
+pub fn choice_epoch() -> u64 {
+    CLIENT.with_borrow(|c| c.as_ref().map_or(0, |c| c.client.saved.epoch))
+}
 pub fn sharing() -> bool {
-    CLIENT.with_borrow(|client| client.as_ref().is_some_and(|c| c.client.saved.sharing))
+    epoch().is_some()
+}
+pub fn error() -> Option<String> {
+    CLIENT.with_borrow(|c| c.as_ref()?.error.clone())
+}
+pub fn install_id() -> Option<String> {
+    CLIENT.with_borrow(|c| c.as_ref()?.client.saved.install_id.clone())
+}
+
+pub fn report_id() -> Option<String> {
+    if install_id().is_none() {
+        change(|c| {
+            c.client.reset_id(identity(), identity(), now());
+            c.save(true, false);
+        });
+        notify_period();
+    }
+    install_id()
 }
 
 pub fn ask_done() -> bool {
-    CLIENT.with_borrow(|client| {
-        client.as_ref().is_some_and(|c| {
+    CLIENT.with_borrow(|c| {
+        c.as_ref().is_some_and(|c| {
             c.client.saved.ask_done_at.is_some() || c.client.saved.decided_at.is_some()
         })
     })
 }
-
-pub fn set_sharing(on: bool, cx: &mut App) {
+pub fn dismiss_ask(cx: &mut App) {
     start();
-    let id = if on { identity() } else { String::new() };
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.client.set_sharing(on, id, now());
-        }
+    change(|c| {
+        c.client.saved.ask_done_at.get_or_insert_with(now);
+        c.save(true, false);
     });
+    cx.refresh_windows();
+}
+pub fn set_sharing_from(on: bool, source: &str, cx: &mut App) {
+    start();
     cancel_request();
-    persist();
+    change(|c| {
+        let changed = on != c.client.saved.sharing;
+        c.client.set_sharing(on, identity(), now());
+        if changed {
+            let mut fields = json!({"source":source});
+            if source == "ask" {
+                fields["ask_place"] = json!("new_tab");
+                fields["ask_shown_tabs"] = json!(crate::new_tab::ask_shown_tabs(cx));
+            }
+            c.clear_period();
+            c.client.saved.session_id = Some(identity());
+            c.record(
+                if on {
+                    "sharing_turned_on"
+                } else {
+                    "sharing_turned_off"
+                },
+                fields,
+            );
+        }
+        c.save(true, false);
+    });
+    notify_period();
     cx.refresh_windows();
 }
 
-pub fn dismiss_ask(cx: &mut App) {
+pub fn reset_id(cx: &mut App) {
+    cancel_request();
+    change(|c| {
+        let shared = c.client.saved.sharing;
+        c.client.reset_id(identity(), identity(), now());
+        c.clear_period();
+        if shared && c.client.saved.sharing {
+            c.record("anonymous_id_reset", json!({}));
+        }
+        c.save(true, true);
+    });
+    notify_period();
+    cx.refresh_windows();
+}
+
+pub fn start_watch(report: &str, cx: &mut App) {
     start();
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.client.saved.ask_done_at.get_or_insert_with(now);
+    let previous = epoch();
+    change(|c| {
+        if !c.client.start_watch(report, identity(), now()) {
+            return;
+        }
+        c.watch_clock = Instant::now();
+        if previous.is_none() {
+            c.clear_period();
+            c.client.saved.session_id = Some(identity());
+            c.record("sharing_turned_on", json!({"source":"watch"}));
+        }
+        c.record("watch_started", json!({"days":14}));
+        c.save(true, false);
+    });
+    if previous != epoch() {
+        notify_period();
+    }
+    cx.refresh_windows();
+}
+
+pub fn take_watch_ended_notice() -> bool {
+    CLIENT.with_borrow_mut(|c| {
+        c.as_mut().is_some_and(|c| {
+            if !std::mem::take(&mut c.client.saved.watch_ended_notice) {
+                return false;
+            }
+            c.dirty();
+            true
+        })
+    })
+}
+
+fn expire_watch() {
+    let mut ended = false;
+    change(|c| {
+        let elapsed = c.watch_clock.elapsed().as_secs_f64() * 1000.;
+        c.watch_clock = Instant::now();
+        if let Some(reason) = c.client.expire_watch(now(), elapsed) {
+            ended = true;
+            c.clear_period();
+            c.record("watch_ended", json!({"reason":reason}));
+            c.save(true, false);
         }
     });
-    persist();
-    cx.refresh_windows();
+    if ended {
+        cancel_request();
+        notify_period();
+    }
+}
+
+pub fn local_copy_dir() -> Option<PathBuf> {
+    change(|c| c.save(true, false));
+    Some(crate::app::data_dir()?.root().join("Telemetry/local"))
+}
+
+pub fn record(event: &str, props: Value) {
+    change(|c| c.record(event, props));
+}
+
+pub fn emit(event: &'static str, props: Value) {
+    record(event, props);
+    if event == "$exception" {
+        change(|c| c.save(true, false));
+    }
 }
 
 pub fn settings(section: &str) {
-    let changed = CLIENT.with_borrow_mut(|client| {
-        client.as_mut().is_some_and(|c| {
-            if c.last_pane.as_deref() == Some(section) {
-                return false;
-            }
+    change(|c| {
+        if c.last_pane.as_deref() != Some(section) {
             c.last_pane = Some(section.to_owned());
-            true
-        })
-    });
-    if changed {
-        capture(Event::Settings { section });
-    }
-}
-
-fn capture(event: Event<'_>) {
-    if !sharing() {
-        return;
-    }
-    let id = identity();
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.client.capture(event, id, now());
+            c.record("settings_section_opened", json!({"section":section}));
         }
     });
-    persist();
-}
-
-pub fn tick(b: &bay_state::Browser) {
-    if !sharing() {
-        return;
-    }
-    let now = now();
-    let counts = CLIENT.with_borrow_mut(|client| {
-        client.as_mut().is_some_and(|client| {
-            if now < client.counts_at {
-                return false;
-            }
-            client.counts_at = now + 60. * 60_000.;
-            true
-        })
-    });
-    if counts {
-        capture(Event::Counts {
-            tabs: b.tabs.len(),
-            windows: b.windows.len(),
-            spaces: b.spaces.len(),
-        });
-    }
-    let override_url = std::env::var("BAY_TELEMETRY_URL").ok();
-    let Some(url) = bay_runtime::telemetry::collector(
-        cfg!(debug_assertions),
-        isolated(),
-        std::env::var("BAY_TELEMETRY").as_deref() == Ok("1"),
-        override_url.as_deref(),
-    ) else {
-        return;
-    };
-    let delivery = CLIENT.with_borrow_mut(|client| {
-        let client = client.as_mut()?;
-        client.client.prepare(now, &client.resource)
-    });
-    let Some(delivery) = delivery else { return };
-    let args = json!({"url": url, "method": "POST", "headers": [["Content-Type", "application/json"]], "body": delivery.body.to_string(), "redirects": false, "maxResponseBytes": 65_536});
-    let generation = delivery.generation;
-    let token = crate::platform::net::request_cancellable(&args.to_string(), move |answer| {
-        let answer = answer
-            .and_then(|answer| serde_json::from_str::<Value>(&answer).ok())
-            .unwrap_or_default();
-        let status = answer
-            .get("status")
-            .and_then(Value::as_u64)
-            .and_then(|s| u16::try_from(s).ok())
-            .unwrap_or(0);
-        CLIENT.with_borrow_mut(|client| {
-            if let Some(client) = client.as_mut() {
-                if client
-                    .request
-                    .is_some_and(|(generation, _)| generation == delivery.generation)
-                {
-                    client.request = None;
-                }
-                client.client.completed(&delivery, status, self::now());
-            }
-        });
-        persist();
-    });
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.request = Some((generation, token));
-        }
-    });
-}
-
-pub fn prepare_quit() {
-    let minutes = CLIENT.with_borrow(|client| {
-        client.as_ref().map_or(0, |c| {
-            ((now() - c.launched_at) / 60_000.).max(0.).round() as u64
-        })
-    });
-    capture(Event::Ended { minutes });
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.client.saved.session_open = false;
-        }
-    });
-    cancel_request();
-    persist();
-}
-
-pub fn describe() -> Value {
-    json!({"sharing": sharing(), "askDone": ask_done(), "title": SHARING_TITLE, "summary": SHARING_SUMMARY, "error": error()})
-}
-
-pub fn resume_after_quit() {
-    CLIENT.with_borrow_mut(|client| {
-        if let Some(client) = client.as_mut() {
-            client.client.saved.session_open = client.client.saved.sharing;
-        }
-    });
-    persist();
-}
-
-/// The scratch harness can exercise consent without reaching a real collector.
-pub fn dev(request: &Value, cx: &mut App) {
-    match request.get("do").and_then(Value::as_str) {
-        Some("share") => set_sharing(
-            request.get("on").and_then(Value::as_bool).unwrap_or(false),
-            cx,
-        ),
-        Some("dismiss") => dismiss_ask(cx),
-        _ => {}
-    }
 }
 
 fn cancel_request() {
-    let token =
-        CLIENT.with_borrow_mut(|client| client.as_mut().and_then(|client| client.request.take()));
+    let token = CLIENT.with_borrow_mut(|c| {
+        let c = c.as_mut()?;
+        c.client.cancel();
+        c.request.take()
+    });
     if let Some((_, token)) = token {
-        crate::platform::net::cancel_request(token);
+        net::cancel_request(token);
+    }
+}
+
+fn post(body: &Value, done: impl FnOnce(u16) + 'static) -> Option<net::RequestToken> {
+    let Some(url) = endpoint() else {
+        change(|c| c.dry_runs += 1);
+        done(200);
+        return None;
+    };
+    let args = json!({"url":url,"method":"POST","headers":[["Content-Type","application/json"],["X-Bay-Key",keys::DESKTOP]],"body":body.to_string(),"redirects":false,"anonymous":true,"maxResponseBytes":65_536});
+    change(|c| c.requests += 1);
+    Some(net::request_cancellable(&args.to_string(), move |reply| {
+        let status = reply
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v["status"].as_u64())
+            .and_then(|s| u16::try_from(s).ok())
+            .unwrap_or(0);
+        done(status);
+    }))
+}
+
+fn deliver() {
+    let delivery = CLIENT.with_borrow_mut(|c| {
+        let c = c.as_mut()?;
+        c.client.prepare(now(), &c.resource)
+    });
+    if let Some(delivery) = delivery {
+        let generation = delivery.generation;
+        let body = delivery.body.clone();
+        let token = post(&body, move |status| complete(delivery, status));
+        change(|c| c.request = token.map(|t| (generation, t)));
+    }
+    let daily = CLIENT.with_borrow_mut(|c| {
+        let c = c.as_mut()?;
+        let now = now();
+        if !c.daily.due(now) {
+            return None;
+        }
+        let body = c.daily.prepare(now, runtime::identity(now), &c.resource)?;
+        c.save(false, false);
+        Some(body)
+    });
+    if let Some(body) = daily {
+        let token = post(&body, |status| {
+            change(|c| {
+                if c.client.sealed() {
+                    return;
+                }
+                c.daily_request = None;
+                c.daily.completed(status, now());
+                c.dirty();
+            })
+        });
+        change(|c| c.daily_request = token);
+    }
+}
+
+fn complete(delivery: Delivery, status: u16) {
+    change(|c| {
+        if c.client.sealed()
+            || c.request
+                .is_some_and(|(generation, _)| generation != delivery.generation)
+        {
+            return;
+        }
+        c.request = None;
+        c.client.completed(&delivery, status, now());
+        c.dirty();
+    });
+}
+
+pub fn tick(b: &bay_state::Browser) {
+    if CLIENT.with_borrow(|c| c.as_ref().is_none_or(|c| c.client.sealed())) {
+        return;
+    }
+    expire_watch();
+    diagnostics::tick();
+    let mut failure = false;
+    change(|c| {
+        if c.worker.error().is_some() {
+            c.client.set_sharing(false, String::new(), now());
+            c.save(true, false);
+            c.error = Some("Sharing stopped because diagnostics could not be saved.".into());
+            failure = true;
+        }
+        if diagnostics::painted()
+            && let Some(launch) = c.launch.take()
+            && launch.period == c.client.consent()
+        {
+            let mut props = diagnostics::launch();
+            props["previous_session"] = json!(launch.previous);
+            if let Some(matched) = launch.engine_match {
+                props["engine_match"] = json!(matched);
+            }
+            if launch.previous == "unclean"
+                && let Some(previous_at) = launch.previous_at
+                && let Some(boot) = crate::platform::diagnostics::boot_time_ms()
+            {
+                props["rebooted_since"] = json!(boot > previous_at);
+            }
+            // Chromium-hosted builds supply version facts asynchronously.
+            if let Some(version) = about::version() {
+                c.resource["$app_version"] = json!(version);
+                c.client.saved.last_version = Some(version);
+            }
+            if props["memory_gb"] == 0 {
+                props["memory_gb"] = json!(crate::platform::diagnostics::physical_memory_gb());
+            }
+            c.record("app_launched", props);
+            if let Some(version) = launch.previous_version
+                && version != "0"
+                && c.client
+                    .saved
+                    .last_version
+                    .as_deref()
+                    .is_some_and(|v| v != "0" && version != v)
+            {
+                c.record("app_updated", json!({"from_version":version}));
+            }
+        }
+        c.observe(b);
+        if c.summary_at.elapsed().as_secs() >= 21_600 {
+            c.summarize(false);
+        }
+        if c.dirty_since.is_some_and(|t| t.elapsed().as_secs() >= 2)
+            || c.last_save.elapsed().as_secs() >= 3600
+        {
+            c.save(false, false);
+        }
+    });
+    if failure {
+        cancel_request();
+        notify_period();
+    }
+    deliver();
+}
+
+pub fn prepare_quit() {
+    expire_watch();
+    diagnostics::flush();
+    cancel_request();
+    let daily = CLIENT.with_borrow_mut(|c| c.as_mut()?.daily_request.take());
+    if let Some(token) = daily {
+        net::cancel_request(token);
+    }
+    change(|c| {
+        c.daily.completed(0, now());
+        c.summarize(false);
+        c.record(
+            "app_session_ended",
+            json!({"duration_minutes":c.launched_at.elapsed().as_secs()/60}),
+        );
+        c.client.saved.session_open = false;
+        c.client.saved.last_quit_at = Some(now());
+        if let Err(error) = c
+            .worker
+            .seal_by(&mut c.client, &c.daily, now(), runtime::deadline())
+        {
+            eprintln!("bay: could not save diagnostics at quit: {error}");
+        }
+    });
+}
+
+pub fn resume_after_quit() {
+    change(|c| {
+        c.worker.resume(&mut c.client);
+        c.client.saved.session_open = c.client.saved.sharing;
+        c.save(false, false);
+    });
+    notify_period();
+}
+
+pub fn describe() -> Value {
+    let mut state = json!({"sharing":sharing(),"askDone":ask_done(),"title":runtime::SHARING_TITLE,"summary":runtime::SHARING_SUMMARY,"error":error()});
+    CLIENT.with_borrow(|c| {
+        if let Some(c) = c {
+            state["queued"] = json!(c.client.queued());
+            state["dropped_while_off"] = json!(c.client.dropped_while_off);
+            state["requests"] = json!(c.requests);
+            state["dry_runs"] = json!(c.dry_runs);
+        }
+    });
+    state
+}
+
+pub fn dev(request: &Value, cx: &mut App) {
+    if !isolated() {
+        return;
+    }
+    match request.get("do").and_then(Value::as_str) {
+        Some("share") => set_sharing_from(request["on"].as_bool().unwrap_or(false), "settings", cx),
+        Some("dismiss") => dismiss_ask(cx),
+        Some("freeze") => diagnostics::force_freeze(),
+        Some("flush") => {
+            change(|c| {
+                c.summarize(true);
+                c.client.flush(now());
+                c.save(true, false);
+            });
+            deliver();
+        }
+        _ => {}
     }
 }

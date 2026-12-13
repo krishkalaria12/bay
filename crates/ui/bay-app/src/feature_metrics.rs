@@ -1,0 +1,89 @@
+//! Successful UI transitions and asynchronous feature outcomes. Callers keep
+//! profile, page and extension identifiers local to the feature that owns them.
+use crate::{diagnostics::hit, telemetry};
+use bay_state::{
+    Browser,
+    store::{OpenPane, PaneRefused},
+};
+use serde_json::json;
+
+pub fn split(
+    b: &mut Browser,
+    source: &'static str,
+    window: &str,
+    pane: OpenPane,
+) -> Result<(String, String), PaneRefused> {
+    let result = b.open_split_pane(window, pane)?;
+    if source != "command" {
+        hit("splits_opened");
+    }
+    telemetry::record("split_view_opened", json!({"source":source}));
+    Ok(result)
+}
+
+pub fn switch(b: &mut Browser, source: &'static str, window: &str, space: &str) {
+    let different = b.windows.get(window).is_some_and(|w| w.space_id != space);
+    b.switch_space(window, space);
+    if different && b.windows.get(window).is_some_and(|w| w.space_id == space) {
+        if source != "command" {
+            hit("spaces_switched");
+        }
+        telemetry::record("space_switched", json!({"source":source}));
+    }
+}
+
+pub fn sync_changed(period: Option<u64>, enabled: bool) {
+    if period.is_some() && telemetry::epoch() == period {
+        if enabled {
+            hit("sync_enabled");
+        } else {
+            hit("sync_disabled");
+        }
+        telemetry::record("sync_toggled", json!({"enabled":enabled}));
+    }
+}
+
+pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
+    use bay_host::FeatureOutcome::*;
+    if period.is_none() || telemetry::epoch() != period {
+        return;
+    }
+    match outcome {
+        ExtensionInstalled { unpacked, success } => {
+            if !success {
+                hit("extension_install_failed");
+            }
+            telemetry::record(
+                "extension_installed",
+                json!({"kind":if unpacked{"unpacked"}else{"store"},"success":success}),
+            );
+        }
+        ExtensionsLoaded(count) => telemetry::record("extensions_loaded", json!({"count":count})),
+        Translated(success) => {
+            if !success {
+                hit("translations_failed");
+            }
+            telemetry::record("translate_finished", json!({"success":success}));
+        }
+        Imported { kind, success } => {
+            if !success {
+                hit("imports_failed");
+            }
+            telemetry::record("browser_import", json!({"kind":kind,"success":success}));
+        }
+    }
+}
+
+pub fn new_folder(
+    b: &mut Browser,
+    window: &str,
+    tabs: &[String],
+    name: &str,
+    parent: Option<&str>,
+    space: Option<&str>,
+    before: Option<&str>,
+) -> Option<String> {
+    let id = b.new_pinned_folder(window, tabs, name, parent, space, before)?;
+    hit("folders_created");
+    Some(id)
+}

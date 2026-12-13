@@ -418,7 +418,7 @@
     "id": "privacy.diagnostics",
     "pane": "privacy",
     "title": "Crash reports and usage",
-    "words": "diagnostics analytics telemetry"
+    "words": "diagnostics analytics telemetry sharing what's sent view my data local copy anonymous ID reset export"
   },
   {
     "id": "extensions.chromeWebStore",

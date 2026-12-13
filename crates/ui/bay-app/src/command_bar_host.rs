@@ -5,6 +5,9 @@ use bay_runtime::bar_actions::BarAction;
 use gpui::App;
 
 impl CommandBarHost for ShellHost {
+    fn query_timing(&self, started: bool) {
+        crate::diagnostics::omnibox(started);
+    }
     fn revision(&self, cx: &App) -> u64 {
         self.0.read(cx).revision()
     }

@@ -271,11 +271,15 @@ fn phrase_sheet(
                 *busy = true;
                 *error = None;
             }
+            let period = crate::telemetry::epoch().filter(|_| !crate::sync::ui().enabled);
             answered(
                 handle.enter_phrase(&folder, &text),
                 cx,
-                |view, outcome, _| match crate::sync::phrase_message(&outcome) {
-                    None if outcome == PhraseOutcome::Ok => view.slot::<SyncPane>().sheet = None,
+                move |view, outcome, _| match crate::sync::phrase_message(&outcome) {
+                    None if outcome == PhraseOutcome::Ok => {
+                        crate::feature_metrics::sync_changed(period, true);
+                        view.slot::<SyncPane>().sheet = None
+                    }
                     message => {
                         if let Some(SyncSheet::Phrase { busy, error, .. }) =
                             view.slot::<SyncPane>().sheet.as_mut()
@@ -777,7 +781,9 @@ pub(super) fn finish_stop(
     if let Some(SyncSheet::Delete { busy, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
         *busy = true;
     }
-    answered(handle.stop(delete), cx, |view, (), _| {
+    let period = crate::telemetry::epoch();
+    answered(handle.stop(delete), cx, move |view, (), _| {
+        crate::feature_metrics::sync_changed(period, false);
         view.slot::<SyncPane>().sheet = None
     });
 }

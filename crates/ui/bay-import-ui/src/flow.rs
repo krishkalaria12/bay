@@ -51,6 +51,7 @@ pub struct ImportFlow {
     choice: u64,
     job: String,
     ready_job: Option<String>,
+    sharing_period: Option<u64>,
     pub(super) locked: Vec<Locked>,
     dia: DiaTabs,
 }
@@ -83,6 +84,7 @@ impl ImportFlow {
             choice: 0,
             job: String::new(),
             ready_job: None,
+            sharing_period: None,
             locked: Vec::new(),
             dia: DiaTabs::default(),
         };
@@ -223,6 +225,7 @@ impl ImportFlow {
             return;
         };
         self.prepare_job();
+        self.sharing_period = self.host.sharing_period();
         self.unlocking = true;
         let cancel = self.cancel.clone();
         let choice = self.choice;
@@ -246,6 +249,7 @@ impl ImportFlow {
                     #[cfg(any(target_os = "windows", target_os = "linux"))]
                     let error = result["error"].as_str().map(str::to_owned).unwrap_or(error);
                     flow.error = Some(error);
+                    flow.report_import();
                     cx.notify();
                 }
             });
@@ -336,8 +340,28 @@ impl ImportFlow {
         run::start(self, kinds, cx);
     }
 
+    fn report_import(&mut self) {
+        let kind = match self.source.as_ref().map(|source| source.id.as_str()) {
+            Some("chrome") => "chrome",
+            Some("arc") => "arc",
+            Some("chromium") => "chromium",
+            Some("edge") => "edge",
+            Some("brave") => "brave",
+            Some("firefox") => "firefox",
+            Some("safari") => "safari",
+            Some("vivaldi") => "vivaldi",
+            _ => "other",
+        };
+        let success = self.error.is_none() && self.failures.is_empty() && self.locked.is_empty();
+        self.host.finished(
+            self.sharing_period.take(),
+            bay_host::FeatureOutcome::Imported { kind, success },
+        );
+    }
+
     /// The finished list stays a moment before the summary.
     fn finish(&mut self, cx: &mut Context<Self>) {
+        self.report_import();
         let job = self.job.clone();
         let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| {

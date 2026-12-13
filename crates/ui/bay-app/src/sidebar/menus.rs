@@ -500,7 +500,9 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                         b.duplicate_tab(&tab);
                     }
                     "split" => {
-                        let _ = b.open_split_pane(
+                        let _ = crate::feature_metrics::split(
+                            b,
+                            "sidebar",
                             w,
                             OpenPane {
                                 tab_id: Some(tab.clone()),
@@ -528,7 +530,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
 /// Rows into a folder, or a new one made for them (named "New Folder").
 fn into_folder(b: &mut Browser, window_id: &str, ids: &[String], folder: &str) {
     if folder == "new" {
-        b.new_pinned_folder(window_id, ids, "New Folder", None, None, None);
+        crate::feature_metrics::new_folder(b, window_id, ids, "New Folder", None, None, None);
     } else {
         b.place_tabs(
             ids,
@@ -853,7 +855,15 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
                     ),
                     "resetIcon" => b.update_pinned_folder(&folder, None, Some(None), None),
                     "newFolder" => {
-                        b.new_pinned_folder(w, &[], "New Folder", Some(&folder), None, None);
+                        crate::feature_metrics::new_folder(
+                            b,
+                            w,
+                            &[],
+                            "New Folder",
+                            Some(&folder),
+                            None,
+                            None,
+                        );
                     }
                     "moveOut" => {
                         let grand = f
@@ -866,7 +876,15 @@ pub fn folder_menu(shell: &Entity<Shell>, window_id: &str, folder_id: &str, cx: 
                     other => {
                         if let Some(target) = other.strip_prefix("folder:") {
                             let parent = if target == "new" {
-                                b.new_pinned_folder(w, &[], "New Folder", None, None, None)
+                                crate::feature_metrics::new_folder(
+                                    b,
+                                    w,
+                                    &[],
+                                    "New Folder",
+                                    None,
+                                    None,
+                                    None,
+                                )
                             } else {
                                 Some(target.to_owned())
                             };
@@ -922,7 +940,9 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 );
             }
             if choice.starts_with("live:") {
-                update_store(shell, cx, |b| b.switch_space(window_id, space_id));
+                update_store(shell, cx, |b| {
+                    crate::feature_metrics::switch(b, "sidebar", window_id, space_id)
+                });
                 crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx);
                 return;
             }
@@ -945,8 +965,16 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             }
             edit(shell, window_id, cx, |b, w| {
                 if choice == "newFolder" {
-                    b.switch_space(w, &space);
-                    b.new_pinned_folder(w, &[], "New Folder", None, Some(&space), None);
+                    crate::feature_metrics::switch(b, "sidebar", w, &space);
+                    crate::feature_metrics::new_folder(
+                        b,
+                        w,
+                        &[],
+                        "New Folder",
+                        None,
+                        Some(&space),
+                        None,
+                    );
                 }
             });
         },
@@ -1025,7 +1053,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                     b.close_tabs(&all);
                 }
                 "newFolder" => {
-                    b.new_pinned_folder(w, &[], "New Folder", None, None, None);
+                    crate::feature_metrics::new_folder(b, w, &[], "New Folder", None, None, None);
                 }
                 _ => {}
             });

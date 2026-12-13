@@ -15,10 +15,34 @@ type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tabl
 
 | Host | When | Why |
 | --- | --- | --- |
-| baybrowser.in | Sharing a folder, split or Easel; sending diagnostics when you've turned sharing on; at launch and every six hours | Bay's website: shared links, the opt-in usage and error collector, and the signed list of features a release turned off (`switches.json`) |
+| baybrowser.in | Sharing a folder, split or Easel, at launch and every six hours | Shared links and the signed list of features a release turned off (`switches.json`) |
+| baybrowser.in/otel/v1/logs | When you enable sharing in Settings › Privacy, including a temporary 14-day follow-up | Crash and error diagnostics, performance, feature counts and selected settings. What’s Sent lists each category. |
+| baybrowser.in/otel/v1/logs | Once per active day, even with sharing off | A separate daily count with a fresh random ID, app version, channel, system, architecture and first-use, weekly and monthly flags. It carries no install or session ID. |
+| baybrowser.in/api/feedback | Only when you send a problem report | The report, optional contact and files you choose. If you share diagnostics, a report reference links them to this report for up to 14 days. |
 | bay.krishkalaria.in | Opening an old shared link | Bay's former website address, for links shared before the move |
 | github.com | Checking for updates | Bay's releases and its update feed (appcast) |
 | bay-sync.codewithkrish12.workers.dev | Syncing with your phone or another computer through the relay | Bay's sync relay: keeps your synced files, sealed on your device so the relay can't read them |
+
+### Diagnostics and problem reports
+
+Sharing starts off. The choice applies to this device. Turning it off clears pending diagnostics.
+The daily count continues. Shared diagnostics use a random install ID, which stays the same when you
+turn sharing off and on again. **Reset my anonymous ID** starts a new identity and session, clears
+queued events and deletes the local copy. It does not remove previously submitted reports.
+
+Bay keeps a local copy of diagnostic events for up to seven days or 8 MB, whichever comes first.
+**View My Data** in Settings › Privacy saves a ZIP to Downloads. You control that exported file.
+Automatic diagnostics exclude page addresses, page contents, passwords, searches and typed text.
+
+Bay uses Cloudflare Workers, D1 and R2. The service keeps ordinary events for 14 days on the free
+plan (30 days on a paid plan), crashes, freezes and logs for 90 days, and attachments for 180 days.
+Daily totals and submitted reports, including contact information you supply, are kept indefinitely.
+Review files before sending them. They can contain details that automatic diagnostics exclude.
+A public issue, if created, contains only the report reference and category.
+
+If sharing is off, choosing follow-up in Report a Problem enables it for up to 14 days.
+You can turn it off earlier in Settings › Privacy. If you already share diagnostics, sharing stays on
+after the follow-up ends, and new events stop carrying the report reference.
 
 ## Services you turn on or choose
 

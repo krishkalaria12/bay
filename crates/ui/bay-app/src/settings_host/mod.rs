@@ -85,6 +85,10 @@ impl SettingsHost for ShellHost {
         crate::prompts::dialog_overlay(SETTINGS, cx)
     }
 
+    fn observe_settings_frames(&self, window: &gpui::Window, cx: &App) {
+        crate::diagnostics::observe_frames(window, cx, None);
+    }
+
     fn window_closed(&self, cx: &mut App) {
         crate::prompts::window_gone(SETTINGS, cx);
     }
@@ -177,7 +181,23 @@ impl SettingsHost for ShellHost {
     }
 
     fn pane_shown(&self, pane: &str) {
+        match pane {
+            "plugins" => crate::diagnostics::hit("plugins_opened"),
+            "liveFolders" => crate::diagnostics::hit("live_folders_opened"),
+            "sync" => crate::diagnostics::hit("sync_opened"),
+            _ => {}
+        }
         crate::telemetry::settings(pane);
+    }
+
+    fn diagnostic_id(&self) -> Option<String> {
+        crate::telemetry::install_id()
+    }
+    fn reset_diagnostic_id(&self, cx: &mut App) {
+        crate::telemetry::reset_id(cx);
+    }
+    fn export_diagnostics(&self, cx: &mut App) {
+        crate::feedback::export(cx);
     }
 
     fn sharing_error(&self) -> Option<String> {
@@ -241,7 +261,8 @@ impl SettingsHost for ShellHost {
         theme: &Theme,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<AnyElement> {
-        sync::sync_sheet(view, theme, cx)
+        crate::feedback::sheet(view, theme, cx)
+            .or_else(|| sync::sync_sheet(view, theme, cx))
             .or_else(|| plugins::plugin_sheet(view, theme, cx))
             .or_else(|| live_folders::connect_sheet(view, theme, cx))
             .or_else(|| coding_agents::spaces_sheet(view, theme, cx))
@@ -254,7 +275,8 @@ impl SettingsHost for ShellHost {
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
     ) -> bool {
-        event.keystroke.key == "enter" && live_folders::on_return(view, window, cx)
+        (event.keystroke.key == "escape" && crate::feedback::dismiss(view, cx))
+            || (event.keystroke.key == "enter" && live_folders::on_return(view, window, cx))
     }
 
     fn closing(&self, view: &mut SettingsWindow, cx: &mut App) {
@@ -269,6 +291,7 @@ impl SettingsHost for ShellHost {
         let plugin = view
             .slot_ref::<PluginsPane>()
             .is_some_and(|p| p.sheet.is_some());
+        out.insert("feedback".into(), crate::feedback::describe(view));
         out.insert("liveSheet".into(), live.into());
         out.insert("pluginSheet".into(), plugin.into());
     }

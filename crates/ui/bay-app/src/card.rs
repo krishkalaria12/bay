@@ -224,7 +224,7 @@ pub fn render(
                     ..Default::default()
                 };
                 b.record_sidebar_edit(Some(&w), |b| {
-                    let _ = b.open_split_pane(&w, pane);
+                    let _ = crate::feature_metrics::split(b, "card", &w, pane);
                 });
             });
         })

@@ -181,13 +181,22 @@ impl Panel {
                 ),
                 Some("folder") => update_store(&shell, cx, |b| {
                     b.record_sidebar_edit(Some(&id), |b| {
-                        b.new_pinned_folder(&id, &[], "New Folder", None, None, None);
+                        crate::feature_metrics::new_folder(
+                            b,
+                            &id,
+                            &[],
+                            "New Folder",
+                            None,
+                            None,
+                            None,
+                        );
                     });
                 }),
                 Some("split") => {
                     let mut full = false;
                     update_store(&shell, cx, |b| {
-                        match b.open_split_pane(&id, OpenPane::default()) {
+                        match crate::feature_metrics::split(b, "sidebar", &id, OpenPane::default())
+                        {
                             Ok(_) => {}
                             Err(PaneRefused::Invalid) => b.open_new_tab_panel(&id, None),
                             Err(PaneRefused::Max) => full = true,

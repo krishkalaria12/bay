@@ -14,6 +14,12 @@ pub fn host(shell: &Entity<Shell>) -> Rc<dyn AppHost> {
 }
 
 impl AppHost for ShellHost {
+    fn sharing_period(&self) -> Option<u64> {
+        crate::telemetry::epoch()
+    }
+    fn finished(&self, period: Option<u64>, result: bay_host::FeatureOutcome) {
+        crate::feature_metrics::finished(period, result);
+    }
     fn store<'a>(&self, cx: &'a App) -> &'a Browser {
         &self.0.read(cx).store
     }
@@ -106,8 +112,18 @@ impl AppHost for ShellHost {
     fn ask_done(&self) -> bool {
         crate::telemetry::ask_done()
     }
-    fn set_sharing(&self, on: bool, cx: &mut App) {
-        crate::telemetry::set_sharing(on, cx)
+    fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App) {
+        crate::telemetry::set_sharing_from(on, source, cx)
+    }
+    fn open_feedback(&self, cx: &mut App) {
+        let host = crate::settings_host::host(&self.0, cx);
+        crate::settings::open_then(&host, Some("privacy"), None, cx, crate::feedback::open);
+    }
+    fn whats_sent(&self, cx: &mut App) {
+        let host = crate::settings_host::host(&self.0, cx);
+        crate::settings::open_then(&host, Some("privacy"), None, cx, |view, _, cx| {
+            view.whats_sent(cx)
+        });
     }
     fn dismiss_ask(&self, cx: &mut App) {
         crate::telemetry::dismiss_ask(cx)
