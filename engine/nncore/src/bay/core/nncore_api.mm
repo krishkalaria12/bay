@@ -119,6 +119,7 @@
 #include "bay/core/nn_desktop_capture.h"
 #include "bay/core/nn_devtools_call.h"
 #include "bay/core/nn_host_visibility.h"
+#include "bay/core/nn_preview_media.h"
 #include "bay/core/nn_picture_in_picture.h"
 #include "bay/core/nn_autofill_trigger.h"
 #include "base/trace_event/trace_config.h"
@@ -2291,6 +2292,10 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
   indicator->StopMediaCapturing(_contents,
                                 MediaStreamCaptureIndicator::MediaType::kDisplayMedia);
   return capturing;
+}
+
+- (void)parkPreview {
+  nncore::ParkPreview(_contents);
 }
 
 - (void)noteShownByHost:(BOOL)shown {

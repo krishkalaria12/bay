@@ -1821,6 +1821,10 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
 }
 
 - (void)mediaCommand:(NSString *)action seconds:(double)seconds {
+  if ([action isEqualToString:@"parkPreview"]) {
+    if ([_tab respondsToSelector:@selector(parkPreview)]) [_tab parkPreview];
+    return;
+  }
   [self callFrame:_nowPlayingFrame ?: @"" kind:@"media" json:JSONString(@{@"action" : action ?: @"", @"seconds" : @(seconds)})];
 }
 

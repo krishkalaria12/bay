@@ -639,6 +639,12 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func mediaCommand(_ action: String, seconds: Double) {
+    if action == "parkPreview" {
+      webView?.pauseAllMediaPlayback(completionHandler: nil)
+      webView?.stopCapture("camera")
+      webView?.stopCapture("microphone")
+      return
+    }
     let frame = nowPlayingFrame.flatMap { mediaFrames[$0] }
     runInWorld("window.__bay && window.__bay.media(\(Self.jsString(action)), \(seconds.isFinite ? seconds : 0))", frame: frame?.isMainFrame == true ? nil : frame)
   }

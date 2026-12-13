@@ -726,6 +726,8 @@ NNCORE_EXPORT
 // Chrome's "Stop sharing" for what this page is sharing (a tab, window or screen). NO if it
 // shares nothing.
 - (BOOL)stopCapture;
+// Relinquish all media and capture devices for a hidden temporary preview.
+- (void)parkPreview;
 // Chrome's automatic Picture in Picture takes (or took) this tab's switch away: the page
 // handles "enterpictureinpicture" and Chrome calls it, so the host must not as well.
 @property(readonly) BOOL autoPictureInPictureIsChromes;
