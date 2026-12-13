@@ -177,7 +177,7 @@ jobs:
           xcodebuild -version
       - uses: actions/cache@v6
         with:
-          path: target/nncore/prebuilt
+          path: ${{ runner.temp }}/bay-engine-cache
           key: engine-${{ env.TREE }}
       - name: Engine
         run: |

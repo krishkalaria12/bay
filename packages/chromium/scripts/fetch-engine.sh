@@ -8,6 +8,10 @@ root=$(cd "$here/../../.." && pwd)
 repo=krishkalaria12/bay
 table="$here/../prebuilt-engines.tsv"
 store="$root/target/nncore/prebuilt"
+# Cargo's cache can restore or prune target/ independently of the engine.
+if [[ "${GITHUB_ACTIONS:-}" = true ]]; then
+  store="${RUNNER_TEMP:?}/bay-engine-cache"
+fi
 name="Chromium Framework"
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -19,7 +23,11 @@ entry=$(awk -v t="$tree" '$1 == t { print; exit }' "$table" 2>/dev/null || true)
 read -r tree tag sha <<<"$entry"
 short=${tree:0:12}
 dest="$store/$short"
-if [ ! -f "$dest/.complete" ]; then
+valid_engine() {
+  local binary="$1/$name.framework/Versions/Current/$name"
+  [ -f "$binary" ] && lipo -verify_arch arm64 "$binary"
+}
+if [ ! -f "$dest/.complete" ] || ! valid_engine "$dest"; then
   file="NNCore-$short.tar.xz"
   url="https://github.com/$repo/releases/download/$tag/$file"
   tmp="$store/.tmp-$$"
@@ -29,7 +37,7 @@ if [ ! -f "$dest/.complete" ]; then
   curl -fL --retry 3 --progress-bar -o "$tmp/$file" "$url" || die "couldn't download $url"
   [ "$(shasum -a 256 "$tmp/$file" | awk '{ print $1 }')" = "$sha" ] || die "$file doesn't match its SHA-256 in prebuilt-engines.tsv"
   tar -xJf "$tmp/$file" -C "$tmp" || die "couldn't unpack $file"
-  [ -f "$tmp/$name.framework/Versions/Current/$name" ] || die "$file holds no $name.framework"
+  valid_engine "$tmp" || die "$file holds no arm64 $name.framework"
   rm -f "$tmp/$file"
   touch "$tmp/.complete"
   rm -rf "$dest"
