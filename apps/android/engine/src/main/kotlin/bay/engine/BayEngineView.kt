@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import org.bay.engine.BayEngine
 import org.bay.engine.BayTab
 import org.bay.engine.BayTabClient
+import org.chromium.content_public.browser.SurfaceInputTransferHandlerMap
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.suspendCoroutine
@@ -78,6 +79,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   })
 
   var pullToRefreshEnabled = true
+  var refreshBackground = android.graphics.Color.WHITE
 
   /** Swipe to navigate (C5): "anywhere" on the page, "edges", or "off". */
   var swipeMode = "edges"
@@ -274,8 +276,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   private fun destroyTab() {
     val closing = tab ?: return
-    tab = null
     gestures.cancel()
+    tab = null
     removeView(closing.view)
     closing.destroy()
     if (tabIsPrivate) BayEngineBackend.releasePrivateProfile()
@@ -337,6 +339,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   fun stop() {
+    gestures.abortRefresh()
     tab?.stop()
     emitState()
   }
@@ -556,6 +559,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private val client = object : BayTabClient {
     override fun onNavigationStateChanged() {
       val loading = tab?.isLoading == true
+      gestures.loadingChanged(loading)
       if (wasLoading && !loading) {
         rendererReloads = 0
         // A finished load is worth keeping, so a relaunch or a remounted tab gets its history back (B6).
@@ -566,6 +570,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
     override fun onMainFrameError(url: String, code: String, description: String) {
+      gestures.abortRefresh()
       emitState()
       emit(EngineEvent.Failure(url, code, description.ifEmpty { "The page couldn't be loaded." }))
     }
@@ -661,6 +666,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
     override fun onRendererGone(crashed: Boolean) {
+      gestures.abortRefresh()
       val url = tab?.url.orEmpty()
       // The system killed the page to reclaim memory; reopen it once before showing the error screen (B6).
       if (!crashed && rendererReloads < 1 && url.isNotEmpty()) {
@@ -712,7 +718,18 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     when (event.actionMasked) {
-      MotionEvent.ACTION_DOWN -> touching = true
+      MotionEvent.ACTION_DOWN -> {
+        touching = true
+        // On Android 15+ Chromium can hand the stream to Viz on DOWN, cancelling this view's
+        // gesture before the first MOVE. Keep pull candidates here, leaving normal scrolls on Viz.
+        if (Build.VERSION.SDK_INT >= 35) {
+          val canPull = pullToRefreshEnabled && scrollOffset <= 0.0 && tab?.isLoading == false
+          val handlers = SurfaceInputTransferHandlerMap.getMap()
+          synchronized(handlers) {
+            handlers.values.forEach { it.setHasActiveTouchInterceptors(canPull) }
+          }
+        }
+      }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         touching = false
         lastTouchUp = SystemClock.uptimeMillis()
@@ -728,7 +745,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   override fun dispatchDraw(canvas: Canvas) {
     super.dispatchDraw(canvas)
-    gestures.draw(canvas)
+    gestures.draw(canvas, refreshBackground)
   }
 
   fun dispose() {

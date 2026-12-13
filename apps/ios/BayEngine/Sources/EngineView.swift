@@ -30,6 +30,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   private var handoff: NSUserActivity?
   private lazy var messageProxy = BayPageMessageProxy(view: self)
   private let refreshControl = UIRefreshControl()
+  private let refreshDrop = RefreshDrop()
   /// When the current pull to refresh started: the spinner stays at least briefly, so a cached reload doesn't flash it.
   private var refreshStartedAt: CFTimeInterval = 0
   private var observations: [NSKeyValueObservation] = []
@@ -114,7 +115,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public var pullToRefreshEnabled = true {
     didSet {
       webView.scrollView.refreshControl = pullToRefreshEnabled ? refreshControl : nil
-      if !pullToRefreshEnabled { refreshControl.endRefreshing() }
+      if !pullToRefreshEnabled { endRefresh() }
     }
   }
 
@@ -136,7 +137,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     self.profile = profile
     webView = Self.makeWebView(isPrivate: isPrivate, profile: profile, desktopMode: false)
     super.init(frame: .zero)
-    clipsToBounds = true
+    refreshControl.tintColor = .clear
     refreshControl.addTarget(self, action: #selector(refresh), for: .valueChanged)
     setUpWebView()
   }
@@ -210,7 +211,10 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     webView.configuration.userContentController.add(messageProxy, contentWorld: .defaultClient, name: "bay")
     // What failed to load on the page, for the blocked count (C2); from every frame.
     webView.configuration.userContentController.add(blockedProxy, contentWorld: .defaultClient, name: "bayBlocked")
+    // Clip page contents at the viewport, leaving the refresh drop free to reach the status strip.
+    webView.clipsToBounds = true
     addSubview(webView)
+    addSubview(refreshDrop)
     observations = [
       webView.observe(\.url, options: [.new]) { [weak self] _, _ in self?.emitState() },
       webView.observe(\.title, options: [.new]) { [weak self] _, _ in self?.emitState() },
@@ -224,6 +228,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   private func replaceWebView() {
     cancelPageRequests()
+    endRefresh()
     observations = []
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "bay", contentWorld: .defaultClient)
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "bayBlocked", contentWorld: .defaultClient)
@@ -251,6 +256,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   override public func layoutSubviews() {
     super.layoutSubviews()
     webView.frame = bounds
+    refreshDrop.frame = bounds
   }
 
   /// Opens an HTTP(S) address; completion and failures arrive as events.
@@ -343,7 +349,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   public func stop() {
     webView.stopLoading()
-    refreshControl.endRefreshing()
+    endRefresh()
   }
 
   public func goBack() {
@@ -360,27 +366,35 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   @objc private func refresh() {
     guard pullToRefreshEnabled, webView.url != nil else {
-      refreshControl.endRefreshing()
+      endRefresh()
       return
     }
     // A tick as the pull crosses the trigger point, as on Android.
     UIImpactFeedbackGenerator(style: .light).impactOccurred()
     refreshStartedAt = CACurrentMediaTime()
+    refreshDrop.update(pull: -webView.scrollView.contentOffset.y, refreshing: true)
     webView.reload()
+  }
+
+  private func endRefresh(completed: Bool = false) {
+    refreshStartedAt = 0
+    refreshDrop.finish(completed: completed)
+    refreshControl.endRefreshing()
   }
 
   /// Ends a pull to refresh once the reload has run, after the spinner has shown for at least 0.45 s (Android's minimum).
   private func endRefreshingWhenLoaded() {
-    guard refreshControl.isRefreshing, !webView.isLoading else { return }
-    let remaining = 0.45 - (CACurrentMediaTime() - refreshStartedAt)
+    let started = refreshStartedAt
+    guard started > 0, refreshControl.isRefreshing, !webView.isLoading else { return }
+    let remaining = 0.45 - (CACurrentMediaTime() - started)
     guard remaining > 0 else {
-      refreshControl.endRefreshing()
+      endRefresh(completed: true)
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
       // The reload may have started in the meantime; its own finish ends the spinner then.
-      guard let self, !self.webView.isLoading else { return }
-      self.refreshControl.endRefreshing()
+      guard let self, self.refreshStartedAt == started, !self.webView.isLoading else { return }
+      self.endRefresh(completed: true)
     }
   }
 
@@ -524,6 +538,9 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    if pullToRefreshEnabled && (refreshDrop.showingDrop || (scrollView.isDragging && scrollView.contentOffset.y < 0)) {
+      refreshDrop.update(pull: -scrollView.contentOffset.y, refreshing: refreshControl.isRefreshing)
+    }
     // Under a finger, or its fling; anything else is the page moving itself (a load, a resize, a jump to an anchor).
     let offset = max(0, scrollView.contentOffset.y)
     if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
@@ -832,7 +849,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   private func emitError(_ error: Error) {
-    refreshControl.endRefreshing()
+    endRefresh()
     let nativeError = error as NSError
     guard nativeError.code != NSURLErrorCancelled else { return }
     // 102: the response became a download. 204: a media file is playing in its own document. Neither is a failure.
@@ -845,7 +862,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    refreshControl.endRefreshing()
+    endRefresh()
     // The system killed the page to reclaim memory; reopen it once before showing the error screen (B6).
     if rendererReloads < 1, webView.url != nil {
       rendererReloads += 1

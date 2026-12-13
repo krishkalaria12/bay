@@ -146,8 +146,12 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 // Behind the page until it draws its first frame: the colour along its bottom edge, else the engine's blank white.
                 Box(Modifier.fillMaxSize().graphicsLayer { translationX = browser.tabSwipe.offset.value }.background(footColor ?: Color.White).clearAndSetSemantics {})
             }
-            // A fullscreen site takes the status bar's place too.
-            val top = if (browser.fullscreen) Modifier else Modifier.statusBarsPadding()
+            // Keep the page below the status bar, but let its pull indicator reach the camera cutout.
+            val top = if (browser.fullscreen) 0 else WindowInsets.statusBars.getTop(density)
+            val header = topColor ?: Theme.colors.background
+            if (shown && top > 0) {
+                Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(header).clearAndSetSemantics {})
+            }
             // After a switch from a page, the new space's page comes in from the side its space sits on. Its starting place
             // is set in the frame the switch lands in: set a frame later, the new page first showed where the old one was
             // and then jumped aside.
@@ -166,10 +170,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             }
             PagesHost(
                 browser, shown && !behind,
-                Modifier.fillMaxSize().then(top).graphicsLayer {
+                Modifier.fillMaxSize().graphicsLayer {
                     translationX = slide.value + browser.tabSwipe.offset.value
                 },
-                visible = shown,
+                visible = shown, topInset = top, header = header,
             )
             if (shown) {
                 TabSwipeLayer(browser, strings)
@@ -223,8 +227,6 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             if (failure != null && failure.tabId == app.activeTabId) {
                 PageError(failure.message, strings, browser::retry, Modifier.statusBarsPadding())
             }
-            // The strip behind the status bar, in the colour at the top of the page.
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(topColor ?: Theme.colors.background).clearAndSetSemantics {})
         } else if (browser.overlay == Overlay.NONE) {
             StartScreen(browser, strings)
         }

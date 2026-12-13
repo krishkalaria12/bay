@@ -74,6 +74,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -122,7 +123,14 @@ import bay.engine.NavigationState
  * container is in a window, as on iOS. Under the tab switcher the host is transparent and no page is active.
  */
 @Composable
-fun PagesHost(browser: BrowserModel, reachable: Boolean, modifier: Modifier = Modifier, visible: Boolean = reachable) {
+fun PagesHost(
+    browser: BrowserModel,
+    reachable: Boolean,
+    modifier: Modifier = Modifier,
+    visible: Boolean = reachable,
+    topInset: Int,
+    header: Color,
+) {
     // `visible`: the page shows (not under the switcher or Settings); `reachable`: TalkBack can reach it (no sheet over it).
     val shown = visible
     val mounted = browser.mounted
@@ -142,6 +150,8 @@ fun PagesHost(browser: BrowserModel, reachable: Boolean, modifier: Modifier = Mo
                         (view.parent as? ViewGroup)?.removeView(view)
                         container.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     }
+                    view.setPadding(0, topInset, 0, 0)
+                    view.refreshBackground = header.toArgb()
                     // Hidden pages stay visible to Android, only transparent: the tab on screen takes the window's one
                     // compositor (isActive), and a page made INVISIBLE stops drawing for good.
                     val showing = shown && index == 0

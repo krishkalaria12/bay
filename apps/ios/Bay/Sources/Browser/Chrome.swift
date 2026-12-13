@@ -24,9 +24,8 @@ struct PagesHost: UIViewRepresentable {
   }
 
   func makeUIView(context: Context) -> Container {
-    let container = Container()
-    container.clipsToBounds = true
-    return container
+    // EngineView clips the web content. Its pull indicator can extend above the page.
+    Container()
   }
 
   func updateUIView(_ container: Container, context: Context) {

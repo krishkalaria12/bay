@@ -1,9 +1,6 @@
 package bay.engine
 
-import android.animation.ValueAnimator
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -11,10 +8,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.min
 
 /**
  * Pull to refresh, and edge swipe back/forward (A4), over a page view: the gestures iOS's WebKit view has, for both
@@ -45,19 +40,13 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
   private val density = host.resources.displayMetrics.density
   private val touchSlop = ViewConfiguration.get(host.context).scaledTouchSlop
   private val threshold = 64 * density
-  private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    // Mid grey reads on light and dark pages alike; the gap behind it is the page's own top colour (TabPage).
-    color = Color.rgb(142, 142, 147)
-    strokeWidth = 2.5f * density
-    style = Paint.Style.STROKE
-    strokeCap = Paint.Cap.ROUND
-  }
+  private val indicator = BayRefreshIndicator(host)
   private var pullStartX = 0f
   private var pullStartY = 0f
   private var pulling = false
   /** Past the trigger point in the current pull (one haptic tick when it's crossed). */
   private var pullArmed = false
-  /** Released past the trigger: the page stays down with a spinning arc until the reload has started and finished. */
+  /** Released past the trigger: the page stays down with the detached spinner until the reload has started and finished. */
   private var refreshing = false
   private var refreshStartedAt = 0L
   private var refreshSawLoading = false
@@ -78,12 +67,7 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
   private var pageOwns = false
   /** Past the trigger point in the current edge swipe (one haptic tick when it's crossed). */
   private var edgeArmed = false
-  private val spinner = ValueAnimator.ofFloat(0f, 360f).apply {
-    duration = 750
-    repeatCount = ValueAnimator.INFINITE
-    interpolator = LinearInterpolator()
-    addUpdateListener { onSpin() }
-  }
+  private val checkTimeout = Runnable { checkRefresh() }
 
   /** True to take the gesture from the page; null to let the host's default decide. */
   fun onInterceptTouchEvent(event: MotionEvent): Boolean? {
@@ -126,6 +110,10 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
         if (!pulling && !edgeSwiping && page.pullToRefreshEnabled && !page.isLoading && !refreshing) {
           val distance = event.y - pullStartY
           if (page.isAtTop && distance > touchSlop * 2 && distance > abs(event.x - pullStartX) * 1.5) {
+            page.view.animate().cancel()
+            page.view.translationX = 0f
+            refreshStartedAt = 0L
+            indicator.begin()
             pulling = true
             host.parent?.requestDisallowInterceptTouchEvent(true)
             return true
@@ -162,7 +150,6 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
           val follow = (dx * 0.4f).coerceIn(-56 * density, 56 * density)
           val distance = if (edgeDirection == -1) dx else -dx
           page.view.translationX = follow
-          page.view.translationY = 0f
           val armed = distance >= threshold
           if (armed && !edgeArmed) host.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
           edgeArmed = armed
@@ -209,7 +196,10 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
           refreshSawLoading = false
           refreshStartedAt = SystemClock.uptimeMillis()
           view.animate().translationY(threshold).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
-          spinner.start()
+          host.invalidate()
+          host.postDelayed(checkTimeout, MIN_REFRESH_MS)
+          host.postDelayed(checkTimeout, START_TIMEOUT_MS)
+          host.postDelayed(checkTimeout, LOAD_TIMEOUT_MS)
           page.reload()
         } else {
           settlePage()
@@ -219,53 +209,64 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     return true
   }
 
-  /** The pull's arc, above the page; the host calls this after drawing its children. */
-  fun draw(canvas: Canvas) {
-    val offset = page.view.translationY
-    if (offset <= 0f) return
-    val radius = 10 * density
-    val x = host.width * 0.5f
-    val y = offset * 0.5f
-    val progress = min(1f, offset / threshold)
-    if (refreshing) {
-      paint.alpha = 255
-      canvas.drawArc(x - radius, y - radius, x + radius, y + radius, spinner.animatedValue as Float - 90f, 270f, false, paint)
-    } else {
-      // Fades in and draws itself as the page comes down, turning a little so it feels alive.
-      paint.alpha = (255 * progress).toInt()
-      canvas.drawArc(x - radius, y - radius, x + radius, y + radius, -90f + 120f * progress, 300f * progress, false, paint)
+  /** Even an entire cached reload between two frames should count. */
+  fun loadingChanged(loading: Boolean) {
+    if (!refreshing) return
+    if (loading) refreshSawLoading = true else checkRefresh()
+  }
+
+  // Completion must not depend on animation frames. System animations may be disabled.
+  private fun checkRefresh() {
+    if (!refreshing) return
+    val shown = SystemClock.uptimeMillis() - refreshStartedAt
+    val finished = refreshSawLoading && !page.isLoading && shown >= MIN_REFRESH_MS
+    val stalled = !refreshSawLoading && shown >= START_TIMEOUT_MS
+    if (finished || stalled || shown >= LOAD_TIMEOUT_MS) {
+      refreshing = false
+      host.removeCallbacks(checkTimeout)
+      if (finished) indicator.finish()
+      settlePage()
     }
+  }
+
+  fun abortRefresh() {
+    indicator.cancel()
+    if (!refreshing) return
+    refreshing = false
+    host.removeCallbacks(checkTimeout)
+    settlePage()
+  }
+
+  fun draw(canvas: Canvas, background: Int) {
+    val offset = page.view.translationY
+    if (offset <= 0f && !indicator.finishing) return
+    val released = if (refreshStartedAt == 0L) null else SystemClock.uptimeMillis() - refreshStartedAt
+    indicator.draw(canvas, background, offset, threshold, released)
   }
 
   /** Stops everything at once (the view is going, or its page is being replaced). */
   fun cancel() {
+    indicator.cancel()
     refreshing = false
-    spinner.cancel()
+    host.removeCallbacks(checkTimeout)
     edgeSwiping = false
     pulling = false
     page.view.animate().cancel()
+    page.view.translationY = 0f
   }
 
   private fun settlePage() {
-    page.view.animate().translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator()).withEndAction { host.invalidate() }.start()
+    page.view.animate().translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator())
+      .setUpdateListener { host.invalidate() }.withEndAction { host.invalidate() }.start()
   }
 
   private fun settleEdge() {
     page.view.animate().translationX(0f).setDuration(240).setInterpolator(DecelerateInterpolator()).withEndAction { host.invalidate() }.start()
   }
 
-  /** Each spinner frame: ends the refresh once the reload has run (shown at least briefly), or gives up on one that never starts. */
-  private fun onSpin() {
-    if (!refreshing) return
-    if (page.isLoading) refreshSawLoading = true
-    val shown = SystemClock.uptimeMillis() - refreshStartedAt
-    if ((refreshSawLoading && !page.isLoading && shown >= 450) || (!refreshSawLoading && shown >= 4_000) || shown >= 20_000) endRefresh()
-    host.invalidate()
-  }
-
-  private fun endRefresh() {
-    refreshing = false
-    spinner.cancel()
-    settlePage()
+  private companion object {
+    const val MIN_REFRESH_MS = 450L
+    const val START_TIMEOUT_MS = 4_000L
+    const val LOAD_TIMEOUT_MS = 20_000L
   }
 }
