@@ -32,6 +32,32 @@
         "duration_minutes": "number"
       }
     },
+    "browser_action": {
+      "group": "Usage",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, open or preview a selected address or undo a tab edit.",
+      "fields": {
+        "action": [
+          "find_case",
+          "find_word",
+          "find_both",
+          "find_default",
+          "reading_resumed",
+          "repair_reload",
+          "repair_blocker",
+          "repair_boost",
+          "repair_permissions",
+          "repair_display",
+          "repair_clear",
+          "download_active",
+          "download_open",
+          "download_again",
+          "download_cancel",
+          "selection_open",
+          "selection_preview",
+          "edit_undone"
+        ]
+      }
+    },
     "usage_counts": {
       "group": "Usage",
       "line": "How often you use tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
