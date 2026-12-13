@@ -580,3 +580,47 @@ fn scratch_commands_require_export_and_hide_private_results() {
         assert!(report.get("result").is_none());
     }
 }
+
+#[test]
+fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = bay_cli::browsing::documents_root(root.path());
+    let session = "28fafbc7-fd9b-468e-b18c-253af97b3020";
+    let install = "74e72acf-abf2-46ac-9ad0-ccdb05607b5a";
+    std::fs::create_dir_all(&docs).unwrap();
+    for sharing in [false, true] {
+        let state=serde_json::json!({"version":2,"epoch":1,"sessionOpen":true,"sessionId":session,"installId":install,"sharing":sharing}).to_string();
+        std::fs::write(docs.join("telemetry.json"), &state).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .args(["plugins", "check", "/nonexistent/private-argument"])
+            .env("BAY_DATA_DIR", root.path())
+            .env_remove("BAY_TEST_TELEMETRY_ENDPOINT")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            std::fs::read_to_string(docs.join("telemetry.json")).unwrap(),
+            state
+        );
+        let folder = docs.join("Telemetry/local");
+        let logs = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| {
+                let file = entry.unwrap();
+                assert!(file.file_name().to_string_lossy().starts_with("cli-"));
+                std::fs::read_to_string(file.path()).unwrap()
+            })
+            .collect::<String>();
+        assert!(!logs.contains("private-argument"));
+        let record: serde_json::Value = logs
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["sent"] == sharing)
+            .unwrap();
+        assert_eq!(record["event"], "cli_command");
+        assert_eq!(record["properties"]["command"], "plugins");
+        assert_eq!(record["properties"]["success"], false);
+        assert_eq!(record["$session_id"].as_str(), sharing.then_some(session));
+        assert_eq!(record["distinct_id"].as_str(), sharing.then_some(install));
+    }
+}

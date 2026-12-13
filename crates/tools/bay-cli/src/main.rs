@@ -1,10 +1,12 @@
 //! `bay`: the command's argument tree and how each command ends.
 
+mod feedback;
 mod plugin_build;
 mod plugin_host;
 mod plugin_init;
 mod plugin_network;
 mod plugin_test;
+mod telemetry;
 use std::io::{IsTerminal, Read};
 
 use clap::{Args, Parser, Subcommand};
@@ -56,6 +58,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// send Bay a problem report and optional files
+    Feedback(feedback::Args),
     /// create and test plugins offline, or manage plugins in the running desktop app
     Plugins {
         #[command(subcommand)]
@@ -345,8 +349,10 @@ fn run(args: &[String]) -> i32 {
             Err(error) => return clap_failure(&error, args),
         };
 
+    let measurement = telemetry::Measurement::start(&cli.command);
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
+        Command::Feedback(args) => block_on(feedback::run(args)),
         Command::Plugins {
             command: PluginsCommand::Host(command),
         } => block_on(plugin_host::run(command)),
@@ -432,6 +438,9 @@ fn run(args: &[String]) -> i32 {
     };
 
     lease.release();
+    if let Some(measurement) = measurement {
+        measurement.finish(status == 0);
+    }
     status
 }
 
@@ -606,7 +615,7 @@ fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
     let top = args.first().map(String::as_str).filter(|arg| {
         matches!(
             *arg,
-            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins"
+            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins" | "feedback"
         )
     });
     let command = match top {
