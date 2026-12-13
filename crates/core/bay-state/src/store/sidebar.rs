@@ -353,7 +353,7 @@ impl Browser {
         let splits = self.split_index();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for id in self.view_tab_ids(window_id, space_id) {
+        for id in self.visible_tab_ids(window_id, space_id) {
             let Some(t) = self.tabs.get(&id) else {
                 continue;
             };

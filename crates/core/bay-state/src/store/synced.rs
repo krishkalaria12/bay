@@ -25,6 +25,7 @@ pub struct SyncedPin {
     /// A row of the Pinned section (not a tile), and its place among all rows.
     pub row: bool,
     pub row_position: Option<String>,
+    pub favorite_order: Option<u64>,
 }
 
 /// A synced pinned group, or a folder (`folder`).
@@ -221,6 +222,7 @@ impl Browser {
         for id in kept {
             if let Some(tab) = self.tabs.get_mut(&id) {
                 tab.pinned = false;
+                tab.favorite_order = None;
                 tab.pinned_row = None;
                 tab.folder_id = None;
                 tab.pinned_url = None;
@@ -319,6 +321,7 @@ impl Browser {
                 tab.title.clone_from(&pin.title);
             }
             tab.pinned = !in_group && !row;
+            tab.favorite_order = pin.favorite_order.filter(|_| tab.pinned);
             tab.pinned_url = (!in_group).then(|| pin.url.clone());
             tab.custom_title.clone_from(&pin.custom_title);
             tab.custom_icon.clone_from(&pin.custom_icon);

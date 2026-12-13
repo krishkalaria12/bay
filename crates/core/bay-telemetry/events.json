@@ -34,7 +34,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you use tabs, spaces, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you use tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -42,6 +42,7 @@
         "spaces_opened": "number",
         "tabs_closed": "number",
         "tabs_pinned": "number",
+        "shared_favorites_opened": "number",
         "tabs_moved": "number",
         "tabs_duplicated": "number",
         "sidebar_toggled": "number",

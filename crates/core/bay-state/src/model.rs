@@ -152,6 +152,9 @@ pub struct Tab {
     pub engine_pick: Option<EnginePick>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_tab_history: Option<NewTabHistory>,
+    /// Position among Favorites across all Spaces of this profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite_order: Option<u64>,
     /// What the page is to load next. This and the two below live only while the app runs: they're never saved.
     #[serde(skip)]
     pub navigation: Option<Navigation>,

@@ -111,7 +111,7 @@ impl Browser {
     }
 
     pub fn set_selection(&mut self, window_id: &str, ids: &[String]) {
-        let view: HashSet<String> = self.view_tab_ids(window_id, None).into_iter().collect();
+        let view: HashSet<String> = self.visible_tab_ids(window_id, None).into_iter().collect();
         let mut next: Vec<String> = Vec::new();
         for id in ids {
             if view.contains(id) && !next.contains(id) {

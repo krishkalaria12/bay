@@ -24,6 +24,38 @@ impl Browser {
         let Some(first) = ids.first().and_then(|id| self.tabs.get(id)).cloned() else {
             return;
         };
+        // Order the profile's tiles as one strip while keeping the underlying
+        // per-Space lists intact. An anchor can belong to a different list.
+        let shared = self
+            .space_order
+            .iter()
+            .any(|s| s != &first.space_id && self.shares_favorites(s, &first.space_id));
+        if shared && p.pinned {
+            let mut tiles = self.profile_favorites(&first.space_id);
+            let mut moving: Vec<_> = tiles
+                .iter()
+                .filter(|id| ids.contains(id))
+                .cloned()
+                .collect();
+            for id in ids {
+                if !moving.contains(id)
+                    && self
+                        .tabs
+                        .get(id)
+                        .is_some_and(|t| t.space_id == first.space_id)
+                {
+                    moving.push(id.clone());
+                }
+            }
+            tiles.retain(|id| !moving.contains(id));
+            let at = p
+                .before_id
+                .as_ref()
+                .and_then(|before| tiles.iter().position(|id| id == before))
+                .unwrap_or(tiles.len());
+            tiles.splice(at..at, moving);
+            self.remember_favorite_order(&tiles);
+        }
         let Some(w) = self.list_of_tab(&first.id) else {
             return;
         };
@@ -33,15 +65,13 @@ impl Browser {
             .enumerate()
             .map(|(i, id)| (id, i))
             .collect();
-        // Favourites are shared by the spaces with one profile: a selection of them can come from several.
+        // The shared order is already recorded. Edit only this list here.
         let moves = |id: &String| {
-            self.tabs.get(id).is_some_and(|t| {
-                order.contains_key(&t.id)
-                    && (t.space_id == first.space_id
-                        || (p.pinned
-                            && t.pinned
-                            && self.shares_profile(&t.space_id, &first.space_id)))
-            })
+            order.contains_key(id)
+                && self
+                    .tabs
+                    .get(id)
+                    .is_some_and(|t| t.space_id == first.space_id)
         };
         let mut moving: Vec<String> = Vec::new();
         for id in ids {
@@ -109,6 +139,9 @@ impl Browser {
             let t = &mut self.tabs[id];
             if tidied.is_some() {
                 t.custom_title = tidied;
+            }
+            if !p.pinned {
+                t.favorite_order = None;
             }
             t.pinned = p.pinned;
             t.pinned_url = pinned_url;

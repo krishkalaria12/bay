@@ -382,6 +382,30 @@ impl Browser {
         let shared = space_order
             .iter()
             .any(|p| engine_id_of(&self.spaces[p]) == engine);
+        // Shared Favorites survive the deletion of their current Space.
+        if let Some(next) = space_order.iter().find(|p| self.shares_favorites(id, p)) {
+            let tiles: Vec<_> = self
+                .list_ids(id)
+                .iter()
+                .filter(|t| self.tabs.get(*t).is_some_and(|tab| tab.pinned))
+                .cloned()
+                .collect();
+            self.transfer_favorites(next, &tiles);
+            // Once only one list remains, its own order becomes authoritative again.
+            if !space_order
+                .iter()
+                .any(|p| p != next && self.shares_favorites(next, p))
+            {
+                let favorites = self.profile_favorites(next);
+                if let Some(list) = self.tab_lists.get_mut(next) {
+                    list.retain(|id| !self.tabs[id].pinned);
+                    list.splice(..0, favorites.iter().cloned());
+                }
+                for tile in favorites {
+                    self.tabs[&tile].favorite_order = None;
+                }
+            }
+        }
         if !shared && !self.orphaned_profile_data.contains(&engine) {
             self.orphaned_profile_data.push(engine);
         }

@@ -690,6 +690,9 @@ impl Browser {
         let Some(w) = self.window_for(tab, window_id) else {
             return;
         };
+        if tab.pinned && tab.space_id != self.windows[&w].space_id {
+            self.bring_favorites(&w, std::slice::from_ref(&id.to_owned()));
+        }
         let forget = self
             .active_tab_id_ref(&w, None)
             .is_some_and(|s| s != id && !self.switch_keeps_openers(s, id));
@@ -702,7 +705,7 @@ impl Browser {
 
     /// Shows the window's tab at `index`; a negative one counts from the end (⌘9: the last).
     pub fn activate_index(&mut self, window_id: &str, index: isize) {
-        let view = self.view_tab_ids(window_id, None);
+        let view = self.visible_tab_ids(window_id, None);
         let id = if index < 0 {
             view.last()
         } else {
@@ -715,7 +718,7 @@ impl Browser {
 
     /// Shows the next (1) or previous (-1) tab, round the list.
     pub fn cycle(&mut self, window_id: &str, delta: isize) {
-        let view = self.view_tab_ids(window_id, None);
+        let view = self.visible_tab_ids(window_id, None);
         if view.is_empty() {
             return;
         }

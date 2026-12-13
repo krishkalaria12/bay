@@ -906,9 +906,12 @@ pub fn apply_drop(b: &mut Browser, window_id: &str, source: &DragSource, drop: &
     let ids = source.tab_ids(b);
     let window = Some(window_id);
     match (drop, source) {
-        (Drop::Tabs(placement), _) => {
-            b.record_sidebar_edit(window, |b| b.place_tabs(&ids, placement.clone()))
-        }
+        (Drop::Tabs(placement), _) => b.record_sidebar_edit(window, |b| {
+            if !placement.pinned {
+                b.bring_favorites(window_id, &ids);
+            }
+            b.place_tabs(&ids, placement.clone())
+        }),
         (Drop::Group(placement), DragSource::Group(id)) => {
             b.record_sidebar_edit(window, |b| b.move_group(id, placement.clone()))
         }

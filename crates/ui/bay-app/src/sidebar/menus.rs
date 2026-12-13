@@ -410,6 +410,11 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             }
             edit(shell, window_id, cx, |b, w| {
                 let ids = vec![tab.clone()];
+                if matches!(choice.as_str(), "essential" | "pinRow")
+                    || choice.starts_with("folder:")
+                {
+                    b.bring_favorites(w, &ids);
+                }
                 match choice.as_str() {
                     "backToPin" => b.return_to_pinned_url(&tab),
                     "replacePin" => {
@@ -597,6 +602,9 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
                 );
             }
             edit(shell, window_id, cx, |b, w| {
+                if matches!(choice.as_str(), "group" | "pinRows" | "split") {
+                    b.bring_favorites(w, &ids);
+                }
                 match choice.as_str() {
                     "group" => {
                         b.create_group(&ids, None, None, None);

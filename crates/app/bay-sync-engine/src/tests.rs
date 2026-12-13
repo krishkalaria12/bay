@@ -211,6 +211,7 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
                         SyncedPin {
                             url: "https://saved.example/".into(),
                             title: "Saved".into(),
+                            favorite_order: Some(3),
                             position: "a1".into(),
                             ..Default::default()
                         },
@@ -231,6 +232,7 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
             let mut to = PinnedAdapter::new(host.clone(), &destination);
             let no_base = |_: &str| None;
             let moved = from.extract(&no_base).unwrap().values;
+            assert_eq!(moved["pin:t:moving-pin"]["fo"], 3);
             let changed = IndexSet::from(["pin:t:moving-pin".to_owned()]);
             if destination_first {
                 to.extract(&no_base).unwrap();

@@ -178,21 +178,80 @@ impl Browser {
             .collect()
     }
 
-    /// A space's pinned tiles, in their list's order (the window's space by default); none in Little Bay.
+    /// A profile's Favorites appear in every Space sharing its sign-ins. Each live
+    /// tab still belongs to exactly one list for persistence and sync.
     pub fn favorite_tab_ids(&self, window_id: &str, space_id: Option<&str>) -> Vec<String> {
         let Some(w) = self.windows.get(window_id).filter(|w| !w.is_small()) else {
             return Vec::new();
         };
-        let space = space_id.unwrap_or(&w.space_id);
-        self.list_ids(&self.space_list_key(space))
-            .iter()
-            .filter(|id| {
-                self.tabs
-                    .get(*id)
-                    .is_some_and(|t| t.space_id == space && t.pinned)
+        let space = if w.incognito {
+            &w.space_id
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        self.profile_favorites(space)
+    }
+
+    pub(crate) fn shares_favorites(&self, a: &str, b: &str) -> bool {
+        self.spaces
+            .get(a)
+            .zip(self.spaces.get(b))
+            .is_some_and(|(a, b)| {
+                super::spaces::profile_id_of(a) == super::spaces::profile_id_of(b)
             })
-            .cloned()
-            .collect()
+    }
+
+    pub(crate) fn profile_favorites(&self, space: &str) -> Vec<String> {
+        let mut ids = Vec::new();
+        let mut append = |key: &str| {
+            ids.extend(
+                self.list_ids(key)
+                    .iter()
+                    .filter(|id| {
+                        self.tabs
+                            .get(*id)
+                            .is_some_and(|t| t.pinned && t.space_id == key)
+                    })
+                    .cloned(),
+            );
+        };
+        if !self.spaces.contains_key(space) {
+            append(space);
+            return ids;
+        }
+        for key in &self.space_order {
+            if self.shares_favorites(space, key) {
+                append(key);
+            }
+        }
+        // Old sessions have no ranks. Preserve list order within each Space.
+        ids.sort_by_key(|id| self.tabs[id].favorite_order.unwrap_or(u64::MAX));
+        ids
+    }
+
+    pub(crate) fn remember_favorite_order(&mut self, ids: &[String]) {
+        for (index, id) in ids.iter().enumerate() {
+            self.tabs[id].favorite_order = Some(index as u64);
+        }
+    }
+
+    /// Keyboard navigation and the tab strip follow the visible tile order.
+    /// Ownership-sensitive commands continue to use view_tab_ids.
+    pub fn visible_tab_ids(&self, window: &str, space: Option<&str>) -> Vec<String> {
+        if self
+            .windows
+            .get(window)
+            .is_some_and(|w| w.is_small() || w.incognito)
+        {
+            return self.view_tab_ids(window, None);
+        }
+        let mut ids = self.favorite_tab_ids(window, space);
+        ids.extend(
+            self.view_tabs(window, space)
+                .filter(|id| !self.tabs[*id].pinned)
+                .cloned(),
+        );
+        ids
     }
 
     /// Whether another window shows the tab now.
@@ -241,7 +300,7 @@ impl Browser {
             .collect()
     }
 
-    /// Spaces have separate native profiles, including their pinned tiles.
+    /// Only moves within a Space reuse a page by default. Synced moves reset native state.
     pub fn shares_profile(&self, a: &str, b: &str) -> bool {
         a == b && self.spaces.contains_key(a)
     }
@@ -350,6 +409,7 @@ impl Browser {
             navigation: None,
             adopt_id: None,
             wake_adopt_id: None,
+            favorite_order: None,
             extra: Default::default(),
         };
         if let Some(s) = snapshot {

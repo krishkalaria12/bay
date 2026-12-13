@@ -1593,7 +1593,7 @@ pub fn click_tab(
             return shell.changed(cx);
         }
         if modifiers.shift {
-            let view = b.view_tab_ids(&w, None);
+            let view = b.visible_tab_ids(&w, None);
             let anchor = anchors
                 .get(&w)
                 .cloned()
@@ -1610,6 +1610,14 @@ pub fn click_tab(
         }
         anchors.insert(w.clone(), t.clone());
         b.set_selection(&w, &[]);
+        if b.tabs.get(&t).is_some_and(|tab| {
+            tab.pinned
+                && b.windows
+                    .get(&w)
+                    .is_some_and(|win| tab.space_id != win.space_id)
+        }) {
+            crate::diagnostics::hit("shared_favorites_opened");
+        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });

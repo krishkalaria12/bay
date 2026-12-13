@@ -33,6 +33,8 @@ struct PinRecord {
     r: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     o: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fo: Option<u64>,
 }
 
 /// A pinned group, or (`f`) a folder with its parent, the sibling it sits before, and when it was made.
@@ -146,6 +148,7 @@ fn read(b: &Browser, space: &str) -> Pins {
                 pos: String::new(),
                 r: t.is_row().then_some(true),
                 o: None,
+                fo: t.favorite_order.filter(|_| t.pinned),
             },
         };
         if t.is_row() {
@@ -241,6 +244,7 @@ fn synced(visible: &IndexMap<String, Value>, changed: &IndexSet<String>) -> Sync
                 position: pin.pos,
                 row: pin.r == Some(true),
                 row_position: pin.o,
+                favorite_order: pin.fo,
             };
             synced.pins.insert(id.to_owned(), pin);
         } else if let Some((id, group)) = key.strip_prefix("pin:g:").zip(group_of(value)) {

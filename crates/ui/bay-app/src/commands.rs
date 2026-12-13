@@ -491,14 +491,29 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "moveTabDown" | "moveTabUp" => {
             if let Some(t) = &tab {
                 let section: Vec<String> = b
-                    .view_tab_ids(&window_id, Some(&t.space_id))
+                    .visible_tab_ids(&window_id, Some(&t.space_id))
                     .into_iter()
                     .filter(|id| b.tabs.get(id).is_some_and(|o| o.pinned == t.pinned))
                     .collect();
                 let at = section.iter().position(|id| *id == t.id).unwrap_or(0) as isize
                     + if command == "moveTabDown" { 1 } else { -1 };
                 if at >= 0 && (at as usize) < section.len() {
-                    b.move_tab(&t.id, at as usize);
+                    if t.pinned {
+                        let before_id = section
+                            .into_iter()
+                            .filter(|id| *id != t.id)
+                            .nth(at as usize);
+                        b.place_tabs(
+                            std::slice::from_ref(&t.id),
+                            bay_state::store::TabPlacement {
+                                pinned: true,
+                                before_id,
+                                ..Default::default()
+                            },
+                        );
+                    } else {
+                        b.move_tab(&t.id, at as usize);
+                    }
                 }
             }
         }

@@ -117,6 +117,7 @@ fn make_tab(id: &str, space_id: &str, window_id: &str, url: &str) -> Tab {
         navigation: None,
         adopt_id: None,
         wake_adopt_id: None,
+        favorite_order: None,
         extra: Default::default(),
     }
 }

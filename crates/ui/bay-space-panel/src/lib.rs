@@ -1245,7 +1245,7 @@ impl Render for SpacePanel {
                             "signins-shared",
                             "Shared Sign-ins",
                             &format!(
-                                "Signed in wherever {from} is: the same logins and passwords."
+                                "Share the same logins, passwords and Favorites as {from}."
                             ),
                             self.shared,
                             &theme,
@@ -1259,7 +1259,7 @@ impl Render for SpacePanel {
                         Self::option(
                             "signins-own",
                             "Its Own Sign-ins",
-                            "Starts signed out, with cookies, history and passwords of its own.",
+                            "Starts signed out, with its own history, passwords and Favorites.",
                             !self.shared,
                             &theme,
                         )

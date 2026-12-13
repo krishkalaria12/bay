@@ -331,7 +331,7 @@ pub fn pointer_move(
                     .filter(|selected| selected.len() > 1 && selected.contains(&item.ids[0]))
                 {
                     item.ids = b
-                        .view_tab_ids(&view.id, None)
+                        .visible_tab_ids(&view.id, None)
                         .into_iter()
                         .filter(|id| {
                             selected.contains(id)
@@ -533,7 +533,7 @@ pub fn tick(view: &mut BrowserWindow, window: &mut Window, cx: &mut Context<Brow
         let b = &shell.store;
         if !state.entries.is_empty() && state.last_rev != rev {
             state.last_rev = rev;
-            let visible = b.view_tab_ids(&view.id, None);
+            let visible = b.visible_tab_ids(&view.id, None);
             let visible: std::collections::HashSet<&str> = visible.iter().map(String::as_str).collect();
             let active = b.active_tab_id_ref(&view.id, None);
             state.entries.retain(|_, entry| {
@@ -629,7 +629,7 @@ fn commit(b: &mut Browser, item: &Item, others: &[&Entry], to: usize, before: Op
         }
         return;
     }
-    if item.ids.len() == 1 {
+    if !item.pinned && item.ids.len() == 1 {
         let id = &item.ids[0];
         let Some(tab) = b.tabs.get(id) else { return };
         let Some(list) = b.list_of_tab(id) else {
@@ -783,7 +783,12 @@ fn transfer_dock(view: &mut BrowserWindow, cx: &mut Context<BrowserWindow>) -> b
         ))
     });
     if let Some((ids, placement)) = placement {
-        update_store(&view.shell, cx, |b| b.place_tabs(&ids, placement));
+        update_store(&view.shell, cx, |b| {
+            if !placement.pinned {
+                b.bring_favorites(&view.id, &ids);
+            }
+            b.place_tabs(&ids, placement)
+        });
         true
     } else {
         false

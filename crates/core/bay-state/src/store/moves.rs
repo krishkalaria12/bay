@@ -274,6 +274,37 @@ impl Browser {
 
     /// Changes ownership and page profile without selecting the tab or loading a saved pin.
     pub(crate) fn relocate_tab_to_space(&mut self, tab_id: &str, space_id: &str) -> bool {
+        self.relocate(tab_id, space_id, false)
+    }
+
+    /// Before a Space-local action, bring shared tiles into the window's
+    /// list without selecting them or reloading their live pages.
+    pub fn bring_favorites(&mut self, window: &str, ids: &[String]) {
+        if let Some(w) = self
+            .windows
+            .get(window)
+            .filter(|w| !w.is_small() && !w.incognito)
+        {
+            self.transfer_favorites(&w.space_id.clone(), ids);
+        }
+    }
+
+    pub(crate) fn transfer_favorites(&mut self, space: &str, ids: &[String]) {
+        let mut order = None;
+        for id in ids.iter().rev() {
+            if self.tabs.get(id).is_some_and(|t| {
+                t.pinned && t.space_id != space && self.shares_favorites(&t.space_id, space)
+            }) {
+                order.get_or_insert_with(|| self.profile_favorites(space));
+                self.relocate(id, space, true);
+            }
+        }
+        if let Some(order) = order {
+            self.remember_favorite_order(&order);
+        }
+    }
+
+    fn relocate(&mut self, tab_id: &str, space_id: &str, keep_favorite: bool) -> bool {
         let Some(tab) = self.tabs.get(tab_id).cloned() else {
             return false;
         };
@@ -285,7 +316,7 @@ impl Browser {
         }
         let from = self.tab_list_key(&tab);
         let to = self.space_list_key(space_id);
-        let same_engine = self.shares_profile(&tab.space_id, space_id);
+        let same_engine = keep_favorite || self.shares_profile(&tab.space_id, space_id);
         let gone = HashSet::from([tab_id.to_owned()]);
         let successors: Vec<(String, Successors)> = self
             .windows

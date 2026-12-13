@@ -406,3 +406,115 @@ fn shared_sign_ins_share_the_whole_profile_and_its_own_sign_ins_share_nothing() 
         "its profile isn't queued for deletion"
     );
 }
+
+#[test]
+fn favorites_follow_the_profile_without_sharing_pinned_rows_or_changing_spaces() {
+    let mut b = browser();
+    let home = b.settings.default_space_id().to_owned();
+    let work = b.create_space("Work", None, None, None, Some(&home));
+    let separate = b.create_space("Separate", None, None, None, None);
+    let w = b.create_window(bay_state::store::CreateWindow {
+        url: Some("https://mail.example/".into()),
+        ..Default::default()
+    });
+    let mail = b.active_tab_id(&w, None).unwrap();
+    b.pin_tabs(std::slice::from_ref(&mail), true);
+    let row = b
+        .new_tab(
+            &w,
+            NewTab {
+                url: Some("https://row.example/".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.pin_rows(std::slice::from_ref(&row), true);
+    assert!(b.sidebar_entries(&w, Some(&work)).pinned.is_empty());
+    assert!(b.sidebar_entries(&w, Some(&separate)).tiles.is_empty());
+    b.switch_space(&w, &work);
+    assert_eq!(
+        b.sidebar_entries(&w, None).tiles,
+        std::slice::from_ref(&mail)
+    );
+    let other = b
+        .new_tab(
+            &w,
+            NewTab {
+                url: Some("https://shared.example/".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.pin_tabs(std::slice::from_ref(&other), true);
+    b.place_tabs(
+        std::slice::from_ref(&other),
+        bay_state::store::TabPlacement {
+            pinned: true,
+            before_id: Some(mail.clone()),
+            ..Default::default()
+        },
+    );
+    let order = vec![other.clone(), mail.clone()];
+    assert_eq!(b.favorite_tab_ids(&w, Some(&home)), order);
+    b.live.get_mut(&mail).unwrap().playing_audio = true;
+    b.activate_index(&w, 1);
+    assert_eq!(b.windows[&w].space_id, work);
+    assert_eq!(b.active_tab_id_ref(&w, None), Some(mail.as_str()));
+    assert!(b.live[&mail].playing_audio);
+    assert_eq!(b.favorite_tab_ids(&w, None), order);
+    let second = b.create_window(bay_state::store::CreateWindow {
+        space_id: Some(home.clone()),
+        ..Default::default()
+    });
+    assert_eq!(b.favorite_tab_ids(&second, None), order);
+    b.hydrate_data(save(&b));
+    assert_eq!(b.favorite_tab_ids(&second, None), order);
+    b.delete_space(&work);
+    assert_eq!(b.favorite_tab_ids(&second, None), order);
+    b.pin_tabs(std::slice::from_ref(&mail), false);
+    assert_eq!(b.favorite_tab_ids(&second, None), [other]);
+    assert!(b.tabs[&row].is_row());
+}
+
+#[test]
+fn a_shared_tile_selection_can_become_local_rows_and_be_undone() {
+    use bay_state::store::CreateWindow;
+    let mut b = browser();
+    let home = b.settings.default_space_id().to_owned();
+    let work = b.create_space("Work", None, None, None, Some(&home));
+    let mut tiles = Vec::new();
+    for space in [&home, &work] {
+        let w = b.create_window(CreateWindow {
+            space_id: Some(space.clone()),
+            url: Some(format!("https://example.org/{space}")),
+            ..Default::default()
+        });
+        let id = b.active_tab_id(&w, None).unwrap();
+        b.pin_tabs(std::slice::from_ref(&id), true);
+        tiles.push(id);
+    }
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    assert!(b.favorite_tab_ids(&private, Some(&home)).is_empty());
+    let w = b.create_window(CreateWindow {
+        space_id: Some(work.clone()),
+        ..Default::default()
+    });
+    b.set_selection(&w, &tiles);
+    assert_eq!(b.selection[&w], tiles);
+    b.record_sidebar_edit(Some(&w), |b| {
+        b.bring_favorites(&w, &tiles);
+        b.pin_rows(&tiles, true);
+    });
+    assert!(b.favorite_tab_ids(&w, None).is_empty());
+    assert!(
+        tiles
+            .iter()
+            .all(|id| b.tabs[id].is_row() && b.tabs[id].space_id == work)
+    );
+    assert!(b.undo_sidebar_edit(&w).is_some());
+    assert_eq!(b.favorite_tab_ids(&w, None), tiles);
+    assert_eq!(b.tabs[&tiles[0]].space_id, home);
+}
