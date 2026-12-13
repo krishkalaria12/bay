@@ -139,6 +139,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm test
+          node --test ../../scripts/telemetry/feature-counts.test.mjs ../../scripts/telemetry-sql.test.mjs
       - name: Check the live telemetry route and D1 readback
         if: github.ref == 'refs/heads/main' && vars.TELEMETRY_D1_ID != ''
         env:
