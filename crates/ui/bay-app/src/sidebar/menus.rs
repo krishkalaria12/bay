@@ -264,6 +264,15 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             )
             .enabled(has_page),
         );
+        if !private && has_page && bay_core::input::space_routes::link_domain(&t.url).is_some() {
+            let destinations = bay_runtime::links_pane::rule_spaces(b)
+                .into_iter()
+                .map(|(id, name)| MenuItem::action(format!("copy-space:{id}"), name))
+                .collect();
+            more.push(
+                MenuItem::submenu("Open Copy in Space", destinations).symbol("square.stack.3d.up"),
+            );
+        }
         more.push(MenuItem::separator());
         more.push(
             item("closeOthers", "Close Other Tabs", "xmark.square")
@@ -380,6 +389,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
                     return crate::site::copy_text(text.trim_start_matches("- "), cx);
                 }
+                "backToPin" => return crate::prompts::pin_home(&tab, window_id, cx),
                 "siteControls" => {
                     let (window, id) = (window_id.to_owned(), tab.clone());
                     update_store(shell, cx, |b| b.activate(&id, Some(&window)));
@@ -409,6 +419,24 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 return crate::prompts::move_tab_to_space(&tab, space, window_id, cx);
             }
             edit(shell, window_id, cx, |b, w| {
+                if let Some(space) = choice.strip_prefix("copy-space:") {
+                    if let Some(source) = b.tabs.get(&tab)
+                        && !bay_state::store::is_incognito_space(&source.space_id)
+                        && !bay_state::store::is_incognito_space(space)
+                        && b.spaces.contains_key(space)
+                        && bay_core::input::space_routes::link_domain(&source.url).is_some()
+                    {
+                        b.new_tab(
+                            w,
+                            bay_state::store::NewTab {
+                                url: Some(source.url.clone()),
+                                space_id: Some(space.to_owned()),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    return;
+                }
                 let ids = vec![tab.clone()];
                 if matches!(choice.as_str(), "essential" | "pinRow")
                     || choice.starts_with("folder:")
@@ -416,7 +444,6 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     b.bring_favorites(w, &ids);
                 }
                 match choice.as_str() {
-                    "backToPin" => b.return_to_pinned_url(&tab),
                     "replacePin" => {
                         let url = b.tabs.get(&tab).map(|t| t.url.clone());
                         b.set_pinned_url(&tab, url.as_deref());
@@ -912,6 +939,7 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
         item("rename", "Rename…", "character.cursor.ibeam"),
         item("icon", "Change Icon…", "face.smiling"),
         item("look", "Edit Theme…", "paintpalette"),
+        item("overview", "All Spaces…", "square.grid.2x2"),
         MenuItem::separator(),
         item("newFolder", "New Folder", "folder.badge.plus"),
         crate::live::menus::new_folder_item(),
@@ -937,6 +965,12 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             let space_id = space.as_str();
             if !shell.read(cx).store.spaces.contains_key(space_id) {
                 return;
+            }
+            if choice == "overview" {
+                return shell.update(cx, |shell, cx| {
+                    shell.overview_request = Some(window_id.to_owned());
+                    shell.changed(cx);
+                });
             }
             if choice.starts_with("export:") {
                 return crate::library::export_pinned(

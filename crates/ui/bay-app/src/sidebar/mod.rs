@@ -5,12 +5,14 @@
 
 pub(crate) mod dev;
 pub(crate) mod drag_motion;
+pub(crate) mod hints;
 pub(crate) mod hover;
 pub(crate) mod layouts;
 pub(crate) mod library_slide;
 pub(crate) mod menus;
 pub(crate) mod new_menu;
 mod overflow;
+mod overview;
 mod pager;
 mod row_motion;
 pub(crate) mod rows;
@@ -101,6 +103,8 @@ pub struct SidebarDrag {
 /// The sidebar's own state in its window.
 #[derive(Default)]
 pub struct SidebarState {
+    pub(crate) overview: overview::Overview,
+    pub(crate) hints: hints::Hints,
     pub rows: bay_runtime::sidebar_rows::Rows,
     /// The expanded layout `rows` last sampled settled, and its cached frames, animated layout and virtual list layout.
     settled: Option<row_motion::Settled>,
