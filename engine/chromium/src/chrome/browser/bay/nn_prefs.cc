@@ -13,6 +13,10 @@
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_service.h"
+#include "extensions/browser/extension_pref_value_map.h"
+#include "extensions/browser/extension_pref_value_map_factory.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/common/extension.h"
 
 namespace bay {
 namespace {
@@ -118,9 +122,23 @@ NN_ENGINE_CALL(nn_prefs_get) {
   }
   PrefService* prefs = nullptr;
   if (const PrefService::Preference* pref = bay::PrefFor(call, &prefs)) {
-    call.TakeReply().Send(base::DictValue()
-                              .Set("value", pref->GetValue()->Clone())
-                              .Set("managed", pref->IsManaged()));
+    base::DictValue result;
+    result.Set("value", pref->GetValue()->Clone());
+    result.Set("managed", pref->IsManaged());
+    if (pref->name() == "credentials_enable_service" &&
+        pref->IsExtensionControlled()) {
+      result.Set("extensionControlled", true);
+      auto* map = ExtensionPrefValueMapFactory::GetForBrowserContext(call.profile());
+      auto* registry = extensions::ExtensionRegistry::Get(call.profile());
+      if (map && registry) {
+        const auto* extension = registry->enabled_extensions().GetByID(
+            map->GetExtensionControllingPref(pref->name()));
+        if (extension) {
+          result.Set("extensionName", extension->name());
+        }
+      }
+    }
+    call.TakeReply().Send(std::move(result));
   }
 }
 

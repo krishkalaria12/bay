@@ -2,11 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Bay.entitlements plus Apple's managed web-browser passkey capability (iCloud Keychain passkeys
-	     through ASAuthorizationWebBrowserPublicKeyCredentialManager). Use it (CODE_SIGN_ENTITLEMENTS) only once
-	     Apple has granted the capability to team GP328GJT66 and it is enabled on the in.krishkalaria.bay App ID:
-	     until then no provisioning profile allows it and signing fails. Keep the rest in sync with
-	     Bay.entitlements. -->
+	<!-- Selected only when the Developer ID profile grants browser passkeys.
+         Keep all other entries in sync with Bay.entitlements. -->
 	<key>com.apple.developer.web-browser.public-key-credential</key>
 	<true/>
 	<!-- Not App Sandboxed: Chromium runs its own sandbox for child processes, like Chrome and Dia. -->

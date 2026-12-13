@@ -325,6 +325,15 @@ impl SettingsWindow {
         window
             .observe_window_appearance(|window, _| window.refresh())
             .detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                // The person may have changed access in System Settings or installed an extension.
+                view.pane_state.asked_passkeys = false;
+                view.data.password_autofill.reset();
+                cx.notify();
+            }
+        })
+        .detach();
         Self::follow_blocker(cx);
         bay_runtime::settings_panes::set_local_grouping(|n| {
             bay_platform::services::ask("settings.grouped", &serde_json::json!({ "n": n }))
@@ -1091,6 +1100,7 @@ impl Render for SettingsWindow {
             self.scroll.set_offset(point(px(0.), px(0.)));
             self.scroll_animation = None;
             self.pane_state.recording = None;
+            self.pane_state.asked_passkeys = false;
             self.pane_state.shortcut_query = None;
             self.pane_state.shortcut_filter = Default::default();
             self.pane_state.hovered_field = None;
@@ -1350,6 +1360,13 @@ fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
 fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
     bay_runtime::settings_nav::find_settings(query)
         .into_iter()
-        .filter(|item| bay_platform::capabilities::settings_pane(&item.pane))
+        .filter(|item| {
+            bay_platform::capabilities::settings_pane(&item.pane)
+                && (bay_platform::capabilities::CURRENT.mac_integration
+                    || !matches!(
+                        item.id.as_str(),
+                        "passwords.icloudPasswords" | "passwords.passwordManagerApps"
+                    ))
+        })
         .collect()
 }

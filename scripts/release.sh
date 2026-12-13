@@ -380,9 +380,11 @@ sign() {
   die "couldn't sign ${*: -1}"
 }
 [ -n "$provisioning_profile" ] || die "GPUI export requires RELEASE_PROVISIONING_PROFILE"
-echo "==> Export (Developer ID, $(basename "$provisioning_profile"))"
+passkeys="$root/scripts/lib/browser_passkeys.py"
+template="$(/usr/bin/python3 -I "$passkeys" select "$provisioning_profile")"
+echo "==> Export (Developer ID, $(basename "$provisioning_profile"), $template)"
 "$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Bay.app" "$app" "$provisioning_profile" \
-  "$macos/Bay.entitlements" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
+  "$macos/$template" "$identity" "$bundle_id" >"$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
 
 echo "==> Sign Chrome's framework"
 # The export signs what it knows: the app (with the Developer ID profile its keychain groups need), Sparkle,
@@ -463,8 +465,8 @@ app_ents="$(entitlements "$app")"
 for group in webauthn unexportable-keys secure-payment-confirmation; do
   [[ "$app_ents" == *"$team.$bundle_id.$group"* ]] || die "the app lacks the keychain group …$group"
 done
-# Apple hasn't granted the managed passkey capability (Bay-ICloudPasskeys.entitlements).
-[[ "$app_ents" != *web-browser.public-key-credential* ]] || die "the app is signed with com.apple.developer.web-browser.public-key-credential"
+/usr/bin/python3 -I "$passkeys" verify "$app/Contents/embedded.provisionprofile" <<<"$app_ents" \
+  || die "the browser passkey entitlement doesn't match the embedded provisioning profile"
 for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
 done

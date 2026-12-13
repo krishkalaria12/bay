@@ -2,6 +2,7 @@
 //! switching preferences, WebKit warnings and passkey access.
 
 use bay_platform::webkit;
+use bay_runtime::settings_panes::passwords::{PasskeyAccess, PasskeyStatus};
 use bay_state::store::{CHROMIUM, PROTECTED_VIDEO_SITES, WEBKIT, site_from_input};
 use bay_theme::Theme;
 use gpui::{
@@ -314,33 +315,27 @@ pub(super) fn passkeys(
     }
     if !view.pane_state.asked_passkeys {
         view.pane_state.asked_passkeys = true;
-        let access = webkit::passkey_access();
-        view.pane_state.passkey_access = access.is_object().then_some(access);
+        view.pane_state.passkey_access = PasskeyAccess::parse(&webkit::passkey_access());
     }
-    let access = view.pane_state.passkey_access.as_ref()?;
-    let status = access
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let status = view.pane_state.passkey_access?.status;
     let why = match status {
-        "entitlementRequired" => {
-            "Waiting for Apple to grant Bay its browser passkey entitlement. Sign in another way meanwhile."
+        PasskeyStatus::Unavailable => {
+            "This build can’t use passkeys from the Passwords app or other Mac providers. In Chromium, you can still use a phone or security key."
         }
-        "deviceNotConfigured" => {
-            "Passkeys aren't set up on this Mac. Set up iCloud Keychain or another passkey app in System Settings."
+        PasskeyStatus::NotConfigured => {
+            "Set up iCloud Keychain or another passkey provider in System Settings."
         }
-        "notDetermined" => {
-            "Allow Bay to use the passkeys saved on this Mac, from the Passwords app and other passkey apps, in Chromium and WebKit pages."
+        PasskeyStatus::Ask => {
+            "Allow Bay to use passkeys from the Passwords app and other passkey providers in Chromium and WebKit."
         }
-        "denied" => {
+        PasskeyStatus::Denied => {
             "Off. Turn Bay on in System Settings › Privacy & Security › Passkeys Access for Web Browsers."
         }
-        "authorized" => {
-            "Websites can sign in with the passkeys saved on this Mac, in Chromium and WebKit pages."
+        PasskeyStatus::Authorized => {
+            "Websites can use passkeys saved on this Mac in Chromium and WebKit."
         }
-        _ => return None,
     };
-    let button = if status == "notDetermined" {
+    let button = if status == PasskeyStatus::Ask {
         let this = cx.entity().downgrade();
         Some(kit::push_button(
             "engine-passkeys-allow",
@@ -349,20 +344,31 @@ pub(super) fn passkeys(
             view.pane_state.asking_passkeys,
             theme,
             move |_, cx| {
-                let _ = this.update(cx, |view, cx| {
+                let Ok(period) = this.update(cx, |view, cx| {
                     view.pane_state.asking_passkeys = true;
                     cx.notify();
-                });
+                    view.host.sharing_period()
+                }) else {
+                    return;
+                };
                 let this = this.clone();
                 let (to, answer) = futures::channel::oneshot::channel();
                 webkit::request_passkey_access(move |a| {
                     let _ = to.send(a);
                 });
                 cx.spawn(async move |cx| {
-                    let access = answer.await.ok().filter(Value::is_object);
+                    let access = answer.await.ok().as_ref().and_then(PasskeyAccess::parse);
                     let _ = this.update(cx, |view, cx| {
-                        if access.is_some() {
-                            view.pane_state.passkey_access = access;
+                        if let Some(access) = access {
+                            view.pane_state.passkey_access = Some(access);
+                            view.host.finished(
+                                period,
+                                bay_host::FeatureOutcome::PasskeyAccessRequested(
+                                    access.status == PasskeyStatus::Authorized,
+                                ),
+                            );
+                        } else {
+                            view.pane_state.asked_passkeys = false;
                         }
                         view.pane_state.asking_passkeys = false;
                         cx.notify();
@@ -371,7 +377,7 @@ pub(super) fn passkeys(
                 .detach();
             },
         ))
-    } else if status == "denied" {
+    } else if status == PasskeyStatus::Denied {
         Some(kit::push_button(
             "engine-passkeys-settings",
             "Open System Settings",
@@ -388,7 +394,7 @@ pub(super) fn passkeys(
     } else {
         None
     };
-    Some(row(theme, "Passkeys", Some(why), button))
+    Some(crate::controls::status_row(theme, "Passkeys", why, button))
 }
 
 pub(super) fn sheet(

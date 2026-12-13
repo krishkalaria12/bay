@@ -36,6 +36,7 @@ test("feature events have registered fields and a public disclosure", () => {
     "pip_shown",
     "extension_installed",
     "extensions_loaded",
+    "passkey_access_requested",
     "translate_finished",
     "browser_import",
   ]) {

@@ -2,6 +2,10 @@
 
 #import <Foundation/Foundation.h>
 
+// Settings checks the system registration before offering Apple's extension.
+FOUNDATION_EXPORT BOOL BayApplePasswordsHostInstalled(void);
+
+#ifdef __cplusplus
 // Native messaging hosts (chrome.runtime.connectNative) for password manager extensions that talk
 // to their Mac app: 1Password, Bitwarden, KeePassXC and Proton Pass.
 //
@@ -17,3 +21,4 @@ namespace nn::nativemessaging {
 void SyncHosts(NSString *userDataDir);
 
 }  // namespace nn::nativemessaging
+#endif

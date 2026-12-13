@@ -203,6 +203,30 @@ pub fn row(
     description: Option<&str>,
     control: Option<AnyElement>,
 ) -> AnyElement {
+    row_body(theme, title, description, control).into_any_element()
+}
+
+/// Expose a status even when there is no interactive control to carry its label.
+pub fn status_row(
+    theme: &Theme,
+    title: &'static str,
+    status: &str,
+    control: Option<AnyElement>,
+) -> AnyElement {
+    row_body(theme, title, Some(status), control)
+        .id(title)
+        .role(gpui::Role::Group)
+        .aria_label(title)
+        .aria_description(SharedString::from(status.to_owned()))
+        .into_any_element()
+}
+
+fn row_body(
+    theme: &Theme,
+    title: &str,
+    description: Option<&str>,
+    control: Option<AnyElement>,
+) -> Div {
     let mark = marked(title);
     div()
         .relative()
@@ -236,7 +260,6 @@ pub fn row(
                 }),
         )
         .children(control)
-        .into_any_element()
 }
 
 /// A row with an icon before its title (Row's `icon`).

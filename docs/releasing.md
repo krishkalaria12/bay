@@ -74,6 +74,23 @@ The data stays in `~/Library/Application Support/in.krishkalaria.bay`, including
 Development bundles keep their `.gpui` identity and separate scratch data. An ad-hoc distribution still requires
 `BAY_DATA_DIR`; NNCore refuses an unsigned build access to the installed profile.
 
+### iCloud Passwords and passkeys
+
+After [Apple grants browser passkey access](https://developer.apple.com/contact/request/macos-browsers-passkeys/)
+for `in.krishkalaria.bay`, regenerate its Developer ID profile and update `MACOS_PROVISIONING_PROFILE` in CI.
+The release selects `Bay-ICloudPasskeys.entitlements` only when the profile grants
+`com.apple.developer.web-browser.public-key-credential`. It checks the signed application against the embedded
+profile. Without the grant, Chromium still supports a phone or security key and signed builds retain profile passkeys.
+
+On a signed candidate with the grant, use a test account and check both paths independently.
+
+- In Settings › Passwords, open iCloud Passwords in the Web Store, install Apple's extension in the selected
+  space and pair it with the Mac. Check filling in Chromium and the password manager setting after disabling the extension.
+- Allow passkeys in Settings, then register and sign in with a passkey in Chromium and WebKit. Cancel a request
+  and check the site can offer another sign-in method. Change access in System Settings and check Bay updates on return.
+
+### Local candidate
+
 Build a local ad-hoc candidate without publishing, using an available NNCore engine. The distribution builder fetches
 and verifies the pinned Sparkle archive with `scripts/gpui/fetch-sparkle.sh`, or accepts `SPARKLE_FRAMEWORK`:
 

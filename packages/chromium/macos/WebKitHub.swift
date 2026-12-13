@@ -160,7 +160,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   static let passkeysEntitled: Bool = {
     guard let task = SecTaskCreateFromSelf(nil) else { return false }
     let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.web-browser.public-key-credential" as CFString, nil)
-    return (value as? Bool) == true
+    return value.map { CFEqual($0, kCFBooleanTrue) } ?? false
   }()
 
   static let hidePasskeys = """
@@ -594,15 +594,35 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 }
 
 enum WebKitPasskeys {
+  // Settings can close and reopen while macOS is still asking. All callers
+  // share one prompt, and each receives the current state on the main thread.
+  private static var pending: [([String: Any]) -> Void] = []
+
   static func access() -> [String: Any] {
     guard WebKitHub.passkeysEntitled else { return ["entitled": false, "status": "entitlementRequired"] }
-    return ["entitled": true, "status": status(ASAuthorizationWebBrowserPublicKeyCredentialManager().authorizationStateForPlatformCredentials)]
+    let manager = ASAuthorizationWebBrowserPublicKeyCredentialManager()
+    return [
+      "entitled": true,
+      "status": status(manager.authorizationStateForPlatformCredentials),
+      "applePasswords": BayApplePasswordsHostInstalled(),
+    ]
   }
 
   static func requestAccess(_ completion: @escaping ([String: Any]) -> Void) {
-    guard WebKitHub.passkeysEntitled, deviceConfigured() else { return completion(access()) }
-    ASAuthorizationWebBrowserPublicKeyCredentialManager().requestAuthorizationForPublicKeyCredentials { state in
-      DispatchQueue.main.async { completion(["entitled": true, "status": Self.status(state)]) }
+    if !pending.isEmpty {
+      pending.append(completion)
+      return
+    }
+    let current = access()
+    guard current["status"] as? String == "notDetermined" else { return completion(current) }
+    pending.append(completion)
+    ASAuthorizationWebBrowserPublicKeyCredentialManager().requestAuthorizationForPublicKeyCredentials { _ in
+      DispatchQueue.main.async {
+        let callbacks = pending
+        pending.removeAll()
+        let result = access()
+        callbacks.forEach { $0(result) }
+      }
     }
   }
 

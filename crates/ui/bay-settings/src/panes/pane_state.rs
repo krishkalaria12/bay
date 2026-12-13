@@ -50,7 +50,7 @@ pub struct PaneState {
     pub asked_spelling: bool,
     pub engine_rule: Option<EngineRuleSheet>,
     pub engine_differences: bool,
-    pub passkey_access: Option<serde_json::Value>,
+    pub passkey_access: Option<bay_runtime::settings_panes::passwords::PasskeyAccess>,
     pub asked_passkeys: bool,
     pub asking_passkeys: bool,
 }

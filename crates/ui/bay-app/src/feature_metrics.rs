@@ -59,6 +59,10 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
             );
         }
         ExtensionsLoaded(count) => telemetry::record("extensions_loaded", json!({"count":count})),
+        PasskeyAccessRequested(authorized) => telemetry::record(
+            "passkey_access_requested",
+            json!({"authorized": authorized}),
+        ),
         Translated(success) => {
             if !success {
                 hit("translations_failed");

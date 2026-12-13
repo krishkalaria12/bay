@@ -80,10 +80,18 @@ bool IsUsable(NSDictionary *manifest, NSString *name) {
          path.isAbsolutePath && [NSFileManager.defaultManager isExecutableFileAtPath:path];
 }
 
+bool HasApplePasswordsHost(NSString *systemDir) {
+  NSString *name = @"com.apple.passwordmanager";
+  NSData *data = [NSData dataWithContentsOfFile:ManifestPath(systemDir, name)];
+  if (!data) return false;
+  NSDictionary *manifest = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  return IsUsable(manifest, name) &&
+         [manifest[@"allowed_origins"] containsObject:@"chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/"];
+}
+
 // name → manifest bytes for every installed password manager. Its own system-wide Chrome manifest,
-// if it ships one, wins over our copy of its per-browser one. Other system hosts stay out: Apple's
-// Passwords helper, for one, has a launch constraint that kills it when a browser it doesn't know
-// starts it, leaving a crash report each time.
+// if it ships one, wins over our copy of its per-browser one. Apple Passwords is resolved directly
+// at launch by chromium-apple-passwords.patch, so no copy survives a change of signing capability.
 NSDictionary<NSString *, NSData *> *InstalledHosts() {
   NSMutableDictionary<NSString *, NSData *> *hosts = [NSMutableDictionary dictionary];
   for (NSDictionary *manifest in KnownHosts()) {
@@ -131,3 +139,7 @@ void SyncHosts(NSString *userDataDir) {
 }
 
 }  // namespace nn::nativemessaging
+
+BOOL BayApplePasswordsHostInstalled(void) {
+  return nn::nativemessaging::HasApplePasswordsHost(nn::nativemessaging::kChromeSystemDir);
+}

@@ -179,6 +179,7 @@ jobs:
             engine/patches/test_linux_sysroot.py \
             scripts/android/test_engine.py \
             scripts/android/test_package_aar.py \
+            scripts/lib/test_browser_passkeys.py \
             scripts/lib/test_engine_state.py \
             scripts/test_engine_driver.py -v
 
@@ -258,5 +259,9 @@ jobs:
         with:
           shared-key: content-blocker-macos
           cache-on-failure: true
+      - name: Apple Passwords system registration
+        run: |
+          xcrun clang++ -std=c++20 -fobjc-arc -framework Foundation packages/chromium/tests/apple-passwords.mm -o "$RUNNER_TEMP/apple-passwords"
+          "$RUNNER_TEMP/apple-passwords"
       - name: Native state and download regression tests
         run: node packages/chromium/scripts/test-content-blocker.mjs

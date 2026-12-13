@@ -79,7 +79,7 @@ pub struct PaneData {
     pub apps: Slot<Vec<privacy::AppAllowance>>,
     pub zoom: Slot<Vec<(String, String)>>,
     pub logins: Slot<(Vec<passwords::Login>, Vec<String>)>,
-    pub password_autofill: Slot<bool>,
+    pub password_autofill: Slot<Option<passwords::Manager>>,
     /// Until when each profile's passwords are unlocked.
     pub unlocked_until: HashMap<String, f64>,
     pub password_search: Option<Entity<TextInput>>,

@@ -465,6 +465,13 @@
         "count": "number"
       }
     },
+    "passkey_access_requested": {
+      "group": "Usage",
+      "line": "Whether macOS allowed passkey access after you requested it in Settings.",
+      "fields": {
+        "authorized": "boolean"
+      }
+    },
     "translate_finished": {
       "group": "Usage",
       "line": "Whether translation succeeded.",

@@ -20,7 +20,7 @@ use super::site_icon;
 use crate::SettingsWindow;
 use crate::controls::centered;
 use crate::controls::text_in;
-use crate::controls::{group, icon_row, pop_up_row, row};
+use crate::controls::{group, icon_row, pop_up_row, row, status_row};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
 /// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
@@ -47,7 +47,7 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
         "nn_prefs_get",
         profile,
         json!({ "name": "credentials_enable_service" }),
-        |a| a.get("value").and_then(Value::as_bool).unwrap_or(true),
+        model::Manager::parse,
         cx,
     );
     // The list is behind Touch ID: a profile that isn't unlocked shows nothing.
@@ -204,44 +204,63 @@ pub(super) fn pane(
     let space = kit::shown_space(view, "passwords", cx);
     let profile = data::profile_of(view, &space, cx);
     load(view, &profile, cx);
-    let autofill = view.data.password_autofill.value.unwrap_or(true);
+    let preference = view.data.password_autofill.value.as_ref();
     let sharing: Vec<String> = kit::spaces(view, cx)
         .into_iter()
         .filter(|(id, _)| *id != space && data::profile_of(view, id, cx) == profile)
         .map(|(_, name)| name)
         .collect();
     let picker = kit::space_picker(view, "passwords", theme, cx);
-    let manager = {
-        let p = profile.clone();
-        let this = cx.entity().downgrade();
-        pop_up_row(
-            theme,
-            "Password manager",
-            Some(&model::manager_description(
-                autofill,
-                model::shared_note(&sharing).as_deref(),
-            )),
-            &model::MANAGERS,
-            if autofill { "bay" } else { "none" },
-            230.,
-            move |choice, cx| {
-                let on = choice == "bay";
-                let args = json!({ "name": "credentials_enable_service", "value": on });
-                let key = p.clone();
-                let _ = this.update(cx, |this, cx| {
-                    ask(
-                        this,
-                        "nn_prefs_set",
-                        &key.clone(),
-                        args,
-                        cx,
-                        move |this, _, _| {
-                            this.data.password_autofill.answer(&key, on);
-                        },
-                    );
-                });
-            },
-        )
+    let manager = if let Some(Some(pref)) = preference {
+        let autofill = pref.autofill;
+        let description =
+            model::manager_description(autofill, model::shared_note(&sharing).as_deref());
+        if let Some(control) = &pref.control {
+            status_row(
+                theme,
+                "Password manager",
+                &format!("{description} {control}"),
+                None,
+            )
+        } else {
+            let p = profile.clone();
+            let this = cx.entity().downgrade();
+            pop_up_row(
+                theme,
+                "Password manager",
+                Some(&description),
+                &model::MANAGERS,
+                if autofill { "bay" } else { "none" },
+                230.,
+                move |choice, cx| {
+                    let on = choice == "bay";
+                    let args = json!({ "name": "credentials_enable_service", "value": on });
+                    let key = p.clone();
+                    let _ = this.update(cx, |this, cx| {
+                        ask(
+                            this,
+                            "nn_prefs_set",
+                            &key.clone(),
+                            args,
+                            cx,
+                            move |this, _, _| {
+                                // Read the effective preference even if the engine rejected the write.
+                                if this.data.password_autofill.is_for(&key) {
+                                    this.data.password_autofill.reset();
+                                }
+                            },
+                        );
+                    });
+                },
+            )
+        }
+    } else {
+        let note = if preference.is_none() {
+            "Loading…"
+        } else {
+            "Couldn’t read the password manager setting."
+        };
+        status_row(theme, "Password manager", note, None)
     };
     let import = {
         let p = profile.clone();
@@ -312,6 +331,33 @@ pub(super) fn pane(
             // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
             rows.extend(super::engines::passkeys(view, theme, cx));
             if bay_platform::capabilities::CURRENT.mac_integration {
+                if let Some(access) = view.pane_state.passkey_access {
+                    let note = if access.status == model::PasskeyStatus::Unavailable {
+                        "This build can’t connect Apple’s iCloud Passwords extension to the Passwords app."
+                    } else if !access.apple_passwords {
+                        "Apple’s browser helper is unavailable. Check for macOS and Safari updates."
+                    } else {
+                        "Use Apple’s extension in Chromium to fill passwords and verification codes. Open the extension to pair it with this Mac."
+                    };
+                    let store = access.apple_passwords.then(|| {
+                        let p = profile.clone();
+                        kit::action(
+                            "icloud-passwords-store",
+                            "View in Web Store",
+                            Kind::Default,
+                            true,
+                            theme,
+                            cx.listener(move |this, _, _, cx| {
+                                this.host.add_extension_from_store(
+                                    model::ICLOUD_PASSWORDS_STORE,
+                                    &p,
+                                    cx,
+                                )
+                            }),
+                        )
+                    });
+                    rows.push(status_row(theme, "iCloud Passwords", note, store));
+                }
                 rows.push(row(
                     theme,
                     "Password manager apps",

@@ -85,6 +85,73 @@ pub fn shared_note(names: &[String]) -> Option<String> {
     ))
 }
 
+/// The effective preference can be owned by an extension or by policy.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Manager {
+    pub autofill: bool,
+    pub control: Option<String>,
+}
+
+impl Manager {
+    pub fn parse(answer: &Value) -> Option<Self> {
+        let autofill = answer.get("value")?.as_bool()?;
+        let control = if answer["managed"] == true {
+            Some("Your organization manages this setting.".to_owned())
+        } else if answer["extensionControlled"] == true {
+            let name = answer["extensionName"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("An extension");
+            Some(format!(
+                "{name} controls this setting. Turn it off in Extensions to change it here."
+            ))
+        } else {
+            None
+        };
+        Some(Self { autofill, control })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasskeyStatus {
+    Unavailable,
+    NotConfigured,
+    Ask,
+    Denied,
+    Authorized,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasskeyAccess {
+    pub status: PasskeyStatus,
+    pub apple_passwords: bool,
+}
+
+impl PasskeyAccess {
+    pub fn parse(answer: &Value) -> Option<Self> {
+        let entitled = answer.get("entitled")?.as_bool()?;
+        let status = if !entitled {
+            PasskeyStatus::Unavailable
+        } else {
+            match answer.get("status")?.as_str()? {
+                "deviceNotConfigured" => PasskeyStatus::NotConfigured,
+                "notDetermined" => PasskeyStatus::Ask,
+                "denied" => PasskeyStatus::Denied,
+                "authorized" => PasskeyStatus::Authorized,
+                _ => return None,
+            }
+        };
+        // Pairing the extension doesn't depend on passkey discovery permission.
+        Some(Self {
+            status,
+            apple_passwords: entitled && answer["applePasswords"] == true,
+        })
+    }
+}
+
+pub const ICLOUD_PASSWORDS_STORE: &str =
+    "https://chromewebstore.google.com/detail/pejdijmoenmkgeppbflobdenhhabjlaj";
+
 /// The password manager row's line: what Bay does with logins here, and who else it applies to.
 pub fn manager_description(autofill: bool, shared: Option<&str>) -> String {
     let what = if autofill {
@@ -181,6 +248,59 @@ pub fn masked(password: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn extension_control_uses_the_effective_value_and_policy_takes_priority() {
+        let mut answer =
+            json!({"value": false, "extensionControlled":true, "extensionName":"iCloud Passwords"});
+        let manager = Manager::parse(&answer).unwrap();
+        assert!(!manager.autofill);
+        assert!(manager.control.unwrap().contains("iCloud Passwords"));
+        answer["managed"] = json!(true);
+        assert!(
+            Manager::parse(&answer)
+                .unwrap()
+                .control
+                .unwrap()
+                .contains("organization")
+        );
+        assert!(Manager::parse(&json!({"error":"managed"})).is_none());
+        assert_eq!(
+            Manager::parse(&json!({"value":true})).unwrap().control,
+            None
+        );
+    }
+
+    #[test]
+    fn apple_passwords_and_passkey_permission_are_independent_after_signing() {
+        for (status, expected) in [
+            ("deviceNotConfigured", PasskeyStatus::NotConfigured),
+            ("notDetermined", PasskeyStatus::Ask),
+            ("denied", PasskeyStatus::Denied),
+            ("authorized", PasskeyStatus::Authorized),
+        ] {
+            let mut answer = json!({"status":status, "entitled":true, "applePasswords":true});
+            assert_eq!(
+                PasskeyAccess::parse(&answer),
+                Some(PasskeyAccess {
+                    status: expected,
+                    apple_passwords: true
+                })
+            );
+            answer["applePasswords"] = json!(false);
+            assert!(!PasskeyAccess::parse(&answer).unwrap().apple_passwords);
+        }
+        let unentitled = json!({"entitled":false, "status":"authorized", "applePasswords":true});
+        assert_eq!(
+            PasskeyAccess::parse(&unentitled),
+            Some(PasskeyAccess {
+                status: PasskeyStatus::Unavailable,
+                apple_passwords: false
+            })
+        );
+        assert!(PasskeyAccess::parse(&json!({"entitled":true,"status":"unknown"})).is_none());
+        assert!(PasskeyAccess::parse(&Value::Null).is_none());
+    }
 
     #[test]
     fn lists_and_searches() {

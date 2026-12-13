@@ -54,6 +54,11 @@ fn a_search_finds_single_settings_titles_first() {
     let dark = find_settings("dark");
     assert_eq!(dark[0].pane, "appearance", "found by its words");
     assert!(find_settings("calculator")[0].title == "Calculator");
+    assert_eq!(
+        find_settings("icloud passwords")[0].id,
+        "passwords.icloudPasswords"
+    );
+    assert_eq!(find_settings("icloud passkey")[0].id, "engines.passkeys");
     let diagnostics = find_settings("crash reports");
     assert_eq!(diagnostics[0].id, "privacy.diagnostics");
     assert_eq!(diagnostics[0].title, "Crash reports and usage");

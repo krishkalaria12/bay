@@ -361,6 +361,12 @@
     "words": "csv"
   },
   {
+    "id": "passwords.icloudPasswords",
+    "pane": "passwords",
+    "title": "iCloud Passwords",
+    "words": "apple keychain verification codes extension"
+  },
+  {
     "id": "passwords.passwordManagerApps",
     "pane": "passwords",
     "title": "Password manager apps",
@@ -592,7 +598,7 @@
     "id": "engines.passkeys",
     "pane": "engines",
     "title": "Passkeys",
-    "words": "passkey webauthn sign in webkit security key"
+    "words": "passkey webauthn sign in webkit security key icloud keychain apple passwords"
   },
   {
     "id": "engines.engineDifferences",
