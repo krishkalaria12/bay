@@ -32,6 +32,57 @@ pub struct NewTab {
 pub(crate) type Successors = Vec<(String, Option<String>)>;
 
 impl Browser {
+    /// Include implicit selections (a closed tab's successor, a restored window).
+    pub fn record_tab_visits(&mut self) {
+        for (id, window) in &self.windows {
+            if let Some(ui) = self.window_ui.get_mut(id) {
+                ui.tab_trails.retain(|space, _| {
+                    window.space_id == *space || self.spaces.contains_key(space)
+                });
+            }
+            if let Some(tab) = window.active_tab_ids.get(&window.space_id)
+                && self.tabs.contains_key(tab)
+            {
+                let ui = self.window_ui.entry(id.clone()).or_default();
+                ui.tab_trails
+                    .entry(window.space_id.clone())
+                    .or_default()
+                    .record(tab);
+            }
+        }
+    }
+
+    fn tab_destination(&self, window_id: &str, forward: bool) -> Option<usize> {
+        let w = self.windows.get(window_id)?;
+        let trail = self.window_ui.get(window_id)?.tab_trails.get(&w.space_id)?;
+        trail.destination(forward, |id| {
+            self.tabs.get(id).is_some_and(|tab| {
+                tab.space_id == w.space_id && !tab.is_unloaded() && self.can_show(w, tab)
+            })
+        })
+    }
+
+    pub fn can_jump_tab(&self, window_id: &str, forward: bool) -> bool {
+        self.tab_destination(window_id, forward).is_some()
+    }
+
+    pub fn jump_tab(&mut self, window_id: &str, forward: bool) -> bool {
+        let Some(index) = self.tab_destination(window_id, forward) else {
+            return false;
+        };
+        let space = &self.windows[window_id].space_id;
+        let Some(tab) = self
+            .window_ui
+            .get_mut(window_id)
+            .and_then(|ui| ui.tab_trails.get_mut(space))
+            .and_then(|trail| trail.jump(index))
+        else {
+            return false;
+        };
+        self.activate(&tab, Some(window_id));
+        true
+    }
+
     /// Whether the window can show the tab: a main window any tab of a space (it switches to it), a private window
     /// its own, a Little Bay its page.
     fn can_show(&self, w: &BrowserWindow, tab: &Tab) -> bool {
@@ -101,6 +152,13 @@ impl Browser {
             if !w.incognito {
                 w.space_id.clone_from(&space_id);
             }
+            self.window_ui
+                .entry(wid.clone())
+                .or_default()
+                .tab_trails
+                .entry(space_id.clone())
+                .or_default()
+                .record(id);
             w.active_tab_ids.insert(space_id, id.to_owned());
         }
         if let Some(ui) = self.window_ui.get_mut(&wid).filter(|ui| ui.panel.open) {

@@ -207,6 +207,18 @@
     "alt": true
   },
   {
+    "command": "tabBack",
+    "key": "[",
+    "mod": true,
+    "alt": true
+  },
+  {
+    "command": "tabForward",
+    "key": "]",
+    "mod": true,
+    "alt": true
+  },
+  {
     "command": "nextTab",
     "key": "PageDown",
     "mod": true,

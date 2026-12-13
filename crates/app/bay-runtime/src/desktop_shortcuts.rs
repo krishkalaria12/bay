@@ -218,6 +218,10 @@ mod tests {
         let all = defaults();
         let back = all.iter().find(|b| b.id == "back").unwrap();
         assert_eq!(back.combo, Combo::new("\u{F702}", &["option"]));
+        for (command, key) in [("tabBack", "["), ("tabForward", "]")] {
+            let jump = all.iter().find(|b| b.id == command).unwrap();
+            assert_eq!(jump.combo, Combo::new(key, &["control", "option"]));
+        }
         let pane = all.iter().find(|b| b.id == "focusNextPane").unwrap();
         assert_eq!(pane.combo, Combo::new("\u{F709}", &[]));
         assert!(all.iter().all(|b| !LEFT_TO_PAGE.contains(&b.id.as_str())));

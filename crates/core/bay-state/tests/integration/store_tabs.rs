@@ -272,3 +272,29 @@ fn a_shown_split_loads_every_pane() {
         "a tab no window shows keeps waiting"
     );
 }
+
+#[test]
+fn tab_trail_is_window_local_skips_closes_and_branches() {
+    let mut b = browser();
+    let w = b.create_window(url_window("a"));
+    let middle = b.new_tab(&w, url_tab("b")).unwrap();
+    b.new_tab(&w, url_tab("c")).unwrap();
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        ..url_window("private")
+    });
+    assert!(!b.can_jump_tab(&private, false));
+    assert!(b.jump_tab(&w, false));
+    assert_eq!(shown(&b, &w), "b");
+    assert!(b.jump_tab(&w, false));
+    assert_eq!(shown(&b, &w), "a");
+    b.close_tab(&middle);
+    assert!(b.jump_tab(&w, true));
+    assert_eq!(shown(&b, &w), "c");
+    assert!(b.jump_tab(&w, false));
+    b.new_tab(&w, url_tab("d")).unwrap();
+    assert!(!b.can_jump_tab(&w, true));
+    assert_eq!(shown(&b, &private), "private");
+    b.close_window(&private);
+    assert!(!b.window_ui.contains_key(&private));
+}

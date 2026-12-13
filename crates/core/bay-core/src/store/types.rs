@@ -333,6 +333,9 @@ pub struct SiteSetting {
     /// Media from here keeps playing in the mini player after its tab is left. On unless turned off.
     #[serde(default = "on")]
     pub mini_player: bool,
+    /// Hide unread counts on every pin for this host, including the spoken label.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_unread: bool,
 }
 
 impl SiteSetting {
@@ -346,6 +349,7 @@ impl SiteSetting {
         fullscreen: false,
         force_dark: false,
         mini_player: true,
+        hide_unread: false,
     };
 
     pub fn is_default(&self) -> bool {
@@ -358,6 +362,7 @@ impl SiteSetting {
             && !self.fullscreen
             && !self.force_dark
             && self.mini_player
+            && !self.hide_unread
     }
 }
 

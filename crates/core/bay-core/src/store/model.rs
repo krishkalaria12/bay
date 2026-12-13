@@ -333,6 +333,8 @@ pub struct SiteSettingInput {
     pub force_dark: bool,
     #[serde(default = "on")]
     pub mini_player: bool,
+    #[serde(default)]
+    pub hide_unread: bool,
 }
 
 fn on() -> bool {
@@ -941,6 +943,8 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             let tab = next.tabs.iter_mut().find(|entry| &entry.id == id)?;
             tab.last_visit = *now;
             let space = tab.space_id.clone();
+            // A tab picked from address search can be in a different space.
+            next.active_space_id = space.clone();
             next.active_tab_id = id.clone();
             next.active_tab_ids.insert(space, id.clone());
         }
