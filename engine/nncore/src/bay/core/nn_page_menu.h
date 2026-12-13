@@ -4,11 +4,17 @@
 #ifndef BAY_CORE_NN_PAGE_MENU_H_
 #define BAY_CORE_NN_PAGE_MENU_H_
 
+#include "chrome/app/chrome_command_ids.h"
+
 namespace ui {
 class SimpleMenuModel;
 }
 
 namespace nncore {
+
+// Immediately before the host's selection commands in Chrome's page-custom range.
+inline constexpr int kOpenLinkInPeek = IDC_CONTENT_CONTEXT_CUSTOM_FIRST + 899;
+void AddPeekItem(ui::SimpleMenuModel& menu);
 
 // Removes Chrome's items for UI Bay's windows have none of: the side panel (Reading mode, Listen to this page) and
 // the bubbles that anchor to a toolbar or need the side panel (Create QR Code, Send to your devices, Google Lens,

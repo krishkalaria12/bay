@@ -216,6 +216,13 @@ void PageMessageEvents::EmitNowPlaying() {
       "state", found == now_playing_.end() ? base::Value()
                                            : base::Value(found->second.Clone())));
 }
+void PageMessageEvents::OpenLinkInPeek(content::WebContents* contents,
+                                       const GURL& url) {
+  if (EventSink() && url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
+    EventSink().Run(contents, "onPeekLink",
+                    base::DictValue().Set("url", url.spec()).Set("explicit", true));
+  }
+}
 void PageMessageEvents::EmitMedia() {
   Emit("onMedia", MediaState(web_contents()));
 }
@@ -353,6 +360,12 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
     if (!notifications_.erase(external_id))
       return;
     Emit("onNotificationClose", base::DictValue().Set("id", external_id));
+    return;
+  }
+  if (kind == "peekLink") {
+    const auto* link = data ? data->FindString("url") : nullptr;
+    if (link)
+      OpenLinkInPeek(web_contents(), GURL(*link));
     return;
   }
   if (!main)

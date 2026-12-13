@@ -8,6 +8,12 @@
 
 namespace nncore {
 
+void AddPeekItem(ui::SimpleMenuModel& menu) {
+  if (auto index = menu.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB)) {
+    menu.InsertItemAt(*index + 1, kOpenLinkInPeek, u"Open Link in Peek");
+  }
+}
+
 void RemoveViewlessItems(ui::SimpleMenuModel& menu) {
   for (int command :
        {IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,

@@ -69,6 +69,16 @@ class PageMessageEventsTest : public ChromeRenderViewHostTestHarness {
   std::vector<std::pair<std::string, base::DictValue>> events_;
 };
 
+TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
+  Post("peekLink", R"({"url":"javascript:alert(1)"})");
+  Post("peekLink", R"({"url":"chrome://settings/"})");
+  Post("peekLink", R"({"url":"https://example.test/next"})");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].first, "onPeekLink");
+  EXPECT_EQ(*events_[0].second.FindString("url"), "https://example.test/next");
+  EXPECT_EQ(events_[0].second.FindBool("explicit"), true);
+}
+
 TEST_F(PageMessageEventsTest, FiltersSelectionAndOtherMainFrameMessages) {
   Post("selection", R"({"text":"a selected passage","rect":{"x":1,"y":2,"width":3,"height":4},"secret":"ignored"})");
   ASSERT_EQ(events_.size(), 1u);

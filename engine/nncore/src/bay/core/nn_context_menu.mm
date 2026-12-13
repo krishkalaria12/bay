@@ -76,6 +76,10 @@ class NNContextMenu : public RenderViewContextMenuMacCocoa {
     const std::u16string& selection = params().selection_text;
     NNCoreTab* tab = TabOf(source_web_contents_);
     id<NNCoreTabDelegate> delegate = tab.delegate;
+    if (params().link_url.is_valid() && params().link_url.SchemeIsHTTPOrHTTPS() &&
+        [delegate respondsToSelector:@selector(tab:contextMenuCommand:text:modifiers:)]) {
+      nncore::AddPeekItem(menu_model_);
+    }
     if (selection.empty() || params().is_editable ||
         ![delegate respondsToSelector:@selector(tab:contextMenuItemsForSelection:)]) {
       return;
@@ -122,6 +126,10 @@ class NNContextMenu : public RenderViewContextMenuMacCocoa {
 
  protected:
   bool IsCommandIdEnabled(int command_id) const override {
+    if (command_id == kOpenLinkInPeek) {
+      return RenderViewContextMenuMacCocoa::IsCommandIdEnabled(
+          IDC_CONTENT_CONTEXT_OPENLINKNEWTAB);
+    }
     if (command_id >= kHostFirst && command_id <= kHostLast) {
       return true;
     }
@@ -129,6 +137,15 @@ class NNContextMenu : public RenderViewContextMenuMacCocoa {
   }
 
   void ExecuteCommand(int command_id, int event_flags) override {
+    if (command_id == kOpenLinkInPeek) {
+      NNCoreTab* tab = TabOf(source_web_contents_);
+      if ([tab.delegate respondsToSelector:@selector(tab:contextMenuCommand:text:modifiers:)]) {
+        [tab.delegate tab:tab contextMenuCommand:@"peekLink"
+                     text:base::SysUTF8ToNSString(params().link_url.spec())
+                modifiers:@{}];
+      }
+      return;
+    }
     const size_t index = command_id - kHostFirst;
     if (command_id < kHostFirst || command_id > kHostLast ||
         index >= host_items_.size()) {

@@ -171,6 +171,14 @@ enum WebKitPageScript {
     true,
   );
 
+  // WKWebView's menu item doesn't expose its link. Capture the actual target in
+  // the isolated script world, including links reached by keyboard or in a frame.
+  addEventListener("contextmenu", (event) => {
+    if (!event.isTrusted) return;
+    const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
+    post("contextLink", link?.href || "");
+  }, true);
+
   let hovered = "";
   document.addEventListener(
     "mouseover",

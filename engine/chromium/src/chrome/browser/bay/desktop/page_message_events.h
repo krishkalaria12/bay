@@ -12,6 +12,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 
+class GURL;
 namespace content {
 class RenderFrameHost;
 }
@@ -29,6 +30,7 @@ class PageMessageEvents final
   using Response = base::OnceCallback<void(const std::string&)>;
   ~PageMessageEvents() override;
   static void Start(Sink sink);
+  static void OpenLinkInPeek(content::WebContents* contents, const GURL& url);
   // Consumes tabs.pageMessage, including malformed ones. Call before engine
   // events are broadcast: raw selection and notification data stays tab-local.
   static bool HandleEngineEvent(std::string_view topic,

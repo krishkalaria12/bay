@@ -211,6 +211,10 @@ impl SiteTabs {
                 };
                 Reaction::Redraw
             }
+            "peekLink" => {
+                self.clear_preview(tab_id);
+                Reaction::Redraw
+            }
             "security" => {
                 self.tab(tab_id).security = SecurityInfo::parse(payload);
                 Reaction::Redraw

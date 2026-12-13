@@ -8,6 +8,12 @@ protocol WebKitTabDelegate: AnyObject {
 
 final class BayWKWebView: WKWebView {
   var onFocus: (() -> Void)?
+  var contextLink: URL?
+
+  @objc private func openLinkInPeek(_ sender: NSMenuItem) {
+    guard let url = sender.representedObject as? URL else { return }
+    WebKitHub.shared.owner(of: self)?.openLinkInPeek(url)
+  }
   var mediaFrames: [String: WKFrameInfo] = [:]
   var playingFrames = Set<String>()
   var nowPlayingFrame: String?
@@ -72,6 +78,13 @@ final class BayWKWebView: WKWebView {
       menu.removeAllItems()
       return
     }
+    if let contextLink, let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow" }) {
+      let peek = NSMenuItem(title: "Open Link in Peek", action: #selector(openLinkInPeek(_:)), keyEquivalent: "")
+      peek.representedObject = contextLink
+      peek.target = self
+      menu.insertItem(peek, at: index + 1)
+    }
+    contextLink = nil
     let renames = [
       "WKMenuItemIdentifierOpenLinkInNewWindow": "Open Link in New Tab",
       "WKMenuItemIdentifierOpenImageInNewWindow": "Open Image in New Tab",
@@ -730,6 +743,10 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       if active { pictureInPictureFrame = frame } else if pictureInPictureFrame == frame { pictureInPictureFrame = nil }
       if !active { autoPictureInPictureActive = false }
       emit("pictureInPicture", ["kind": "video", "active": active])
+    case "contextLink":
+      webView?.contextLink = (data as? String).flatMap { URL(string: $0) }.flatMap { url in
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? url : nil
+      }
     case "status":
       emit("status", ["text": data as? String ?? ""])
     case "icons":
@@ -746,6 +763,10 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  func openLinkInPeek(_ url: URL) {
+    emit("peekLink", ["url": url.absoluteString, "explicit": true])
+  }
+
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let scheme = url.scheme?.lowercased() ?? ""
@@ -758,6 +779,12 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       let origin = source.host.isEmpty ? nil : "\(source.protocol)://\(source.host)" + (source.port > 0 ? ":\(source.port)" : "")
       if let request = WebKitHub.shared.externalAppRequest(url: url, origin: origin, profile: profile) { emit("externalApp", request) }
       return
+    }
+    if action.navigationType == .linkActivated, action.buttonNumber == 0, !action.shouldPerformDownload,
+       action.modifierFlags.intersection([.shift, .command, .option, .control]) == .shift,
+       scheme == "http" || scheme == "https" {
+      decisionHandler(.cancel)
+      return openLinkInPeek(url)
     }
     if action.navigationType == .linkActivated, action.targetFrame != nil {
       let flags = action.modifierFlags

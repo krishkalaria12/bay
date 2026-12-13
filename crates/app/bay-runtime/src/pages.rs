@@ -540,11 +540,37 @@ impl Pages {
                 b.activate(tab_id, None);
                 b.set_focused_window(&window_id);
             }
-            PageEvent::PeekLink { url, point } => {
-                if !url.starts_with("http:") && !url.starts_with("https:") {
+            PageEvent::PeekLink {
+                url,
+                point,
+                explicit,
+            } => {
+                if !url::Url::parse(&url)
+                    .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+                {
                     return Change::Nothing;
                 }
-                if b.peeks_links(tab_id) {
+                if explicit {
+                    let from = &b.tabs[tab_id];
+                    let Some(window) = b.windows.get(&from.window_id) else {
+                        return Change::Nothing;
+                    };
+                    // Never replace the opener with its own Peek, or cross a private window boundary.
+                    // Keep Shift-click's usual new-window behavior where Peek is unavailable.
+                    if from.peek_of.is_some() || window.incognito || window.is_small() {
+                        open_from_page(
+                            b,
+                            tab_id,
+                            OpenRequest {
+                                url,
+                                disposition: "window".into(),
+                                ..Default::default()
+                            },
+                        );
+                    } else {
+                        b.open_peek(tab_id, &url, None, point);
+                    }
+                } else if b.peeks_links(tab_id) {
                     b.open_peek(tab_id, &url, None, point);
                 } else {
                     b.navigate(tab_id, &url, false);
@@ -809,6 +835,8 @@ pub enum PageEvent {
     /// The page asked to be shown (its picture in picture's "back to tab").
     ActivateRequest,
     PeekLink {
+        /// A Shift-click or menu command, independent of automatic pinned-tab previews.
+        explicit: bool,
         url: String,
         point: Option<(f64, f64)>,
     },
@@ -908,6 +936,7 @@ impl PageEvent {
             "focus" => Self::Focus,
             "activateRequest" => Self::ActivateRequest,
             "peekLink" => Self::PeekLink {
+                explicit: flag("explicit"),
                 url: to_app_url(&text("url")),
                 point: payload
                     .get("point")

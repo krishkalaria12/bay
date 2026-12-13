@@ -1329,6 +1329,8 @@ const char kPageReportsKey = 0;
     }
   } else if ([kind isEqualToString:@"selection"] && main) {
     [self emit:@"pageMessage" payload:@{@"kind" : @"selection", @"data" : SelectionState(dict) ?: NSNull.null}];
+  } else if ([kind isEqualToString:@"peekLink"]) {
+    [self openLinkInPeek:Field<NSString>(dict, @"url")];
   } else if ([kind isEqualToString:@"linkPreview"] && main) {
     // A link held under the pointer with Shift (page_script.js › Link previews).
     [self emit:@"pageMessage" payload:@{@"kind" : @"linkPreview", @"data" : LinkPreviewState(dict) ?: NSNull.null}];
@@ -1499,6 +1501,13 @@ const char kPageReportsKey = 0;
 
 - (void)tab:(NNCoreTab *)tab didChangeStatusText:(NSString *)text {
   [self emit:@"status" payload:@{@"text" : text ?: @""}];
+}
+
+- (void)openLinkInPeek:(NSString *)url {
+  if (![url hasPrefix:@"https://"] && ![url hasPrefix:@"http://"]) return;
+  NSMutableDictionary *payload = [@{@"url" : url, @"explicit" : @YES} mutableCopy];
+  payload[@"point"] = [self pointerPoint];
+  [self emit:@"peekLink" payload:payload];
 }
 
 - (void)tab:(NNCoreTab *)tab wantsPeekOfURL:(NSString *)url {
@@ -2046,6 +2055,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
     contextMenuCommand:(NSString *)itemId
                   text:(NSString *)selection
              modifiers:(NSDictionary<NSString *, NSNumber *> *)modifiers {
+  if ([itemId isEqualToString:@"peekLink"]) [self openLinkInPeek:selection];
   if ([itemId isEqualToString:@"search"])
     [self emit:@"command" payload:@{@"command" : @"search", @"text" : selection ?: @"", @"modifiers" : modifiers ?: @{}}];
 }

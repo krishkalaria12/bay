@@ -1,23 +1,51 @@
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -395,6 +395,9 @@
+@@ -395,6 +395,14 @@
  bool (*g_bay_context_search)(content::WebContents* contents,
                               const std::u16string& selection,
                               int event_flags) = nullptr;
 +// Bay's web desktop host removes the items its windows have no UI for.
 +void (*g_bay_context_menu_built)(content::WebContents* contents,
-+                                 ui::SimpleMenuModel* menu) = nullptr;
++                                 ui::SimpleMenuModel* menu,
++                                 const GURL& link) = nullptr;
++bool (*g_bay_context_peek)(content::WebContents* contents,
++                           int command,
++                           const GURL& link,
++                           bool execute) = nullptr;
  
  using base::UserMetricsAction;
  using blink::ContextMenuData;
-@@ -1614,6 +1617,10 @@
+@@ -1614,6 +1622,10 @@
      // created items.
      first_observer_->InitMenu(params_);
    }
 +
 +  if (g_bay_context_menu_built) {
-+    g_bay_context_menu_built(source_web_contents_, &menu_model_);
++    g_bay_context_menu_built(source_web_contents_, &menu_model_, params_.link_url);
 +  }
  }
  
  Profile* RenderViewContextMenu::GetProfile() const {
+@@ -3386,4 +3398,8 @@
+ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
++  if (g_bay_context_peek &&
++      g_bay_context_peek(source_web_contents_, id, params_.link_url, false)) {
++    return IsCommandIdEnabled(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB);
++  }
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Disable context menu in locked fullscreen mode to prevent users from
+   // exiting this mode (the menu is not really disabled as the user can still
+@@ -3811,7 +3827,12 @@
+     return;
+   }
+   command_executed_ = true;
++
++  if (g_bay_context_peek &&
++      g_bay_context_peek(source_web_contents_, id, params_.link_url, true)) {
++    return;
++  }
+-
++
+   if (id == IDC_CONTENT_CONTEXT_SEARCHWEBFOR && g_bay_context_search &&
+       g_bay_context_search(source_web_contents_, params_.selection_text,
+                            event_flags)) {

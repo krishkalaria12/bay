@@ -579,8 +579,8 @@ pub(super) fn pane(
                     "peekLinksFromPinnedTabs",
                     "Open a Peek window when clicking links to other sites",
                     Some(bay_widgets::tokens::hint(
-                        "From pinned tabs and favorites, as Arc does. ⌘W or Esc closes it; ⌘O opens it as a tab.",
-                        "From pinned tabs and favorites, as Arc does. Ctrl+W or Esc closes it; Ctrl+O opens it as a tab.",
+                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. ⌘O keeps it as a tab.",
+                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. Ctrl+O keeps it as a tab.",
                     )),
                     cx,
                 ),

@@ -1432,6 +1432,37 @@
     if (handler) guard(handler)(fromJSON(json));
   };
 
+  // MARK: Peek — handle Shift-click in every frame. Only the main frame arms the hover preview.
+  let linkPreviewTimer = null;
+  let linkPreviewTarget = null;
+
+  const clearLinkPreview = () => {
+    if (linkPreviewTimer) {
+      clearTimeout(linkPreviewTimer);
+      linkPreviewTimer = null;
+    }
+
+    linkPreviewTarget = null;
+  };
+
+  // An explicit Peek is independent of automatic peeks from pinned tabs. Take the
+  // click before a site's router navigates, but leave other modifiers and downloads alone.
+  addEventListener(
+    "click",
+    (e) => {
+      if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || !e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+      const a = e.composedPath().find((node) => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
+      if (!a || a.hasAttribute("download") || a.isContentEditable) return;
+      const url = a.href;
+      if (!/^https?:\/\//i.test(url) || url.length > 8192) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      clearLinkPreview();
+      send("peekLink", { url });
+    },
+    true,
+  );
+
   if (!isTop) return receive;
 
   // MARK: Theme color — <meta name="theme-color">, else the colour at the top of
@@ -1748,18 +1779,6 @@
 
   // MARK: Link previews — Shift-hover a link for 5 seconds (Arc Max). Send the link after 5 s of hovering while Shift
   // is held; the app shows a summary card with Open, Peek and Copy.
-  let linkPreviewTimer = null;
-  let linkPreviewTarget = null;
-
-  const clearLinkPreview = () => {
-    if (linkPreviewTimer) {
-      clearTimeout(linkPreviewTimer);
-      linkPreviewTimer = null;
-    }
-
-    linkPreviewTarget = null;
-  };
-
   const armLinkPreview = (a) => {
     // Moving across a link's own children (an icon, a span) keeps its timer, and a shown preview isn't sent again.
     if (a === linkPreviewTarget) return;

@@ -611,3 +611,61 @@ fn opening_an_internal_page_reuses_the_windows_existing_tab() {
     assert_eq!(b.active_tab_id(&w, None), Some(downloads));
     assert_eq!(b.view_tab_ids(&w, None).len(), 2);
 }
+
+#[test]
+fn explicit_peek_works_in_ordinary_tabs_without_automatic_peeks() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.example/");
+    b.update_settings([("peekLinksFromPinnedTabs".into(), json!(false))]);
+    let mut pages = Pages::default();
+    for url in ["https://a.example/same", "http://b.example/other"] {
+        let request = event(
+            "peekLink",
+            json!({"url":url,"explicit":true,"point":{"x":1,"y":2}}),
+        );
+        assert_eq!(pages.apply(&mut b, &tab, request, false), Change::Store);
+        let peek = b.shown_peek(&w).unwrap();
+        assert_eq!(peek.from_id, tab);
+        assert_eq!(peek.at, Some((1., 2.)));
+        assert_eq!(b.tabs[&peek.tab_id].destination(), url);
+        assert_eq!(b.active_tab_id_ref(&w, None), Some(tab.as_str()));
+        assert_eq!(b.tabs[&tab].destination(), "https://a.example/");
+        b.close_peek(&w);
+    }
+    b.pin_tabs(std::slice::from_ref(&tab), true);
+    let request = event(
+        "peekLink",
+        json!({"url":"https://a.example/inbox","explicit":true}),
+    );
+    pages.apply(&mut b, &tab, request, false);
+    assert_eq!(b.keep_peek(&w), Some(w.clone()));
+    let kept = b.active_tab_id(&w, None).unwrap();
+    assert_eq!(b.tabs[&kept].destination(), "https://a.example/inbox");
+    assert!(b.tabs[&kept].peek_of.is_none());
+}
+
+#[test]
+fn explicit_peek_rejects_non_web_links_and_preserves_private_windows() {
+    let mut b = browser();
+    let w = b.create_window(CreateWindow {
+        url: Some("https://a.example/".into()),
+        incognito: true,
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&w, None).unwrap();
+    let mut pages = Pages::default();
+    let peek = |url: &str| event("peekLink", json!({"url":url,"explicit":true}));
+    for url in [
+        "javascript:alert(1)",
+        "http://",
+        "bay://settings",
+        "file:///tmp/a",
+    ] {
+        assert_eq!(pages.apply(&mut b, &tab, peek(url), false), Change::Nothing);
+    }
+    assert_eq!(b.windows.len(), 1);
+    pages.apply(&mut b, &tab, peek("https://b.example/"), false);
+    assert!(b.shown_peek(&w).is_none());
+    assert_eq!(b.windows.len(), 2);
+    assert!(b.windows.values().all(|w| w.incognito));
+}
