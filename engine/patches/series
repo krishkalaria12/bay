@@ -87,6 +87,7 @@ chromium all chromium-pip-close-keeps-playing.patch
 chromium all chromium-pip-overlay-window.patch
 chromium all chromium-tab-sharing-capturer.patch
 chromium all chromium-file-chooser-all-accepted-types.patch
+chromium all chromium-download-request.patch
 chromium mac chromium-bay-layer.patch
 chromium win chromium-bay-layer-win.patch
 chromium linux chromium-bay-layer-linux.patch

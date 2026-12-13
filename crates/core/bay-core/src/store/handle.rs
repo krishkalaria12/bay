@@ -21,8 +21,21 @@ use super::model::{
 };
 use super::parse::parse_browser_data;
 use super::types::*;
-use super::{Action, TabClose};
+use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
+
+/// Engines supply serialized URLs. Only fragments are local to the browser.
+/// Keep the query (including its order and signatures) byte-for-byte intact.
+pub fn download_url(address: &str) -> Option<&str> {
+    let url = url::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(address.split('#').next().unwrap_or_default())
+}
 
 /// The saved browsing state, in the app's documents.
 pub const STATE_FILE: &str = "browser.json";
@@ -462,6 +475,37 @@ impl BrowserStore {
         lock(&self.state).data.downloads.clone()
     }
 
+    /// Active transfers first, then saved copies newest first. The host verifies
+    /// each file (including MediaStore URIs and relocated iOS containers).
+    pub fn download_matches(
+        &self,
+        address: String,
+        profile: String,
+        is_private: bool,
+    ) -> Vec<DownloadItem> {
+        let Some(key) = download_url(&address) else {
+            return vec![];
+        };
+        if profile.is_empty() {
+            return vec![];
+        }
+        let mut matches: Vec<_> = lock(&self.state)
+            .data
+            .downloads
+            .iter()
+            .filter(|item| {
+                item.private == is_private
+                    && item.profile.as_ref() == Some(&profile)
+                    && (item.state == DownloadState::Downloading
+                        || (item.state == DownloadState::Finished && item.path.is_some()))
+                    && download_url(&item.url) == Some(key)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by_key(|item| item.state != DownloadState::Downloading);
+        matches
+    }
+
     pub fn preferences(&self) -> BrowserPreferences {
         lock(&self.state).data.preferences.clone()
     }
@@ -672,6 +716,73 @@ mod tests {
 
     fn tab(id: &str, url: &str) -> BrowserTab {
         create_tab(id, 10, url, false, PERSONAL_SPACE_ID)
+    }
+
+    #[test]
+    fn downloads_match_only_repeatable_requests_in_the_same_session() {
+        use super::super::model::{DownloadEvent, DownloadEventState};
+        let dir = temp_dir("download-matches");
+        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
+        let address = "https://example.org/file?key=a";
+        let send = |id: &str, state: DownloadEventState, profile: Option<&str>, private| {
+            store.dispatch(Action::Download {
+                update: DownloadEvent {
+                    id: id.into(),
+                    state,
+                    url: address.into(),
+                    filename: "file".into(),
+                    received: 0,
+                    total: 5,
+                    private,
+                    profile: profile.map(str::to_owned),
+                    path: Some("file:///Downloads/file".into()),
+                    error: None,
+                    waiting: None,
+                },
+                now: 10,
+            });
+        };
+        let matches = |url: &str, private| {
+            store
+                .download_matches(url.into(), "one".into(), private)
+                .into_iter()
+                .map(|d| d.id)
+                .collect::<Vec<_>>()
+        };
+        send("live", DownloadEventState::Started, Some("one"), false);
+        send("saved", DownloadEventState::Finished, Some("one"), false);
+        send("incognito", DownloadEventState::Started, Some("one"), true);
+        send("other", DownloadEventState::Finished, Some("two"), false);
+        send("post", DownloadEventState::Started, None, false);
+        send("failed", DownloadEventState::Failed, Some("one"), false);
+        assert_eq!(
+            matches(&format!("{address}#page=3"), false),
+            ["live", "saved"]
+        );
+        assert_eq!(matches(address, true), ["incognito"]);
+        assert!(matches("https://example.org/file?key=b", false).is_empty());
+        send("live", DownloadEventState::Cancelled, None, false);
+        assert_eq!(matches(address, false), ["saved"]);
+        for url in [
+            "data:foo",
+            "blob:https://example.org/file",
+            "file:///file",
+            "https://user@example.org/a",
+        ] {
+            assert_eq!(download_url(url), None);
+        }
+        store.flush().unwrap();
+        let reopened = BrowserStore::open(dir.to_string_lossy().into(), "next".into(), 12);
+        assert_eq!(
+            reopened.download_matches(address.into(), "one".into(), false)[0].id,
+            "saved"
+        );
+        assert!(
+            reopened
+                .download_matches(address.into(), "one".into(), true)
+                .is_empty()
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

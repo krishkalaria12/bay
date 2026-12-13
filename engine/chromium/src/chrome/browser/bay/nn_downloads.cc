@@ -89,6 +89,7 @@ base::DictValue Describe(DownloadItem* item) {
   return base::DictValue()
       .Set("id", item->GetGuid())
       .Set("url", item->GetOriginalUrl().spec())
+      .Set("repeatable", item->IsRepeatableGet())
       // What the server called the file. When the saved name differs, a person chose it; Tidy Downloads leaves it alone.
       .Set("suggestedFilename", item->GetSuggestedFilename())
       .Set("filename", name.AsUTF8Unsafe())
@@ -199,6 +200,37 @@ class DownloadsState : public ProfileState {
     return nullptr;
   }
 
+  // Pause a potential duplicate before it can complete. The host knows which
+  // downloads are still listed and where Tidy Downloads may have moved a file.
+  void Created(content::DownloadManager* manager, DownloadItem* item) {
+    if (item->GetState() == DownloadItem::IN_PROGRESS &&
+        item->IsRepeatableGet() && Listed(item) && !item->IsPaused()) {
+      content::DownloadManager::DownloadVector previous;
+      manager->GetAllDownloads(&previous);
+      for (DownloadItem* other : previous) {
+        if (other == item || !other->IsRepeatableGet() ||
+            (other->GetState() != DownloadItem::IN_PROGRESS &&
+             other->GetState() != DownloadItem::COMPLETE) ||
+            !other->GetOriginalUrl().EqualsIgnoringRef(item->GetOriginalUrl()) ||
+            !Listed(other)) {
+          continue;
+        }
+        Entry& entry = entries_[item->GetGuid()];
+        entry.pending = true;
+        item->Pause();
+        if (item->IsPaused()) {
+          Post("downloads.changed",
+               base::DictValue().Set("download",
+                   Describe(item).Set("checkDuplicate", true)));
+          return;
+        }
+        entry.pending = false;
+        break;
+      }
+    }
+    Changed(item);
+  }
+
   void Changed(DownloadItem* item) {
     if (!Listed(item)) {
       // Known only once its response came (the .crx's type) or the installer tagged it.
@@ -213,6 +245,12 @@ class DownloadsState : public ProfileState {
     }
     Entry& entry = entries_[item->GetGuid()];
     const DownloadItem::DownloadState state = item->GetState();
+    if (entry.pending) {
+      if (state == DownloadItem::CANCELLED || item->IsPaused()) {
+        return;
+      }
+      entry.pending = false;
+    }
     if (state == DownloadItem::IN_PROGRESS) {
       entry.live = true;
     }
@@ -286,6 +324,7 @@ class DownloadsState : public ProfileState {
 
  private:
   struct Entry {
+    bool pending = false;  // held for the host, not a second row
     bool live = false;  // seen in progress this session
     bool emitted = false;
     bool paused = false;
@@ -360,8 +399,8 @@ Watch::Watch(DownloadsState* owner, Profile* profile)
   }
 }
 
-void Watch::OnDownloadCreated(content::DownloadManager*, DownloadItem* item) {
-  owner_->Changed(item);
+void Watch::OnDownloadCreated(content::DownloadManager* manager, DownloadItem* item) {
+  owner_->Created(manager, item);
 }
 
 void Watch::OnDownloadUpdated(content::DownloadManager*, DownloadItem* item) {

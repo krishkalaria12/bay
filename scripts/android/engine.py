@@ -40,6 +40,7 @@ STOPPED_EXIT_CODE = 124
 BASE_STAMP = "bay-android-base.json"
 BUILD_STAMP = "bay-android-build.json"
 OVERLAY = REPO / "engine/android/src"
+DOWNLOAD_PATCH = REPO / "engine/patches/chromium-download-request.patch"
 # Directories the overlay owns in chromium/src: replaced whole on every build.
 OVERLAY_DIRECTORIES = ("bay/mobile",)
 # The code every Bay engine shares (engine/shared, which desktop copies in with engine/shared/apply.sh): the content
@@ -95,7 +96,7 @@ def shared_digest() -> str:
 def engine_id(lock=LOCK) -> str:
     """The artifact: the base, the target, and everything in this repository that shapes it."""
     return digest(base_id(lock).encode(), lock["target"].encode(), DRIVER_PATH.read_bytes(),
-                  tree_digest(OVERLAY).encode(), shared_digest().encode())[:16]
+                  tree_digest(OVERLAY).encode(), shared_digest().encode(), DOWNLOAD_PATCH.read_bytes())[:16]
 
 
 def describe_pin(lock=LOCK) -> dict:
@@ -317,6 +318,13 @@ def generate(root: pathlib.Path, env):
         raise RuntimeError(f"the pinned tree doesn't declare these GN args: {', '.join(unused)}")
 
 
+def apply_download_patch(src: pathlib.Path):
+    # Keep the same request eligibility as desktop. A resumed build already has the patch.
+    if subprocess.run(["git", "apply", "--reverse", "--check", str(DOWNLOAD_PATCH)], cwd=src,
+                      stderr=subprocess.DEVNULL).returncode:
+        run(["git", "apply", str(DOWNLOAD_PATCH)], cwd=src)
+
+
 def apply_overlay(root: pathlib.Path):
     """Copies engine/android/src and engine/shared/src into chromium/src, replacing the directories each owns (so a
     deleted file goes too)."""
@@ -351,6 +359,7 @@ def build(root: pathlib.Path, jobs: int | None, ci_minutes: int | None) -> bool:
     verify_base(root)
     env = environment(root)
     (root / BUILD_STAMP).unlink(missing_ok=True)
+    apply_download_patch(source_dir(root))
     apply_overlay(root)
     build_adblock(source_dir(root), env)
     generate(root, env)

@@ -2055,9 +2055,23 @@ impl Shell {
                     cx.spawn(async move |_, cx| cx.update(crate::plugins::reload))
                         .detach();
                 }
-                crate::tidy::downloads::engine_event(&self.engine, &event, cx);
-                if !crate::cli::engine_event(&event, cx) {
-                    self.engine.event(&mut self.store, &self.pages, event);
+                if event.topic == "downloads.changed"
+                    && event.payload["download"]["checkDuplicate"] == true
+                {
+                    let manager = event.payload["profile"].as_str().unwrap_or_default();
+                    let value = &event.payload["download"];
+                    let incoming = bay_runtime::downloads::parse_engine_download(
+                        value,
+                        manager,
+                        &self.store,
+                        &self.pages,
+                    );
+                    crate::engine::duplicates::check(self, manager, value, incoming, cx);
+                } else {
+                    crate::tidy::downloads::engine_event(&self.engine, &event, cx);
+                    if !crate::cli::engine_event(&event, cx) {
+                        self.engine.event(&mut self.store, &self.pages, event);
+                    }
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),

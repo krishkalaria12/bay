@@ -662,6 +662,11 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     var referrer: String?
     var suggestedFilename: String?
     var request: URLRequest?
+    var repeatable: Bool {
+      request?.httpMethod == "GET" && request?.httpBody == nil && request?.httpBodyStream == nil
+        && ["http", "https"].contains(request?.url?.scheme ?? "")
+    }
+    var pending: ((Bool) -> Void)?
     var phase = Phase.running
     var filename = ""
     var path = ""
@@ -716,7 +721,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     download.delegate = self
     item.progress = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self, weak item] progress, _ in
       DispatchQueue.main.async {
-        guard let self, let item, item.phase == .running else { return }
+        guard let self, let item, item.phase == .running, item.pending == nil, item.staging != nil else { return }
         item.received = progress.completedUnitCount
         item.total = max(0, progress.totalUnitCount)
         let now = Date()
@@ -745,6 +750,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
   private func report(_ item: Item) {
     WebKitHub.shared.events?("onDownload", [
       "id": item.id, "url": item.url, "filename": item.filename, "path": item.path, "state": item.state,
+      "repeatable": item.repeatable, "checkDuplicate": item.pending != nil,
       "paused": item.phase == .pausing || item.phase == .paused || item.phase == .resuming,
       "received": Double(item.received), "total": Double(item.total), "speed": item.speed, "mimeType": item.mimeType,
       "profile": item.profile, "offTheRecord": false, "staging": item.staging?.path ?? NSNull(),
@@ -853,12 +859,28 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       self.report(item)
       completionHandler(file)
     }
-    resolveDestination(for: item.profile) { folder, ask in
-      guard ask, !WebKitHub.background else { return accept(folder.appendingPathComponent(name), false) }
-      let panel = NSSavePanel()
-      panel.directoryURL = folder
-      panel.nameFieldStringValue = name
-      panel.begin { response in accept(response == .OK ? panel.url : nil, true) }
+    let proceed = { (allowed: Bool) in
+      guard allowed else {
+        self.detach(item)
+        self.items.removeValue(forKey: item.id)
+        return completionHandler(nil)
+      }
+      self.resolveDestination(for: item.profile) { folder, ask in
+        guard ask, !WebKitHub.background else { return accept(folder.appendingPathComponent(name), false) }
+        let panel = NSSavePanel()
+        panel.directoryURL = folder
+        panel.nameFieldStringValue = name
+        panel.begin { response in accept(response == .OK ? panel.url : nil, true) }
+      }
+    }
+    if item.repeatable, !WebKitHub.background, items.values.contains(where: {
+      $0 !== item && $0.profile == item.profile && $0.repeatable && ($0.staging != nil || $0.state == "finished")
+        && $0.url.prefix { $0 != "#" } == item.url.prefix { $0 != "#" }
+    }) {
+      item.pending = proceed
+      report(item)
+    } else {
+      proceed(true)
     }
   }
 
@@ -903,6 +925,11 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   func command(_ action: String, id: String) {
     guard let item = items[id] else { return }
+    if let decide = item.pending {
+      item.pending = nil
+      decide(action == "resume")
+      return
+    }
     switch action {
     case "cancel":
       guard item.phase != .done else { return }

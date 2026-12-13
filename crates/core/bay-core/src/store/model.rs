@@ -425,6 +425,9 @@ pub struct DownloadEvent {
     #[serde(default)]
     pub waiting: Option<String>,
     pub private: bool,
+    /// Only set for repeatable requests, by the engine that owns the request.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 /// Every change to the browsing state.
@@ -1725,6 +1728,8 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 waiting: non_empty(&update.waiting).filter(|_| state == DownloadState::Downloading),
                 started_at: previous.map_or(*now, |item| item.started_at),
                 private: update.private,
+                profile: previous
+                    .map_or_else(|| non_empty(&update.profile), |item| item.profile.clone()),
             };
             // Engines repeat unchanged progress; keep the same state so nothing re-renders.
             if previous == Some(&item) {
