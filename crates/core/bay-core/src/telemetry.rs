@@ -32,6 +32,17 @@ pub enum BrowserAction {
     SelectionOpen,
     SelectionPreview,
     EditUndone,
+    PreviewOpened,
+    PreviewPromoted,
+    PreviewDismissed,
+    PreviewBackground,
+    CommandRun,
+    SiteSearchUsed,
+    RemoteTabOpened,
+    TabJump,
+    RecentTabPicked,
+    FolderPreview,
+    DownloadCue,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
