@@ -1300,7 +1300,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 return None;
             }
             // The space left behind keeps its own current tab (nearest remaining in list order).
-            if &tab.space_id != space_id && data.active_tab_ids.get(&tab.space_id) == Some(id) {
+            if data.active_tab_ids.get(&tab.space_id) == Some(id) {
                 match data
                     .tabs
                     .iter()
@@ -1320,7 +1320,6 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             // If the tab on screen moves, its space follows it.
             if &data.active_tab_id == id && space_id != &data.active_space_id {
                 next.active_space_id = space_id.clone();
-                next.active_tab_ids.insert(space_id.clone(), id.clone());
             }
         }
 

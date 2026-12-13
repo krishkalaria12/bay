@@ -69,9 +69,21 @@ fn valid_location(data: &BrowserData, space: &str, folder: Option<&str>) -> bool
         })
 }
 
+/// A reversible move temporarily selects the moved card in the destination. Plain moves
+/// retain that Space’s remembered selection, as in the original store.
+fn reduce_edit(data: &BrowserData, action: &Action) -> Option<BrowserData> {
+    let mut next = reduce(data, action)?;
+    if let Action::MoveTab { id, space_id, .. } = action
+        && (&data.active_tab_id == id || data.active_tab_ids.get(space_id) == Some(id))
+    {
+        next.active_tab_ids.insert(space_id.clone(), id.clone());
+    }
+    Some(next)
+}
+
 impl TabEdit {
     pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<Self> {
-        let next = reduce(data, action)?;
+        let next = reduce_edit(data, action)?;
         let change = match action {
             Action::MoveFolder { id, .. } => {
                 Change::Folder(Order::new(id, &data.folders, &next.folders, |f| &f.id)?)
@@ -181,7 +193,7 @@ impl TabEdit {
                     space_id: from.clone(),
                     folder_id: folder.clone(),
                 };
-                let Some(mut next) = reduce(data, &action) else {
+                let Some(mut next) = reduce_edit(data, &action) else {
                     return false;
                 };
                 // A new selection in the destination should not change which page the source reopens.
