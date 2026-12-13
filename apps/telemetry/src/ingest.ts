@@ -102,6 +102,7 @@ export async function ingest(request: Request, db: D1Database, source: string) {
   const tooLarge = () => new Response(null, { status: 413 });
   if (Number(request.headers.get("content-length")) > MAX_BYTES) return tooLarge();
   const batch: D1PreparedStatement[] = [];
+  let probe: D1PreparedStatement | undefined;
   const now = Date.now();
   const country = typeof request.cf?.country === "string" && /^[A-Z]{2}$/.test(request.cf.country) ? request.cf.country : null;
   try {
@@ -128,7 +129,19 @@ export async function ingest(request: Request, db: D1Database, source: string) {
       for (const scope of list(scopeLogs)) {
         for (const record of list(object(scope).logRecords)) {
           check(batch.length < limit);
-          batch.push(statement(db, source, attrs, object(record), country, now));
+          const item = object(record);
+          batch.push(statement(db, source, attrs, item, country, now));
+          if (source === "bay-desktop" && attrs.$environment === "selftest" && attrs.$geoip_disable === true) {
+            const fields = attributes(item.attributes);
+            if (fields.event === "app_launched") {
+              // Read back only the synthetic request's own ID. No general read API or CI database credential.
+              probe = db
+                .prepare(
+                  "SELECT uuid FROM events WHERE uuid=? AND session_id=? AND install_id=? AND env='selftest' AND event='app_launched' AND country IS NULL",
+                )
+                .bind(fields.uuid, fields.$session_id, fields.distinct_id);
+            }
+          }
         }
       }
     }
@@ -136,6 +149,11 @@ export async function ingest(request: Request, db: D1Database, source: string) {
     return new Response(null, { status: 400 });
   }
   try {
+    if (probe && batch.length === 1) {
+      const [, readback] = await db.batch([...batch, probe]);
+      if (!readback.results.length) throw new Error("Missing release probe");
+      return Response.json(readback.results[0]);
+    }
     await db.batch(batch);
     return Response.json({});
   } catch {

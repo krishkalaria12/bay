@@ -118,3 +118,11 @@ test("quota and D1 failures return retryable statuses", async () => {
     fail.mockRestore();
   }
 });
+
+test("release readback is bound to the submitted synthetic session", async () => {
+  const uuid = crypto.randomUUID();
+  const probe = (sessionId: string) =>
+    post(payload([record("app_launched", { uuid, previous_session: "none", $session_id: sessionId })], { $environment: "selftest" }));
+  expect(await (await probe(session)).json()).toEqual({ uuid });
+  expect((await probe(crypto.randomUUID())).status).toBe(503);
+});

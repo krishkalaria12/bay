@@ -32,7 +32,7 @@ pnpm exec wrangler deploy --dry-run
 pnpm exec wrangler deploy
 ```
 
-Run `node scripts/telemetry/selftest.mjs` from the repository root with the account, database ID and scoped token documented in DASHBOARD.md. It posts a synthetic launch with a fresh UUID and checks D1 for the same row. The release job runs this check on main after the database variable is configured. Verify dashboard denial without Access and check the nightly for 24 hours before promoting to stable.
+Run `node scripts/telemetry/selftest.mjs` from the repository root without credentials. It posts a synthetic launch with a fresh UUID and checks D1 for the same row. The release job requires the Worker to return the UUID read from D1 on every main release. Verify dashboard denial without Access and check the nightly for 24 hours before promoting to stable.
 
 ## Maintenance
 
