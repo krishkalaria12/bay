@@ -1,5 +1,4 @@
--- The desktop transport can carry one 5 MiB R2 part per request.
--- Unfinished reports are pruned by cron, abandoned uploads by R2.
+-- Initial multipart bookkeeping, superseded by the chunk store in 0004.
 CREATE TABLE feedback_parts (
   report_id TEXT NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
   name TEXT NOT NULL,

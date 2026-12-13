@@ -1,10 +1,8 @@
-"""Weekly D1 aggregate backup, with a local D1 → R2 → D1 restore check."""
+"""Rehearse an aggregate-only export and restore using isolated local D1 databases."""
 
 import argparse
-from datetime import datetime, timezone
 import gzip
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -17,7 +15,6 @@ TABLES = {
     "usage_daily": "day app_version os channel field total installs",
     "perf_daily": "day app_version os metric bucket n",
 }
-BUCKET = "bay-telemetry-reports"
 DATABASE = "bay-telemetry"
 
 
@@ -43,11 +40,7 @@ def validate_and_pack(source, archive):
         db.close()
 
 
-def run(folder, local):
-    database_id = "local" if local else os.environ["TELEMETRY_D1_ID"]
-    if not local and not all(os.environ.get(key) for key in ("TELEMETRY_D1_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")):
-        raise RuntimeError("Missing telemetry backup configuration")
-
+def run(folder):
     def wrangler(*args, restore=False):
         root = folder / ("restore" if restore else "source")
         root.mkdir(exist_ok=True)
@@ -55,60 +48,48 @@ def run(folder, local):
         config.write_text(json.dumps({
             "name": DATABASE,
             "compatibility_date": "2026-08-22",
-            "d1_databases": [{"binding": "DB", "database_name": DATABASE, "database_id": database_id}],
+            "d1_databases": [{"binding": "DB", "database_name": DATABASE, "database_id": "local"}],
         }), encoding="utf-8")
         return subprocess.check_output(
-            ["node", WRANGLER, *args, "--config", config, "--local" if local else "--remote"],
+            ["node", WRANGLER, *args, "--config", config, "--local"],
             cwd=root, stdin=subprocess.DEVNULL, text=True,
         )
 
-    if local:
-        wrangler("d1", "execute", DATABASE, "--file", WORKER / "migrations/0001_events.sql")
-        wrangler("d1", "execute", DATABASE, "--file", WORKER / "migrations/0002_feedback.sql")
-        wrangler("d1", "execute", DATABASE, "--command", """
-            INSERT INTO daily_active VALUES ('2026-12-01','1','stable','macos',15,'arm64',0,0,0,7);
-            INSERT INTO usage_daily VALUES ('2026-12-01','1','macos','stable','tabs_opened',3,2);
-            INSERT INTO perf_daily VALUES ('2026-12-01','1','macos','frame','under_17',19);
-            INSERT INTO feedback(id,created_at,kind,title,description,contact,attachments,token_hash)
-              VALUES ('FB-TEST',0,'bug','Test','private-report','private@example.org','[]','private-token');
-            INSERT INTO events(uuid,day,ts,event,source,env,ingest,props)
-              VALUES ('private-uuid','2026-12-01',0,'app_launched','bay-desktop','test','desktop','{}');
-        """)
+    for migration in sorted((WORKER / "migrations").glob("*.sql")):
+        wrangler("d1", "execute", DATABASE, "--file", migration)
+    wrangler("d1", "execute", DATABASE, "--command", """
+        INSERT INTO daily_active VALUES ('2026-12-01','1','stable','macos',15,'arm64',0,0,0,7);
+        INSERT INTO usage_daily VALUES ('2026-12-01','1','macos','stable','tabs_opened',3,2);
+        INSERT INTO perf_daily VALUES ('2026-12-01','1','macos','frame','under_17',19);
+        INSERT INTO feedback(id,created_at,kind,title,description,contact,attachments,token_hash)
+          VALUES ('FB-TEST',0,'bug','Test','private-report','private@example.org','[]','private-token');
+        INSERT INTO events(uuid,day,ts,event,source,env,ingest,props)
+          VALUES ('private-uuid','2026-12-01',0,'app_launched','bay-desktop','test','desktop','{}');
+    """)
 
     sql = folder / "export.sql"
     archive = folder / "aggregates.sql.gz"
     tables = [arg for table in TABLES for arg in ("--table", table)]
     wrangler("d1", "export", DATABASE, "--skip-confirmation", "--output", sql, *tables)
     validate_and_pack(sql, archive)
-    # Four rotating weekly slots bound object count even on manual reruns.
-    # The bucket's expiration rule handles missed runs and disabled schedules.
-    week = (datetime.now(timezone.utc).date().toordinal() - 1) // 7
-    key = f"{BUCKET}/backups/aggregates/week-{week % 4}.sql.gz"
-    wrangler("r2", "object", "put", key, "--file", archive, "--content-type", "application/gzip", "--force")
-    if local:
-        downloaded = folder / "download.sql.gz"
-        wrangler("r2", "object", "get", key, "--file", downloaded)
-        with gzip.open(downloaded, "rt", encoding="utf-8") as data:
-            body = data.read()
-        if "private-" in body or "private@" in body:
-            raise ValueError("Non-aggregate data in the backup")
-        sql.write_text(body, encoding="utf-8")
-        wrangler("d1", "execute", DATABASE, "--file", sql, restore=True)
-        restored = wrangler("d1", "execute", DATABASE, "--json", "--command",
-                            "SELECT (SELECT count FROM daily_active) AS active,"
-                            "(SELECT total FROM usage_daily) AS uses,(SELECT n FROM perf_daily) AS samples",
-                            restore=True)
-        if json.loads(restored)[0]["results"] != [{"active": 7, "uses": 3, "samples": 19}]:
-            raise ValueError("Restored totals differ from the fixtures")
-        print("Local D1 → R2 → D1 restore passed. Only aggregate tables were present.")
-    else:
-        print(f"Saved weekly aggregate backup to {key}")
+    with gzip.open(archive, "rt", encoding="utf-8") as data:
+        body = data.read()
+    if "private-" in body or "private@" in body:
+        raise ValueError("Non-aggregate data in the backup")
+    sql.write_text(body, encoding="utf-8")
+    wrangler("d1", "execute", DATABASE, "--file", sql, restore=True)
+    restored = wrangler("d1", "execute", DATABASE, "--json", "--command",
+                        "SELECT (SELECT count FROM daily_active) AS active,"
+                        "(SELECT total FROM usage_daily) AS uses,(SELECT n FROM perf_daily) AS samples",
+                        restore=True)
+    if json.loads(restored)[0]["results"] != [{"active": 7, "uses": 3, "samples": 19}]:
+        raise ValueError("Restored totals differ from the fixtures")
+    print("Local D1 → D1 restore passed. Only aggregate tables were present.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--local", action="store_true", help="run an isolated restore test")
-    target.add_argument("--remote", action="store_true", help="back up the configured database")
+    parser.add_argument("--local", action="store_true", required=True, help="run an isolated restore test")
+    parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bay-backup-") as temp:
-        run(Path(temp), parser.parse_args().local)
+        run(Path(temp))

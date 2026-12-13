@@ -34,8 +34,10 @@ Bay keeps a local copy of diagnostic events for up to seven days or 8 MB, whiche
 **View My Data** in Settings › Privacy saves a ZIP to Downloads. You control that exported file.
 Automatic diagnostics exclude page addresses, page contents, passwords, searches and typed text.
 
-Bay uses Cloudflare Workers, D1 and R2. The service keeps ordinary events for 14 days on the free
-plan (30 days on a paid plan), crashes, freezes and logs for 90 days, and attachments for 180 days.
+Bay receives diagnostics and problem reports through a Cloudflare Worker and stores them in Cloudflare D1.
+The service keeps ordinary events for 14 days and crashes, freezes and logs for 90 days. Unfinished
+uploads expire after 24 hours. Bay keeps files attached to submitted reports for 180 days. If the
+shared 150 MB attachment allowance is full, you can still send your report without files.
 Daily totals and submitted reports, including contact information you supply, are kept indefinitely.
 Review files before sending them. They can contain details that automatic diagnostics exclude.
 A public issue, if created, contains only the report reference and category.

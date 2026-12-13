@@ -1,11 +1,16 @@
+import { download } from "../src/attachments";
+import { rollup } from "../src/rollup";
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeAll, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { feedback, publicIssue } from "../src/feedback";
 import type { Env } from "../src/env";
 
 const bindings = env as unknown as Env & { TEST_MIGRATIONS: D1Migration[] };
 beforeAll(() => applyD1Migrations(bindings.DB, bindings.TEST_MIGRATIONS));
+beforeEach(async () => {
+  await bindings.DB.batch([bindings.DB.prepare("DELETE FROM feedback"), bindings.DB.prepare("UPDATE attachment_budget SET used=0")]);
+});
 function send(path: string, body?: string, token?: string, method = "POST") {
   const headers = new Headers({ "X-Bay-Key": "bay-cli-v1" });
   if (body) headers.set("Content-Length", String(new TextEncoder().encode(body).length));
@@ -37,7 +42,7 @@ test("reject malformed or oversized attachments before storing a report", async 
   expect((await send("", "a".repeat(65_537))).status).toBe(413);
 });
 
-test("one private R2 object and one receipt survive retries", async () => {
+test("one private D1 attachment and one receipt survive retries", async () => {
   const created = await send("", JSON.stringify({ ...report, attachments: [file] }));
   expect(created.status).toBe(201);
   const {
@@ -55,7 +60,7 @@ test("one private R2 object and one receipt survive retries", async () => {
   expect((await send(path, "abc", token, "PUT")).status).toBe(400);
   expect((await send(path, "abcd", token, "PUT")).status).toBe(200);
   expect((await send(path, "new!", token, "PUT")).status).toBe(200);
-  expect(await (await bindings.REPORTS.get("feedback" + path.replace("/files/", "/")))?.text()).toBe("abcd");
+  expect(await new Response(download(bindings.DB, id, file.name, 4)).text()).toBe("abcd");
   expect((await complete()).status).toBe(200);
   expect((await complete()).status).toBe(200);
   expect((await send(path, "abcd", token, "PUT")).status).toBe(409);
@@ -79,9 +84,11 @@ test("multipart recordings resume and assemble in order", async () => {
   expect((await send(path + "2", "xyz", token, "PUT")).status).toBe(200);
   expect((await send(path + "1", "0".repeat(partSize), token, "PUT")).status).toBe(200);
   expect((await complete()).status).toBe(200);
-  const object = await bindings.REPORTS.get("feedback/" + id + "/" + file.name);
-  expect(object?.size).toBe(partSize + 3);
-  expect((await object?.text())?.slice(-4)).toBe("0abc");
+  const data = await new Response(download(bindings.DB, id, file.name, partSize + 3)).text();
+  expect(data.length).toBe(partSize + 3);
+  expect(data.slice(-4)).toBe("0abc");
+  await rollup(bindings.DB, Date.now() + 181 * 86400000);
+  expect(await bindings.DB.prepare("SELECT used FROM attachment_budget").first("used")).toBe(0);
 });
 
 test("a rejected issue can be retried without exposing report contents or duplicating a published issue", async () => {
@@ -110,4 +117,23 @@ test("a rejected issue can be retried without exposing report contents or duplic
   } finally {
     post.mockRestore();
   }
+});
+
+test("a full attachment budget rolls back the entire page and still allows text reports", async () => {
+  const bytes = 1024 * 1024 + 1;
+  const created = await send("", JSON.stringify({ ...report, attachments: [{ ...file, bytes }] }));
+  const { id, upload_token: token } = await created.json<{ id: string; upload_token: string }>();
+  await bindings.DB.prepare("UPDATE attachment_budget SET used=150000000-1398104").run();
+  const put = await send("/" + id + "/files/" + file.name, "x".repeat(bytes), token, "PUT");
+  expect(put.status).toBe(507);
+  expect(await bindings.DB.prepare("SELECT count(*) AS n FROM feedback_chunks WHERE report_id=?").bind(id).first("n")).toBe(0);
+  expect((await send("", JSON.stringify(report))).status).toBe(201);
+});
+
+test("pending attachments are deleted with the abandoned report", async () => {
+  const created = await send("", JSON.stringify({ ...report, attachments: [file] }));
+  const { id, upload_token: token } = await created.json<{ id: string; upload_token: string }>();
+  expect((await send("/" + id + "/files/" + file.name, "abcd", token, "PUT")).status).toBe(200);
+  await rollup(bindings.DB, Date.now() + 2 * 86400000);
+  expect(await bindings.DB.prepare("SELECT used FROM attachment_budget").first("used")).toBe(0);
 });

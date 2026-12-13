@@ -1,3 +1,4 @@
+import { download, fileReady } from "./attachments";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Env } from "./env";
 import { queries } from "./dashboard-queries";
@@ -48,22 +49,19 @@ export async function dashboard(request: Request, env: Env): Promise<Response> {
   const file = /^\/dash\/files\/(FB-[A-F0-9]{16})\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})$/.exec(url.pathname);
   if (file) {
     const [, id, name] = file;
-    const exists = await env.DB.prepare(`SELECT 1 FROM feedback f,json_each(f.attachments) a
-      WHERE f.id=? AND f.completed_at IS NOT NULL AND a.value->>'$.name'=?`)
-      .bind(id, name)
-      .first();
-    if (!exists) return error(404);
-    const object = await env.REPORTS.get(`feedback/${id}/${name}`);
-    return object
-      ? new Response(object.body, {
-          headers: {
-            ...headers,
-            "Content-Type": "application/octet-stream",
-            "Content-Disposition": `attachment; filename="${name}"`,
-            "Content-Security-Policy": "sandbox",
-          },
-        })
-      : error(404);
+    const bytes = await env.DB.prepare(`SELECT a.value->>'$.bytes' AS bytes FROM feedback f,json_each(f.attachments) a
+      WHERE f.id=? AND f.completed_at > ? AND a.value->>'$.name'=?`)
+      .bind(id, Date.now() - 180 * 86400000, name)
+      .first<number>("bytes");
+    if (!bytes || !(await fileReady(env.DB, id, { name, bytes }))) return error(404);
+    return new Response(download(env.DB, id, name, bytes), {
+      headers: {
+        ...headers,
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${name}"`,
+        "Content-Security-Policy": "sandbox",
+      },
+    });
   }
   const name = /^\/dash\/api\/([a-z]+)$/.exec(url.pathname)?.[1];
   if (!name || !Object.hasOwn(queries, name)) return error(404);

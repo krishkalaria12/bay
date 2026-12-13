@@ -493,9 +493,8 @@
         </div>
         <h1>Telemetry: from four events to a system we can steer by</h1>
         <p class="lead">
-          Bay sends four kinds of usage event today, and the address it sends them to doesn't accept them. This plan replaces that client with a full,
-          consent-gated telemetry system: usage counts, timings, crashes, freezes, an unlinkable daily count, a seven-day local copy, problem reports with a
-          14-day watch, and a Cloudflare Worker with a D1 database and a small dashboard to receive them, on Cloudflare's free plan.
+          Bay combines opt-in diagnostics, a separate daily count, a seven-day local copy and problem reports with an optional 14-day follow-up. A Cloudflare
+          Worker stores all telemetry and attachments in one D1 database. Cloudflare Access protects the dashboard and file downloads.
         </p>
         <p class="muted">
           The design below is a complete adoption of a proven telemetry architecture, rewritten for Bay's layers, platforms and hosting. Every number in it
@@ -504,7 +503,7 @@
       </header>
 
       <nav aria-label="Sections">
-        <a href="#now">1 · Where Bay stands</a>
+        <a href="#now">1 · Before rollout</a>
         <a href="#shape">2 · The target system</a>
         <a href="#rules">3 · The privacy contract</a>
         <a href="#decisions">4 · Decisions first</a>
@@ -522,19 +521,18 @@
         <section id="now" aria-labelledby="now-h">
           <div class="title">
             <span class="num">01</span>
-            <h2 id="now-h">Where Bay stands</h2>
+            <h2 id="now-h">Before the telemetry rollout</h2>
           </div>
           <div class="read">
             <p>
-              The current client is small and careful. Events are a closed Rust enum, so nothing that could hold user text can be sent. Consent is saved before
-              the queue, an opt-out deletes the queue and the install ID, and a reply that arrives after an opt-out is ignored. Those properties carry over into
-              the new system unchanged.
+              This section describes the original four-event client and routing at the start of the project. It used a closed Rust enum and saved consent before
+              the queue. Deployment now uses the database ID in <code>apps/telemetry/wrangler.jsonc</code> and a configured Cloudflare Access application.
             </p>
           </div>
           <div class="wrap">
             <table>
               <caption>
-                What exists on main
+                Original implementation on main
               </caption>
               <thead>
                 <tr>
@@ -600,7 +598,7 @@
             </table>
           </div>
 
-          <h3>What's wrong today</h3>
+          <h3>Problems in the original implementation</h3>
           <ol>
             <li>
               <span class="bug">Nothing arrives.</span> The client posts to <code>https://baybrowser.in/otel/v1/logs</code>. The site's Worker only runs first
@@ -682,7 +680,7 @@
             </div>
             <div role="listitem">
               <h3>Problem reports</h3>
-              <p>Help › Report a Problem posts to a feedback service; attachments go to R2. Optional 14-day watch turns sharing on for that long.</p>
+              <p>Help › Report a Problem sends the report and chosen files to D1. A 14-day follow-up can temporarily enable sharing.</p>
             </div>
             <div role="listitem">
               <h3>Crash files</h3>
@@ -785,7 +783,7 @@
                 <strong>No IP is read or stored.</strong> The Worker never reads <code>CF-Connecting-IP</code>; it takes the two-letter country Cloudflare
                 already attaches to the request (<code>request.cf.country</code>). Events marked <code>$geoip_disable</code> don't even get that.
               </li>
-              <li><strong>No third parties.</strong> Bay's own Worker, D1 database and R2 bucket, in Bay's Cloudflare account.</li>
+              <li><strong>Storage.</strong> Bay’s Cloudflare Worker uses a single D1 database for events, summaries, problem reports and attachments.</li>
               <li>
                 <strong>Development and test copies never reach production.</strong> Debug builds and isolated data folders dry-run unless
                 <code>BAY_TEST_TELEMETRY_ENDPOINT</code> names a loopback address; release test copies are tagged <code>$environment = test</code>.
@@ -855,22 +853,18 @@
             <h2 id="dec-h">Decisions first</h2>
           </div>
           <p class="read">
-            All seven are decided as recommended (12 December 2026). D2 and D5 change what Bay tells people, so Phase 6's copy must ship with them.
+            All seven decisions are settled. D1 is the sole store for telemetry and problem reports. D2 and D5 change what Bay tells people, so Phase 6's copy
+            must ship with them.
           </p>
           <div class="decisions">
             <div class="decision">
               <span class="id">D1</span>
               <div>
-                <h3>Where the data lands · decided: Cloudflare only</h3>
+                <h3>Where the data lands</h3>
                 <p>
-                  No server to run and nothing to pay for at Bay's size. A <code>bay-telemetry</code> Worker receives batches and writes them to
-                  <strong>D1</strong> (Cloudflare's SQLite). A nightly Cron Trigger rolls raw events into small daily tables and deletes old raw rows. Problem
-                  report attachments go to <strong>R2</strong>. The dashboard is a page the same Worker serves behind <strong>Cloudflare Access</strong>.
-                </p>
-                <p>
-                  Rejected: a server running a collector and a columnar database (an always-on machine to pay for, patch and back up); Workers Analytics Engine
-                  as the main store (20 numbers and 20 strings a data point, too few for <code>usage_counts</code>, and SQL limited to its own dialect).
-                  Analytics Engine stays an option for the daily count if D1's write budget gets tight.
+                  The <code>bay-telemetry</code> Worker writes events, daily counts and problem reports to <strong>Cloudflare D1</strong>. A scheduled job
+                  builds daily summaries and removes expired records. The Worker serves the dashboard behind <strong>Cloudflare Access</strong>. The production
+                  database ID is already set in the Worker configuration.
                 </p>
                 <p class="rec">
                   <strong>What this costs in design:</strong> D1 counts every row written, index entries included, so the client sends fewer, fatter rows: usage
@@ -921,8 +915,8 @@
                 <h3>Retention</h3>
                 <p>Options: keep everything (simplest), or expire by kind.</p>
                 <p class="rec">
-                  <strong>Decided: expire.</strong> Raw events 30 days (14 while on the free plan's 500 MB database cap), crashes, freezes and log lines 90
-                  days, daily rollups kept, problem-report attachments 180 days, reports themselves kept. What's Sent and the privacy page state these numbers.
+                  <strong>Retention depends on the data.</strong> Ordinary events expire after 14 days. Crashes, freezes and logs expire after 90 days.
+                  Unfinished uploads expire after 24 hours and submitted files after 180 days. Daily totals and completed reports remain indefinitely.
                 </p>
               </div>
             </div>
@@ -941,12 +935,11 @@
               <span class="id">D7</span>
               <div>
                 <h3>Where problem reports live</h3>
-                <p>A feedback service with upload tokens and an object store for recordings, traces and logs.</p>
                 <p class="rec">
-                  <strong>Decided: routes on the same <code>bay-telemetry</code> Worker plus an R2 bucket</strong> (<code>bay-telemetry-reports</code>), like
-                  Easels already use. Each attachment is one object, <code>feedback/&lt;id&gt;/&lt;name&gt;</code>, removed after 180 days by a bucket lifecycle
-                  rule. R2's free tier is 10 GB a month, 1 million writes and 10 million reads; enabling R2 on an account can ask for a payment method even
-                  within it. The report itself is a row in D1's <code>feedback</code> table, so the dashboard shows reports next to the person's timeline.
+                  The <code>bay-telemetry</code> Worker stores reports and their attachments in D1. Each upload uses a private token valid for 24 hours. The
+                  client sends large files in 5 MiB parts. The Worker splits each part into chunks of at most 1 MiB for storage. The encoded attachment budget
+                  is 150 MB across all reports. When it fills, users can submit reports without files. The inbox retains completed reports after their files
+                  expire at 180 days.
                 </p>
               </div>
             </div>
@@ -1027,8 +1020,8 @@
                   <td>servers</td>
                   <td><code>apps/telemetry</code> (new Worker), <code>apps/telemetry/migrations</code> (D1 schema)</td>
                   <td>
-                    Ingest, schema check against the shared <code>events.json</code>, nightly rollup cron, feedback routes over R2, the dashboard page and its
-                    query API. Kept apart from <code>apps/web</code> so a bad deploy of one never takes down the other.
+                    Ingest, schema check against the shared <code>events.json</code>, nightly rollup cron, feedback routes backed by D1, the dashboard page and
+                    its query API. Kept apart from <code>apps/web</code> so a bad deploy of one never takes down the other.
                   </td>
                 </tr>
               </tbody>
@@ -1095,8 +1088,7 @@
               <li>
                 <code>apps/telemetry</code>: a Worker named <code>bay-telemetry</code> with zone routes <code>baybrowser.in/otel/*</code>,
                 <code>baybrowser.in/api/feedback*</code> and <code>baybrowser.in/dash*</code> (more specific than the site's custom domain, so they win), a D1
-                binding <code>DB</code>, an R2 binding <code>REPORTS</code>, a rate-limit binding (20 requests per 10 s per client, like Easels' limiter) and a
-                daily Cron Trigger.
+                binding <code>DB</code>, a rate-limit binding (20 requests per 10 s per client, like Easels' limiter) and a daily Cron Trigger.
               </li>
               <li>
                 <code>POST /otel/v1/logs</code>: POST only, 512 KB cap, 403 for a missing or unknown <code>X-Bay-Key</code>. Parse OTLP JSON, flatten each
@@ -1111,13 +1103,14 @@
                 count costs almost nothing and holds no ID at all.
               </li>
               <li>
-                Schema (<code>apps/telemetry/migrations/0001_events.sql</code>, applied with <code>wrangler d1 migrations apply</code>):
+                Schema (<code>apps/telemetry/migrations/</code>, applied with <code>wrangler d1 migrations apply</code>):
                 <code
                   >events(uuid PRIMARY KEY, day, ts, event, install_id, session_id, source, app_version, channel, os, arch, env, country, ingest, props JSON)
                   WITHOUT ROWID</code
                 >
-                with one index on <code>(event, day)</code>; <code>logs(…)</code> for warn and error lines; <code>feedback(…)</code>; <code>daily_active</code>;
-                rollups <code>usage_daily(day, app_version, os, channel, field, total, installs)</code> and
+                with one index on <code>(event, day)</code>; <code>logs(…)</code> for warn and error lines; <code>feedback(…)</code> and
+                <code>feedback_chunks</code> in D1; <code>daily_active</code>; rollups
+                <code>usage_daily(day, app_version, os, channel, field, total, installs)</code> and
                 <code>perf_daily(day, app_version, os, metric, bucket, n)</code>; <code>frame_symbols</code> for named crash frames. Duplicates from retries are
                 dropped by the UUID key.
               </li>
@@ -1387,9 +1380,10 @@
               <li>
                 Service: <code>POST /api/feedback</code> → <code>201 { id: "FB-XXXX", name, upload_token, upload_urls, expires_at }</code>;
                 <code>PUT /api/feedback/&lt;id&gt;/files/&lt;name&gt;</code> with the bearer token (24 h, exact declared bytes; recording 100 MB, trace 50 MB,
-                others 10 MB); <code>POST …/complete</code> writes the report to D1's <code>feedback</code> table and optionally opens a public GitHub issue
-                scrubbed of emails, keys, URL queries and home paths. Errors are <code>{ error, message }</code> with the documented codes; complete is
-                idempotent; a failed D1 or GitHub write is retried by the client's next complete, and the R2 files stay until then.
+                others 10 MB). Send large files in consecutive 5 MiB parts with a shorter final part as needed. D1 stores each part in chunks of at most 1 MiB.
+                <code>POST …/complete</code> confirms the report after all declared bytes arrive. Completion is idempotent. Retry transient failures with the
+                original token. Optional public issues include only the report reference and category. If a file upload returns <code>507 capacity</code>, start
+                a new submission for the report without files.
               </li>
               <li>A local mode (<code>--local &lt;dir&gt;</code>) that writes the report, files, would-be issue and exact OTLP request to disk, for tests.</li>
               <li>
@@ -1708,8 +1702,12 @@
                   <td class="n">100 / 50 / 10 MB</td>
                 </tr>
                 <tr>
-                  <td>R2 (free): storage / writes / reads a month</td>
-                  <td class="n">10 GB / 1 M / 10 M</td>
+                  <td>Upload part / maximum raw chunk / encoded D1 budget</td>
+                  <td class="n">5 MiB / 1 MiB / 150 MB</td>
+                </tr>
+                <tr>
+                  <td>Pending report expiry / completed file retention</td>
+                  <td class="n">24 hours / 180 days</td>
                 </tr>
               </tbody>
             </table>
@@ -1754,17 +1752,16 @@
           </div>
           <ul class="read">
             <li>
-              <strong>Writes:</strong> about 4,000 sharing copies (80,000) plus 15,000 daily pings (15,000) plus reports, logs and the nightly rollup fit in
-              100,000.
+              <strong>Estimated writes.</strong> At 4,000 sharing copies and 15,000 daily counts, about 5,000 daily writes remain for reports, attachment
+              chunks, logs, cleanup and summaries. Check actual usage against this estimate.
             </li>
             <li>
-              <strong>Storage:</strong> 1,000 sharing copies add about 10 MB a day, so the 500 MB database holds about 30 days of raw events plus rollups at
-              that size; 14-day raw retention doubles the headroom.
+              <strong>Storage estimate.</strong> At 1,000 sharing copies, 14 days of events use roughly 140 MB. With the full 150 MB file allowance, about 210
+              MB of the 500 MB database remains for indexes, logs, crashes, reports, summaries and database overhead.
             </li>
             <li>
-              <strong>When it gets tight</strong> (the dashboard shows rows written and database size against the caps): move to Workers Paid at $5 a month,
-              which includes 50 million row writes a month and 10 GB databases, with no code change. Before that, the daily count can move to Analytics Engine
-              (100,000 free data points a day) to free its writes.
+              <strong>Capacity checks.</strong> Monitor D1 usage and the dashboard’s write estimates. If the file allowance is exhausted, continue accepting
+              reports without files. A database-wide limit can still interrupt all writes.
             </li>
             <li>
               If D1 refuses a batch, the Worker answers 503 and clients keep it and back off; nothing is lost unless a client's 1,000-event queue overflows.
@@ -1866,6 +1863,10 @@
               <code>wrangler d1 execute --local</code>.
             </li>
             <li>
+              Verify file retries and exact reconstruction across the 1 MiB storage and 5 MiB upload boundaries, both expiry windows, the 150 MB attachment
+              limit and text-only submissions at capacity.
+            </li>
+            <li>
               The Worker's own tests (Vitest with Cloudflare's Workers pool) cover key checks, schema filtering, dedupe, the 503 path and the rollup SQL against
               fixtures shared with <code>bay-telemetry</code>.
             </li>
@@ -1906,16 +1907,13 @@
                 </tr>
                 <tr>
                   <td>D1 hits a free-plan cap</td>
-                  <td>
-                    503 and client backoff, so data waits instead of disappearing; the dashboard shows usage against the caps; Workers Paid is a $5 switch with
-                    no code change.
-                  </td>
+                  <td>Clients back off after a 503. Monitor D1 storage, reads and writes. The attachment budget limits the share of storage used by files.</td>
                 </tr>
                 <tr>
                   <td>D1 loses or corrupts data</td>
                   <td>
-                    Time Travel restores any minute of the last 7 days on the free plan; weekly exports of anonymous aggregate tables to the private R2 bucket
-                    rotate after four weeks.
+                    Use D1 Time Travel for production recovery within the seven-day free-plan window. Rehearse an aggregate restore locally with
+                    <code>python3 -I scripts/telemetry/backup.py --local</code>. The rehearsal uses synthetic data and creates no remote backup.
                   </td>
                 </tr>
                 <tr>

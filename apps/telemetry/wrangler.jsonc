@@ -11,8 +11,8 @@
     { "pattern": "baybrowser.in/api/feedback*", "zone_name": "baybrowser.in" },
     { "pattern": "baybrowser.in/dash*", "zone_name": "baybrowser.in" },
   ],
-  "d1_databases": [{ "binding": "DB", "database_name": "bay-telemetry", "database_id": "local-only-replace-before-deploy" }],
-  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "bay-telemetry-reports" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "bay-telemetry", "database_id": "9e5eb96b-feb7-4411-abdf-983c9392fc24" }],
+  "vars": { "ACCESS_TEAM_DOMAIN": "baybrowser.cloudflareaccess.com", "ACCESS_AUD": "dfb0f5296163b2cbe05437f84f0a56c40f2d7c3ace9045188d71011d6c44cb74" },
   "ratelimits": [{ "name": "LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 10 } }],
   "triggers": { "crons": ["30 0 * * *"] },
 }

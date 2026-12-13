@@ -1,6 +1,6 @@
 # Bay telemetry
 
-The Worker owns the OTLP endpoint, private dashboard, report uploads and daily maintenance. It requires a D1 database and private R2 bucket. Use the standalone pnpm workspace here. All local commands below use simulated storage.
+The Worker owns the OTLP endpoint, private dashboard, report uploads and daily maintenance. All telemetry data, including report attachments, lives in the same D1 database. Use the standalone pnpm workspace here. All local commands below use simulated storage.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -18,20 +18,15 @@ Every request needs a registered public app key. For OTLP the key is the exact `
 
 The schema in `crates/core/bay-telemetry/events.json` feeds the Rust sanitizer, disclosure UI and Worker. Event UUIDs deduplicate delivery. Daily counts deliberately have no persistent key and can overcount when acknowledgements are lost. The limiter uses the connecting address transiently. The application stores no address. Keep request logging disabled and review zone-level logging separately.
 
-## Provisioning
+## Deployment
 
-From this folder, authenticate with Wrangler and select the Bay account. Create resources once. If they exist, verify their names and lifecycle rules first.
+The production database ID for `bay-telemetry` is set in `wrangler.jsonc` under the `DB` binding. Cloudflare Access protects the dashboard and its files. Confirm the account, database ID and [Access application settings](DASHBOARD.md) before deploying. Keep workers.dev and preview URLs disabled. Public GitHub issue creation is optional and off unless configured. See [feedback uploads](FEEDBACK.md).
+
+From this folder, authenticate with Wrangler and apply outstanding migrations before deploying the Worker.
 
 ```sh
 pnpm exec wrangler login
-pnpm exec wrangler d1 create bay-telemetry
-pnpm exec wrangler r2 bucket create bay-telemetry-reports
-pnpm exec wrangler r2 bucket lifecycle add bay-telemetry-reports expire-reports feedback/ --expire-days 180 --abort-multipart-days 2
-```
-
-Replace the local placeholder in `wrangler.jsonc` with the returned D1 ID. Configure [Cloudflare Access and symbol resolution](DASHBOARD.md). Set the dashboard team domain and audience via Wrangler secrets or deployment variables. Leave GitHub issue creation disabled unless you intend to create public issues for submissions. See [feedback uploads](FEEDBACK.md). Keep workers.dev, preview URLs and public bucket access disabled.
-
-```sh
+pnpm exec wrangler d1 info bay-telemetry
 pnpm exec wrangler d1 migrations apply bay-telemetry --remote
 pnpm exec wrangler deploy --dry-run
 pnpm exec wrangler deploy
@@ -41,6 +36,8 @@ Run `node scripts/telemetry/selftest.mjs` from the repository root with the acco
 
 ## Maintenance
 
-At 00:30 UTC the Worker recomputes affected daily aggregates and removes expired data. The raw window is 14 days, with 90 days for logs, exceptions and freezes. Report text and anonymous daily aggregates persist. R2 expires attachments independently. Use D1 Time Travel for short-term recovery. Configure [weekly backups to R2](BACKUP.md). Keep archival backups restricted to anonymous aggregates so they never extend raw event or contact retention. Restore into an isolated database first, validate totals and reapply expiry before connecting a Worker.
+At 00:30 UTC the Worker recomputes affected daily aggregates and removes expired data. The raw window is 14 days, with 90 days for logs, exceptions and freezes. Report text and anonymous daily aggregates persist. Pending reports expire after 24 hours. Completed reports retain attachments for 180 days. The 150 MB budget covers all encoded attachment data, including pending uploads. When it fills, people can still submit reports without files.
+
+Use [D1 Time Travel for production recovery](BACKUP.md). Check the target time and pause writers before a restore. Verify totals and reapply expiry before resuming traffic. To rehearse a restore with synthetic aggregate data, run `python3 -I scripts/telemetry/backup.py --local` from the repository root. It uses temporary local databases and checks that only daily aggregates survive the export. This rehearsal creates no production backup.
 
 For an ingest outage, roll back to the previous compatible Worker or temporarily respond with 503. Do not point clients at an older schema. Monitor 429 and 503 responses, storage and daily row quotas. A malformed batch receives 400 and is discarded, so test both halves of a schema change together.

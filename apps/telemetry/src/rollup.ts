@@ -29,6 +29,7 @@ export async function rollup(db: D1Database, now: number) {
     db.prepare("DELETE FROM pending_days WHERE day < ?").bind(today),
     db.prepare("DELETE FROM events WHERE day < ? AND (event NOT IN ('$exception','app_freeze') OR day < ?)").bind(cutoff, diagnostics),
     db.prepare("DELETE FROM logs WHERE day < ?").bind(diagnostics),
+    db.prepare("DELETE FROM feedback_chunks WHERE report_id IN (SELECT id FROM feedback WHERE completed_at < ?)").bind(now - 180 * DAY),
     db.prepare("DELETE FROM feedback WHERE completed_at IS NULL AND created_at < ?").bind(now - DAY),
   ]);
 }
