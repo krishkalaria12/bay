@@ -542,9 +542,11 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
       refreshDrop.update(pull: -scrollView.contentOffset.y, refreshing: refreshControl.isRefreshing)
     }
     // Under a finger, or its fling; anything else is the page moving itself (a load, a resize, a jump to an anchor).
-    let offset = max(0, scrollView.contentOffset.y)
+    // Ignore the rubber-band return at the bottom, including any inset released by the bar.
+    let travel = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+    let offset = min(travel, max(0, scrollView.contentOffset.y))
     if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
-      userScroll += offset - seenScrollOffset
+      userScroll += offset - min(travel, seenScrollOffset)
     }
     seenScrollOffset = offset
     let elapsed = CACurrentMediaTime() - lastScrollEmission

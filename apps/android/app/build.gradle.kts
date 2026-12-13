@@ -73,6 +73,8 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
 
+    testImplementation(libs.junit)
+
     // The accessibility audit (Accessibility Test Framework checks over the main screens).
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

@@ -3,6 +3,22 @@ import BayDesign
 import BayEngine
 import SwiftUI
 
+/// Interpolate the inset before handing it to UIKit. A representable alone gets only the final value.
+private struct ReadingPages: View, Animatable {
+  let browser: BrowserModel
+  let shown: Bool
+  nonisolated var coveredBottom: CGFloat
+
+  nonisolated var animatableData: CGFloat {
+    get { coveredBottom }
+    set { coveredBottom = newValue }
+  }
+
+  var body: some View {
+    PagesHost(browser: browser, shown: shown, coveredBottom: coveredBottom)
+  }
+}
+
 /// Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them.
 struct BrowserScreen: View {
   @EnvironmentObject private var strings: Strings
@@ -22,22 +38,37 @@ struct BrowserScreen: View {
   /// How small the switcher goes as a card grows back into its page.
   private static let switcherFrom: CGFloat = 0.94
 
-  /// What the floating bar covers at the bottom of a page: from the screen's edge up past its top, with a little room.
-  /// Shrunk to its pill it covers only the pill, so what a page pins to its bottom (YouTube's tabs) comes down to rest
-  /// just above it, never under it. It changes once as the bar shrinks or grows, not with every scroll: a change lays
-  /// the page out again. Only a fullscreen site, which has no bar, gets the whole screen.
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+
+  private var reading: Bool {
+    browser.barHidden && browser.hasPage && browser.overlay == .none && !browser.fullscreen &&
+      browser.find == nil && browser.picking == nil && browser.tip == nil &&
+      browser.failure?.tabId != app.activeTabId && !voiceOver && !switchControl
+  }
+
+  private var barAnimation: Animation {
+    if reduceMotion { return .linear(duration: 0.12) }
+    return reading ? .easeIn(duration: 0.14) : .spring(response: 0.25, dampingFraction: 0.88)
+  }
+
+  /// Fixed site controls follow the bar's visibility and always clear the home indicator.
   private var coveredBottom: CGFloat {
     guard !browser.fullscreen else { return 0 }
-    return max(safeBottom, Space.md) + Space.xs + (browser.barShrunk ? BrowserBar.miniSize.height : Self.barHeight) + Space.sm
+    if reading { return safeBottom }
+    return max(safeBottom, Space.md) + Space.xs + Self.barHeight + Space.sm
   }
 
   var body: some View {
     ZStack(alignment: .bottom) {
       WallpaperView(id: app.preferences.wallpaper)
+      if browser.hasPage && browser.overlay != .tabs { statusStrip }
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
         let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
-        PagesHost(browser: browser, shown: shown, coveredBottom: coveredBottom)
+        ReadingPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
+          .animation(reduceMotion ? nil : barAnimation, value: reading)
           .ignoresSafeArea(edges: .bottom)
           .offset(x: browser.spaceSlide + browser.swipeOffset)
           .opacity(shown ? 1 : 0)
@@ -68,7 +99,6 @@ struct BrowserScreen: View {
         if let failure = browser.failure, failure.tabId == app.activeTabId {
           PageErrorView(message: failure.message, retry: browser.retry)
         }
-        statusStrip
       } else if browser.overlay == .none {
         startScreen.offset(x: browser.spaceSlide)
       }
@@ -102,14 +132,15 @@ struct BrowserScreen: View {
           }
           if browser.find != nil, browser.hasPage {
             FindBar(browser: browser)
-          } else {
+          } else if !reading {
             BrowserBar(browser: browser, onSettings: onSettings, onChecks: onChecks)
+              .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .center).combined(with: .opacity))
           }
         }
+        .animation(barAnimation, value: reading)
         .padding(.horizontal, Space.edge)
         .padding(.bottom, Space.xs)
-        // Out of sight on a fullscreen site, with the toast and the player. Over a page scrolling down the bar shrinks
-        // instead (BrowserBar).
+        // Fullscreen also moves the toast and player out of the way.
         .offset(y: browser.fullscreen ? 140 : 0)
         .animation(.easeOut(duration: 0.2), value: browser.fullscreen)
         .animation(.easeOut(duration: 0.2), value: browser.toast?.id)
@@ -199,6 +230,7 @@ struct BrowserScreen: View {
       browser.refreshMounted()
     }
     .onChange(of: app.activeTabId) { _ in
+      browser.resetBarScroll()
       browser.refreshMounted()
       browser.pauseMediaLeft()
     }

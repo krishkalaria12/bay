@@ -11,7 +11,6 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import android.util.Base64
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -198,16 +197,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The drawer shows the space's archived tabs instead of its bookmarks. */
     var drawerArchive by mutableStateOf(false)
 
-    /**
-     * How far the bar has slid away with the page showing: 0 in full, 1 gone. The engine moves it as Chrome moves its
-     * bottom toolbar, in step with the page as it scrolls (BayEngineView.barHeight).
-     */
-    var barGone by mutableFloatStateOf(0f)
-        private set
-
-    /** How much of a page's bottom the bar covers, in pixels, as the screen lays it out; and its pill, scrolled away. */
+    /** Chromium moves the viewport. Compose removes the controls when the scroll is deliberate. */
+    private val readingBar = ReadingBar()
+    private val barHidden get() = readingBar.hidden
+    val barProgress get() = readingBar.progress
     private var barCover = 0
-    private var pillCover = 0
+    private var minimumCover = 0
 
     /** The bar brought back for a moment on a site set to Always fullscreen, by a tap on the bottom edge. */
     var peeking by mutableStateOf(false)
@@ -220,22 +215,22 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             app.preferences.siteSettings[siteHost(activeUrl)]?.fullscreen == true
 
     /** The screen's layout of the bar: each page leaves that much room for it at its bottom while it shows. */
-    fun barCoverChanged(pixels: Int, pill: Int) {
-        if (barCover == pixels && pillCover == pill) return
+    fun barCoverChanged(pixels: Int, minimum: Int) {
+        if (barCover == pixels && minimumCover == minimum) return
         barCover = pixels
-        pillCover = pill
+        minimumCover = minimum
+        if (minimum == pixels) readingBar.show()
         for ((id, view) in views) configure(view, pageUrl(id))
     }
 
-    /** The small pill tapped: the bar grows back out of it, and the page makes room for it again. */
-    fun bringBarBack() {
+    fun showBar() {
         views[app.activeTabId]?.showBar()
-        barGone = 0f
+        readingBar.show()
     }
 
     fun peekBar() {
         peeking = true
-        barGone = 0f
+        readingBar.show()
         peekJob?.cancel()
         peekJob = scope.launch {
             delay(4_000)
@@ -507,8 +502,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
         app.dispatch(Action.ActivateTab(id, AppModel.now()))
         overlay = Overlay.NONE
-        barGone = 0f
-        views[id]?.showBar()
+        showBar()
         refreshMounted()
     }
 
@@ -1145,10 +1139,17 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                     }
                 }
             }
-            is EngineEvent.BarMoved -> if (tabId == app.activeTabId) {
-                // Back after a scroll: the page has moved under the bar, so what's along its edges may have changed.
-                if (event.hidden == 0f && barGone > 0f) views[tabId]?.let { refreshPageColors(tabId, it) }
-                barGone = event.hidden
+            is EngineEvent.BarMoved -> if (tabId == app.activeTabId && minimumCover < barCover) {
+                val wasHidden = barHidden
+                readingBar.move(event.hidden)
+                if (!wasHidden && barHidden) tip?.let { app.dispatch(Action.TipSeen(it)) }
+                if (wasHidden && !barHidden) {
+                    views[tabId]?.let { view ->
+                        // A small reversal restores the full viewport inset, even before Chromium has snapped back.
+                        view.showBar()
+                        refreshPageColors(tabId, view)
+                    }
+                }
             }
             is EngineEvent.BlockedCount -> blocked[tabId] = event.count
             is EngineEvent.LinkPress -> if (tabId == app.activeTabId) {
@@ -1203,7 +1204,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
         if (started) {
             blocked.remove(tabId)
-            if (tabId == app.activeTabId) endFind()
+            if (tabId == app.activeTabId) {
+                endFind()
+                if (barProgress > 0f) showBar()
+            }
             if (readerTab == tabId) readerTab = null
             if (tabId == app.activeTabId) pickerGone()
             failed -= tabId
@@ -1577,7 +1581,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         view.appLinks = preferences.appLinks.name.lowercase()
         // A fullscreen site has no bar over it.
         view.barHeight = if (setting?.fullscreen == true) 0 else barCover
-        view.barMinHeight = if (setting?.fullscreen == true) 0 else pillCover
+        view.barMinHeight = if (setting?.fullscreen == true) 0 else minimumCover
     }
 
     /** Bay's page zoom (the site's own first) and the AMP swap, on the page a tab shows. */

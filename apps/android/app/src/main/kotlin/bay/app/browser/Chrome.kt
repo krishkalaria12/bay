@@ -1,11 +1,6 @@
 package bay.app.browser
 
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.drawBehind
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
@@ -542,123 +537,51 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
     }
 }
 
-private val BAR_HEIGHT = 52.dp
+internal val BAR_HEIGHT = 52.dp
 private val SEGMENT_WIDTH = 64.dp
 private val SEARCH_WIDTH = 136.dp
 private val CAPSULE_WIDTH = SEGMENT_WIDTH * 2 + SEARCH_WIDTH + 2.dp
-private val MINI_WIDTH = 88.dp
-internal val MINI_HEIGHT = 36.dp
 
-/**
- * Over a page or the start page, the bar is one capsule: tabs, search, and more (settings on the start page), split by
- * thin lines. As a page scrolls down it shrinks, in step with the page (BrowserModel.barGone), to a small pill with the
- * site's icon and the tabs' count, and grows back out of it as the page scrolls up or the pill is tapped.
- */
+/** Tabs, search and more (settings on the start page) share a single capsule. */
 @Composable
 private fun BarCapsule(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: () -> Unit, slide: SpaceSlide) {
     val app = browser.app
     val colors = Theme.colors
-    val onPage = browser.hasPage && browser.overlay == Overlay.NONE
-    // 0 the whole bar, 1 the small pill: following the page as it scrolls (BrowserModel.barGone), on a spring so the bar
-    // called back grows out of the pill rather than jumping. It moves every frame of a scroll, so it's read only where
-    // layout and drawing need it, never in composition: a frame of scrolling re-measures and redraws the capsule
-    // without rebuilding it. Composition runs again only when something comes or goes.
-    val shrink = remember { Animatable(0f) }
-    LaunchedEffect(onPage) {
-        snapshotFlow { if (onPage) browser.barGone else 0f }.collectLatest { target ->
-            shrink.animateTo(target, androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 420f))
-        }
-    }
-    val showsWhole by remember { derivedStateOf { shrink.value < 0.99f } }
-    val showsMini by remember { derivedStateOf { shrink.value > 0.01f } }
-    val tapsBack by remember { derivedStateOf { shrink.value > 0.5f } }
     val accent = colors.accent
-    val surface = colors.surface
-    val edge = colors.foreground
     Box(
-        Modifier
-            .layout { measurable, _ ->
-                val whole = 1f - shrink.value
-                val width = androidx.compose.ui.unit.lerp(MINI_WIDTH, CAPSULE_WIDTH, whole).roundToPx()
-                val height = androidx.compose.ui.unit.lerp(MINI_HEIGHT, BAR_HEIGHT, whole).roundToPx()
-                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
-                layout(width, height) { placeable.place(0, 0) }
-            }
+        Modifier.size(CAPSULE_WIDTH, BAR_HEIGHT)
             // The ring round the bar the bar tip means, a little outside it.
             .then(if (browser.tip == bay.core.TipId.BAR) Modifier.drawWithContent { drawContent(); ring(accent) } else Modifier)
             // A shadow only: it would clip to the capsule by default, cutting off the spaces a held Tabs raises above it.
             .shadow(14.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.4f))
-            // The bar, and the pill it shrinks to, in the page's light or dark: one thing getting smaller, quiet over what's
-            // being read. A faint edge, a touch firmer on the small pill, holds the shape on a page of the same colour.
-            .drawBehind {
-                val value = shrink.value
-                val corner = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
-                drawRoundRect(surface, cornerRadius = corner)
-                val stroke = 0.5.dp.toPx()
-                drawRoundRect(
-                    edge.copy(alpha = 0.08f + 0.06f * value),
-                    topLeft = Offset(stroke / 2, stroke / 2),
-                    size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = corner,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
-                )
-            }
-            // Clipped only while it changes size, so the spaces a held Tabs raises above it are never cut off.
-            .graphicsLayer {
-                clip = shrink.value > 0.001f
-                shape = CircleShape
-            },
+            .background(colors.surface, CircleShape)
+            .border(0.5.dp, colors.foreground.copy(alpha = 0.08f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (showsWhole) {
-            Row(
-                Modifier.requiredWidth(CAPSULE_WIDTH).graphicsLayer { alpha = ((0.65f - shrink.value) / 0.65f).coerceIn(0f, 1f) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TabsButton(browser, strings, slide)
-                SegmentLine()
-                SearchSegment(browser, strings)
-                SegmentLine()
-                if (browser.hasPage) {
-                    val blockingRing = browser.tip == bay.core.TipId.BLOCKING
-                    BarButton(
-                        "bar-more", strings.t("bar.more"),
-                        {
-                            app.dispatch(bay.core.Action.TipSeen(bay.core.TipId.BLOCKING))
-                            browser.panel = Panel.PAGE
-                        },
-                        // The ring round the button the blocking tip means.
-                        if (blockingRing) Modifier.drawWithContent { drawContent(); ring(accent, inset = 6.dp.toPx()) } else Modifier,
-                        width = SEGMENT_WIDTH, bare = true,
-                    ) { BayIconView(BayIcon.MORE, size = IconSize.control) }
-                } else {
-                    BarButton("bar-settings", strings.t("bar.settings"), onSettings, width = SEGMENT_WIDTH, bare = true, onLongClick = onChecks) {
-                        BayIconView(BayIcon.SETTINGS, size = IconSize.control)
-                    }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TabsButton(browser, strings, slide)
+            SegmentLine()
+            SearchSegment(browser, strings)
+            SegmentLine()
+            if (browser.hasPage) {
+                val blockingRing = browser.tip == bay.core.TipId.BLOCKING
+                BarButton(
+                    "bar-more", strings.t("bar.more"),
+                    {
+                        app.dispatch(bay.core.Action.TipSeen(bay.core.TipId.BLOCKING))
+                        browser.panel = Panel.PAGE
+                    },
+                    // The ring round the button the blocking tip means.
+                    if (blockingRing) Modifier.drawWithContent { drawContent(); ring(accent, inset = 6.dp.toPx()) } else Modifier,
+                    width = SEGMENT_WIDTH, bare = true,
+                ) { BayIconView(BayIcon.MORE, size = IconSize.control) }
+            } else {
+                BarButton("bar-settings", strings.t("bar.settings"), onSettings, width = SEGMENT_WIDTH, bare = true, onLongClick = onChecks) {
+                    BayIconView(BayIcon.SETTINGS, size = IconSize.control)
                 }
             }
         }
-        if (showsMini) {
-            Row(
-                Modifier.graphicsLayer { alpha = ((shrink.value - 0.35f) / 0.65f).coerceIn(0f, 1f) },
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // The site's icon and the tabs' count: which page this is, and the way to the others.
-                browser.activeTab?.url?.takeIf { browser.hasPage }?.let { url -> SiteIcon(app, url, 18.dp) }
-                TabStack(browser, browser.switcherTabs.size, small = true)
-            }
-        }
-        // Drawn over the capsule and sized by it, so loading never widens it; the pill keeps it too.
         LoadProgress(if (browser.hasPage) browser.activeNavigation else NavigationState.EMPTY, app.activeTabId, Modifier.matchParentSize())
-        // Shrunk, the whole pill is one button that brings the bar back.
-        if (tapsBack) {
-            Box(
-                Modifier.matchParentSize().testTag("bar-mini")
-                    .clearAndSetSemantics { contentDescription = strings.t("bar.showBar"); role = Role.Button }
-                    .pressFeedback(onClick = browser::bringBarBack),
-            )
-        }
     }
 }
 
@@ -783,27 +706,26 @@ private val SPACE_TARGET = 48.dp
  * count, so TalkBack skips it.
  */
 @Composable
-private fun TabStack(browser: BrowserModel, count: Int, small: Boolean = false) {
+private fun TabStack(browser: BrowserModel, count: Int) {
     val colors = Theme.colors
-    val scale = if (small) 0.8f else 1f
     val cards = browser.recentTabs
-    Box(Modifier.size(26.dp * scale, 30.dp * scale).testTag("tab-count").clearAndSetSemantics {}) {
+    Box(Modifier.size(26.dp, 30.dp).testTag("tab-count").clearAndSetSemantics {}) {
         cards.reversed().forEachIndexed { index, tab ->
             val front = index == cards.size - 1
             TabStackCard(
-                browser.app, tab, 19.dp * scale, 26.dp * scale,
-                Modifier.offset(x = (if (front && cards.size > 1) 7.dp else 3.5.dp) * scale, y = (if (front) 1.dp else 3.dp) * scale)
+                browser.app, tab, 19.dp, 26.dp,
+                Modifier.offset(x = if (front && cards.size > 1) 7.dp else 3.5.dp, y = if (front) 1.dp else 3.dp)
                     .graphicsLayer { rotationZ = if (cards.size == 1) 0f else if (front) 6f else -9f },
             )
         }
         if (count > 1) {
             Box(
                 // On one line however many there are: the badge grows past the cards rather than wrapping inside them.
-                Modifier.align(Alignment.TopEnd).offset(x = 12.dp * scale, y = (-8).dp * scale)
+                Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp)
                     .wrapContentSize(Alignment.TopEnd, unbounded = true)
-                    .sizeIn(minWidth = 16.dp * scale, minHeight = 16.dp * scale)
+                    .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
                     .border(1.5.dp, colors.surface, CircleShape)
-                    .background(colors.foreground, CircleShape).padding(horizontal = 4.dp * scale),
+                    .background(colors.foreground, CircleShape).padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 BayText(if (count > 99) "99+" else "$count", variant = TextVariant.MICRO, weight = FontWeight.Bold, color = colors.background, maxLines = 1)

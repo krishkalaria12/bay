@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import org.bay.engine.BayEngine
 import org.bay.engine.BayTab
 import org.bay.engine.BayTabClient
+import org.chromium.content_public.browser.RenderCoordinates
 import org.chromium.content_public.browser.SurfaceInputTransferHandlerMap
 import org.json.JSONArray
 import org.json.JSONObject
@@ -173,10 +174,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
   /**
-   * How much of the bar stays as the page scrolls it away, in pixels: the room of the pill it shrinks to. The page ends
-   * that far above the view's foot, always, so what it pins to its bottom rests above the pill instead of under it;
-   * Chromium's toolbar is the rest of the bar, the part that slides away. The page's size never changes while it
-   * scrolls (Chromium's own minimum height would need the page resized as the bar moves, which shook it).
+   * Fixed bottom inset in pixels: system navigation, or the full bar when touch exploration is on.
+   * Chromium slides only the rest, keeping the page surface at a stable size throughout a scroll.
    */
   var barMinHeight = 0
     set(value) {
@@ -185,7 +184,6 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       tab?.let(::fitBar)
     }
 
-  /** The part of the bar that slides away with the page: all of it above the pill's room. */
   private val slidingBar get() = (barHeight - barMinHeight).coerceAtLeast(0)
 
   private fun fitBar(tab: BayTab) {
@@ -684,11 +682,20 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
     override fun onBottomControlsChanged(offset: Int) {
       if (disposed || slidingBar <= 0) return
-      // Gone as far as the sliding part goes: the bar is down to its pill.
       val hidden = (offset.toFloat() / slidingBar).coerceIn(0f, 1f)
       // The bar goes only with the person's own scrolling. A new page's first frames report the controls hidden until
       // the engine brings them back, which slid the bar away and in again mid-load; a page scrolling itself is ignored too.
       if (hidden == barHidden || (hidden > barHidden && !touchedLately())) return
+      // Chromium's scroll range includes room for the toolbar itself. Compare with the full
+      // surface so a short page can't hide its controls by scrolling only that inset.
+      if (hidden > barHidden && barHidden == 0f) {
+        val page = tab ?: return
+        val contentHeight = RenderCoordinates.fromWebContents(page.webContents).contentHeightPixInt
+        if (contentHeight - page.view.height < 48 * density) {
+          showBar()
+          return
+        }
+      }
       barHidden = hidden
       emit(EngineEvent.BarMoved(hidden))
     }

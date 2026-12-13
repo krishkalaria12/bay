@@ -331,7 +331,7 @@ final class BrowserModel: ObservableObject {
     }
     app.dispatch(.activateTab(id: id, now: AppModel.now()))
     overlay = .none
-    barHidden = false
+    resetBarScroll()
     refreshMounted()
   }
 
@@ -588,21 +588,15 @@ final class BrowserModel: ObservableObject {
     return others.isEmpty ? (activeTab.map { [$0] } ?? []) : Array(others)
   }
 
-  /// Scrolled down a page, the bar is shrunk to a small pill (BrowserBar); on a fullscreen site it's out of sight.
-  var barShrunk: Bool {
-    barHidden && overlay == .none && hasPage && !fullscreen
-  }
-
-  /// The small pill tapped: the bar grows back out of it.
-  func bringBarBack() {
+  func resetBarScroll() {
     scrollRun = 0
-    barHidden = false
+    if barHidden { barHidden = false }
   }
 
   /// A tap on the bottom edge of a fullscreen site: the bar for a few seconds.
   func peekBar() {
     fullscreenPeek = true
-    barHidden = false
+    resetBarScroll()
     peekTimer?.cancel()
     peekTimer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -614,27 +608,30 @@ final class BrowserModel: ObservableObject {
   /// How far the person has scrolled the page one way since it last turned: down positive, up negative.
   private var scrollRun = 0.0
 
-  /// The bar goes once the person has scrolled 48 down in one go and comes back after 24 up, or near the top. A wobble
-  /// of the finger, or the page shifting itself as it loads (no delta), leaves it be.
+  /// Ignore bounce on pages that fit without the bar. Require a deliberate scroll to hide it,
+  /// but only a small reversal to regain access to tabs and search.
   private func scrolled(_ tabId: String, offsetY: Double, deltaY: Double) {
-    guard tabId == app.activeTabId else { return }
-    if offsetY < 24 {
+    guard tabId == app.activeTabId, let scroll = views[tabId]?.webView.scrollView else { return }
+    let travel = Double(scroll.contentSize.height - scroll.bounds.height)
+    guard travel >= 48, offsetY > 0, overlay == .none, !covered, !fullscreen, !fullscreenPeek,
+          find == nil, picking == nil, tip == nil, !UIAccessibility.isVoiceOverRunning,
+          !UIAccessibility.isSwitchControlRunning else {
       scrollRun = 0
       if barHidden { barCameBack(tabId) }
       return
     }
     guard deltaY != 0 else { return }
     scrollRun = (deltaY > 0) == (scrollRun > 0) ? scrollRun + deltaY : deltaY
-    if scrollRun > 48, !barHidden {
+    if !barHidden, scrollRun >= 48 {
       barHidden = true
-    } else if scrollRun < -24, barHidden {
+    } else if barHidden, scrollRun <= -14 || offsetY < 12 {
       barCameBack(tabId)
     }
   }
 
   /// Back after a scroll: the page has moved under the bar, so what's along its edges may have changed.
   private func barCameBack(_ tabId: String) {
-    barHidden = false
+    resetBarScroll()
     if let view = views[tabId] { refreshPageColors(tabId, view) }
   }
 
@@ -1306,6 +1303,7 @@ final class BrowserModel: ObservableObject {
       applyBlockingPauses()
     }
     if started {
+      if tabId == app.activeTabId { resetBarScroll() }
       blocked[tabId] = nil
       if tabId == app.activeTabId { endFind() }
       if readerTab == tabId { readerTab = nil }

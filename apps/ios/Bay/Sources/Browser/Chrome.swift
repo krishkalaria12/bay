@@ -57,11 +57,11 @@ struct PagesHost: UIViewRepresentable {
         container.addSubview(view)
       }
       let showing = index == 0 && shown
-      view.obscuredBottom = covered
+      if showing { view.obscuredBottom = covered }
       view.isHidden = !showing
       view.accessibilityElementsHidden = !showing
-      view.isActive = showing
-      if showing { container.bringSubviewToFront(view) }
+      if view.isActive != showing { view.isActive = showing }
+      if showing, container.subviews.last !== view { container.bringSubviewToFront(view) }
     }
   }
 }
@@ -228,52 +228,35 @@ struct BrowserBar: View {
   private static let segmentWidth: CGFloat = 64
   private static let searchWidth: CGFloat = 136
   private static let capsuleWidth = segmentWidth * 2 + searchWidth + 2
-  static let miniSize = CGSize(width: 96, height: 38)
 
-  /// Over a page or the start page the bar is one capsule: tabs, search, and more (settings on the start page), split
-  /// by thin lines. Scrolled down a page it shrinks to a small pill with the site's icon and the tabs' count, and grows
-  /// back out of it, on a spring, as the page scrolls up or the pill is tapped.
   private var barCapsule: some View {
-    let shrunk = browser.barShrunk
-    return ZStack {
-      HStack(spacing: 0) {
-        tabsButton
-        segmentLine
-        capsule
-        segmentLine
-        if browser.hasPage {
-          segment(.more, label: strings.t("bar.more")) {
-            browser.app.dispatch(.tipSeen(id: .blocking))
-            browser.panel = .page
-          }
-          .accessibilityIdentifier("bar-more")
-          // The ring round the button the blocking tip means.
-          .overlay {
-            if browser.tip == .blocking {
-              Circle().stroke(BayColor.accent, lineWidth: 2.5).padding(4).allowsHitTesting(false)
-            }
-          }
-        } else {
-          // A new tab keeps Tabs where a page has it, the way back to the others; the archive is in the drawer.
-          segment(.settings, label: strings.t("bar.settings"), action: onSettings)
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in onChecks() })
-            .accessibilityIdentifier("bar-settings")
+    HStack(spacing: 0) {
+      tabsButton
+      segmentLine
+      capsule
+      segmentLine
+      if browser.hasPage {
+        segment(.more, label: strings.t("bar.more")) {
+          browser.app.dispatch(.tipSeen(id: .blocking))
+          browser.panel = .page
         }
-      }
-      .frame(width: Self.capsuleWidth, height: Self.barHeight)
-      .opacity(shrunk ? 0 : 1)
-      .allowsHitTesting(!shrunk)
-      .accessibilityHidden(shrunk)
-      if shrunk {
-        mini.transition(.opacity)
+        .accessibilityIdentifier("bar-more")
+        // The ring round the button the blocking tip means.
+        .overlay {
+          if browser.tip == .blocking {
+            Circle().stroke(BayColor.accent, lineWidth: 2.5).padding(4).allowsHitTesting(false)
+          }
+        }
+      } else {
+        // A new tab keeps Tabs where a page has it, the way back to the others; the archive is in the drawer.
+        segment(.settings, label: strings.t("bar.settings"), action: onSettings)
+          .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in onChecks() })
+          .accessibilityIdentifier("bar-settings")
       }
     }
-    .frame(width: shrunk ? Self.miniSize.width : Self.capsuleWidth, height: shrunk ? Self.miniSize.height : Self.barHeight)
-    // The bar, and the pill it shrinks to, in the page's light or dark: one thing getting smaller, quiet over what's
-    // being read. The small pill gets a faint edge and a firmer shadow to hold its shape on a page of the same colour.
+    .frame(width: Self.capsuleWidth, height: Self.barHeight)
     .bayCapsule()
-    .overlay(Capsule().stroke(BayColor.foreground.opacity(shrunk ? 0.12 : 0), lineWidth: 0.5).allowsHitTesting(false))
-    .shadow(color: .black.opacity(shrunk ? 0.2 : 0.12), radius: shrunk ? 10 : 12, y: 4)
+    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     .overlay(alignment: .bottom) {
       LoadProgress(state: browser.hasPage ? browser.activeNavigation : .empty).id(browser.app.activeTabId)
     }
@@ -283,22 +266,6 @@ struct BrowserBar: View {
         Capsule().stroke(BayColor.accent, lineWidth: 2.5).padding(-4).allowsHitTesting(false)
       }
     }
-    .animation(.spring(response: 0.38, dampingFraction: 0.78), value: shrunk)
-  }
-
-  /// The shrunk bar: the site's icon and the tabs' count; tapped, the bar grows back.
-  private var mini: some View {
-    Button(action: browser.bringBarBack) {
-      HStack(spacing: 10) {
-        if browser.hasPage, let url = browser.activeTab?.url { SiteIcon(url: url, size: 18) }
-        TabStack(browser: browser, count: browser.switcherTabs.count, small: true)
-      }
-      .frame(width: Self.miniSize.width, height: Self.miniSize.height)
-      .contentShape(Capsule())
-    }
-    .buttonStyle(.pressFeedback)
-    .accessibilityLabel(Text(verbatim: strings.t("bar.showBar")))
-    .accessibilityIdentifier("bar-mini")
   }
 
   /// One of the capsule's buttons: its icon on the capsule's glass, the whole segment its target.
@@ -566,33 +533,31 @@ struct SpacesCapsule: View {
 struct TabStack: View {
   @ObservedObject var browser: BrowserModel
   let count: Int
-  var small = false
 
   var body: some View {
-    let scale: CGFloat = small ? 0.8 : 1
     let cards = browser.recentTabs
     ZStack(alignment: .topLeading) {
       ForEach(Array(cards.enumerated().reversed()), id: \.element.id) { index, tab in
         let front = index == 0
-        TabStackCard(tab: tab, size: CGSize(width: 19 * scale, height: 26 * scale))
+        TabStackCard(tab: tab, size: CGSize(width: 19, height: 26))
           .rotationEffect(.degrees(cards.count == 1 ? 0 : front ? 6 : -9))
-          .offset(x: (front && cards.count > 1 ? 7 : 3.5) * scale, y: (front ? 1 : 3) * scale)
+          .offset(x: front && cards.count > 1 ? 7 : 3.5, y: front ? 1 : 3)
       }
     }
-    .frame(width: 26 * scale, height: 30 * scale, alignment: .topLeading)
+    .frame(width: 26, height: 30, alignment: .topLeading)
     .overlay(alignment: .topTrailing) {
       if count > 1 {
         // On one line however many there are: the badge grows past the cards rather than wrapping inside them.
         Text(verbatim: count > 99 ? "99+" : "\(count)")
-          .font(.system(size: 9.5 * scale, weight: .bold))
+          .font(.system(size: 9.5, weight: .bold))
           .lineLimit(1)
           .fixedSize()
           .foregroundColor(BayColor.background)
-          .padding(.horizontal, 4 * scale)
-          .frame(minWidth: 16 * scale, minHeight: 16 * scale)
+          .padding(.horizontal, 4)
+          .frame(minWidth: 16, minHeight: 16)
           .background(BayColor.foreground, in: Capsule())
           .overlay(Capsule().stroke(BayColor.surface, lineWidth: 1.5))
-          .offset(x: 12 * scale, y: -8 * scale)
+          .offset(x: 12, y: -8)
       }
     }
     .allowsHitTesting(false)

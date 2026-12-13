@@ -1,6 +1,11 @@
 package bay.app.browser
 
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.height
@@ -59,15 +64,46 @@ import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.overWallpaper
 
-private val BAR_HEIGHT = 52.dp
-
 /** How small the switcher starts as it comes up behind the shrinking page, and goes as the page grows back. */
 private const val SWITCHER_FROM = 0.94f
+
+/** Follow the compositor under the finger, easing the last step of a fling and springing back on reversal. */
+@Composable
+private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Boolean, onSettings: () -> Unit, onChecks: () -> Unit) {
+    val progress = if (canHide) browser.barProgress else 0f
+    val fraction by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = when (progress) {
+            0f -> spring(dampingRatio = 0.88f, stiffness = 650f)
+            1f -> tween(140, easing = FastOutLinearInEasing)
+            // Chromium can coalesce several scroll frames into one offset update.
+            else -> tween(60, easing = LinearOutSlowInEasing)
+        },
+        label = "readingBar",
+    )
+    // Remove the whole row and its drag handler so gestures reach the site underneath.
+    if (fraction < 1f) {
+        BrowserBar(browser, strings, onSettings, Modifier.fillMaxWidth().graphicsLayer {
+            val hidden = fraction.coerceIn(0f, 1f)
+            alpha = 1f - hidden
+            scaleX = 1f - 0.06f * hidden
+            scaleY = scaleX
+        }, onChecks)
+    }
+}
 
 /** Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them. */
 @Composable
 fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: () -> Unit = {}) {
     val app = browser.app
+    val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    var keepBar by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
+    DisposableEffect(accessibility) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { keepBar = it }
+        accessibility?.addTouchExplorationStateChangeListener(listener)
+        onDispose { accessibility?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    LaunchedEffect(app.activeTabId) { browser.showBar() }
     LaunchedEffect(app.activeTabId, app.tabs.map { it.url }) { browser.refreshMounted() }
     LaunchedEffect(app.preferences) { browser.preferencesChanged() }
     // A site with the mini player off pauses once its tab is left.
@@ -93,7 +129,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         // The bar's column: the player, toasts and the bar, or the picker's card in its place. While the picker has a
         // sheet open (Inspect's details), the card and its notices stay above the sheet, as they did before it opened.
         val bottom: @Composable BoxScope.() -> Unit = {
-            // Off a fullscreen site, with the toast and the player. Over a page scrolling down the bar shrinks instead (BarRow).
+            // Fullscreen takes the entire column away. Reading hides only the browser controls.
             val onPage = browser.overlay == Overlay.NONE
             val away by animateFloatAsState(if (onPage && browser.fullscreen) 1f else 0f, tween(200), label = "bar")
             bay.design.BayTheme(dark = systemDark) {
@@ -123,7 +159,9 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                     if (browser.find != null && browser.hasPage) {
                         FindBar(browser, strings)
                     } else {
-                        BrowserBar(browser, strings, onSettings, Modifier.fillMaxWidth(), onChecks)
+                        val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking &&
+                            tip == null && picking == null && browser.failure?.tabId != app.activeTabId
+                        ReadingBarRow(browser, strings, canHide, onSettings, onChecks)
                     }
                 }
             }
@@ -137,11 +175,11 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             // a resize mid-scroll lays the page out again and reallocates its surface, which shook the whole page. The
             // engine takes the bar as the page's bottom toolbar instead, lifting what a site pins to its bottom above it.
             val density = LocalDensity.current
-            // Scrolled away, the bar keeps its pill's room: what a site pins to its bottom comes down to rest above the pill.
+            // Only the system navigation area stays reserved while reading. TalkBack keeps the full bar.
             val navigation = WindowInsets.navigationBars.getBottom(density)
             val barCover = navigation + with(density) { (Space.xs + BAR_HEIGHT + Space.sm).roundToPx() }
-            val pillCover = navigation + with(density) { (Space.xs + MINI_HEIGHT + Space.sm).roundToPx() }
-            LaunchedEffect(barCover, pillCover) { browser.barCoverChanged(barCover, pillCover) }
+            val minimum = if (keepBar) barCover else navigation
+            LaunchedEffect(barCover, minimum) { browser.barCoverChanged(barCover, minimum) }
             if (shown) {
                 // Behind the page until it draws its first frame: the colour along its bottom edge, else the engine's blank white.
                 Box(Modifier.fillMaxSize().graphicsLayer { translationX = browser.tabSwipe.offset.value }.background(footColor ?: Color.White).clearAndSetSemantics {})
