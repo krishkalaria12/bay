@@ -1022,6 +1022,38 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
         item("newFolder", "New Folder", "folder.badge.plus"),
         crate::live::menus::new_folder_item(),
     ];
+    let current = shell.read(cx);
+    if current
+        .store
+        .windows
+        .get(window_id)
+        .is_some_and(|w| !w.incognito)
+    {
+        let mut unfinished = current
+            .store
+            .view_tab_ids(window_id, None)
+            .into_iter()
+            .filter_map(|id| {
+                let tab = current.store.tabs.get(&id)?;
+                let percent = current.reading_percent(&id, true);
+                (percent > 0).then_some((tab, percent))
+            })
+            .collect::<Vec<_>>();
+        unfinished.sort_by(|(a, _), (b, _)| b.last_active_at.0.total_cmp(&a.last_active_at.0));
+        items.push(MenuItem::separator());
+        for (tab, percent) in unfinished.into_iter().take(3) {
+            let title = tab_title(tab).chars().take(44).collect::<String>();
+            items.push(item(
+                &format!("reading:{}", tab.id),
+                &format!("Continue Reading · {title} ({percent}%)"),
+                "book",
+            ));
+        }
+        items.push(
+            item("readingProgress", "Remember Reading Progress", "book")
+                .checked(current.reading.enabled()),
+        );
+    }
     if let Some(synced) = crate::sync::menu::for_window(shell, window_id, cx) {
         items.insert(1, synced);
     }
@@ -1035,6 +1067,28 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
                 return;
             }
             if crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx) {
+                return;
+            }
+            if choice == "readingProgress" {
+                shell.read(cx).toggle_reading();
+                cx.refresh_windows();
+                return;
+            }
+            if let Some(id) = choice.strip_prefix("reading:") {
+                let current = shell.read(cx);
+                if current.reading_percent(id, true) > 0
+                    && current
+                        .store
+                        .view_tab_ids(window_id, None)
+                        .iter()
+                        .any(|t| t == id)
+                {
+                    crate::telemetry::record(
+                        "browser_action",
+                        serde_json::json!({"action":"reading_resumed"}),
+                    );
+                    update_store(shell, cx, |b| b.activate(id, Some(window_id)));
+                }
                 return;
             }
             if choice == "newTab" {

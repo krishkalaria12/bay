@@ -41,6 +41,7 @@ mod plugin_host;
 use bay_plugins_ui as plugins;
 mod profile_cleanup;
 mod prompts;
+mod reading;
 mod settings_host;
 mod sidebar;
 mod site;

@@ -16,6 +16,7 @@ pub mod input;
 pub mod js;
 pub mod logins;
 pub mod onboarding;
+pub mod reading;
 pub mod settings;
 pub mod shared_collection;
 pub mod store;

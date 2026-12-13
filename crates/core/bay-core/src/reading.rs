@@ -1,0 +1,382 @@
+//! Local, bounded reading positions. Tabs keep their own trail even for repeated visits to the same URL.
+//! Keys contain a digest of the tab and address. We never save page text, HTML, titles or raw addresses.
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const CAPACITY: usize = 256;
+const OBSERVER: &str = include_str!("reading.js");
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+struct Position {
+    entry: String,
+    slot: u32,
+    // Navigation API keys can change when an engine reconstructs its native back/forward list.
+    #[serde(skip_deserializing)]
+    restored: bool,
+    fraction: f64,
+    paragraph: Option<u32>,
+    offset: f64,
+    article: bool,
+}
+
+#[derive(Deserialize)]
+struct Report {
+    #[serde(rename = "type")]
+    kind: String,
+    url: String,
+    #[serde(flatten)]
+    position: Position,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Mark {
+    space: String,
+    page: String,
+    position: Position,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct State {
+    disabled: bool,
+    // Oldest first, so the current entry also supplies a card's marker while the renderer is asleep.
+    marks: Vec<Mark>,
+}
+
+#[derive(uniffi::Object)]
+pub struct ReadingProgress {
+    state: Mutex<State>,
+    writer: Option<(mpsc::Sender<State>, std::thread::JoinHandle<()>)>,
+}
+
+impl Drop for ReadingProgress {
+    fn drop(&mut self) {
+        // Finish the final write before another profile instance can reopen this directory.
+        if let Some((sender, writer)) = self.writer.take() {
+            drop(sender);
+            let _ = writer.join();
+        }
+    }
+}
+
+fn page_key(tab_id: &str, url: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(tab_id);
+    digest.update([0]);
+    digest.update(url);
+    hex::encode(digest.finalize())
+}
+
+impl ReadingProgress {
+    pub fn desktop_script(&self, tab_id: &str, url: &str, private_tab: bool) -> Option<String> {
+        let options = self.options(tab_id, url, private_tab)?;
+        Some(format!(
+            "const readingOptions = {{...{options}, desktop: true, nativeIndex: typeof bayHistoryIndex === 'number' ? bayHistoryIndex : undefined}};\n{OBSERVER}"
+        ))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save(&self, state: &State) {
+        if let Some((writer, _)) = &self.writer {
+            let _ = writer.send(state.clone());
+        }
+    }
+}
+
+#[uniffi::export]
+impl ReadingProgress {
+    /// An empty directory keeps the feature in memory, e.g. in a desktop window without a profile.
+    #[uniffi::constructor]
+    pub fn new(documents_dir: String) -> Arc<Self> {
+        let mut state = State::default();
+        let writer = if documents_dir.is_empty() {
+            None
+        } else {
+            let file = PathBuf::from(documents_dir).join("reading.json");
+            if let Some(saved) = fs::read(&file)
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok())
+            {
+                state = saved;
+                for mark in &mut state.marks {
+                    mark.position.restored = true;
+                }
+            }
+            let (tx, rx) = mpsc::channel::<State>();
+            std::thread::Builder::new()
+                .name("bay-reading-save".into())
+                .spawn(move || {
+                    let draft = file.with_extension("json.tmp");
+                    while let Ok(mut next) = rx.recv() {
+                        // Coalesce bursts from tabs going into the background. Keep IO off the UI thread.
+                        for newer in rx.try_iter() {
+                            next = newer;
+                        }
+                        if let Ok(bytes) = serde_json::to_vec(&next)
+                            && fs::write(&draft, bytes).is_ok()
+                        {
+                            let _ = fs::rename(&draft, &file);
+                        }
+                    }
+                })
+                .ok()
+                .map(|thread| (tx, thread))
+        };
+        Arc::new(Self {
+            state: Mutex::new(state),
+            writer,
+        })
+    }
+
+    pub fn enabled(&self) -> bool {
+        !self.state().disabled
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        let mut state = self.state();
+        state.disabled = !enabled;
+        if !enabled {
+            state.marks.clear();
+        }
+        self.save(&state);
+    }
+
+    pub fn clear_space(&self, space: Option<String>) {
+        let mut state = self.state();
+        state
+            .marks
+            .retain(|m| space.as_ref().is_some_and(|id| m.space != *id));
+        self.save(&state);
+    }
+
+    /// Serialized arguments for the phone apps’ shared page script and the desktop observer.
+    pub fn options(&self, tab_id: &str, url: &str, private_tab: bool) -> Option<String> {
+        if private_tab || !crate::input::address::is_web_url(url) {
+            return None;
+        }
+        let state = self.state();
+        let key = page_key(tab_id, url);
+        let marks: Vec<_> = state
+            .marks
+            .iter()
+            .rev()
+            .filter(|m| m.page == key)
+            .map(|m| &m.position)
+            .collect();
+        Some(
+            serde_json::json!({"url": url, "saved": marks, "disabled": state.disabled}).to_string(),
+        )
+    }
+
+    /// The engine supplies the tab and current URL. Reject reports from a previous document.
+    pub fn observe(
+        &self,
+        space: &str,
+        tab_id: &str,
+        url: &str,
+        private_tab: bool,
+        message: &str,
+    ) -> bool {
+        if private_tab || message.len() > 16384 {
+            return false;
+        }
+        let Ok(Report {
+            kind,
+            url: source,
+            position,
+        }) = serde_json::from_str::<Report>(message)
+        else {
+            return false;
+        };
+        if kind != "reading"
+            || source != url
+            || !crate::input::address::is_web_url(url)
+            || !(0.0..=1.0).contains(&position.fraction)
+            || !(-1.0..=1.0).contains(&position.offset)
+            || position.entry.is_empty()
+            || position.entry.len() > 80
+            || !position
+                .entry
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        let mut state = self.state();
+        if state.disabled {
+            return false;
+        }
+        let page = page_key(tab_id, url);
+        let last = state.marks.iter().rev().find(|m| m.page == page);
+        if last.is_none() && position.fraction == 0.0
+            || last.is_some_and(|m| m.position == position)
+        {
+            return false;
+        }
+        state.marks.retain(|m| {
+            m.page != page
+                || (m.position.entry != position.entry && m.position.slot != position.slot)
+        });
+        // A zero stops another entry for the same URL showing through when we return to its top.
+        if position.fraction > 0.0
+            || state
+                .marks
+                .iter()
+                .any(|m| m.page == page && m.position.fraction > 0.0)
+        {
+            if state.marks.len() >= CAPACITY {
+                state.marks.remove(0);
+            }
+            state.marks.push(Mark {
+                space: space.to_owned(),
+                page,
+                position,
+            });
+        } else {
+            state.marks.retain(|m| m.page != page);
+        }
+        self.save(&state);
+        true
+    }
+
+    /// Zero means no marker. Continue Reading only includes unfinished articles.
+    pub fn percent(
+        &self,
+        tab_id: &str,
+        url: &str,
+        private_tab: bool,
+        unfinished_only: bool,
+    ) -> i32 {
+        let state = self.state();
+        if state.disabled || private_tab || state.marks.is_empty() {
+            return 0;
+        }
+        let page = page_key(tab_id, url);
+        let Some(mark) = state.marks.iter().rev().find(|m| m.page == page) else {
+            return 0;
+        };
+        let pos = &mark.position;
+        if pos.fraction == 0.0 || (unfinished_only && (!pos.article || pos.fraction >= 0.98)) {
+            return 0;
+        }
+        (pos.fraction * 100.0).round().clamp(1.0, 100.0) as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str = "https://example.test/chapter?private=query";
+
+    fn report(entry: &str, fraction: f64, article: bool) -> String {
+        serde_json::json!({
+            "type": "reading", "url": URL, "entry": entry, "fraction": fraction,
+            "paragraph": 4, "offset": -0.1, "article": article, "slot": u32::from(entry == "b"),
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn repeated_addresses_keep_separate_history_entries_without_storing_urls() {
+        let progress = ReadingProgress::new(String::new());
+        let record =
+            |key, value| progress.observe("space", "tab", URL, false, &report(key, value, true));
+        assert!(record("a", 0.34));
+        assert!(record("b", 0.72));
+        assert!(!record("b", 0.72));
+        assert_eq!(progress.percent("tab", URL, false, true), 72);
+        assert_eq!(progress.percent("other", URL, false, false), 0);
+        assert!(record("a", 0.0));
+        assert_eq!(progress.percent("tab", URL, false, false), 0);
+        let options = progress.options("tab", URL, false).unwrap();
+        let args: serde_json::Value = serde_json::from_str(&options).unwrap();
+        assert_eq!(args["saved"][0]["entry"], "a");
+        assert_eq!(args["saved"][1]["fraction"], 0.72);
+        assert_eq!(args["saved"][1]["paragraph"], 4);
+        let json = serde_json::to_string(&*progress.state()).unwrap();
+        assert!(!json.contains("example.test"));
+        assert!(!json.contains("private=query"));
+        progress.clear_space(Some("space".into()));
+        assert!(progress.state().marks.is_empty());
+    }
+
+    #[test]
+    fn reopening_preserves_the_current_entry_and_disabling_forgets_every_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || ReadingProgress::new(dir.path().to_string_lossy().into_owned());
+        {
+            let progress = open();
+            assert!(progress.observe("one", "tab", URL, false, &report("a", 0.42, true)));
+            assert!(progress.observe("two", "other", URL, false, &report("b", 0.82, true)));
+        }
+        {
+            let progress = open();
+            assert_eq!(progress.percent("tab", URL, false, false), 42);
+            assert_eq!(progress.percent("other", URL, false, false), 82);
+            assert!(
+                progress
+                    .state()
+                    .marks
+                    .iter()
+                    .all(|mark| mark.position.restored)
+            );
+            progress.clear_space(Some("one".into()));
+            assert_eq!(progress.percent("tab", URL, false, false), 0);
+            assert_eq!(progress.percent("other", URL, false, false), 82);
+            progress.clear_space(None);
+            assert!(progress.state().marks.is_empty());
+            assert!(progress.observe("two", "other", URL, false, &report("b", 0.82, true)));
+            progress.set_enabled(false);
+        }
+        let progress = open();
+        assert!(!progress.enabled());
+        assert!(progress.state().marks.is_empty());
+    }
+
+    #[test]
+    fn private_stale_or_invalid_reports_cannot_create_markers() {
+        let progress = ReadingProgress::new(String::new());
+        let message = report("a", 0.42, true);
+        assert!(progress.options("tab", URL, true).is_none());
+        assert!(progress.options("tab", "bay://settings", false).is_none());
+        assert!(!progress.observe("space", "tab", URL, true, &message));
+        assert!(!progress.observe("space", "tab", "https://other.test/", false, &message));
+        for bad in [
+            report("b", 2.0, true),
+            report("", 0.4, true),
+            report("c", 0.0, true),
+        ] {
+            assert!(!progress.observe("space", "tab", URL, false, &bad));
+        }
+        assert!(progress.state().marks.is_empty());
+        assert!(progress.observe("space", "tab", URL, false, &message));
+        assert_eq!(progress.percent("tab", URL, true, false), 0);
+        progress.set_enabled(false);
+        assert!(!progress.observe("space", "tab", URL, false, &message));
+        progress.set_enabled(true);
+        assert_eq!(progress.percent("tab", URL, false, false), 0);
+    }
+
+    #[test]
+    fn continue_reading_excludes_finished_and_non_article_pages() {
+        let progress = ReadingProgress::new(String::new());
+        for (fraction, article, percent, unfinished) in [
+            (0.12, false, 12, 0),
+            (0.72, true, 72, 72),
+            (0.99, true, 99, 0),
+            (0.0, false, 0, 0),
+        ] {
+            progress.observe("space", "tab", URL, false, &report("a", fraction, article));
+            assert_eq!(progress.percent("tab", URL, false, false), percent);
+            assert_eq!(progress.percent("tab", URL, false, true), unfinished);
+        }
+        assert!(progress.state().marks.is_empty());
+    }
+}

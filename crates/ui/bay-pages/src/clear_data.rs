@@ -57,6 +57,7 @@ impl ClearData {
         let now = self.host.store(cx).now();
         let (since, types) = clear_plan(&space, self.range, now, self.history, self.site_data);
         if self.history {
+            self.host.clear_reading(&space, cx);
             self.host.edit(cx, |b| b.clear_history(&space, since));
         }
         if types.is_empty() {

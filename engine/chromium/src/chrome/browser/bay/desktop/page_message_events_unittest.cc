@@ -105,6 +105,15 @@ TEST_F(PageMessageEventsTest, SubframesCannotSetTopPageSelectionOrCaptureState) 
   EXPECT_EQ(*events_[0].second.FindString("kind"), "capture");
 }
 
+TEST_F(PageMessageEventsTest, ReadingProgressOnlyComesFromTheMainFrame) {
+  Post("reading", R"({"fraction":0.5})", Child());
+  EXPECT_TRUE(events_.empty());
+  Post("reading", R"({"fraction":0.5})");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(*events_[0].second.FindString("kind"), "reading");
+  EXPECT_EQ(events_[0].second.FindDict("data")->FindDouble("fraction"), 0.5);
+}
+
 TEST_F(PageMessageEventsTest, LiveNowPlayingStateAndMutedMediaArePreserved) {
   Post("nowPlaying", R"({"title":"Live video","playbackState":"playing","duration":null,"position":18,"live":true,"liveBehind":12,"hasVideo":true,"actions":["play","pause"]})");
   ASSERT_EQ(events_.size(), 1u);
