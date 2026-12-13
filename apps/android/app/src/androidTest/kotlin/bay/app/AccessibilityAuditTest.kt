@@ -58,6 +58,28 @@ class AccessibilityAuditTest {
     }
 
     @Test
+    fun findOptionsKeepQuery() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        tag("bar-more").performClick()
+        await("page-find")
+        tag("page-find").performClick()
+        await("find-input")
+        tag("find-input").performTextReplacement("xam")
+        for (option in listOf("find-whole-words", "find-match-case")) {
+            tag("find-options").performClick()
+            await(option)
+            tag(option).performClick()
+            tag("find-options").assertIsSelected()
+            assertEquals("xam", tag("find-input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        }
+        tag("find-done").performClick()
+        await("bar-more")
+    }
+
+    @Test
     fun dismissTabAndUndo() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
