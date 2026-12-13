@@ -101,7 +101,10 @@ class PageChannel : public content::WebContentsObserver,
 
   // Serialized EngineBoostStyle {palette, sites}: sent to the main frame now, before
   // each document commits, and on BFCache restore. The renderer selects the host tint.
+  // A {pauseForRepair: bool} descriptor temporarily suppresses this tab's Boosts
+  // until it leaves the site. The original palette keeps receiving live edits.
   void SetBoostStyle(const std::string& descriptor);
+  bool BoostsPaused() const { return !paused_boost_host_.empty(); }
 
   // mojom::NNPageHost:
   void Post(const std::string& kind, const std::string& json) override;
@@ -121,6 +124,7 @@ class PageChannel : public content::WebContentsObserver,
   mojo::AssociatedRemote<mojom::NNPage> main_page_;
   content::GlobalRenderFrameHostId main_page_frame_;
   std::string boost_style_;
+  std::string paused_boost_host_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 

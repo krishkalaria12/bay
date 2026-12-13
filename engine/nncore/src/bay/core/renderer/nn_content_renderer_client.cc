@@ -199,7 +199,7 @@ class NNPageObserver : public content::RenderFrameObserver,
 
   void RunBoostScripts(blink::WebDocument document) {
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
-    if (frame->GetDocument() != document) {
+    if (boosts_paused_ || frame->GetDocument() != document) {
       return;
     }
     base::WeakPtr<NNPageObserver> alive = weak_factory_.GetWeakPtr();
@@ -243,6 +243,9 @@ class NNPageObserver : public content::RenderFrameObserver,
       document.RemoveInsertedStyleSheet(sheet.key, sheet.origin, sheet.order);
     }
     boost_sheets_.clear();
+    if (boosts_paused_) {
+      return;
+    }
     const std::vector<const mojom::NNBoost*> boosts =
         BoostsFor(GURL(document.Url()));
     if (boosts.empty()) {
@@ -318,12 +321,14 @@ class NNPageObserver : public content::RenderFrameObserver,
       return;
     }
     boost_style_descriptor_ = descriptor;
+    boosts_paused_ = false;
     boost_palette_.clear();
     boost_site_styles_.clear();
     // Serialized EngineBoostStyle: a space palette plus every host's winning tint.
     // Choose the host in ApplyBoost, including before the app hears of a navigation.
     if (auto style =
             base::JSONReader::ReadDict(descriptor, base::JSON_PARSE_RFC)) {
+      boosts_paused_ = style->FindBool("pauseForRepair").value_or(false);
       if (const std::string* palette = style->FindString("palette")) {
         boost_palette_ = *palette;
       }
@@ -503,6 +508,7 @@ class NNPageObserver : public content::RenderFrameObserver,
   int last_evaluation_ = 0;
   // Cached serialized EngineBoostStyle and its parsed palette / host tints. The browser
   // sends it before commit; a new document selects its own host without a JS round trip.
+  bool boosts_paused_ = false;
   std::string boost_style_descriptor_;
   std::string boost_palette_;
   std::map<std::string, std::string> boost_site_styles_;
