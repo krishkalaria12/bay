@@ -4,6 +4,29 @@
 (function (post) {
   "use strict";
 
+  // Image backdrop. Bundled for the mobile engines by mobile-pagescripts/src/imageBackdrop.ts.
+  if (window === window.top && /^image\//i.test(document.contentType)) {
+    const install = () => {
+      const root = document.documentElement;
+      if (!root || root.querySelector("style[data-bay-image]")) return;
+      const sheet = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+      sheet.setAttribute("data-bay-image", "");
+      // The browser supplies an inline white image background while decoding. Leave authored SVG fills alone.
+      sheet.textContent =
+        "html:root, html:root body { background-color: #242424 !important } html:root body img { background-color: transparent !important; transition: none !important } :where(svg:root) { background-color: #242424 }";
+      root.appendChild(sheet);
+    };
+    if (document.documentElement) install();
+    else {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        install();
+      });
+      observer.observe(document, { childList: true });
+    }
+  }
+  // End image backdrop.
+
   // An about:blank or srcdoc frame has no URL of its own, and a sandboxed frame has an opaque origin: the page they
   // run for is the one whose base URL they inherit. Match the content blocker's rules on that, as uBO does, or the
   // blank frame is a way around its scriptlets and cosmetic filters.

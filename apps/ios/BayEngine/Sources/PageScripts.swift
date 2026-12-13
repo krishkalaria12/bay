@@ -11,6 +11,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case findStep = "find-step"
   case forceDark = "force-dark"
   case hideElements = "hide-elements"
+  case imageBackdrop = "image-backdrop"
   case inspect
   case markdown
   case openReader = "open-reader"
@@ -26,6 +27,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case toggleMedia = "toggle-media"
   case updateReader = "update-reader"
   case watchImages = "watch-images"
+  case discoverSite = "discover-site"
   case watchReading = "watch-reading"
   case watchSelection = "watch-selection"
   case watchMedia = "watch-media"
