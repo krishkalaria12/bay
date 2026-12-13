@@ -645,12 +645,12 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-    BayDownloads.shared.track(download, url: navigationAction.request.url, isPrivate: isPrivate, webView: webView)
+    BayDownloads.shared.track(download, url: navigationAction.request.url, profile: profile, isPrivate: isPrivate, webView: webView)
     navigationBecameDownload()
   }
 
   public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-    BayDownloads.shared.track(download, url: navigationResponse.response.url, isPrivate: isPrivate, webView: webView)
+    BayDownloads.shared.track(download, url: navigationResponse.response.url, profile: profile, isPrivate: isPrivate, webView: webView)
     navigationBecameDownload()
   }
 

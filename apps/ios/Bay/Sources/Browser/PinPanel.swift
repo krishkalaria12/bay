@@ -65,6 +65,26 @@ struct PinPanel: View {
           }
         }
       }
+      if let toast = browser.toast, toast.editor == .pin {
+        ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
+      }
+      let tabs = browser.switcherTabs
+      if tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+        RowGroup(strings.t("pin.position")) {
+          ActionRow(strings.t("pin.earlier"), testID: "tab-earlier", icon: .back, disabled: index == 0) {
+            guard index > 0 else { return }
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
+          }
+          RowDivider()
+          ActionRow(strings.t("pin.later"), testID: "tab-later", icon: .forward, disabled: index + 1 == tabs.count) {
+            guard index + 1 < tabs.count else { return }
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
+          }
+        }
+        .padding(.top, Space.lg)
+      }
     }
   }
 

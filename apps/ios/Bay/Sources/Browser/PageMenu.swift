@@ -89,10 +89,12 @@ struct PageMenu: View {
           }
           RowDivider()
           ZoomRow(zoom: zoom, onZoom: browser.setZoom)
-          RowDivider()
-          let pinned = browser.isPinned
-          ActionRow(
-            strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: "page-pin", icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
+          if browser.activeTab?.private != true {
+            RowDivider()
+            let pinned = browser.isPinned
+            ActionRow(
+              strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: "page-pin", icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
+          }
         }
         RowGroup {
           ActionRow(strings.t("pageMenu.siteSettings"), testID: "page-site-settings", icon: .tune, detail: blockedDetail, chevron: true) {
@@ -360,6 +362,7 @@ struct BlockingCard: View {
 
 /// Find on page: sits above the keyboard in place of the bar, like Safari's.
 struct FindBar: View {
+  static let height: CGFloat = 44 + 2 * Space.sm
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   @FocusState private var focused: Bool
@@ -368,10 +371,11 @@ struct FindBar: View {
     let find = browser.find ?? .init()
     let matches = (find.count ?? 0) > 0
     let status =
-      find.query.isEmpty || find.count == nil || find.foundFor != find.query
+      find.query.isEmpty || find.count == nil
       ? "" : find.count == 0 ? strings.t("find.noMatches") : strings.t("find.matchCount", ["index": "\(find.index + 1)", "count": "\(find.count ?? 0)"])
     HStack(spacing: Space.xs) {
-      HStack(spacing: Space.sm) {
+      HStack(spacing: Space.xs) {
+        options(find)
         // A closure, not the method itself: Xcode 26's compiler crashes converting a main-actor method to the setter.
         TextField(strings.t("find.placeholder"), text: Binding(get: { browser.find?.query ?? "" }, set: { browser.findChanged($0) }))
           .focused($focused)
@@ -381,25 +385,40 @@ struct FindBar: View {
           .onSubmit { browser.findStep(1) }
           .accessibilityLabel(Text(verbatim: strings.t("find.placeholder")))
           .accessibilityIdentifier("find-input")
-        BayText(status, variant: .footnote, tone: .muted).accessibilityIdentifier("find-count")
+        BayText(status, variant: .footnote, tone: .muted)
+          .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("find-count")
       }
-      .padding(.leading, Space.lg)
       .padding(.trailing, Space.md)
       .frame(height: 44)
       .background(BayColor.fill, in: Capsule())
       findButton(.up, id: "find-previous", label: strings.t("find.previous"), disabled: !matches) { browser.findStep(-1) }
       findButton(.down, id: "find-next", label: strings.t("find.next"), disabled: !matches) { browser.findStep(1) }
-      Button(action: browser.endFind) {
-        BayText(strings.t("find.done"), variant: .callout, weight: .semibold).padding(.horizontal, Space.md).frame(height: 44)
-      }
-      .buttonStyle(.pressFeedback)
-      .accessibilityIdentifier("find-done")
+      findButton(.close, id: "find-done", label: strings.t("find.done"), disabled: false) { browser.endFind() }
     }
     .padding(Space.sm)
     .baySurface(radius: Radius.card)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("find-bar")
     .onAppear { focused = true }
+  }
+
+  private func options(_ find: BrowserModel.FindState) -> some View {
+    let active = find.matchCase || find.wholeWords
+    return Menu {
+      Toggle(isOn: Binding(get: { find.matchCase }, set: { browser.findOptions(matchCase: $0, wholeWords: find.wholeWords) })) {
+        Text(verbatim: strings.t("find.matchCase"))
+      }
+      .accessibilityIdentifier("find-match-case")
+      Toggle(isOn: Binding(get: { find.wholeWords }, set: { browser.findOptions(matchCase: find.matchCase, wholeWords: $0) })) {
+        Text(verbatim: strings.t("find.wholeWords"))
+      }
+      .accessibilityIdentifier("find-whole-words")
+    } label: {
+      BayIconView(.tune, size: 22, color: active ? BayColor.accent : BayColor.muted).frame(width: 44, height: 44)
+    }
+    .accessibilityLabel(Text(verbatim: strings.t("find.options")))
+    .accessibilityAddTraits(active ? .isSelected : [])
+    .accessibilityIdentifier("find-options")
   }
 
   private func findButton(_ icon: BayIcon, id: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {

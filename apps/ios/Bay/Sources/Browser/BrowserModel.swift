@@ -6,6 +6,7 @@ import Foundation
 import LocalAuthentication
 import SwiftUI
 import UIKit
+import WebKit
 
 /// What a search opens: a page, an open tab, or a tab back from the archive.
 enum OpenTarget: Equatable {
@@ -32,6 +33,7 @@ struct ToastMessage: Identifiable {
   let action: (() -> Void)?
   /// A reading tool's notice (Inspect, Reader, the element picker), which has its own id.
   var notice = false
+  var editor: BrowserModel.Panel?
 }
 
 /// What a tab's media last reported, and when.
@@ -61,11 +63,13 @@ final class BrowserModel: ObservableObject {
   /// Find on page: the words, and what the page found for them.
   struct FindState: Equatable {
     var query = ""
-    /// Matches for `foundFor`, or nil before the first search finishes.
+    var matchCase = false
+    var wholeWords = false
+    /// Nil while the search is pending. Stepping never uses a previous query's result.
     var count: Int?
     /// The current match, from 0.
     var index = -1
-    var foundFor = ""
+    var reportedMatch = false
   }
 
   /// At most this many pages stay loaded; the rest reload from their saved state when shown again.
@@ -173,6 +177,10 @@ final class BrowserModel: ObservableObject {
     self.strings = strings
     app.mediaControl = { [weak self] control in self?.mediaControl(control) }
     app.downloadUpdated = { [weak self] update in self?.downloadUpdated(update) }
+    Engine.checkDownload = { [weak self] address, profile, isPrivate, decide in
+      guard let self else { return decide(true) }
+      self.checkDownload(address, profile: profile, isPrivate: isPrivate, decide: decide)
+    }
     // Published before it changes: the pages hear it once the new value is in.
     youtubeWatch = app.$preferences.map(\.youtube).removeDuplicates().dropFirst().receive(on: RunLoop.main)
       .sink { [weak self] _ in self?.applyHiddenToOpenPages() }
@@ -187,6 +195,33 @@ final class BrowserModel: ObservableObject {
   /// The tab showing has a page; otherwise the start page shows.
   var hasPage: Bool {
     !(activeTab?.url.isEmpty ?? true)
+  }
+
+  struct PageSelection {
+    let tabId: String
+    let text: String
+    let address: SelectedAddress?
+  }
+
+  @Published var selection: PageSelection?
+
+  func useSelection(_ value: PageSelection, preview: Bool = false) {
+    guard value.tabId == app.activeTabId, let address = value.address, let tab = activeTab else { return }
+    selection = nil
+    if !tab.private {
+      app.telemetry.browserAction(action: preview ? .selectionPreview : .selectionOpen, nowMs: AppModel.now())
+    }
+    if preview {
+      showLinkMenu(LinkPress(url: address.url, title: address.host, x: nil, y: nil, image: false))
+    } else {
+      openTab(address.url, privately: tab.private)
+    }
+  }
+
+  func searchSelection(_ value: PageSelection) {
+    guard value.tabId == app.activeTabId, let tab = activeTab else { return }
+    selection = nil
+    openTab(searchUrl(engineUrl: engine.url, query: value.text), privately: tab.private)
   }
 
   var activeNavigation: NavigationState {
@@ -218,18 +253,23 @@ final class BrowserModel: ObservableObject {
   /// Keeps the tab showing loaded, with the most recently shown others, whichever space they're in: a space switched
   /// away from and back to shows its page at once, rather than loading it again.
   func refreshMounted() {
-    let existing = Set(app.allTabs.map(\.id))
+    let profiles = app.allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
     var next = hasPage ? [app.activeTabId] : []
     // A tab playing media stays loaded, so its sound doesn't stop when others open.
-    let playing = media.filter { $0.value.report.playing }.map(\.key).filter { existing.contains($0) }
-    for id in playing + mounted where !next.contains(id) && existing.contains(id) && next.count < Self.maxLive {
+    let playing = media.filter { $0.value.report.playing }.map(\.key).filter { profiles[$0] != nil }
+    for id in playing + mounted where !next.contains(id) && profiles[id] != nil && next.count < Self.maxLive {
       next.append(id)
     }
-    for (id, view) in views where !next.contains(id) {
-      view.onEvent = nil
-      view.saveState()
-      view.removeFromSuperview()
-      views[id] = nil
+    for (id, view) in views {
+      let profile = next.contains(id) ? profiles[id] : nil
+      guard profile != view.profile else { continue }
+      if profile == nil {
+        view.onEvent = nil
+        view.saveState()
+        view.removeFromSuperview()
+        views[id] = nil
+      }
+      if selection?.tabId == id { selection = nil }
       navigation[id] = nil
       timing[id] = nil
       colorReads.removeValue(forKey: id)?.cancel()
@@ -242,6 +282,9 @@ final class BrowserModel: ObservableObject {
         media[id] = nil
         updateMediaSession()
       }
+      // Move and Undo keep the tab ID. The engine replaces the underlying web view
+      // and reopens the page in the destination Space's website data store.
+      if let profile { view.profile = profile }
     }
     if next != mounted { mounted = next }
   }
@@ -358,14 +401,22 @@ final class BrowserModel: ObservableObject {
     closeCards([id], archive: false, text: strings.t("toast.tabClosed"))
   }
 
+  /// The grid keeps stable tab IDs. A restored card needs fresh gesture state even if SwiftUI cached its cell.
+  @Published private(set) var restoredCards: [String: UUID] = [:]
+
   private func closeCards(_ ids: [String], archive: Bool, text: String) {
     let close = app.closeTabs(ids, fallback: Self.blankTab(spaceId: app.activeSpaceId), archive: archive)
     for id in ids { visited[id] = nil }
     refreshMounted()
     guard let close else { return }
     showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
-      self?.app.undoClose(close)
-      self?.refreshMounted()
+      guard let self else { return }
+      self.app.undoClose(close)
+      let restored = Set(ids)
+      self.restoredCards = Dictionary(uniqueKeysWithValues: self.app.tabs.compactMap { tab in
+        restored.contains(tab.id) && !tab.private ? (tab.id, UUID()) : nil
+      })
+      self.refreshMounted()
     }
   }
 
@@ -374,11 +425,19 @@ final class BrowserModel: ObservableObject {
 
   /// Takes a pin away, with a toast to put it back where it was.
   func unpin(_ site: PinnedSite) {
-    let index = app.store.pinnedSites(spaceId: site.spaceId).firstIndex { $0.id == site.id } ?? 0
-    app.dispatch(.removePin(id: site.id))
-    showToast(strings.t("toast.unpinned"), actionLabel: strings.t("toast.undo")) { [weak self] in
-      self?.app.dispatch(.addPin(site: site, index: Int64(index)))
-    }
+    editTabs(.removePin(id: site.id), strings.t("toast.unpinned"))
+  }
+
+  private func editTabs(_ action: Action, _ message: String) {
+    guard let edit = app.editTabs(action) else { return }
+    show(ToastMessage(text: message, actionLabel: strings.t("toast.undo"), action: { [weak self] in
+      self?.app.undoTabEdit(edit)
+      self?.refreshMounted()
+    }, editor: panel))
+  }
+
+  func reorderTab(_ id: String, beside: String, after: Bool) {
+    editTabs(.reorderTab(id: id, beside: beside, after: after), strings.t("toast.tabMoved"))
   }
 
   func showToast(_ text: String, actionLabel: String? = nil, action: (() -> Void)? = nil) {
@@ -780,7 +839,7 @@ final class BrowserModel: ObservableObject {
   /// Moves a space one place along the bar.
   func moveSpace(_ id: String, by step: Int) {
     guard let index = app.spaces.firstIndex(where: { $0.id == id }) else { return }
-    app.dispatch(.reorderSpace(id: id, to: Int64(index + step)))
+    editTabs(.reorderSpace(id: id, to: Int64(index + step)), strings.t("toast.spaceMoved"))
   }
 
   /// Deletes a space with what it kept, and a moment later its website data.
@@ -945,23 +1004,28 @@ final class BrowserModel: ObservableObject {
   /// Puts a pinned folder before the folder `beside`, or after it when `after`.
   func moveFolder(_ id: String, beside: String, after: Bool) {
     Haptics.tick()
-    app.dispatch(.moveFolder(id: id, beside: beside, after: after))
+    editTabs(.moveFolder(id: id, beside: beside, after: after), strings.t("toast.folderMoved"))
   }
 
   /// Makes a pin an Essential or a pinned row, in `folderId` or loose, and beside the pin `beside` when it was dropped
   /// on one (after it when `after`).
   func movePin(_ site: PinnedSite, kind: PinKind, folderId: String?, beside: String? = nil, after: Bool = false) {
     Haptics.tick()
-    app.dispatch(.movePin(id: site.id, kind: kind, folderId: folderId, beside: beside, after: after))
+    editTabs(.movePin(id: site.id, kind: kind, folderId: folderId, beside: beside, after: after), strings.t("toast.pinMoved"))
   }
 
-  /// Moves a tab to another space, where it becomes that space's newest tab, and says where at the top.
+  /// Private moves have no Undo history.
   func moveTab(_ tab: BrowserTab, to spaceId: String) {
     guard tab.spaceId != spaceId, let space = app.spaces.first(where: { $0.id == spaceId }) else { return }
     Haptics.press()
-    app.dispatch(.moveTab(id: tab.id, spaceId: spaceId, folderId: nil))
+    let action = Action.moveTab(id: tab.id, spaceId: spaceId, folderId: nil)
+    let text = strings.t("tabs.movedTo", ["space": spaceName(space, strings)])
+    if tab.private {
+      if app.dispatch(action) { showTopNote(TopNote(text: text, space: space)) }
+    } else {
+      editTabs(action, text)
+    }
     refreshMounted()
-    showTopNote(TopNote(text: strings.t("tabs.movedTo", ["space": spaceName(space, strings)]), space: space))
   }
 
   /// A tab card being dragged in the tab view: the space in the bar it's over, which lights up and takes it when let go.
@@ -1007,7 +1071,7 @@ final class BrowserModel: ObservableObject {
       movePin(current, kind: kind, folderId: folderId)
     } else {
       Haptics.tick()
-      app.dispatch(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: kind, folderId: folderId))
+      editTabs(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: kind, folderId: folderId), strings.t("toast.pinned"))
     }
   }
 
@@ -1158,6 +1222,45 @@ final class BrowserModel: ObservableObject {
     restore(id)
   }
 
+  private func checkDownload(_ address: String, profile: String, isPrivate: Bool, decide: @escaping (Bool) -> Void) {
+    let matches = app.store.downloadMatches(address: address, profile: profile, isPrivate: isPrivate)
+    guard !matches.isEmpty else { return decide(true) }
+    guard let tab = activeTab, tab.private == isPrivate,
+          isPrivate ? profile.hasPrefix(tab.spaceId + "/") : profile == tab.spaceId
+    else { return decide(false) }
+    if let active = matches.first, active.state == .downloading {
+      if !isPrivate { app.telemetry.browserAction(action: .downloadActive, nowMs: AppModel.now()) }
+      downloadToastTimer?.cancel()
+      downloadToastId = active.id
+      return decide(false)
+    }
+    guard let saved = matches.first(where: { $0.path.map(Engine.downloadExists) == true }) else { return decide(true) }
+    guard let presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController, presenter.presentedViewController == nil
+    else { return decide(false) }
+    let alert = UIAlertController(title: strings.t("downloads.alreadySaved"), message: saved.filename, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: strings.t("downloadToast.open"), style: .default) { [weak self] _ in
+      guard self?.activeTab?.id == tab.id else { return decide(false) }
+      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadOpen, nowMs: AppModel.now()) }
+      decide(false)
+      // Quick Look must present from the browser after the alert has dismissed.
+      if let transition = presenter.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in self?.openDownload(saved) }
+      } else {
+        self?.openDownload(saved)
+      }
+    })
+    alert.addAction(UIAlertAction(title: strings.t("downloads.again"), style: .default) { [weak self] _ in
+      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadAgain, nowMs: AppModel.now()) }
+      decide(true)
+    })
+    alert.addAction(UIAlertAction(title: strings.t("downloads.cancel"), style: .cancel) { [weak self] _ in
+      if !isPrivate { self?.app.telemetry.browserAction(action: .downloadCancel, nowMs: AppModel.now()) }
+      decide(false)
+    })
+    presenter.present(alert, animated: true)
+  }
+
   /// The download toast's item, while it has one.
   var downloadToast: DownloadItem? { downloadToastId.flatMap { id in app.downloads.first { $0.id == id } } }
 
@@ -1218,6 +1321,31 @@ final class BrowserModel: ObservableObject {
       private: privately, spaceId: spaceId, folderId: nil)
   }
 
+  // MARK: Reading progress
+
+  func readingPercent(_ tab: BrowserTab, unfinishedOnly: Bool = false) -> Int32 {
+    app.reading.percent(tabId: tab.id, url: tab.url, privateTab: tab.private, unfinishedOnly: unfinishedOnly)
+  }
+
+  func setReadingEnabled(_ enabled: Bool) {
+    app.reading.setEnabled(enabled: enabled)
+    for tab in app.allTabs where views[tab.id] != nil { observeReading(tab) }
+    objectWillChange.send()
+  }
+
+  private func observeReading(_ tab: BrowserTab) {
+    guard let view = views[tab.id],
+      let options = app.reading.options(tabId: tab.id, url: tab.url, privateTab: tab.private) else { return }
+    let index = view.webView.backForwardList.backList.count
+    Task { _ = try? await view.runScript(.watchReading, args: ["options": options, "nativeIndex": index]) }
+  }
+
+  func continueReading(_ tab: BrowserTab) {
+    guard !tab.private, activeTab?.private != true, readingPercent(tab, unfinishedOnly: true) > 0 else { return }
+    app.telemetry.browserAction(action: .readingResumed, nowMs: AppModel.now())
+    activate(tab.id)
+  }
+
   // MARK: Page reports
 
   private func receive(_ tabId: String, _ event: EngineEvent) {
@@ -1230,8 +1358,16 @@ final class BrowserModel: ObservableObject {
       // A new window becomes a real tab in front, in the opener's own session.
       if isWebUrl(value: url) { openTab(url, privately: isPrivate) }
     case .pageMessage(let message):
+      if message.hasPrefix("{\"type\":\"reading\"") {
+        if let tab = app.allTabs.first(where: { $0.id == tabId }),
+          app.reading.observe(space: tab.spaceId, tabId: tab.id, url: tab.url, privateTab: tab.private, message: message),
+          overlay == .tabs { objectWillChange.send() }
+        return
+      }
       if let report = parseMediaMessage(message: message) {
         mediaReported(tabId, report)
+      } else if tabId == app.activeTabId, let text = parsePageSelection(message: message) {
+        selection = text.isEmpty ? nil : PageSelection(tabId: tabId, text: text, address: selectedAddress(text: text))
       } else if tabId == app.activeTabId, picking != nil, let element = parsePickedMessage(message: message) {
         picked = element
         if picking == .inspect { inspectPicked() }
@@ -1280,6 +1416,7 @@ final class BrowserModel: ObservableObject {
     let finished = !state.isLoading && (navigation[tabId]?.isLoading ?? true)
     let moved = navigation[tabId]?.url != state.url
     if navigation[tabId] != state { navigation[tabId] = state }
+    if (started || moved), selection?.tabId == tabId { selection = nil }
     if moved, let view = views[tabId] { configure(view, url: state.url) }
     if tabId == app.activeTabId, let restoredHost, hostOf(url: state.url) != restoredHost {
       // A site shown without blocking for one visit gets its blocking back once the tab is somewhere else.
@@ -1322,6 +1459,7 @@ final class BrowserModel: ObservableObject {
       applyTweaks(tabId, url: state.url)
       Task {
         _ = try? await view.runScript(.watchMedia)
+        _ = try? await view.runScript(.watchSelection)
         // WebKit's menu hook knows links but not bare images, so the page reports their long presses itself.
         _ = try? await view.runScript(.watchImages)
       }
@@ -1343,6 +1481,7 @@ final class BrowserModel: ObservableObject {
           url: state.url, title: state.title.isEmpty ? nil : state.title, favicon: nil, lastVisit: nil, snapshot: nil)))
     // Private pages stay out of history.
     guard let tab = app.allTabs.first(where: { $0.id == tabId }), !tab.private else { return }
+    if finished || movedWithin { observeReading(tab) }
     if !state.title.isEmpty, visited[tabId] == state.url {
       app.dispatch(.pageTitle(url: state.url, title: state.title))
     }
@@ -1370,6 +1509,54 @@ extension BrowserModel {
     return reported.isEmpty ? (activeTab?.url ?? "") : reported
   }
 
+  func repairReload() {
+    activeView?.webView.reloadFromOrigin()
+  }
+
+  /// Media grants last for the page. End any active streams before replacing the document.
+  func resetPagePermissions() {
+    guard let web = activeView?.webView else { return }
+    web.setCameraCaptureState(.none, completionHandler: nil)
+    web.setMicrophoneCaptureState(.none, completionHandler: nil)
+    web.reload()
+  }
+
+  struct SiteRemoval {
+    let domain: String
+    let confirm: () -> Void
+  }
+
+  /// WebKit groups website records by registrable domain. Show the actual record in the
+  /// confirmation and retain that exact store rather than resolving the active space again.
+  func prepareSiteRemoval(_ ready: @escaping (SiteRemoval) -> Void) {
+    guard let view = activeView, let url = view.webView.url, let host = url.host?.lowercased(),
+          ["https", "http"].contains(url.scheme ?? ""), url.absoluteString == activeUrl else { return }
+    let web = view.webView
+    let profile = view.profile
+    let store = web.configuration.websiteDataStore
+    let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    store.fetchDataRecords(ofTypes: types) { [weak self, weak web] records in
+      guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
+      let matches = records.filter { record in
+        let domain = record.displayName.lowercased()
+        return !domain.isEmpty && (host == domain || (domain.contains(".") && host.hasSuffix("." + domain)))
+      }
+      guard let record = matches.max(by: { $0.displayName.count < $1.displayName.count }) else {
+        self.showToast(self.strings.t("site.repair.empty"))
+        return
+      }
+      ready(SiteRemoval(domain: record.displayName) { [weak self, weak web] in
+        guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
+        self.panel = nil
+        if self.activeTab?.private == false { self.app.telemetry.browserAction(action: .repairClear, nowMs: AppModel.now()) }
+        store.removeData(ofTypes: types, for: [record]) { [weak self, weak web] in
+          guard let self, let web, self.activeView?.webView === web, web.url == url, self.activeView?.profile == profile else { return }
+          web.reloadFromOrigin()
+        }
+      })
+    }
+  }
+
   func goBack() { activeView?.goBack() }
   func goForward() { activeView?.goForward() }
   func reload() { activeView?.reload() }
@@ -1389,7 +1576,7 @@ extension BrowserModel {
   /// The page menu's Pin: unpins a pinned page; otherwise pins it as an Essential, or, when the space has folders,
   /// offers the ways to pin it.
   func togglePin() {
-    guard let tab = activeTab else { return }
+    guard let tab = activeTab, !tab.private else { return }
     if let pin = app.pins.first(where: { $0.url == tab.url }) {
       Haptics.tick()
       unpin(pin)
@@ -1397,8 +1584,7 @@ extension BrowserModel {
       showPinMenu(tab)
     } else {
       Haptics.tick()
-      app.dispatch(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: .essential, folderId: nil))
-      showToast(strings.t("toast.pinned"))
+      editTabs(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: .essential, folderId: nil), strings.t("toast.pinned"))
     }
   }
 
@@ -1751,21 +1937,17 @@ extension BrowserModel {
   }
 
   func findChanged(_ query: String) {
-    guard find != nil else { return }
-    find?.query = query
-    findTimer?.cancel()
-    guard let view = activeView else { return }
-    if query.isEmpty {
-      find?.count = nil
-      Task { _ = try? await view.runScript(.findClear) }
-      return
-    }
-    // Typing pauses a moment before the page is searched.
-    findTimer = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: 150_000_000)
-      guard !Task.isCancelled else { return }
-      await self?.search(query, in: view)
-    }
+    guard var request = find else { return }
+    request.query = query
+    search(request, debounce: true)
+  }
+
+  func findOptions(matchCase: Bool, wholeWords: Bool) {
+    guard var request = find else { return }
+    request.matchCase = matchCase
+    request.wholeWords = wholeWords
+    request.reportedMatch = false
+    search(request)
   }
 
   private struct Found: Decodable {
@@ -1773,33 +1955,58 @@ extension BrowserModel {
     let index: Int
   }
 
-  private func search(_ query: String, in view: EngineView) async {
-    let text = try? await view.runScript(.find, args: ["query": query])
-    // A page that can't be searched has nothing to show for these words.
-    let found = text.flatMap { try? JSONDecoder().decode(Found.self, from: Data($0.utf8)) } ?? Found(count: 0, index: -1)
-    guard find?.query == query else { return }
-    find?.count = found.count
-    find?.index = found.index
-    find?.foundFor = query
+  private func search(_ request: FindState, debounce: Bool = false) {
+    findTimer?.cancel()
+    var pending = request
+    pending.count = nil
+    pending.index = -1
+    find = pending
+    guard let view = activeView else { return }
+    findTimer = Task { [weak self] in
+      if debounce && !request.query.isEmpty { try? await Task.sleep(nanoseconds: 150_000_000) }
+      guard !Task.isCancelled, let self, activeView === view else { return }
+      if request.query.isEmpty {
+        _ = try? await view.runScript(.findClear)
+        return
+      }
+      let text = try? await view.runScript(.find, args: [
+        "query": request.query, "matchCase": request.matchCase, "wholeWords": request.wholeWords,
+      ])
+      guard !Task.isCancelled, activeView === view else { return }
+      let result = text.flatMap { try? JSONDecoder().decode(Found.self, from: Data($0.utf8)) }
+      var next = request
+      next.count = result?.count ?? 0
+      next.index = result?.index ?? -1
+      if next.index >= 0, !next.reportedMatch, activeTab?.private == false {
+        let action: BrowserAction
+        switch (next.matchCase, next.wholeWords) {
+        case (true, true): action = .findBoth
+        case (true, false): action = .findCase
+        case (false, true): action = .findWord
+        case (false, false): action = .findDefault
+        }
+        app.telemetry.browserAction(action: action, nowMs: AppModel.now())
+        next.reportedMatch = true
+      }
+      find = next
+    }
   }
 
   func findStep(_ step: Int) {
-    guard let find, let view = activeView else { return }
-    // Return right after typing searches now rather than stepping through the old matches.
-    if find.foundFor != find.query {
-      findTimer?.cancel()
-      Task { await search(find.query, in: view) }
+    guard let request = find, !request.query.isEmpty, let view = activeView else { return }
+    guard let count = request.count else {
+      search(request)
       return
     }
-    guard (find.count ?? 0) > 0 else { return }
-    let query = find.query
-    Task { [weak self] in
+    guard count > 0 else { return }
+    findTimer?.cancel()
+    findTimer = Task { [weak self] in
       guard let text = try? await view.runScript(.findStep, args: ["step": step]),
         let found = try? JSONDecoder().decode(Found.self, from: Data(text.utf8)),
-        self?.find?.query == query
+        !Task.isCancelled, let self, activeView === view
       else { return }
-      self?.find?.count = found.count
-      self?.find?.index = found.index
+      find?.count = found.count
+      find?.index = found.index
     }
   }
 
