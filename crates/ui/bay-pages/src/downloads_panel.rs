@@ -110,6 +110,7 @@ pub struct DownloadsPanel {
     selected: usize,
     /// Whether the panel showed last time the store changed, to start over when it opens.
     shown: bool,
+    revealed: Option<String>,
     /// "Ask Where to Save Each File", once the engine has said.
     ask_where: Option<bool>,
     scroll: ScrollHandle,
@@ -139,6 +140,7 @@ impl DownloadsPanel {
             filter: Filter::All,
             selected: 0,
             shown: false,
+            revealed: None,
             opened: 0,
             ask_where: None,
             scroll: ScrollHandle::new(),
@@ -159,13 +161,26 @@ impl DownloadsPanel {
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.is_open(cx);
         let was_shown = self.shown;
-        if open && !was_shown {
+        let destination = self
+            .host
+            .store(cx)
+            .window_ui
+            .get(&self.window_id)
+            .and_then(|ui| ui.download_focus.clone());
+        if open && (!was_shown || destination.is_some() && destination != self.revealed) {
+            self.revealed.clone_from(&destination);
             self.opened += 1;
             self.menu = None;
             bay_new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
             self.filter = Filter::All;
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
+            if let Some(id) = destination
+                && let Some(index) = self.rows(cx).iter().position(|d| d.id == id)
+            {
+                self.selected = index;
+            }
+            self.scroll.scroll_to_item(self.selected);
             window.focus(&self.field.focus_handle(cx), cx);
             self.read_ask_where(cx);
         }
@@ -890,6 +905,12 @@ fn panel_row(theme: &bay_theme::Theme, d: &Download, selected: bool) -> gpui::St
     };
     div()
         .id(SharedString::from(format!("downloads-row-{}", d.id)))
+        .role(gpui::Role::ListBoxOption)
+        .aria_selected(selected)
+        .aria_label(SharedString::from(format!(
+            "{name}, {}",
+            download_status(d, file_there)
+        )))
         .h(px(ROW))
         .flex()
         .items_center()

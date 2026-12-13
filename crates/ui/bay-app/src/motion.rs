@@ -25,9 +25,16 @@ pub struct WindowMotion {
     travel: Option<f64>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
-    /// The downloads already seen, and the newest one's flight: its file and when it set off.
-    seen: Option<std::collections::HashSet<String>>,
-    flight: Option<(String, f64)>,
+    /// Only the last consumed start, so restoring history and progress ticks stay quiet.
+    seen: Option<String>,
+    flight: Option<DownloadFlight>,
+}
+
+struct DownloadFlight {
+    id: String,
+    path: String,
+    status: String,
+    at: f64,
 }
 
 impl Default for WindowMotion {
@@ -77,12 +84,9 @@ impl crate::window::BrowserWindow {
             self.motion.pager.frame(now);
         }
         self.watch_downloads(cx);
-        if self
-            .motion
-            .flight
-            .as_ref()
-            .is_some_and(|(_, at)| now - at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS)
-        {
+        if self.motion.flight.as_ref().is_some_and(|flight| {
+            cx.reduce_motion() || now - flight.at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS
+        }) {
             self.motion.flight = None;
         }
         let shell = self.shell.read(cx);
@@ -237,30 +241,80 @@ impl crate::window::BrowserWindow {
 impl crate::window::BrowserWindow {
     /// A download that has just started in the focused window flies to the downloads button (DownloadMagnet); a
     /// second within the flight starts it again.
-    fn watch_downloads(&mut self, cx: &gpui::App) {
-        let b = &self.shell.read(cx).store;
-        let seen = self
-            .motion
-            .seen
-            .get_or_insert_with(|| b.downloads.iter().map(|d| d.id.clone()).collect());
-        let fresh = b.downloads.iter().find(|d| !seen.contains(&d.id)).cloned();
-        seen.extend(b.downloads.iter().map(|d| d.id.clone()));
-        let Some(d) = fresh else {
+    fn watch_downloads(&mut self, cx: &mut gpui::App) {
+        let shell = self.shell.read(cx);
+        let b = &shell.store;
+        let Some(window) = b.windows.get(&self.id) else {
             return;
         };
-        let focused = b.ui.focused_window_id.as_deref() == Some(self.id.as_str());
-        if focused && bay_state::store::download_visible_in(&d, b.windows.get(&self.id)) {
-            let path = if d.path.is_empty() {
-                d.filename
-            } else {
-                d.path
-            };
-            self.motion.flight = Some((path, now()));
+        let visible = |d: &bay_state::model::Download| {
+            (d.state == "downloading" || bay_runtime::downloads::is_finished(d))
+                && bay_state::store::download_visible_in(d, Some(window))
+        };
+        if let Some(flight) = &self.motion.flight
+            && !b.downloads.iter().any(|d| d.id == flight.id && visible(d))
+        {
+            self.motion.flight = None;
+        }
+        let Some(id) = b
+            .window_ui
+            .get(&self.id)
+            .and_then(|ui| ui.download_cue.as_ref())
+        else {
+            return;
+        };
+        if self.motion.seen.as_ref() == Some(id) {
+            return;
+        }
+        self.motion.seen = Some(id.clone());
+        let Some(d) = b.downloads.iter().find(|d| d.id == *id && visible(d)) else {
+            return;
+        };
+        if b.ui.focused_window_id.as_deref() != Some(self.id.as_str()) {
+            return;
+        }
+        let hidden = !window.sidebar_open
+            || window.is_small()
+            || b.active_tab_id(&self.id, None)
+                .is_some_and(|id| shell.pages_fullscreen(&id));
+        let status = if bay_runtime::downloads::is_finished(d) {
+            "Download complete"
+        } else {
+            "Download started"
+        };
+        if !window.incognito {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"download_cue"}),
+            );
+        }
+        if hidden || cx.reduce_motion() {
+            self.motion.flight = None;
+            let id = d.id.clone();
+            let shell = self.shell.clone();
+            let window_id = self.id.clone();
+            let toast = crate::toast::Toast::new("arrow.down.circle", status).action(
+                "Downloads",
+                move |cx| {
+                    crate::app::update_store(&shell, cx, |b| b.reveal_download(&window_id, &id));
+                },
+            );
+            crate::toast::show(cx, &self.id, toast);
+        } else {
+            self.motion.flight = Some(DownloadFlight {
+                id: d.id.clone(),
+                path: if d.path.is_empty() {
+                    d.filename.clone()
+                } else {
+                    d.path.clone()
+                },
+                status: status.to_owned(),
+                at: now(),
+            });
         }
     }
 
-    /// The download's icon on its way: from the page's middle, up in an arc, to the sidebar's downloads button (the
-    /// strip's with top tabs, the window's corner with the sidebar hidden). `sidebar` is its width shown, 0 hidden.
+    /// The file flies from the page centre to the visible downloads button.
     pub fn download_flight(
         &self,
         size: gpui::Size<gpui::Pixels>,
@@ -269,11 +323,14 @@ impl crate::window::BrowserWindow {
         top_strip: bool,
         theme: &bay_theme::Theme,
     ) -> Option<gpui::AnyElement> {
-        use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use gpui::{
+            InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+            div, px,
+        };
         const ICON: f64 = 44.;
         const FOOTER_BUTTON: f64 = 28.;
         const FOOTER_BOTTOM: f64 = 3. + (41. - 3. - 28.) / 2.;
-        let (path, at) = self.motion.flight.as_ref()?;
+        let flight = self.motion.flight.as_ref()?;
         let (w, h) = (
             f64::from(f32::from(size.width)),
             f64::from(f32::from(size.height)),
@@ -288,24 +345,32 @@ impl crate::window::BrowserWindow {
                 h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
             )
         } else {
-            (24., 24.)
+            return None;
         };
         let start = (
             if right { 0. } else { sidebar } + (w - sidebar) / 2.,
             h * 0.45,
         );
-        let p = bay_runtime::motion::download_flight_progress(now() - at);
+        let p = bay_runtime::motion::download_flight_progress(now() - flight.at);
         let f = bay_runtime::motion::download_flight(p, start, target);
         let side = (ICON * f.scale) as f32;
         Some(
             div()
                 .absolute()
+                .id(gpui::SharedString::from(format!(
+                    "download-flight-{}",
+                    flight.id
+                )))
+                .role(gpui::Role::Status)
+                .aria_label(gpui::SharedString::from(flight.status.clone()))
                 .left(px(f.x as f32 - side / 2.))
                 .top(px(f.y as f32 - side / 2.))
                 .size(px(side))
                 .opacity(f.opacity as f32)
                 .child(crate::pages::downloads::file_icon_element(
-                    path, side, theme,
+                    &flight.path,
+                    side,
+                    theme,
                 ))
                 .into_any_element(),
         )
