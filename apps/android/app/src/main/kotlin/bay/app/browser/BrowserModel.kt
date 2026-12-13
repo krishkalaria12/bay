@@ -21,6 +21,7 @@ import bay.app.Strings
 import bay.core.Action
 import bay.core.BayCommand
 import bay.core.BookmarkNode
+import bay.core.BrowserAction
 import bay.core.BrowserSpace
 import bay.core.BrowserFolder
 import bay.core.BrowserTab
@@ -62,6 +63,10 @@ import bay.core.parseMediaMessage
 import bay.core.parsePickedMessage
 import bay.core.readerVariables
 import bay.core.scriptsFor
+import bay.core.SelectedAddress
+import bay.core.parsePageSelection
+import bay.core.selectedAddress
+import bay.core.searchUrl
 import bay.core.searchEngine
 import bay.core.siteFontFace
 import bay.core.siteHost
@@ -79,6 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -106,7 +112,14 @@ enum class PickMode { HIDE, INSPECT }
 enum class PageBlocking { ON, PAUSED, RESTORED, OFF }
 
 /** Find on page: the words, what the page found for them (`count` null before the first search ends), the match shown. */
-data class FindState(val query: String = "", val count: Int? = null, val index: Int = -1, val foundFor: String = "")
+data class FindState(
+    val query: String = "",
+    val matchCase: Boolean = false,
+    val wholeWords: Boolean = false,
+    val count: Int? = null,
+    val index: Int = -1,
+    val reportedMatch: Boolean = false,
+)
 
 /** A card growing into its page: the tab and where its card sat on screen, in pixels. */
 data class Zoom(val tab: BrowserTab, val frame: androidx.compose.ui.geometry.Rect)
@@ -119,7 +132,7 @@ data class TopNote(val id: Long, val text: String, val space: BrowserSpace? = nu
 
 /** One short message above the bar; a newer one replaces it. One with an action (Undo) stays longer. */
 /** A short message above the bar; a reading tool's notice (Inspect, Reader, the element picker) has its own id. */
-data class ToastMessage(val id: Long, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null, val notice: Boolean = false)
+data class ToastMessage(val id: Long, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null, val notice: Boolean = false, val editor: Panel? = null)
 
 /** What a tab's media last reported, and when. */
 data class TabMedia(val report: MediaReport, val at: Long)
@@ -320,6 +333,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     init {
         app.mediaControl = ::mediaControl
         app.downloadUpdated = ::downloadUpdated
+        val owner = java.lang.ref.WeakReference(this)
+        Engine.checkDownload = { url, profile, private, decide ->
+            owner.get()?.checkDownload(url, profile, private, decide) ?: decide(true)
+        }
         // A change to Settings > YouTube reaches the YouTube pages already open.
         scope.launch { snapshotFlow { app.preferences.youtube }.drop(1).collect { applyHiddenToOpenPages() } }
     }
@@ -330,6 +347,28 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     val hasPage: Boolean get() = !activeTab?.url.isNullOrEmpty()
 
     val activeNavigation: NavigationState get() = navigation[app.activeTabId] ?: NavigationState.EMPTY
+
+    data class PageSelection(val tabId: String, val text: String, val address: SelectedAddress?)
+
+    var selection by mutableStateOf<PageSelection?>(null)
+
+    fun useSelection(value: PageSelection, search: Boolean = false) {
+        val tab = activeTab?.takeIf { it.id == value.tabId } ?: return
+        selection = null
+        if (search) {
+            openTab(searchUrl(engine.url, value.text), tab.private)
+        } else {
+            val address = value.address ?: return
+            if (!tab.private) app.telemetry.browserAction(bay.core.BrowserAction.SELECTION_OPEN, AppModel.now())
+            openTab(address.url, tab.private)
+        }
+    }
+
+    fun copySelection(value: PageSelection) {
+        if (value.tabId != app.activeTabId) return
+        selection = null
+        copy(value.text)
+    }
 
     val engine: SearchEngine get() = searchEngine(app.preferences.searchEngineId, app.preferences.customSearchUrl)
 
@@ -355,26 +394,33 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      * space switched away from and back to shows its page at once, rather than loading it again from nothing.
      */
     fun refreshMounted() {
-        val existing = app.allTabs.mapTo(HashSet()) { it.id }
+        val profiles = app.allTabs.associate { it.id to it.spaceId }
         val next = if (hasPage) mutableListOf(app.activeTabId) else mutableListOf()
         // A tab playing media stays loaded, so its sound doesn't stop when others open.
-        val playing = media.filterValues { it.report.playing }.keys.filter { it in existing }
+        val playing = media.filterValues { it.report.playing }.keys.filter { it in profiles }
         for (id in playing + mounted) {
-            if (id !in next && id in existing && next.size < MAX_LIVE) next += id
+            if (id !in next && id in profiles && next.size < MAX_LIVE) next += id
         }
-        views.keys.filter { it !in next }.forEach { id ->
-            views.remove(id)?.let { view ->
+        for ((id, view) in views.toMap()) {
+            val profile = if (id in next) profiles[id] else null
+            if (profile == view.profile) continue
+            if (profile == null) {
+                views.remove(id)
                 view.onEvent = null
                 view.saveState()
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.dispose()
             }
+            if (selection?.tabId == id) selection = null
             navigation.remove(id)
             timing.remove(id)
             colorJobs.remove(id)?.cancel()
             if (media.remove(id) != null) updateMediaSession()
             // An unloaded page no longer waits on its questions.
             if (pageRequests.removeAll { it.first == id } && pageRequests.isEmpty() && panelState == Panel.REQUEST) panelState = null
+            // Move and Undo keep the tab ID. Changing the profile replaces the underlying
+            // engine tab and opens its address in the destination Space.
+            if (profile != null) view.profile = profile
         }
         if (next != mounted) mounted = next
     }
@@ -536,9 +582,19 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Takes a pin away, with a toast to put it back where it was. */
     fun unpin(site: PinnedSite) {
-        val index = app.store.pinnedSites(site.spaceId).indexOfFirst { it.id == site.id }.coerceAtLeast(0)
-        app.dispatch(Action.RemovePin(site.id))
-        showToast(strings.t("toast.unpinned"), strings.t("toast.undo")) { app.dispatch(Action.AddPin(site, index.toLong())) }
+        editTabs(Action.RemovePin(site.id), strings.t("toast.unpinned"))
+    }
+
+    private fun editTabs(action: Action, message: String) {
+        val edit = app.editTabs(action) ?: return
+        show(ToastMessage(System.nanoTime(), message, strings.t("toast.undo"), action = {
+            app.undoTabEdit(edit)
+            refreshMounted()
+        }, editor = panel))
+    }
+
+    fun reorderTab(id: String, beside: String, after: Boolean) {
+        editTabs(Action.ReorderTab(id, beside, after), strings.t("toast.tabMoved"))
     }
 
     fun showToast(text: String, actionLabel: String? = null, action: (() -> Unit)? = null) = show(ToastMessage(System.nanoTime(), text, actionLabel, action))
@@ -741,7 +797,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** Moves a space one place along the bar. */
     fun moveSpace(id: String, step: Int) {
         val index = app.spaces.indexOfFirst { it.id == id }
-        if (index >= 0) app.dispatch(Action.ReorderSpace(id, (index + step).toLong()))
+        if (index >= 0) editTabs(Action.ReorderSpace(id, (index + step).toLong()), strings.t("toast.spaceMoved"))
     }
 
     /** Deletes a space with what it kept, and a moment later its website data. */
@@ -896,22 +952,27 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     fun deleteFolder(id: String) = app.dispatch(Action.DeleteFolder(id))
 
     /** Puts a pinned folder before the folder [beside], or after it when [after]. */
-    fun moveFolder(id: String, beside: String, after: Boolean) = app.dispatch(Action.MoveFolder(id, beside, after))
+    fun moveFolder(id: String, beside: String, after: Boolean) = editTabs(Action.MoveFolder(id, beside, after), strings.t("toast.folderMoved"))
 
     /**
      * Makes a pin an Essential or a pinned row, in [folderId] or loose, and beside the pin [beside] when it was dropped
      * on one (after it when [after]).
      */
     fun movePin(site: PinnedSite, kind: PinKind, folderId: String?, beside: String? = null, after: Boolean = false) =
-        app.dispatch(Action.MovePin(site.id, kind, folderId, beside, after))
+        editTabs(Action.MovePin(site.id, kind, folderId, beside, after), strings.t("toast.pinMoved"))
 
-    /** Moves a tab to another space, where it becomes that space's newest tab, and says where at the top. */
+    /** Private moves have no Undo history. */
     fun moveTab(tab: BrowserTab, spaceId: String) {
         if (tab.spaceId == spaceId) return
         val space = app.spaces.firstOrNull { it.id == spaceId } ?: return
-        app.dispatch(Action.MoveTab(tab.id, spaceId, null))
+        val action = Action.MoveTab(tab.id, spaceId, null)
+        val text = strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings)))
+        if (tab.private) {
+            if (app.dispatch(action)) showTopNote(TopNote(System.nanoTime(), text, space))
+        } else {
+            editTabs(action, text)
+        }
         refreshMounted()
-        showTopNote(TopNote(System.nanoTime(), strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))), space))
     }
 
     /** A tab card being dragged in the tab view: the space in the bar it's over, which lights up and takes it when let go. */
@@ -947,7 +1008,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val current = app.pins.firstOrNull { it.url == tab.url }
         when {
             kind == null -> current?.let(::unpin)
-            current == null -> app.dispatch(Action.PinSite(tab.id, UUID.randomUUID().toString(), kind, folderId))
+            current == null -> editTabs(Action.PinSite(tab.id, UUID.randomUUID().toString(), kind, folderId), strings.t("toast.pinned"))
             current.kind != kind || current.folderId != folderId -> movePin(current, kind, folderId)
         }
     }
@@ -1038,6 +1099,58 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         restore(id)
     }
 
+    private val pendingDownloads = mutableSetOf<Pair<String, String>>()
+
+    private fun checkDownload(url: String, profile: String, private: Boolean, decide: (Boolean) -> Unit) {
+        fun current() = activeTab?.private == private && (private || activeTab?.spaceId == profile.substringBefore('/'))
+        val matches = app.store.downloadMatches(url, profile, private)
+        if (matches.isNotEmpty() && !current()) return decide(false)
+        val active = matches.firstOrNull { it.state == DownloadState.DOWNLOADING }
+        if (active != null) {
+            if (!private) app.telemetry.browserAction(BrowserAction.DOWNLOAD_ACTIVE, AppModel.now())
+            downloadToastTimer?.cancel()
+            downloadToastId = active.id
+            return decide(false)
+        }
+        if (matches.isEmpty()) return decide(true)
+        val key = profile to url.substringBefore('#')
+        if (!pendingDownloads.add(key)) return decide(false)
+        fun finish(action: BrowserAction?) {
+            if (!pendingDownloads.remove(key)) return
+            if (action != null && !private) app.telemetry.browserAction(action, AppModel.now())
+            decide(action == null || action == BrowserAction.DOWNLOAD_AGAIN)
+        }
+        scope.launch {
+            // MediaStore metadata can outlive the file, so verify the descriptor off the UI thread.
+            val saved = withContext(Dispatchers.IO) {
+                matches.firstOrNull { item ->
+                    val path = item.path?.takeIf { it.startsWith("content://") } ?: return@firstOrNull false
+                    runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } == true }.getOrDefault(false)
+                }
+            }
+            if (saved == null) return@launch finish(null)
+            val activity = context as? android.app.Activity
+            if (activity == null || activity.isFinishing || activity.isDestroyed || !current()) {
+                return@launch finish(BrowserAction.DOWNLOAD_CANCEL)
+            }
+            android.app.AlertDialog.Builder(activity)
+                .setTitle(strings.t("downloads.alreadySaved"))
+                .setMessage(saved.filename)
+                .setPositiveButton(strings.t("downloadToast.open")) { _, _ ->
+                    if (current()) {
+                        finish(BrowserAction.DOWNLOAD_OPEN)
+                        openDownload(saved)
+                    } else {
+                        finish(BrowserAction.DOWNLOAD_CANCEL)
+                    }
+                }
+                .setNeutralButton(strings.t("downloads.again")) { _, _ -> finish(BrowserAction.DOWNLOAD_AGAIN) }
+                .setNegativeButton(strings.t("downloads.cancel")) { _, _ -> finish(BrowserAction.DOWNLOAD_CANCEL) }
+                .setOnDismissListener { finish(BrowserAction.DOWNLOAD_CANCEL) }
+                .show()
+        }
+    }
+
     /** The download toast's item, while it has one. */
     val downloadToast: DownloadItem? get() = downloadToastId?.let { id -> app.downloads.firstOrNull { it.id == id } }
 
@@ -1096,6 +1209,33 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         navigate(current.tabId, current.url)
     }
 
+    // Reading progress
+
+    var readingRevision by mutableStateOf(0)
+        private set
+
+    fun readingPercent(tab: BrowserTab, unfinishedOnly: Boolean = false): Int =
+        app.reading.percent(tab.id, tab.url, tab.private, unfinishedOnly)
+
+    fun setReadingEnabled(enabled: Boolean) {
+        app.reading.setEnabled(enabled)
+        app.allTabs.filter { it.id in views }.forEach(::observeReading)
+        readingRevision++
+    }
+
+    private fun observeReading(tab: BrowserTab) {
+        val view = views[tab.id] ?: return
+        val options = app.reading.options(tab.id, tab.url, tab.private) ?: return
+        val args = mapOf("options" to options, "nativeIndex" to view.historyIndex)
+        scope.launch { runCatching { view.runScript(PageScript.WATCH_READING, args) } }
+    }
+
+    fun continueReading(tab: BrowserTab) {
+        if (tab.private || activeTab?.private == true || readingPercent(tab, unfinishedOnly = true) == 0) return
+        app.telemetry.browserAction(BrowserAction.READING_RESUMED, AppModel.now())
+        activate(tab.id)
+    }
+
     // Page reports
 
     private fun receive(tabId: String, event: EngineEvent) {
@@ -1108,10 +1248,18 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             // A new window becomes a real tab in front, in the opener's own session.
             is EngineEvent.NewWindow -> if (isWebUrl(event.url)) openTab(event.url, event.isPrivate)
             is EngineEvent.PageMessage -> {
+                if (event.message.startsWith("{\"type\":\"reading\"")) {
+                    val tab = app.allTabs.firstOrNull { it.id == tabId } ?: return
+                    if (app.reading.observe(tab.spaceId, tab.id, tab.url, tab.private, event.message)) readingRevision++
+                    return
+                }
                 val report = parseMediaMessage(event.message)
                 val element = if (report == null && picking != null && tabId == app.activeTabId) parsePickedMessage(event.message) else null
                 when {
                     report != null -> mediaReported(tabId, report)
+                    element == null && tabId == app.activeTabId -> parsePageSelection(event.message)?.let { text ->
+                        selection = if (text.isEmpty()) null else PageSelection(tabId, text, selectedAddress(text))
+                    }
                     element != null -> {
                         picked = element
                         if (picking == PickMode.INSPECT) inspectPicked()
@@ -1199,6 +1347,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         // Read when a load finishes, and when a site that runs as an app moves to another page without one (YouTube's
         // Shorts are dark under a white feed).
         val moved = before != null && before.url != state.url && !state.isLoading
+        if ((started || moved) && selection?.tabId == tabId) selection = null
         if ((finished || moved) && view != null) {
             refreshPageColors(tabId, view)
             // The site's icon, unless the tab is private: its icon would say what was opened privately.
@@ -1212,6 +1361,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             // Early in each load (so text doesn't jump late) and again once it finishes.
             applyTweaks(tabId, state.url)
             scope.launch { runCatching { view.runScript(PageScript.WATCH_MEDIA) } }
+            scope.launch { runCatching { view.runScript(PageScript.WATCH_SELECTION) } }
         }
 
         if (state.blank) {
@@ -1227,6 +1377,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         // Private pages stay out of history.
         val tab = app.allTabs.firstOrNull { it.id == tabId } ?: return
         if (tab.private) return
+        if (finished || moved) observeReading(tab)
         if (state.title.isNotEmpty() && visited[tabId] == state.url) app.dispatch(Action.PageTitle(state.url, state.title))
         if (!state.isLoading && visited[tabId] != state.url) {
             visited[tabId] = state.url
@@ -1252,6 +1403,24 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     fun reload() = activeView?.reload()
 
+    fun repairReload() = activeView?.reloadWithoutCache()
+
+    fun resetPagePermissions() = activeView?.resetPagePermissions()
+
+    fun clearSiteData(url: String, tabId: String, space: String) {
+        val view = activeView ?: return
+        fun current() = activeView === view && app.activeTabId == tabId && activeUrl == url && activeTab?.spaceId == space
+        if (!current()) return
+        scope.launch {
+            if (!current()) return@launch
+            val result = runCatching { view.runScript(PageScript.CLEAR_SITE_DATA, mapOf("url" to url)) }.getOrNull()
+            if (!current()) return@launch
+            if (result != "true") showToast(strings.t("site.repair.incomplete"))
+            // A rejected script or mismatched document must never reload a new page.
+            if (result == "true" || result == "false") view.reloadWithoutCache()
+        }
+    }
+
     fun stop() = activeView?.stop()
 
     /** The page showing is pinned in its space, either way. */
@@ -1272,14 +1441,13 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      * the ways to pin it.
      */
     fun togglePin() {
-        val tab = activeTab ?: return
+        val tab = activeTab?.takeUnless { it.private } ?: return
         val pin = app.pins.firstOrNull { it.url == tab.url }
         when {
             pin != null -> unpin(pin)
             app.folders.isNotEmpty() -> showPinMenu(tab)
             else -> {
-                app.dispatch(Action.PinSite(tab.id, UUID.randomUUID().toString(), PinKind.ESSENTIAL, null))
-                showToast(strings.t("toast.pinned"))
+                editTabs(Action.PinSite(tab.id, UUID.randomUUID().toString(), PinKind.ESSENTIAL, null), strings.t("toast.pinned"))
             }
         }
     }
@@ -1314,8 +1482,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Saves a web image to Downloads. */
     fun saveImage(address: String) {
+        val tab = activeTab ?: return
         scope.launch {
-            runCatching { Engine.saveImage(context, address) }
+            runCatching { Engine.saveImage(context, address, tab.spaceId, tab.private) }
                 .onSuccess { showToast(strings.t("toast.savedToDownloads")) }
                 .onFailure { showToast(strings.t("toast.imageNotSaved")) }
         }
@@ -1663,46 +1832,55 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     }
 
     fun findChanged(query: String) {
-        val current = find ?: return
-        find = current.copy(query = query)
-        findTimer?.cancel()
-        val view = activeView ?: return
-        if (query.isEmpty()) {
-            find = find?.copy(count = null)
-            scope.launch { runCatching { view.runScript(PageScript.FIND_CLEAR) } }
-            return
-        }
-        // Typing pauses a moment before the page is searched.
-        findTimer = scope.launch {
-            delay(150)
-            search(query, view)
-        }
+        search(find?.copy(query = query) ?: return, debounce = true)
+    }
+
+    fun findOptions(matchCase: Boolean, wholeWords: Boolean) {
+        search(find?.copy(matchCase = matchCase, wholeWords = wholeWords, reportedMatch = false) ?: return)
     }
 
     private fun found(json: String?): Pair<Int, Int>? =
         json?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { it.optInt("count") to it.optInt("index", -1) }
 
-    private suspend fun search(query: String, view: BayEngineView) {
-        // A page that can't be searched has nothing to show for these words.
-        val (count, index) = found(runCatching { view.runScript(PageScript.FIND, mapOf("query" to query)) }.getOrNull()) ?: (0 to -1)
-        val current = find ?: return
-        if (current.query == query) find = current.copy(count = count, index = index, foundFor = query)
+    private fun search(request: FindState, debounce: Boolean = false) {
+        findTimer?.cancel()
+        // Stepping never uses a previous query's result while the new search is pending.
+        find = request.copy(count = null, index = -1)
+        val view = activeView ?: return
+        findTimer = scope.launch {
+            if (request.query.isEmpty()) {
+                runCatching { view.runScript(PageScript.FIND_CLEAR) }
+                return@launch
+            }
+            if (debounce) delay(150)
+            if (activeView !== view) return@launch
+            val args = mapOf("query" to request.query, "matchCase" to request.matchCase, "wholeWords" to request.wholeWords)
+            val (count, index) = found(runCatching { view.runScript(PageScript.FIND, args) }.getOrNull()) ?: (0 to -1)
+            if (!isActive || activeView !== view) return@launch
+            val report = index >= 0 && !request.reportedMatch && activeTab?.private == false
+            if (report) {
+                val action = when {
+                    request.matchCase && request.wholeWords -> BrowserAction.FIND_BOTH
+                    request.matchCase -> BrowserAction.FIND_CASE
+                    request.wholeWords -> BrowserAction.FIND_WORD
+                    else -> BrowserAction.FIND_DEFAULT
+                }
+                app.telemetry.browserAction(action, AppModel.now())
+            }
+            find = request.copy(count = count, index = index, reportedMatch = request.reportedMatch || report)
+        }
     }
 
     fun findStep(step: Int) {
         val current = find ?: return
         val view = activeView ?: return
-        // Return right after typing searches now rather than stepping through the old matches.
-        if (current.foundFor != current.query) {
-            findTimer?.cancel()
-            scope.launch { search(current.query, view) }
-            return
-        }
-        if ((current.count ?: 0) == 0) return
-        scope.launch {
+        if (current.query.isEmpty()) return
+        if (current.count == null) return search(current)
+        if (current.count == 0) return
+        findTimer?.cancel()
+        findTimer = scope.launch {
             val (count, index) = found(runCatching { view.runScript(PageScript.FIND_STEP, mapOf("step" to step)) }.getOrNull()) ?: return@launch
-            val now = find ?: return@launch
-            if (now.query == current.query) find = now.copy(count = count, index = index)
+            if (isActive && activeView === view) find = current.copy(count = count, index = index)
         }
     }
 

@@ -41,6 +41,7 @@ object BayDownloader {
     @Volatile var filename: String,
     val mimeType: String?,
     val isPrivate: Boolean,
+    val profile: String? = null,
   ) {
     @Volatile var cancelled = false
     @Volatile var connection: HttpURLConnection? = null
@@ -76,19 +77,26 @@ object BayDownloader {
     cookiesFor: (String) -> String?,
     referer: String?,
     isPrivate: Boolean,
+    profile: String?,
   ) {
     val appContext = context.applicationContext
-    val job = Job("b-${UUID.randomUUID()}", url, BayDownloads.filenameFor(url, contentDisposition, mimeType), mimeType, isPrivate)
-    begin(appContext, job)
-    executor.execute { run(appContext, job, userAgent, cookiesFor, referer) }
+    val job = Job("b-${UUID.randomUUID()}", url, BayDownloads.filenameFor(url, contentDisposition, mimeType), mimeType, isPrivate, profile)
+    val answer: (Boolean) -> Unit = { proceed ->
+      if (proceed) {
+        begin(appContext, job)
+        executor.execute { run(appContext, job, userAgent, cookiesFor, referer) }
+      }
+    }
+    val check = Engine.checkDownload
+    if (profile == null || check == null) answer(true) else check(url, profile, isPrivate, answer)
   }
 
   /**
    * A download the page engine fetches itself (Bay's Chromium): shown like Bay's own, with the engine reporting its
    * progress here, and moved from the engine's cache into Downloads when it finishes. Returns its id.
    */
-  fun startFromEngine(context: Context, url: String, filename: String, mimeType: String?, total: Long, isPrivate: Boolean, cancel: () -> Unit): String {
-    val job = Job("b-${UUID.randomUUID()}", url, filename, mimeType, isPrivate)
+  fun startFromEngine(context: Context, url: String, filename: String, mimeType: String?, total: Long, isPrivate: Boolean, profile: String?, cancel: () -> Unit): String {
+    val job = Job("b-${UUID.randomUUID()}", url, filename, mimeType, isPrivate, profile)
     job.total = total.coerceAtLeast(0)
     job.cancelEngine = cancel
     begin(context.applicationContext, job)
@@ -297,7 +305,7 @@ object BayDownloader {
       "failed" to DownloadEventState.FAILED, "cancelled" to DownloadEventState.CANCELLED,
     )
     BayDownloads.emit?.invoke(
-      DownloadEvent(job.id, job.url, job.filename, states[state] ?: DownloadEventState.PROGRESS, job.received, job.total, path, error, waiting, job.isPrivate),
+      DownloadEvent(job.id, job.url, job.filename, states[state] ?: DownloadEventState.PROGRESS, job.received, job.total, path, error, waiting, job.isPrivate, job.profile),
     )
   }
 

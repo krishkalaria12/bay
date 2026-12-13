@@ -135,6 +135,7 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
                     browser.moveSpace(space.id, 1)
                 }
             }
+            browser.toast?.takeIf { it.editor == Panel.SPACE_EDIT }?.let { Toast(it, browser::dismissToast) }
             RowGroup {
                 ActionRow(
                     strings.t("space.edit.delete", mapOf("name" to shownName)),
