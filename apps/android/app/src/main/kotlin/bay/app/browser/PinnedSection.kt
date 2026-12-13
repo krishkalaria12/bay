@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import bay.app.Strings
 import bay.core.BrowserFolder
+import bay.core.PinBadge
 import bay.core.PinKind
 import bay.core.PinnedSite
 import bay.design.BayIcon
@@ -96,14 +98,14 @@ private class PinDrag {
 /**
  * The pinned rows, loose ones first and then the folders, under "Pinned" with a + for a new folder. Holding a row lifts
  * it to drag into a folder, out of one (onto "Pinned"), or beside another; let go where it was, its actions are offered.
- * Holding a folder offers Rename and Delete.
+ * Holding a folder previews its pages without opening it.
  */
 @Composable
-fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite>, activeUrl: String?, naming: FolderNaming?, onNaming: (FolderNaming?) -> Unit) {
+fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite>, activeUrl: String?, naming: FolderNaming?, onNaming: (FolderNaming?) -> Unit, onPreview: (BrowserFolder) -> Unit) {
     val app = browser.app
     val view = LocalView.current
     val colors = Theme.colors
-    val toggles = remember { mutableStateMapOf<String, Boolean>() }
+    val toggles = browser.pinFolderToggles
     val drag = remember { PinDrag() }
     val loose = rows.filter { it.folderId == null }
     val folders = app.folders.map { folder -> folder to rows.filter { it.folderId == folder.id } }
@@ -162,7 +164,14 @@ fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite
                         if (name != null && name != folder.name) browser.renameFolder(folder.id, name)
                     }
                 } else {
-                    FolderRow(browser, strings, folder, inside.size, isOpen(folder.id, inside), drag, { toggles[folder.id] = !isOpen(folder.id, inside) }, { onNaming(FolderNaming.Rename(folder.id)) })
+                    FolderRow(browser, strings, folder, inside.size, isOpen(folder.id, inside), drag,
+                        onToggle = { toggles[folder.id] = !isOpen(folder.id, inside) },
+                        onRename = { onNaming(FolderNaming.Rename(folder.id)) },
+                        onPreview = {
+                            toggles[folder.id] = isOpen(folder.id, inside)
+                            onPreview(folder)
+                        },
+                    )
                 }
             }
             if (isOpen(folder.id, inside)) inside.forEach { pinRow(it, indent = true) }
@@ -178,14 +187,13 @@ fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite
 
 /**
  * A pinned folder: a row that opens to show the pinned rows in it, as the desktop's Pinned folders do. Held and moved,
- * it lifts and lands before or after the folder it's let go on; held and let go where it was, Rename and Delete.
+ * it lifts and lands before or after the folder it's let go on; held and let go where it was, its preview opens.
  */
 @Composable
-private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFolder, count: Int, open: Boolean, drag: PinDrag, onToggle: () -> Unit, onRename: () -> Unit) {
+private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFolder, count: Int, open: Boolean, drag: PinDrag, onToggle: () -> Unit, onRename: () -> Unit, onPreview: () -> Unit) {
     val app = browser.app
     val view = LocalView.current
     val colors = Theme.colors
-    var menu by remember { mutableStateOf(false) }
     val key = "folder:${folder.id}"
     val lifted = drag.folder == folder.id
     val index = app.folders.indexOfFirst { it.id == folder.id }
@@ -204,6 +212,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                     role = Role.Button
                     onClick { onToggle(); true }
                     customActions = listOfNotNull(
+                        CustomAccessibilityAction(strings.t("folder.preview")) { onPreview(); true },
                         CustomAccessibilityAction(strings.t("tabs.renameFolder")) { onRename(); true },
                         CustomAccessibilityAction(strings.t("tabs.deleteFolder")) { browser.deleteFolder(folder.id); true },
                         app.folders.getOrNull(index - 1)?.let { up -> CustomAccessibilityAction(strings.t("tabs.folderUp")) { browser.moveFolder(folder.id, up.id, false); true } },
@@ -250,7 +259,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                 drag.offset = 0f
                                 drag.target = null
                                 when {
-                                    !carried -> menu = true
+                                    !carried -> onPreview()
                                     target != null -> browser.moveFolder(folder.id, target, index < app.folders.indexOfFirst { it.id == target })
                                 }
                             }
@@ -275,12 +284,6 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
             if (count > 0) BayText("$count", variant = TextVariant.FOOTNOTE, color = colors.overWallpaper)
             BayIconView(BayIcon.CHEVRON, Modifier.graphicsLayer { rotationZ = if (open) 90f else 0f }, size = IconSize.inline, color = colors.muted)
         }
-        if (menu) {
-            HoldMenu(onDismiss = { menu = false }) {
-                MenuChoice(strings.t("tabs.renameFolder")) { menu = false; onRename() }
-                MenuChoice(strings.t("tabs.deleteFolder"), destructive = true) { menu = false; browser.deleteFolder(folder.id) }
-            }
-        }
     }
 }
 
@@ -296,7 +299,8 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
     var menu by remember { mutableStateOf(false) }
     val lifted = drag.id == row.id
     val key = "pin:${row.id}"
-    val title = row.title.ifEmpty { displayUrl(row.url) }
+    val badge = app.pinBadges[row.id]
+    val title = (badge?.title ?: row.title).ifEmpty { displayUrl(row.url) }
     Box(
         Modifier.zIndex(if (lifted) 1f else 0f).graphicsLayer {
             translationY = if (lifted) drag.offset else 0f
@@ -307,12 +311,15 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
         Row(
             Modifier.fillMaxWidth().testTag("tab-pinned-${row.id}")
                 .onGloballyPositioned { if (!lifted) drag.frames[key] = it.boundsInWindow() }
-                .semantics(mergeDescendants = true) {
-                    contentDescription = title
+                .clearAndSetSemantics {
+                    contentDescription = badge.spoken(title, strings)
                     role = Role.Button
                     selected = active
                     onClick { browser.openPin(row); true }
-                    customActions = listOf(CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(row); true })
+                    customActions = listOf(
+                        CustomAccessibilityAction(badge.toggleLabel(strings)) { browser.toggleBadge(row); true },
+                        CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(row); true },
+                    )
                 }
                 .pointerInput(row.id) {
                     awaitEachGesture {
@@ -369,6 +376,7 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
         ) {
             SiteIcon(app, row.url, 20.dp)
             BayText(title, Modifier.weight(1f), variant = TextVariant.CALLOUT, weight = if (active) FontWeight.SemiBold else null, maxLines = 1)
+            PinUnread(badge)
         }
         if (menu) {
             HoldMenu(onDismiss = { menu = false }) {
@@ -382,6 +390,7 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
                         onFolderOpened(folder.id)
                     }
                 }
+                MenuChoice(badge.toggleLabel(strings)) { menu = false; browser.toggleBadge(row) }
                 MenuChoice(strings.t("pin.unpin"), destructive = true) { menu = false; browser.unpin(row) }
             }
         }
@@ -434,6 +443,33 @@ fun FolderNameField(name: String, placeholder: String, onDone: (String?) -> Unit
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { finish() }),
             )
+        }
+    }
+}
+
+internal fun PinBadge?.spoken(name: String, strings: Strings): String {
+    val count = this?.label ?: return name
+    return if (count.isEmpty()) strings.t("pin.new", mapOf("name" to name))
+    else strings.t("pin.count", mapOf("name" to name, "count" to count))
+}
+
+internal fun PinBadge?.toggleLabel(strings: Strings) =
+    strings.t(if (this?.hidden == true) "pin.showUnread" else "pin.hideUnread")
+
+internal fun BrowserModel.toggleBadge(pin: PinnedSite) {
+    changeSiteSetting(pin) { it.copy(hideUnread = !it.hideUnread) }
+}
+
+@Composable
+internal fun PinUnread(badge: PinBadge?, modifier: Modifier = Modifier) {
+    val label = badge?.label ?: return
+    val colors = Theme.colors
+    val shape = modifier.clearAndSetSemantics {}.background(colors.accentFill, CircleShape)
+    if (label.isEmpty()) {
+        Box(shape.size(10.dp))
+    } else {
+        Box(shape.sizeIn(minWidth = 19.dp, minHeight = 19.dp).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+            BayText(label, variant = TextVariant.CAPTION, weight = FontWeight.Bold, color = colors.accentForeground, maxLines = 1)
         }
     }
 }

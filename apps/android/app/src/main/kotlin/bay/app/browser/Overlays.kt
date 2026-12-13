@@ -247,7 +247,7 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
                 when {
                     // Across the width, top at the top, as the page lies: cut off below, never zoomed to fill.
                     picture != null -> Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth)
-                    tab.url.isEmpty() -> Wallpaper(app.preferences.wallpaper)
+                    tab.url.isEmpty() -> Wallpaper(app)
                     else -> Box(Modifier.align(Alignment.Center)) { SiteIcon(app, tab.url, size = 48.dp) }
                 }
             }
@@ -272,6 +272,7 @@ fun SelectionActions(browser: BrowserModel, strings: Strings, selection: Browser
             BayText(address?.host ?: strings.t("bar.search"), variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
         }
         if (address != null) {
+            OverlayButton("selection-preview", strings.t("selection.preview"), BayIcon.VISIBILITY) { browser.previewSelection(selection) }
             OverlayButton("selection-search", strings.t("bar.search"), BayIcon.SEARCH) { browser.useSelection(selection, search = true) }
         }
         OverlayButton("selection-copy", strings.t("selection.copy"), BayIcon.COPY) { browser.copySelection(selection) }

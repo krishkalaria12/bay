@@ -223,7 +223,7 @@ private fun RowScope.AddressRow(browser: BrowserModel, strings: Strings, act: ((
         Modifier.weight(1f).height(ADDRESS_HEIGHT).background(colors.fill, CircleShape).padding(horizontal = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AddressIcon("page-back", BayIcon.BACK, strings.t("pageMenu.back"), navigation.canGoBack, act(browser::goBack))
+        AddressIcon("page-back", BayIcon.BACK, strings.t("pageMenu.back"), navigation.canGoBack || browser.canReturnToFolder, act(browser::goBack))
         AddressIcon("page-forward", BayIcon.FORWARD, strings.t("pageMenu.forward"), navigation.canGoForward, act(browser::goForward))
         Row(
             Modifier.weight(1f).height(ADDRESS_HEIGHT).testTag("page-menu-url")
@@ -356,7 +356,7 @@ private fun ListRow(label: String, testID: String, icon: BayIcon, primary: () ->
 
 /** Page zoom, a tenth at a time, kept for this site. */
 @Composable
-private fun ZoomRow(strings: Strings, zoom: Int, onZoom: (Int) -> Unit) {
+internal fun ZoomRow(strings: Strings, zoom: Int, onZoom: (Int) -> Unit) {
     fun step(up: Boolean) {
         val next = Math.round(zoom / 10.0).toInt() * 10 + if (up) 10 else -10
         onZoom(next.coerceIn(ZOOM_MIN, ZOOM_MAX))

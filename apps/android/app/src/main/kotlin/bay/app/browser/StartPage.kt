@@ -81,17 +81,19 @@ fun StartPage(app: AppModel, strings: Strings, onOpen: (String) -> Unit, onUnpin
                 val columnGap = maxOf((maxWidth - PIN_TILE * COLUMNS) / (COLUMNS - 1), Space.sm)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(columnGap), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = COLUMNS) {
                     essentials.forEachIndexed { index, site ->
-                        val name = site.title.ifEmpty { siteName(site.url) }
+                        val badge = app.pinBadges[site.id]
+                        val name = (badge?.title ?: site.title).ifEmpty { siteName(site.url) }
                         Column(
                             Modifier.width(PIN_TILE)
                                 .testTag("start-pin-$index")
-                                .semantics { contentDescription = strings.t("start.openSite", mapOf("name" to name)) }
+                                .semantics { contentDescription = strings.t("start.openSite", mapOf("name" to badge.spoken(name, strings))) }
                                 .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = { onUnpin(site) }) { onOpen(site.url) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(Space.sm),
                         ) {
                             Box(Modifier.size(PIN_TILE).baySurface(Radius.tile), contentAlignment = Alignment.Center) {
                                 SiteIcon(app, site.url, PIN_ICON, bare = true)
+                                PinUnread(badge, Modifier.align(Alignment.TopEnd).padding(3.dp))
                             }
                             BayText(name, Modifier.width(PIN_TILE + columnGap - Space.xs), variant = TextVariant.CAPTION, maxLines = 1, textAlign = TextAlign.Center)
                         }

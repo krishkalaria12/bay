@@ -167,7 +167,7 @@ private const val CARD_RATIO = 1.32f
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
+internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onPreview: (FolderPreview) -> Unit) {
     val app = browser.app
     val view = LocalView.current
     val space = app.spaces.firstOrNull { it.id == app.activeSpaceId } ?: app.spaces.firstOrNull()
@@ -283,7 +283,8 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
             val essentialWidth = (inner - GAP * (ESSENTIAL_COLUMNS - 1)) / ESSENTIAL_COLUMNS - 0.5.dp
             // Opens on the tab showing: scrolled, as it comes up, just far enough for that tab's card to sit clear of the
             // bar, so the page has its card to shrink into.
-            val scroll = rememberScrollState()
+            val returning = remember(app.activeSpaceId) { browser.pinPreviewReturn?.takeIf { it.first == app.activeSpaceId } }
+            val scroll = rememberScrollState(returning?.second ?: 0)
             // Places from an earlier opening are stale: the cards report theirs again as they're laid out.
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
@@ -293,6 +294,10 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                 val before = lastGrid
                 val last = tabs.lastOrNull()?.id
                 lastGrid = tabs.size to last
+                if (before == null && returning != null) {
+                    browser.pinPreviewReturn = null
+                    return@LaunchedEffect
+                }
                 // Preserve the viewport when a middle card returns. A last row may be under the bar.
                 if (before != null && (tabs.size <= before.first || last == before.second)) return@LaunchedEffect
                 val reveal = if (before == null) app.activeTabId else last ?: return@LaunchedEffect
@@ -319,6 +324,9 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                             SpaceGlyph(space, name, 30.dp)
                             BayText(name, Modifier.testTag("tab-switcher-space").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
                         }
+                        if (browser.recentChoices.isNotEmpty() || app.store.canJumpTab(false) || app.store.canJumpTab(true)) {
+                            RecentMenu(browser, strings)
+                        }
                         if (browser.activeTab?.private != true) ReadingMenu(browser, strings)
                         Box(
                             Modifier.size(40.dp).testTag("tab-switcher-settings").pressFeedback(onClick = onSettings)
@@ -332,15 +340,21 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(GAP), verticalArrangement = Arrangement.spacedBy(GAP), maxItemsInEachRow = ESSENTIAL_COLUMNS) {
                         essentials.forEachIndexed { index, pin ->
                             val active = pin.url == activeUrl
+                            val badge = app.pinBadges[pin.id]
+                            val name = (badge?.title ?: pin.title).ifEmpty { displayUrl(pin.url) }
                             var menu by remember(pin.id) { mutableStateOf(false) }
                             Box(
                                 Modifier.size(essentialWidth, 64.dp)
                                     .testTag("tab-essential-$index")
                                     .clearAndSetSemantics {
-                                        contentDescription = pin.title.ifEmpty { displayUrl(pin.url) }
+                                        contentDescription = badge.spoken(name, strings)
                                         role = Role.Button
+                                        onClick { browser.openPin(pin); true }
                                         selected = active
-                                        customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(pin); true })
+                                        customActions = listOf(
+                                            androidx.compose.ui.semantics.CustomAccessibilityAction(badge.toggleLabel(strings)) { browser.toggleBadge(pin); true },
+                                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(pin); true },
+                                        )
                                     }
                                     .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = {
                                         Haptics.tick(view)
@@ -351,9 +365,11 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                                 contentAlignment = Alignment.Center,
                             ) {
                                 SiteIcon(app, pin.url, 30.dp)
+                                PinUnread(badge, Modifier.align(Alignment.TopEnd).padding(5.dp))
                                 if (menu) {
                                     HoldMenu(onDismiss = { menu = false }) {
                                         MenuChoice(strings.t("pin.makeRow")) { menu = false; browser.movePin(pin, PinKind.ROW, null) }
+                                        MenuChoice(badge.toggleLabel(strings)) { menu = false; browser.toggleBadge(pin) }
                                         MenuChoice(strings.t("pin.unpin"), destructive = true) { menu = false; browser.unpin(pin) }
                                     }
                                 }
@@ -362,7 +378,14 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                     }
                 }
                 if (rows.isNotEmpty() || app.folders.isNotEmpty() || naming != null) {
-                    PinnedSection(browser, strings, rows, activeUrl, naming) { naming = it }
+                    PinnedSection(browser, strings, rows, activeUrl, naming, { naming = it }) { folder ->
+                        onPreview(FolderPreview(
+                            folder.id, folder.name,
+                            onRename = { naming = FolderNaming.Rename(folder.id) },
+                            onDelete = { browser.deleteFolder(folder.id) },
+                            savePosition = { browser.pinPreviewReturn = app.activeSpaceId to scroll.value },
+                        ))
+                    }
                 }
                 if (tabs.isNotEmpty() || (essentials.isEmpty() && rows.isEmpty())) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
@@ -420,6 +443,45 @@ internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flin
     if (abs(distance) <= width * 0.4f && !flick) return 0f
     val travel = maxOf(width * 1.6f, abs(distance) + width * 0.35f)
     return if (distance > 0f) travel else -travel
+}
+
+@Composable
+private fun RecentMenu(browser: BrowserModel, strings: Strings) {
+    var open by remember(browser.app.activeTabId) { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(40.dp).testTag("recent-tabs").pressFeedback { open = true }
+                .clearAndSetSemantics { contentDescription = strings.t("tabs.recent"); role = Role.Button }
+                .background(Theme.colors.fill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { BayIconView(BayIcon.HISTORY, size = IconSize.small, color = Theme.colors.muted) }
+        if (open && !browser.tabChoicesLocked) HoldMenu(onDismiss = { open = false }) {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                listOf(false, true).forEach { forward ->
+                    bay.design.ActionRow(
+                        strings.t(if (forward) "tabs.trailForward" else "tabs.trailBack"),
+                        if (forward) "tab-trail-forward" else "tab-trail-back",
+                        icon = if (forward) BayIcon.FORWARD else BayIcon.BACK,
+                        enabled = browser.app.store.canJumpTab(forward),
+                    ) {
+                        open = false
+                        browser.jumpTab(forward)
+                    }
+                }
+                BayText(strings.t("tabs.recent"), Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
+                    variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+                browser.recentChoices.take(12).forEach { tab ->
+                    bay.design.ActionRow(
+                        tab.title.ifEmpty { displayUrl(tab.url) }, "recent-tab-${tab.id}",
+                        leading = { SiteIcon(browser.app, tab.url, 24.dp) },
+                    ) {
+                        open = false
+                        browser.pickRecent(tab.id)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -634,7 +696,7 @@ private fun TabCard(
                     tab.url.isNotEmpty() -> SiteIcon(app, tab.url, 32.dp)
                     else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                         // A new tab shows the start page, so its card shows the wallpaper.
-                        if (!tab.private) Wallpaper(app.preferences.wallpaper)
+                        if (!tab.private) Wallpaper(app)
                         BayIconView(BayIcon.ADD, Modifier.padding(bottom = Space.md), size = IconSize.small, color = Theme.colors.muted)
                     }
                 }
