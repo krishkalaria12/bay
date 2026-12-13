@@ -69,8 +69,9 @@ struct TabSwitcher: View {
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
   @State private var shift: CGFloat = 0
-  /// Folders opened or closed by a tap; one not tapped yet is open when it holds the page showing.
-  @State private var folderToggles: [String: Bool] = [:]
+  @State private var viewportHeight: CGFloat = 0
+  @State private var previewAnchor: CGFloat = 0
+  @State private var folderFrames: [String: CGRect] = [:]
   /// A folder name being typed: a new folder, or one being renamed where it sits.
   @State private var naming: FolderNaming?
   /// A pin or a folder held without moving, whose actions are offered.
@@ -141,9 +142,16 @@ struct TabSwitcher: View {
           // A permanent target outside the lazy grid includes the clearance for the bottom controls.
           Color.clear.frame(height: 1).id(GridAnchor.bottom)
         }
+        .coordinateSpace(name: "switcher-viewport")
+        .onAppear { viewportHeight = geometry.size.height }
+        .onChange(of: geometry.size.height) { viewportHeight = $0 }
+        .onPreferenceChange(FolderFrames.self) { folderFrames = $0 }
         // Opened from a page, on that page's card, so the page has its card to shrink into.
         .onAppear {
-          if browser.opening != nil { reader.scrollTo(browser.restoredCards[app.activeTabId]?.uuidString ?? app.activeTabId, anchor: .center) }
+          if let saved = browser.pinPreviewReturn, saved.space == app.activeSpaceId {
+            browser.pinPreviewReturn = nil
+            reader.scrollTo("folder-" + saved.folder, anchor: UnitPoint(x: 0.5, y: saved.anchor))
+          } else if browser.opening != nil { reader.scrollTo(browser.restoredCards[app.activeTabId]?.uuidString ?? app.activeTabId, anchor: .center) }
         }
         // A middle insertion leaves the current viewport alone. When the last row returns, reveal
         // its entire height, including the bottom controls, after the grid has committed its layout.
@@ -172,6 +180,52 @@ struct TabSwitcher: View {
     .simultaneousGesture(spaceSwipe)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("tab-switcher")
+    .background(pinMenu)
+    .baySheet(isPresented: Binding(get: { folderActions != nil }, set: { if !$0 { folderActions = nil } }), maxFraction: 0.58) {
+      if let folder = folderActions {
+        FolderPreviewSheet(browser: browser, folderId: folder.id, title: folder.name, bookmarks: false, close: { folderActions = nil }) { item in
+          browser.pinPreviewReturn = (folder.spaceId, folder.id, previewAnchor)
+          browser.openPreviewItem(item)
+        } actions: {
+          Button(strings.t("tabs.renameFolder")) {
+            folderActions = nil
+            DispatchQueue.main.async { naming = .rename(folder.id) }
+          }
+          Button(strings.t("tabs.deleteFolder"), role: .destructive) {
+            folderActions = nil
+            browser.deleteFolder(folder.id)
+          }
+        }
+        .environmentObject(app)
+        .environmentObject(strings)
+      }
+    }
+  }
+
+  private var pinMenu: some View {
+    Color.clear
+      .confirmationDialog(
+        pinActions.map(pinTitle) ?? "",
+        isPresented: Binding(get: { pinActions != nil }, set: { if !$0 { pinActions = nil } }), titleVisibility: .visible,
+        presenting: pinActions
+      ) { pin in
+        if pin.kind == .essential {
+          Button(strings.t("pin.makeRow")) { browser.movePin(pin, kind: .row, folderId: nil) }
+        } else {
+          if let folder = app.folders.first(where: { $0.id == pin.folderId }) {
+            Button(strings.t("pin.takeOut", ["folder": folder.name])) { browser.movePin(pin, kind: .row, folderId: nil) }
+          }
+          ForEach(app.folders.filter { $0.id != pin.folderId }, id: \.id) { folder in
+            Button(strings.t("pin.moveTo", ["folder": folder.name])) {
+              browser.movePin(pin, kind: .row, folderId: folder.id)
+              browser.pinFolderToggles[folder.id] = true
+            }
+          }
+        }
+        Button(badgeAction(pin)) { toggleBadge(pin) }
+        Button(strings.t("pin.unpin"), role: .destructive) { unpin(pin) }
+        Button(strings.t("tabs.cancel"), role: .cancel) {}
+      }
   }
 
   /// The tab view's width, which a swipe across it moves a whole space by.
@@ -256,6 +310,9 @@ struct TabSwitcher: View {
       .buttonStyle(.pressFeedback)
       .accessibilityLabel(Text(verbatim: strings.t("space.edit.title", ["name": name])))
       .accessibilityIdentifier("tab-switcher-icon")
+      if !browser.recentChoices.isEmpty || app.store.canJumpTab(forward: false) || app.store.canJumpTab(forward: true) {
+        recentMenu
+      }
       if browser.activeTab?.private != true { readingMenu }
       Button(action: onSettings) {
         BayIconView(.settings, size: IconSize.small, color: BayColor.muted)
@@ -267,6 +324,33 @@ struct TabSwitcher: View {
       .accessibilityIdentifier("tab-switcher-settings")
     }
     .frame(minHeight: 44)
+  }
+
+  private var recentMenu: some View {
+    Menu {
+      ForEach([false, true], id: \.self) { forward in
+        Button { browser.jumpTab(forward: forward) } label: {
+          Label(strings.t(forward ? "tabs.trailForward" : "tabs.trailBack"), systemImage: forward ? "arrow.right" : "arrow.left")
+        }
+        .disabled(!app.store.canJumpTab(forward: forward))
+        .accessibilityIdentifier(forward ? "tab-trail-forward" : "tab-trail-back")
+      }
+      Section(header: Text(verbatim: strings.t("tabs.recent"))) {
+        ForEach(browser.recentChoices.prefix(12), id: \.id) { tab in
+          Button { browser.pickRecent(tab.id) } label: {
+            Text(verbatim: tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title)
+            if !tab.title.isEmpty { Text(verbatim: hostOf(url: tab.url)) }
+          }
+          .accessibilityIdentifier("recent-tab-\(tab.id)")
+        }
+      }
+    } label: {
+      BayIconView(.history, size: IconSize.small, color: BayColor.muted)
+        .frame(width: 40, height: 40)
+        .background(BayColor.fill, in: Circle())
+    }
+    .accessibilityLabel(Text(verbatim: strings.t("tabs.recent")))
+    .accessibilityIdentifier("recent-tabs")
   }
 
   private var readingMenu: some View {
@@ -296,17 +380,33 @@ struct TabSwitcher: View {
     .accessibilityIdentifier("reading-options")
   }
 
+  private func pinTitle(_ pin: PinnedSite) -> String {
+    let title = app.pinBadges[pin.id]?.title ?? pin.title
+    return title.isEmpty ? displayUrl(url: pin.url) : title
+  }
+
+  private func badgeAction(_ pin: PinnedSite) -> String {
+    strings.t(app.pinBadges[pin.id]?.hidden == true ? "pin.showUnread" : "pin.hideUnread")
+  }
+
+  private func toggleBadge(_ pin: PinnedSite) {
+    browser.changeSiteSetting(for: pin) { $0.hideUnread.toggle() }
+  }
+
   private func essentialTiles(_ pins: [PinnedSite], width: CGFloat) -> some View {
     let activeUrl = browser.activeTab?.url
     return LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: Self.gap), count: Self.essentialColumns), spacing: Self.gap) {
       ForEach(Array(pins.enumerated()), id: \.element.id) { index, pin in
         let active = pin.url == activeUrl
+        let badge = app.pinBadges[pin.id]
+        let name = pinTitle(pin)
         SiteIcon(url: pin.url, size: 30)
           .frame(width: width, height: 64)
           .background(BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
           .overlay(
             RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).stroke(active ? BayColor.accent : .clear, lineWidth: 2))
           .contentShape(Rectangle())
+          .overlay(alignment: .topTrailing) { PinUnread(badge: badge).padding(5) }
           .onTapGesture { browser.openPin(pin) }
           .onLongPressGesture {
             Haptics.tick()
@@ -314,9 +414,11 @@ struct TabSwitcher: View {
           }
           .accessibilityElement()
           .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-          .accessibilityLabel(Text(verbatim: pin.title.isEmpty ? displayUrl(url: pin.url) : pin.title))
+          .accessibilityLabel(Text(verbatim: badge?.spoken(name, strings) ?? name))
           .accessibilityHint(Text(verbatim: strings.t("pin.holdHint")))
+          .accessibilityAction(.default) { browser.openPin(pin) }
           .accessibilityAction(named: Text(verbatim: strings.t("pin.unpin"))) { unpin(pin) }
+          .accessibilityAction(named: Text(verbatim: badgeAction(pin))) { toggleBadge(pin) }
           .accessibilityIdentifier("tab-essential-\(index)")
       }
     }
@@ -324,7 +426,7 @@ struct TabSwitcher: View {
 
   /// The pinned rows, loose ones first and then the folders, under "Pinned" with a + for a new folder. Holding a row
   /// lifts it to drag into a folder, out of one (onto "Pinned"), or beside another; let go where it was, its actions
-  /// are offered. Holding a folder offers Rename and Delete.
+  /// are offered. Holding a folder previews it.
   private func pinnedRows(_ rows: [PinnedSite]) -> some View {
     let activeUrl = browser.activeTab?.url
     let loose = rows.filter { $0.folderId == nil }
@@ -356,6 +458,10 @@ struct TabSwitcher: View {
           }
         } else {
           folderRow(folder, count: inside.count, open: isOpen(folder.id, inside, activeUrl))
+            .id("folder-" + folder.id)
+            .background(GeometryReader { proxy in
+              Color.clear.preference(key: FolderFrames.self, value: [folder.id: proxy.frame(in: .named("switcher-viewport"))])
+            })
         }
         if isOpen(folder.id, inside, activeUrl) {
           ForEach(inside, id: \.id) { row in pinRow(row, indent: true, visible: visible) }
@@ -370,43 +476,12 @@ struct TabSwitcher: View {
     }
     .coordinateSpace(name: "pinned")
     .onPreferenceChange(PinFrames.self) { pinFrames = $0 }
-    .confirmationDialog(
-      pinActions.map { $0.title.isEmpty ? displayUrl(url: $0.url) : $0.title } ?? "",
-      isPresented: Binding(get: { pinActions != nil }, set: { if !$0 { pinActions = nil } }), titleVisibility: .visible,
-      presenting: pinActions
-    ) { pin in
-      if pin.kind == .essential {
-        Button(strings.t("pin.makeRow")) { browser.movePin(pin, kind: .row, folderId: nil) }
-      } else {
-        if let folder = app.folders.first(where: { $0.id == pin.folderId }) {
-          Button(strings.t("pin.takeOut", ["folder": folder.name])) { browser.movePin(pin, kind: .row, folderId: nil) }
-        }
-        ForEach(app.folders.filter { $0.id != pin.folderId }, id: \.id) { folder in
-          Button(strings.t("pin.moveTo", ["folder": folder.name])) {
-            browser.movePin(pin, kind: .row, folderId: folder.id)
-            folderToggles[folder.id] = true
-          }
-        }
-      }
-      Button(strings.t("pin.unpin"), role: .destructive) { unpin(pin) }
-      Button(strings.t("tabs.cancel"), role: .cancel) {}
-    }
-    .confirmationDialog(
-      folderActions?.name ?? "", isPresented: Binding(get: { folderActions != nil }, set: { if !$0 { folderActions = nil } }),
-      titleVisibility: .visible, presenting: folderActions
-    ) { folder in
-      // After the dialog has gone, so the field can take the keyboard.
-      Button(strings.t("tabs.renameFolder")) { DispatchQueue.main.async { naming = .rename(folder.id) } }
-      Button(strings.t("tabs.deleteFolder"), role: .destructive) { browser.deleteFolder(folder.id) }
-      Button(strings.t("tabs.cancel"), role: .cancel) {}
-    } message: { _ in
-      Text(verbatim: strings.t("tabs.deleteFolder.detail"))
-    }
+
   }
 
   /// A folder being dragged shows closed, so only its row moves.
   private func isOpen(_ id: String, _ inside: [PinnedSite], _ activeUrl: String?) -> Bool {
-    draggingFolder != id && (folderToggles[id] ?? inside.contains { $0.url == activeUrl })
+    draggingFolder != id && (browser.pinFolderToggles[id] ?? inside.contains { $0.url == activeUrl })
   }
 
   /// A pinned folder: a row that opens to show the pinned rows in it, as the desktop's Pinned folders do.
@@ -430,26 +505,35 @@ struct TabSwitcher: View {
     .contentShape(Rectangle())
     .onTapGesture {
       guard draggingFolder == nil else { return }
-      withAnimation(.easeOut(duration: Motion.tap)) { folderToggles[folder.id] = !open }
+      withAnimation(.easeOut(duration: Motion.tap)) { browser.pinFolderToggles[folder.id] = !open }
     }
     .background(frame("folder:\(folder.id)"))
     .offset(y: lifted ? folderLift : 0)
     .zIndex(lifted ? 1 : 0)
-    .gesture(folderHold(folder))
+    .gesture(folderHold(folder, open: open))
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isButton)
     .accessibilityLabel(Text(verbatim: folder.name))
     .accessibilityValue(Text(verbatim: open ? "expanded" : "collapsed"))
-    .accessibilityAction(.default) { folderToggles[folder.id] = !open }
+    .accessibilityAction(.default) { browser.pinFolderToggles[folder.id] = !open }
+    .accessibilityAction(named: Text(verbatim: strings.t("folder.preview"))) { previewFolder(folder, open: open) }
     .accessibilityAction(named: Text(verbatim: strings.t("tabs.renameFolder"))) { naming = .rename(folder.id) }
     .accessibilityAction(named: Text(verbatim: strings.t("tabs.deleteFolder"))) { browser.deleteFolder(folder.id) }
     .modifier(FolderOrderActions(folders: app.folders, index: index, browser: browser))
     .accessibilityIdentifier("tab-folder-\(folder.id)")
   }
 
+  private func previewFolder(_ folder: BrowserFolder, open: Bool) {
+    browser.pinFolderToggles[folder.id] = open
+    if let frame = folderFrames[folder.id] {
+      previewAnchor = min(1, max(0, frame.minY / max(1, viewportHeight - frame.height)))
+    }
+    folderActions = folder
+  }
+
   /// Holding a folder: moved, it lifts and follows the finger and lands before or after the folder it's let go on;
-  /// let go where it was, Rename and Delete are offered.
-  private func folderHold(_ folder: BrowserFolder) -> some Gesture {
+  /// let go where it was, its preview opens.
+  private func folderHold(_ folder: BrowserFolder, open: Bool) -> some Gesture {
     LongPressGesture(minimumDuration: 0.4)
       .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("pinned")))
       .onChanged { value in
@@ -475,7 +559,7 @@ struct TabSwitcher: View {
       .onEnded { value in
         guard case .second(true, _) = value else { return }
         guard draggingFolder == folder.id else {
-          folderActions = folder
+          previewFolder(folder, open: open)
           return
         }
         if let target = folderTarget {
@@ -493,12 +577,15 @@ struct TabSwitcher: View {
 
   private func pinRow(_ row: PinnedSite, indent: Bool, visible: [String]) -> some View {
     let active = row.url == browser.activeTab?.url
+    let badge = app.pinBadges[row.id]
+    let name = pinTitle(row)
     let lifted = draggingPin == row.id
     return HStack(spacing: Space.md) {
       SiteIcon(url: row.url, size: 20)
-      BayText(row.title.isEmpty ? displayUrl(url: row.url) : row.title, variant: .callout, weight: active ? .semibold : .regular)
+      BayText(name, variant: .callout, weight: active ? .semibold : .regular)
         .lineLimit(1)
       Spacer(minLength: 0)
+      PinUnread(badge: badge)
     }
     .padding(.leading, indent ? Space.xl + Space.sm : Space.sm)
     .padding(.trailing, Space.sm)
@@ -520,10 +607,11 @@ struct TabSwitcher: View {
     .gesture(pinHold(row, visible: visible))
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-    .accessibilityLabel(Text(verbatim: row.title.isEmpty ? displayUrl(url: row.url) : row.title))
+    .accessibilityLabel(Text(verbatim: badge?.spoken(name, strings) ?? name))
     .accessibilityHint(Text(verbatim: strings.t("pin.holdHint")))
     .accessibilityAction(.default) { browser.openPin(row) }
     .accessibilityAction(named: Text(verbatim: strings.t("pin.unpin"))) { unpin(row) }
+    .accessibilityAction(named: Text(verbatim: badgeAction(row))) { toggleBadge(row) }
     .accessibilityIdentifier("tab-pinned-\(row.id)")
   }
 
@@ -571,7 +659,7 @@ struct TabSwitcher: View {
     } else if target.hasPrefix("folder:") {
       let id = String(target.dropFirst("folder:".count))
       browser.movePin(row, kind: .row, folderId: id)
-      folderToggles[id] = true
+      browser.pinFolderToggles[id] = true
     } else if target.hasPrefix("pin:") {
       let id = String(target.dropFirst("pin:".count))
       guard let beside = app.pins.first(where: { $0.id == id }) else { return }
@@ -971,5 +1059,13 @@ private struct SpacePreview: View {
     } else {
       WallpaperView(id: app.preferences.wallpaper)
     }
+  }
+}
+
+
+private struct FolderFrames: PreferenceKey {
+  static let defaultValue: [String: CGRect] = [:]
+  static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
   }
 }

@@ -181,7 +181,7 @@ private struct AddressRow: View {
     let preferences = browser.app.preferences
     let label = addressLabel(url: url, customUrl: preferences.searchEngineId == "custom" ? preferences.customSearchUrl : nil)
     HStack(spacing: 0) {
-      icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack, action: act(browser.goBack))
+      icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack && !browser.canReturnToFolder, action: act(browser.goBack))
       icon(.forward, id: "page-forward", label: strings.t("pageMenu.forward"), disabled: !navigation.canGoForward, action: act(browser.goForward))
       Button(action: act { browser.search(inNewTab: false) }) {
         // As Arc Search writes it: the words searched on a results page, else just the site, with its lock. The whole
@@ -284,7 +284,7 @@ private struct ListRow<Items: View>: View {
 }
 
 /// Page zoom, a tenth at a time, kept for this site.
-private struct ZoomRow: View {
+struct ZoomRow: View {
   @EnvironmentObject private var strings: Strings
   let zoom: Int
   let onZoom: (Int) -> Void

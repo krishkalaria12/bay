@@ -193,3 +193,92 @@ private struct PinKindPicker: View {
     .accessibilityIdentifier(id)
   }
 }
+
+extension PinBadge {
+  @MainActor func spoken(_ name: String, _ strings: Strings) -> String {
+    guard let label else { return name }
+    return label.isEmpty
+      ? strings.t("pin.new", ["name": name])
+      : strings.t("pin.count", ["name": name, "count": label])
+  }
+}
+
+struct PinUnread: View {
+  let badge: PinBadge?
+
+  @ViewBuilder var body: some View {
+    if let label = badge?.label {
+      if label.isEmpty {
+        Circle().fill(BayColor.accentFill).frame(width: 10, height: 10)
+          .accessibilityHidden(true)
+      } else {
+        Text(verbatim: label)
+          .font(.caption2.weight(.bold).monospacedDigit())
+          .foregroundColor(BayColor.accentForeground)
+          .padding(.horizontal, 5)
+          .frame(minWidth: 19, minHeight: 19)
+          .background(BayColor.accentFill, in: Capsule())
+          .accessibilityHidden(true)
+      }
+    }
+  }
+}
+
+/// A read-only view of the store. Only choosing a page is allowed to mount a tab.
+struct FolderPreviewSheet<Actions: View>: View {
+  @EnvironmentObject private var app: AppModel
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let folderId: String
+  let title: String
+  let bookmarks: Bool
+  let close: () -> Void
+  let select: (FolderPreviewItem) -> Void
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
+    let items = app.store.folderPreview(spaceId: app.activeSpaceId, folderId: folderId, bookmarks: bookmarks)
+    PanelSheet(
+      title: title, testID: "folder-preview", words: strings.sheetWords(title), onClose: close,
+      accessory: {
+        Menu(content: actions) {
+          BayIconView(.more, size: IconSize.small).frame(width: 36, height: 36).background(BayColor.fill, in: Circle())
+        }
+        .accessibilityLabel(Text(verbatim: strings.t("bar.more")))
+        .accessibilityIdentifier("folder-preview-menu")
+      }
+    ) {
+      if items.isEmpty {
+        BayText(strings.t("folder.empty"), variant: .callout, tone: .muted)
+          .frame(maxWidth: .infinity).padding(.vertical, Space.xl)
+      }
+      ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+        let name = item.title.isEmpty ? siteName(url: item.url) : item.title
+        let path = item.location.isEmpty ? displayUrl(url: item.url) : item.location + " · " + siteName(url: item.url)
+        Button {
+          close()
+          select(item)
+        } label: {
+          HStack(spacing: Space.md) {
+            SiteIcon(url: item.url, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+              BayText(name, variant: .callout, weight: .medium).lineLimit(1)
+              BayText(path, variant: .footnote, tone: .muted).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            if item.tabId == app.activeTabId { BayIconView(.tick, size: IconSize.inline, color: BayColor.accent) }
+          }
+          .frame(minHeight: 56).contentShape(Rectangle())
+        }
+        .buttonStyle(.pressFeedback)
+        .accessibilityLabel(Text(verbatim: "\(name), \(path)"))
+        .accessibilityIdentifier("folder-preview-item-\(index)")
+      }
+    }
+    .onAppear {
+      if browser.activeTab?.private != true {
+        app.telemetry.browserAction(action: .folderPreview, nowMs: AppModel.now())
+      }
+    }
+  }
+}
