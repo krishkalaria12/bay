@@ -387,6 +387,9 @@
   "settings.archive.week": "7日後",
   "settings.archive.weekShort": "7日",
   "settings.archiveInactive": "使っていないタブをアーカイブ",
+  "settings.telemetry": "匿名のクラッシュレポートと使用統計を共有",
+  "settings.telemetry.sent": "送信される情報",
+  "settings.telemetry.detail": "共有をオンにすると、ランダムなインストール ID とセッション ID、バージョン、プラットフォーム、起動、クラッシュの種類、フリーズの情報を送信します。レポートを共有しない限り、メッセージとスタックは端末内に残ります。オフでも、インストール ID を含まない日次集計を送信し、診断情報を端末内に最長 7 日間保存します。",
   "settings.blockContent": "広告とトラッカーをブロック",
   "settings.blocker.failed": "フィルタリストを読み込めませんでした。Bayが再試行します。",
   "settings.blocker.loading": "フィルタリストをダウンロード中…",
@@ -738,5 +741,5 @@
   "welcome.words.links": "メッセージやメール、ほかのどのアプリからでも、リンクはここでタブになり、広告とトラッカーはブロックされます。",
   "welcome.words.links.android": "メッセージや Gmail、ほかのどのアプリからでも、リンクはここでタブになり、広告とトラッカーはブロックされます。",
   "welcome.words.private": "入力欄のメガネをタップします。プライベートタブは履歴を残さず、閉じればすぐに消えます。",
-  "welcome.words.welcome": "最初のページから広告とトラッカーをブロックする、静かで速いブラウザです。"
+  "welcome.words.welcome": "最初のページから広告とトラッカーをブロックする、静かで速いブラウザです。 インストール ID を含まない日次集計を送信します。クラッシュ報告の共有は初期設定でオフです。"
 }

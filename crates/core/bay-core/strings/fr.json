@@ -387,6 +387,9 @@
   "settings.archive.week": "Après 7 jours",
   "settings.archive.weekShort": "7 jours",
   "settings.archiveInactive": "Archiver les onglets inactifs",
+  "settings.telemetry": "Partager les rapports de plantage et les statistiques anonymes",
+  "settings.telemetry.sent": "Données envoyées",
+  "settings.telemetry.detail": "Si le partage est activé, Bay envoie des identifiants aléatoires d’installation et de session, la version, la plateforme, les lancements, les types de plantage et les blocages. Les messages et les piles restent sur votre téléphone sauf si vous partagez un rapport. Même sans partage, Bay envoie un décompte quotidien sans identifiant d’installation et conserve les diagnostics sur l’appareil pendant sept jours maximum.",
   "settings.blockContent": "Bloquer les pubs et les traqueurs",
   "settings.blocker.failed": "Impossible de charger les listes de filtres. Bay réessaiera.",
   "settings.blocker.loading": "Téléchargement des listes de filtres…",
@@ -738,5 +741,5 @@
   "welcome.words.links": "Depuis Messages, Mail et toutes les autres apps : un lien devient ici un onglet, sans pubs ni traqueurs.",
   "welcome.words.links.android": "Depuis vos messages, Gmail et toutes les autres apps : un lien devient ici un onglet, sans pubs ni traqueurs.",
   "welcome.words.private": "Touchez les lunettes dans le champ. Un onglet privé ne garde aucun historique et disparaît dès que vous le fermez.",
-  "welcome.words.welcome": "Un navigateur calme et rapide qui bloque pubs et traqueurs dès la toute première page."
+  "welcome.words.welcome": "Un navigateur calme et rapide qui bloque pubs et traqueurs dès la toute première page. Bay envoie un décompte quotidien sans identifiant d’installation. Les rapports de plantage sont désactivés par défaut."
 }

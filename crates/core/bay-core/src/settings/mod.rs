@@ -215,6 +215,9 @@ pub enum SettingsAction {
     SetArchiveAfterDays {
         days: Option<f64>,
     },
+    SetTelemetry {
+        on: bool,
+    },
     SetBlockContent {
         on: bool,
     },
@@ -372,6 +375,8 @@ pub struct SettingsContext {
     pub engines: Vec<EngineChoice>,
     /// What the blocker says it is using ("8 lists active").
     pub blocker_detail: String,
+    #[serde(default)]
+    pub telemetry_sharing: bool,
     /// The wallpaper's name, said on its row.
     pub wallpaper_name: String,
     /// The home screen icon's name, said on its row; none where the phone can't change it.

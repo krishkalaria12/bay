@@ -56,6 +56,7 @@ class AppModel(context: Context, barTitle: String) {
 
     /** The crashes kept for Settings › Report a problem: the one the application records into. */
     val crashLog: CrashLog = (context.applicationContext as BayApplication).crashLog
+    val telemetry = (context.applicationContext as BayApplication).telemetry
 
     var spaces by mutableStateOf(emptyList<BrowserSpace>())
         private set
@@ -186,6 +187,7 @@ class AppModel(context: Context, barTitle: String) {
         cycles?.cancel()
         cycles = scope.launch {
             while (isActive) {
+                scope.launch(Dispatchers.IO) { telemetry.tick(http, now()) }
                 cycle()
                 delay(CYCLE_MS)
             }

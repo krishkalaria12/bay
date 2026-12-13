@@ -387,6 +387,9 @@
   "settings.archive.week": "Após 7 dias",
   "settings.archive.weekShort": "7 dias",
   "settings.archiveInactive": "Arquivar abas inativas",
+  "settings.telemetry": "Compartilhar relatórios de falhas e estatísticas anônimas",
+  "settings.telemetry.sent": "Dados enviados",
+  "settings.telemetry.detail": "Com a opção ativada, o Bay envia IDs aleatórios de instalação e sessão, versão, plataforma, inicializações, tipos de falha e travamentos. Mensagens e rastros de pilha ficam no telefone, a menos que você compartilhe um relatório. Mesmo com a opção desativada, o Bay envia uma contagem diária sem o ID de instalação e mantém diagnósticos locais por até sete dias.",
   "settings.blockContent": "Bloquear anúncios e rastreadores",
   "settings.blocker.failed": "Não foi possível carregar as listas de filtros. O Bay vai tentar de novo.",
   "settings.blocker.loading": "Baixando listas de filtros…",
@@ -738,5 +741,5 @@
   "welcome.words.links": "Do Mensagens, do Mail e de qualquer outro app: um link vira uma aba aqui, sem anúncios nem rastreadores.",
   "welcome.words.links.android": "Das suas mensagens, do Gmail e de qualquer outro app: um link vira uma aba aqui, sem anúncios nem rastreadores.",
   "welcome.words.private": "Toque nos óculos no campo. Uma aba privada não guarda histórico e some assim que você a fecha.",
-  "welcome.words.welcome": "Um navegador calmo e rápido que bloqueia anúncios e rastreadores desde a primeira página."
+  "welcome.words.welcome": "Um navegador calmo e rápido que bloqueia anúncios e rastreadores desde a primeira página. O Bay envia uma contagem diária sem ID de instalação. O envio de relatórios de falha vem desativado."
 }

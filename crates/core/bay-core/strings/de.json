@@ -387,6 +387,9 @@
   "settings.archive.week": "Nach 7 Tagen",
   "settings.archive.weekShort": "7 Tage",
   "settings.archiveInactive": "Inaktive Tabs archivieren",
+  "settings.telemetry": "Anonyme Absturzberichte und Nutzungsstatistiken teilen",
+  "settings.telemetry.sent": "Gesendete Daten",
+  "settings.telemetry.detail": "Wenn aktiviert, sendet Bay zufällige Installations- und Sitzungskennungen, Version, Plattform, Starts, Absturzarten und Hänger. Meldungen und Aufruflisten bleiben auf dem Gerät, außer du teilst einen Bericht. Auch bei deaktivierter Freigabe sendet Bay eine tägliche Zählung ohne Installationskennung und speichert Diagnosedaten bis zu sieben Tage lokal.",
   "settings.blockContent": "Werbung und Tracker blockieren",
   "settings.blocker.failed": "Filterlisten konnten nicht geladen werden. Bay versucht es erneut.",
   "settings.blocker.loading": "Filterlisten werden geladen …",
@@ -738,5 +741,5 @@
   "welcome.words.links": "Aus Nachrichten, Mail und jeder anderen App: Ein Link wird hier zum Tab, ohne Werbung und Tracker.",
   "welcome.words.links.android": "Aus deinen Nachrichten, Gmail und jeder anderen App: Ein Link wird hier zum Tab, ohne Werbung und Tracker.",
   "welcome.words.private": "Tippe im Feld auf die Brille. Ein privater Tab speichert keinen Verlauf und ist weg, sobald du ihn schließt.",
-  "welcome.words.welcome": "Ein ruhiger, schneller Browser, der Werbung und Tracker ab der ersten Seite blockiert."
+  "welcome.words.welcome": "Ein ruhiger, schneller Browser, der Werbung und Tracker ab der ersten Seite blockiert. Bay sendet eine tägliche Zählung ohne Installationskennung. Absturzberichte sind standardmäßig deaktiviert."
 }

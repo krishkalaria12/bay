@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
   let iconFetcher: Favicons
   let sync: PhoneSync
   let http = URLSessionHttp()
+  let telemetry: PhoneTelemetry
   /// The crashes kept for Settings › Report a problem.
   let crashLog: CrashLog
   private let crashWatch: CrashWatch
@@ -63,7 +64,12 @@ final class AppModel: ObservableObject {
   init(barTitle: String) {
     let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
     crashLog = CrashLog(documentsDir: documents)
-    crashWatch = CrashWatch(log: crashLog)
+    telemetry = PhoneTelemetry(
+      documentsDir: documents, platform: .ios,
+      version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+      osVersion: UIDevice.current.systemVersion,
+      production: Bundle.main.bundleIdentifier == "in.krishkalaria.bay.mobile", nowMs: Self.now())
+    crashWatch = CrashWatch(log: crashLog, telemetry: telemetry)
     logins = SavedLogins(secrets: KeychainSecrets())
     store = BrowserStore.open(documentsDir: documents, newTabId: UUID().uuidString, now: Self.now())
     sync = PhoneSync(
@@ -136,8 +142,10 @@ final class AppModel: ObservableObject {
   /// Syncs every half minute while Bay is in front.
   func startSyncing() {
     cycles?.cancel()
-    cycles = Task { [sync] in
+    cycles = Task { [sync, telemetry, http] in
       while !Task.isCancelled {
+        // Let an in-flight delivery complete when the app leaves the foreground.
+        Task { await telemetry.tick(http: http, nowMs: Self.now()) }
         await sync.syncNow()
         try? await Task.sleep(nanoseconds: Self.cycleInterval)
       }

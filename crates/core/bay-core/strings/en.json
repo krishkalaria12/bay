@@ -387,6 +387,9 @@
   "settings.archive.week": "After 7 days",
   "settings.archive.weekShort": "7 days",
   "settings.archiveInactive": "Archive inactive tabs",
+  "settings.telemetry": "Share anonymous crash reports and usage stats",
+  "settings.telemetry.sent": "What’s sent",
+  "settings.telemetry.detail": "With sharing on, Bay sends a random install and session ID, version, platform, launches, crash types and hangs. Crash messages and stacks stay on your phone unless you share a report. Even with sharing off, Bay sends a daily count without your install ID and keeps diagnostics locally for up to seven days.",
   "settings.blockContent": "Block ads and trackers",
   "settings.blocker.failed": "Filter lists couldn't load. Bay will try again.",
   "settings.blocker.loading": "Downloading filter lists…",
@@ -738,5 +741,5 @@
   "welcome.words.links": "From Messages, Mail and every other app: a link becomes a tab here, with ads and trackers blocked.",
   "welcome.words.links.android": "From your messages, Gmail and every other app: a link becomes a tab here, with ads and trackers blocked.",
   "welcome.words.private": "Tap the glasses in the field. A private tab keeps no history, and it’s gone once you close it.",
-  "welcome.words.welcome": "A calm, fast browser that blocks ads and trackers from the very first page."
+  "welcome.words.welcome": "A calm, fast browser that blocks ads and trackers from the very first page. Bay sends a daily count without an install ID. Crash sharing is off by default."
 }

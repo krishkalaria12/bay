@@ -6,8 +6,10 @@ import MetricKit
 /// MetricKit on a launch after them, and Objective-C exceptions nothing caught, as they end the app.
 final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
   private let log: CrashLog
+  private let telemetry: PhoneTelemetry
 
-  init(log: CrashLog) {
+  init(log: CrashLog, telemetry: PhoneTelemetry) {
+    self.telemetry = telemetry
     self.log = log
     super.init()
     MXMetricManager.shared.add(self)
@@ -19,11 +21,21 @@ final class CrashWatch: NSObject, MXMetricManagerSubscriber, @unchecked Sendable
   }
 
   func didReceive(_ payloads: [MXDiagnosticPayload]) {
+    var reports: [PhoneDiagnostic] = []
     for payload in payloads {
+      let since = millis(payload.timeStampBegin)
+      let end = millis(payload.timeStampEnd)
       for crash in payload.crashDiagnostics ?? [] {
         log.record(report: Self.report(crash, at: payload.timeStampEnd))
+        reports.append(PhoneDiagnostic(fault: .iosCrash, sinceMs: since, atMs: end, durationMs: nil))
+      }
+      for hang in payload.hangDiagnostics ?? [] {
+        let duration = hang.hangDuration.converted(to: .milliseconds).value
+        guard duration.isFinite, duration >= 400 else { continue }
+        reports.append(PhoneDiagnostic(fault: .iosHang, sinceMs: since, atMs: end, durationMs: UInt64(min(duration, 86_400_000))))
       }
     }
+    telemetry.diagnostics(reports: reports, nowMs: millis(Date()))
   }
 
   /// A crash as the log keeps it: what ended the app on the first line, then the build and system it ran on; the

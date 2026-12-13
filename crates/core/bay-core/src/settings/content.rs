@@ -1356,6 +1356,22 @@ fn privacy(ctx: &SettingsContext, words: &Words) -> Vec<SettingsSection> {
             ],
         )
         .footer(t("settings.lockPrivate.detail")),
+        section(
+            "telemetry",
+            vec![
+                toggle(
+                    "telemetry",
+                    "settings-telemetry",
+                    t("settings.telemetry"),
+                    ctx.telemetry_sharing,
+                    |on| SettingsAction::SetTelemetry { on },
+                )
+                .icon("shield"),
+            ],
+        )
+        .title(Some(t("settings.telemetry.sent")))
+        .footer(t("settings.telemetry.detail"))
+        .footer_test_id("settings-telemetry-detail"),
         clear,
     ]);
 

@@ -1,0 +1,374 @@
+//! Phone hosts supply diagnostic categories, timestamps and HTTP. Raw crash reports, exception
+//! messages, stacks and MetricKit payloads never enter this API.
+use crate::settings::SettingsPlatform;
+use crate::sync::http::{HttpClient, HttpRequest};
+use bay_telemetry::{
+    Client, DAILY_DOC, MAX_DOC, QUEUE_DOC, STATE_DOC, daily::Daily, ids, keys, local,
+};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum PhoneFault {
+    IosCrash,
+    IosHang,
+    AndroidUncaught,
+    AndroidAnr,
+    AndroidLowMemory,
+    AndroidNativeCrash,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PhoneDiagnostic {
+    pub fault: PhoneFault,
+    /// For a delayed OS report, use the start of the entire diagnostic interval.
+    pub since_ms: i64,
+    pub at_ms: i64,
+    pub duration_ms: Option<u64>,
+}
+
+fn random_id(ms: f64) -> String {
+    let mut bytes = [0; 16];
+    // The client rejects an invalid ID. A missing entropy source must not panic in a crash hook.
+    if getrandom::fill(&mut bytes).is_err() {
+        return String::new();
+    }
+    ids::uuid(ms, bytes)
+}
+
+struct State {
+    client: Client,
+    daily: Daily,
+}
+
+#[derive(uniffi::Object)]
+pub struct PhoneTelemetry {
+    dir: PathBuf,
+    state: Mutex<State>,
+    resource: Value,
+    key: &'static str,
+    production: bool,
+}
+
+fn read(path: &Path) -> Option<String> {
+    if path.metadata().ok()?.len() > MAX_DOC as u64 {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    let pending = path.with_extension("tmp");
+    fs::write(&pending, text)?;
+    fs::rename(pending, path)
+}
+
+impl PhoneTelemetry {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn save(&self, client: &mut Client, now: f64) -> bool {
+        let (choice, queue) = client.documents();
+        let choice_path = self.dir.join(STATE_DOC);
+        let saved = replace(&choice_path, &choice).is_ok();
+        if !saved && !client.saved.sharing {
+            // A failed atomic rename must not restore yesterday's opt-in at the next launch.
+            let _ = fs::remove_file(choice_path);
+        }
+        if client.saved.sharing && saved {
+            let _ = replace(&self.dir.join(QUEUE_DOC), &queue);
+        } else if !client.saved.sharing {
+            let _ = fs::remove_file(self.dir.join(QUEUE_DOC));
+        }
+        let _ = local::append(
+            &self.dir.join("telemetry"),
+            &ids::day(now),
+            "",
+            &client.take_local(),
+            local::LIMIT,
+        );
+        saved
+    }
+
+    async fn post(&self, http: &dyn HttpClient, body: &Value) -> u16 {
+        let mut request = HttpRequest::new("POST", "https://baybrowser.in/otel/v1/logs");
+        request.follow_redirects = false;
+        request.timeout_ms = Some(10_000);
+        request.headers.insert("X-Bay-Key".into(), self.key.into());
+        request
+            .headers
+            .insert("Content-Type".into(), "application/json".into());
+        request.body = Some(body.to_string().into_bytes());
+        http.send(request)
+            .await
+            .map_or(0, |response| response.status)
+    }
+}
+
+#[uniffi::export]
+impl PhoneTelemetry {
+    #[uniffi::constructor]
+    pub fn new(
+        documents_dir: String,
+        platform: SettingsPlatform,
+        version: String,
+        os_version: String,
+        production: bool,
+        now_ms: i64,
+    ) -> Arc<Self> {
+        let now = now_ms as f64;
+        let dir = PathBuf::from(documents_dir);
+        let mut client = Client::read(
+            read(&dir.join(STATE_DOC)).as_deref(),
+            read(&dir.join(QUEUE_DOC)).as_deref(),
+        );
+        let daily = Daily::read(
+            read(&dir.join(DAILY_DOC)).as_deref(),
+            now,
+            getrandom::u32().unwrap_or_default() % 300_000,
+        );
+        let (service, key, os) = match platform {
+            SettingsPlatform::Ios => ("bay-ios", keys::IOS, "ios"),
+            SettingsPlatform::Android => ("bay-android", keys::ANDROID, "android"),
+        };
+        let resource = json!({
+            "service.name": service, "$app_version": version, "$os": os,
+            "$os_version": os_version, "arch": "arm64", "channel": "stable",
+            "$lib": "bay-telemetry", "$process_person_profile": false, "$geoip_disable": true,
+            "$environment": if production { "production" } else { "dev" }
+        });
+        client.start_session(random_id(now), now);
+        // A process reclaimed by the mobile OS has no reliable previous-session outcome.
+        client.record(
+            "app_launched",
+            json!({"previous_session": "none"}),
+            random_id(now),
+            now,
+        );
+        let phone = Arc::new(Self {
+            dir,
+            state: Mutex::new(State { client, daily }),
+            resource,
+            key,
+            production,
+        });
+        phone.save(&mut phone.lock().client, now);
+        phone
+    }
+
+    pub fn sharing(&self) -> bool {
+        self.lock().client.saved.sharing
+    }
+
+    pub fn set_sharing(&self, on: bool, now_ms: i64) -> bool {
+        let mut state = self.lock();
+        let client = &mut state.client;
+        if on == client.saved.sharing {
+            return on;
+        }
+        let now = now_ms as f64;
+        client.set_sharing(on, random_id(now), now);
+        client.saved.crash_cursor = now;
+        if on {
+            client.start_session(random_id(now), now);
+            client.record(
+                "sharing_turned_on",
+                json!({"source":"settings"}),
+                random_id(now),
+                now,
+            );
+        }
+        if !self.save(client, now) && on {
+            client.set_sharing(false, String::new(), now);
+        }
+        client.saved.sharing
+    }
+
+    /// The OS can repeat an interval on every launch. Compare a whole batch with one cursor
+    /// before advancing it so several crashes in a single MetricKit payload survive.
+    pub fn diagnostics(&self, reports: Vec<PhoneDiagnostic>, now_ms: i64) {
+        let mut state = self.lock();
+        let client = &mut state.client;
+        if !client.saved.sharing {
+            return;
+        }
+        let cursor = client.saved.crash_cursor;
+        let since = client.saved.decided_at.unwrap_or(cursor);
+        for item in reports.into_iter().take(25) {
+            if item.since_ms < since as i64
+                || item.at_ms <= cursor as i64
+                || item.at_ms < item.since_ms
+                || item.at_ms > now_ms
+            {
+                continue;
+            }
+            let (event, reason) = match item.fault {
+                PhoneFault::IosCrash => ("$exception", "ios_crash"),
+                PhoneFault::IosHang => ("app_freeze", "ios_hang"),
+                PhoneFault::AndroidUncaught => ("$exception", "android_uncaught"),
+                PhoneFault::AndroidAnr => ("app_freeze", "android_anr"),
+                PhoneFault::AndroidLowMemory => ("$exception", "android_low_memory"),
+                PhoneFault::AndroidNativeCrash => ("$exception", "android_native_crash"),
+            };
+            let mut props = json!({"mobile_reason": reason});
+            if event == "app_freeze"
+                && let Some(ms) = item.duration_ms
+            {
+                props["freeze_ms"] = json!(ms.min(86_400_000));
+            }
+            let at = item.at_ms as f64;
+            if client.record(event, props, random_id(at), at) {
+                client.saved.crash_cursor = client.saved.crash_cursor.max(at);
+            }
+        }
+        if cursor != client.saved.crash_cursor {
+            self.save(client, now_ms as f64);
+        }
+    }
+
+    /// Called on foreground entry and every half minute while active. Never hold the lock
+    /// across HTTP. An opt-out may invalidate a delivery before its response comes back.
+    pub async fn tick(&self, http: Arc<dyn HttpClient>, now_ms: i64) {
+        if !self.production {
+            return;
+        }
+        let now = now_ms as f64;
+        let count = {
+            let mut state = self.lock();
+            let count = state.daily.prepare(now, random_id(now), &self.resource);
+            if count.is_some() {
+                let _ = replace(&self.dir.join(DAILY_DOC), &state.daily.document());
+            }
+            count
+        };
+        if let Some(body) = count {
+            let status = self.post(http.as_ref(), &body).await;
+            let mut state = self.lock();
+            state.daily.completed(status, now);
+            let _ = replace(&self.dir.join(DAILY_DOC), &state.daily.document());
+        }
+        let delivery = self.lock().client.prepare(now, &self.resource);
+        if let Some(delivery) = delivery {
+            let status = self.post(http.as_ref(), &delivery.body).await;
+            let mut state = self.lock();
+            state.client.completed(&delivery, status, now);
+            self.save(&mut state.client, now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::http::{HttpError, HttpResponse};
+
+    const START: i64 = 1_790_000_000_000;
+
+    #[derive(Default)]
+    struct Sink(Mutex<Vec<HttpRequest>>);
+
+    #[async_trait::async_trait]
+    impl HttpClient for Sink {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+            self.0.lock().unwrap().push(request);
+            Ok(HttpResponse::new(200, vec![]))
+        }
+    }
+
+    fn open(dir: &Path, platform: SettingsPlatform, production: bool) -> Arc<PhoneTelemetry> {
+        PhoneTelemetry::new(
+            dir.display().to_string(),
+            platform,
+            "1.2.3".into(),
+            "23.4".into(),
+            production,
+            START,
+        )
+    }
+
+    #[test]
+    fn off_produces_only_an_anonymous_daily_count_and_debug_never_posts() {
+        for (platform, service, key) in [
+            (SettingsPlatform::Ios, "bay-ios", keys::IOS),
+            (SettingsPlatform::Android, "bay-android", keys::ANDROID),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sink = Arc::new(Sink::default());
+            let debug = open(dir.path(), platform, false);
+            pollster::block_on(debug.tick(sink.clone(), START + 60_000));
+            assert!(sink.0.lock().unwrap().is_empty());
+            drop(debug);
+
+            let phone = open(dir.path(), platform, true);
+            assert!(!phone.sharing());
+            pollster::block_on(phone.tick(sink.clone(), START + 30_000));
+            pollster::block_on(phone.tick(sink.clone(), START + 90_000));
+            let requests = sink.0.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let request = &requests[0];
+            assert!(!request.follow_redirects);
+            assert_eq!(request.headers["X-Bay-Key"], key);
+            let body = std::str::from_utf8(request.body.as_ref().unwrap()).unwrap();
+            assert!(body.contains("daily_active") && body.contains(service));
+            assert!(
+                !body.contains("distinct_id")
+                    && !body.contains("$session_id")
+                    && !body.contains("23.4")
+            );
+        }
+    }
+
+    #[test]
+    fn delayed_reports_respect_opt_in_and_deduplicate_without_reading_local_stacks() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("crash-reports.json"), "private stack").unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        let reports = vec![
+            PhoneDiagnostic {
+                fault: PhoneFault::IosCrash,
+                since_ms: START,
+                at_ms: START + 5,
+                duration_ms: None,
+            },
+            PhoneDiagnostic {
+                fault: PhoneFault::IosCrash,
+                since_ms: START + 4,
+                at_ms: START + 6,
+                duration_ms: None,
+            },
+            PhoneDiagnostic {
+                fault: PhoneFault::IosHang,
+                since_ms: START + 4,
+                at_ms: START + 6,
+                duration_ms: Some(532),
+            },
+        ];
+        phone.diagnostics(reports.clone(), START + 10);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        phone.diagnostics(reports.clone(), START + 10);
+        phone.diagnostics(reports.clone(), START + 10);
+        assert_eq!(phone.lock().client.queued(), 3);
+        drop(phone);
+
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        phone.diagnostics(reports, START + 10);
+        assert_eq!(phone.lock().client.queued(), 4);
+        let sink = Arc::new(Sink::default());
+        pollster::block_on(phone.tick(sink.clone(), START + 60_000));
+        let requests = sink.0.lock().unwrap();
+        let body = std::str::from_utf8(requests.last().unwrap().body.as_ref().unwrap()).unwrap();
+        assert!(body.contains("ios_hang") && body.contains("ios_crash") && body.contains("532"));
+        assert!(!body.contains("private stack"));
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(!phone.set_sharing(false, START + 61_000));
+        assert!(!dir.path().join(QUEUE_DOC).exists());
+        assert_eq!(
+            read(&dir.path().join("crash-reports.json")).as_deref(),
+            Some("private stack")
+        );
+    }
+}
