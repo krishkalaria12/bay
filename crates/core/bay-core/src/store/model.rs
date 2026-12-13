@@ -570,6 +570,12 @@ pub enum Action {
         #[serde(default)]
         after: bool,
     },
+    /// Reorder a card without changing its Space or which page is selected.
+    ReorderTab {
+        id: String,
+        beside: String,
+        after: bool,
+    },
     MoveTab {
         id: String,
         space_id: String,
@@ -1262,6 +1268,23 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
         }
 
+        Action::ReorderTab { id, beside, after } => {
+            let from = next
+                .tabs
+                .iter()
+                .position(|tab| &tab.id == id && !tab.private)?;
+            let tab = next.tabs.remove(from);
+            let beside = next
+                .tabs
+                .iter()
+                .position(|other| &other.id == beside && other.space_id == tab.space_id)?;
+            let target = beside + usize::from(*after);
+            if target == from {
+                return None;
+            }
+            next.tabs.insert(target, tab);
+        }
+
         Action::MoveTab {
             id,
             space_id,
@@ -1274,7 +1297,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 return None;
             }
             // The space left behind keeps its own current tab (nearest remaining in list order).
-            if data.active_tab_ids.get(&tab.space_id) == Some(id) {
+            if &tab.space_id != space_id && data.active_tab_ids.get(&tab.space_id) == Some(id) {
                 match data
                     .tabs
                     .iter()
@@ -1294,6 +1317,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             // If the tab on screen moves, its space follows it.
             if &data.active_tab_id == id && space_id != &data.active_space_id {
                 next.active_space_id = space_id.clone();
+                next.active_tab_ids.insert(space_id.clone(), id.clone());
             }
         }
 

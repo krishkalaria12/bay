@@ -2,7 +2,9 @@
 
 pub mod bookmarks;
 mod close;
+mod edit;
 pub use close::TabClose;
+pub use edit::TabEdit;
 pub mod handle;
 pub mod importing;
 pub mod model;

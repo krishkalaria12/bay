@@ -59,6 +59,7 @@ pub enum StoreError {
 struct State {
     // Only the latest toast can undo a close. The store never owns the closed pages.
     latest_close: std::sync::Weak<TabClose>,
+    latest_edit: std::sync::Weak<TabEdit>,
     data: BrowserData,
     revision: u64,
     saved_revision: u64,
@@ -167,6 +168,7 @@ impl BrowserStore {
         let (data, outcome) = load(&file, &fallback);
         let state = Arc::new(Mutex::new(State {
             latest_close: Default::default(),
+            latest_edit: Default::default(),
             data,
             revision: 0,
             saved_revision: 0,
@@ -226,6 +228,37 @@ impl BrowserStore {
         true
     }
 
+    /// Apply a supported edit and retain its inverse only for the lifetime of the Undo toast.
+    pub fn edit_tabs(&self, action: Action) -> Option<Arc<TabEdit>> {
+        let (edit, revision) = {
+            let mut state = lock(&self.state);
+            let edit = Arc::new(TabEdit::apply(&mut state.data, &action)?);
+            state.latest_close = Default::default();
+            state.latest_edit = Arc::downgrade(&edit);
+            state.revision += 1;
+            (edit, state.revision)
+        };
+        self.changed(revision);
+        Some(edit)
+    }
+
+    pub fn undo_tab_edit(&self, edit: Arc<TabEdit>) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            if !state.latest_edit.ptr_eq(&Arc::downgrade(&edit)) {
+                return false;
+            }
+            state.latest_edit = Default::default();
+            if !edit.restore(&mut state.data) {
+                return false;
+            }
+            state.revision += 1;
+            state.revision
+        };
+        self.changed(revision);
+        true
+    }
+
     /// Close one Space’s cards together. Only normal pages produce an Undo handle.
     pub fn close_tabs(
         &self,
@@ -246,6 +279,7 @@ impl BrowserStore {
             // Blank and private closes don't replace the current Undo toast.
             if close.count() > 0 {
                 state.latest_close = Arc::downgrade(&close);
+                state.latest_edit = Default::default();
             }
             state.revision += 1;
             (close, state.revision)
@@ -279,6 +313,7 @@ impl BrowserStore {
             let mut preferences = state.data.preferences.clone();
             preferences.hidden_elements.clear();
             state.latest_close = Default::default();
+            state.latest_edit = Default::default();
             state.data = initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
