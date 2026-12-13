@@ -26,6 +26,14 @@ impl StoreAccess for MemStore {
         true
     }
 
+    fn reading_percent(&self, tab: &str, _url: &str) -> i32 {
+        assert_ne!(
+            tab, "private",
+            "private tabs never enter the sync projection"
+        );
+        if tab == "article" { 54 } else { 0 }
+    }
+
     fn dispatch(&self, action: Action) {
         let mut data = self.0.lock().unwrap();
         if let Some(next) = reduce(&data, &action) {
@@ -323,4 +331,46 @@ fn a_phone_leaving_the_chain_takes_its_name_and_tabs_with_it() {
     mac.sync(&chain);
     assert!(mac.sees()["app"].get("dev:phone").is_none());
     assert!(mac.sees()["p:personal"].get("tabs:phone").is_none());
+}
+
+#[test]
+fn only_public_tabs_in_the_active_profile_carry_reading_progress() {
+    use super::adapters::DeviceTabsAdapter;
+    let store = phone(100);
+    for tab in [
+        create_tab(
+            "article",
+            200,
+            "https://example.test/post",
+            false,
+            "personal",
+        ),
+        create_tab(
+            "private",
+            300,
+            "https://example.test/secret",
+            true,
+            "personal",
+        ),
+        create_tab("work", 400, "https://example.test/work", false, "work"),
+    ] {
+        store.dispatch(Action::NewTab {
+            tab,
+            background: true,
+        });
+    }
+    let mut adapter = DeviceTabsAdapter {
+        key: "tabs:phone".into(),
+        name: "Phone".into(),
+        space_id: "personal".into(),
+        store,
+    };
+    let values = adapter.extract(&|_| None).unwrap().values;
+    assert_eq!(
+        values["tabs:phone"]["tabs"],
+        json!([
+            {"u": "https://example.test/post", "t": "", "at": 200, "r": 54},
+            {"u": "https://phone.example/", "t": "On the phone", "at": 100},
+        ])
+    );
 }

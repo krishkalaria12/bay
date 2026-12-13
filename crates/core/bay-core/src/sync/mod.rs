@@ -10,6 +10,7 @@ pub mod pairing;
 pub mod phone;
 pub mod scope;
 pub mod service;
+pub mod tab_search;
 pub mod transport;
 
 #[cfg(test)]

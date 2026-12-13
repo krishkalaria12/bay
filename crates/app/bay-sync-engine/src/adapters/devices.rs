@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bay_core::sync::scope::{Adapter, Extraction};
 use bay_state::Browser;
-use bay_state::store::shown_in_history;
+use bay_state::store::is_incognito_space;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
@@ -60,7 +60,7 @@ pub struct DeviceTabsAdapter {
 
 /// The space's open tabs, the last shown first. Pinned tabs sync as pinned tabs; unloaded tiles and peeks aren't open,
 /// and a private window's tabs are never told.
-pub fn device_tabs(b: &Browser, space: &str) -> Vec<Value> {
+pub fn device_tabs(b: &Browser, space: &str, host: &dyn Host) -> Vec<Value> {
     let mut open: Vec<&bay_state::model::Tab> = b
         .tabs
         .values()
@@ -69,7 +69,8 @@ pub fn device_tabs(b: &Browser, space: &str) -> Vec<Value> {
                 && !t.pinned
                 && !t.is_unloaded()
                 && t.peek_of.as_ref().is_none_or(String::is_empty)
-                && shown_in_history(&t.url)
+                && !is_incognito_space(&t.space_id)
+                && bay_core::input::address::is_web_url(&t.url)
                 && !b.windows.get(&t.window_id).is_some_and(|w| w.incognito)
         })
         .collect();
@@ -78,7 +79,12 @@ pub fn device_tabs(b: &Browser, space: &str) -> Vec<Value> {
         .take(MAX_DEVICE_TABS)
         .map(|t| {
             let title = t.custom_title.as_ref().filter(|title| !title.is_empty());
-            json!({ "u": t.url, "t": title.unwrap_or(&t.title) })
+            bay_core::sync::tab_search::tab_record(
+                &t.url,
+                title.unwrap_or(&t.title),
+                t.last_active_at.0 as i64,
+                host.reading_percent(&t.id, &t.url),
+            )
         })
         .collect()
 }
@@ -94,7 +100,8 @@ impl Adapter for DeviceTabsAdapter {
             return Some(own(key, None));
         }
         let space = self.space.clone();
-        let tabs = on_store(&self.host, move |b| device_tabs(b, &space))?;
+        let host = self.host.clone();
+        let tabs = on_store(&self.host, move |b| device_tabs(b, &space, host.as_ref()))?;
         Some(own(
             key,
             Some(json!({ "n": self.host.device_name(), "tabs": tabs })),

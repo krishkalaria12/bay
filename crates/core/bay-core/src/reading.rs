@@ -174,6 +174,43 @@ impl ReadingProgress {
         )
     }
 
+    /// Seed only a new tab's first entry, after the user chooses Resume. Its observer replaces the
+    /// estimate with a local position once layout settles.
+    pub fn resume_synced(
+        &self,
+        space: &str,
+        tab_id: &str,
+        url: &str,
+        private_tab: bool,
+        percent: i32,
+    ) {
+        if private_tab || !(1..=98).contains(&percent) || !crate::input::address::is_web_url(url) {
+            return;
+        }
+        let mut state = self.state();
+        let page = page_key(tab_id, url);
+        if state.disabled || state.marks.iter().any(|mark| mark.page == page) {
+            return;
+        }
+        if state.marks.len() >= CAPACITY {
+            state.marks.remove(0);
+        }
+        state.marks.push(Mark {
+            space: space.to_owned(),
+            page,
+            position: Position {
+                entry: "synced".into(),
+                slot: 0,
+                restored: true,
+                fraction: f64::from(percent) / 100.,
+                paragraph: None,
+                offset: 0.,
+                article: true,
+            },
+        });
+        self.save(&state);
+    }
+
     /// The engine supplies the tab and current URL. Reject reports from a previous document.
     pub fn observe(
         &self,
@@ -338,6 +375,27 @@ mod tests {
         let progress = open();
         assert!(!progress.enabled());
         assert!(progress.state().marks.is_empty());
+    }
+
+    #[test]
+    fn a_synced_position_seeds_only_a_new_public_tab_and_yields_to_the_local_observer() {
+        let reading = ReadingProgress::new(String::new());
+        reading.resume_synced("a", "tab", URL, true, 58);
+        reading.resume_synced("a", "tab", URL, false, 150);
+        assert_eq!(reading.percent("tab", URL, false, true), 0);
+        reading.resume_synced("a", "tab", URL, false, 58);
+        assert_eq!(reading.percent("tab", URL, false, true), 58);
+        assert_eq!(reading.percent("another-tab", URL, false, true), 0);
+        let options = reading.options("tab", URL, false).unwrap();
+        let options: serde_json::Value = serde_json::from_str(&options).unwrap();
+        assert_eq!(options["saved"][0]["restored"], true);
+        assert!(reading.observe("a", "tab", URL, false, &report("a", 0.66, true)));
+        reading.resume_synced("a", "tab", URL, false, 30);
+        assert_eq!(reading.percent("tab", URL, false, true), 66);
+        reading.set_enabled(false);
+        reading.resume_synced("a", "tab", URL, false, 30);
+        reading.set_enabled(true);
+        assert_eq!(reading.percent("tab", URL, false, true), 0);
     }
 
     #[test]
