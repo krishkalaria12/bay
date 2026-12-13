@@ -458,6 +458,15 @@ const DEFS: &[Def] = &[
             "Show Address Bar in Sidebar".into()
         }
     }),
+    def("splitActions", "Split View Actions…", "rectangle.split.2x1")
+        .keywords(&[
+            "swap pane",
+            "move pane",
+            "detach pane",
+            "close pane",
+            "split with tab",
+        ])
+        .needs(Needs::Tab),
     def("openSplitPane", "Open Split Pane", "rectangle.split.2x1").needs(Needs::Tab),
     def("tabBack", "Back Through Tabs", "chevron.left")
         .hint("⌥⌘[")

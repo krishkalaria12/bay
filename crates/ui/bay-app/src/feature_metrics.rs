@@ -17,7 +17,9 @@ pub fn split(
     if source != "command" {
         hit("splits_opened");
     }
-    telemetry::record("split_view_opened", json!({"source":source}));
+    if b.windows.get(window).is_some_and(|w| !w.incognito) {
+        telemetry::record("split_view_opened", json!({"source":source}));
+    }
     Ok(result)
 }
 

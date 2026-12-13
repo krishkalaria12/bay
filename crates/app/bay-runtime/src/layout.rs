@@ -1,5 +1,6 @@
 //! Where a split's panes and dividers go in the page card (components/window/geometry.ts splitGeometry, resize).
 
+pub mod drop;
 use bay_state::model::SplitView;
 use bay_state::store::slots_of;
 

@@ -241,6 +241,12 @@
     "mod": true
   },
   {
+    "command": "splitActions",
+    "key": "Y",
+    "mod": true,
+    "shift": true
+  },
+  {
     "command": "focusNextPane",
     "key": "F6"
   },
