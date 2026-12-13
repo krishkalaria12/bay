@@ -157,7 +157,14 @@ fn load(file: &Path, fallback: &BrowserData) -> (BrowserData, LoadOutcome) {
     };
     let parsed = serde_json::from_str::<Value>(&text)
         .map_err(|error| error.to_string())
-        .and_then(|value| parse_browser_data(&value, fallback).map_err(|error| error.to_string()));
+        .and_then(|value| {
+            let mut data =
+                parse_browser_data(&value, fallback).map_err(|error| error.to_string())?;
+            if value.get("pinTabs").is_none() {
+                super::grid::migrate_legacy_pins(&mut data);
+            }
+            Ok(data)
+        });
     match parsed {
         Ok(data) => (data, LoadOutcome::Loaded),
         Err(reason) => (fallback.clone(), LoadOutcome::Unreadable { reason }),
@@ -175,6 +182,11 @@ fn write(file: &Path, data: &BrowserData) -> Result<(), StoreError> {
         Err(error) => return Err(fail(&error)),
     };
     document.insert("version".into(), VERSION.into());
+    // A missing table means the document predates stable pin IDs. An empty one means every
+    // pin is intentionally unbound, even if an ordinary tab happens to share its address.
+    document
+        .entry("pinTabs")
+        .or_insert_with(|| Value::Object(Default::default()));
     let text = serde_json::to_vec(&document).map_err(|error| fail(&error))?;
     let draft = file.with_extension("json.tmp");
     if let Some(parent) = file.parent() {
@@ -283,7 +295,7 @@ impl BrowserStore {
     pub fn dispatch(&self, action: Action) -> bool {
         let revision = {
             let mut state = lock(&self.state);
-            let Some(next) = reduce(&state.data, &action) else {
+            let Some(next) = super::grid::reduce(&state.data, &action) else {
                 return false;
             };
             if state
@@ -505,6 +517,43 @@ impl BrowserStore {
             .collect()
     }
 
+    /// Stacks and their cards follow the same order as the switcher.
+    pub fn tab_groups(&self, space_id: String) -> Vec<TabGroup> {
+        lock(&self.state)
+            .data
+            .tab_groups
+            .iter()
+            .filter(|group| group.space_id == space_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Stable pin ID to live page ID. The home address stays on the pin.
+    pub fn pin_tabs(&self, space_id: String) -> HashMap<String, String> {
+        let state = lock(&self.state);
+        state
+            .data
+            .pinned_sites
+            .iter()
+            .filter(|site| site.space_id == space_id)
+            .filter_map(|site| Some((site.id.clone(), state.data.pin_tabs.get(&site.id)?.clone())))
+            .collect()
+    }
+
+    /// Sharing is read-only and always excludes private pages, regardless of the selection UI.
+    pub fn share_tab_urls(&self, ids: Vec<String>) -> Vec<String> {
+        let selected: std::collections::HashSet<_> = ids.into_iter().collect();
+        lock(&self.state)
+            .data
+            .tabs
+            .iter()
+            .filter(|tab| {
+                !tab.private && selected.contains(&tab.id) && download_url(&tab.url).is_some()
+            })
+            .map(|tab| tab.url.clone())
+            .collect()
+    }
+
     /// Only cached tab titles contribute. No engine or stored badge needs refreshing.
     pub fn pin_badges(
         &self,
@@ -615,6 +664,70 @@ impl BrowserStore {
             .collect();
         matches.sort_by_key(|item| item.state != DownloadState::Downloading);
         matches
+    }
+
+    pub fn space_routes(&self) -> Vec<crate::input::space_routes::SpaceRoute> {
+        lock(&self.state)
+            .data
+            .link_routes
+            .iter()
+            .map(
+                |(domain, space_id)| crate::input::space_routes::SpaceRoute {
+                    domain: domain.clone(),
+                    space_id: space_id.clone(),
+                },
+            )
+            .collect()
+    }
+
+    pub fn space_route(
+        &self,
+        url: String,
+        privately: bool,
+    ) -> Option<crate::input::space_routes::SpaceRoute> {
+        use crate::input::space_routes::{SpaceRoute, eligible_tab_link, link_domain};
+        if privately || !eligible_tab_link(&url) {
+            return None;
+        }
+        let host = link_domain(&url)?;
+        // Walk whole labels from the most specific host to its parents. Avoid cloning the full
+        // rule list for each navigation or sheet redraw.
+        let state = lock(&self.state);
+        let mut domain = host.as_str();
+        loop {
+            if let Some(space_id) = state.data.link_routes.get(domain) {
+                return Some(SpaceRoute {
+                    domain: domain.to_owned(),
+                    space_id: space_id.clone(),
+                });
+            }
+            domain = domain.split_once('.')?.1;
+        }
+    }
+
+    /// Assign a domain to a live Space or remove its override. Never persist an address.
+    pub fn set_space_route(&self, domain: String, space_id: Option<String>) -> bool {
+        let Some(key) = crate::input::space_routes::domain_key(&domain) else {
+            return false;
+        };
+        let revision = {
+            let mut state = lock(&self.state);
+            if state.data.link_routes.get(&key) == space_id.as_ref() {
+                return false;
+            }
+            if let Some(id) = space_id {
+                if !state.data.spaces.iter().any(|space| space.id == id) {
+                    return false;
+                }
+                state.data.link_routes.insert(key, id);
+            } else {
+                state.data.link_routes.remove(&key);
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
     }
 
     pub fn preferences(&self) -> BrowserPreferences {

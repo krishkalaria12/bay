@@ -16,6 +16,7 @@ pub struct TabClose {
     replacement: String,
     fallback: BrowserTab,
     archived: bool,
+    links: super::grid::Links,
 }
 
 impl TabClose {
@@ -68,7 +69,9 @@ impl TabClose {
             .or(before)
             .cloned()
             .unwrap_or_else(|| fallback.id.clone());
+        let before = super::grid::Metadata::read(data);
         data.tabs.retain(|tab| !closing(tab));
+        super::grid::normalize(data);
         if replacement == fallback.id {
             data.tabs.push(fallback.clone());
         }
@@ -87,6 +90,7 @@ impl TabClose {
             replacement,
             fallback,
             archived: archive,
+            links: before.diff(data),
         })
     }
 
@@ -171,6 +175,7 @@ impl TabClose {
             tabs.extend(batch);
         }
         data.tabs = tabs;
+        self.links.restore(data);
         if self.archived {
             data.archive
                 .retain(|entry| !restored.contains(&entry.tab.id));
