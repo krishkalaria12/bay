@@ -10,7 +10,10 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const worker = join(root, "apps/telemetry");
 const { unstable_dev } = createRequire(join(worker, "package.json"))("wrangler");
 const { key, body } = JSON.parse(
-  execFileSync("cargo", ["run", "--quiet", "-p", "bay-telemetry", "--example", "contract", "--", String(Date.now())], { cwd: root, encoding: "utf8" }),
+  execFileSync("cargo", ["run", "--locked", "--quiet", "-p", "bay-telemetry", "--example", "contract", "--", String(Date.now())], {
+    cwd: root,
+    encoding: "utf8",
+  }),
 );
 const state = await mkdtemp(join(tmpdir(), "bay-telemetry-"));
 process.chdir(worker);

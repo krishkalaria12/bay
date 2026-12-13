@@ -1,12 +1,23 @@
 // Optional smoke test for a local GPUI bundle using the app's isolated file harness.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gpuiRequest, inside } from "../gpui/desktop-platform.mjs";
 import { session } from "../lib/instance.mjs";
+
+function verifyFreezeStack(app, frames) {
+  const uuid = execFileSync("xcrun", ["dwarfdump", "--uuid", app], { encoding: "utf8" }).match(/UUID: ([\da-f-]+)/i)?.[1];
+  assert(uuid);
+  const offsets = frames.filter((frame) => frame.image_uuid.toUpperCase() === uuid.toUpperCase()).map((frame) => frame.offset);
+  assert(offsets.length, "The sampled stack must include the development binary");
+  const base = 0x100000000;
+  const addresses = offsets.map((offset) => "0x" + (base + offset).toString(16));
+  const symbols = execFileSync("xcrun", ["atos", "-o", app, "-l", "0x100000000", ...addresses], { encoding: "utf8" });
+  assert.match(symbols, /force_freeze/);
+}
 
 export async function desktop(root, state, dev, d1, binary) {
   const app = await realpath(binary);
@@ -33,13 +44,37 @@ export async function desktop(root, state, dev, d1, binary) {
     const ask = (command) => gpuiRequest(data, command, { alive, timeout: 30000 });
     const action = (verb, on) => ask({ app: "telemetry", do: verb, on });
     try {
-      assert.equal((await action("state")).sharing, true);
-      if (mode === "first") await action("freeze");
+      // The harness ignores any command already on disk when it starts.
+      // Retry only the read-only readiness probe with a fresh request ID.
+      let initial;
+      for (let i = 0; i < 30; i++) {
+        try {
+          initial = await gpuiRequest(data, { app: "telemetry", do: "state" }, { alive, timeout: 1000 });
+          break;
+        } catch (error) {
+          if (error.message !== "GPUI harness timed out" || i === 29) throw error;
+        }
+      }
+      assert.equal(initial.sharing, true);
+      if (mode === "first") {
+        await action("freeze");
+        // A later run-loop tick moves the completed stall into the queue.
+        for (let i = 0; i < 60; i++) {
+          const history = await load("last-freezes.json").catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+            return [];
+          });
+          if (history.some((entry) => entry.activity === "forced")) break;
+          await delay(100);
+        }
+      }
       await action("flush");
       let result;
       for (let i = 0; i < 60; i++) {
         result = await action("state");
         if (!result.queued && result.requests + result.dry_runs > 0) break;
+        // Launch and hardware probes can finish after the initial flush.
+        if (i === 10 && result.queued) await action("flush");
         await delay(100);
       }
       assert.equal(result.queued, 0, JSON.stringify(result));
@@ -59,7 +94,15 @@ export async function desktop(root, state, dev, d1, binary) {
             JSON.stringify(rows),
           );
         assert(!rows.some((r) => JSON.parse(r.props).profiles));
-        if (mode === "first") assert(rows.some((r) => r.event === "app_freeze" && JSON.parse(r.props).activity === "forced"));
+        if (mode === "first") {
+          const forced = rows
+            .filter((r) => r.event === "app_freeze")
+            .map((r) => JSON.parse(r.props))
+            .filter((p) => p.activity === "forced");
+          assert.equal(forced.length, 1);
+          assert(forced[0].freeze_ms >= 600);
+          if (process.platform === "darwin") verifyFreezeStack(app, JSON.parse(forced[0].frames));
+        }
       }
       await ask({ app: "menu", id: "quit" }).catch(() => {});
       for (let i = 0; alive() && i < 100; i++) await delay(100);
