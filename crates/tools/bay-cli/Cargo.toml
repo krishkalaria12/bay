@@ -11,6 +11,8 @@ name = "bay"
 path = "src/main.rs"
 
 [dependencies]
+bay-telemetry.workspace = true
+getrandom.workspace = true
 bay-script-engine.workspace = true
 bay-plugins.workspace = true
 percent-encoding = "2"

@@ -38,6 +38,7 @@ bay-plugins = { path = "crates/core/bay-plugins" }
 bay-state = { path = "crates/core/bay-state" }
 bay-sync = { path = "crates/core/bay-sync" }
 bay-sync-protocol = { path = "crates/core/bay-sync-protocol" }
+bay-telemetry = { path = "crates/core/bay-telemetry" }
 bay-theme = { path = "crates/core/bay-theme" }
 bay-engine = { path = "crates/platform/bay-engine" }
 bay-engine-api = { path = "crates/platform/bay-engine-api" }

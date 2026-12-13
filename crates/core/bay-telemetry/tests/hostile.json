@@ -1,0 +1,25 @@
+[
+  {
+    "event": "usage_counts",
+    "input": { "tabs_opened": 9, "__proto__": "secret", "constructor": "secret", "name": "secret", "toString": 1, "prototype": "secret", "tabs_closed": false },
+    "expected": { "tabs_opened": 9 }
+  },
+  { "event": "settings_section_opened", "input": { "section": "https://secret.invalid" }, "expected": {} },
+  {
+    "event": "app_launched",
+    "input": { "previous_session": "clean", "memory_gb": "16", "launch_ms": 83, "tabs": 9007199254740992, "windows": 1, "token": "Bearer secret" },
+    "expected": { "previous_session": "clean", "launch_ms": 83, "windows": 1 }
+  },
+  {
+    "event": "$exception",
+    "input": { "crash_signal": "SIGSEGV", "signature": "user@example.com", "crash_namespace": "/Users/private", "crash_type": "secret\u0000", "images": "[]" },
+    "expected": { "crash_signal": "SIGSEGV", "images": "[]" }
+  },
+  {
+    "event": "report_sent",
+    "input": { "kind": "bug", "contact": "me@secret.invalid", "bytes": 234, "watch": true, "title": "👋" },
+    "expected": { "kind": "bug", "bytes": 234, "watch": true }
+  },
+  { "event": "usage_counts", "input": { "tabs": 12, "profiles": 3, "windows": 1 }, "expected": {} },
+  { "event": "app_updated", "input": { "from_version": "file:///Users/secret" }, "expected": {} }
+]

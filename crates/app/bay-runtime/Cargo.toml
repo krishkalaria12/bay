@@ -14,6 +14,7 @@ bay-core.workspace = true
 bay-engine-api.workspace = true
 bay-live.workspace = true
 bay-state.workspace = true
+bay-telemetry.workspace = true
 base64 = "0.22"
 sha2.workspace = true
 getrandom.workspace = true

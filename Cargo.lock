@@ -814,6 +814,7 @@ dependencies = [
  "bay-state",
  "bay-sync",
  "bay-sync-engine",
+ "bay-telemetry",
  "bay-theme",
  "bay-translate",
  "bay-widgets",
@@ -826,6 +827,7 @@ dependencies = [
  "image",
  "raw-window-handle",
  "serde_json",
+ "url",
  "zeroize",
 ]
 
@@ -871,9 +873,11 @@ dependencies = [
  "bay-runtime",
  "bay-script-engine",
  "bay-state",
+ "bay-telemetry",
  "chrono",
  "clap",
  "futures-util",
+ "getrandom 0.4.3",
  "idna",
  "libc",
  "oxc_allocator",
@@ -924,6 +928,7 @@ dependencies = [
  "bay-adblock",
  "bay-sync",
  "bay-sync-protocol",
+ "bay-telemetry",
  "fancy-regex",
  "getrandom 0.4.3",
  "hex",
@@ -938,6 +943,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "subtle",
+ "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
  "uniffi",
@@ -1210,13 +1216,17 @@ dependencies = [
  "bay-state",
  "bay-theme",
  "bay-widgets",
+ "core-foundation-sys",
  "futures",
  "gpui",
  "gpui_platform",
  "gpui_platform_linux",
  "gpui_renderer_wgpu",
+ "libc",
+ "mach2",
  "raw-window-handle",
  "serde_json",
+ "sysinfo",
 ]
 
 [[package]]
@@ -1270,6 +1280,7 @@ dependencies = [
  "bay-live",
  "bay-plugins",
  "bay-state",
+ "bay-telemetry",
  "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -1331,6 +1342,7 @@ dependencies = [
  "bay-platform",
  "bay-runtime",
  "bay-state",
+ "bay-telemetry",
  "bay-theme",
  "bay-widgets",
  "futures",
@@ -1437,6 +1449,20 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "worker",
+]
+
+[[package]]
+name = "bay-telemetry"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
+ "zip",
 ]
 
 [[package]]

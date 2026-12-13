@@ -19,6 +19,7 @@ bay-import.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-state.workspace = true
+bay-telemetry.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
 futures = "0.3"

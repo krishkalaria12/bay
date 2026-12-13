@@ -47,6 +47,7 @@ bay-secrets.workspace = true
 bay-settings.workspace = true
 bay-space-panel.workspace = true
 bay-state.workspace = true
+bay-telemetry.workspace = true
 bay-sync-engine.workspace = true
 bay-sync.workspace = true
 bay-theme.workspace = true
@@ -59,6 +60,7 @@ gpui_renderer_wgpu.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 raw-window-handle = "0.6"
 serde_json.workspace = true
+url.workspace = true
 zeroize = "1"
 
 # Each desktop's GPUI backend. The standalone binary runs on macOS; Windows and Linux start the app from their

@@ -34,6 +34,7 @@ icu_collator.workspace = true
 zip.workspace = true
 bay-adblock = { workspace = true, optional = true }
 bay-sync.workspace = true
+bay-telemetry.workspace = true
 bay-sync-protocol.workspace = true
 
 [features]
@@ -44,6 +45,7 @@ stand-in = []
 
 [dev-dependencies]
 pollster.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

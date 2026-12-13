@@ -7,7 +7,7 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, open tab and window counts and whether the previous session ended cleanly.",
+      "line": "Launch time, memory size, tab and window counts, engine match, previous session status and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
@@ -66,12 +66,22 @@
         "peeks_opened": "number",
         "plugins_opened": "number",
         "translate_opened": "number",
-        "reader_opened": "number",
         "sync_opened": "number",
         "updates_checked": "number",
         "pip_shown": "number",
         "shortcuts_opened": "number",
-        "screenshots_taken": "number"
+        "screenshots_taken": "number",
+        "engine_rejected": "number",
+        "engine_process_gone": "number",
+        "folders_created": "number",
+        "live_folders_opened": "number",
+        "boosts_opened": "number",
+        "extension_install_failed": "number",
+        "translations_failed": "number",
+        "imports_failed": "number",
+        "sync_enabled": "number",
+        "sync_disabled": "number",
+        "sidebar_drops": "number"
       }
     },
     "settings_snapshot": {
@@ -120,7 +130,7 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame delays, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, scroll and pinch latency, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
         "stall_250_500": "number",
         "stall_500_1000": "number",
@@ -143,6 +153,35 @@
         "pipe_queue_bytes": "number",
         "pipe_lines": "number",
         "pipe_bytes": "number",
+        "frame_scrolls": "number",
+        "frame_pinches": "number",
+        "frame_input_n": "number",
+        "frame_input_max_ms": "number",
+        "frame_input_under_17": "number",
+        "frame_input_under_33": "number",
+        "frame_input_under_50": "number",
+        "frame_input_under_100": "number",
+        "frame_input_over_100": "number",
+        "frame_browser_n": "number",
+        "frame_browser_layout_max_us": "number",
+        "frame_browser_prepaint_max_us": "number",
+        "frame_browser_paint_max_us": "number",
+        "frame_browser_present_max_us": "number",
+        "frame_settings_n": "number",
+        "frame_settings_layout_max_us": "number",
+        "frame_settings_prepaint_max_us": "number",
+        "frame_settings_paint_max_us": "number",
+        "frame_settings_present_max_us": "number",
+        "frame_welcome_n": "number",
+        "frame_welcome_layout_max_us": "number",
+        "frame_welcome_prepaint_max_us": "number",
+        "frame_welcome_paint_max_us": "number",
+        "frame_welcome_present_max_us": "number",
+        "frame_little_n": "number",
+        "frame_little_layout_max_us": "number",
+        "frame_little_prepaint_max_us": "number",
+        "frame_little_paint_max_us": "number",
+        "frame_little_present_max_us": "number",
         "frame_n": "number",
         "frame_max_ms": "number",
         "frame_under_17": "number",
@@ -187,7 +226,11 @@
         "journey_omnibox_under_100": "number",
         "journey_omnibox_over_100": "number",
         "journey_omnibox_p50_ms": "number",
-        "journey_omnibox_p95_ms": "number"
+        "journey_omnibox_p95_ms": "number",
+        "omnibox_ok": "number",
+        "omnibox_failed": "number",
+        "omnibox_blocked": "number",
+        "omnibox_throttled": "number"
       }
     },
     "$exception": {
@@ -376,6 +419,64 @@
       "line": "The website counts script errors by category.",
       "fields": {
         "kind": ["script", "promise"]
+      }
+    },
+    "split_view_opened": {
+      "group": "Usage",
+      "line": "How you opened Split View.",
+      "fields": {
+        "source": ["command", "sidebar", "address", "card"]
+      }
+    },
+    "space_switched": {
+      "group": "Usage",
+      "line": "How you switched spaces.",
+      "fields": {
+        "source": ["command", "swipe", "sidebar", "menu", "strip"]
+      }
+    },
+    "sync_toggled": {
+      "group": "Usage",
+      "line": "Whether you enabled or disabled sync.",
+      "fields": {
+        "enabled": "boolean"
+      }
+    },
+    "pip_shown": {
+      "group": "Usage",
+      "line": "Whether Picture in Picture showed video or a document.",
+      "fields": {
+        "kind": ["video", "document"]
+      }
+    },
+    "extension_installed": {
+      "group": "Usage",
+      "line": "Extension installation method and outcome.",
+      "fields": {
+        "kind": ["store", "unpacked"],
+        "success": "boolean"
+      }
+    },
+    "extensions_loaded": {
+      "group": "Usage",
+      "line": "How many extensions loaded.",
+      "fields": {
+        "count": "number"
+      }
+    },
+    "translate_finished": {
+      "group": "Usage",
+      "line": "Whether translation succeeded.",
+      "fields": {
+        "success": "boolean"
+      }
+    },
+    "browser_import": {
+      "group": "Usage",
+      "line": "Source browser category and whether an import succeeded.",
+      "fields": {
+        "kind": ["chrome", "chromium", "arc", "edge", "brave", "firefox", "safari", "vivaldi", "other"],
+        "success": "boolean"
       }
     }
   }

@@ -25,3 +25,7 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
 
 # Rules
 - Before committing, run linting and type checking commands and if any error, fix it before moving forward
+
+# Telemetry
+
+- For features and fixes, add consent-gated counters, timings, enums or flags where they measure the behavior. Register fields and their What's Sent disclosure in `crates/core/bay-telemetry/events.json`. Name the metric to watch in the PR. Keep URLs, user text, paths and secrets out of diagnostics.
