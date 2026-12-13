@@ -79,6 +79,7 @@ fun PanelSheet(
     onClose: () -> Unit,
     onBack: (() -> Unit)? = null,
     maxFraction: Float = 0.65f,
+    scrollModifier: Modifier? = null,
     /** Takes the title's place on the sheet's first page (the page menu's site, say). */
     header: (@Composable RowScope.() -> Unit)? = null,
     accessory: @Composable RowScope.() -> Unit = {},
@@ -158,7 +159,7 @@ fun PanelSheet(
                     }
                 }
                 Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter).padding(bottom = Space.gutter + Space.md),
+                    Modifier.weight(1f, fill = false).then(scrollModifier ?: Modifier.verticalScroll(rememberScrollState())).padding(horizontal = Space.gutter).padding(bottom = Space.gutter + Space.md),
                     content = content,
                 )
             }

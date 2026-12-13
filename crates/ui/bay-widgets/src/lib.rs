@@ -19,6 +19,7 @@ mod lifted;
 mod list_layout;
 mod menu;
 pub mod palette;
+mod panel_scroll;
 pub mod text_input;
 pub mod tokens;
 mod tooltip;
@@ -40,6 +41,7 @@ pub use menu::{
 };
 #[cfg(target_os = "macos")]
 pub use menu::{PopupParent, replace_submenu};
+pub use panel_scroll::{PanelPositions, PanelScroll};
 pub use tooltip::{Tooltip, tooltip};
 pub use virtual_list::{
     VirtualList, virtual_list, virtual_list_laid_out, virtual_list_shared, visible_range,

@@ -66,6 +66,7 @@ pub type SetFlag = Rc<dyn Fn(bool, &mut App)>;
 /// What a section draws with.
 #[derive(Clone)]
 pub struct Body {
+    pub scroll: bay_widgets::PanelScroll,
     pub host: Host,
     pub window_id: String,
     pub theme: Rc<Theme>,
@@ -222,7 +223,12 @@ pub fn body(b: &Body, section: Section, cx: &mut App) -> AnyElement {
 }
 
 /// Cards in rows of the grid's columns, in a list padded so its edges (with the cells') are the grid's margin.
-fn grid(id: &str, b: &Body, cards: Vec<AnyElement>) -> AnyElement {
+fn grid(
+    id: &str,
+    b: &Body,
+    cards: Vec<AnyElement>,
+    keys: impl Iterator<Item = impl std::hash::Hash>,
+) -> AnyElement {
     let g = grid_size(f64::from(b.width), b.compact);
     let (content_x, content_top, content_bottom) = g.content;
     let (cell_x, cell_bottom) = g.cell;
@@ -243,8 +249,11 @@ fn grid(id: &str, b: &Body, cards: Vec<AnyElement>) -> AnyElement {
             .collect();
         rows.push(div().flex().children(row).into_any_element());
     }
-    div()
-        .id(SharedString::from(id.to_owned()))
+    b.scroll
+        .children(
+            SharedString::from(id.to_owned()),
+            keys.enumerate().map(|(i, key)| (i / g.columns, key)),
+        )
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -309,6 +318,7 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
+        b.scroll.clear();
         let (title, subtitle) = if b.query.is_empty() {
             (
                 "Your saved images appear here",
@@ -389,7 +399,7 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    grid("library-media", b, cards)
+    grid("library-media", b, cards, shown.iter().map(|item| &item.id))
 }
 
 fn easels(b: &Body, cx: &mut App) -> AnyElement {
@@ -403,6 +413,7 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
+        b.scroll.clear();
         let (title, subtitle) = if b.query.is_empty() {
             (
                 "Make room for your ideas",
@@ -517,7 +528,12 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    grid("library-easels", b, cards)
+    grid(
+        "library-easels",
+        b,
+        cards,
+        shown.iter().map(|item| &item.id),
+    )
 }
 
 /// The page's Spaces (SpacesSection): each space's card, its tabs that match below.
@@ -526,6 +542,7 @@ fn spaces(b: &Body, cx: &mut App) -> AnyElement {
     let form = form_colors(theme.dark);
     let entries = space_entries(b.host.store(cx), &b.query);
     if entries.is_empty() {
+        b.scroll.clear();
         return empty(
             theme,
             "No matching spaces or tabs",
@@ -658,8 +675,11 @@ fn spaces(b: &Body, cx: &mut App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    div()
-        .id("library-spaces")
+    b.scroll
+        .children(
+            "library-spaces",
+            entries.iter().map(|entry| &entry.space_id).enumerate(),
+        )
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -722,6 +742,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                 })),
         );
     if sites.is_empty() {
+        b.scroll.clear();
         let (title, subtitle) = if b.query.is_empty() {
             (
                 "No Boosts yet",
@@ -816,8 +837,14 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                 .into_any_element()
         })
         .collect();
-    div()
-        .id("library-boosts")
+    b.scroll
+        .children(
+            "library-boosts",
+            sites
+                .iter()
+                .enumerate()
+                .map(|(i, (domain, _))| (i + 1, domain)),
+        )
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -903,6 +930,7 @@ fn archive(b: &Body, cx: &mut App) -> AnyElement {
             .into_any_element()
     });
     if shown.is_empty() {
+        b.scroll.clear();
         let (title, subtitle) = if !b.query.is_empty() {
             (
                 "No matching archived tabs",
@@ -933,8 +961,14 @@ fn archive(b: &Body, cx: &mut App) -> AnyElement {
         .iter()
         .map(|entry| archive_row(b, entry, cx))
         .collect();
-    div()
-        .id("library-archive")
+    b.scroll
+        .children(
+            "library-archive",
+            shown
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| (i + usize::from(filters.is_some()), &entry.id)),
+        )
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()

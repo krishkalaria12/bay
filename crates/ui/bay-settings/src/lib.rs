@@ -95,6 +95,7 @@ pub struct EngineSheet {
 /// The Settings window, the request opening it, and what was asked meanwhile.
 #[derive(Default)]
 struct Registry {
+    positions: bay_widgets::PanelPositions,
     window: Option<WindowHandle<SettingsWindow>>,
     opening: bool,
     waiting: Vec<Waiting>,
@@ -1097,7 +1098,6 @@ impl Render for SettingsWindow {
         if self.rendered_pane != pane_key {
             self.space_reorder.cancel_on_exit(bay_widgets::clock::now());
             self.rendered_pane = pane_key;
-            self.scroll.set_offset(point(px(0.), px(0.)));
             self.scroll_animation = None;
             self.pane_state.recording = None;
             self.pane_state.asked_passkeys = false;
@@ -1161,6 +1161,18 @@ impl Render for SettingsWindow {
                 (_, pane) => item_of(pane).title.to_owned(),
             }
         };
+        let query = self
+            .pane_state
+            .shortcut_query
+            .as_ref()
+            .or(self.data.password_search.as_ref())
+            .map(|field| field.read(cx).text().to_owned())
+            .unwrap_or_default();
+        let position = cx.default_global::<Registry>().positions.get(
+            &self.rendered_pane,
+            (self.pane_state.shortcut_filter.id(), query),
+        );
+        self.scroll = position.handle().clone();
         self.follow_space_name(window, cx);
         self.follow_mark(window, cx);
         self.animate_scroll(window, cx);
@@ -1297,12 +1309,11 @@ impl Render for SettingsWindow {
                             ),
                     )
                     .child(
-                        div()
-                            .id("settings-pane")
+                        position
+                            .measured("settings-pane", controls::row_tops)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
                             .on_scroll(cx.listener(|this, _, _, cx| {
                                 this.scroll_animation = None;
                                 cx.notify();
