@@ -230,7 +230,11 @@ fn unique_by<T, K: std::hash::Hash + Eq>(entries: Vec<T>, key: impl Fn(&T) -> K)
 }
 
 /// Newest first, one entry per address: archiving a page again replaces its older copy.
-fn archive_tabs(archive: &[ArchivedTab], tabs: &[BrowserTab], now: i64) -> Vec<ArchivedTab> {
+pub(super) fn archive_tabs(
+    archive: &[ArchivedTab],
+    tabs: &[BrowserTab],
+    now: i64,
+) -> Vec<ArchivedTab> {
     let urls: HashSet<&str> = tabs.iter().map(|tab| tab.url.as_str()).collect();
     let ids: HashSet<&str> = tabs.iter().map(|tab| tab.id.as_str()).collect();
     let mut next: Vec<ArchivedTab> = unique_by(tabs.to_vec(), |tab| tab.url.clone())

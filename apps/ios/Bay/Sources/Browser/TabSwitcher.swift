@@ -141,12 +141,11 @@ struct TabSwitcher: View {
         .onAppear {
           if browser.opening != nil { reader.scrollTo(app.activeTabId, anchor: .center) }
         }
-        // Undo appends a new active card. An entire row may have disappeared on close,
-        // leaving the restored card underneath the switcher's bottom controls.
-        .onChange(of: tabs.map(\.id)) { [count = tabs.count, space = app.activeSpaceId] ids in
-          guard space == app.activeSpaceId, ids.count > count, ids.last == app.activeTabId else { return }
+        // Only reveal a newly restored last card. A middle insertion leaves the viewport in place.
+        .onChange(of: tabs.map(\.id)) { [count = tabs.count, last = tabs.last?.id, space = app.activeSpaceId] ids in
+          guard space == app.activeSpaceId, ids.count > count, let added = ids.last, last != added else { return }
           withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            reader.scrollTo(app.activeTabId, anchor: .center)
+            reader.scrollTo(added)
           }
         }
         }

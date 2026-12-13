@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::Action;
 use super::bookmarks::{
     BOOKMARKS_ROOT, BookmarkFolderChoice, BookmarkListing, bookmark_folders, bookmark_listing,
     bookmark_of, empty_bookmarks, folder_children, is_bookmarked,
@@ -22,6 +21,7 @@ use super::model::{
 };
 use super::parse::parse_browser_data;
 use super::types::*;
+use super::{Action, TabClose};
 use crate::js::site_host;
 
 /// The saved browsing state, in the app's documents.
@@ -57,6 +57,8 @@ pub enum StoreError {
 }
 
 struct State {
+    // Only the latest toast can undo a close. The store never owns the closed pages.
+    latest_close: std::sync::Weak<TabClose>,
     data: BrowserData,
     revision: u64,
     saved_revision: u64,
@@ -137,6 +139,14 @@ fn save_if_changed(state: &Mutex<State>, file: &Path) -> Result<(), StoreError> 
 }
 
 impl BrowserStore {
+    fn changed(&self, revision: u64) {
+        let _ = lock(&self.saver).send(());
+        let observers = lock(&self.observers).clone();
+        for observer in observers {
+            observer.changed(revision);
+        }
+    }
+
     /// The whole state, for the core's own readers (sync's adapters).
     pub(crate) fn snapshot(&self) -> BrowserData {
         lock(&self.state).data.clone()
@@ -156,6 +166,7 @@ impl BrowserStore {
         );
         let (data, outcome) = load(&file, &fallback);
         let state = Arc::new(Mutex::new(State {
+            latest_close: Default::default(),
             data,
             revision: 0,
             saved_revision: 0,
@@ -200,16 +211,64 @@ impl BrowserStore {
             let Some(next) = reduce(&state.data, &action) else {
                 return false;
             };
+            if state
+                .latest_close
+                .upgrade()
+                .is_some_and(|close| close.invalidated_by(&action))
+            {
+                state.latest_close = Default::default();
+            }
             state.data = next;
             state.revision += 1;
             state.revision
         };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
+        self.changed(revision);
         true
+    }
+
+    /// Close one Space’s cards together. Only normal pages produce an Undo handle.
+    pub fn close_tabs(
+        &self,
+        ids: Vec<String>,
+        fallback: BrowserTab,
+        archive: bool,
+        now: i64,
+    ) -> Option<Arc<TabClose>> {
+        let (close, revision) = {
+            let mut state = lock(&self.state);
+            let close = Arc::new(TabClose::apply(
+                &mut state.data,
+                &ids,
+                fallback,
+                archive,
+                now,
+            )?);
+            // Blank and private closes don't replace the current Undo toast.
+            if close.count() > 0 {
+                state.latest_close = Arc::downgrade(&close);
+            }
+            state.revision += 1;
+            (close, state.revision)
+        };
+        self.changed(revision);
+        (close.count() > 0).then_some(close)
+    }
+
+    /// Restore the original session keys in one change. A stale Undo is a no-op.
+    pub fn undo_close(&self, close: Arc<TabClose>) -> u32 {
+        let revision = {
+            let mut state = lock(&self.state);
+            if !state.latest_close.ptr_eq(&Arc::downgrade(&close))
+                || !close.restore(&mut state.data)
+            {
+                return 0;
+            }
+            state.latest_close = Default::default();
+            state.revision += 1;
+            state.revision
+        };
+        self.changed(revision);
+        close.count()
     }
 
     /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
@@ -219,6 +278,7 @@ impl BrowserStore {
             let mut state = lock(&self.state);
             let mut preferences = state.data.preferences.clone();
             preferences.hidden_elements.clear();
+            state.latest_close = Default::default();
             state.data = initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
@@ -226,11 +286,7 @@ impl BrowserStore {
             state.revision += 1;
             state.revision
         };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
+        self.changed(revision);
     }
 
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.

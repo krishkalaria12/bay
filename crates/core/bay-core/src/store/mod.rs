@@ -1,6 +1,8 @@
 //! The browser store: the browsing state, every change to it, and reading it back from disk.
 
 pub mod bookmarks;
+mod close;
+pub use close::TabClose;
 pub mod handle;
 pub mod importing;
 pub mod model;

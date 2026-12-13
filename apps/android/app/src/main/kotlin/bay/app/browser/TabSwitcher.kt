@@ -288,15 +288,16 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
             val clearOfBar = with(LocalDensity.current) { (52.dp + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
-            var lastCount by remember(app.activeSpaceId) { mutableStateOf<Int?>(null) }
+            var lastGrid by remember(app.activeSpaceId) { mutableStateOf<Pair<Int, String?>?>(null) }
             LaunchedEffect(app.activeSpaceId, tabs.size) {
-                val before = lastCount
-                lastCount = tabs.size
-                val active = app.activeTabId
-                // Undo appends an active tab. Only reveal the added card, never chase selection after a close.
-                if (before != null && (tabs.size <= before || tabs.lastOrNull()?.id != active)) return@LaunchedEffect
-                if (tabs.none { it.id == active }) return@LaunchedEffect
-                val card = snapshotFlow { browser.cardFrames[active]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
+                val before = lastGrid
+                val last = tabs.lastOrNull()?.id
+                lastGrid = tabs.size to last
+                // Preserve the viewport when a middle card returns. A last row may be under the bar.
+                if (before != null && (tabs.size <= before.first || last == before.second)) return@LaunchedEffect
+                val reveal = if (before == null) app.activeTabId else last ?: return@LaunchedEffect
+                if (tabs.none { it.id == reveal }) return@LaunchedEffect
+                val card = snapshotFlow { browser.cardFrames[reveal]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
                 val past = card.bottom - (viewport.bottom - clearOfBar)
                 if (past <= 0f) return@LaunchedEffect
                 val target = scroll.value + past.toInt()

@@ -109,6 +109,19 @@ final class AppModel: ObservableObject {
     return changed
   }
 
+  func closeTabs(_ ids: [String], fallback: BrowserTab, archive: Bool) -> TabClose? {
+    let close = store.closeTabs(ids: ids, fallback: fallback, archive: archive, now: Self.now())
+    refresh()
+    return close
+  }
+
+  func undoClose(_ close: TabClose) {
+    let count = store.undoClose(close: close)
+    guard count > 0 else { return }
+    refresh()
+    telemetry.tabsReopened(count: count, nowMs: Self.now())
+  }
+
   /// Follows a link's redirects without opening it, as the link menu will.
   func resolve(_ url: String) {
     Task { resolved = await resolveLink(http: http, url: url) ?? "no answer" }

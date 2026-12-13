@@ -34,7 +34,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you use tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you use tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",

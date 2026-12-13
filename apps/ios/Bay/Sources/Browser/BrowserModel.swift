@@ -226,6 +226,7 @@ final class BrowserModel: ObservableObject {
       next.append(id)
     }
     for (id, view) in views where !next.contains(id) {
+      view.onEvent = nil
       view.saveState()
       view.removeFromSuperview()
       views[id] = nil
@@ -349,36 +350,26 @@ final class BrowserModel: ObservableObject {
     refreshMounted()
   }
 
-  /// Closes a tab into the archive, with a toast to bring it straight back.
   func archive(_ id: String) {
-    let tab = app.allTabs.first { $0.id == id }
-    close(id)
-    guard let tab, !tab.url.isEmpty, !tab.private else { return }
-    showToast(strings.t("toast.tabArchived"), actionLabel: strings.t("toast.undo")) { [weak self] in self?.restore(id) }
+    closeCards([id], archive: true, text: strings.t("toast.tabArchived"))
   }
 
-  /// Tabs closed for good whose Undo is still up: they leave the archive once it has gone.
-  private var discarding: Set<String> = []
-
-  /// Closes a tab for good, not into the archive, with a toast to bring it straight back. It goes through the archive
-  /// for the toast's time, so Undo restores it as archiving's does, and leaves it after.
   func discard(_ id: String) {
-    let tab = app.allTabs.first { $0.id == id }
-    close(id)
-    guard let tab, !tab.url.isEmpty, !tab.private else { return }
-    discarding.insert(id)
-    showToast(strings.t("toast.tabClosed"), actionLabel: strings.t("toast.undo")) { [weak self] in
-      self?.discarding.remove(id)
-      self?.restore(id)
-    }
-    Task { [weak self] in
-      try? await Task.sleep(nanoseconds: Self.undoNanoseconds)
-      guard let self, self.discarding.remove(id) != nil else { return }
-      self.app.dispatch(.removeArchived(id: id))
+    closeCards([id], archive: false, text: strings.t("toast.tabClosed"))
+  }
+
+  private func closeCards(_ ids: [String], archive: Bool, text: String) {
+    let close = app.closeTabs(ids, fallback: Self.blankTab(spaceId: app.activeSpaceId), archive: archive)
+    for id in ids { visited[id] = nil }
+    refreshMounted()
+    guard let close else { return }
+    showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
+      self?.app.undoClose(close)
+      self?.refreshMounted()
     }
   }
 
-  /// How long a toast with Undo stays, and so how long a tab closed for good waits in the archive.
+  /// How long a toast with Undo stays.
   private static let undoNanoseconds: UInt64 = 8_000_000_000
 
   /// Takes a pin away, with a toast to put it back where it was.
@@ -895,17 +886,10 @@ final class BrowserModel: ObservableObject {
   /// Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back.
   func archiveAll() {
     let tabs = switcherTabs
-    let archived = tabs.filter { !$0.url.isEmpty && !$0.private }.map(\.id)
-    for tab in tabs { close(tab.id) }
+    let count = tabs.filter { !$0.url.isEmpty && !$0.private }.count
+    let text = count == 1 ? strings.t("toast.oneTabArchived") : strings.t("toast.tabsArchived", ["count": "\(count)"])
+    closeCards(tabs.map(\.id), archive: true, text: text)
     overlay = .none
-    guard !archived.isEmpty else { return }
-    let text = archived.count == 1 ? strings.t("toast.oneTabArchived") : strings.t("toast.tabsArchived", ["count": "\(archived.count)"])
-    showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
-      guard let self else { return }
-      for id in archived { self.restore(id) }
-      // Closing every tab left a blank one behind.
-      for tab in self.app.allTabs where tab.url.isEmpty && tab.spaceId == self.app.activeSpaceId { self.close(tab.id) }
-    }
   }
 
   /// Switches to a space: the tab it was last on (or a fresh one) becomes current.

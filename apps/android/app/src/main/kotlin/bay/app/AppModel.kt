@@ -24,6 +24,7 @@ import bay.core.PinnedSite
 import bay.core.StoreObserver
 import bay.core.SyncObserver
 import bay.core.SyncView
+import bay.core.TabClose
 import bay.core.resolveLink
 import bay.engine.Engine
 import bay.engine.MediaControl
@@ -163,6 +164,16 @@ class AppModel(context: Context, barTitle: String) {
      * page took the window's compositor from the link's for a frame, which left the link's page blank.
      */
     fun dispatch(action: Action): Boolean = store.dispatch(action).also { changed -> if (changed) refresh() }
+
+    fun closeTabs(ids: List<String>, fallback: BrowserTab, archive: Boolean): TabClose? =
+        store.closeTabs(ids, fallback, archive, now()).also { refresh() }
+
+    fun undoClose(close: TabClose) {
+        val count = store.undoClose(close)
+        if (count == 0u) return
+        refresh()
+        telemetry.tabsReopened(count, now())
+    }
 
     /** Saves at once: as the app leaves the foreground. */
     fun flush() {

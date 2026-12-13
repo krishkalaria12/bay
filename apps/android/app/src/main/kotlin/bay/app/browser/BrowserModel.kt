@@ -364,6 +364,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
         views.keys.filter { it !in next }.forEach { id ->
             views.remove(id)?.let { view ->
+                view.onEvent = null
                 view.saveState()
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.dispose()
@@ -519,33 +520,17 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         refreshMounted()
     }
 
-    /** Closes a tab into the archive, with a toast to bring it straight back. */
-    fun archive(id: String) {
-        val tab = app.allTabs.firstOrNull { it.id == id }
-        close(id)
-        if (tab == null || tab.url.isEmpty() || tab.private) return
-        showToast(strings.t("toast.tabArchived"), strings.t("toast.undo")) { restore(id) }
-    }
+    fun archive(id: String) = closeCards(listOf(id), archive = true, text = strings.t("toast.tabArchived"))
 
-    /** Tabs closed for good whose Undo is still up: they leave the archive once it has gone. */
-    private val discarding = HashSet<String>()
+    fun discard(id: String) = closeCards(listOf(id), archive = false, text = strings.t("toast.tabClosed"))
 
-    /**
-     * Closes a tab for good, not into the archive, with a toast to bring it straight back. It goes through the archive
-     * for the toast's time, so Undo restores it as archiving's does, and leaves it after.
-     */
-    fun discard(id: String) {
-        val tab = app.allTabs.firstOrNull { it.id == id }
-        close(id)
-        if (tab == null || tab.url.isEmpty() || tab.private) return
-        discarding += id
-        showToast(strings.t("toast.tabClosed"), strings.t("toast.undo")) {
-            discarding -= id
-            restore(id)
-        }
-        scope.launch {
-            delay(DISCARD_UNDO_MS)
-            if (discarding.remove(id)) app.dispatch(Action.RemoveArchived(id))
+    private fun closeCards(ids: List<String>, archive: Boolean, text: String) {
+        val close = app.closeTabs(ids, blankTab(app.activeSpaceId), archive)
+        ids.forEach { visited.remove(it) }
+        refreshMounted()
+        if (close != null) showToast(text, strings.t("toast.undo")) {
+            app.undoClose(close)
+            refreshMounted()
         }
     }
 
@@ -604,7 +589,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         toast = message
         toastTimer?.cancel()
         toastTimer = scope.launch {
-            delay(if (message.notice) 4_000 else if (message.action == null) 2_500 else DISCARD_UNDO_MS)
+            delay(if (message.notice) 4_000 else if (message.action == null) 2_500 else UNDO_MS)
             if (toast?.id == message.id) toast = null
         }
     }
@@ -871,16 +856,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back. */
     fun archiveAll() {
         val tabs = switcherTabs
-        val archived = tabs.filter { it.url.isNotEmpty() && !it.private }.map { it.id }
-        tabs.forEach { close(it.id) }
+        val count = tabs.count { it.url.isNotEmpty() && !it.private }
+        val text = if (count == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "$count"))
+        closeCards(tabs.map { it.id }, archive = true, text = text)
         overlay = Overlay.NONE
-        if (archived.isEmpty()) return
-        val text = if (archived.size == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "${archived.size}"))
-        showToast(text, strings.t("toast.undo")) {
-            archived.forEach(::restore)
-            // Closing every tab left a blank one behind.
-            app.allTabs.filter { it.url.isEmpty() && it.spaceId == app.activeSpaceId }.forEach { close(it.id) }
-        }
     }
 
     /** Switches to a space: the tab it was last on (or a fresh one) becomes current. */
@@ -1747,8 +1726,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         /** A settled download's toast stays this long. */
         private const val DOWNLOAD_TOAST_MS = 6_000L
 
-        /** How long a toast with Undo stays, and so how long a tab closed for good waits in the archive. */
-        private const val DISCARD_UNDO_MS = 8_000L
+        /** How long a toast with Undo stays. */
+        private const val UNDO_MS = 8_000L
 
         fun blankTab(spaceId: String, url: String = "", privately: Boolean = false): BrowserTab {
             val now = AppModel.now()

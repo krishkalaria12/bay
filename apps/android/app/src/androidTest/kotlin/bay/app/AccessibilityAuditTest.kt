@@ -1,10 +1,14 @@
 package bay.app
 
 import android.view.View
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
@@ -51,6 +55,24 @@ class AccessibilityAuditTest {
         val row = tag("suggestion-0").getUnclippedBoundsInRoot()
         val sheet = tag("search-sheet").getUnclippedBoundsInRoot()
         assertEquals(8f, (sheet.bottom - row.bottom).value, 1f)
+    }
+
+    @Test
+    fun dismissTabAndUndo() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-tabs")
+        tag("bar-tabs").performClick()
+        await("tab-switcher-settings")
+        val selected = rule.onAllNodes(isSelected(), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+            .single { it.startsWith("tab-card-") }
+        tag(selected.replace("tab-card-", "tab-close-")).performClick()
+        await("toast-action")
+        tag("toast-action").performClick()
+        await(selected)
+        tag(selected).assertIsSelected()
     }
 
     @Test
