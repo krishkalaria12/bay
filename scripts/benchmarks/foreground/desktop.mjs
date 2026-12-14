@@ -54,21 +54,37 @@ async function frames(app, url, scroll = false, start = Date.now()) {
   }
 }
 
+const closingOrRestored = (block) => block.key.startsWith("t:") && block.key !== "t:a";
+
+export async function traceTransition(ask, scenario, action) {
+  await ask({ app: "windowParity", do: "trace" });
+  await ask(action);
+  // The shell can acknowledge the command before GPUI gets its first render.
+  // Keep the whole trace and wait for presentation to finish before the next action.
+  await sleep(350);
+  for (const deadline = Date.now() + 3000; Date.now() < deadline; await sleep(50)) {
+    const { frames } = await ask({ app: "windowParity" });
+    const rendered = frames.filter((f) => f.window === "w1");
+    if (scenario === "sidebar") {
+      if (rendered.findLast((f) => Number.isFinite(f.dock))?.dock === 0) return rendered;
+    } else {
+      const row = rendered.findLast((f) => f.kind === "rows");
+      if (!row) continue;
+      const target = row.blocks.find(closingOrRestored);
+      if (scenario === "close" ? !target || target.height === 0 : target?.alpha === 1) return rendered;
+    }
+  }
+  assert.fail("GPUI did not finish rendering " + scenario);
+}
+
 // Measure GPUI's actual rendered slots and retained closing row, independently of page rAF.
 async function transitions(ask) {
-  async function trace(action) {
-    await ask({ app: "windowParity", do: "trace" });
-    await ask(action);
-    await sleep(350);
-    const { frames } = await ask({ app: "windowParity" });
-    return frames.filter((f) => f.window === "w1");
-  }
   const results = [];
   for (const [scenario, action] of [
     ["close", { run: "closeTab", args: { id: "b" } }],
     ["undo", { app: "menu", id: "reopenClosedTab" }],
   ]) {
-    const rendered = await trace(action);
+    const rendered = await traceTransition(ask, scenario, action);
     const view = rendered.find((f) => Number.isFinite(f.dock));
     const rows = rendered.filter((f) => f.kind === "rows");
     const state = (await ask({ get: "windows" }))[0];
@@ -77,7 +93,7 @@ async function transitions(ask) {
     const rowsStart = rows[0].at;
     const frames = rows.map(({ at, blocks, rows, listTop, scrollY }) => {
       const other = rows.find((row) => row.key === "t:a");
-      const target = blocks.find((block) => block.key.startsWith("t:") && block.key !== "t:a");
+      const target = blocks.find(closingOrRestored);
       const y = listTop + scrollY + other.y;
       const previous = blocks.find((block) => block.key === "t:a");
       const top = y + other.height + previous.gap + (target?.lead ?? 0);
@@ -93,7 +109,7 @@ async function transitions(ask) {
     });
     results.push({ scenario, reducedMotion: view.reduced, frames });
   }
-  const dock = (await trace({ run: "toggleSidebar" })).filter((frame) => Number.isFinite(frame.dock));
+  const dock = (await traceTransition(ask, "sidebar", { run: "toggleSidebar" })).filter((frame) => Number.isFinite(frame.dock));
   assert(dock.length, "No desktop sidebar renders");
   results.push({
     scenario: "sidebar",

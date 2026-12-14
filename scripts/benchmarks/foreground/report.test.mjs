@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { seed } from "./desktop.mjs";
+import { seed, traceTransition } from "./desktop.mjs";
 import { report } from "./report.mjs";
 import { checkMotion } from "./motion.mjs";
 
@@ -196,4 +196,17 @@ test("the phone collector reconstructs long Android records and rejects a lost c
   lines.splice(1, 1);
   writeFileSync(log, lines.join("\n"));
   assert.throws(collect, /Missing or duplicate log chunk/);
+});
+
+test("a delayed GPUI close keeps the entire trace through the terminal render", async () => {
+  const retained = { window: "w1", kind: "rows", blocks: [{ key: "t:b", height: 36, alpha: 0.97 }] };
+  const settled = { window: "w1", kind: "rows", blocks: [] };
+  let polls = 0;
+  const ask = async (command) => {
+    if (command.do === "trace" || command.run === "closeTab") return;
+    assert.equal(command.app, "windowParity");
+    return { frames: ++polls === 1 ? [retained] : [retained, settled] };
+  };
+  assert.deepEqual(await traceTransition(ask, "close", { run: "closeTab" }), [retained, settled]);
+  assert.equal(polls, 2);
 });
