@@ -129,6 +129,11 @@ struct Mounted {
 #[derive(Default)]
 pub struct Pages {
     mounted: HashMap<String, Mounted>,
+    /// Initial navigations admitted in the background, by tab and timeout.
+    /// Waiting work stays in the store so a close, redirect or move cannot leave a stale request.
+    background: HashMap<String, f64>,
+    waiting: bool,
+    pub system: crate::lifecycle::System,
     /// Whether Chromium is currently throttling pages, independent of the saved preference.
     pub battery_saver_active: bool,
     /// Pages handed off, by tab, with the profile and engine they're of.
@@ -144,6 +149,19 @@ struct Wanted<'a> {
 }
 
 impl Pages {
+    /// A hung page cannot hold up a batch indefinitely, even when the engine goes quiet.
+    pub fn background_due(&self) -> Option<f64> {
+        if self.waiting {
+            self.background.values().copied().min_by(f64::total_cmp)
+        } else {
+            None
+        }
+    }
+
+    pub fn loading_in_background(&self, id: &str) -> bool {
+        self.background.contains_key(id)
+    }
+
     /// The window a tab's view is in.
     pub fn window_of(&self, tab_id: &str) -> Option<&str> {
         self.mounted.get(tab_id).map(|m| m.window_id.as_str())
@@ -304,18 +322,45 @@ impl Pages {
             });
         }
 
+        let shown = crate::lifecycle::shown_tabs(b);
+        let now = b.now();
+        self.waiting = false;
+        self.background.retain(|id, deadline| {
+            *deadline > now && self.mounted.contains_key(id) && !shown.contains(id)
+        });
+        let limit = self.system.background_limit();
+        let mut admit = |id: &str| {
+            if shown.contains(id) {
+                return true;
+            }
+            if self.background.len() >= limit && !self.background.contains_key(id) {
+                self.waiting = true;
+                return false;
+            }
+            self.background.insert(id.to_owned(), now + 20_000.);
+            true
+        };
+
         let mut new: Vec<(&str, &Wanted<'_>)> = wanted
             .iter()
             .filter(|(id, _)| !self.mounted.contains_key(**id))
             .map(|(&id, w)| (id, w))
             .collect();
-        // Made in the order the tabs were: views keep a stable order among the window's (TabPageCard's sort).
+        // Start shown panes first, then admit the oldest waiting background tabs in stable order.
         new.sort_by(|a, b2| {
             let at = |id: &str| b.tabs.get(id).map_or(0.0, |t| t.created_at.0);
-            at(a.0).total_cmp(&at(b2.0)).then_with(|| a.0.cmp(b2.0))
+            shown
+                .contains(b2.0)
+                .cmp(&shown.contains(a.0))
+                .then_with(|| at(a.0).total_cmp(&at(b2.0)))
+                .then_with(|| a.0.cmp(b2.0))
         });
         for (tab_id, w) in new {
             let t = &b.tabs[tab_id];
+            // Adopted and transferred pages are already running and can carry a live POST.
+            if t.adopt_id.is_none() && !self.handed_off.contains_key(tab_id) && !admit(tab_id) {
+                continue;
+            }
             let url = t
                 .navigation
                 .as_ref()
@@ -362,7 +407,9 @@ impl Pages {
             let Some(t) = b.tabs.get(tab_id.as_str()) else {
                 continue;
             };
-            if let Some(n) = t.navigation.as_ref().filter(|n| Some(n.seq) != m.seq) {
+            if let Some(n) = t.navigation.as_ref().filter(|n| Some(n.seq) != m.seq)
+                && admit(tab_id)
+            {
                 m.seq = Some(n.seq);
                 m.pending = Some(n.url.clone());
                 ops.push(PageOp::Load {
@@ -432,6 +479,15 @@ impl Pages {
     ) -> Change {
         if !b.tabs.contains_key(tab_id) {
             return Change::Nothing;
+        }
+        if matches!(
+            event,
+            PageEvent::LoadError { .. }
+                | PageEvent::DownloadNavigation { .. }
+                | PageEvent::Crashed
+                | PageEvent::Discarded { .. }
+        ) {
+            self.background.remove(tab_id);
         }
         match event {
             PageEvent::Navigation(n) => self.navigated(b, tab_id, n),
@@ -628,6 +684,9 @@ impl Pages {
             );
             return;
         }
+        if !n.is_loading {
+            self.background.remove(tab_id);
+        }
         self.clear_pending(tab_id);
         let live = LivePatch {
             is_loading: Some(n.is_loading),
@@ -655,7 +714,7 @@ impl Pages {
         {
             facts.blocked_page = None;
         }
-        if facts.crashed && !is_blank(&url) {
+        if facts.crashed && n.is_loading && !is_blank(&url) {
             facts.crashed = false;
         }
     }

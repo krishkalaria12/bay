@@ -118,7 +118,7 @@ fn pending_automatic_sleep_rechecks_keep_awake_protection() {
     );
     b.update_settings([("awakeSites".into(), serde_json::json!(["0.com"]))]);
     assert!(!sleep_allowed(&b, id, true, Pressure::Normal));
-    assert!(sleep_allowed(&b, id, true, Pressure::Critical));
+    assert!(!sleep_allowed(&b, id, true, Pressure::Critical));
     assert!(sleep_allowed(&b, id, false, Pressure::Normal));
     b.pin_tabs(std::slice::from_ref(id), true);
     assert!(!sleep_allowed(&b, id, true, Pressure::Critical));
@@ -136,4 +136,77 @@ fn idle_time_counts_only_while_the_app_is_in_front() {
     assert_eq!(life.active_clock(1000.), 10.);
     life.set_active(true, 1000.);
     assert_eq!(life.active_clock(1005.), 15.);
+}
+
+#[test]
+fn protection_survives_pressure_and_ends_on_close() {
+    let (mut b, _, tabs) = setup();
+    let mut life = Lifecycle::new(0.);
+    life.system.pressure = Pressure::Critical;
+    life.kept_awake.insert(tabs[0].clone());
+    b.update_settings([("awakeSites".into(), serde_json::json!(["1.com"]))]);
+    b.downloads.push(
+        serde_json::from_value(serde_json::json!({
+            "id":"file", "state":"downloading", "tabUrl":b.tabs[&tabs[2]].url,
+        }))
+        .unwrap(),
+    );
+    life.track_shown(&b, &tabs, 0.);
+    assert_eq!(keep_alive_reason(&b, &tabs[2]), Some("downloading"));
+    assert_eq!(life.candidates(&b, &tabs[..4], 1.), vec![tabs[3].clone()]);
+    b.close_tab(&tabs[0]);
+    life.track_shown(&b, &tabs[1..], 2.);
+    assert!(life.kept_awake.is_empty());
+}
+
+#[test]
+fn sleep_queue_serializes_discards_and_ignores_late_answers() {
+    let mut q = bay_runtime::lifecycle::SleepQueue::default();
+    for id in ["a", "b", "c", "d"] {
+        q.push(id, true);
+    }
+    let (_, _, ticket) = q.next(0.).unwrap();
+    assert!(q.next(1.).is_none());
+    q.cancel("b"); // shown while queued
+    q.push("c", false); // a manual action upgrades the waiting request
+    assert!(q.current("a", ticket));
+    q.cancel("a"); // engine confirmed release
+    let (next, automatic, expired) = q.next(2.).unwrap();
+    assert_eq!(next, "c");
+    assert!(!automatic);
+    assert!(!q.current("a", ticket));
+    assert!(q.next(100.).is_none());
+    assert_eq!(q.next(6_000.).unwrap().0, "d");
+    assert!(!q.current("c", expired));
+}
+
+#[test]
+fn renderer_retry_requires_safe_state_and_an_actual_frame_of_the_same_document() {
+    let mut r = bay_runtime::renderer::Recovery::default();
+    let url = "https://example.com/";
+    assert!(!r.start(0., url, None), "unknown method or POST");
+    assert!(!r.start(0., url, Some("https://other.example/")));
+    assert!(!r.start(0., "chrome://crash", Some("chrome://crash")));
+    r.navigate();
+    assert!(r.start(0., url, Some(url)));
+    assert!(!r.probe(url, false, 1), "late report from previous load");
+    assert!(!r.probe(url, true, 2));
+    assert!(r.probe(url, false, 2));
+    assert!(!r.drawn(250., 1));
+    assert!(r.drawn(300., 2));
+    assert!(r.deadline().is_none());
+    assert!(r.start(500., url, Some(url)));
+    assert!(!r.start(600., url, Some(url)), "bounded retry window");
+    r.navigate();
+    assert!(r.start(60_001., url, Some(url)));
+    assert!(!r.probe(url, true, 3));
+    assert!(r.probe(url, false, 3));
+    assert!(!r.drawn(80_000., 3), "stalled turn has expired");
+    assert!(r.retry_stalled(80_000., url));
+    assert!(!r.retry_stalled(90_000., url));
+    assert!(r.deadline().is_none());
+    r.navigate();
+    assert!(r.start(130_000., url, Some(url)));
+    assert!(!r.probe("https://other.example/", true, 4));
+    assert!(r.deadline().is_none());
 }

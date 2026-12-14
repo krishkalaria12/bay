@@ -12,6 +12,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "bay/core/nn_page_channel.h"
 #include "bay/core/nn_telemetry.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
@@ -368,6 +369,7 @@ void TabObserver::PrimaryMainFrameRenderProcessGone(
   Emit("onCrashed", base::DictValue()
                         .Set("status", static_cast<int>(status))
                         .Set("reason", CrashReason(status))
+                        .Set("retryUrl", nncore::RendererRetryURL(web_contents()))
                         .Set("code", web_contents()->GetCrashedErrorCode()));
 }
 void TabObserver::OnRendererUnresponsive(content::RenderProcessHost* process) {

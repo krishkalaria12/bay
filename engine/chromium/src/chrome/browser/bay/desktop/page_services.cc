@@ -467,9 +467,23 @@ bool DispatchNavigation(content::WebContents* contents, const std::string& comma
     contents->SetAudioMuted(Boolean(params, 0));
   else if (command == "close" || command == "closeNow")
     contents->ClosePage();
-  else if (command == "executeJavaScript" || command == "execute" ||
-           command == "evaluateJavaScript" || command == "evaluate" ||
-           command == "evaluateWithGesture") {
+  else if (command == "evaluate") {
+    // PageView::evaluate uses the same post("result", json) contract as
+    // NNCore. Running the source as a raw DevTools expression loses replies,
+    // including delayed animation-frame and sleep checks.
+    nncore::PageChannel::GetOrCreate(contents)->Evaluate(
+        Text(params, 0), false,
+        base::BindOnce(
+            [](PageResponse callback, const std::optional<std::string>& answer) {
+              std::move(callback).Run(
+                  answer ? Success(base::Value(*answer))
+                         : Failure("Page did not answer"));
+            },
+            std::move(callback)));
+    return true;
+  } else if (command == "executeJavaScript" || command == "execute" ||
+             command == "evaluateJavaScript" ||
+             command == "evaluateWithGesture") {
     base::DictValue request;
     request.Set("expression", Text(params, 0));
     request.Set("returnByValue", true);
