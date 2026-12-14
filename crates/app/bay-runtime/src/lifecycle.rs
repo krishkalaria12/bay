@@ -11,7 +11,7 @@ use bay_state::Browser;
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
 pub const CLEAN_UP_EVERY_MS: f64 = 30. * 60. * 1000.;
 /// Hidden tabs past the most recent few are frozen (lossless, instant-resume) after this wall-clock wait.
-pub const FREEZE_AFTER_MS: f64 = 10_000.;
+pub const FREEZE_AFTER_MS: f64 = 13_000.;
 pub const FREEZE_RECENT: usize = 2;
 /// How long after launch, and after each other, the recent tabs reopen.
 pub const RELOAD_SPACING_MS: f64 = 2_000.;

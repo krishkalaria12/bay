@@ -541,8 +541,11 @@ namespace {
 void AnnounceStrayTab(NNCoreTab *tab, BOOL active, int tries) {
   if (tab.closed) return;
   NSString *url = tab.url;
-  if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 20) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ AnnounceStrayTab(tab, active, tries + 1); });
+  if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 21) {
+    dispatch_block_t retry = ^{ AnnounceStrayTab(tab, active, tries + 1); };
+    if (tries == 0) dispatch_async(dispatch_get_main_queue(), retry);
+    else if (tries <= 4) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC), dispatch_get_main_queue(), retry);
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), dispatch_get_main_queue(), retry);
     return;
   }
   if (!NNCoreServices.extensionsHandler) return;
@@ -701,9 +704,15 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
 }
 
 - (void)window:(NNCoreWindow *)window didInsertTab:(NNCoreTab *)tab opener:(NNCoreTab *)opener disposition:(NSString *)disposition {
-  [NNCoreTabStrip changedInWindow:self profile:tab.profile];
-  // The app's own (a WebView opening its tab, or adopting one): the view attaches it itself.
-  if (_hostChanges > 0 || [NNCoreTabs viewForTab:tab]) return;
+  // An unadopted Chrome-created tab has no transferKey yet; NNCoreWebView::attach: will publish the
+  // strip with its real key once adopted. Skipping the premature key=null broadcast avoids waking
+  // GPUI ahead of LoadURLWithParams / OnResponseStarted.
+  const BOOL hasView = [NNCoreTabs viewForTab:tab] != nil;
+  if (_hostChanges > 0 || hasView) {
+    [NNCoreTabStrip changedInWindow:self profile:tab.profile];
+    // The app's own (a WebView opening its tab, or adopting one): the view attaches it itself.
+    return;
+  }
   // A tab Chrome made behind the current one (the bay command's background newTab) stays behind in the app too; one
   // made for a window of its own (DevTools' newWindow) gets an app window.
   const BOOL behind = [disposition isEqualToString:@"background_tab"];
@@ -719,10 +728,12 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
     if (view || !profile.offTheRecord) {
       // A view of the tab's own profile announces it. With none (a launch on the New Tab page, or only another
       // profile's pages shown, which would adopt it under their profile), the extensions module does, live.
-      if (view && [view.profile isEqualToString:nncore_host::ProfileName(profile)])
+      if (view && [view.profile isEqualToString:nncore_host::ProfileName(profile)]) {
+        if (!behind) [NNCoreWebView stageTab:tab inReferenceView:view];
         [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:placement];
-      else
+      } else {
         AnnounceStrayTab(tab, !behind, 0);
+      }
       return;
     }
     if (!(view = [NNCoreWindowController hostingViewForProfile:nil])) return;
@@ -740,19 +751,25 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
   }
   if (openerView) {
     // A page's popup, target=_blank or ⌘-click: placed by the app's opener rules.
+    if (!behind) [NNCoreWebView stageTab:tab inReferenceView:openerView];
     [openerView openedTab:tab adoptId:[NNCoreTabs offerTab:tab] disposition:nncore_host::AppDisposition(disposition)];
   } else {
     // A tab Chrome made on its own (an extension's tabs.create, a DevTools page): the app takes Chrome's place for it,
     // through a view of this window; with none (just after launch), through the extensions module, which adopts the
     // live tab rather than loading its URL again.
     NNCoreWebView *view = [self anyShownViewForProfile:tab.profile] ?: [self anyView];
-    if (view) [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:placement];
-    else AnnounceStrayTab(tab, !behind, 0);
+    if (view) {
+      if (!behind) [NNCoreWebView stageTab:tab inReferenceView:view];
+      [view openedTab:tab adoptId:[NNCoreTabs offerTab:tab prefix:@"tab"] disposition:placement];
+    } else {
+      AnnounceStrayTab(tab, !behind, 0);
+    }
   }
 }
 
 - (void)window:(NNCoreWindow *)window didRemoveTab:(NNCoreTab *)tab {
   if (NNCoreProfile *profile = tab.profile) [NNCoreTabStrip changedInWindow:self profile:profile];
+  if (![self viewFor:tab]) [NNCoreWebView unstageTab:tab];
   [[self viewFor:tab] tabRemovedFromWindow:window];
   if (_stray || _standalone) {
     // Its last tab went to the app's windows (or its last standalone view closed): the hidden window goes too, so
@@ -781,10 +798,10 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
 
 - (void)window:(NNCoreWindow *)window didActivateTab:(NNCoreTab *)tab {
   [NNCoreTabStrip activated:tab inWindow:self];
-  [NNCoreTabStrip changedInWindow:self profile:tab.profile];
   NNCoreWebView *view = [self viewFor:tab];
   if (view) [view tabActivatedByChrome:!self.appChanging];
   else if (!self.appChanging) [NNCoreTabs noteActivation:tab];
+  if (view || _hostChanges > 0) [NNCoreTabStrip changedInWindow:self profile:tab.profile];
 }
 
 - (void)window:(NNCoreWindow *)window devToolsDidChangeForTab:(NNCoreTab *)tab view:(NSView *)devToolsView {

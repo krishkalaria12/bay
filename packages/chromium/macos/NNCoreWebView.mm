@@ -63,6 +63,24 @@ NSView *ParkingView() {
   return view;
 }
 
+const void *kStagingViewKey = &kStagingViewKey;
+
+}  // namespace
+
+// Transparent, non-hit-testing container placed behind the active pane to host a newly created foreground tab's
+// WebContentsViewCocoa during the ~10-40 ms between Chromium's didInsertTab: and the Rust store mounting its
+// NNCoreWebView. Keeps the renderer visible at viewport size with zero visual flash.
+@interface NNCoreStagingView : NSView
+@end
+
+@implementation NNCoreStagingView
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+namespace {
+
 bool SamePage(NSString *a, NSString *b) {
   auto strip = [](NSString *url) {
     NSRange hash = [url rangeOfString:@"#"];
@@ -719,13 +737,25 @@ const char kPageReportsKey = 0;
   [self adoptIntoWindow];
   if ([NNCoreTabs takeActivation:tab] && !_visible) [self tab:tab requestsActivation:@"page"];
   NSView *page = tab.view;
-  if (page.superview != self) {
-    [page removeFromSuperview];
-    [self addSubview:page];
+  NNCoreStagingView *staging = objc_getAssociatedObject(tab, kStagingViewKey);
+  const BOOL deferStagedAttach =
+      staging && page.superview == staging &&
+      (NSWidth(self.bounds) <= 0 || NSHeight(self.bounds) <= 0 || self.isHiddenOrHasHiddenAncestor);
+  if (!deferStagedAttach) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (page.superview != self) {
+      if (page.window != self.window) [page removeFromSuperview];
+      [self addSubview:page];
+    }
+    [NNCoreWebView unstageTab:tab];
+    if (NSView *devtools = tab.devToolsView) [self devToolsChanged:devtools];
+    [self layoutPage];
+    [self applyPainting];
+    [CATransaction commit];
+  } else {
+    if (NSView *devtools = tab.devToolsView) [self devToolsChanged:devtools];
   }
-  if (NSView *devtools = tab.devToolsView) [self devToolsChanged:devtools];
-  [self layoutPage];
-  [self applyPainting];
   if (_muted && [tab respondsToSelector:@selector(setMuted:)]) tab.muted = YES;
   if (_boostStyle.length && [tab respondsToSelector:@selector(setBoostStyle:)]) [tab setBoostStyle:_boostStyle];
   // Always: a tab another view had may still peek its links.
@@ -762,6 +792,7 @@ const char kPageReportsKey = 0;
   [NNCoreTabs setView:nil forTab:_tab];
   [NNCoreWebView noteShown:_tab];
   [self stashPageReports];
+  [NNCoreWebView unstageTab:_tab];
   if (_tab.view.superview == self) [_tab.view removeFromSuperview];
   [self dropDevTools];
   [self resetBlocked:NO];
@@ -864,6 +895,18 @@ const char kPageReportsKey = 0;
 // window.open makes its contents before it navigates them: wait (briefly) for the URL it is going to.
 - (void)announceOpenedTab:(NNCoreTab *)tab adoptId:(NSString *)adoptId disposition:(NSString *)disposition tries:(int)tries {
   if (tab.closed) return;
+  // A staged foreground/new-window tab is already visible at viewport size inside NNCoreStagingView.
+  // Yielding briefly lets Chromium's CFRunLoopSource process OnResponseStarted and SendCommitNavigation
+  // before GPUI's store sync and redraw run (6 ms for a new window whose open_window_sync takes ~25 ms,
+  // 3 ms for a same-window foreground tab so attach + alpha-1 still finishes well ahead of the first paint).
+  if (tries == 0 && objc_getAssociatedObject(tab, kStagingViewKey)) {
+    __weak NNCoreWebView *weakSelf = self;
+    const int64_t yieldMs = [disposition isEqualToString:@"window"] ? 6 : 3;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, yieldMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [weakSelf announceOpenedTab:tab adoptId:adoptId disposition:disposition tries:1];
+    });
+    return;
+  }
   NSString *url = tab.url;
   if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 21) {
     __weak NNCoreWebView *weakSelf = self;
@@ -898,9 +941,93 @@ const char kPageReportsKey = 0;
   [self emit:@"windowClose" payload:@{}];
 }
 
++ (void)stageTab:(NNCoreTab *)tab inReferenceView:(NNCoreWebView *)referenceView {
+  if (!tab || tab.closed || !referenceView || !referenceView.window) return;
+  if (objc_getAssociatedObject(tab, kStagingViewKey)) return;
+  if (NSWidth(referenceView.bounds) <= 0 || NSHeight(referenceView.bounds) <= 0) return;
+  NSView *host = referenceView.superview.superview ?: referenceView.window.contentView;
+  NSView *page = tab.view;
+  if (!host || !page) return;
+  const NSRect frame = [referenceView convertRect:referenceView.bounds toView:host];
+  if (NSWidth(frame) <= 0 || NSHeight(frame) <= 0) return;
+  NNCoreStagingView *staging = [[NNCoreStagingView alloc] initWithFrame:frame];
+  staging.alphaValue = 0;
+  staging.clipsToBounds = YES;
+  objc_setAssociatedObject(tab, kStagingViewKey, staging, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [page removeFromSuperview];
+  page.frame = staging.bounds;
+  page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  page.hidden = NO;
+  [staging addSubview:page];
+  NSView *relative = referenceView.superview && referenceView.superview.superview == host ? referenceView.superview : nil;
+  if (relative) [host addSubview:staging positioned:NSWindowBelow relativeTo:relative];
+  else [host addSubview:staging positioned:NSWindowBelow relativeTo:nil];
+  [CATransaction commit];
+  __weak NNCoreTab *weakTab = tab;
+  __weak NNCoreStagingView *weakStaging = staging;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    NNCoreTab *t = weakTab;
+    NNCoreStagingView *s = weakStaging;
+    if (t && s && objc_getAssociatedObject(t, kStagingViewKey) == s) [NNCoreWebView unstageTab:t];
+  });
+}
+
++ (void)unstageTab:(NNCoreTab *)tab {
+  if (!tab) return;
+  NNCoreStagingView *staging = objc_getAssociatedObject(tab, kStagingViewKey);
+  if (!staging) return;
+  objc_setAssociatedObject(tab, kStagingViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [staging removeFromSuperview];
+}
+
+- (void)attachStagedPageIfReady:(BOOL)force {
+  if (!_tab) return;
+  NSView *page = _tab.view;
+  if (!page || page.superview == self) return;
+  NNCoreStagingView *staging = objc_getAssociatedObject(_tab, kStagingViewKey);
+  if (!staging || page.superview != staging) return;
+  const BOOL ready = NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0 && !self.isHiddenOrHasHiddenAncestor;
+  if (!force && !ready) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  // When moving within the same NSWindow, skip removeFromSuperview so AppKit doesn't detach
+  // the window (viewWillMoveToWindow:nil -> WebContents::WasHidden) mid-load.
+  if (page.window != self.window) [page removeFromSuperview];
+  page.frame = self.bounds;
+  // Keep the page unhidden when transitioning out of staging while the container is ready (prepare_to_show
+  // unhides the container at alpha 0 right before show_pages sets visible = YES).
+  page.hidden = force ? !self.paints : NO;
+  [self addSubview:page];
+  if (_devtoolsView && _devtoolsView.superview == self) {
+    [_devtoolsView removeFromSuperview];
+    [self addSubview:_devtoolsView positioned:NSWindowBelow relativeTo:page];
+  }
+  [NNCoreWebView unstageTab:_tab];
+  [self layoutPage];
+  [CATransaction commit];
+}
+
+- (void)prepareForImmediateActivation {
+  if (_tab && [_tab respondsToSelector:@selector(setFrozen:)] && _tab.frozen) _tab.frozen = NO;
+  if (!_visible && self.window && _tab && _tab.view.superview == self) {
+    NSView *container = self.superview;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (container && container.hidden && NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0) {
+      container.alphaValue = 0;
+      container.hidden = NO;
+    }
+    if (_tab.view.hidden) _tab.view.hidden = NO;
+    [CATransaction commit];
+  }
+}
+
 - (void)tabActivatedByChrome:(BOOL)chromes {
   if (TraceVisibility()) NSLog(@"[nncore-vis] %@ chrome-activated tab=%d byChrome=%d", _transferKey, _tab ? (int)_tab.tabId : -1, chromes);
   if (_standalone) return;
+  if (chromes) [self prepareForImmediateActivation];
   [self emit:@"tabStrip"
       payload:@{
         @"index" : @(MAX(_tabIndex, 0)),
@@ -932,7 +1059,13 @@ const char kPageReportsKey = 0;
 
 - (void)setFrameSize:(NSSize)newSize {
   [super setFrameSize:newSize];
+  [self attachStagedPageIfReady:NO];
   [self layoutPage];
+}
+
+- (void)viewDidUnhide {
+  [super viewDidUnhide];
+  [self attachStagedPageIfReady:NO];
 }
 
 - (void)layoutPage {
@@ -953,6 +1086,7 @@ const char kPageReportsKey = 0;
 }
 
 - (void)applyPainting {
+  [self attachStagedPageIfReady:NO];
   self.alphaValue = _visible || !(_warm || _leaving) ? 1 : 0;
   const BOOL shown = self.paints;
   for (NSView *sub in self.subviews) sub.hidden = !shown;
@@ -990,6 +1124,9 @@ const char kPageReportsKey = 0;
 - (void)setVisible:(BOOL)visible {
   if (_visible == visible) return;
   _visible = visible;
+  // Initial setup before the view is attached to a window or tab (bay_shell_page_new sets visible = NO)
+  // shouldn't queue drainPainting or disturb a staged tab before show_pages runs.
+  if (!_tab && !self.window) return;
   // A page the app stops showing leaves full screen, pointer lock and keyboard lock, as on a tab switch in Chrome: the
   // app can hide one without Chrome's tab strip changing (its New Tab page, another Space). A split pane that only
   // loses focus stays shown and keeps them.
@@ -999,7 +1136,13 @@ const char kPageReportsKey = 0;
   // off from (kept warm through the drag, ContentCard) missed the commit the torn page's new window made meanwhile,
   // and the window showed an empty card for a few frames. By what's applied, not the warm prop, which the same batch
   // can clear first.
-  if (visible && self.alphaValue < 1 && _tab.view.superview == self && !_tab.view.hidden) self.alphaValue = 1;
+  if (visible && self.alphaValue < 1 && _tab.view.superview == self && !_tab.view.hidden) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.alphaValue = 1;
+    [CATransaction commit];
+  }
+  [self attachStagedPageIfReady:NO];
   // When showing a page whose container is already hidden/transparent (prepared via prepare_to_show or
   // about to be placed on GPUI's next frame), unhide Chromium's WebContentsViewCocoa synchronously so
   // WebContents::WasShown() fires immediately instead of waiting for kCFRunLoopBeforeWaiting.
@@ -1007,7 +1150,10 @@ const char kPageReportsKey = 0;
       (self.alphaValue < 1 || (self.superview && (self.superview.hidden || self.superview.alphaValue < 1)))) {
     _leaving = NO;
     _leaveGeneration++;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     [self applyPainting];
+    [CATransaction commit];
   } else {
     [self schedulePainting];
   }
@@ -2126,15 +2272,8 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   // Unfreeze and pre-unhide at alpha 0 synchronously on the activation call stack (e.g. Target.activateTarget)
   // so Chromium fires WebContents::WasShown() on the current vsync frame rather than a frame later after the
   // Rust store round-trip. GPUI's next frame brings the container to alpha 1 cleanly with no visual flash.
-  if (tab && [tab respondsToSelector:@selector(setFrozen:)] && tab.frozen) tab.frozen = NO;
-  if (!_visible && self.window && _tab == tab && _tab.view.superview == self) {
-    NSView *container = self.superview;
-    if (container && container.hidden && NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0) {
-      container.alphaValue = 0;
-      container.hidden = NO;
-    }
-    if (_tab.view.hidden) _tab.view.hidden = NO;
-  }
+  if (_tab == tab) [self prepareForImmediateActivation];
+  else if (tab && [tab respondsToSelector:@selector(setFrozen:)] && tab.frozen) tab.frozen = NO;
   [self emit:@"activateRequest" payload:@{@"reason" : reason ?: @"page"}];
 }
 

@@ -3244,12 +3244,14 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     if !host::route_window(&chrome) {
         eprintln!("bay: the window's input couldn't be routed to GPUI");
     }
-    // A window opened beside others shows once its content has drawn (Windows.swift holdUntilContent), else it shows
-    // empty, then its sidebar, then its page, for frames. The first windows at launch show at once.
-    let hold = !shell.read(cx).open.is_empty();
+    // Initial pages are already mounted and laid out on Frame #1 synchronously inside
+    // open_window_sync, so ordinary windows can show immediately with no blank flash.
+    // Only windows growing from a dragged tab need to stay hidden at alpha 0 until the
+    // grow-panel animation runs on the next frame.
     let grow = std::rc::Rc::new(std::cell::Cell::new(
         shell.update(cx, |shell, _| shell.grow_from.remove(&spec.id)),
     ));
+    let hold = grow.get().is_some();
     if hold {
         chrome.set_alpha(0.);
         let reveal = {
@@ -3268,7 +3270,6 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         };
         let again = reveal.clone();
         let _ = handle.update(cx, |_, window, _| {
-            // Initial pages are already mounted on Frame #1; one next frame reveals cleanly.
             window.on_next_frame(move |_, cx| reveal(cx));
         });
         // Content that doesn't come within the timeout shows the window anyway.
