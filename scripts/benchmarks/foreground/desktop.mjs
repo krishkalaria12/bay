@@ -127,12 +127,14 @@ async function stress(ask) {
       ids.push(await ask({ run: "newTab", args: { url, background: true } }));
     }
     await wait(() => requests.size > 0);
-    const admitted = requests.size;
-    assert(admitted <= 2 && !requests.has("/6") && !requests.has("/7"), "Batch exceeded the background budget");
+    assert(requests.size <= 2 && !requests.has("/6") && !requests.has("/7"), "Batch exceeded the background budget");
     await ask({ run: "closeTab", args: { id: ids[6] } });
     await ask({ run: "activate", args: { id: ids[7] } });
     await wait(() => requests.has("/7"));
     assert.equal((await ask({ get: "windows" }))[0].shown, ids[7]);
+    // Also count requests arriving while the foreground promotion was in flight.
+    const admitted = requests.size - 1;
+    assert(admitted <= 2, "Additional background loads started before a slot was released");
     hold = false;
     for (const response of pending) response.end(fixture);
     await wait(() => requests.size >= 7);

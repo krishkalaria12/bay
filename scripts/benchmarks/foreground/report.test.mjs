@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { seed } from "./desktop.mjs";
 import { report } from "./report.mjs";
 import { checkMotion } from "./motion.mjs";
@@ -166,4 +170,30 @@ test("last-row removal tracks neighbors across the boundary into settling", () =
   assert(checkMotion(trace).includes("neighbor jumped"));
   trace.frames.forEach((f) => (f.opacity = 1));
   assert(checkMotion(trace).includes("close did not fade out"));
+});
+
+test("the phone collector reconstructs long Android records and rejects a lost chunk", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "bay-log-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const log = join(directory, "logcat-bay.app.ForegroundTest-matchedSessions.txt");
+  const lines = [];
+  for (const scenario of ["load", "scroll", "tabs", "spaces"]) {
+    for (const row of runs([10, 11])) {
+      const id = [scenario, row.mode, row.phase, row.run].join("-");
+      const raw = JSON.stringify({ ...row, scenario, platform: "android", framesMs: Array(512).fill(16.666666667) });
+      raw.match(/.{1,3000}/g).forEach((part, i) => lines.push("I BayBenchmark: BAY_BENCH_CHUNK " + id + " " + i + " " + part));
+    }
+  }
+  const collect = () =>
+    execFileSync(process.execPath, [join(import.meta.dirname, "mobile.mjs"), "android", directory, "--binary", import.meta.filename], {
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  writeFileSync(log, lines.join("\n"));
+  const rows = JSON.parse(collect());
+  assert.equal(rows.length, 32);
+  assert.equal(rows[0].framesMs.length, 512);
+  lines.splice(1, 1);
+  writeFileSync(log, lines.join("\n"));
+  assert.throws(collect, /Missing or duplicate log chunk/);
 });

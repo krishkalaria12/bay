@@ -29,15 +29,14 @@ if (platform === "ios") {
   for (const filename of readdirSync(directory, { recursive: true })) {
     if (!/logcat-bay\.app\.(ForegroundTest|MotionTest)-.*\.txt$/.test(filename)) continue;
     for (const line of readFileSync(join(directory, filename), "utf8").split(/\r?\n/)) {
-      if (motion) {
-        const match = line.match(/BAY_MOTION (\w+) (\d+) (.*)$/);
-        if (!match) continue;
-        const [, scenario, index, chunk] = match;
-        const chunks = parts.get(scenario) ?? [];
-        assert.equal(chunks.length, Number(index), "Missing or duplicate log chunk for " + scenario);
+      const part = motion ? line.match(/BAY_MOTION (\w+) (\d+) (.*)$/) : line.match(/BAY_BENCH_CHUNK ([\w-]+) (\d+) (.*)$/);
+      if (part) {
+        const [, id, index, chunk] = part;
+        const chunks = parts.get(id) ?? [];
+        assert.equal(chunks.length, Number(index), "Missing or duplicate log chunk for " + id);
         chunks.push(chunk);
-        parts.set(scenario, chunks);
-      } else {
+        parts.set(id, chunks);
+      } else if (!motion) {
         const match = line.match(/BAY_BENCH (\{.+\})$/);
         if (match) rows.push(JSON.parse(match[1]));
       }
