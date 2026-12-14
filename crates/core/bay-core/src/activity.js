@@ -11,6 +11,23 @@ function watchPageActivity(reportActivity) {
   let away = false;
   const edits = new WeakSet();
   const sent = new WeakSet();
+  // A slow load can leave the page interactive before the host attaches. Compare
+  // existing controls with their native reset values, including implicit defaults.
+  // Contenteditable has no defaultValue, so preserve already populated editors.
+  for (const field of document.querySelectorAll('select,input[type=range],input[type=color],[contenteditable]:not([contenteditable="false"])')) {
+    if (field.hasAttribute("contenteditable")) {
+      if (field.textContent.trim()) edits.add(field);
+      continue;
+    }
+    const form = document.createElement("form");
+    const initial = field.cloneNode(true);
+    initial.removeAttribute("form");
+    form.append(initial);
+    HTMLFormElement.prototype.reset.call(form);
+    if (field.matches("select")) {
+      if (Array.from(field.options).some((option, i) => option.selected !== initial.options[i].selected)) edits.add(field);
+    } else if (field.value !== initial.value) edits.add(field);
+  }
   // The reading observer can arrive after the user has already interacted during a slow load.
   const entry = () => window.navigation?.currentEntry?.key || location.href;
   let touched;

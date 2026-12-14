@@ -11,7 +11,7 @@ const clear = { draft: false, transfer: false, call: false, pip: false, media: f
 
 function fixture(platform: "desktop" | "ios" | "android" = "android") {
   const dom = new JSDOM(
-    '<form><input type="password"><input type="file"><input type="range"><textarea>Original</textarea><div contenteditable>Existing</div></form><video></video>',
+    '<form><input type="password"><input type="file"><input type="range"><textarea>Original</textarea><div contenteditable></div></form><video></video>',
     { runScripts: "outside-only", url: "https://example.com/secret" },
   );
   const { window } = dom;
@@ -120,4 +120,25 @@ test("audible iframe playback protects a tab but a silent autoplay preview does 
   video.muted = true;
   emit(video, "volumechange");
   assert.equal(messages.at(-1)?.media, false);
+});
+
+test("late installation protects pre-existing edits without treating implicit defaults as drafts", () => {
+  for (const html of [
+    "<div contenteditable>unfinished</div>",
+    "<select><option>A</option><option>B</option></select>",
+    '<input type="range">',
+    '<input type="color">',
+  ]) {
+    const dom = new JSDOM(html, { runScripts: "outside-only" });
+    const doc = dom.window.document;
+    const field = doc.body.firstElementChild!;
+    if (field instanceof dom.window.HTMLSelectElement) field.selectedIndex = 1;
+    if (field instanceof dom.window.HTMLInputElement) field.value = field.type === "color" ? "#ffffff" : "75";
+    const source = readFileSync(new URL("../../../crates/core/bay-core/src/activity.js", import.meta.url), "utf8");
+    assert.equal(vm.runInContext(source + "\nwatchPageActivity(null); window.__bayActivity.read().draft", dom.getInternalVMContext()), true);
+    dom.window.close();
+  }
+  const { document, read } = fixture("desktop");
+  document.body.insertAdjacentHTML("beforeend", "<select><option>A</option><option>B</option></select>");
+  assert.equal(read().draft, false);
 });
