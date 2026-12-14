@@ -91,7 +91,6 @@ pnpm typecheck
 pnpm test
 pnpm lint
 pnpm fmt:check
-pnpm shaders:check
 ```
 
 ## Troubleshooting

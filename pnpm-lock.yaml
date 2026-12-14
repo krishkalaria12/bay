@@ -43,8 +43,6 @@ importers:
         specifier: 7.2.4
         version: 7.2.4
 
-  packages/shaders: {}
-
 packages:
 
   '@asamuzakjp/css-color@7.2.0':
