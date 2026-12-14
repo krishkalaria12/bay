@@ -60,3 +60,31 @@ test("a delayed mount corrects a silent viewport shift but never undoes user inp
   assert.equal(timers.size, 0);
   window.close();
 });
+
+test("viewport changes after mount are corrected until interaction or navigation", () => {
+  const { window } = new JSDOM("", { runScripts: "outside-only", pretendToBeVisual: true });
+  const viewport = new window.EventTarget();
+  Object.defineProperty(window, "visualViewport", { value: viewport });
+  Object.defineProperty(window, "scrollY", { value: 500, writable: true });
+  window.scrollTo = ((options: ScrollToOptions) => {
+    window.scrollY = options.top!;
+  }) as typeof window.scrollTo;
+  const mount = () => window.eval("(() => { const args = { mounted: true }; " + KEEP_PREVIEW_SCRIPT + " })()");
+  window.eval(KEEP_PREVIEW_SCRIPT);
+  mount();
+  window.scrollY = 450;
+  viewport.dispatchEvent(new window.Event("resize"));
+  assert.equal(window.scrollY, 500);
+  window.dispatchEvent(new window.Event("pagehide"));
+  window.scrollY = 100;
+  viewport.dispatchEvent(new window.Event("scroll"));
+  assert.equal(window.scrollY, 100);
+
+  // Input before the native layout callback also cancels the pending restoration.
+  window.eval(KEEP_PREVIEW_SCRIPT);
+  window.dispatchEvent(new window.Event("touchstart"));
+  window.scrollY = 250;
+  mount();
+  assert.equal(window.scrollY, 250);
+  window.close();
+});
