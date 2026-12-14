@@ -54,6 +54,7 @@ struct PinPanel: View {
         }
         .padding(.top, Space.lg)
       }
+      if !tab.url.isEmpty { lifecycle }
       if app.spaces.count > 1 {
         section(strings.t("pin.spaces")) {
           SpaceChips(spaces: app.spaces, chosen: tab.spaceId) { id in
@@ -102,6 +103,38 @@ struct PinPanel: View {
       }
     }
     .modifier(TabMoveConfirmation(browser: browser, inPanel: true))
+  }
+
+  private var lifecycle: some View {
+    let reason = browser.reason(for: tab)
+    let kept = browser.keptAwake.contains(tab.id)
+    let protected = ["draft", "transfer", "call", "pip", "media", "kept"].contains(reason)
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack {
+        BayText(strings.t("tabLife.\(reason)"), variant: .footnote, weight: .medium, tone: .muted)
+          .accessibilityIdentifier("tab-life-status")
+        Spacer()
+        if protected {
+          BayText(strings.t("tabLife.protected"), variant: .footnote, tone: .muted)
+        }
+      }
+      RowGroup {
+        if reason == "sleeping" {
+          ActionRow(strings.t("tabLife.wake"), testID: "tab-life-wake", icon: .play) { browser.wake(tab) }
+          RowDivider()
+        } else if reason == "warm" {
+          ActionRow(strings.t("tabLife.sleep"), testID: "tab-life-sleep", icon: .dark) { browser.sleep(tab) }
+          RowDivider()
+        }
+        ActionRow(strings.t(kept ? "tabLife.allowSleep" : "tabLife.keep"), testID: "tab-life-keep", icon: .shield) {
+          browser.toggleKeepAwake(tab)
+        }
+      }
+      if kept || protected {
+        BayText(strings.t("tabLife.help"), variant: .footnote, tone: .muted).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .padding(.top, Space.lg)
   }
 
   private func close() {

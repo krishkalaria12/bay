@@ -59,6 +59,16 @@ private struct TabGridHeight: AnimatableModifier {
   }
 }
 
+/// Drive the fade from the grid's interpolated value. A separate layer animation
+/// on a reused lazy cell can briefly restore the old alpha as it completes.
+private struct RestoredCardOpacity: AnimatableModifier {
+  nonisolated var animatableData: Double
+
+  func body(content: Content) -> some View {
+    content.opacity(animatableData)
+  }
+}
+
 /// The tab view as a space's page: its name over a wash of its colour, the pinned sites, its folders, and its tabs as
 /// a grid of cards. A sideways swipe moves to the next space, the page following the finger with the next space drawn
 /// beside it and the colours blending; past the first or last space it stretches. The bar below switches spaces too.
@@ -70,6 +80,7 @@ struct TabSwitcher: View {
   let onSettings: () -> Void
   @StateObject private var cardDrag = TabDrop()
   @State private var shift: CGFloat = 0
+  @State private var revealedCards: [String: UUID]?
   @State private var viewportHeight: CGFloat = 0
   @State private var previewAnchor: CGFloat = 0
   @State private var folderFrames: [String: CGRect] = [:]
@@ -157,6 +168,7 @@ struct TabSwitcher: View {
         .onPreferenceChange(FolderFrames.self) { folderFrames = $0 }
         // Opened from a page, on that page's card, so the page has its card to shrink into.
         .onAppear {
+          revealedCards = browser.restoredCards
           if let saved = browser.pinPreviewReturn, saved.space == app.activeSpaceId {
             browser.pinPreviewReturn = nil
             reader.scrollTo("folder-" + saved.folder, anchor: UnitPoint(x: 0.5, y: saved.anchor))
@@ -167,10 +179,25 @@ struct TabSwitcher: View {
         // A middle insertion leaves the current viewport alone. When the last row returns, reveal
         // its entire height, including the bottom controls, after the grid has committed its layout.
         .onChange(of: browser.restoredCards) { restored in
-          guard let last = browser.switcherTabs.last?.id, let key = restored[last] else { return }
+          guard let last = browser.switcherTabs.last?.id, let key = restored[last] else {
+            revealedCards = restored
+            return
+          }
           DispatchQueue.main.async {
-            guard browser.restoredCards[last] == key, browser.switcherTabs.last?.id == last else { return }
-            reader.scrollTo(GridAnchor.bottom, anchor: .bottom)
+            guard browser.restoredCards[last] == key else { return }
+            guard browser.switcherTabs.last?.id == last else {
+              revealedCards = restored
+              return
+            }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+              reader.scrollTo(GridAnchor.bottom, anchor: .bottom)
+            }
+            // The card can fade in once its preview has cleared the edge. Keep
+            // this independent of the grid animation and ignore superseded Undo.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+              guard browser.restoredCards[last] == key else { return }
+              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { revealedCards = restored }
+            }
           }
         }
         }
@@ -263,11 +290,16 @@ struct TabSwitcher: View {
     ) {
       ForEach(items) { item in
         if let tab = item.tab {
+          let restored = browser.restoredCards[tab.id]
+          let revealLast = !reduceMotion && tab.id == tabs.last?.id && restored != nil
+          let waiting = revealLast && revealedCards != nil && revealedCards?[tab.id] != restored
           TabCard(tab: tab, index: item.index, count: tabs.count, width: width, height: height,
                   active: tab.id == app.activeTabId, browser: browser,
                   groupColor: item.group.map { spaceColor($0.color) }, cardDrag: cardDrag)
             .id(browser.restoredCards[tab.id]?.uuidString ?? tab.id)
-            .transition(.opacity)
+            .transition(revealLast ? .asymmetric(insertion: .identity, removal: .opacity) : .opacity)
+            .modifier(RestoredCardOpacity(animatableData: waiting ? 0 : 1))
+            .allowsHitTesting(!waiting)
         } else if let group = item.group {
           TabGroupStack(browser: browser, group: group, width: width, height: height, targeted: cardDrag.target == .group(group.id))
             .id(item.id)
@@ -276,7 +308,7 @@ struct TabSwitcher: View {
       }
     }
     .modifier(TabGridHeight(rows: (items.count + Self.columns - 1) / Self.columns, cardHeight: height))
-    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: items.map(\.id))
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: items.map(\.id))
   }
 
   private var pinMenu: some View {
@@ -1043,6 +1075,13 @@ private struct TabCard: View {
         .modifier(TabSelectAction(tab: tab, title: title, browser: browser) { dismiss(archive: true) })
         .modifier(MoveToSpaceActions(tab: tab, browser: browser))
         .accessibilityIdentifier("tab-card-\(index)")
+        #if BAY_LAB
+        .background {
+          if (12...14).contains(index) {
+            MotionProbe(name: "card-\(index)") { [weak browser] in browser?.overlay = .none }
+          }
+        }
+        #endif
         // While the page shrinks into this card, or grows out of it, the page is the card.
         .opacity(browser.opening?.id == tab.id || browser.zoom?.tab.id == tab.id ? 0 : 1)
         if selecting {

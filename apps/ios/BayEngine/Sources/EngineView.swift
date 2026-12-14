@@ -54,8 +54,6 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
   /// A saved page came back, so `initialUrl` must not load over it.
   private var restoredState = false
-  /// Automatic reloads after the system kills a page's renderer (one, then the error screen).
-  private var rendererReloads = 0
   /// The page's image long-press watcher (B13) reports `{ type: "image" }`: `ready` once armed, then one report per
   /// bare-image press, so WebKit's own image menu can be kept down while Bay's menu answers.
   private var imageMenuReady = false
@@ -110,6 +108,12 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     didSet {
       webView.accessibilityElementsHidden = !isActive
       if !isActive { saveState() }
+      if isActive && deferredLoss {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.isActive, self.deferredLoss else { return }
+          self.rendererLost()
+        }
+      }
       updateHandoff()
     }
   }
@@ -210,6 +214,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   private func applyScriptlets(for url: URL) {
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
+    controller.addUserScript(WKUserScript(source: "(async () => {\n\(PageScript.watchActivity.source())\n})();",
+      injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
     controller.addUserScript(WKUserScript(source: Self.failedLoadScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
     controller.addUserScript(WKUserScript(source: PageScript.imageBackdrop.source(), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     guard let script = BayContentBlocker.shared.scriptlets(for: url) else { return }
@@ -237,6 +243,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     webView.scrollView.refreshControl = pullToRefreshEnabled ? refreshControl : nil
     // Page scripts run in this isolated world (see evaluate), so only they can post to the app.
     webView.configuration.userContentController.add(messageProxy, contentWorld: .defaultClient, name: "bay")
+    webView.configuration.userContentController.add(messageProxy, contentWorld: .defaultClient, name: "bayActivity")
     // What failed to load on the page, for the blocked count (C2); from every frame.
     webView.configuration.userContentController.add(blockedProxy, contentWorld: .defaultClient, name: "bayBlocked")
     // Clip page contents at the viewport, leaving the refresh drop free to reach the status strip.
@@ -244,6 +251,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     addSubview(webView)
     addSubview(refreshDrop)
     observations = [
+      webView.observe(\.cameraCaptureState, options: [.new]) { [weak self] _, _ in self?.emit(.activityChanged) },
+      webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] _, _ in self?.emit(.activityChanged) },
       webView.observe(\.url, options: [.new]) { [weak self] _, _ in self?.emitState() },
       webView.observe(\.title, options: [.new]) { [weak self] _, _ in self?.emitState() },
       webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, _ in self?.emitState() },
@@ -255,6 +264,11 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   private func replaceWebView() {
+    cancelRecovery()
+    frames.removeAll()
+    safeToRetry = false
+    nextRequestSafe = false
+    webView.configuration.userContentController.removeScriptMessageHandler(forName: "bayActivity", contentWorld: .defaultClient)
     cancelPageRequests()
     endRefresh()
     observations = []
@@ -278,6 +292,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   deinit {
     pendingScroll?.cancel()
+    recoveryTimer?.cancel()
+    drawCheck?.cancel()
     cancelPageRequests()
   }
 
@@ -290,6 +306,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Opens an HTTP(S) address; completion and failures arrive as events.
   public func load(_ address: String) throws {
     guard let url = URL(string: address), isWebURL(url) else { throw EngineError.invalidAddress }
+    cancelRecovery()
     cancelPageRequests()
     startedLoading = true
     webView.load(URLRequest(url: url))
@@ -325,9 +342,16 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     restoredState = true
   }
 
+  /// An in-memory handoff from a sleeping private tab in this same session.
+  public func restorePrivateHistory(_ state: Any) {
+    guard isPrivate, !startedLoading else { return }
+    webView.interactionState = state
+    restoredState = true
+  }
+
   /// Saves the page state for `stateKey` now (B6); private tabs leave nothing behind.
   public func saveState() {
-    guard !isPrivate, let key = stateKey, let state = webView.interactionState else { return }
+    guard !isPrivate, recoveryToken == nil, !needsReload, !deferredLoss, let key = stateKey, let state = webView.interactionState else { return }
     BayEngineTabStates.save(state, key: key, profile: profile)
   }
 
@@ -356,6 +380,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   fileprivate func receive(_ message: WKScriptMessage) {
+    if message.name == "bayActivity" { return reportActivity(message) }
     guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
     if let image = imageMessage(text) {
       // `ready` says the watcher is armed on this document; anything with a source is one long press.
@@ -376,19 +401,30 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func stop() {
+    if recoveryToken != nil || deferredLoss {
+      deferredLoss = false
+      applyRecovery(recovery.lost(safe: false, now: uptime))
+    }
     webView.stopLoading()
     endRefresh()
   }
 
   public func goBack() {
+    cancelRecovery()
     webView.goBack()
   }
 
   public func goForward() {
+    cancelRecovery()
     webView.goForward()
   }
 
   public func reload() {
+    if needsReload, let address = webView.url?.absoluteString {
+      try? load(address)
+      return
+    }
+    cancelRecovery()
     webView.reload()
   }
 
@@ -661,6 +697,10 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
         webView.load(URLRequest(url: replacement))
         return
       }
+      let request = navigationAction.request
+      nextRequestSafe = request.httpMethod == "GET" && request.httpBody == nil && request.httpBodyStream == nil
+        && navigationAction.navigationType != .formSubmitted && navigationAction.navigationType != .formResubmitted
+      if !nextRequestSafe { safeToRetry = false }
       applyContentRules(for: url)
       applyScriptlets(for: url)
     }
@@ -700,6 +740,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// The navigation never finishes as a page: the view stays on the page it started from, or none.
   private func navigationBecameDownload() {
+    emit(.activityChanged)
     if webView.backForwardList.currentItem == nil { firstNavigationBecameDownload = true }
     emitState()
   }
@@ -885,12 +926,21 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// A finished load is worth keeping: history, scroll position and form text go to the tab's state file (B6).
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    rendererReloads = 0
     saveState()
+  }
+
+  public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    guard webView === self.webView, navigation !== recoveryNavigation else { return }
+    cancelRecovery()
   }
 
   /// A new page: nothing blocked on it yet (C2).
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    guard webView === self.webView else { return }
+    frames.removeAll()
+    safeToRetry = nextRequestSafe
+    if let navigation { verifyDraw(navigation) }
+    emit(.activityChanged)
     blockedRequests = []
     emit(.blockedCount(0))
   }
@@ -898,7 +948,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   private func emitError(_ error: Error) {
     endRefresh()
     let nativeError = error as NSError
-    guard nativeError.code != NSURLErrorCancelled else { return }
+    guard recoveryToken == nil, !needsReload, !deferredLoss, nativeError.code != NSURLErrorCancelled else { return }
     // 102: the response became a download. 204: a media file is playing in its own document. Neither is a failure.
     if nativeError.domain == "WebKitErrorDomain" && [102, 204].contains(nativeError.code) { return }
     emit(.failure(NavigationFailure(
@@ -908,16 +958,167 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     )))
   }
 
-  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    endRefresh()
-    // The system killed the page to reclaim memory; reopen it once before showing the error screen (B6).
-    if rendererReloads < 1, webView.url != nil {
-      rendererReloads += 1
-      webView.reload()
+  // MARK: Document activity
+
+  /// Only flags from Bay's isolated world cross the bridge. Each frame owns its
+  /// report, so an idle child frame cannot clear an edit in another document.
+  private struct Activity: OptionSet {
+    let rawValue: Int
+    static let draft = Activity(rawValue: 1)
+    static let transfer = Activity(rawValue: 2)
+    static let call = Activity(rawValue: 4)
+    static let pip = Activity(rawValue: 8)
+    static let media = Activity(rawValue: 16)
+  }
+
+  private var frames: [String: Activity] = [:]
+  public var hasDraft: Bool { frames.values.contains { $0.contains(.draft) } }
+  public var hasTransfer: Bool { frames.values.contains { $0.contains(.transfer) } || BayDownloads.shared.hasTransfer(in: webView) }
+  public var hasCall: Bool {
+    webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none || frames.values.contains { $0.contains(.call) }
+  }
+  public var hasPlayingMedia: Bool { frames.values.contains { $0.contains(.media) } }
+  public var hasPictureInPicture: Bool { frames.values.contains { $0.contains(.pip) } }
+
+  private func reportActivity(_ message: WKScriptMessage) {
+    guard message.webView === webView, let report = message.body as? [String: Any],
+          let frame = report["frame"] as? String else { return }
+    var flags: Activity = []
+    if report["draft"] as? Bool == true { flags.insert(.draft) }
+    if report["transfer"] as? Bool == true { flags.insert(.transfer) }
+    if report["call"] as? Bool == true { flags.insert(.call) }
+    if report["pip"] as? Bool == true { flags.insert(.pip) }
+    if report["media"] as? Bool == true { flags.insert(.media) }
+    if report["submit"] as? Bool == true { safeToRetry = false }
+    guard frames[frame, default: []] != flags else { return }
+    frames[frame] = flags.isEmpty ? nil : flags
+    emit(.activityChanged)
+  }
+
+  // MARK: Renderer recovery
+
+  private let recovery = RendererRecovery()
+  private var recoveryNavigation: WKNavigation?
+  private var recoveryToken: Int64?
+  private var recoveryTimer: Task<Void, Never>?
+  private var drawCheck: Task<Void, Never>?
+  private var deferredLoss = false
+  private var needsReload = false
+  private var safeToRetry = false
+  private var nextRequestSafe = false
+
+  private var uptime: Int64 { Int64(CACurrentMediaTime() * 1000) }
+
+  private func cancelRecovery() {
+    recovery.navigate()
+    recoveryTimer?.cancel()
+    drawCheck?.cancel()
+    recoveryNavigation = nil
+    if recoveryToken != nil || deferredLoss || needsReload {
+      recoveryToken = nil
+      deferredLoss = false
+      needsReload = false
+      emit(.renderer(.cancelled))
+    }
+  }
+
+  private func rendererLost() {
+    // WebKit may reclaim several hidden pages together. Do not reload them all
+    // behind the foreground page or run a draw watchdog on an invisible view.
+    if !isActive && !needsReload {
+      recoveryTimer?.cancel()
+      drawCheck?.cancel()
+      recoveryNavigation = nil
+      deferredLoss = true
+      emit(.renderer(.recovering))
       return
     }
-    emit(.failure(NavigationFailure(url: webView.url?.absoluteString ?? "", code: "renderer-terminated",
-                                    message: "The page stopped responding. Reload to try again.")))
+    deferredLoss = false
+    let safe = safeToRetry && !hasDraft && !hasTransfer && webView.url.map(isWebURL) == true
+    applyRecovery(recovery.lost(safe: safe, now: uptime))
+  }
+
+  private func applyRecovery(_ step: RendererStep) {
+    guard step.action != .ignore else { return }
+    recoveryTimer?.cancel()
+    switch step.action {
+    case .retry, .wait:
+      if step.action == .retry {
+        drawCheck?.cancel()
+        // A new GET cannot replay a POST, including one buried in restored history.
+        guard safeToRetry, !hasDraft, !hasTransfer, let url = webView.url, isWebURL(url) else {
+          applyRecovery(recovery.lost(safe: false, now: uptime))
+          return
+        }
+        recoveryToken = step.token
+        emit(.renderer(.recovering))
+        recoveryNavigation = webView.load(URLRequest(url: url))
+      }
+      recoveryTimer = Task { [weak self] in
+        do { try await Task.sleep(nanoseconds: UInt64(step.delayMs) * 1_000_000) } catch { return }
+        guard let self, self.recoveryToken == step.token else { return }
+        if !self.isActive {
+          self.deferredLoss = true
+          self.drawCheck?.cancel()
+          return
+        }
+        self.applyRecovery(self.recovery.check(token: step.token, drew: false, now: self.uptime))
+      }
+    case .recovered:
+      recoveryToken = nil
+      recoveryNavigation = nil
+      emit(.renderer(.recovered))
+    case .reload:
+      drawCheck?.cancel()
+      recoveryToken = nil
+      recoveryNavigation = nil
+      webView.stopLoading()
+      guard !needsReload else { return }
+      needsReload = true
+      emit(.renderer(.stopped))
+    case .ignore: break
+    }
+  }
+
+  /// didFinish and estimatedProgress can both succeed for a white, stalled page.
+  /// Require a composited thumbnail with visible contrast from the replacement
+  /// document. The watchdog runs independently if the snapshot itself stalls.
+  private func verifyDraw(_ navigation: WKNavigation) {
+    guard navigation === recoveryNavigation, let token = recoveryToken else { return }
+    drawCheck?.cancel()
+    drawCheck = Task { [weak self, weak navigation] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+        guard let self, self.recoveryToken == token, self.recoveryNavigation === navigation else { return }
+        guard self.isActive, !self.webView.bounds.isEmpty else { continue }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 96
+        config.afterScreenUpdates = true
+        guard let image = try? await self.webView.takeSnapshot(configuration: config).cgImage,
+              !Task.isCancelled, self.recoveryToken == token, self.recoveryNavigation === navigation,
+              Self.hasVisibleContent(image) else { continue }
+        self.applyRecovery(self.recovery.check(token: token, drew: true, now: self.uptime))
+        return
+      }
+    }
+  }
+
+  private static func hasVisibleContent(_ image: CGImage) -> Bool {
+    let side = 64
+    var bytes = [UInt8](repeating: 0, count: side * side)
+    return bytes.withUnsafeMutableBytes { buffer in
+      guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+        bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+      guard let min = buffer.min(), let max = buffer.max() else { return false }
+      return max - min >= 8
+    }
+  }
+
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard webView === self.webView else { return }
+    endRefresh()
+    rendererLost()
   }
 }
 

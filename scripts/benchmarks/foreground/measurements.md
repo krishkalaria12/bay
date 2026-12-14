@@ -55,6 +55,6 @@ iPhone19,2 · 27.0 · 60 Hz · 2 paired runs · `d526dd2857541a98`
 | tabs | warm | 16.67 | 16.67 | 16.67 | 18.33 | 442.1 |
 | spaces | warm | 16.67 | 16.67 | 16.67 | 18.33 | 442.3 |
 
-The iOS simulator kept a 16.67 ms p95 for both scroll, tab and Space passes. In a separate four-page pressure test, the burst control reached four concurrent captures and added 99.0 MiB to peak app RSS. Serial capture reached one concurrent capture and added 28.6 MiB. This is one controlled comparison of snapshot strategies. The operating system may still reclaim protected pages.
+The iOS simulator kept a 16.67 ms p95 for both scroll, tab and Space passes. In two four-page pressure tests, the burst control reached four concurrent captures and added 99.0 MiB and 83.8 MiB to peak app RSS. Serial capture held concurrency to one and added 28.6 MiB and 33.7 MiB in the corresponding runs. The operating system may still reclaim protected pages.
 
 Both phone runs used debug builds. Each phone passed the last-row close, Undo, interrupted fade and single-result keyboard checks. Native motion runs here used 60 Hz and normal motion. Synthetic traces also cover higher refresh rates, reduced motion and reversed exits.

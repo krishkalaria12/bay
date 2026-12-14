@@ -15,6 +15,9 @@ struct BayApp: App {
   @Environment(\.scenePhase) private var scenePhase
 
   init() {
+    #if BAY_LAB
+    ForegroundLab.seed()
+    #endif
     let strings = Strings()
     let model = AppModel(barTitle: strings.t("sync.bar"))
     _strings = StateObject(wrappedValue: strings)
@@ -24,10 +27,26 @@ struct BayApp: App {
     _settings = StateObject(wrappedValue: SettingsModel(app: model, browser: browser, strings: strings))
   }
 
+  @ViewBuilder private var content: some View {
+    #if BAY_LAB
+    if let mode = ForegroundLab.mode {
+      ForegroundRun(browser: browser, mode: mode, onSettings: settings.open)
+    } else {
+      browserScreen
+    }
+    #else
+    browserScreen
+    #endif
+  }
+
+  private var browserScreen: some View {
+    BrowserScreen(browser: browser, onSettings: settings.open, onChecks: { showsChecks = true })
+  }
+
   var body: some Scene {
     WindowGroup {
       ZStack {
-        BrowserScreen(browser: browser, onSettings: settings.open, onChecks: { showsChecks = true })
+        content
           .accessibilityHidden(settings.visible || welcome != nil)
         if settings.visible {
           SettingsScreen(settings: settings).transition(.move(edge: .bottom))
@@ -57,6 +76,9 @@ struct BayApp: App {
       switch phase {
       case .active:
         PrivacyShield.hide()
+        #if BAY_LAB
+        if ForegroundLab.seeded { return }
+        #endif
         model.startSyncing()
         model.refreshBangs()
         if launched { cameBack() }
