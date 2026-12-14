@@ -93,21 +93,38 @@ enum BayEngineTabStates {
     return directory.appendingPathComponent("\(key).state")
   }
 
-  static func save(_ state: Any, key: String) {
+  /// A tab ID survives a move. Never give WebKit a history or form archive from another Space.
+  private struct SavedPage: Codable {
+    let profile: String
+    let interaction: Data
+  }
+
+  static func discard(key: String) {
+    guard let file = file(for: key) else { return }
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  static func save(_ state: Any, key: String, profile: String) {
     guard let file = file(for: key) else { return }
     do {
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       // WebKit's state is its own opaque archive, so secure coding can't be required to read it back.
-      let data = try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: false)
+      let interaction = try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: false)
+      let data = try PropertyListEncoder().encode(SavedPage(profile: profile, interaction: interaction))
       try data.write(to: file, options: .atomic)
     } catch {
       NSLog("BayEngineTabStates: couldn't save %@: %@", key, error.localizedDescription)
     }
   }
 
-  static func load(key: String) -> Any? {
+  static func load(key: String, profile: String) -> Any? {
     guard let file = file(for: key), let data = try? Data(contentsOf: file) else { return nil }
-    return try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(data)
+    // A pre-profile archive cannot prove ownership. The tab still opens its saved URL.
+    guard let page = try? PropertyListDecoder().decode(SavedPage.self, from: data), page.profile == profile else {
+      discard(key: key)
+      return nil
+    }
+    return try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(page.interaction)
   }
 
   /// Deletes states whose tab ids aren't in `keep`. Recent files stay: their tab may not have been told yet.

@@ -14,6 +14,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case imageBackdrop = "image-backdrop"
   case inspect
   case keepPreview = "keep-preview"
+  case linkActivation = "link-activation"
   case markdown
   case openReader = "open-reader"
   case pageColor = "page-color"
