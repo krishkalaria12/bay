@@ -21,13 +21,18 @@ struct SiteSettingsPanel: View {
   @State private var page = Page.main
 
   @State private var removal: BrowserModel.SiteRemoval?
-  private enum Page { case main, font, blocking, repair }
+  private enum Page { case main, font, blocking, repair, routes }
 
   var body: some View {
     switch page {
     case .main: main
     case .font: fontChoices
     case .blocking: blockingChoices
+    case .routes:
+      if browser.activeTab?.private == false, let domain = linkDomain(url: browser.activeUrl) {
+        SpaceRoutes(domain: domain, back: { page = .main }, close: { browser.panel = nil })
+          .onChange(of: browser.activeUrl) { _ in page = .main }
+      } else { main }
     case .repair:
       repairChoices
         .onChange(of: browser.activeUrl) { _ in page = .main; removal = nil }
@@ -67,6 +72,13 @@ struct SiteSettingsPanel: View {
         }
         if isWebUrl(value: url) {
           RowGroup {
+            if browser.activeTab?.private == false, linkDomain(url: url) != nil {
+              let target = app.store.spaceRoute(url: url, privately: false)?.spaceId
+              let name = app.spaces.first { $0.id == target }.map { spaceName($0, strings) }
+              ActionRow(strings.t("routes.title"), testID: "site-routes", icon: .tabs,
+                        value: name ?? strings.t("routes.current"), chevron: true) { page = .routes }
+              RowDivider()
+            }
             ActionRow(strings.t("site.repair"), testID: "site-repair", icon: .reload, chevron: true) { page = .repair }
           }
         }

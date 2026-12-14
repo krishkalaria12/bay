@@ -45,6 +45,8 @@ final class AppModel: ObservableObject {
   /// The space's pinned pages: Essentials and rows.
   @Published private(set) var pinBadges: [String: PinBadge] = [:]
   @Published private(set) var pins: [PinnedSite] = []
+  private(set) var tabGroups: [TabGroup] = []
+  private(set) var pinTabs: [String: String] = [:]
   /// The space's folders of pinned rows.
   @Published private(set) var folders: [BrowserFolder] = []
   /// The space's latest history, newest first, for the start page.
@@ -277,6 +279,8 @@ final class AppModel: ObservableObject {
     blocker?.follow(preferences)
     downloads = store.downloads()
     pins = store.pinnedSites(spaceId: activeSpaceId)
+    tabGroups = store.tabGroups(spaceId: activeSpaceId)
+    pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
     pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
     folders = store.folders(spaceId: activeSpaceId)
     recentHistory = store.history(spaceId: activeSpaceId, query: "", offset: 0, limit: 24)
@@ -285,7 +289,15 @@ final class AppModel: ObservableObject {
     if icons.count < favicons.count { iconFetcher.forgetDropped() }
     favicons = icons
     revision = seen
-    allTabs = store.tabs()
+    let updatedTabs = store.tabs()
+    // A move (including Undo) can change the profile of a sleeping page with no EngineView.
+    if !allTabs.elementsEqual(updatedTabs, by: { $0.id == $1.id && $0.spaceId == $1.spaceId }) {
+      let previous = allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
+      for tab in updatedTabs {
+        if let space = previous[tab.id], space != tab.spaceId { Engine.discardTabState(tab.id) }
+      }
+    }
+    allTabs = updatedTabs
     let hasPrivate = allTabs.contains { $0.private }
     if hasPrivate != privateSession {
       privateSession = hasPrivate
