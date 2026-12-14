@@ -772,10 +772,12 @@ fn footer(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     // The Library button (LibraryButton.tsx) where the Downloads button was.
+    let bounce = view.library_bounce();
     let downloads = crate::library::library_button(
         &crate::library_host::host(&view.shell),
         &view.id,
         theme,
+        bounce,
         cx,
     )
     .absolute()

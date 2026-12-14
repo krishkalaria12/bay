@@ -55,6 +55,7 @@
         "import_opened": "number",
         "extensions_opened": "number",
         "downloads_opened": "number",
+        "download_flights": "number",
         "media_toggled": "number",
         "bookmarks_added": "number",
         "groups_created": "number",
