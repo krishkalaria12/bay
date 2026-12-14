@@ -268,7 +268,6 @@ impl OnboardingView {
         let intro = logic::intro_music_muted(
             host.data_dir().as_ref().and_then(read_saved).as_deref(),
             state.step,
-            bay_platform::capabilities::CURRENT.mac_integration,
             reduced,
         )
         .map(|muted| intro::Intro::new(state.session, muted));
@@ -286,10 +285,19 @@ impl OnboardingView {
     }
 
     fn finish_intro(&mut self, cx: &mut Context<Self>) {
-        if self.intro.take().is_some() {
+        if self.end_intro(cx) {
             save(self.host.data_dir(), serde_json::json!({"introSeen": true}));
             cx.notify();
         }
+    }
+
+    /// Drops the intro and its sweep's last frame; false when there was none.
+    fn end_intro(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(intro) = self.intro.take() else {
+            return false;
+        };
+        intro.release(cx);
+        true
     }
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -325,7 +333,7 @@ impl OnboardingView {
             self.host.data_dir(),
             serde_json::json!({"completedAt": now()}),
         );
-        self.intro = None;
+        self.end_intro(cx);
         if self.handoff.background {
             keep_import(
                 self.handoff.flow.clone(),

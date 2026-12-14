@@ -11,10 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FRAMEWORK: &str = "Chromium Framework";
-const SYSTEM_FRAMEWORKS: [&str; 14] = [
+const SYSTEM_FRAMEWORKS: [&str; 13] = [
     "AppKit",
     "AVFoundation",
-    "MetalKit",
     "AuthenticationServices",
     "Carbon",
     "EventKit",
@@ -30,14 +29,11 @@ const SYSTEM_FRAMEWORKS: [&str; 14] = [
 
 /// The Swift the library compiles from packages/, besides everything in swift/. Their services are registered in
 /// swift/Registry.swift.
-const SHARED_SWIFT: [&str; 22] = [
+const SHARED_SWIFT: [&str; 19] = [
     "desktop/macos/AskPage.swift",
     "desktop/macos/DockTile.swift",
     "desktop/macos/DockSelectionView.swift",
     "desktop/macos/IntroMusic.swift",
-    "shaders/macos/MetalSurface.swift",
-    "shaders/macos/PowerUpView.swift",
-    "shaders/macos/WindowBackdropView.swift",
     "desktop/macos/LocalFileAccess.swift",
     "desktop/macos/Notifications.swift",
     "desktop/macos/OpenURLInbox.swift",

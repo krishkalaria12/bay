@@ -150,13 +150,8 @@ impl Onboarding {
 pub const POSTCARD_LINES: usize = 8;
 
 /// Returns the saved mute preference when the intro should play, or None to skip it.
-pub fn intro_music_muted(
-    saved: Option<&str>,
-    step: Step,
-    supported: bool,
-    reduced: bool,
-) -> Option<bool> {
-    if !supported || reduced || step != FIRST_STEP {
+pub fn intro_music_muted(saved: Option<&str>, step: Step, reduced: bool) -> Option<bool> {
+    if reduced || step != FIRST_STEP {
         return None;
     }
     let doc = saved
@@ -611,19 +606,15 @@ mod tests {
     #[test]
     fn intro_plays_once_and_respects_motion_and_music_preferences() {
         let music = r#"{"introMusicMuted":true}"#;
+        assert_eq!(intro_music_muted(None, FIRST_STEP, false), Some(false));
         assert_eq!(
-            intro_music_muted(None, FIRST_STEP, true, false),
-            Some(false)
-        );
-        assert_eq!(
-            intro_music_muted(Some(music), FIRST_STEP, true, false),
+            intro_music_muted(Some(music), FIRST_STEP, false),
             Some(true)
         );
-        assert_eq!(intro_music_muted(Some(music), FIRST_STEP, true, true), None);
-        assert_eq!(intro_music_muted(None, FIRST_STEP, false, false), None);
-        assert_eq!(intro_music_muted(None, Step::Search, true, false), None);
+        assert_eq!(intro_music_muted(Some(music), FIRST_STEP, true), None);
+        assert_eq!(intro_music_muted(None, Step::Search, false), None);
         assert_eq!(
-            intro_music_muted(Some(r#"{"introSeen":true}"#), FIRST_STEP, true, false),
+            intro_music_muted(Some(r#"{"introSeen":true}"#), FIRST_STEP, false),
             None
         );
     }

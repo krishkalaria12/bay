@@ -3,7 +3,6 @@
 // packages/desktop/macos/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView,
 // with its events sent on as JSON.
 #import <AppKit/AppKit.h>
-#import <MetalKit/MetalKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
