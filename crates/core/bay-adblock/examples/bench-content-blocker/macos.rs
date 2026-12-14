@@ -1,8 +1,3 @@
-//! Offline macOS C ABI benchmark. Build the release library before running this example.
-//!
-//! cargo rustc --release --locked --lib --crate-type cdylib --manifest-path crates/core/bay-adblock/Cargo.toml
-//! cargo run --release --locked --manifest-path crates/core/bay-adblock/Cargo.toml --example bench-content-blocker -- [options]
-
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -68,7 +63,6 @@ type Body = unsafe extern "C" fn(
 ) -> *mut u8;
 type BytesFree = unsafe extern "C" fn(*mut u8, usize);
 
-#[cfg_attr(target_os = "linux", link(name = "dl"))]
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -81,7 +75,7 @@ struct Library(*mut c_void);
 impl Library {
     fn open(path: &Path) -> Result<Self> {
         let path = CString::new(path.as_os_str().as_encoded_bytes())?;
-        // RTLD_NOW is 2 on macOS and Linux. Symbols are resolved against this handle only.
+        // RTLD_NOW is 2 on macOS. Symbols are resolved against this handle only.
         let handle = unsafe { dlopen(path.as_ptr(), 2) };
         if handle.is_null() {
             return Err(Self::error().into());
@@ -183,7 +177,6 @@ impl Drop for OwnedBlocker<'_> {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn sha256(bytes: &[u8]) -> Result<String> {
     #[link(name = "System")]
     unsafe extern "C" {
@@ -193,11 +186,6 @@ fn sha256(bytes: &[u8]) -> Result<String> {
     let mut digest = [0; 32];
     unsafe { CC_SHA256(bytes.as_ptr().cast(), length, digest.as_mut_ptr()) };
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn sha256(_: &[u8]) -> Result<String> {
-    Err("this benchmark uses macOS CommonCrypto for SHA-256".into())
 }
 
 struct Options {
@@ -577,7 +565,7 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn main() {
+pub fn main() {
     if let Err(error) = run() {
         eprintln!("bench-content-blocker: {error}");
         std::process::exit(1);
