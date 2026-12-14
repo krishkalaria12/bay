@@ -50,8 +50,10 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private var pendingLoad: String? = null
   private var pendingInitial: String? = null
   private var wasLoading = false
-  /** Automatic reloads after the system kills a page's renderer (one, then the error screen). */
-  private var rendererReloads = 0
+  private var monitor: PageMonitor? = null
+  val work: PageWork get() = monitor?.work ?: PageWork()
+  val interrupted: Boolean get() = monitor?.interrupted == true
+  val documentToken: Any? get() = monitor?.document
   private var nextRequest = 0
   private val pendingDialogs = mutableMapOf<String, Int>()
   private val pendingAuth = mutableMapOf<String, Int>()
@@ -137,9 +139,15 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       tab?.view?.importantForAccessibility = accessibility()
       if (value) lastActive = this
       // The tab on screen draws: it takes the window's one compositor from the tab that had it.
-      if (value && !was) takeSurface()
+      if (value && !was) {
+        takeSurface()
+        monitor?.activated()
+      }
       // Leaving the screen is a good moment to save (B6): the tab may be the next one unmounted for memory.
-      if (!value) saveState()
+      if (was && !value) {
+        saveState()
+        checkFrames()
+      }
     }
 
   /**
@@ -240,6 +248,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       tab?.setForceDark(value)
     }
 
+  /** Private history lasts only until this private tab closes. It never enters the file-backed store. */
+  var privateHistory: String? = null
+
+  fun takePrivateHistory(): String? =
+    if (isPrivate && !disposed && !interrupted) tab?.saveState() else null
+
   /** The tab's saved state (B6): its tab id, or null for private tabs. */
   var stateKey: String? = null
     set(value) {
@@ -285,6 +299,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     val session = if (tabIsPrivate) BayEngineBackend.acquirePrivateProfile() else BayEngineBackend.profileFor(profile)
     val created = BayTab(activity, session, client)
     tab = created
+    monitor = PageMonitor(created, { isActive }, ::emit)
     created.view.importantForAccessibility = accessibility()
     created.setDesktopMode(desktopMode)
     created.setForceDark(forceDark)
@@ -307,6 +322,10 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private fun destroyTab() {
     val closing = tab ?: return
     gestures.cancel()
+    // Sleeping another tab must not dismiss the visible page's system file picker.
+    if (monitor?.picking == true) BayFileChooser.cancelPending()
+    monitor?.dispose()
+    monitor = null
     tab = null
     removeView(closing.view)
     closing.destroy()
@@ -328,6 +347,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       emitState(pending = address)
       return
     }
+    monitor?.navigate()
     cancelPageRequests()
     // Use the same query policy as Copy and Share, even on older engine builds.
     val target = bay.core.cleanUrl(address)
@@ -355,18 +375,28 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   fun goBack() {
+    if (tab?.canGoBack() != true) return
+    monitor?.navigate()
     tab?.goBack()
   }
 
   fun goForward() {
+    if (tab?.canGoForward() != true) return
+    monitor?.navigate()
     tab?.goForward()
   }
 
   fun reload() {
+    if (interrupted) {
+      tab?.url?.takeIf { isWebUrl(Uri.parse(it)) }?.let(::load)
+      return
+    }
+    monitor?.navigate()
     tab?.reload()
   }
 
   fun reloadWithoutCache() {
+    monitor?.navigate()
     tab?.webContents?.navigationController?.reloadBypassingCache(true)
   }
 
@@ -385,6 +415,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /** Downloads `url` as this page would load it, with its cookies; false without a page to do it. */
   fun download(url: String): Boolean {
     val current = tab ?: return false
+    emit(EngineEvent.Download(url))
     current.download(url)
     return true
   }
@@ -394,13 +425,16 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /** Includes cross-origin entries, even after Chromium rebuilds the back/forward list. */
   val historyIndex: Int get() = tab?.webContents?.navigationController?.lastCommittedEntryIndex ?: -1
 
-  /** Restores the tab's back/forward history from its state file, before its first load. */
+  /** Restores the tab's back/forward history before its first load. */
   private fun restoreState() {
-    if (isPrivate) return
-    val key = stateKey ?: return
     val current = tab ?: return
-    val bytes = BayEngineTabStates.load(context, key, profile) ?: return
-    if (!current.restoreState(String(bytes, Charsets.UTF_8))) return
+    val state = if (isPrivate) {
+      privateHistory.also { privateHistory = null } ?: return
+    } else {
+      val bytes = BayEngineTabStates.load(context, stateKey ?: return, profile) ?: return
+      String(bytes, Charsets.UTF_8)
+    }
+    if (!current.restoreState(state)) return
     startedLoading = true
     restoredState = true
     emitState()
@@ -408,7 +442,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   /** Saves the page state for `stateKey` now; private tabs leave nothing behind. */
   fun saveState() {
-    if (disposed || isPrivate) return
+    if (disposed || isPrivate || interrupted) return
     val key = stateKey ?: return
     val state = tab?.saveState() ?: return
     BayEngineTabStates.save(context, key, profile, state.toByteArray(Charsets.UTF_8))
@@ -423,6 +457,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   /** A JPEG of the page in the app cache, as a file URI, or null before the page has drawn. */
   suspend fun snapshot(): String? = suspendCoroutine { snapshot(it.asPromise()) }
+
+  fun checkFrames(done: (Boolean) -> Unit = {}) {
+    if (disposed || isLinkPreview) return done(false)
+    val observer = monitor ?: return done(false)
+    observer.checkFrames({ PageScript.WATCH_ACTIVITY.source(context) }, done)
+  }
 
   /** Runs a page script (the body of an async function) in Bay's isolated world; answers with its result as JSON. */
   suspend fun evaluate(script: String): String = suspendCoroutine { evaluate(script, it.asPromise()) }
@@ -538,8 +578,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       return
     }
     BayFileChooser.cancelPending()
+    monitor?.filePicker(true)
     BayFileChooser.setPending { uris ->
-      if (tab === current) current.answerFileChooser(request, filesJson(uris.orEmpty()))
+      if (tab === current) {
+        monitor?.filePicker(false)
+        current.answerFileChooser(request, filesJson(uris.orEmpty()))
+      }
     }
     val types = acceptTypes.split(',').map { it.trim().lowercase() }.mapNotNull { accept ->
       when {
@@ -615,9 +659,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       val loading = tab?.isLoading == true
       gestures.loadingChanged(loading)
       if (wasLoading && !loading) {
-        rendererReloads = 0
         // A finished load is worth keeping, so a relaunch or a remounted tab gets its history back (B6).
         saveState()
+        checkFrames()
       }
       wasLoading = loading
       emitState()
@@ -636,6 +680,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
         BayEngineBackend.refusePreviewDownload(url, profile, tabIsPrivate)
         return
       }
+      if (!blank) emit(EngineEvent.Download(url))
       // The navigation became a download (BayDownloader shows it). A tab that had no page yet goes back to the
       // start page instead of keeping the file's address and downloading it again when it's restored.
       if (blank) {
@@ -646,7 +691,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
     override fun onPageMessage(json: String) {
-      if (!disposed) emit(EngineEvent.PageMessage(json))
+      if (disposed) return
+      if (json.startsWith("{\"type\":\"activity\"")) monitor?.report(json)
+      else emit(EngineEvent.PageMessage(json))
     }
 
     override fun onNewWindow(url: String, userGesture: Boolean) {
@@ -727,15 +774,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
     override fun onRendererGone(crashed: Boolean) {
       gestures.abortRefresh()
-      val url = tab?.url.orEmpty()
-      // The system killed the page to reclaim memory; reopen it once before showing the error screen (B6).
-      if (!crashed && rendererReloads < 1 && url.isNotEmpty()) {
-        rendererReloads += 1
-        tab?.reload()
-        return
-      }
-      emitState()
-      emit(EngineEvent.Failure(url, "renderer-terminated", "The page stopped responding. Reload to try again."))
+      monitor?.lost()
     }
 
     override fun onScroll(offsetY: Float, deltaY: Float) {
@@ -822,10 +861,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     cancelPageRequests()
     disposed = true
     hideFullscreen()
-    if (!isLinkPreview) BayFileChooser.cancelPending()
     destroyTab()
     live.remove(this)
-    if (isLinkPreview && isSuspended) return
+    if (!isActive) {
+      if (lastActive === this) lastActive = null
+      return
+    }
     // A page shown over the tab (a link's preview) gives the window's compositor back to the tab on screen.
     val onScreen = live.lastOrNull { it.isActive && it.tab != null }
     if (lastActive === this) lastActive = onScreen
