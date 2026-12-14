@@ -2,7 +2,7 @@
 
 Run the same fixture with minimal and full controls. Keep raw measurements outside the checkout so a later build can use them as a reference. Use the same device, display settings, power mode, engine and build configuration for both runs. Use optimized builds for release decisions.
 
-For iOS and Android, see the [phone lab](mobile.md).
+For iOS and Android, see the [phone lab](mobile.md). The [initial measurements](measurements.md) include device details, observed budgets and comparison limits.
 
 ## Desktop
 

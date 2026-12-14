@@ -6,7 +6,7 @@ Run the commands from the repository root with one emulator or simulator. Keep t
 
 ## iPhone simulator
 
-Set `UDID` to the simulator identifier. Tuist reads the lab flag at project generation. Regenerate the default project afterwards.
+Set `UDID` to the booted simulator identifier. Disconnect the simulated hardware keyboard so the software keyboard appears. The sheet test measures the first result against UIKit’s keyboard layout guide, which includes the suggestion strip above the keys. Tuist reads the lab flag at project generation. Regenerate the default project afterwards.
 
 ```sh
 out=$(mktemp -d)
@@ -55,7 +55,7 @@ node scripts/benchmarks/foreground/report.mjs "$out/android.json" "$out/android-
 
 ## What the tests measure
 
-Both apps use the real page host in both modes. Full mode adds the normal browser UI. Two matched repetitions alternate mode order. A cold pass is the first sequence in a fresh browser session. A warm pass repeats it with the same engine and views. This measures interaction cost, not process startup. The runner navigates to a fresh local path, scrolls 1,536 CSS pixels, activates the other tab, then switches Spaces. It checks the active page and scroll position before accepting samples. The clocks are CADisplayLink on iOS and Choreographer on Android. They measure main-thread frame cadence, not GPU presentation time. Memory samples are app-process RSS on iOS and PSS on Android. They exclude some renderer allocations and are never shown as per-tab estimates.
+Both apps use the real page host in both modes. Full mode adds the normal browser UI. Two matched repetitions alternate mode order. A cold pass is the first sequence in a fresh browser session. A warm pass repeats it with the same engine and views. This measures interaction cost after startup. The runner navigates to a fresh local path, scrolls 1,536 CSS pixels, activates the other tab, then switches Spaces. It checks the active page and scroll position before accepting samples. The clocks are CADisplayLink on iOS and Choreographer on Android. They measure main-thread frame cadence. GPU presentation time is outside the measurement. Memory samples are app-process RSS on iOS and PSS on Android. They exclude some renderer allocations and are never shown as per-tab estimates.
 
 The collector hashes the tested binaries and rejects missing, duplicate or unmatched samples. Run the [shared report](README.md) with `--baseline` for the corresponding reference. A single set of lab runs establishes a local baseline only. Debug emulators cannot qualify a release for physical devices.
 
