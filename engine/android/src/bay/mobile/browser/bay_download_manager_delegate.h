@@ -5,6 +5,7 @@
 #define BAY_MOBILE_BROWSER_BAY_DOWNLOAD_MANAGER_DELEGATE_H_
 
 #include <map>
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
@@ -38,6 +39,15 @@ class BayDownloadManagerDelegate : public content::DownloadManagerDelegate, publ
 
   // content::DownloadManagerDelegate:
   void Shutdown() override;
+  void CheckDownloadAllowed(const content::WebContents::Getter& web_contents_getter,
+                            const GURL& url,
+                            const std::string& request_method,
+                            std::optional<url::Origin> request_initiator,
+                            bool from_download_cross_origin_redirect,
+                            bool content_initiated,
+                            const std::string& mime_type,
+                            std::optional<ui::PageTransition> page_transition,
+                            content::CheckDownloadAllowedCallback callback) override;
   bool DetermineDownloadTarget(download::DownloadItem* item, download::DownloadTargetCallback* callback) override;
   void GetNextId(content::DownloadIdCallback callback) override;
 

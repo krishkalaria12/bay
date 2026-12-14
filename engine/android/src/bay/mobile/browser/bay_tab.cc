@@ -424,6 +424,12 @@ void BayTab::DeliverSnapshot(int request_id, const SkBitmap* bitmap) {
                              : ScopedJavaLocalRef<jobject>());
 }
 
+bool BayTab::CanDownload() {
+  JNIEnv* env = base::android::AttachCurrentThread();
+  auto java_tab = GetJavaDelegate(env);
+  return !java_tab.is_null() && Java_BayTab_canDownload(env, java_tab);
+}
+
 void BayTab::Download(const GURL& url) {
   if (!url.is_valid()) {
     return;
