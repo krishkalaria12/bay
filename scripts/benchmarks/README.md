@@ -1,5 +1,7 @@
 # Browser comparison
 
+For matched Bay UI measurements and native motion traces, see [Foreground benchmarks](foreground/README.md).
+
 Bay against Google Chrome, Dia, Helium and Ardia, on macOS. Based on PR 47 at
 `e3d08d7d2b84aa84f9ebc7136a8e47d252ca07db`.
 
