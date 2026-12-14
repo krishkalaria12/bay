@@ -52,6 +52,7 @@
         "little_windows_opened": "number",
         "easels_created": "number",
         "library_opened": "number",
+        "library_swiped": "number",
         "import_opened": "number",
         "extensions_opened": "number",
         "downloads_opened": "number",

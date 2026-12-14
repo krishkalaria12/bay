@@ -663,10 +663,11 @@ fn pager_band(value: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 struct Drag {
     start: f64,
-    lo: usize,
+    /// The first page the fingers can reach: -1 is the lead page before the first space.
+    lo: f64,
     hi: usize,
     home: usize,
-    detent: usize,
+    detent: isize,
     width: f64,
 }
 
@@ -680,6 +681,8 @@ pub struct Pager {
     drag: Option<Drag>,
     history: Vec<(f64, f64)>,
     settle: Option<(SpringRun, f64)>,
+    /// The last drag could page to the lead.
+    lead: bool,
 }
 
 impl Pager {
@@ -691,6 +694,7 @@ impl Pager {
             drag: None,
             history: Vec::new(),
             settle: None,
+            lead: false,
         }
     }
 
@@ -734,13 +738,20 @@ impl Pager {
 
     /// Fingers down to drag across `width` points: a settle is caught where it is.
     pub fn begin(&mut self, width: f64) {
+        self.begin_with_lead(width, false);
+    }
+
+    /// As `begin`, with a lead page before the first space (Arc's Library) that the fingers can page to.
+    pub fn begin_with_lead(&mut self, width: f64, lead: bool) {
         self.settle = None;
         let home = self.selected;
         let x = self.position;
         let last = self.count - 1;
         let lo = home.saturating_sub(1).min(x.floor().max(0.) as usize);
         let hi = (home + 1).max(x.ceil().max(0.) as usize).min(last);
-        let detent = (x.round().max(0.) as usize).clamp(lo, hi);
+        self.lead = lead && home == 0;
+        let lo = if self.lead { -1. } else { lo as f64 };
+        let detent = (x.round().max(lo) as isize).clamp(lo as isize, hi as isize);
         self.drag = Some(Drag {
             start: x,
             lo,
@@ -760,7 +771,7 @@ impl Pager {
         };
         let width = drag.width;
         let raw = drag.start - travel * TRACKING_SCALE / width;
-        let (lo, hi) = (drag.lo as f64, drag.hi as f64);
+        let (lo, hi) = (drag.lo, drag.hi as f64);
         let x = if raw > hi {
             hi + pager_band((raw - hi) * width) / width
         } else if raw < lo {
@@ -772,7 +783,7 @@ impl Pager {
         let time = self.history.last().map_or(now, |(t, _)| now.max(*t));
         self.history.push((time, x));
         self.history.retain(|(t, _)| time - t <= HISTORY_WINDOW);
-        let nearest = (x.round().max(0.) as usize).clamp(drag.lo, drag.hi);
+        let nearest = (x.round() as isize).clamp(drag.lo as isize, drag.hi as isize);
         if nearest != drag.detent {
             drag.detent = nearest;
             return true;
@@ -794,10 +805,11 @@ impl Pager {
     }
 
     /// The fingers lift at `now`: a flick goes on to the next space its way, else the nearest one; the space it
-    /// settles on is `selected` at once.
-    pub fn release(&mut self, now: f64, cancelled: bool) {
+    /// settles on is `selected` at once. True when they let go on the lead page: the pages are back on the first space
+    /// at once, for the lead's own view to take over from where they were.
+    pub fn release(&mut self, now: f64, cancelled: bool) -> bool {
         let Some(drag) = self.drag.take() else {
-            return;
+            return false;
         };
         let v = self.release_velocity(now);
         let mut target = drag.home as f64;
@@ -810,11 +822,27 @@ impl Pager {
             } else {
                 self.position.ceil() - 1.
             };
-            let lo = drag.home.saturating_sub(1) as f64;
+            let lo = (drag.home as f64 - 1.).max(drag.lo);
             let hi = ((drag.home + 1).min(self.count - 1)) as f64;
-            target = target.clamp(lo, hi).max(0.);
+            target = target.clamp(lo, hi);
+            if target < 0. {
+                self.history.clear();
+                self.jump(0);
+                return true;
+            }
         }
         self.settle_to(target as usize, v, now);
+        false
+    }
+
+    /// How far the pages are toward the lead page, in pages: 0 on or past the first space, or when the last drag had
+    /// no lead (the first space's rubber band).
+    pub fn lead_reveal(&self) -> f64 {
+        if self.lead {
+            (-self.position).max(0.)
+        } else {
+            0.
+        }
     }
 
     /// Settles on `index` from wherever it is (a wheel's step, a switch).
@@ -908,6 +936,66 @@ mod tests {
         assert!(p.position < 0. && p.position > -1.1);
         p.release(0.01, false);
         assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn the_lead_page_follows_the_fingers_and_opens_past_halfway() {
+        let mut p = Pager::new(0, 2);
+        p.begin_with_lead(250., true);
+        // Half speed: 400 points of travel is 0.8 of a page, past the lead's detent.
+        let mut ticks = 0;
+        for i in 1..=40 {
+            ticks += p.track(10. * i as f64, 1. + i as f64 * 0.05) as usize;
+        }
+        assert!((p.lead_reveal() - 0.8).abs() < 1e-9);
+        assert_eq!(ticks, 1);
+        assert!(p.release(5., false));
+        assert_eq!((p.selected, p.position), (0, 0.));
+        assert!(!p.moving());
+    }
+
+    #[test]
+    fn a_short_pull_toward_the_lead_settles_back() {
+        let mut p = Pager::new(0, 2);
+        p.begin_with_lead(250., true);
+        p.track(100., 0.);
+        assert!(!p.release(1., false));
+        assert_eq!(p.selected, 0);
+        while p.frame(2.) {}
+        assert_eq!(p.lead_reveal(), 0.);
+    }
+
+    #[test]
+    fn the_lead_is_only_before_the_first_space() {
+        let mut p = Pager::new(1, 3);
+        p.begin_with_lead(250., true);
+        p.track(1000., 0.);
+        assert!(p.position > -0.2);
+        assert_eq!(p.lead_reveal(), 0.);
+        assert!(!p.release(0.01, false));
+        assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn a_download_pops_swoops_and_lands() {
+        let (start, target) = ((600., 400.), (20., 780.));
+        let pop = download_flight(DOWNLOAD_POP_SECONDS, start, target, 0.36).unwrap();
+        assert_eq!(pop.x, 600.);
+        assert!(pop.y < 400. && pop.scale > 0.9 && pop.opacity == 1.);
+        let mid = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 0.2, start, target, 0.36).unwrap();
+        assert!(mid.x < 600. && mid.x > 20.);
+        let end = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 1e-4, start, target, 0.36).unwrap();
+        assert!((end.x - 20.).abs() < 3. && (end.y - 780.).abs() < 3.);
+        assert!((end.scale - 0.36).abs() < 0.01 && end.opacity < 0.01);
+        assert!(download_flight(DOWNLOAD_ARRIVAL_SECONDS, start, target, 0.36).is_none());
+        let squash = download_landing(0.07).unwrap();
+        assert!(squash.glyph_scale < 0.8 && squash.sparks.is_some());
+        let bounce = (1..60)
+            .filter_map(|i| download_landing(i as f64 / 100.))
+            .map(|l| l.glyph_scale)
+            .fold(0., f64::max);
+        assert!(bounce > 1.02, "springs past its size: {bounce}");
+        assert!(download_landing(DOWNLOAD_LAND_SECONDS).is_none());
     }
 
     #[test]
