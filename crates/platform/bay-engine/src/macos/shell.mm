@@ -156,6 +156,8 @@ extern "C" NSView *BayShellWindowRoot(NSWindow *window) {
 - (void)forget:(NSWindow *)window;
 @end
 
+static void CleanupWindowLights(NSWindow *window);
+
 @implementation BayWindowObserver
 
 + (instancetype)shared {
@@ -176,6 +178,7 @@ extern "C" NSView *BayShellWindowRoot(NSWindow *window) {
 
 - (void)forget:(NSWindow *)window {
   [NSNotificationCenter.defaultCenter removeObserver:self name:nil object:window];
+  CleanupWindowLights(window);
 }
 
 - (void)moved:(NSNotification *)note {
@@ -680,6 +683,22 @@ static const CGFloat kLightsStripHeight = 28;
 @end
 
 static char kLightsStripKey, kLightsModeKey, kLightsObserversKey;
+
+static void CleanupWindowLights(NSWindow *window) {
+  if (!window) return;
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  NSArray *lightsObservers = objc_getAssociatedObject(window, &kLightsObserversKey);
+  if (lightsObservers) {
+    for (id observer in lightsObservers) [center removeObserver:observer];
+    objc_setAssociatedObject(window, &kLightsObserversKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  BayLightsStrip *strip = objc_getAssociatedObject(window, &kLightsStripKey);
+  if (strip) {
+    strip.onHover = nil;
+    [strip removeFromSuperview];
+    objc_setAssociatedObject(window, &kLightsStripKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
 
 // Faded out, they're hidden too: a button at no opacity still takes the clicks meant for the page under it.
 static void FadeTrafficLights(NSWindow *window, BOOL hidden, BOOL animated) {

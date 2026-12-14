@@ -558,6 +558,7 @@ void AnnounceStrayTab(NNCoreTab *tab, BOOL active, int tries) {
 
 @implementation NNCoreWindowController {
   NSHashTable<NNCoreTab *> *_closing;
+  id _closeObserver;
 }
 
 + (BOOL)userSees:(NSWindow *)window {
@@ -646,14 +647,36 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
     _coreWindow = coreWindow;
     coreWindow.delegate = self;
     __weak NNCoreWindowController *weakSelf = self;
-    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
-                                                    object:coreWindow.window
-                                                     queue:nil
-                                                usingBlock:^(NSNotification *) {
-                                                  if (NNCoreWindowController *c = weakSelf) [NNCoreTabStrip windowClosed:c];
-                                                }];
+    __weak NSWindow *weakWindow = coreWindow.window;
+    _closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                                     object:coreWindow.window
+                                                                      queue:nil
+                                                                 usingBlock:^(NSNotification *) {
+                                                                   NNCoreWindowController *c = weakSelf;
+                                                                   if (!c) return;
+                                                                   [NNCoreTabStrip windowClosed:c];
+                                                                   if (c->_closeObserver) {
+                                                                     [NSNotificationCenter.defaultCenter removeObserver:c->_closeObserver];
+                                                                     c->_closeObserver = nil;
+                                                                   }
+                                                                   c.root = nil;
+                                                                   c->_coreWindow.delegate = nil;
+                                                                   NSWindow *win = weakWindow ?: c->_coreWindow.window;
+                                                                   if (win) {
+                                                                     dispatch_async(dispatch_get_main_queue(), ^{
+                                                                       [Controllers() removeObjectForKey:win];
+                                                                     });
+                                                                   }
+                                                                 }];
   }
   return self;
+}
+
+- (void)dealloc {
+  if (_closeObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_closeObserver];
+    _closeObserver = nil;
+  }
 }
 
 - (NNCoreWebView *)viewFor:(NNCoreTab *)tab {

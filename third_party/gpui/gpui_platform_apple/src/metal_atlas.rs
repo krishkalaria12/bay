@@ -95,6 +95,22 @@ impl MetalAtlas {
     ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
         Some(self.state.lock().backend.texture(id)?.metal_texture.clone())
     }
+
+    pub(crate) fn clear(&self) {
+        let mut lock = self.state.lock();
+        let device = lock.backend.device.clone();
+        let supports_shared_storage = lock.backend.supports_shared_storage;
+        *lock = AtlasState::new(MetalAtlasTextures {
+            device,
+            supports_shared_storage,
+            monochrome_textures: AtlasTextureList::default(),
+            polychrome_textures: AtlasTextureList::default(),
+            next_texture_generation: 0,
+            next_frame_id: 0,
+            in_flight_frames: Vec::new(),
+            pending_deallocations: Vec::new(),
+        });
+    }
 }
 
 struct PendingTileDeallocation {

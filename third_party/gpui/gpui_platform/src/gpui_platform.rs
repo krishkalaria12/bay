@@ -29,6 +29,11 @@ pub fn attached_macos_application() -> gpui::Application {
     gpui::Application::with_platform(gpui_platform_macos::MacPlatform::new_attached())
 }
 
+#[cfg(target_os = "macos")]
+pub fn prewarm_macos_renderer() {
+    gpui_platform_macos::metal_renderer::prewarm_renderer();
+}
+
 /// Creates GPUI dispatch inside the host's existing Windows message pump.
 ///
 /// Construct and launch with `run_embedded` on the host's STA UI thread. Retain the

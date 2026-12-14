@@ -6,7 +6,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{current_stack, main_stack, observe};
+pub use mac::{current_stack, main_stack, observe, watchdog_arm, watchdog_disarm, watchdog_init};
 #[cfg(not(target_os = "macos"))]
 pub fn main_stack() -> Vec<Value> {
     Vec::new()

@@ -717,7 +717,7 @@ const char kPageReportsKey = 0;
   // From where the last view left it: a tab that comes into sight in this one leaves Picture in Picture.
   [self userSightChanged];
   [self adoptIntoWindow];
-  if ([NNCoreTabs takeActivation:tab]) [self tab:tab requestsActivation:@"page"];
+  if ([NNCoreTabs takeActivation:tab] && !_visible) [self tab:tab requestsActivation:@"page"];
   NSView *page = tab.view;
   if (page.superview != self) {
     [page removeFromSuperview];
@@ -871,8 +871,9 @@ const char kPageReportsKey = 0;
       [weakSelf announceOpenedTab:tab adoptId:adoptId disposition:disposition tries:tries + 1];
     };
     // Chrome often starts navigation in the same task as insertion. Check as
-    // soon as that task unwinds, then keep the half-second window for popups.
+    // soon as that task unwinds, then poll rapidly before backing off to 25 ms.
     if (tries == 0) dispatch_async(dispatch_get_main_queue(), retry);
+    else if (tries <= 4) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC), dispatch_get_main_queue(), retry);
     else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC), dispatch_get_main_queue(), retry);
     return;
   }
@@ -999,7 +1000,17 @@ const char kPageReportsKey = 0;
   // and the window showed an empty card for a few frames. By what's applied, not the warm prop, which the same batch
   // can clear first.
   if (visible && self.alphaValue < 1 && _tab.view.superview == self && !_tab.view.hidden) self.alphaValue = 1;
-  [self schedulePainting];
+  // When showing a page whose container is already hidden/transparent (prepared via prepare_to_show or
+  // about to be placed on GPUI's next frame), unhide Chromium's WebContentsViewCocoa synchronously so
+  // WebContents::WasShown() fires immediately instead of waiting for kCFRunLoopBeforeWaiting.
+  if (visible && _tab && _tab.view.superview == self && _tab.view.hidden &&
+      (self.alphaValue < 1 || (self.superview && (self.superview.hidden || self.superview.alphaValue < 1)))) {
+    _leaving = NO;
+    _leaveGeneration++;
+    [self applyPainting];
+  } else {
+    [self schedulePainting];
+  }
   [self userSightChanged];
 }
 
@@ -2112,6 +2123,18 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
 }
 
 - (void)tab:(NNCoreTab *)tab requestsActivation:(NSString *)reason {
+  // Unfreeze and pre-unhide at alpha 0 synchronously on the activation call stack (e.g. Target.activateTarget)
+  // so Chromium fires WebContents::WasShown() on the current vsync frame rather than a frame later after the
+  // Rust store round-trip. GPUI's next frame brings the container to alpha 1 cleanly with no visual flash.
+  if (tab && [tab respondsToSelector:@selector(setFrozen:)] && tab.frozen) tab.frozen = NO;
+  if (!_visible && self.window && _tab == tab && _tab.view.superview == self) {
+    NSView *container = self.superview;
+    if (container && container.hidden && NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0) {
+      container.alphaValue = 0;
+      container.hidden = NO;
+    }
+    if (_tab.view.hidden) _tab.view.hidden = NO;
+  }
   [self emit:@"activateRequest" payload:@{@"reason" : reason ?: @"page"}];
 }
 

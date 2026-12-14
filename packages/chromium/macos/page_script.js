@@ -1104,6 +1104,28 @@
       ids = [];
     };
 
+    let flushOnVisible = false;
+    const scheduleFlush = () => {
+      if (queued || (!classes.length && !ids.length)) return;
+      if (document.hidden) {
+        flushOnVisible = true;
+        return;
+      }
+      queued = true;
+      // The first names at once (the page is painting), then every 100 ms.
+      setTimeout(guard(flush), sent ? 100 : 0);
+    };
+
+    document.addEventListener(
+      "visibilitychange",
+      guard(() => {
+        if (!document.hidden && flushOnVisible) {
+          flushOnVisible = false;
+          scheduleFlush();
+        }
+      }),
+    );
+
     const note = (el) => {
       if (full()) return;
       const id = el.getAttribute("id");
@@ -1125,12 +1147,7 @@
       }
 
       if (full()) observer.disconnect();
-
-      if (!queued && (classes.length || ids.length)) {
-        queued = true;
-        // The first names at once (the page is painting), then every 100 ms.
-        setTimeout(guard(flush), sent ? 100 : 0);
-      }
+      scheduleFlush();
     };
 
     const noteTree = (node) => {
@@ -1341,13 +1358,29 @@
     if (!rules.length) return;
     proceduralOn = true;
     let queued = false;
+    let runOnVisible = false;
     const options = { childList: true, subtree: true, attributes: true, characterData: true };
 
     const observer = new MutationObserver(() => {
+      if (document.hidden) {
+        runOnVisible = true;
+        return;
+      }
       if (queued) return;
       queued = true;
       setTimeout(guard(run), 100);
     });
+
+    document.addEventListener(
+      "visibilitychange",
+      guard(() => {
+        if (!document.hidden && runOnVisible && !queued) {
+          runOnVisible = false;
+          queued = true;
+          setTimeout(guard(run), 0);
+        }
+      }),
+    );
 
     const run = () => {
       queued = false;
@@ -1363,6 +1396,10 @@
             const targets = new Set(nodes.filter((node) => node.nodeType === 1));
 
             for (const [node, previous] of rule.applied) {
+              if (!node.isConnected) {
+                rule.applied.delete(node);
+                continue;
+              }
               if (targets.has(node)) continue;
 
               for (const [name, value, priority, ownedValue, ownedPriority] of previous) {
@@ -1640,8 +1677,16 @@
   };
 
   const startTheme = () => {
-    reportTheme();
-    const observer = new MutationObserver(invalidateTheme);
+    let settledTimers = false;
+    const armSettledTimers = () => {
+      if (settledTimers) return;
+      settledTimers = true;
+      for (const ms of [300, 1000, 3000]) setTimeout(invalidateTheme, ms);
+    };
+
+    const observer = new MutationObserver(() => {
+      if (!document.hidden) invalidateTheme();
+    });
     observer.observe(document.head || document.documentElement, {
       childList: true,
       subtree: true,
@@ -1653,7 +1698,21 @@
     for (const el of [document.documentElement, document.body])
       if (el) observer.observe(el, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
 
-    for (const ms of [300, 1000, 3000]) setTimeout(invalidateTheme, ms);
+    if (!document.hidden) {
+      reportTheme();
+      armSettledTimers();
+    } else {
+      document.addEventListener(
+        "visibilitychange",
+        guard(() => {
+          if (!document.hidden) {
+            invalidateTheme();
+            armSettledTimers();
+          }
+        }),
+        { once: true },
+      );
+    }
   };
 
   onReady(startTheme);
