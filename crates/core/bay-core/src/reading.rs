@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const CAPACITY: usize = 256;
+/// Chromium evaluates in the main world. Never look up a page-defined reporting callback.
+pub const ACTIVITY_OBSERVER: &str =
+    concat!(include_str!("activity.js"), "\nwatchPageActivity(null);");
 const OBSERVER: &str = include_str!("reading.js");
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -19,6 +22,9 @@ struct Position {
     restored: bool,
     fraction: f64,
     paragraph: Option<u32>,
+    // List rows are independent of paragraph ordinals, including for pre-existing marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<u32>,
     offset: f64,
     article: bool,
 }
@@ -28,6 +34,8 @@ struct Report {
     #[serde(rename = "type")]
     kind: String,
     url: String,
+    #[serde(default, rename = "sessionOnly")]
+    session_only: bool,
     #[serde(flatten)]
     position: Position,
 }
@@ -44,6 +52,10 @@ struct State {
     disabled: bool,
     // Oldest first, so the current entry also supplies a card's marker while the renderer is asleep.
     marks: Vec<Mark>,
+    // Back still works when Remember Reading Progress is off. These positions are never
+    // serialized, exposed to Continue Reading or included in sync.
+    #[serde(skip)]
+    session: Vec<Mark>,
 }
 
 #[derive(uniffi::Object)]
@@ -141,6 +153,7 @@ impl ReadingProgress {
     pub fn set_enabled(&self, enabled: bool) {
         let mut state = self.state();
         state.disabled = !enabled;
+        state.session.clear();
         if !enabled {
             state.marks.clear();
         }
@@ -149,9 +162,9 @@ impl ReadingProgress {
 
     pub fn clear_space(&self, space: Option<String>) {
         let mut state = self.state();
-        state
-            .marks
-            .retain(|m| space.as_ref().is_some_and(|id| m.space != *id));
+        let keep = |m: &Mark| space.as_ref().is_some_and(|id| m.space != *id);
+        state.marks.retain(keep);
+        state.session.retain(keep);
         self.save(&state);
     }
 
@@ -162,15 +175,20 @@ impl ReadingProgress {
         }
         let state = self.state();
         let key = page_key(tab_id, url);
-        let marks: Vec<_> = state
-            .marks
+        let entries = if state.disabled {
+            &state.session
+        } else {
+            &state.marks
+        };
+        let marks: Vec<_> = entries
             .iter()
             .rev()
             .filter(|m| m.page == key)
             .map(|m| &m.position)
             .collect();
         Some(
-            serde_json::json!({"url": url, "saved": marks, "disabled": state.disabled}).to_string(),
+            serde_json::json!({"url": url, "saved": marks, "sessionOnly": state.disabled})
+                .to_string(),
         )
     }
 
@@ -204,6 +222,7 @@ impl ReadingProgress {
                 restored: true,
                 fraction: f64::from(percent) / 100.,
                 paragraph: None,
+                row: None,
                 offset: 0.,
                 article: true,
             },
@@ -226,6 +245,7 @@ impl ReadingProgress {
         let Ok(Report {
             kind,
             url: source,
+            session_only,
             position,
         }) = serde_json::from_str::<Report>(message)
         else {
@@ -236,6 +256,7 @@ impl ReadingProgress {
             || !crate::input::address::is_web_url(url)
             || !(0.0..=1.0).contains(&position.fraction)
             || !(-1.0..=1.0).contains(&position.offset)
+            || (position.paragraph.is_some() && position.row.is_some())
             || position.entry.is_empty()
             || position.entry.len() > 80
             || !position
@@ -246,40 +267,47 @@ impl ReadingProgress {
             return false;
         }
         let mut state = self.state();
-        if state.disabled {
+        // A delayed report after the preference changes must never cross the storage boundary.
+        if session_only != state.disabled {
             return false;
         }
+        let marks = if session_only {
+            &mut state.session
+        } else {
+            &mut state.marks
+        };
         let page = page_key(tab_id, url);
-        let last = state.marks.iter().rev().find(|m| m.page == page);
+        let last = marks.iter().rev().find(|m| m.page == page);
         if last.is_none() && position.fraction == 0.0
             || last.is_some_and(|m| m.position == position)
         {
             return false;
         }
-        state.marks.retain(|m| {
+        marks.retain(|m| {
             m.page != page
                 || (m.position.entry != position.entry && m.position.slot != position.slot)
         });
         // A zero stops another entry for the same URL showing through when we return to its top.
         if position.fraction > 0.0
-            || state
-                .marks
+            || marks
                 .iter()
                 .any(|m| m.page == page && m.position.fraction > 0.0)
         {
-            if state.marks.len() >= CAPACITY {
-                state.marks.remove(0);
+            if marks.len() >= CAPACITY {
+                marks.remove(0);
             }
-            state.marks.push(Mark {
+            marks.push(Mark {
                 space: space.to_owned(),
                 page,
                 position,
             });
         } else {
-            state.marks.retain(|m| m.page != page);
+            marks.retain(|m| m.page != page);
         }
-        self.save(&state);
-        true
+        if !session_only {
+            self.save(&state);
+        }
+        !session_only
     }
 
     /// Zero means no marker. Continue Reading only includes unfinished articles.
@@ -342,6 +370,22 @@ mod tests {
         assert!(!json.contains("private=query"));
         progress.clear_space(Some("space".into()));
         assert!(progress.state().marks.is_empty());
+    }
+
+    #[test]
+    fn list_anchors_round_trip_without_overwriting_paragraph_marks() {
+        let progress = ReadingProgress::new(String::new());
+        let mut mark: serde_json::Value = serde_json::from_str(&report("a", 0.47, false)).unwrap();
+        mark["row"] = 42.into();
+        assert!(!progress.observe("s", "tab", URL, false, &mark.to_string()));
+        mark["paragraph"] = serde_json::Value::Null;
+        assert!(progress.observe("s", "tab", URL, false, &mark.to_string()));
+        assert!(progress.observe("s", "tab", URL, false, &report("b", 0.2, true)));
+        let options = progress.options("tab", URL, false).unwrap();
+        let args: serde_json::Value = serde_json::from_str(&options).unwrap();
+        assert_eq!(args["saved"][0]["paragraph"], 4);
+        assert_eq!(args["saved"][1]["row"], 42);
+        assert_eq!(args["saved"][1]["offset"], -0.1);
     }
 
     #[test]
@@ -420,6 +464,41 @@ mod tests {
         assert!(!progress.observe("space", "tab", URL, false, &message));
         progress.set_enabled(true);
         assert_eq!(progress.percent("tab", URL, false, false), 0);
+    }
+
+    #[test]
+    fn disabled_reading_keeps_only_live_public_entries_and_drops_late_reports_on_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || ReadingProgress::new(dir.path().to_string_lossy().into_owned());
+        let options = |reading: &ReadingProgress| -> serde_json::Value {
+            serde_json::from_str(&reading.options("tab", URL, false).unwrap()).unwrap()
+        };
+        let mut mark: serde_json::Value = serde_json::from_str(&report("a", 0.47, false)).unwrap();
+        mark["sessionOnly"] = true.into();
+        let reading = open();
+        reading.set_enabled(false);
+        assert!(!reading.observe("space", "tab", URL, true, &mark.to_string()));
+        assert_eq!(options(&reading)["saved"], serde_json::json!([]));
+        // The return value is a request to refresh a reading card. There is no card in this mode.
+        assert!(!reading.observe("space", "tab", URL, false, &mark.to_string()));
+        assert_eq!(options(&reading)["sessionOnly"], true);
+        assert_eq!(options(&reading)["saved"][0]["fraction"], 0.47);
+        assert_eq!(reading.percent("tab", URL, false, false), 0);
+        assert!(
+            !serde_json::to_string(&*reading.state())
+                .unwrap()
+                .contains("0.47")
+        );
+        reading.clear_space(Some("space".into()));
+        assert_eq!(options(&reading)["saved"], serde_json::json!([]));
+        reading.observe("space", "tab", URL, false, &mark.to_string());
+        drop(reading);
+        let reading = open();
+        assert!(!reading.enabled());
+        assert_eq!(options(&reading)["saved"], serde_json::json!([]));
+        reading.set_enabled(true);
+        assert!(!reading.observe("space", "tab", URL, false, &mark.to_string()));
+        assert_eq!(options(&reading)["saved"], serde_json::json!([]));
     }
 
     #[test]

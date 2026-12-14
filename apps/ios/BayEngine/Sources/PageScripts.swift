@@ -28,6 +28,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case stopPicker = "stop-picker"
   case toggleMedia = "toggle-media"
   case updateReader = "update-reader"
+  case watchActivity = "watch-activity"
   case watchImages = "watch-images"
   case discoverSite = "discover-site"
   case watchReading = "watch-reading"
