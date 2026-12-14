@@ -59,7 +59,7 @@ sealed interface EngineEvent {
   data class Request(val request: PageRequest) : EngineEvent
 
   /** A new window (`target=_blank`, `window.open`) that becomes a real tab, in the opener's own session. */
-  data class NewWindow(val url: String, val isPrivate: Boolean) : EngineEvent
+  data class NewWindow(val url: String, val isPrivate: Boolean, val userGesture: Boolean) : EngineEvent
 
   /** A page's video went fullscreen, or came back out of it. */
   data class Fullscreen(val fullscreen: Boolean) : EngineEvent

@@ -88,6 +88,7 @@ val generateEngineRClasses by tasks.registering(GenerateEngineRClasses::class) {
 tasks.named("preBuild") { dependsOn(generateEngineRClasses) }
 
 dependencies {
+    testImplementation(libs.junit)
     // Downloads report the store's DownloadEvent.
     implementation(project(":core:bindings"))
     implementation("androidx.appcompat:appcompat:1.7.0")
