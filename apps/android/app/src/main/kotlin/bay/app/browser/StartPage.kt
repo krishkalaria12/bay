@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -27,16 +28,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import bay.app.AppModel
 import bay.app.Strings
 import bay.core.HistoryEntry
 import bay.core.PinKind
-import bay.core.PinnedSite
 import bay.design.BayText
 import bay.design.Radius
 import bay.design.Row as RowToken
@@ -65,7 +66,8 @@ private const val ROOM_FOR_GREETING = 700
 /** A greeting, the pinned sites and the last few pages, over the wallpaper above "Tap to search". */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StartPage(app: AppModel, strings: Strings, onOpen: (String) -> Unit, onUnpin: (PinnedSite) -> Unit, modifier: Modifier = Modifier) {
+fun StartPage(browser: BrowserModel, strings: Strings, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+    val app = browser.app
     val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }.take(PINS)
     val seen = essentials.mapTo(HashSet()) { siteName(it.url) }
     val recent = mutableListOf<HistoryEntry>()
@@ -81,19 +83,30 @@ fun StartPage(app: AppModel, strings: Strings, onOpen: (String) -> Unit, onUnpin
                 val columnGap = maxOf((maxWidth - PIN_TILE * COLUMNS) / (COLUMNS - 1), Space.sm)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(columnGap), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = COLUMNS) {
                     essentials.forEachIndexed { index, site ->
+                        var menu by remember(site.id) { mutableStateOf(false) }
                         val badge = app.pinBadges[site.id]
                         val name = (badge?.title ?: site.title).ifEmpty { siteName(site.url) }
                         Column(
                             Modifier.width(PIN_TILE)
                                 .testTag("start-pin-$index")
-                                .semantics { contentDescription = strings.t("start.openSite", mapOf("name" to badge.spoken(name, strings))) }
-                                .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = { onUnpin(site) }) { onOpen(site.url) },
+                                .semantics {
+                                    contentDescription = strings.t("start.openSite", mapOf("name" to badge.spoken(name, strings)))
+                                    customActions = listOfNotNull(
+                                        if (browser.awayFromHome(site)) CustomAccessibilityAction(strings.t("tabGroup.home")) { browser.returnPinHome(site); true } else null,
+                                        CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(site) },
+                                    )
+                                }
+                                .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = { menu = true }) { browser.openPin(site) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(Space.sm),
                         ) {
                             Box(Modifier.size(PIN_TILE).baySurface(Radius.tile), contentAlignment = Alignment.Center) {
                                 SiteIcon(app, site.url, PIN_ICON, bare = true)
                                 PinUnread(badge, Modifier.align(Alignment.TopEnd).padding(3.dp))
+                                if (menu) HoldMenu(onDismiss = { menu = false }) {
+                                    PinHomeChoice(browser, site, strings) { menu = false }
+                                    MenuChoice(strings.t("pin.unpin"), destructive = true) { menu = false; browser.unpin(site) }
+                                }
                             }
                             BayText(name, Modifier.width(PIN_TILE + columnGap - Space.xs), variant = TextVariant.CAPTION, maxLines = 1, textAlign = TextAlign.Center)
                         }

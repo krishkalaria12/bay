@@ -105,6 +105,7 @@ private const val LIST_FRACTION = 0.85f
 /** The browser's list sheets, drawn over Settings too, since its index opens them. */
 @Composable
 fun ListPanels(browser: BrowserModel, strings: Strings) {
+    SpaceOverview(browser, strings)
     HistoryPanel(browser, strings, browser.panel == Panel.HISTORY)
     SavePanel(browser, strings, browser.panel == Panel.SAVE)
     DownloadsPanel(browser, strings, browser.panel == Panel.DOWNLOADS)

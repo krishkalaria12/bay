@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
  * changes. Every change goes through the core; nothing here edits state of its own.
  */
 class AppModel(context: Context, barTitle: String) {
+    private val application = context.applicationContext
     private val documents = context.filesDir.absolutePath
     val reading = bay.core.ReadingProgress(documents)
     val store: BrowserStore = BrowserStore.open(documents, UUID.randomUUID().toString(), now())
@@ -85,6 +86,8 @@ class AppModel(context: Context, barTitle: String) {
      */
     var allTabs = emptyList<BrowserTab>()
         private set
+    internal var tabSpaces = emptyMap<String, String>()
+        private set
     var preferences by mutableStateOf<BrowserPreferences>(store.preferences())
         private set
     var syncView by mutableStateOf<SyncView>(sync.view())
@@ -102,6 +105,12 @@ class AppModel(context: Context, barTitle: String) {
     var pinBadges by mutableStateOf(emptyMap<String, bay.core.PinBadge>())
         private set
     var pins by mutableStateOf(emptyList<PinnedSite>())
+        private set
+
+    /** Pinned homes and their current pages can differ. A duplicate address is still its own card. */
+    var pinTabs by mutableStateOf(emptyMap<String, String>())
+        private set
+    var tabGroups by mutableStateOf(emptyList<bay.core.TabGroup>())
         private set
 
     /** The space's folders of pinned rows. */
@@ -326,6 +335,8 @@ class AppModel(context: Context, barTitle: String) {
         blocker.follow(preferences)
         downloads = store.downloads()
         pins = store.pinnedSites(activeSpaceId)
+        pinTabs = if (pins.isEmpty()) emptyMap() else store.pinTabs(activeSpaceId)
+        tabGroups = store.tabGroups(activeSpaceId)
         pinBadges = if (pins.isEmpty()) emptyMap() else store.pinBadges(activeSpaceId)
         folders = store.folders(activeSpaceId)
         recentHistory = store.history(activeSpaceId, "", 0u, 24u)
@@ -335,6 +346,13 @@ class AppModel(context: Context, barTitle: String) {
         favicons = icons
         revision = seen
         allTabs = store.tabs()
+        // Moving a sleeping tab or undoing the move reuses its ID. Its saved Chromium
+        // session belongs to the old profile, even when there is no live view to replace.
+        tabSpaces = allTabs.associate { tab ->
+            val previous = tabSpaces[tab.id]
+            if (previous != null && previous != tab.spaceId) Engine.discardTabState(application, tab.id)
+            tab.id to tab.spaceId
+        }
         val hasPrivate = allTabs.any { it.private }
         if (hasPrivate != privateSession) {
             privateSession = hasPrivate
