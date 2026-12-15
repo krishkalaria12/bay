@@ -199,11 +199,11 @@ struct PageText {
 }
 
 impl PageText {
-    fn new(url: &str, title: &str) -> Self {
+    fn new(url: &str, title: &str, key: &dyn Fn(&str) -> String) -> Self {
         let shown = display_url(url);
         Self {
             url: url.into(),
-            key: page_key(url),
+            key: key(url),
             shown_lower: shown.to_lowercase(),
             shown,
             title_lower: title.to_lowercase(),
@@ -234,11 +234,15 @@ struct Pool {
 }
 
 /// History first (each page once), then bookmarks not in the history.
-fn pool(history: &[SuggestHistory], bookmarks: &[SuggestBookmark]) -> Pool {
+fn pool(
+    history: &[SuggestHistory],
+    bookmarks: &[SuggestBookmark],
+    key: &dyn Fn(&str) -> String,
+) -> Pool {
     let mut bookmark_list: Vec<Candidate> = Vec::new();
     let mut bookmark_keys: HashSet<String> = HashSet::new();
     for row in bookmarks {
-        let text = PageText::new(&row.url, &row.title);
+        let text = PageText::new(&row.url, &row.title, key);
         if bookmark_keys.insert(text.key.clone()) {
             bookmark_list.push(Candidate {
                 url: row.url.clone(),
@@ -256,7 +260,7 @@ fn pool(history: &[SuggestHistory], bookmarks: &[SuggestBookmark]) -> Pool {
     let mut list: Vec<Candidate> = Vec::new();
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for row in history {
-        let text = PageText::new(&row.url, &row.title);
+        let text = PageText::new(&row.url, &row.title, key);
         if by_key.contains_key(&text.key) {
             continue;
         }
@@ -297,6 +301,7 @@ fn tabs_over(
     cleaned: &[SuggestArchived],
     now: f64,
     current_tab_id: Option<&str>,
+    key: &dyn Fn(&str) -> String,
 ) -> TabsOver {
     let mut over = TabsOver {
         tab_ids: HashMap::new(),
@@ -307,7 +312,7 @@ fn tabs_over(
         if tab.url.is_empty() || Some(tab.id.as_str()) == current_tab_id {
             continue;
         }
-        let text = PageText::new(&tab.url, &tab.title);
+        let text = PageText::new(&tab.url, &tab.title, key);
         if over.tab_ids.contains_key(&text.key) {
             continue;
         }
@@ -332,7 +337,7 @@ fn tabs_over(
         if row.url.is_empty() {
             continue;
         }
-        let text = PageText::new(&row.url, &row.title);
+        let text = PageText::new(&row.url, &row.title, key);
         if over.tab_ids.contains_key(&text.key) || over.cleaned_ids.contains_key(&text.key) {
             continue;
         }
@@ -559,9 +564,9 @@ fn page_suggestion(
     }
 }
 
-fn suggestion_key(s: &Suggestion) -> String {
+fn suggestion_key(s: &Suggestion, key: &dyn Fn(&str) -> String) -> String {
     match s {
-        Suggestion::Page { url, .. } => format!("page:{}", page_key(url)),
+        Suggestion::Page { url, .. } => format!("page:{}", key(url)),
         Suggestion::Search { url, .. } => format!("search:{url}"),
         Suggestion::Calc { expression, .. } => format!("calc:{expression}"),
         Suggestion::Emoji { value, .. } => format!("emoji:{value}"),
@@ -571,15 +576,17 @@ fn suggestion_key(s: &Suggestion) -> String {
     }
 }
 
-struct Output {
+struct Output<'a> {
+    page_key: &'a dyn Fn(&str) -> String,
     items: Vec<Suggestion>,
     seen: HashSet<String>,
     limit: usize,
 }
 
-impl Output {
-    fn new(limit: usize) -> Self {
+impl<'a> Output<'a> {
+    fn new(limit: usize, page_key: &'a dyn Fn(&str) -> String) -> Self {
         Self {
+            page_key,
             items: Vec::new(),
             seen: HashSet::new(),
             limit,
@@ -588,7 +595,7 @@ impl Output {
 
     fn push(&mut self, rows: impl IntoIterator<Item = Suggestion>) {
         for row in rows {
-            let key = suggestion_key(&row);
+            let key = suggestion_key(&row, self.page_key);
             if self.items.len() >= self.limit || self.seen.contains(&key) {
                 continue;
             }
@@ -700,6 +707,9 @@ fn site_row(site: &Site) -> Suggestion {
 }
 
 fn inline_match(text: &PageText, q: &str) -> bool {
+    if host_part(&text.shown_lower).contains('@') {
+        return false;
+    }
     if host_part(&text.shown_lower).starts_with(q) && text.origin().is_some() {
         return true;
     }
@@ -728,16 +738,25 @@ fn inline_target(q: &str, c: &Candidate) -> InlineTarget {
     }
 }
 
-/// `text.slice(units)`: what follows the first `units` UTF-16 units.
-fn slice_from(text: &str, units: usize) -> String {
-    let mut used = 0;
-    for (at, c) in text.char_indices() {
-        if used >= units {
-            return text[at..].to_owned();
-        }
-        used += c.len_utf16();
+/// Match folded characters, but slice at a character boundary in the original target.
+/// A prefix ending partway through a lowercase expansion is not a completion.
+pub fn completion_suffix<'a>(typed: &str, target: &'a str) -> Option<&'a str> {
+    if typed.trim().is_empty() || typed.trim_start() != typed {
+        return None;
     }
-    String::new()
+    let mut prefix = typed.chars().flat_map(char::to_lowercase);
+    for (offset, ch) in target.char_indices() {
+        for folded in ch.to_lowercase() {
+            if prefix.next()? != folded {
+                return None;
+            }
+        }
+        if prefix.clone().next().is_none() {
+            let suffix = &target[offset + ch.len_utf8()..];
+            return (!suffix.is_empty()).then_some(suffix);
+        }
+    }
+    None
 }
 
 static BARE_HOST: Pattern = Pattern::new(|| pattern(r"^[^/?#]+$"));
@@ -758,6 +777,18 @@ pub fn build_suggestions(
     source: &SuggestionSource,
     options: &SuggestOptions,
 ) -> SuggestionResult {
+    build_suggestions_with_searches(raw, source, options, |_| None)
+}
+
+/// Use the same search identity for history, bookmarks, and open or archived tabs.
+/// Unlike a page anchor, a fragment or trailing slash can be part of a search term.
+pub fn build_suggestions_with_searches<'a>(
+    raw: &str,
+    source: &SuggestionSource,
+    options: &SuggestOptions,
+    search_key: impl Fn(&str) -> Option<&'a str>,
+) -> SuggestionResult {
+    let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
     let limit = options.limit as usize;
     let query = js::trim(raw);
     let empty = SuggestionResult {
@@ -792,7 +823,7 @@ pub fn build_suggestions(
         if text.is_empty() {
             return empty;
         }
-        let mut out = Output::new(limit);
+        let mut out = Output::new(limit, &key);
         out.push([Suggestion::Search {
             query: text.into(),
             url: search_url(&engine.url, text),
@@ -806,27 +837,36 @@ pub fn build_suggestions(
         };
     }
 
-    let mut pool = pool(&source.history, &source.bookmarks);
+    let mut pool = pool(&source.history, &source.bookmarks, &key);
     let over = tabs_over(
         &mut pool,
         &source.tabs,
         &source.cleaned,
         options.now,
         options.current_tab_id.as_deref(),
+        &key,
     );
-    let current_key = options.current_url.as_deref().map(page_key);
+    let current_key = options.current_url.as_deref().map(&key);
     let known = |url: &str| -> Option<Suggestion> {
-        let key = page_key(url);
+        let key = key(url);
         let c = pool
             .by_key
             .get(&key)
             .map(|&i| &pool.list[i])
             .or_else(|| over.extra.iter().find(|x| x.text.key == key))?;
-        Some(page_suggestion(
+        let mut row = page_suggestion(
             c,
             over.tab_ids.get(&key).cloned(),
             over.cleaned_ids.get(&key).cloned(),
-        ))
+        );
+        // An explicitly entered search URL keeps its exact parameters.
+        if c.url != url
+            && search_key(url).is_some()
+            && let Suggestion::Page { url: target, .. } = &mut row
+        {
+            *target = url.to_owned();
+        }
+        Some(row)
     };
     // Only a bare host as typed looks for the site's tab: a scheme or a path asks for that address.
     let to_address = |url: &str, favicon: Option<String>| -> Suggestion {
@@ -955,7 +995,8 @@ pub fn build_suggestions(
     let target = inline.as_ref().map(|inline| inline_target(&q, &inline.c));
     let completion = target
         .as_ref()
-        .map(|target| slice_from(&target.text, js::utf16_len(query)))
+        .and_then(|target| completion_suffix(raw, &target.text))
+        .map(str::to_owned)
         .unwrap_or_default();
 
     let first = if !creates.is_empty() && TWO_WORDS.is_match(query) {
@@ -973,7 +1014,7 @@ pub fn build_suggestions(
         search.clone()
     };
 
-    let mut out = Output::new(limit);
+    let mut out = Output::new(limit, &key);
     let has_emoji = !emoji.is_empty();
     out.push(emoji);
     if let Some(answer) = &answer {
@@ -1029,6 +1070,16 @@ pub fn build_suggestions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_uses_the_actual_prefix_and_original_character_boundaries() {
+        assert_eq!(completion_suffix(" git", "github.com"), None);
+        assert_eq!(completion_suffix("git ", "github.com"), None);
+        assert_eq!(completion_suffix("GIT", "github.com"), Some("hub.com"));
+        assert_eq!(completion_suffix("k", "Köln"), Some("öln"));
+        assert_eq!(completion_suffix("i", "İstanbul"), None);
+        assert_eq!(completion_suffix("i\u{307}", "İstanbul"), Some("stanbul"));
+    }
 
     fn options() -> SuggestOptions {
         SuggestOptions {

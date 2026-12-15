@@ -8,6 +8,12 @@ impl CommandBarHost for ShellHost {
     fn query_timing(&self, started: bool) {
         crate::diagnostics::omnibox(started);
     }
+    fn completion_opened(&self) {
+        crate::diagnostics::hit("command_bar_completions_opened");
+    }
+    fn history_search_opened(&self) {
+        crate::diagnostics::hit("command_bar_history_searches_opened");
+    }
     fn revision(&self, cx: &App) -> u64 {
         self.0.read(cx).revision()
     }

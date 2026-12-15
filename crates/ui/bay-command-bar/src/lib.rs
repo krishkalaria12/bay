@@ -1,28 +1,24 @@
 //! The command bar (components/commandBar/CommandBar.tsx, open.ts): ⌘L navigates the shown tab, ⌘T opens a new one.
 //! Rows come from bay-core's suggestions over the space's tabs, history, bookmarks and cleaned-up tabs, with the search
-//! engine's own; the field fills in the top page's address after what was typed. ↑↓ (and ⌃N/⌃P) move through the rows,
+//! engine's own. The field completes addresses and previous searches. ↑↓ (and ⌃N/⌃P) move through the rows,
 //! ⇥ fills in the completion or searches the site the text names, ↩ opens the row, ⌘↩ and ⌥↩ in a new tab, ⇧↩ in a new
 //! window (or the top result of a site search), ⌘⇧↩ searches what was typed, ⌃↩ adds www. and .com.
 
-use std::ops::Range;
-
-use bay_core::input::engines::{SearchEngine, parse_suggestions_body, suggest_request_url};
-use bay_core::input::scope_suggest::{parse_scope_suggestions, scope_suggest_request};
+use bay_core::input::engines::{SearchEngine, suggest_request_url};
+use bay_core::input::scope_suggest::scope_suggest_request;
 use bay_core::input::site_search::{SearchScope, find_scope, scoped_search_url};
-use bay_core::input::suggest::{
-    SuggestEngine, SuggestOptions, Suggestion, SuggestionSource, build_suggestions, display_url,
-};
+use bay_core::input::suggest::{SuggestEngine, SuggestOptions, Suggestion};
 use bay_core::input::url::resolve_input;
 use bay_platform::{about, desktop, dialogs, net};
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
-    ACTION, ROW_LIMIT, SuggestionRequests, action_row, fill_text, forgettable, row_markdown_link,
-    row_url, same_destination, scoped_rows, strip_scheme, suggestion_source, title_of,
-    top_result_url, with_actions,
+    ACTION, CommandBarSource, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row, fill_text,
+    forgettable, page_address, row_markdown_link, row_url, same_destination, scoped_rows,
+    strip_scheme, suggestion_source, title_of, top_result_url,
 };
 use bay_runtime::palette_menu::PaletteAction;
 use bay_state::store::{CreateWindow, NewTab};
-use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::text_input::{CompositionCommitted, TextChanged, TextInput};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, Role, SharedString,
@@ -37,6 +33,8 @@ pub type Host = Rc<dyn CommandBarHost>;
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
+    fn completion_opened(&self);
+    fn history_search_opened(&self);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
     fn plugin_provider(&self, window: &str, query: &str, cx: &App)
@@ -52,6 +50,7 @@ pub trait CommandBarHost: AppHost {
 }
 
 mod menu;
+mod network;
 mod view;
 
 use bay_widgets::palette::footer_group;
@@ -166,12 +165,11 @@ pub struct CommandBar {
     selected: Option<usize>,
     keyboard_selection: bool,
     requests: SuggestionRequests,
-    /// The engine's suggestions and what they were for.
-    remote: (String, Vec<String>),
+    network: network::Network,
+    hovered: Option<usize>,
     scope: Option<SearchScope>,
     /// What was typed before a scope was entered (Backspace on its chip puts it back).
     scope_from: String,
-    scoped_results: (String, Vec<Suggestion>),
     sidebar_width: f32,
     /// The rows' sections: each one's title and how many rows it holds.
     sections: Vec<(Option<&'static str>, usize)>,
@@ -187,7 +185,7 @@ pub struct CommandBar {
     presence: bay_runtime::overlay_motion::Presence,
     menu_presence: bay_runtime::overlay_motion::Presence,
     /// The tabs, history and bookmarks suggestions are drawn from, and the store revision they were read at.
-    source: Option<(u64, std::rc::Rc<SuggestionSource>)>,
+    source: Option<(u64, Rc<CommandBarSource>)>,
 }
 
 impl CommandBar {
@@ -211,6 +209,14 @@ impl CommandBar {
             this.typed_changed(text, cx);
         })
         .detach();
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, _: &CompositionCommitted, _, cx| {
+                this.refresh(cx);
+            },
+        )
+        .detach();
         host.observe_in(window, cx, |this, window, cx| this.follow(window, cx))
             .detach();
         Self {
@@ -231,10 +237,10 @@ impl CommandBar {
             selected: None,
             keyboard_selection: false,
             requests: SuggestionRequests::default(),
-            remote: (String::new(), Vec::new()),
+            network: Default::default(),
+            hovered: None,
             scope: None,
             scope_from: String::new(),
-            scoped_results: (String::new(), Vec::new()),
             sidebar_width: 0.,
             sections: Vec::new(),
             details: Vec::new(),
@@ -285,7 +291,18 @@ impl CommandBar {
         );
         let requests_changed = self.sync_requests(cx);
         if self.session == panel.session_id {
-            if requests_changed {
+            let removed = self.source.as_ref().is_some_and(|(_, source)| {
+                source.history_shrank(self.host.store(cx), &self.window_id)
+            });
+            if removed {
+                self.source = None;
+                if !self.field.read(cx).is_composing()
+                    && (self.keyboard_selection || !self.completion.is_empty())
+                {
+                    self.restore_typed(cx);
+                }
+            }
+            if requests_changed || removed {
                 self.refresh(cx);
             }
             return;
@@ -295,6 +312,7 @@ impl CommandBar {
         self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
         self.initial.clone_from(&panel.initial_text);
         // The palette shows an address without its scheme (CommandBar.tsx initial).
+        self.source = None;
         self.typed = strip_scheme(&panel.initial_text).to_owned();
         self.edited = false;
         self.suppress_completion = false;
@@ -303,7 +321,7 @@ impl CommandBar {
         self.menu_presence = Default::default();
         self.items.clear();
         self.completion.clear();
-        self.remote = (String::new(), Vec::new());
+        self.hovered = None;
         let current = self.current_url(cx);
         let on_page = !self.initial.is_empty() && Some(&self.initial) == current.as_ref();
         self.selected = (self.new_tab || !on_page).then_some(0);
@@ -335,6 +353,7 @@ impl CommandBar {
     /// Before anything is typed (usePaletteStart, currentPageActions): the page's actions for ⌘L on a page, else the
     /// window's recent tabs and the space's frequent sites.
     fn show_start(&mut self, cx: &mut Context<Self>) {
+        self.source = None;
         use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start};
         let b = self.host.store(cx);
         let active = b.active_tab_id(&self.window_id, None);
@@ -356,7 +375,12 @@ impl CommandBar {
                     .values()
                     .filter(|t| t.window_id == self.window_id && t.space_id == space)
                     .collect();
-                let history = b.history.get(&space).map_or(&[][..], Vec::as_slice);
+                let history = b
+                    .windows
+                    .get(&self.window_id)
+                    .filter(|w| !w.incognito)
+                    .and_then(|_| b.history.get(&space))
+                    .map_or(&[][..], Vec::as_slice);
                 palette_start(&tabs, history, active.as_deref().unwrap_or(""), |t| {
                     bay_runtime::library::lists::tab_title(t)
                 })
@@ -411,9 +435,10 @@ impl CommandBar {
     /// The field changed: what was typed is what's before the selected completion.
     fn typed_changed(&mut self, text: String, cx: &mut Context<Self>) {
         self.host.query_timing(true);
-        // A deletion turns the completion off until the next character typed (CommandBar.tsx suppressCompletion).
-        self.suppress_completion = text.len() < self.typed.len() || !text.starts_with(&self.typed);
+        // Deleting just the selected suffix leaves the original prefix unchanged.
+        self.suppress_completion = text.len() <= self.typed.len() || !text.starts_with(&self.typed);
         self.typed = text;
+        self.scroll.set_offset(Default::default());
         self.edited = true;
         self.selected = Some(0);
         self.keyboard_selection = false;
@@ -437,31 +462,14 @@ impl CommandBar {
                 != Some(false)
     }
 
-    fn sync_requests(&mut self, cx: &App) -> bool {
-        let allowed = self.suggestions_allowed(cx);
-        if !allowed {
-            self.remote = (String::new(), Vec::new());
-            self.scoped_results = (String::new(), Vec::new());
-        }
-        let session = self
-            .host
-            .store(cx)
-            .window_ui
-            .get(&self.window_id)
-            .and_then(|ui| ui.panel.session_id.clone());
-        self.requests.update(
-            session.as_deref(),
-            self.scope.as_ref(),
-            self.typed.trim(),
-            allowed,
-        )
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_rows(false, cx);
     }
 
-    /// The rows for what's typed now, and the engine's suggestions asked for.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh_rows(&mut self, late: bool, cx: &mut Context<Self>) {
         self.sync_requests(cx);
-        let selected = self
-            .keyboard_selection
+        self.hovered = None;
+        let selected = (self.keyboard_selection || late)
             .then(|| self.current_row())
             .flatten();
         let query = self.typed.trim().to_owned();
@@ -477,20 +485,20 @@ impl CommandBar {
             return self.show_start(cx);
         }
         if let Some(scope) = self.scope.clone() {
-            let results = if self.scoped_results.0 == query {
-                self.scoped_results.1.clone()
-            } else {
-                Vec::new()
+            let url = scope_suggest_request(scope.clone(), self.typed.clone());
+            let results = match self.predictions(url, cx) {
+                Some(network::Reply::Site(rows)) => rows,
+                _ => Vec::new(),
             };
             self.items = scoped_rows(&scope, &query, &self.engine(cx).url, results);
             self.one_section();
             self.completion.clear();
-            self.restore_selection(selected, cx);
-            self.fetch_scoped(scope, query, cx);
+            self.restore_selection(selected, late, cx);
             cx.notify();
             return;
         }
         if self.suggestions_allowed(cx)
+            && !self.field.read(cx).is_composing()
             && let Some(provider) = self.host.plugin_provider(&self.window_id, &query, cx)
         {
             self.items.clear();
@@ -530,22 +538,32 @@ impl CommandBar {
                 source
             }
         };
-        let remote = if self.remote.0 == query {
-            self.remote.1.clone()
-        } else if !self.remote.0.is_empty()
-            && query
-                .to_lowercase()
-                .starts_with(&self.remote.0.to_lowercase())
-        {
-            self.remote
-                .1
-                .iter()
-                .filter(|s| s.to_lowercase().starts_with(&query.to_lowercase()))
-                .cloned()
-                .collect()
+        let url = b
+            .active_tab_id(&self.window_id, None)
+            .and_then(|id| b.tabs.get(&id))
+            .map_or("", |tab| tab.url.as_str());
+        let mut actions = bar_actions(
+            b,
+            &self.window_id,
+            bay_library::boosts::available(url),
+            |id| self.host.runs(id),
+        );
+        actions.extend(self.host.plugin_actions(!url.is_empty()));
+        let (lead, after) = shown_actions(&query, &actions);
+        let exact_command = lead.is_some()
+            || query
+                .strip_prefix('?')
+                .is_some_and(|q| shown_actions(q.trim(), &actions).0.is_some());
+        let endpoint = if exact_command {
+            None
         } else {
-            Vec::new()
+            suggest_request_url(&engine, &self.typed)
         };
+        let remote = match self.predictions(endpoint, cx) {
+            Some(network::Reply::Engine(words)) => words,
+            _ => Vec::new(),
+        };
+        let b = self.host.store(cx);
         let active = b.active_tab_id(&self.window_id, None);
         let options = SuggestOptions {
             limit: ROW_LIMIT,
@@ -566,32 +584,28 @@ impl CommandBar {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         };
-        let result = build_suggestions(&self.typed, &source, &options);
-        let url = b
-            .active_tab_id(&self.window_id, None)
-            .and_then(|id| b.tabs.get(&id))
-            .map_or("", |tab| tab.url.as_str());
-        let mut actions = bar_actions(
-            b,
-            &self.window_id,
-            bay_library::boosts::available(url),
-            |id| self.host.runs(id),
-        );
-        actions.extend(self.host.plugin_actions(!url.is_empty()));
-        let (lead, after) = shown_actions(&query, &actions);
-        self.items = with_actions(result.items, lead.as_ref(), &after);
+        let result = source.suggest(&self.typed, &options);
+        let mut rows = source.with_commands(&self.typed, result, lead.as_ref(), &after);
+        if late {
+            if let Some(first) = self.items.first() {
+                source.preserve_rows(&mut rows.items, first, selected.as_ref());
+            }
+        } else {
+            self.completion = if self.suppress_completion || self.field.read(cx).is_composing() {
+                String::new()
+            } else {
+                rows.completion
+            };
+        }
+        self.items = rows.items;
         self.one_section();
         self.actions = lead.into_iter().chain(after).collect();
-        self.completion = if self.suppress_completion {
-            String::new()
-        } else {
-            result.completion
-        };
-        self.restore_selection(selected, cx);
-        if self.suggestions_allowed(cx) && self.remote.0 != query {
-            self.fetch_remote(engine, query, cx);
-        }
+        self.restore_selection(selected, late, cx);
         cx.notify();
+    }
+
+    fn history_search(&self, row: &Suggestion) -> Option<&SearchGroup> {
+        self.source.as_ref()?.1.search(row)
     }
 
     /// The field shows what was typed, then the completion selected.
@@ -599,25 +613,30 @@ impl CommandBar {
         if self.completion.is_empty() {
             return;
         }
-        let shown = format!("{}{}", self.typed, self.completion);
-        let range: Range<usize> = self.typed.len()..shown.len();
-        self.field
-            .update(cx, |field, cx| field.set_text_selected(shown, range, cx));
+        self.field.update(cx, |field, cx| {
+            field.set_completion(&self.typed, &self.completion, cx)
+        });
     }
 
-    fn restore_selection(&mut self, selected: Option<Suggestion>, cx: &mut Context<Self>) {
+    fn restore_selection(
+        &mut self,
+        selected: Option<Suggestion>,
+        late: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(selected) = selected
-            && let Some(index) = self
-                .items
-                .iter()
-                .position(|row| same_destination(row, &selected))
+            && let Some(index) = self.items.iter().position(|row| {
+                same_destination(
+                    row,
+                    &selected,
+                    self.source.as_ref().map(|(_, s)| s.as_ref()),
+                )
+            })
         {
             self.selected = Some(index);
-            self.completion.clear();
-            let text = fill_text(&self.items[index]).unwrap_or_else(|| self.typed.clone());
-            let end = text.len();
-            self.field
-                .update(cx, |field, cx| field.set_text_selected(text, end..end, cx));
+            if !late {
+                self.show_keyboard_selection(index, cx);
+            }
             return;
         }
         if self.keyboard_selection {
@@ -628,57 +647,9 @@ impl CommandBar {
             self.field
                 .update(cx, |field, cx| field.set_text_selected(text, end..end, cx));
         }
-        self.show_completion(cx);
-    }
-
-    fn fetch_remote(&mut self, engine: SearchEngine, query: String, cx: &mut Context<Self>) {
-        let Some(url) = suggest_request_url(&engine, &query) else {
-            return;
-        };
-        let Some(generation) = self.requests.begin() else {
-            return;
-        };
-        let bar = cx.entity().downgrade();
-        let mut async_cx = cx.to_async();
-        net::fetch(&url, move |body| {
-            let list = body.map(parse_suggestions_body).unwrap_or_default();
-            let _ = bar.update(&mut async_cx, |bar, cx| {
-                // An answer for text no longer typed is dropped.
-                bar.sync_requests(cx);
-                if !bar.requests.finish(generation) {
-                    return;
-                }
-                bar.remote = (query, list);
-                bar.refresh(cx);
-            });
-        });
-    }
-
-    fn fetch_scoped(&mut self, scope: SearchScope, query: String, cx: &mut Context<Self>) {
-        if self.scoped_results.0 == query {
-            return;
+        if !late {
+            self.show_completion(cx);
         }
-        let Some(url) = scope_suggest_request(scope.clone(), query.clone()) else {
-            return;
-        };
-        let Some(generation) = self.requests.begin() else {
-            return;
-        };
-        let bar = cx.entity().downgrade();
-        let mut async_cx = cx.to_async();
-        net::fetch(&url, move |body| {
-            let rows = body
-                .map(|body| parse_scope_suggestions(scope, body))
-                .unwrap_or_default();
-            let _ = bar.update(&mut async_cx, |bar, cx| {
-                bar.sync_requests(cx);
-                if !bar.requests.finish(generation) {
-                    return;
-                }
-                bar.scoped_results = (query, rows);
-                bar.refresh(cx);
-            });
-        });
     }
 
     /// Search Tabs' rows: the window's tabs (every space's, a private window's own), most recent first, those whose
@@ -734,7 +705,15 @@ impl CommandBar {
         let Some(row) = self.current_row().or_else(|| self.items.first().cloned()) else {
             return;
         };
-        let host = self.selected_host();
+        self.row_menu_for(row, window, cx);
+    }
+
+    fn row_menu_for(&mut self, row: Suggestion, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self
+            .items
+            .iter()
+            .position(|r| r == &row)
+            .and_then(|i| self.hosts.get(i)?.as_ref());
         let primary = self.submit_label(
             Some(&row),
             if self.new_tab {
@@ -776,6 +755,8 @@ impl CommandBar {
             } else if host.is_some() || forgettable(&row) {
                 let title = if host.is_some() {
                     "Forget This Site"
+                } else if self.history_search(&row).is_some() {
+                    "Forget This Search"
                 } else {
                     "Forget This Page"
                 };
@@ -891,7 +872,11 @@ impl CommandBar {
 
     fn on_forget(&mut self, _: &Forget, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.selected_host();
-        let can = !self.edited || self.selected.is_some_and(|i| i > 0);
+        let can = !self.edited
+            || self.selected.is_some_and(|i| i > 0)
+            || self
+                .current_row()
+                .is_some_and(|row| self.history_search(&row).is_some());
         if let Some(row) = self
             .current_row()
             .filter(|row| can && (host.is_some() || forgettable(row)))
@@ -909,45 +894,37 @@ impl CommandBar {
         };
         let at = self.items.iter().position(|s| s == row);
         let host = at.and_then(|i| self.hosts.get(i).cloned().flatten());
+        let group = self.history_search(row);
         let w = self.window_id.clone();
         self.host.edit(cx, |b| {
-            let space = b
-                .active_tab_id(&w, None)
-                .and_then(|id| b.tabs.get(&id))
-                .map(|t| t.space_id.clone())
-                .or_else(|| b.windows.get(&w).map(|win| win.space_id.clone()));
-            if let Some(space) = space {
-                let urls: Vec<String> = match &host {
-                    Some(host) => b
-                        .history
-                        .get(&space)
-                        .into_iter()
-                        .flatten()
-                        .filter(|h| bay_core::input::url::host_of(&h.url) == *host)
-                        .map(|h| h.url.clone())
-                        .collect(),
-                    None => vec![url],
-                };
+            let Some(space) = b
+                .windows
+                .get(&w)
+                .filter(|w| !w.incognito)
+                .map(|w| w.space_id.clone())
+            else {
+                return;
+            };
+            if let Some(host) = host {
+                let urls: Vec<_> = b
+                    .history
+                    .get(&space)
+                    .into_iter()
+                    .flatten()
+                    .filter(|h| bay_core::input::url::host_of(&h.url) == host)
+                    .map(|h| h.url.clone())
+                    .collect();
                 b.remove_history(&space, &urls);
+            } else {
+                b.remove_history(
+                    &space,
+                    group.map_or(std::slice::from_ref(&url), |group| group.urls.as_slice()),
+                );
             }
         });
-        if let Some(at) = at {
-            self.items.remove(at);
-            self.details.remove(at);
-            self.hosts.remove(at);
-            let mut seen = 0;
-            for section in &mut self.sections {
-                if at < seen + section.1 {
-                    section.1 -= 1;
-                    break;
-                }
-                seen += section.1;
-            }
-            self.selected = self
-                .selected
-                .filter(|_| !self.items.is_empty())
-                .map(|s| s.min(self.items.len() - 1));
-        }
+        self.source = None;
+        self.restore_typed(cx);
+        self.refresh(cx);
         cx.notify();
     }
 
@@ -969,9 +946,42 @@ impl CommandBar {
 
     // MARK: Keys
 
-    fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+    fn restore_typed(&mut self, cx: &mut Context<Self>) {
+        self.keyboard_selection = false;
+        self.selected = Some(0);
+        self.suppress_completion = true;
+        self.completion.clear();
+        self.scroll.set_offset(Default::default());
+        let end = self.typed.len();
+        self.field.update(cx, |field, cx| {
+            field.set_text_selected(self.typed.clone(), end..end, cx)
+        });
+    }
+
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_presence.target() {
+            return self.close_menu(window, cx);
+        }
         if self.scope.is_some() {
             return self.leave_scope(false, cx);
+        }
+        if self.keyboard_selection || !self.completion.is_empty() {
+            self.restore_typed(cx);
+            // Enter now submits the original text, even if the top row is a page.
+            self.selected = self.items.iter().position(|row| {
+                matches!(
+                    row,
+                    Suggestion::Search {
+                        suggested: false,
+                        ..
+                    }
+                )
+            });
+            if let Some(index) = self.selected {
+                self.scroll.scroll_to_item(self.child_index(index));
+            }
+            cx.notify();
+            return;
         }
         self.close_panel(cx);
     }
@@ -986,22 +996,38 @@ impl CommandBar {
         self.selected = Some(next as usize);
         self.keyboard_selection = true;
         self.scroll.scroll_to_item(self.child_index(next as usize));
+        self.show_keyboard_selection(next as usize, cx);
+        cx.notify();
+    }
+
+    fn show_keyboard_selection(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == 0 && !self.completion.is_empty() {
+            return self.show_completion(cx);
+        }
         // Arrowing through results fills the field with the row, as Chrome's omnibox. The top row keeps what was typed
         // unless it's a page the field doesn't spell out; the rows before anything is typed fill nothing.
         let idle = self.scope.is_none() && (!self.edited || self.typed.trim().is_empty());
-        let top_fills = self.completion.is_empty()
+        let top_fills = index == 0
             && matches!(self.items.first(), Some(Suggestion::Page { url, .. })
                 if *url != resolve_input(&self.typed, &self.engine(cx).url));
-        let fill = if !idle && (next > 0 || top_fills) {
-            fill_text(&self.items[next as usize])
+        let row = &self.items[index];
+        let fill = if matches!(
+            row,
+            Suggestion::Search {
+                suggested: false,
+                ..
+            }
+        ) {
+            None
+        } else if !idle && (index > 0 || top_fills) {
+            fill_text(row, self.history_search(row))
         } else {
             None
         };
-        let text = fill.unwrap_or_else(|| format!("{}{}", self.typed, self.completion));
+        let text = fill.unwrap_or_else(|| self.typed.clone());
         let end = text.len();
         self.field
             .update(cx, |field, cx| field.set_text_selected(text, end..end, cx));
-        cx.notify();
     }
 
     fn next(&mut self, _: &Next, _: &mut Window, cx: &mut Context<Self>) {
@@ -1019,7 +1045,7 @@ impl CommandBar {
         {
             return self.enter_scope(scope, cx);
         }
-        if !self.completion.is_empty() {
+        if self.selected == Some(0) && !self.completion.is_empty() {
             self.typed = format!("{}{}", self.typed, self.completion);
             self.completion.clear();
             self.suppress_completion = true;
@@ -1047,8 +1073,10 @@ impl CommandBar {
                 .map(|t| bay_core::input::url::host_of(&t.url))
                 .collect();
             hosts.extend(
-                b.history
-                    .get(&space)
+                b.windows
+                    .get(&self.window_id)
+                    .filter(|w| !w.incognito)
+                    .and_then(|_| b.history.get(&space))
                     .into_iter()
                     .flatten()
                     .map(|h| bay_core::input::url::host_of(&h.url)),
@@ -1060,7 +1088,6 @@ impl CommandBar {
     fn enter_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
         self.scope_from = std::mem::take(&mut self.typed);
         self.scope = Some(scope);
-        self.scoped_results = (String::new(), Vec::new());
         self.items.clear();
         self.completion.clear();
         self.selected = Some(0);
@@ -1219,6 +1246,20 @@ impl CommandBar {
         };
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
+        }
+        if self
+            .host
+            .store(cx)
+            .windows
+            .get(&self.window_id)
+            .is_some_and(|w| !w.incognito)
+        {
+            if !self.completion.is_empty() && self.items.first() == Some(&row) {
+                self.host.completion_opened();
+            }
+            if self.history_search(&row).is_some() {
+                self.host.history_search_opened();
+            }
         }
         match row {
             Suggestion::Page {
@@ -1389,6 +1430,9 @@ impl CommandBar {
         if let Some(Some(detail)) = self.details.get(i) {
             return Some(detail.clone());
         }
+        if let Some(search) = self.history_search(s) {
+            return Some(search.detail.clone());
+        }
         let detail = match s {
             Suggestion::Page {
                 tab_id: Some(_), ..
@@ -1397,7 +1441,7 @@ impl CommandBar {
                 if self.action_of(s).is_some() {
                     String::new()
                 } else {
-                    let shown = display_url(url);
+                    let shown = page_address(url);
                     if shown == title { String::new() } else { shown }
                 }
             }
@@ -1443,6 +1487,7 @@ impl CommandBar {
             }
         );
         let detail = self.detail_of(i, s, &title);
+        let history_search = self.history_search(s).is_some();
         let secondary = tint.unwrap_or_else(|| color(&theme.text_secondary));
         let icon: AnyElement = match s {
             _ if action.is_some() => Icon::new(action.map_or("command", |a| a.icon.as_str()))
@@ -1530,6 +1575,10 @@ impl CommandBar {
         let fill = colors.map(|c| c.0).or_else(|| {
             selected.then(|| color(if theme.dark { "#FFFFFF10" } else { "#0000000B" }))
         });
+        let fill = fill.or_else(|| {
+            (self.hovered == Some(i))
+                .then(|| color(if theme.dark { "#FFFFFF0A" } else { "#00000006" }))
+        });
         let label = match s {
             Suggestion::Page {
                 tab_id: Some(_), ..
@@ -1540,6 +1589,9 @@ impl CommandBar {
             } => format!("{title}, restore tab"),
             Suggestion::Emoji { .. } => format!("{title}, copy emoji"),
             Suggestion::Calc { expression, .. } => format!("{title}, {expression}, copy answer"),
+            _ if self.history_search(s).is_some() => {
+                format!("{title}, {}", detail.as_deref().unwrap_or_default())
+            }
             _ => title.clone(),
         };
         let bar = cx.entity();
@@ -1563,19 +1615,18 @@ impl CommandBar {
             .role(Role::ListBoxOption)
             .aria_label(SharedString::from(label))
             .on_hover(move |hovered, _, cx| {
-                if *hovered {
-                    hover.update(cx, |bar, cx| {
-                        if bar.selected != Some(i) && bar.menu.is_none() {
-                            bar.selected = Some(i);
-                            cx.notify();
-                        }
-                    });
-                }
+                hover.update(cx, |bar, cx| {
+                    if bar.menu.is_none() && (*hovered || bar.hovered == Some(i)) {
+                        bar.hovered = hovered.then_some(i);
+                        cx.notify();
+                    }
+                });
             })
             .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
                 menu_bar.update(cx, |bar, cx| {
-                    bar.selected = Some(i);
-                    bar.row_menu(&RowMenu, window, cx);
+                    if let Some(row) = bar.items.get(i).cloned() {
+                        bar.row_menu_for(row, window, cx);
+                    }
                 });
             })
             .on_click(move |event, window, cx| {
@@ -1602,7 +1653,13 @@ impl CommandBar {
                         div()
                             .flex_shrink(1.)
                             .min_w_0()
-                            .max_w(gpui::relative(if detail.is_some() { 0.53 } else { 0.85 }))
+                            .max_w(gpui::relative(if history_search {
+                                0.66
+                            } else if detail.is_some() {
+                                0.53
+                            } else {
+                                0.85
+                            }))
                             .truncate()
                             .text_size(px(13.))
                             .text_color(tint.unwrap_or_else(|| color(&theme.text_primary)))
@@ -1637,7 +1694,10 @@ impl CommandBar {
                 .map(|w| b.engine_profile(&w.space_id))
                 .unwrap_or_default()
         };
-        let image = self.host.profile_icon(&profile, url, icon, cx);
+        let image = self
+            .host
+            .profile_icon(&profile, url, icon, cx)
+            .or_else(|| self.host.bundled_icon(url, theme.dark));
         site_icon(image, url, size, theme)
     }
 

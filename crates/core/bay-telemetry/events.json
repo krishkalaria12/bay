@@ -34,7 +34,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you use tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you open completions and past searches in the command bar and use tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -49,6 +49,8 @@
         "spaces_switched": "number",
         "splits_opened": "number",
         "command_bar_opened": "number",
+        "command_bar_completions_opened": "number",
+        "command_bar_history_searches_opened": "number",
         "little_windows_opened": "number",
         "easels_created": "number",
         "library_opened": "number",

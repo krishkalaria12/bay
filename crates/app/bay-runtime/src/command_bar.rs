@@ -1,12 +1,16 @@
 //! Command bar suggestions, row ordering, destinations and remote request lifetimes.
 
 use crate::bar_actions::BarAction;
+use bay_core::input::search_history::{SearchKey, SearchTemplates};
 use bay_core::input::site_search::{SearchScope, scoped_search_url};
 use bay_core::input::suggest::{
-    SuggestArchived, SuggestBookmark, SuggestHistory, SuggestTab, Suggestion, SuggestionSource,
+    SuggestArchived, SuggestBookmark, SuggestHistory, SuggestOptions, SuggestTab, Suggestion,
+    SuggestionResult, SuggestionSource, build_suggestions_with_searches, completion_suffix,
     display_url,
 };
 use bay_state::Browser;
+use bay_state::store::HistoryEntry;
+use std::collections::HashMap;
 
 /// Maximum rows in the command bar, including matched actions.
 pub const ROW_LIMIT: u32 = 20;
@@ -45,8 +49,7 @@ impl SuggestionRequests {
             return false;
         }
         self.context = context;
-        self.generation += 1;
-        self.pending = None;
+        self.invalidate();
         true
     }
 
@@ -58,8 +61,19 @@ impl SuggestionRequests {
         {
             return None;
         }
+        // A timed-out attempt may still deliver its cancellation after a retry.
+        self.generation += 1;
         self.pending = Some(self.generation);
         Some(self.generation)
+    }
+
+    pub fn pending(&self) -> Option<u64> {
+        self.pending
+    }
+
+    pub fn invalidate(&mut self) {
+        self.generation += 1;
+        self.pending = None;
     }
 
     pub fn finish(&mut self, generation: u64) -> bool {
@@ -108,7 +122,14 @@ pub fn top_result_url(query: &str) -> String {
 /// A row's title (SuggestionRow.tsx labels).
 pub fn title_of(s: &Suggestion) -> String {
     match s {
-        Suggestion::Page { url, title, .. } if title.is_empty() => display_url(url),
+        Suggestion::Page { url, title, .. }
+            if title.is_empty()
+                || title == url
+                || title == strip_scheme(url)
+                || (title.contains(['?', '#']) && *title == display_url(url)) =>
+        {
+            page_address(url)
+        }
         Suggestion::Page { title, .. }
         | Suggestion::Create { title, .. }
         | Suggestion::Result { title, .. } => title.clone(),
@@ -120,7 +141,11 @@ pub fn title_of(s: &Suggestion) -> String {
 }
 
 /// Metadata can change while a request is pending; retain the destination the user picked.
-pub fn same_destination(left: &Suggestion, right: &Suggestion) -> bool {
+pub fn same_destination(
+    left: &Suggestion,
+    right: &Suggestion,
+    source: Option<&CommandBarSource>,
+) -> bool {
     match (left, right) {
         (
             Suggestion::Page {
@@ -135,7 +160,15 @@ pub fn same_destination(left: &Suggestion, right: &Suggestion) -> bool {
                 cleaned_id: bc,
                 ..
             },
-        ) => a == b && at == bt && ac == bc,
+        ) => {
+            at == bt
+                && ac == bc
+                && (a == b
+                    || source.is_some_and(|s| {
+                        s.search_key(a)
+                            .is_some_and(|key| Some(key) == s.search_key(b))
+                    }))
+        }
         (Suggestion::Search { url: a, .. }, Suggestion::Search { url: b, .. })
         | (Suggestion::Result { url: a, .. }, Suggestion::Result { url: b, .. }) => a == b,
         (Suggestion::Create { id: a, .. }, Suggestion::Create { id: b, .. }) => a == b,
@@ -143,12 +176,167 @@ pub fn same_destination(left: &Suggestion, right: &Suggestion) -> bool {
     }
 }
 
-/// What the field shows for an arrowed-to row (CommandBar.tsx fillText).
-pub fn fill_text(s: &Suggestion) -> Option<String> {
-    match s {
-        Suggestion::Page { url, .. } | Suggestion::Result { url, .. } => {
-            Some(strip_scheme(url).to_owned())
+/// A display address never includes credentials, query strings or fragments.
+/// Copy and open always use the unmodified destination from the suggestion.
+pub fn page_address(url: &str) -> String {
+    let Ok(mut page) = url::Url::parse(url) else {
+        return String::new();
+    };
+    let _ = page.set_username("");
+    let _ = page.set_password(None);
+    page.set_query(None);
+    page.set_fragment(None);
+    display_url(page.as_str())
+}
+
+pub struct SearchGroup {
+    pub detail: String,
+    pub urls: Vec<String>,
+}
+
+/// Built once per store revision. Collapse tracking variants before applying the row limit.
+#[derive(Default)]
+pub struct CommandBarSource {
+    suggestions: SuggestionSource,
+    search_rows: HashMap<String, usize>,
+    searches: HashMap<usize, SearchGroup>,
+    history_len: usize,
+}
+
+impl CommandBarSource {
+    fn add_history(&mut self, history: &[HistoryEntry], templates: &SearchTemplates) {
+        self.history_len = history.len();
+        let mut ranked = HashMap::<SearchKey, usize>::new();
+        let rows = &mut self.suggestions.history;
+        // The store supplies newest first. Keep that URL for Enter and every alias for Forget.
+        for h in history {
+            let title = if let Some(search) = templates.recognize(&h.url) {
+                if let Some(&index) = ranked.get(&search.key) {
+                    let row = &mut rows[index];
+                    row.visits += h.visits.0;
+                    if row.favicon.as_deref().is_none_or(str::is_empty) {
+                        row.favicon.clone_from(&h.favicon);
+                    }
+                    self.search_rows.insert(h.url.clone(), index);
+                    self.searches
+                        .get_mut(&index)
+                        .unwrap()
+                        .urls
+                        .push(h.url.clone());
+                    continue;
+                }
+                let title = search.words().to_owned();
+                let filter = search
+                    .filter
+                    .map(|label| format!(" · {label}"))
+                    .unwrap_or_default();
+                ranked.insert(search.key, rows.len());
+                self.search_rows.insert(h.url.clone(), rows.len());
+                self.searches.insert(
+                    rows.len(),
+                    SearchGroup {
+                        detail: format!("{}{filter} · History", search.engine),
+                        urls: vec![h.url.clone()],
+                    },
+                );
+                title
+            } else {
+                h.title.clone()
+            };
+            rows.push(SuggestHistory {
+                url: h.url.clone(),
+                title,
+                favicon: h.favicon.clone(),
+                visits: h.visits.0,
+                last_visit: h.last_visit.0,
+            });
         }
+    }
+
+    pub fn history_shrank(&self, b: &Browser, window: &str) -> bool {
+        b.windows
+            .get(window)
+            .filter(|w| !w.incognito)
+            .and_then(|w| b.history.get(&w.space_id))
+            .map_or(0, Vec::len)
+            < self.history_len
+    }
+
+    pub fn suggest(&self, typed: &str, options: &SuggestOptions) -> SuggestionResult {
+        build_suggestions_with_searches(typed, &self.suggestions, options, |url| {
+            self.search_key(url)
+        })
+    }
+
+    fn search_key(&self, url: &str) -> Option<&str> {
+        let index = *self.search_rows.get(url)?;
+        Some(&self.suggestions.history[index].url)
+    }
+
+    pub fn search(&self, row: &Suggestion) -> Option<&SearchGroup> {
+        let Suggestion::Page {
+            url, visited: true, ..
+        } = row
+        else {
+            return None;
+        };
+        self.searches.get(self.search_rows.get(url)?)
+    }
+
+    /// Only the destination at the head of the final list can supply a suffix.
+    pub fn with_commands(
+        &self,
+        typed: &str,
+        result: SuggestionResult,
+        lead: Option<&BarAction>,
+        after: &[BarAction],
+    ) -> SuggestionResult {
+        let original = result.items.first().cloned();
+        let items = with_actions(result.items, lead, after);
+        let completion = match items.first() {
+            Some(row @ Suggestion::Page { .. }) if Some(row) == original.as_ref() => self
+                .history_completion(typed, Some(row))
+                .unwrap_or(result.completion),
+            _ => String::new(),
+        };
+        SuggestionResult { items, completion }
+    }
+
+    /// Keep the published default and any keyboard preview even if predictions fill the list.
+    pub fn preserve_rows(
+        &self,
+        items: &mut Vec<Suggestion>,
+        first: &Suggestion,
+        selected: Option<&Suggestion>,
+    ) {
+        items.retain(|row| !same_destination(row, first, Some(self)));
+        items.insert(0, first.clone());
+        items.truncate(ROW_LIMIT as usize);
+        if let Some(selected) = selected
+            && !items
+                .iter()
+                .any(|row| same_destination(row, selected, Some(self)))
+        {
+            items.truncate(ROW_LIMIT as usize - 1);
+            items.push(selected.clone());
+        }
+    }
+
+    pub fn history_completion(&self, typed: &str, first: Option<&Suggestion>) -> Option<String> {
+        let row = first?;
+        self.search(row)?;
+        let Suggestion::Page { title, .. } = row else {
+            return None;
+        };
+        completion_suffix(typed, title).map(str::to_owned)
+    }
+}
+
+/// A previous search previews the query. Ordinary pages show a readable host and path.
+pub fn fill_text(s: &Suggestion, search: Option<&SearchGroup>) -> Option<String> {
+    match s {
+        Suggestion::Page { title, .. } if search.is_some() => Some(title.clone()),
+        Suggestion::Page { url, .. } | Suggestion::Result { url, .. } => Some(page_address(url)),
         Suggestion::Search { query, .. } => Some(query.clone()),
         _ => None,
     }
@@ -180,9 +368,9 @@ fn urlencoding(text: &str) -> String {
 }
 
 /// What the bar searches: the window's space's tabs, its history, its profile's bookmarks, its cleaned-up tabs.
-pub fn suggestion_source(b: &Browser, window_id: &str) -> SuggestionSource {
+pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
     let Some(w) = b.windows.get(window_id) else {
-        return SuggestionSource::default();
+        return CommandBarSource::default();
     };
     let space = w.space_id.clone();
     // A peek's page isn't a tab to switch to.
@@ -198,19 +386,6 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> SuggestionSource {
             custom_title: t.custom_title.clone(),
             pinned_url: t.pinned_url.clone(),
             last_active_at: Some(t.last_active_at.0),
-        })
-        .collect();
-    let history = b
-        .history
-        .get(&space)
-        .into_iter()
-        .flatten()
-        .map(|h| SuggestHistory {
-            url: h.url.clone(),
-            title: h.title.clone(),
-            favicon: h.favicon.clone(),
-            visits: h.visits.0,
-            last_visit: h.last_visit.0,
         })
         .collect();
     let bookmark_space = if w.incognito {
@@ -249,12 +424,21 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> SuggestionSource {
             closed_at: c.closed_at.0,
         })
         .collect();
-    SuggestionSource {
-        tabs,
-        history,
-        bookmarks,
-        cleaned,
+    let mut source = CommandBarSource {
+        suggestions: SuggestionSource {
+            tabs,
+            bookmarks,
+            cleaned,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    if !w.incognito
+        && let Some(history) = b.history.get(&space)
+    {
+        source.add_history(history, &SearchTemplates::new(b.settings.search_engines()));
     }
+    source
 }
 
 /// What the id of a command's row starts with: bay-core's rows have no kind for one.
@@ -338,6 +522,229 @@ pub fn forgettable(row: &Suggestion) -> bool {
 mod tests {
     use super::*;
     use bay_core::input::site_search::find_scope;
+    use bay_core::input::suggest::SuggestEngine;
+    use bay_state::{
+        JsNumber,
+        store::{CreateWindow, Settings},
+    };
+
+    fn visit(url: &str) -> HistoryEntry {
+        HistoryEntry {
+            url: url.into(),
+            title: String::new(),
+            favicon: None,
+            visits: JsNumber(3.),
+            last_visit: JsNumber(1000.),
+            visit_times: None,
+        }
+    }
+
+    fn options() -> SuggestOptions {
+        let engine = Settings::default().search_engine();
+        SuggestOptions {
+            limit: ROW_LIMIT,
+            remote_limit: 8,
+            pages_ahead: 8,
+            now: 1000.,
+            engine: SuggestEngine {
+                name: engine.name,
+                url: engine.url,
+            },
+            website_first: true,
+            remote: vec![],
+            current_tab_id: None,
+            current_url: None,
+            calculator_enabled: true,
+        }
+    }
+
+    #[test]
+    fn first_history_search_completes_only_the_missing_words() {
+        let url = "https://www.google.com/search?q=walking+dead%20season+11+subtitles&client=old";
+        let mut source = CommandBarSource::default();
+        source.add_history(
+            &[visit(url)],
+            &SearchTemplates::new(Settings::default().search_engines()),
+        );
+        let mut options = options();
+        let typed = "Walking dea";
+        for remote in [vec![], vec!["walking dead cast".into()]] {
+            options.remote = remote;
+            let rows = source.suggest(typed, &options).items;
+            assert_eq!(row_url(&rows[0]).as_deref(), Some(url));
+            assert_eq!(
+                source.history_completion(typed, rows.first()).as_deref(),
+                Some("d season 11 subtitles")
+            );
+            assert_eq!(source.history_completion(typed, rows.get(1)), None);
+            assert_eq!(source.history_completion("season", rows.first()), None);
+            assert_eq!(
+                source.history_completion(&title_of(&rows[0]), rows.first()),
+                None
+            );
+        }
+        options.website_first = false;
+        let rows = source.suggest(typed, &options).items;
+        assert_eq!(source.history_completion(typed, rows.first()), None);
+        assert_eq!(
+            fill_text(&rows[1], source.search(&rows[1])).as_deref(),
+            Some("walking dead season 11 subtitles")
+        );
+    }
+
+    #[test]
+    fn tracking_variants_share_a_row_and_forget_keeps_other_filters_and_engines() {
+        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let window = b.create_window(CreateWindow::default());
+        let space = b.windows[&window].space_id.clone();
+        let newest = "https://google.com/search?q=red+pandas&client=chrome";
+        let mut visits = vec![visit(newest)];
+        for i in 0..30 {
+            visits.push(visit(&format!(
+                "https://www.google.com/search?utm_source={i}&q=red%20pandas&sclient=test"
+            )));
+        }
+        visits[1].favicon = Some("saved-icon".into());
+        visits.extend([
+            visit("https://google.com/search?q=red+pandas&udm=2"),
+            visit("https://google.com/search?q=red+pandas&tbm=vid"),
+            visit("https://duckduckgo.com/?q=red+pandas"),
+        ]);
+        b.history.insert(space.clone(), visits);
+        let source = suggestion_source(&b, &window);
+        let rows = source.suggest("red pan", &options()).items;
+        let searches: Vec<_> = rows.iter().filter_map(|row| source.search(row)).collect();
+        assert_eq!(searches.len(), 4);
+        let group = source.search(&rows[0]).unwrap();
+        assert_eq!(group.urls.len(), 31);
+        assert!(
+            matches!(&rows[0], Suggestion::Page { favicon: Some(icon), .. } if icon == "saved-icon")
+        );
+        assert_eq!(row_url(&rows[0]).as_deref(), Some(newest));
+        assert_eq!(
+            row_markdown_link(&rows[0]),
+            Some(format!("[red pandas]({newest})"))
+        );
+        assert_eq!(group.detail, "Google · History");
+        assert!(
+            searches
+                .iter()
+                .any(|g| g.detail == "Google · Images · History")
+        );
+        assert!(
+            searches
+                .iter()
+                .any(|g| g.detail == "Google · Videos · History")
+        );
+        b.remove_history(&space, &group.urls);
+        assert!(source.history_shrank(&b, &window));
+        let refreshed = suggestion_source(&b, &window);
+        assert_eq!(refreshed.searches.len(), 3);
+        assert!(refreshed.search_key(newest).is_none());
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        b.history
+            .insert(b.windows[&private].space_id.clone(), vec![visit(newest)]);
+        assert!(
+            suggestion_source(&b, &private)
+                .suggestions
+                .history
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_tab_on_an_older_search_variant_keeps_its_identity_and_icon() {
+        let older = "https://www.google.com/search?q=red+pandas&client=old";
+        let newer = "https://www.google.com/search?q=red%20pandas&client=new";
+        let templates = SearchTemplates::new(Settings::default().search_engines());
+        let mut source = CommandBarSource::default();
+        source.add_history(&[visit(newer), visit(older)], &templates);
+        source.suggestions.tabs.push(SuggestTab {
+            id: "existing".into(),
+            url: older.into(),
+            title: "red pandas - Google Search".into(),
+            favicon: Some("tab-icon".into()),
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: None,
+        });
+        let rows = source.suggest("red pan", &options()).items;
+        assert_eq!(
+            rows.iter()
+                .filter(|r| matches!(r, Suggestion::Page { .. }))
+                .count(),
+            1
+        );
+        assert!(matches!(&rows[0], Suggestion::Page {
+            tab_id: Some(id), favicon: Some(icon), ..
+        } if id == "existing" && icon == "tab-icon"));
+        assert_eq!(row_url(&rows[0]).as_deref(), Some(newer));
+        let pasted = source.suggest(older, &options()).items;
+        assert_eq!(row_url(&pasted[0]).as_deref(), Some(older));
+        assert!(same_destination(&rows[0], &pasted[0], Some(&source)));
+    }
+
+    #[test]
+    fn a_search_can_itself_be_an_address_or_end_with_a_slash() {
+        let mut source = CommandBarSource::default();
+        source.add_history(
+            &[
+                visit("https://google.com/search?q=https://docs.example/guide"),
+                visit("https://google.com/search?q=https://docs.example/guide/"),
+                visit("https://secret:password@docs.example/guide?token=unknown"),
+            ],
+            &SearchTemplates::new(Settings::default().search_engines()),
+        );
+        let rows = source.suggest("guide", &options()).items;
+        let words: Vec<_> = rows
+            .iter()
+            .filter(|row| source.search(row).is_some())
+            .map(title_of)
+            .collect();
+        assert_eq!(
+            words,
+            ["https://docs.example/guide", "https://docs.example/guide/"]
+        );
+        assert!(source.suggest("secr", &options()).completion.is_empty());
+        assert_eq!(
+            page_address("file:///guide?token=private#section"),
+            "/guide"
+        );
+    }
+
+    #[test]
+    fn custom_fragment_searches_are_distinct_and_ordinary_addresses_hide_private_parts() {
+        let mut settings = Settings::default();
+        settings.set("customSearchUrl", "https://search.example/#find=%s");
+        let mut source = CommandBarSource::default();
+        let visits = [
+            visit("https://search.example/#find=caf%C3%A9%20C%2B%2B"),
+            visit("https://search.example/#find=caf%C3%A9%20tea"),
+            visit("https://name:pass@docs.example:8000/guide?token=private#part"),
+        ];
+        source.add_history(&visits, &SearchTemplates::new(settings.search_engines()));
+        let rows = source.suggest("café ", &options()).items;
+        let terms: Vec<_> = rows
+            .iter()
+            .filter_map(|r| source.search(r).and_then(|g| fill_text(r, Some(g))))
+            .collect();
+        assert!(terms.contains(&"café C++".to_string()));
+        assert!(terms.contains(&"café tea".to_string()));
+        let rows = source.suggest("guide", &options()).items;
+        let page = rows
+            .iter()
+            .find(|r| matches!(r, Suggestion::Page { .. }))
+            .unwrap();
+        assert_eq!(title_of(page), "docs.example:8000/guide");
+        assert_eq!(
+            fill_text(page, None).as_deref(),
+            Some("docs.example:8000/guide")
+        );
+        assert_eq!(row_url(page).unwrap(), visits[2].url);
+    }
 
     #[test]
     fn actions_are_inserted_around_the_primary_search_and_have_no_address() {
@@ -360,8 +767,8 @@ mod tests {
             ["first", "test", "last"]
         );
         assert_eq!(row_url(&rows[0]), None);
-        assert!(same_destination(&rows[1], &row));
-        assert!(!same_destination(&rows[0], &rows[2]));
+        assert!(same_destination(&rows[1], &row, None));
+        assert!(!same_destination(&rows[0], &rows[2], None));
         let many = vec![row; ROW_LIMIT as usize];
         assert_eq!(
             with_actions(many, Some(&action("first")), &[]).len(),
@@ -387,6 +794,40 @@ mod tests {
             matches!(&rows[0], Suggestion::Search { query, url, suggested: false, .. }
             if query == "rust" && url == "https://github.com/search?q=rust")
         );
+    }
+
+    #[test]
+    fn local_commands_replace_the_navigation_completion_and_late_rows_keep_the_default() {
+        let mut source = CommandBarSource::default();
+        source.add_history(
+            &[visit("https://settings.example/")],
+            &SearchTemplates::new(vec![]),
+        );
+        let result = source.suggest("settings", &options());
+        assert_eq!(result.completion, ".example");
+        let action = BarAction {
+            id: "settings".into(),
+            title: "Settings".into(),
+            icon: String::new(),
+            hint: None,
+            keywords: vec![],
+        };
+        let rows = source.with_commands("settings", result.clone(), Some(&action), &[]);
+        assert!(rows.completion.is_empty());
+        let mut late = result.items.clone();
+        source.preserve_rows(&mut late, &rows.items[0], rows.items.get(2));
+        assert_eq!(late, rows.items);
+    }
+
+    #[test]
+    fn cancelled_attempt_cannot_finish_a_retry() {
+        let mut requests = SuggestionRequests::default();
+        requests.update(Some("panel"), None, "test", true);
+        let first = requests.begin().unwrap();
+        assert!(requests.finish(first));
+        let retry = requests.begin().unwrap();
+        assert!(!requests.finish(first));
+        assert!(requests.finish(retry));
     }
 
     #[test]
