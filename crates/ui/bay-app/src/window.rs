@@ -100,6 +100,8 @@ pub struct BrowserWindow {
     find_note_version: u64,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
+    /// Each pane's bookmarks bar: the first bookmark that doesn't fit, while one doesn't.
+    pub bookmarks_fit: std::collections::HashMap<String, usize>,
     /// The pager's and the download flight's motion.
     pub motion: crate::motion::WindowMotion,
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
@@ -239,6 +241,7 @@ impl BrowserWindow {
             space_panel: None,
             live_icon: None,
             bookmark_dialog: None,
+            bookmarks_fit: Default::default(),
             pages: crate::pages::Pages::default(),
             pages_at: None,
             swipe: Default::default(),

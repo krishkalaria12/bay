@@ -9,6 +9,7 @@
 mod adaptive_dark;
 mod app;
 mod ask;
+mod bookmarks_bar;
 mod capture_host;
 mod card;
 mod change_probe;
