@@ -69,6 +69,7 @@
         "pages_blocked": "number",
         "fullscreen_entered": "number",
         "peeks_opened": "number",
+        "split_links_opened": "number",
         "plugins_opened": "number",
         "translate_opened": "number",
         "sync_opened": "number",

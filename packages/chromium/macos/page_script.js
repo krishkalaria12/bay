@@ -1532,12 +1532,13 @@
       linkPreviewTarget = null;
     };
 
-    // An explicit Peek is independent of automatic peeks from pinned tabs. Take the
-    // click before a site's router navigates, but leave other modifiers and downloads alone.
+    // Shift-click is an explicit Peek, independent of automatic peeks from pinned tabs; Alt+Shift-click
+    // opens the link in a split. Take the click before a site's router navigates, but leave other
+    // modifiers and downloads alone.
     addEventListener(
       "click",
       (e) => {
-        if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || !e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+        if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || !e.shiftKey || e.metaKey || e.ctrlKey) return;
         const a = e.composedPath().find((node) => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
         if (!a || a.hasAttribute("download") || a.isContentEditable) return;
         const url = a.href;
@@ -1545,7 +1546,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         clearLinkPreview();
-        send("peekLink", { url });
+        send(e.altKey ? "splitLink" : "peekLink", { url });
       },
       true,
     );

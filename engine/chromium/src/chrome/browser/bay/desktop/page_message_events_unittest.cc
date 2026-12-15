@@ -79,6 +79,15 @@ TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
   EXPECT_EQ(events_[0].second.FindBool("explicit"), true);
 }
 
+TEST_F(PageMessageEventsTest, SplitLinkOnlyOpensWebLinks) {
+  Post("splitLink", R"({"url":"javascript:alert(1)"})");
+  Post("splitLink", R"({"url":"file:///etc/hosts"})");
+  Post("splitLink", R"({"url":"https://example.test/side"})");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].first, "onSplitLink");
+  EXPECT_EQ(*events_[0].second.FindString("url"), "https://example.test/side");
+}
+
 TEST_F(PageMessageEventsTest, FiltersSelectionAndOtherMainFrameMessages) {
   Post("selection", R"({"text":"a selected passage","rect":{"x":1,"y":2,"width":3,"height":4},"secret":"ignored"})");
   ASSERT_EQ(events_.size(), 1u);

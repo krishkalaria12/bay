@@ -1488,6 +1488,10 @@ const char kPageReportsKey = 0;
     [self emit:@"pageMessage" payload:@{@"kind" : @"selection", @"data" : SelectionState(dict) ?: NSNull.null}];
   } else if ([kind isEqualToString:@"peekLink"]) {
     [self openLinkInPeek:Field<NSString>(dict, @"url")];
+  } else if ([kind isEqualToString:@"splitLink"]) {
+    // Alt+Shift-click on a link (page_script.js); the app opens it in a split.
+    NSString *url = Field<NSString>(dict, @"url");
+    if ([url hasPrefix:@"https://"] || [url hasPrefix:@"http://"]) [self emit:@"splitLink" payload:@{@"url" : url}];
   } else if ([kind isEqualToString:@"linkPreview"] && main) {
     // A link held under the pointer with Shift (page_script.js › Link previews).
     [self emit:@"pageMessage" payload:@{@"kind" : @"linkPreview", @"data" : LinkPreviewState(dict) ?: NSNull.null}];

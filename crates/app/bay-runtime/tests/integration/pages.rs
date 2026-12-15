@@ -669,3 +669,23 @@ fn explicit_peek_rejects_non_web_links_and_preserves_private_windows() {
     assert_eq!(b.windows.len(), 2);
     assert!(b.windows.values().all(|w| w.incognito));
 }
+
+#[test]
+fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    let split = |url: &str| event("splitLink", json!({ "url": url }));
+    pages.apply(&mut b, &tab, split("https://b.example/"), false);
+    let view = b.split_of(&tab).expect("a split").clone();
+    assert_eq!(view.tab_ids.len(), 2);
+    let side = view.tab_ids.iter().find(|id| **id != tab).unwrap();
+    assert_eq!(b.tabs[side].destination(), "https://b.example/");
+
+    let (_, other) = window(&mut b, "https://c.example/");
+    b.update_settings([("optShiftClickOpensInGroup".into(), json!(false))]);
+    let windows = b.windows.len();
+    pages.apply(&mut b, &other, split("https://d.example/"), false);
+    assert!(b.split_of(&other).is_none());
+    assert_eq!(b.windows.len(), windows + 1);
+}

@@ -368,6 +368,14 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
       OpenLinkInPeek(web_contents(), GURL(*link));
     return;
   }
+  if (kind == "splitLink") {
+    const auto* link = data ? data->FindString("url") : nullptr;
+    const GURL url(link ? *link : std::string());
+    if (EventSink() && url.is_valid() && url.SchemeIsHTTPOrHTTPS())
+      EventSink().Run(web_contents(), "onSplitLink",
+                      base::DictValue().Set("url", url.spec()));
+    return;
+  }
   if (!main)
     return;
   base::Value filtered;

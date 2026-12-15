@@ -576,6 +576,19 @@ impl Pages {
                     b.navigate(tab_id, &url, false);
                 }
             }
+            // With Settings › Links' ⌥⇧-click option off, the click opens a new window, as Shift-click does in Chrome.
+            PageEvent::SplitLink(url) => {
+                let split = b.settings.flag("optShiftClickOpensInGroup") != Some(false);
+                open_from_page(
+                    b,
+                    tab_id,
+                    OpenRequest {
+                        url,
+                        disposition: if split { "split" } else { "window" }.into(),
+                        ..Default::default()
+                    },
+                );
+            }
             // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
             // commands).
             PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
@@ -840,6 +853,8 @@ pub enum PageEvent {
         url: String,
         point: Option<(f64, f64)>,
     },
+    /// An Alt+Shift-click on a web link (page_script.js): a split beside the tab.
+    SplitLink(String),
     Unresponsive(bool),
     ContentBlocked {
         count: u32,
@@ -942,6 +957,7 @@ impl PageEvent {
                     .get("point")
                     .and_then(|p| Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))),
             },
+            "splitLink" => Self::SplitLink(to_app_url(&text("url"))),
             _ => Self::Other,
         }
     }
