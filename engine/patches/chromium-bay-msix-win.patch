@@ -35,17 +35,17 @@ diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user
 diff --git a/chrome/installer/util/install_util.h b/chrome/installer/util/install_util.h
 --- a/chrome/installer/util/install_util.h
 +++ b/chrome/installer/util/install_util.h
-@@ -87,6 +87,10 @@
+@@ -86,6 +86,10 @@
+   // Test to see if a Start menu shortcut exists with the right toast activator
    // CLSID registered.
    static bool IsStartMenuShortcutWithActivatorGuidInstalled();
- 
++
 +  // Bay: the app ID Windows knows this process by when it runs from Bay's
 +  // Microsoft Store package (<package family name>!Bay), or empty outside one.
 +  static const std::wstring& GetPackageAppUserModelId();
-+
+ 
    // Returns true if the current process has the interactive user token. False
    // otherwise.
-   static bool IsRunningAsInteractiveUser();
 diff --git a/chrome/installer/util/install_util.cc b/chrome/installer/util/install_util.cc
 --- a/chrome/installer/util/install_util.cc
 +++ b/chrome/installer/util/install_util.cc
@@ -57,7 +57,7 @@ diff --git a/chrome/installer/util/install_util.cc b/chrome/installer/util/insta
  #include <shellapi.h>
  #include <shlobj.h>
  
-@@ -22,6 +23,7 @@
+@@ -23,6 +24,7 @@
  #include "base/files/file_util.h"
  #include "base/logging.h"
  #include "base/metrics/histogram_macros.h"
@@ -65,7 +65,7 @@ diff --git a/chrome/installer/util/install_util.cc b/chrome/installer/util/insta
  #include "base/notreached.h"
  #include "base/path_service.h"
  #include "base/process/launch.h"
-@@ -296,6 +298,31 @@
+@@ -297,6 +299,31 @@
  }
  
  // static
@@ -100,12 +100,10 @@ diff --git a/chrome/installer/util/install_util.cc b/chrome/installer/util/insta
 diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_util.cc
 --- a/chrome/installer/util/shell_util.cc
 +++ b/chrome/installer/util/shell_util.cc
-@@ -937,6 +937,22 @@
-   }
- 
+@@ -934,6 +934,22 @@
    return shortcut_properties;
-+}
-+
+ }
+ 
 +// Bay's Microsoft Store package: whether `prog_id`, a default handler Windows
 +// reports, opens this package's app. A package's handlers are ProgIDs Windows
 +// names itself (AppX...), each recording its app's ID.
@@ -120,10 +118,12 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
 +                  KEY_QUERY_VALUE) == ERROR_SUCCESS &&
 +         key.ReadValue(L"AppUserModelID", &app_id) == ERROR_SUCCESS &&
 +         app_id == package_id;
- }
- 
++}
++
  // Probes default handler registration (in a manner appropriate for the current
-@@ -987,7 +1003,8 @@
+ // version of Windows) to determine if Chrome is the default handler for
+ // `identifiers`. `identifiers` can be either protocols or file extensions, and
+@@ -982,7 +998,8 @@
        return ShellUtil::NOT_DEFAULT;
      const bool is_pdf = type == AT_FILEEXTENSION && identifier == L".pdf";
      if (browser_prog_id.compare(current_app) == 0 ||
@@ -133,7 +133,7 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
        continue;
      }
  
-@@ -1807,8 +1824,12 @@
+@@ -1796,8 +1813,12 @@
  
  std::wstring ShellUtil::GetBrowserModelId(bool is_per_user_install) {
    std::wstring app_id(install_static::GetBaseAppId());
@@ -148,7 +148,7 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
    std::wstring suffix;
  
    // TODO(robertshield): Temporary hack to make the kRegisterChromeBrowserSuffix
-@@ -1910,6 +1931,20 @@
+@@ -1899,6 +1920,20 @@
      const base::FilePath& chrome_exe) {
    if (!install_static::SupportsSetAsDefaultBrowser())
      return false;
@@ -172,21 +172,21 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
 diff --git a/chrome/browser/notifications/notification_platform_bridge_win.cc b/chrome/browser/notifications/notification_platform_bridge_win.cc
 --- a/chrome/browser/notifications/notification_platform_bridge_win.cc
 +++ b/chrome/browser/notifications/notification_platform_bridge_win.cc
-@@ -373,6 +373,11 @@
-     // Check that experiment to use PWA icons in notifications is enabled. If
-     // not, just return GetBrowserAppId().
+@@ -375,6 +375,11 @@
      if (!base::FeatureList::IsEnabled(features::kAppSpecificNotifications)) {
-+      return GetBrowserAppId();
-+    }
+       return GetBrowserAppId();
+     }
 +    // Bay's Microsoft Store package: web apps' Start menu shortcuts stay in the
 +    // package's private AppData, so Windows only knows the package's app.
 +    if (!InstallUtil::GetPackageAppUserModelId().empty()) {
-       return GetBrowserAppId();
-     }
++      return GetBrowserAppId();
++    }
      webapps::AppId web_app_id =
-@@ -831,9 +836,12 @@
-       NotificationPlatformBridge::NotificationBridgeReadyCallback callback) {
-     DCHECK(notification_task_runner_->RunsTasksInCurrentSequence());
+         notification->notifier_id().web_app_id.value_or("");
+     if (web_app_id.empty() || app_name.empty()) {
+@@ -840,9 +845,12 @@
+     CHECK(notification_task_runner_->RunsTasksInCurrentSequence(),
+           base::NotFatalUntil::M161);
  
 -    bool activator_registered = IsToastActivatorRegistered();
 +    // Bay's Microsoft Store package declares the activator and its app in its
