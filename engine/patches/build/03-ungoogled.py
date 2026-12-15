@@ -31,7 +31,6 @@ SB = ('assumes safe_browsing_mode=0 / removed Safe Browsing prefs; Safe Browsing
       '(CEF needs it) and domain substitution cuts its Google endpoints')
 SKIP = {
     'core/ungoogled-chromium/fix-building-with-prunned-binaries.patch': 'assumes pruned binaries (not pruned)',
-    'core/ungoogled-chromium/build-with-wasm-rollup.patch': 'only needed when prebuilt rollup is pruned',
     'core/inox-patchset/0001-fix-building-without-safebrowsing.patch': SB,
     'core/ungoogled-chromium/fix-building-without-safebrowsing.patch': SB,
     'ungoogled-chromium/macos/fix-disabling-safebrowsing.patch': SB,
@@ -68,31 +67,30 @@ PARTIAL_EXCLUDE = {
 # GNU patch rejects it. Keyed by the upstream patch's SHA-256, so a new pin fails loudly rather than drifting.
 CONTEXT = {
     'extra/ungoogled-chromium/remove-uneeded-ui.patch': (
-        '1d61ad24b0dcd88a7c758665aadc86dc945ffe57099c0ddcae0e0f7f2e66695b',
-        '@@ -172,10 +165,4 @@\n'
-        '         on-click="onManageCertificatesClick_" external>\n'
+        '7baa040aadda0187f8268cd7f1e46dfed64e6dde5bca8618b76137b8713dde08',
+        "@@ -95,10 +90,4 @@ import {HttpsFirstModeSetting} from './s\n"
+        '         @click="${this.onManageCertificatesClick_}" external>\n'
         '     </cr-link-row>\n'
         ' \n'
         '-    <cr-link-row id="advancedProtectionProgramLink" class="hr"\n'
         '-        label="$i18n{advancedProtectionProgramTitle}"\n'
         '-        sub-label="$i18n{advancedProtectionProgramDesc}"\n'
-        '-        on-click="onAdvancedProtectionProgramLinkClick_"\n'
+        '-        @click="${this.onAdvancedProtectionProgramLinkClick_}"\n'
         '-        external>\n'
         '-    </cr-link-row>\n'
         '   </settings-subpage>\n',
-        '@@ -172,12 +165,6 @@\n'
-        '         on-click="onManageCertificatesClick_" external>\n'
+        "@@ -95,12 +90,6 @@ import {HttpsFirstModeSetting} from './s\n"
+        '         @click="${this.onManageCertificatesClick_}" external>\n'
         '     </cr-link-row>\n'
         ' \n'
         '-    <cr-link-row id="advancedProtectionProgramLink" class="hr"\n'
         '-        label="$i18n{advancedProtectionProgramTitle}"\n'
         '-        sub-label="$i18n{advancedProtectionProgramDesc}"\n'
-        '-        on-click="onAdvancedProtectionProgramLinkClick_"\n'
+        '-        @click="${this.onAdvancedProtectionProgramLinkClick_}"\n'
         '-        external>\n'
         '-    </cr-link-row>\n'
-        '     <template is="dom-if" if="[[showDisableSafebrowsingDialog_]]" restamp>\n'
-        '       <settings-simple-confirmation-dialog\n'
-        '           title-text="$i18n{safeBrowsingDisableDialog}"\n'),
+        '     ${this.showDisableSafebrowsingDialog_ ? html`\n'
+        '       <settings-simple-confirmation-dialog\n'),
 }
 PARTIAL_FUZZY = {
     'core/ungoogled-chromium/disable-gcm.patch': 'GCMClientImpl::Start hunk (CEF already stubs Start)',
@@ -120,9 +118,9 @@ FIXUPS = [
      '        screen_ai_binary_path.value());\n  }\n'
      '#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n'),
     ('chrome/browser/chrome_content_browser_client.cc',
-     '#include "services/cert_verifier/public/mojom/cert_verifier_service_factory.mojom.h"\n',
-     '#include "services/screen_ai/buildflags/buildflags.h"\n'
-     '#include "services/cert_verifier/public/mojom/cert_verifier_service_factory.mojom.h"\n'),
+     '#include "services/network/public/cpp/web_sandbox_flags.h"\n',
+     '#include "services/network/public/cpp/web_sandbox_flags.h"\n'
+     '#include "services/screen_ai/buildflags/buildflags.h"\n'),
 ]
 
 
