@@ -45,7 +45,7 @@ if [[ "${1:-}" == --check ]]; then
     grep -q 'g_bay_file_system_restore_prompt' "$src/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc" &&
     grep -q 'g_bay_tab_shown_by_host' "$src/chrome/browser/ui/tabs/tab_dialog_manager.cc" &&
     grep -q 'g_bay_skip_cpu_health_sampling' "$src/chrome/browser/performance_manager/user_tuning/cpu_health_tracker.cc" &&
-    grep -q 'g_bay_disk_space_check_seconds' "$src/components/memory_pressure/system_memory_pressure_evaluator_mac.cc" &&
+    grep -q 'g_bay_disk_space_check_seconds' "$src/components/memory_pressure/disk_space_memory_pressure_evaluator_mac.cc" &&
     grep -q 'SetHybridUiShown' "$src/device/fido/cable/v2_discovery.h" &&
     grep -q 'g_bay_hybrid_scan_on_demand' "$src/device/fido/cable/v2_discovery.cc" &&
     grep -q 'BaySetHybridUiShown' "$src/chrome/browser/webauthn/authenticator_request_dialog_model.cc" &&
@@ -260,7 +260,7 @@ s = open(path).read()
 if "Bay: NNCore" in s:
     sys.exit(0)
 old = """  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
-  DCHECK(browser_view);
+  CHECK(browser_view, base::NotFatalUntil::M162);
 """
 new = """  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
   // Bay: NNCore's Browsers have no BrowserView (engine/nncore).
@@ -289,8 +289,7 @@ decl = ("// Bay: NNCore (engine/nncore) hears of each dropdown shown.\n"
         "void (*g_bay_autofill_suggestions_shown)(\n"
         "    content::WebContents* web_contents,\n"
         "    base::span<const Suggestion> suggestions) = nullptr;\n\n")
-old = """  delegate_->OnSuggestionsShown(
-      non_filtered_suggestions_,
+old = """  delegate_->OnSuggestionsShown(non_filtered_suggestions_, GetPopupMetadata());
 """
 new = """  // Bay: NNCore
   if (g_bay_autofill_suggestions_shown && IsRootPopup() && web_contents_) {
@@ -387,10 +386,10 @@ bool (*g_bay_external_protocol_dialog)(
     content::WeakDocumentPtr initiator_document,
     const std::u16string& program_name) = nullptr;
 """
-old = """  DCHECK(web_contents);
+old = """  CHECK(web_contents, base::NotFatalUntil::M161);
   if (delegate) {
     delegate->RunExternalProtocolDialog(url, web_contents, page_transition,"""
-new = """  DCHECK(web_contents);
+new = """  CHECK(web_contents, base::NotFatalUntil::M161);
   // Bay: NNCore
   if (!delegate && g_bay_external_protocol_dialog &&
       g_bay_external_protocol_dialog(url, web_contents, initiating_origin,
@@ -901,10 +900,8 @@ decl = """// Bay: NNCore (engine/nncore) shows tabs itself: 1 shown, 0 hidden, -
 extern int (*g_bay_tab_shown_by_host)(content::WebContents*);
 
 """
-old = """  return GetWidgetVisibility(
-      tab_interface_->IsVisible(),
-      tab_interface_->GetBrowserWindowInterface()->GetWindow()->IsMinimized(),
-      params_->should_show_callback);
+old = """  return GetWidgetVisibility(tab_interface_->IsVisible(), is_minimized,
+                             params_->should_show_callback);
 """
 new = """  // Bay: NNCore (the host's reading, when it gave one)
   const int shown =
@@ -912,8 +909,7 @@ new = """  // Bay: NNCore (the host's reading, when it gave one)
           ? g_bay_tab_shown_by_host(tab_interface_->GetContents())
           : -1;
   return GetWidgetVisibility(
-      shown < 0 ? tab_interface_->IsVisible() : shown == 1,
-      tab_interface_->GetBrowserWindowInterface()->GetWindow()->IsMinimized(),
+      shown < 0 ? tab_interface_->IsVisible() : shown == 1, is_minimized,
       params_->should_show_callback);
 """
 # And a page the host still shows keeps its dialog when the strip's active tab moves off it
@@ -966,7 +962,7 @@ open(path, "w").write(s)
 print("hooked CpuHealthTracker's sampling")
 PY2
 
-python3 - "$src/components/memory_pressure/system_memory_pressure_evaluator_mac.cc" <<'PY2'
+python3 - "$src/components/memory_pressure/disk_space_memory_pressure_evaluator_mac.cc" <<'PY2'
 import sys
 path = sys.argv[1]
 s = open(path).read()
@@ -981,13 +977,9 @@ constexpr base::ByteSize kBayRelaxedDiskSpace = base::GiB(20);
 }
 
 """
-old = """  if (disk_pressure_vote_ != new_disk_vote) {
-    disk_pressure_vote_ = new_disk_vote;
-    UpdatePressureAndManageNotifications();
-  }
+old = """  UpdatePressureAndManageNotifications(new_disk_vote);
 """
-new = old + """
-  // Bay: NNCore
+new = """  // Bay: NNCore
   if (g_bay_disk_space_check_seconds > 0) {
     const base::TimeDelta period =
         disk_space_info.has_value() &&
@@ -997,11 +989,12 @@ new = old + """
     if (disk_space_check_timer_.GetCurrentDelay() != period) {
       disk_space_check_timer_.Start(
           FROM_HERE, period,
-          base::BindRepeating(&SystemMemoryPressureEvaluator::CheckDiskSpace,
+          base::BindRepeating(&DiskSpaceMemoryPressureEvaluator::CheckDiskSpace,
                               weak_ptr_factory_.GetWeakPtr()));
     }
   }
-"""
+
+""" + old
 assert s.count(at) == 1 and s.count(old) == 1
 i = s.index(at)
 s = s[:i] + decl + s[i:].replace(old, new)
@@ -1261,7 +1254,6 @@ s = open(path).read()
 if "PollAdapterOnDemand" in s:
     sys.exit(0)
 old = """  void PollAdapter();
-  void OnBackgroundPollComplete(AdapterState state);
 """
 new = old + """  // Bay: NNCore. Polls only while discovering, else on demand.
   void PollAdapterOnDemand();
@@ -1271,7 +1263,9 @@ new = old + """  // Bay: NNCore. Polls only while discovering, else on demand.
   bool poll_dirty_ = false;
   base::TimeTicks last_poll_completed_;
 """
-assert s.count(old) == 1
+include = '#include "base/task/single_thread_task_runner.h"'
+assert s.count(old) == 1 and s.count(include) == 1
+s = s.replace(include, include + '\n#include "base/time/time.h"')
 open(path, "w").write(s.replace(old, new))
 PY2
 
@@ -1300,20 +1294,20 @@ edits = [
   }
 """),
     ("""void BluetoothAdapterMac::PollAdapter() {
-  base::ThreadPool::PostTaskAndReplyWithResult(
+  const bool was_present = IsPresent();
 """, """void BluetoothAdapterMac::PollAdapter() {
   poll_pending_ = true;
   poll_dirty_ = false;
-  base::ThreadPool::PostTaskAndReplyWithResult(
+  const bool was_present = IsPresent();
 """),
-    ("""  RemoveTimedOutDevices();
+    ("""  AddPairedDevices();
 
   ui_task_runner_->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(&BluetoothAdapterMac::PollAdapter,
                      weak_ptr_factory_.GetWeakPtr()),
       base::Milliseconds(kPollIntervalMs));
-""", """  RemoveTimedOutDevices();
+""", """  AddPairedDevices();
 
   // Bay: NNCore
   if (g_bay_bluetooth_poll_on_demand && !IsDiscovering()) {
@@ -1330,7 +1324,7 @@ edits = [
         base::Milliseconds(kPollIntervalMs));
   }
 """),
-    ("""void BluetoothAdapterMac::OnConnectedDeviceStateRetrieved(
+    ("""void BluetoothAdapterMac::ClassicDeviceAdded(
 """, """void BluetoothAdapterMac::PollAdapterOnDemand() {
   if (poll_pending_) {
     return;
@@ -1339,15 +1333,13 @@ edits = [
   const base::TimeDelta wait = last_poll_completed_ +
                                base::Milliseconds(kPollIntervalMs) -
                                base::TimeTicks::Now();
-  if (wait.is_positive()) {
-    ui_task_runner_->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&BluetoothAdapterMac::PollAdapter,
-                       weak_ptr_factory_.GetWeakPtr()),
-        wait);
-    return;
-  }
-  PollAdapter();
+  // PollAdapter now notifies observers synchronously. Never re-enter a
+  // caller such as StartScanWithFilter before it has started discovery.
+  ui_task_runner_->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&BluetoothAdapterMac::PollAdapter,
+                     weak_ptr_factory_.GetWeakPtr()),
+      wait.is_positive() ? wait : base::TimeDelta());
 }
 
 void BluetoothAdapterMac::OnLowEnergyCentralManagerStateUpdated() {
@@ -1361,7 +1353,7 @@ void BluetoothAdapterMac::OnLowEnergyCentralManagerStateUpdated() {
   PollAdapterOnDemand();
 }
 
-void BluetoothAdapterMac::OnConnectedDeviceStateRetrieved(
+void BluetoothAdapterMac::ClassicDeviceAdded(
 """),
 ]
 for old, _ in edits:

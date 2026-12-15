@@ -105,7 +105,7 @@ source_set("bay") {
     "//chrome/browser/search_engines",
     "//chrome/browser/spellchecker",
     "//chrome/browser/task_manager",
-    "//chrome/browser/ui",
+    "//chrome/browser/ui:core",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/views/overlay",
     "//chrome/common",

@@ -107,7 +107,7 @@ if (is_win || is_linux) {
       "//chrome/browser/lifetime",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles/keep_alive",
-      "//chrome/browser/ui",
+      "//chrome/browser/ui:core",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/webui_browser",
       "//components/input",
