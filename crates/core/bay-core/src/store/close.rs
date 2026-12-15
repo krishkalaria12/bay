@@ -65,7 +65,12 @@ impl TabClose {
         let selected = selected
             .filter(|id| tabs.iter().any(|tab| &tab.id == *id))
             .cloned();
-        let replacement = after
+        let partner = selected
+            .as_ref()
+            .and_then(|id| data.tab_pairs.iter().find_map(|pair| pair.other(id)))
+            .filter(|id| !ids.contains(id));
+        let replacement = partner
+            .or(after)
             .or(before)
             .cloned()
             .unwrap_or_else(|| fallback.id.clone());

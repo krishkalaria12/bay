@@ -35,9 +35,18 @@ mach2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform.workspace = true
+windows = { version = "0.62", features = [
+  "Win32_Networking_NetworkListManager",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bay-secrets.workspace = true
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 gpui_platform_linux.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
 

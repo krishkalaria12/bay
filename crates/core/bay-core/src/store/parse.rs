@@ -518,6 +518,10 @@ pub fn parse_browser_data(
     favicons.drain(..excess);
 
     let mut data = BrowserData {
+        tab_pairs: array(get("tabPairs"))
+            .iter()
+            .filter_map(|row| serde_json::from_value(row.clone()).ok())
+            .collect(),
         tab_groups: array(get("tabGroups"))
             .iter()
             .filter_map(|row| serde_json::from_value(row.clone()).ok())
@@ -525,6 +529,13 @@ pub fn parse_browser_data(
         pin_tabs: record(get("pinTabs"))
             .iter()
             .filter_map(|(id, tab)| Some((id.clone(), tab.as_str()?.to_owned())))
+            .collect(),
+        portable_details: record(get("portableDetails"))
+            .iter()
+            .filter(|(id, _)| space_ids.contains(*id))
+            .filter_map(|(id, value)| {
+                Some((id.clone(), serde_json::from_value(value.clone()).ok()?))
+            })
             .collect(),
         bookmarks: parse_space_bookmarks(get("bookmarks"), &space_ids),
         spaces,
@@ -553,5 +564,6 @@ pub fn parse_browser_data(
         left_at: number(get("leftAt")).map(|at| at as i64),
     };
     super::grid::normalize(&mut data);
+    super::pairs::focus(&mut data);
     Ok(data)
 }

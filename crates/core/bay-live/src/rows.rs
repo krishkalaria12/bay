@@ -91,6 +91,7 @@ pub fn folder_rows(
                 )
             })
             .collect(),
+        FolderKind::Feed => vec![("feed", None, items.iter().collect())],
         FolderKind::Documents => vec![("documents", None, items.iter().collect())],
     };
     let mut rows = Vec::new();

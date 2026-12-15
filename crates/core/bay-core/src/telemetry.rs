@@ -14,18 +14,23 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[derive(Debug, Clone, Copy, uniffi::Enum, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserAction {
+    PreferencesImported,
+    PreferencesExported,
     FindCase,
     FindWord,
     FindBoth,
     FindDefault,
     ReadingResumed,
     OutlineJump,
+    NetworkSignIn,
     RepairReload,
     RepairBlocker,
     RepairBoost,
     RepairPermissions,
     RepairDisplay,
     RepairClear,
+    TranslationApplied,
+    TranslationWeb,
     DownloadActive,
     DownloadOpen,
     DownloadAgain,
@@ -45,12 +50,15 @@ pub enum BrowserAction {
     FolderPreview,
     DownloadCue,
     TabGroupEdit,
+    TabPaired,
     TabBatchEdit,
     PinDrop,
     PinHome,
     SpaceOverview,
     SpaceMove,
     SpaceRoute,
+    SpaceExport,
+    SpaceImport,
     PreviewParked,
     PreviewResumed,
     TabSleep,
@@ -60,6 +68,9 @@ pub enum BrowserAction {
     RendererStopped,
     BackgroundLoad,
     ScrollCorrected,
+    MarkdownOpened,
+    ElementHidden,
+    ElementLayout,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
@@ -295,6 +306,21 @@ impl PhoneTelemetry {
         );
     }
 
+    /// Counts successful subscriptions without the feed or Space identity.
+    pub fn feed_subscribed(&self, now_ms: i64) {
+        let mut state = self.lock();
+        if !state.client.saved.sharing {
+            return;
+        }
+        let now = now_ms as f64;
+        state.client.record(
+            "usage_counts",
+            json!({"feeds_subscribed": 1}),
+            random_id(now),
+            now,
+        );
+    }
+
     /// Count only normal tabs actually recovered by Undo. The host supplies no page data.
     pub fn tabs_reopened(&self, count: u32, now_ms: i64) {
         let mut state = self.lock();
@@ -411,7 +437,11 @@ mod tests {
         assert!(phone.set_sharing(true, START + 2));
         let before = phone.lock().client.queued();
         phone.browser_action(BrowserAction::SelectionOpen, START + 3);
-        assert_eq!(phone.lock().client.queued(), before + 1);
+        phone.browser_action(BrowserAction::NetworkSignIn, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 2);
+        phone.browser_action(BrowserAction::TranslationApplied, START + 3);
+        phone.browser_action(BrowserAction::TranslationWeb, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 4);
         assert!(!phone.set_sharing(false, START + 4));
         phone.browser_action(BrowserAction::RepairDisplay, START + 5);
         assert_eq!(phone.lock().client.queued(), 0);

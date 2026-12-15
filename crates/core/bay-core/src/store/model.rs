@@ -129,6 +129,7 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
         active_tab_id: tab.id.clone(),
         tabs: vec![tab],
         tab_groups: Vec::new(),
+        tab_pairs: Vec::new(),
         pin_tabs: BTreeMap::new(),
         spaces: vec![personal_space()],
         active_space_id: PERSONAL_SPACE_ID.into(),
@@ -141,6 +142,7 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
         favicons: Default::default(),
         left_at: None,
         link_routes: BTreeMap::new(),
+        portable_details: BTreeMap::new(),
         preferences,
     }
 }
@@ -501,6 +503,15 @@ pub enum Action {
         title: String,
         #[serde(default)]
         url: Option<String>,
+    },
+    PairTabs {
+        left_id: String,
+        right_id: String,
+    },
+    ChangeTabPair {
+        left_id: String,
+        right_id: String,
+        ratio: Option<f64>,
     },
     ActivateTab {
         id: String,
@@ -969,6 +980,14 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             return with_space_bookmarks(data, space_id, changed);
         }
 
+        Action::PairTabs { left_id, right_id } => {
+            super::pairs::create(&mut next, left_id, right_id)?
+        }
+        Action::ChangeTabPair {
+            left_id,
+            right_id,
+            ratio,
+        } => super::pairs::change(&mut next, left_id, right_id, *ratio)?,
         Action::ActivateTab { id, now } => {
             let tab = next.tabs.iter_mut().find(|entry| &entry.id == id)?;
             tab.last_visit = *now;
@@ -1097,6 +1116,15 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                     .id
                     .clone();
             }
+            if let Some(other) = data.tab_pairs.iter().find_map(|pair| pair.other(id)) {
+                if data.active_tab_ids.get(&tab.space_id) == Some(id) {
+                    next.active_tab_ids
+                        .insert(tab.space_id.clone(), other.clone());
+                }
+                if &data.active_tab_id == id {
+                    next.active_tab_id.clone_from(other);
+                }
+            }
             // Private tabs leave nothing behind.
             if !tab.url.is_empty() && !tab.private {
                 next.archive = archive_tabs(&data.archive, std::slice::from_ref(tab), *now);
@@ -1166,6 +1194,10 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             for space in next.spaces.iter_mut().filter(|space| &space.id == id) {
                 space.color = *color;
+                if let Some(details) = next.portable_details.get_mut(id) {
+                    details.color = None;
+                    details.theme = None;
+                }
             }
         }
 
@@ -1187,6 +1219,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             next.spaces.retain(|space| &space.id != id);
             next.link_routes.retain(|_, target| target != id);
+            next.portable_details.remove(id);
             // The space before it in the bar takes the screen, as the desktop's does.
             let active_space_id = if &data.active_space_id == id {
                 next.spaces[index.saturating_sub(1)].id.clone()
@@ -1829,12 +1862,17 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .iter()
                 .map(|pin| pin.url.as_str())
                 .collect();
+            let companion = data
+                .tab_pairs
+                .iter()
+                .find_map(|p| p.other(&data.active_tab_id));
             let stale: Vec<BrowserTab> = data
                 .tabs
                 .iter()
                 .filter(|tab| {
                     !tab.private
                         && tab.id != data.active_tab_id
+                        && Some(&tab.id) != companion
                         && !tab.url.is_empty()
                         && (tab.last_visit as f64) < cutoff
                         && !pinned.contains(tab.url.as_str())
@@ -1869,6 +1907,12 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         || next.pinned_sites.len() < data.pinned_sites.len()
     {
         super::grid::normalize(&mut next);
+    } else if matches!(action, Action::UpdateTab { update, .. } if update.url.as_deref() == Some(""))
+    {
+        super::pairs::normalize(&mut next);
+    }
+    if next.active_tab_id != data.active_tab_id {
+        super::pairs::focus(&mut next);
     }
     Some(next)
 }

@@ -8,6 +8,7 @@ use crate::js;
 /// Reject duplicate, missing, private or cross-Space members, including on legacy or damaged documents.
 /// The canonical order is always the tab list, even after a single card reorder.
 pub(super) fn normalize(data: &mut BrowserData) {
+    super::pairs::normalize(data);
     if data.tab_groups.is_empty() && data.pin_tabs.is_empty() {
         return;
     }
@@ -219,6 +220,11 @@ pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<()> {
                 return None;
             }
             let moving: HashSet<_> = ids.iter().collect();
+            for pair in &mut data.tab_pairs {
+                if moving.contains(&pair.left_id) && moving.contains(&pair.right_id) {
+                    pair.space_id.clone_from(space_id);
+                }
+            }
             for group in &mut data.tab_groups {
                 if group.tab_ids.iter().all(|id| moving.contains(id)) {
                     group.space_id = space_id.clone();
@@ -347,6 +353,7 @@ pub(super) struct Links {
 #[derive(Clone)]
 pub(super) struct Metadata {
     groups: Vec<TabGroup>,
+    pairs: Vec<super::TabPair>,
     bindings: BTreeMap<String, String>,
 }
 
@@ -354,12 +361,15 @@ impl Metadata {
     pub(super) fn read(data: &BrowserData) -> Self {
         Self {
             groups: data.tab_groups.clone(),
+            pairs: data.tab_pairs.clone(),
             bindings: data.pin_tabs.clone(),
         }
     }
 
     pub(super) fn diff(mut self, data: &BrowserData) -> Links {
         let mut after = Self::read(data);
+        after.pairs.retain(|p| !self.pairs.contains(p));
+        self.pairs.retain(|p| !data.tab_pairs.contains(p));
         after.groups.retain(|g| !self.groups.contains(g));
         self.groups.retain(|g| !data.tab_groups.contains(g));
         after
@@ -376,6 +386,9 @@ impl Metadata {
 
 impl Links {
     pub(super) fn restore(&self, data: &mut BrowserData) {
+        // Newer pairs take priority if the survivor was paired again while Undo was visible.
+        data.tab_pairs.retain(|p| !self.after.pairs.contains(p));
+        data.tab_pairs.extend(self.before.pairs.iter().cloned());
         // If a group was renamed or folded in the meantime, preserve its current presentation.
         for g in &self.after.groups {
             if !self.before.groups.iter().any(|old| old.id == g.id) {
