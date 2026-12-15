@@ -20,9 +20,9 @@
       "runtime": "chrome-webui",
       "sysroot": {
         "useSysroot": true,
-        "revision": "52d61d4446ffebfaa3dda2cd02da4ab4876ff237853f46d273e7f9b666652e1d",
+        "revision": "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
         "revisionType": "sha256",
-        "chromiumCommit": "a654841425914cbb703a2931e07b70a83aedbafd",
+        "chromiumCommit": "5ff9b21a37fbc784561076fb23670ae4694bb605",
         "metadataFile": "build/linux/sysroot_scripts/sysroots.json",
         "metadataKey": "bullseye_amd64",
         "directory": "debian_bullseye_amd64-sysroot",

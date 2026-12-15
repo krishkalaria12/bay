@@ -20,7 +20,7 @@ SPEC = importlib.util.spec_from_file_location("bay_engine_driver", HERE / "engin
 engine = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(engine)
 
-SYSROOT_REVISION = "52d61d4446ffebfaa3dda2cd02da4ab4876ff237853f46d273e7f9b666652e1d"
+SYSROOT_REVISION = "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e"
 SYSROOT_URL = "https://commondatastorage.googleapis.com/chrome-linux-sysroot"
 SYSROOT_METADATA = {
     "Sha256Sum": SYSROOT_REVISION,
