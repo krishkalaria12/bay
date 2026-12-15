@@ -61,6 +61,7 @@ import bay.core.opensWhenFinished
 import bay.core.parseInspectedElement
 import bay.core.parseMediaMessage
 import bay.core.parsePickedMessage
+import bay.core.saveElementRule
 import bay.core.readerVariables
 import bay.core.scriptsFor
 import bay.core.SelectedAddress
@@ -106,7 +107,7 @@ sealed interface OpenTarget {
 enum class Overlay { NONE, SEARCH, TABS }
 
 /** The sheet open over the browser. */
-enum class Panel { PAGE, SPACE_OVERVIEW, SPACE_EDIT, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
+enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
 
 /** What the element picker does with a tap on the page: hide the element, or describe it. */
 enum class PickMode { HIDE, INSPECT }
@@ -141,7 +142,7 @@ data class ToastMessage(val id: Long, val text: String, val actionLabel: String?
 data class TabMedia(val report: MediaReport, val at: Long)
 
 /** A page that failed to load, while its tab shows. */
-data class PageFailure(val tabId: String, val url: String, val message: String)
+data class PageFailure(val tabId: String, val url: String, val message: String, val code: String)
 
 /**
  * The browser screen's state over the store: which pages are loaded, what each reports, and what is over them. Every
@@ -169,6 +170,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (before == Panel.REQUEST && value != Panel.REQUEST && pageRequests.isNotEmpty()) answerPageRequest(false)
             // Inspect's details closed: the picker stays on, ready for the next tap.
             if (before == Panel.INSPECT && value != Panel.INSPECT) inspected = null
+            if (before == Panel.TRANSLATION && value != Panel.TRANSLATION && translations[app.activeTabId]?.running != true) {
+                stopTranslation(app.activeTabId)
+            }
             if (before == Panel.DOWNLOADS && value != Panel.DOWNLOADS) focusedDownload = null
         }
 
@@ -182,6 +186,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** What the picker selected last. */
     var picked by mutableStateOf<PickedElement?>(null)
         private set
+
+    var editingLayout by mutableStateOf(false)
+        private set
+    var previewRule by mutableStateOf<String?>(null)
+        private set
+    var previewPaused by mutableStateOf(false)
+        private set
+    var elementUndo by mutableStateOf<List<List<String>>>(emptyList())
+        private set
+    private var pickerRevision = 0
 
     /** What Inspect read about the picked element. */
     var inspected by mutableStateOf<InspectedElement?>(null)
@@ -312,8 +326,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** What each loaded page last reported. */
     val navigation = mutableStateMapOf<String, NavigationState>()
-    var failure by mutableStateOf<PageFailure?>(null)
-        private set
+    private val failures = mutableStateMapOf<String, PageFailure>()
+    val failure: PageFailure? get() = failures[app.activeTabId]
 
     /** The loaded pages, the one showing first. */
     var mounted by mutableStateOf(emptyList<String>())
@@ -586,6 +600,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     private fun detach(id: String, profile: String?) {
         val view = views[id] ?: return
+        stopTranslation(id)
         lifecycle.detached(id)
         if (profile == null) {
             views.remove(id)
@@ -597,6 +612,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
         if (selection?.tabId == id) selection = null
         navigation.remove(id)
+        failures.remove(id)
         timing.remove(id)
         colorJobs.remove(id)?.cancel()
         if (media.remove(id) != null) updateMediaSession()
@@ -638,7 +654,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         media.clear()
         pageColors.clear()
         pageBottomColors.clear()
-        failure = null
+        failures.clear()
         mounted = emptyList()
         Engine.setMediaSession(context, null, "", false)
     }
@@ -778,7 +794,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private fun leaveCurrentTab() {
         endFind()
         readerTab = null
-        pickerGone()
+        if (picking != null) endPicking()
     }
 
     private fun didSelectTab() {
@@ -1605,8 +1621,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     }
 
     fun retry() {
-        val current = failure ?: return
-        failure = null
+        val current = failures.remove(app.activeTabId) ?: return
         navigate(current.tabId, current.url)
     }
 
@@ -1649,12 +1664,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                 views[tabId]?.let { view -> scope.launch { runCatching { view.runScript(PageScript.WATCH_ACTIVITY) } } }
             }
             is EngineEvent.Renderer -> {
-                if (failure?.tabId == tabId) failure = null
+                failures.remove(tabId)
                 lifecycle.rendererChanged(tabId, event.state)
             }
             is EngineEvent.Failure -> {
                 failed += tabId
-                failure = PageFailure(tabId, event.url.ifEmpty { navigation[tabId]?.url.orEmpty() }, event.message)
+                failures[tabId] = PageFailure(tabId, event.url.ifEmpty { navigation[tabId]?.url.orEmpty() }, event.message, event.code)
             }
             is EngineEvent.NewWindow -> if (isWebUrl(event.url)) {
                 val opener = app.allTabs.firstOrNull { it.id == tabId && it.private == event.isPrivate } ?: return
@@ -1672,6 +1687,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                 }
             }
             is EngineEvent.PageMessage -> {
+                if (event.message == "{\"type\":\"translationReady\"}") {
+                    translations[tabId]?.wake()
+                    return
+                }
                 if (event.message.startsWith("{\"type\":\"siteSearch\"")) {
                     app.store.discoverSite(tabId, event.message)
                     return
@@ -1699,6 +1718,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                         selection = if (text.isEmpty()) null else PageSelection(tabId, text, selectedAddress(text))
                     }
                     element != null -> {
+                        pickerRevision++
+                        previewRule = null
                         picked = element
                         if (picking == PickMode.INSPECT) inspectPicked()
                     }
@@ -1768,6 +1789,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             applyBlockingPauses()
         }
         if (started) {
+            stopTranslation(tabId)
             blocked.remove(tabId)
             if (tabId == app.activeTabId) {
                 endFind()
@@ -1776,7 +1798,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (readerTab == tabId) readerTab = null
             if (tabId == app.activeTabId) pickerGone()
             failed -= tabId
-            if (failure?.tabId == tabId) failure = null
+            failures.remove(tabId)
             // A new document has no media until it reports some.
             if (media.remove(tabId) != null) updateMediaSession()
         }
@@ -1788,10 +1810,17 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         if ((started || moved) && selection?.tabId == tabId) selection = null
         if ((finished || moved) && view != null) {
             refreshPageColors(tabId, view)
+            if (finished) scope.launch {
+                val args = mapOf("contents" to strings.t("markdown.contents"))
+                val opened = runCatching { view.runScript(PageScript.MARKDOWN_DOCUMENT, args) }.getOrNull()
+                if (opened == "true" && views[tabId] === view && !view.isPrivate) {
+                    app.telemetry.browserAction(BrowserAction.MARKDOWN_OPENED, AppModel.now())
+                }
+            }
             // The site's icon, unless the tab is private: its icon would say what was opened privately.
             if (!isPrivate(tabId)) fetchIcon(view, state.url)
         }
-        val rules = app.allTabs.firstOrNull { it.id == tabId }?.let { pageHidden(it, state.url) }.orEmpty()
+        val rules = app.allTabs.firstOrNull { it.id == tabId }?.let { pageHidden(it, state.url) } ?: PageRules("", emptyList(), emptyList())
         val plan = scriptsFor(timing[tabId] ?: initialTiming(), NavigationReport(state.url, state.progress, state.isLoading), rules.isNotEmpty())
         timing[tabId] = plan.timing
         if (plan.hideElements && view != null) hide(rules, view)
@@ -1949,19 +1978,27 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
     }
 
-    /** The page through Google Translate, into the app's language. */
-    /** The page translated into Bay's language. */
-    fun translate() = translate(strings.locale)
+    internal val translations = mutableStateMapOf<String, PageTranslation>()
 
-    /** The page translated into `locale` (one of Bay's: "pt-BR" translates into Portuguese). */
-    fun translate(locale: String) {
-        val url = activeUrl
-        if (url.isEmpty() || Regex("^https://[^/]+\\.translate\\.goog/").containsMatchIn(url)) return
-        val language = locale.substringBefore('-').ifEmpty { "en" }
-        navigate(app.activeTabId, "https://translate.google.com/translate?sl=auto&tl=$language&u=${Uri.encode(url)}")
+    fun translate() {
+        if (translations[app.activeTabId]?.running == true) stopTranslation(app.activeTabId)
+        else translate(strings.locale)
     }
 
-    /** The article on the page as Markdown, on the clipboard. */
+    fun translate(locale: String) {
+        val view = activeView ?: return
+        val tab = app.activeTabId
+        stopTranslation(tab)
+        translations[tab] = PageTranslation(view, tab, activeUrl, locale)
+        panel = Panel.TRANSLATION
+    }
+
+    private fun stopTranslation(tab: String) {
+        val page = translations.remove(tab) ?: return
+        scope.launch { page.restore() }
+        if (tab == app.activeTabId && panel == Panel.TRANSLATION) panel = null
+    }
+
     // Hide elements and Inspect
 
     /** The elements hidden on a tab's site: its own list in a private tab, else the site's saved one. */
@@ -1969,7 +2006,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         if (tab.private) privateRules[tab.id]?.get(hostOf(url)).orEmpty() else app.store.hiddenSelectors(url)
 
     /** Everything a page hides: its site's hidden elements, and on YouTube what Settings > YouTube cleans up. */
-    private fun pageHidden(tab: BrowserTab, url: String): List<String> = hiddenSelectors(tab, url) + youtubeSelectors(app.preferences.youtube, url)
+    private data class PageRules(val host: String, val rules: List<String>, val selectors: List<String>) {
+        fun isNotEmpty() = rules.isNotEmpty() || selectors.isNotEmpty()
+    }
+
+    private fun pageHidden(tab: BrowserTab, url: String) =
+        PageRules(hostOf(url), hiddenSelectors(tab, url), youtubeSelectors(app.preferences.youtube, url))
 
     private fun applyHiddenToOpenPages() {
         for ((tabId, view) in views) {
@@ -1981,17 +2023,24 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The elements hidden on the page showing. */
     val activeHidden: List<String> get() = activeTab?.let { hiddenSelectors(it, activeUrl) }.orEmpty()
 
-    private fun hide(selectors: List<String>, view: BayEngineView) {
-        scope.launch { runCatching { view.runScript(PageScript.HIDE_ELEMENTS, mapOf("selectors" to selectors)) } }
+    private fun hide(page: PageRules, view: BayEngineView) {
+        scope.launch {
+            runCatching { view.runScript(PageScript.HIDE_ELEMENTS, mapOf("host" to page.host, "rules" to page.rules, "selectors" to page.selectors)) }
+        }
     }
 
     /** Keeps the site's hidden elements and applies them to the page showing at once. */
-    private fun setHidden(selectors: List<String>) {
+    private fun setHidden(selectors: List<String>, remember: Boolean = true) {
         val tab = activeTab ?: return
+        if (remember) elementUndo = elementUndo.takeLast(19) + listOf(activeHidden)
+        pickerRevision++
+        previewRule = null
+        editingLayout = false
+        picked = null
         val host = hostOf(activeUrl)
         if (tab.private) privateRules[tab.id] = privateRules[tab.id].orEmpty() + (host to selectors)
         else app.dispatch(Action.HiddenElements(host, selectors))
-        activeView?.let { hide(selectors + youtubeSelectors(app.preferences.youtube, activeUrl), it) }
+        applyHiddenToOpenPages()
     }
 
     /** Starts the element picker: a tap on the page then picks what's under it, and links don't open. */
@@ -1999,10 +2048,11 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val view = activeView ?: return
         scope.launch {
             if (readerTab == app.activeTabId) {
+                stopTranslation(app.activeTabId)
                 readerTab = null
                 runCatching { view.runScript(PageScript.CLOSE_READER) }
             }
-            runCatching { view.runScript(PageScript.START_PICKER) }
+            if (runCatching { view.runScript(PageScript.START_PICKER) }.getOrNull() != "true" || activeView !== view) return@launch
             picked = null
             inspected = null
             picking = mode
@@ -2016,6 +2066,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** The picker's state goes with its page (a new document, another tab), which stops it anyway. */
     private fun pickerGone() {
+        pickerRevision++
+        editingLayout = false
+        previewRule = null
+        elementUndo = emptyList()
         picking = null
         picked = null
         inspected = null
@@ -2031,16 +2085,71 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
     }
 
-    fun hidePicked() {
-        val selector = picked?.selector ?: return
-        val rules = activeHidden
-        setHidden(if (selector in rules) rules else rules + selector)
-        picked = null
+    /** Only the same picker, selection and site may commit an asynchronous page reply. */
+    fun editElement(op: String, delta: Int = 0, rule: String = "") {
+        val view = activeView ?: return
+        if (picking != PickMode.HIDE) return
+        val host = hostOf(activeUrl)
+        val revision = pickerRevision
+        val selector = picked?.selector.orEmpty()
+        val labels = listOf(strings.t("picker.move"), strings.t("picker.resize"))
+        scope.launch {
+            val result = runCatching {
+                view.runScript(PageScript.EDIT_ELEMENTS, mapOf(
+                    "op" to op, "selector" to selector, "delta" to delta, "rule" to rule, "labels" to labels,
+                ))
+            }.getOrNull()
+            if (revision != pickerRevision || activeView !== view || hostOf(activeUrl) != host) return@launch
+            when (op) {
+                "preview" -> {
+                    previewPaused = result != "true"
+                    previewRule = rule
+                }
+                "clear" -> {
+                    pickerRevision++
+                    picked = null
+                    editingLayout = false
+                    previewRule = null
+                }
+                "hide", "save" -> {
+                    val next = result?.let { saveElementRule(activeHidden, host, it, op == "save") }
+                    if (next == null) {
+                        showNotice(strings.t("picker.paused"))
+                        return@launch
+                    }
+                    setHidden(next)
+                    if (activeTab?.private == false) {
+                        app.telemetry.browserAction(if (op == "save") BrowserAction.ELEMENT_LAYOUT else BrowserAction.ELEMENT_HIDDEN, AppModel.now())
+                    }
+                }
+                "begin" -> {
+                    editingLayout = result == "true"
+                    if (!editingLayout) showNotice(strings.t("picker.paused"))
+                }
+            }
+        }
     }
 
-    fun undoHide() = setHidden(activeHidden.dropLast(1))
+    fun previewNextRule() {
+        val rules = activeHidden
+        if (rules.isEmpty()) return
+        val index = previewRule?.let { rules.indexOf(it) } ?: -1
+        editElement("preview", rule = rules[(index + 1) % rules.size])
+    }
 
-    /** Brings back everything hidden on the site showing. */
+    fun restoreRule() {
+        val rule = previewRule ?: return
+        if (rule in activeHidden) setHidden(activeHidden - rule)
+    }
+
+    fun hidePicked() = editElement("hide")
+
+    fun undoHide() {
+        val previous = elementUndo.lastOrNull() ?: activeHidden.dropLast(1)
+        elementUndo = elementUndo.dropLast(1)
+        setHidden(previous, remember = false)
+    }
+
     fun showHidden() = setHidden(emptyList())
 
     /** Reads what the picked element is, for the inspect sheet. */
@@ -2092,11 +2201,13 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Runs Reader's open script with the chosen look; false when the page has no article. */
     private suspend fun startReader(view: BayEngineView): Boolean {
+        if (activeView === view) stopTranslation(app.activeTabId)
         val json = runCatching { view.runScript(PageScript.OPEN_READER, mapOf("variables" to readerVariables(app.preferences.reader))) }.getOrNull()
         return json?.let { runCatching { JSONObject(it).optBoolean("ok") }.getOrNull() } ?: false
     }
 
     fun exitReader() {
+        stopTranslation(app.activeTabId)
         panel = null
         readerTab = null
         val view = activeView ?: return

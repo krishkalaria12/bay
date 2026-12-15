@@ -167,7 +167,8 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
                 RowDivider()
                 val languages = bay.core.locales().let { all -> all.filter { it.id == strings.locale } + all.filter { it.id != strings.locale } }
                 ListRow(
-                    strings.t("pageMenu.translatePage"), "page-translate", BayIcon.TRANSLATE, act(browser::translate),
+                    strings.t(if (browser.translations[app.activeTabId]?.running == true) "translation.original" else "pageMenu.translatePage"),
+                    "page-translate", BayIcon.TRANSLATE, act(browser::translate),
                     languages.map { language -> Choice(language.name, onPick = act { browser.translate(language.id) }) },
                 )
                 if (outline != null) {
