@@ -2,7 +2,7 @@
 # Step 5: compile at normal priority; autoninja picks the job count (JOBS overrides).
 # -k 0 keeps going past failures so one pass surfaces every broken file.
 set -euo pipefail
-source ~/chromium-build/scripts/env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$CB/chromium_git/chromium/src"
 # NNCore is Chrome's own framework (the app stages it from out/Release_GN_arm64).
 TARGETS="${TARGETS:-chrome_framework}"

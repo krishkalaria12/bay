@@ -26,7 +26,7 @@ pnpm install
 scripts/download-engine
 ```
 
-This downloads the pinned CEF/Chromium 154.0.8037.58 source and its tools into `~/chromium-build`. It
+This downloads the pinned CEF/Chromium 158.0.8127.108 source and its tools into `~/chromium-build`. It
 doesn't compile anything. If the first Git fetch is interrupted, run it again: the script keeps the
 incomplete folder aside and starts over. Run it only once; after the first engine build, use the
 incremental command in step 2.
