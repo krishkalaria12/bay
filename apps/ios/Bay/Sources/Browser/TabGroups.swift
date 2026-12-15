@@ -227,6 +227,11 @@ private struct TabActions: View {
   var group: TabGroup?
 
   var body: some View {
+    if ids.count == 2, browser.widePairs, browser.canPair(ids[0], ids[1]) {
+      Button { browser.pairTabs(ids[0], ids[1]) } label: {
+        Label(strings.t("tabPair.create"), systemImage: "rectangle.split.2x1")
+      }.accessibilityIdentifier("tab-pair-create")
+    }
     if let group {
       Button { browser.groupDraft = TabGroupDraft(ids: ids, group: group) } label: {
         Label(strings.t("tabGroup.edit"), systemImage: "pencil")

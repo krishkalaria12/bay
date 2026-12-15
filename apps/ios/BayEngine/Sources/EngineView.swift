@@ -102,6 +102,11 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
+  /// Both split views are visible to WebKit. Only the focused one can publish Handoff.
+  public var handoffFocused = true {
+    didSet { if handoffFocused != oldValue { updateHandoff() } }
+  }
+
   /// Hidden tabs stay mounted; keep them out of VoiceOver. Leaving the screen is also a good moment to save (B6):
   /// the tab may be the next one unmounted for memory.
   public var isActive = true {
@@ -713,6 +718,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
     let http = navigationResponse.response as? HTTPURLResponse
+    // No public iOS path status distinguishes a hotspot from an offline network. Only
+    // an explicit challenge on this main-frame GET qualifies. Never replay a form.
+    if navigationResponse.isForMainFrame, !isLinkPreview, nextRequestSafe, http?.statusCode == 511,
+       let url = http?.url?.absoluteString, networkSignIn(url: url, code: "HTTP_511", captive: false) {
+      decisionHandler(.cancel)
+      emit(.failure(NavigationFailure(url: url, code: "HTTP_511", message: "HTTP 511")))
+      return
+    }
     if navigationResponse.isForMainFrame && navigationResponse.canShowMIMEType {
       // The generated viewer can appear a frame after the main response, especially on a slow image.
       let image = navigationResponse.response.mimeType?.lowercased().hasPrefix("image/") == true
@@ -1150,7 +1163,7 @@ extension EngineView {
   /// Offers the page on screen to the user's other Apple devices (C14); a private page, a hidden tab or no page
   /// offers nothing.
   func updateHandoff() {
-    guard isActive, !isPrivate, let url = webView.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+    guard isActive, handoffFocused, !isPrivate, let url = webView.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
       handoff?.invalidate()
       handoff = nil
       return

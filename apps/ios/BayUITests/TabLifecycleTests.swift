@@ -49,6 +49,40 @@ final class TabLifecycleTests: XCTestCase {
     wait(for: [reached], timeout: 8)
   }
 
+  func testTabletPairDragFocusAndUndo() throws {
+    let fixture = try launch("""
+      <button onclick="this.textContent = 'Edited ' + location.pathname">Edit</button>
+      <script>document.querySelector('button').textContent += ' ' + location.pathname</script>
+      """)
+    defer { fixture.listener.cancel() }
+    try XCTSkipUnless(app.frame.width >= 640 && app.frame.height >= 600, "Requires an expanded iPad window")
+    button("bar-tabs").tap()
+    let card = button("tab-card-13")
+    let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5))
+    start.press(forDuration: 0.7, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.2)
+    let right = button("tab-pair-focus-bay-15")
+    XCTAssertTrue(right.isSelected)
+    let handle = app.descendants(matching: .any)["tab-pair-resize"]
+    XCTAssertTrue(handle.waitForExistence(timeout: 5))
+    let before = handle.frame.midX
+    let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: -48, dy: 0)))
+    XCTAssertLessThan(handle.frame.midX, before)
+    button("Edit /14").tap()
+    XCTAssertTrue(button("tab-pair-focus-bay-14").isSelected)
+    button("Edit /15").tap()
+    XCTAssertTrue(right.isSelected)
+    button("tab-pair-close-bay-15").tap()
+    XCTAssertTrue(right.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(button("Edited /14").exists)
+    button("toast-action").tap()
+    XCTAssertTrue(right.waitForExistence(timeout: 5))
+    XCTAssertTrue(right.isSelected)
+    XCTAssertLessThan(handle.frame.midX, before)
+    XCTAssertTrue(button("Edited /14").exists)
+  }
+
   func testSerializedPressureCaptures() throws {
     for mode in ["burst", "serial"] {
       let fixture = try launch("<p>Snapshot fixture</p>", arguments: ["-bayMode", "minimal", "-bayCapture", mode])

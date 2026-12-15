@@ -100,7 +100,8 @@ struct PageMenu: View {
             }
           }
           RowDivider()
-          ListRow(label: strings.t("pageMenu.translatePage"), testID: "page-translate", icon: .translate, primary: act { browser.translate() }) {
+          let translating = browser.translations[app.activeTabId]?.status == .running
+          ListRow(label: strings.t(translating ? "translation.original" : "pageMenu.translatePage"), testID: "page-translate", icon: .translate, primary: act { browser.translate() }) {
             ForEach(translationLanguages, id: \.id) { language in
               Button(language.name) { act { browser.translate(to: language.id) }() }
             }

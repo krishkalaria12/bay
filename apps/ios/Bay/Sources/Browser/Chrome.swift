@@ -3,7 +3,7 @@ import BayDesign
 import BayEngine
 import SwiftUI
 
-/// The browser's pages: the loaded tabs' views in one UIKit container, the one showing on top. The views are kept
+/// The browser's pages share a UIKit container that shows the active tab or its pair. The views are kept
 /// across SwiftUI updates, so a page isn't reloaded when the screen around it changes. A page view is made only once
 /// the container is in a window: WebKit restores a saved tab state into a blank page when it is set off screen.
 struct PagesHost: UIViewRepresentable {
@@ -13,9 +13,17 @@ struct PagesHost: UIViewRepresentable {
   /// How much of a page's bottom the floating bar covers, in points: WebKit keeps what a page pins to its bottom above
   /// it, while content still scrolls under the bar. 0 on a fullscreen site.
   var coveredBottom: CGFloat = 0
+  var split: PaneLayout?
 
   final class Container: UIView {
     var sync: (() -> Void)?
+    var arrange: (() -> Void)?
+    let paneTouch = PaneTouch(target: nil, action: nil)
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      arrange?()
+    }
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -36,34 +44,58 @@ struct PagesHost: UIViewRepresentable {
     // the window and keep playing; the switcher covers them anyway.
     container.isHidden = !shown
     // WebKit's page content answers VoiceOver from its own process, so hiding the views alone can leave it reachable.
-    let active = browser.app.activeTabId
-    container.accessibilityElementsHidden = !shown || browser.recovering.contains(active) || browser.rendererStopped.contains(active)
+    container.accessibilityElementsHidden = !shown
+    if let split {
+      if container.paneTouch.view == nil { container.addGestureRecognizer(container.paneTouch) }
+      container.paneTouch.focus = { [weak browser, weak container] x in
+        guard let browser, let container, shown, browser.overlay == .none,
+              browser.activePair == split.pair else { return }
+        let id = x < container.bounds.width * split.ratio ? split.pair.leftId : split.pair.rightId
+        if id != browser.app.activeTabId { browser.activate(id) }
+      }
+    } else if container.paneTouch.view != nil {
+      container.removeGestureRecognizer(container.paneTouch)
+      container.paneTouch.focus = nil
+    }
     container.sync = { [weak container] in
       guard let container else { return }
-      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered) }
+      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered, split: split) }
     }
     container.sync?()
   }
 
-  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, covered: CGFloat) {
+  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, covered: CGFloat, split: PaneLayout?) {
     guard container.window != nil else { return }
     // Every space's: a page kept loaded from the space switched away from still gets hidden here.
     let tabs = browser.app.allTabs
-    for (index, id) in browser.mounted.enumerated() {
+    var visible: [(EngineView, String)] = []
+    for id in browser.mounted {
       guard let tab = tabs.first(where: { $0.id == id }) else { continue }
       let view = browser.view(for: tab)
       if view.superview !== container {
         view.frame = container.bounds
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(view)
       }
-      let showing = index == 0 && shown
-      if showing { view.obscuredBottom = covered }
+      let showing = shown && (id == browser.app.activeTabId || split?.pair.contains(id) == true)
+      if showing {
+        visible.append((view, id))
+        view.obscuredBottom = covered
+      }
       view.isHidden = !showing
-      view.accessibilityElementsHidden = !showing
+      let blocked = browser.needsRecovery(id)
+      view.isUserInteractionEnabled = !blocked
+      view.accessibilityElementsHidden = !showing || blocked
+      view.handoffFocused = id == browser.app.activeTabId
       if view.isActive != showing { view.isActive = showing }
-      if showing, container.subviews.last !== view { container.bringSubviewToFront(view) }
     }
+    container.arrange = { [weak container] in
+      guard let container else { return }
+      for (view, id) in visible {
+        let frame = split?.frame(for: id, in: container.bounds) ?? container.bounds
+        if view.frame != frame { view.frame = frame }
+      }
+    }
+    container.arrange?()
   }
 }
 
@@ -717,20 +749,25 @@ private struct LoadStep: Equatable {
 struct PageErrorView: View {
   @EnvironmentObject private var strings: Strings
   let message: String
+  let portal: Bool
   let retry: () -> Void
+  let opened: () -> Void
 
   var body: some View {
     let id = pageErrorId(message: message)
-    let known = id != .unknown
+    let key = portal ? "portal" : String(describing: id)
     VStack(spacing: Space.md) {
       BayIconView(describePageError(message: message).kind == .offline ? .offline : .error, size: 40, color: BayColor.muted)
-      BayText(strings.t("pageError.\(id).title"), variant: .headline).multilineTextAlignment(.center)
-      BayText(known ? strings.t("pageError.\(id).detail") : message, variant: .callout, tone: .muted).multilineTextAlignment(.center)
+      BayText(strings.t("pageError.\(key).title"), variant: .headline).multilineTextAlignment(.center)
+      BayText(portal || id != .unknown ? strings.t("pageError.\(key).detail") : message, variant: .callout, tone: .muted)
+        .multilineTextAlignment(.center)
+      if portal { NetworkSignIn(opened: opened) }
       PillButton(strings.t("pageError.tryAgain"), action: retry).accessibilityIdentifier("page-error-retry")
     }
     .padding(Space.xl)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(BayColor.background)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("page-error")
   }
 }

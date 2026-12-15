@@ -52,6 +52,7 @@ final class BrowserModel: ObservableObject {
 
   /// The sheet open over the browser.
   enum Panel: Equatable {
+    case translation
     case page, spaceOverview, spaceEdit, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
   }
 
@@ -111,6 +112,9 @@ final class BrowserModel: ObservableObject {
       }
       // Inspect stays on, ready for the next tap.
       if oldValue == .inspect, panel != .inspect { inspected = nil }
+      if oldValue == .translation, panel != .translation, translations[app.activeTabId]?.status != .running {
+        stopTranslation(app.activeTabId)
+      }
       if oldValue == .downloads, panel != .downloads { focusedDownload = nil }
     }
   }
@@ -150,9 +154,13 @@ final class BrowserModel: ObservableObject {
   @Published private(set) var searchListening = false
   /// What each loaded page last reported.
   @Published private(set) var navigation: [String: NavigationState] = [:]
-  /// A page that failed to load, while its tab shows.
-  @Published private(set) var failure: (tabId: String, url: String, message: String)?
-  /// The loaded pages, the one showing first.
+  /// Two panes can fail independently, including while the other one has focus.
+  typealias PageFailure = (tabId: String, url: String, message: String, portal: Bool)
+  @Published private(set) var failures: [String: PageFailure] = [:]
+  var failure: PageFailure? { failures[app.activeTabId] }
+  /// A split protects both WebKit pages from retirement, even under memory pressure.
+  @Published var widePairs = false
+  /// The loaded pages, the focused one first.
   @Published private(set) var mounted: [String] = []
   /// The colour at the top of each page, for the strip behind the status bar ([r, g, b]); nil when it has none.
   @Published private(set) var pageColors: [String: [Double]] = [:]
@@ -170,6 +178,11 @@ final class BrowserModel: ObservableObject {
   @Published private(set) var picking: PickMode?
   /// What the picker selected last.
   @Published private(set) var picked: PickedElement?
+  @Published private(set) var editingLayout = false
+  @Published private(set) var previewRule: String?
+  @Published private(set) var previewPaused = false
+  @Published private(set) var elementUndo: [[String]] = []
+  private var pickerRevision = 0
   /// What Inspect read about the picked element.
   @Published private(set) var inspected: InspectedElement?
   /// Private tabs' hidden elements, by tab and host: kept in memory only, and gone with the tab.
@@ -194,6 +207,7 @@ final class BrowserModel: ObservableObject {
     if !item.private { app.telemetry.browserAction(action: .downloadCue, nowMs: AppModel.now()) }
     return true
   }
+  @Published private(set) var translations: [String: PageTranslation] = [:]
   /// The tab whose page Reader is showing; a new page in it, or another tab, ends Reader.
   @Published private(set) var readerTab: String?
   /// The address Reader last opened by itself on (a site that keeps Reader on), so coming back stays quiet.
@@ -373,7 +387,7 @@ final class BrowserModel: ObservableObject {
     let id = tab.id
     let view = views[id]
     return PageActivity(
-      id: id, visible: id == app.activeTabId, resident: view != nil || admitted,
+      id: id, visible: id == app.activeTabId || id == companionId, resident: view != nil || admitted,
       loading: recovering.contains(id) || (view?.webView.isLoading ?? false) || (admitted && navigation[id] == nil && !failed.contains(id)),
       draft: view?.hasDraft == true, transfer: view?.hasTransfer == true, call: view?.hasCall == true,
       media: media[id]?.report.playing == true || view?.hasPlayingMedia == true, pip: view?.hasPictureInPicture == true,
@@ -427,8 +441,11 @@ final class BrowserModel: ObservableObject {
   }
 
   private func forgetReports(_ id: String) {
+    stopTranslation(id)
     if selection?.tabId == id { selection = nil }
     navigation[id] = nil
+    failures[id] = nil
+    failed.remove(id)
     timing[id] = nil
     colorReads.removeValue(forKey: id)?.cancel()
     if recovering.contains(id) { recovering.remove(id) }
@@ -506,7 +523,8 @@ final class BrowserModel: ObservableObject {
     visited = [:]
     media = [:]
     pageColors = [:]
-    failure = nil
+    failures.removeAll()
+    failed.removeAll()
     mounted = []
     Engine.setMediaSession(title: nil, site: "", playing: false)
   }
@@ -617,7 +635,7 @@ final class BrowserModel: ObservableObject {
   private func leaveCurrentTab() {
     endFind()
     readerTab = nil
-    pickerGone()
+    if picking != nil { endPicking() }
   }
 
   private func didSelectTab() {
@@ -980,14 +998,16 @@ final class BrowserModel: ObservableObject {
   /// its mini player.
   var player: (tab: BrowserTab, media: TabMedia)? {
     let onScreen = overlay == .none && hasPage ? app.activeTabId : nil
-    return latestMedia { $0.id != onScreen && !(locked && $0.private) && app.store.siteSetting(url: $0.url).miniPlayer }
+    let other = onScreen == nil ? nil : companionId
+    return latestMedia { $0.id != onScreen && $0.id != other && !(locked && $0.private) && app.store.siteSetting(url: $0.url).miniPlayer }
   }
 
   /// Media from a site with its mini player turned off pauses once its tab is left (another tab, or the tab view).
   func pauseMediaLeft() {
     let onScreen = overlay != .tabs && hasPage ? app.activeTabId : nil
     let tabs = app.allTabs
-    for (id, state) in media where state.report.playing && id != onScreen {
+    let other = onScreen == nil ? nil : companionId
+    for (id, state) in media where state.report.playing && id != onScreen && id != other {
       guard let tab = tabs.first(where: { $0.id == id }), !app.store.siteSetting(url: tab.url).miniPlayer else { continue }
       command(id, .pauseMedia)
     }
@@ -1813,9 +1833,8 @@ final class BrowserModel: ObservableObject {
     navigate(tab.id, tab.url)
   }
 
-  func retry() {
-    guard let failure else { return }
-    self.failure = nil
+  func retry(_ id: String) {
+    guard let failure = failures.removeValue(forKey: id) else { return }
     navigate(failure.tabId, failure.url)
   }
 
@@ -1858,7 +1877,7 @@ final class BrowserModel: ObservableObject {
     case .activityChanged:
       scheduleRefresh()
     case .renderer(let status):
-      if failure?.tabId == tabId { failure = nil }
+      failures[tabId] = nil
       switch status {
       case .recovering:
         recovering.insert(tabId)
@@ -1879,11 +1898,16 @@ final class BrowserModel: ObservableObject {
     case .failure(let error):
       failed.insert(tabId)
       scheduleRefresh()
-      failure = (tabId, error.url.isEmpty ? (navigation[tabId]?.url ?? "") : error.url, error.message)
+      let url = error.url.isEmpty ? (navigation[tabId]?.url ?? "") : error.url
+      failures[tabId] = (tabId, url, error.message, networkSignIn(url: url, code: error.code, captive: false))
     case .newWindow(let url, let isPrivate, let directLink):
       guard isWebUrl(value: url), let opener = app.allTabs.first(where: { $0.id == tabId && $0.private == isPrivate }) else { return }
       openPageLink(url, from: opener, route: directLink, background: tabId != app.activeTabId)
     case .pageMessage(let message):
+      if message == "{\"type\":\"translationReady\"}" {
+        translations[tabId]?.wake += 1
+        return
+      }
       if message.hasPrefix("{\"type\":\"siteSearch\"") {
         _ = app.store.discoverSite(tabId: tabId, message: message)
         return
@@ -1909,6 +1933,8 @@ final class BrowserModel: ObservableObject {
       } else if tabId == app.activeTabId, let text = parsePageSelection(message: message) {
         selection = text.isEmpty ? nil : PageSelection(tabId: tabId, text: text, address: selectedAddress(text: text))
       } else if tabId == app.activeTabId, picking != nil, let element = parsePickedMessage(message: message) {
+        pickerRevision += 1
+        previewRule = nil
         picked = element
         if picking == .inspect { inspectPicked() }
       } else if tabId == app.activeTabId, let press = parseImagePress(message: message) {
@@ -1971,13 +1997,14 @@ final class BrowserModel: ObservableObject {
       applyBlockingPauses()
     }
     if started {
+      stopTranslation(tabId)
       if tabId == app.activeTabId { resetBarScroll() }
       blocked[tabId] = nil
       if tabId == app.activeTabId { endFind() }
       if readerTab == tabId { readerTab = nil }
       if tabId == app.activeTabId { pickerGone() }
       failed.remove(tabId)
-      if failure?.tabId == tabId { failure = nil }
+      failures[tabId] = nil
       // A new document has no media until it reports some.
       if media[tabId] != nil {
         media[tabId] = nil
@@ -1992,10 +2019,17 @@ final class BrowserModel: ObservableObject {
       refreshPageColors(tabId, view)
     }
     if finished, let view = views[tabId] {
+      let contents = strings.t("markdown.contents")
+      Task {
+        if (try? await view.runScript(.markdownDocument, args: ["contents": contents])) == "true",
+           views[tabId] === view, !view.isPrivate, !isPrivate(tabId) {
+          app.telemetry.browserAction(action: .markdownOpened, nowMs: AppModel.now())
+        }
+      }
       // The site's icon, unless the tab is private: its icon would say what was opened privately.
       if !isPrivate(tabId) { fetchIcon(view, pageUrl: state.url) }
     }
-    let rules = app.allTabs.first { $0.id == tabId }.map { pageHidden($0, url: state.url) } ?? []
+    let rules = app.allTabs.first { $0.id == tabId }.map { pageHidden($0, url: state.url) } ?? PageRules(host: "", rules: [], selectors: [])
     let plan = scriptsFor(
       timing: timing[tabId] ?? initialTiming(),
       state: NavigationReport(url: state.url, progress: state.progress, isLoading: state.isLoading), hasRules: !rules.isEmpty)
@@ -2177,23 +2211,28 @@ extension BrowserModel {
     copy(activeUrl)
   }
 
-  /// The page through Google Translate, into the app's language.
-  /// The page translated into Bay's language.
   func translate() {
-    translate(to: strings.locale)
+    if translations[app.activeTabId]?.status == .running {
+      stopTranslation(app.activeTabId)
+    } else {
+      translate(to: strings.locale)
+    }
   }
 
-  /// The page translated into `locale` (one of Bay's: "pt-BR" translates into Portuguese).
   func translate(to locale: String) {
-    let url = activeUrl
-    guard !url.isEmpty else { return }
-    if url.range(of: #"^https://[^/]+\.translate\.goog/"#, options: .regularExpression) != nil { return }
-    let language = locale.split(separator: "-").first.map(String.init) ?? "en"
-    let encoded = url.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? url
-    navigate(app.activeTabId, "https://translate.google.com/translate?sl=auto&tl=\(language)&u=\(encoded)")
+    guard let view = activeView else { return }
+    let tab = app.activeTabId
+    stopTranslation(tab)
+    translations[tab] = PageTranslation(view: view, tab: tab, url: activeUrl, target: locale)
+    panel = .translation
   }
 
-  /// The article on the page as Markdown, on the clipboard.
+  private func stopTranslation(_ tab: String) {
+    guard let page = translations.removeValue(forKey: tab) else { return }
+    page.restore()
+    if tab == app.activeTabId && panel == .translation { panel = nil }
+  }
+
   // MARK: Hide elements and Inspect
 
   /// The elements hidden on a tab's site: its own list in a private tab, else the site's saved one.
@@ -2204,8 +2243,15 @@ extension BrowserModel {
   }
 
   /// Everything a page hides: its site's hidden elements, and on YouTube what Settings > YouTube cleans up.
-  private func pageHidden(_ tab: BrowserTab, url: String) -> [String] {
-    hiddenSelectors(tab, url: url) + youtubeSelectors(cleanup: app.preferences.youtube, url: url)
+  private struct PageRules {
+    let host: String
+    let rules: [String]
+    let selectors: [String]
+    var isEmpty: Bool { rules.isEmpty && selectors.isEmpty }
+  }
+
+  private func pageHidden(_ tab: BrowserTab, url: String) -> PageRules {
+    PageRules(host: hostOf(url: url), rules: hiddenSelectors(tab, url: url), selectors: youtubeSelectors(cleanup: app.preferences.youtube, url: url))
   }
 
   /// A change to Settings > YouTube reaches the YouTube pages already open.
@@ -2220,31 +2266,37 @@ extension BrowserModel {
   /// The elements hidden on the page showing.
   var activeHidden: [String] { activeTab.map { hiddenSelectors($0, url: activeUrl) } ?? [] }
 
-  private func hide(_ selectors: [String], in view: EngineView) {
-    Task { _ = try? await view.runScript(.hideElements, args: ["selectors": selectors]) }
+  private func hide(_ page: PageRules, in view: EngineView) {
+    Task { _ = try? await view.runScript(.hideElements, args: ["host": page.host, "rules": page.rules, "selectors": page.selectors]) }
   }
 
   /// Keeps the site's hidden elements and applies them to the page showing at once.
-  private func setHidden(_ selectors: [String]) {
+  private func setHidden(_ selectors: [String], remember: Bool = true) {
     guard let tab = activeTab else { return }
+    if remember { elementUndo = Array(elementUndo.suffix(19)) + [activeHidden] }
+    pickerRevision += 1
+    previewRule = nil
+    editingLayout = false
+    picked = nil
     let host = hostOf(url: activeUrl)
     if tab.private {
       privateRules[tab.id, default: [:]][host] = selectors
     } else {
       app.dispatch(.hiddenElements(host: host, selectors: selectors))
     }
-    if let view = activeView { hide(selectors + youtubeSelectors(cleanup: app.preferences.youtube, url: activeUrl), in: view) }
+    applyHiddenToOpenPages()
   }
 
   /// Starts the element picker: a tap on the page then picks what's under it, and links don't open.
   func startPicking(_ mode: PickMode) {
     guard let view = activeView else { return }
     if readerTab == app.activeTabId {
+      stopTranslation(app.activeTabId)
       readerTab = nil
       Task { _ = try? await view.runScript(.closeReader) }
     }
     Task { [weak self] in
-      _ = try? await view.runScript(.startPicker)
+      guard (try? await view.runScript(.startPicker)) == "true", self?.activeView === view else { return }
       self?.picked = nil
       self?.inspected = nil
       self?.picking = mode
@@ -2258,6 +2310,10 @@ extension BrowserModel {
 
   /// The picker's state goes with its page (a new document, another tab), which stops it anyway.
   private func pickerGone() {
+    pickerRevision += 1
+    editingLayout = false
+    previewRule = nil
+    elementUndo = []
     picking = nil
     picked = nil
     inspected = nil
@@ -2273,21 +2329,64 @@ extension BrowserModel {
     }
   }
 
-  func hidePicked() {
-    guard let picked else { return }
-    let rules = activeHidden
-    setHidden(rules.contains(picked.selector) ? rules : rules + [picked.selector])
-    self.picked = nil
+  /// Only the same picker, selection and site may commit an asynchronous page reply.
+  func editElement(_ op: String, delta: Int = 0, rule: String = "") {
+    guard let view = activeView, picking == .hide else { return }
+    let host = hostOf(url: activeUrl)
+    let revision = pickerRevision
+    let selector = picked?.selector ?? ""
+    let labels = [strings.t("picker.move"), strings.t("picker.resize")]
+    Task { [weak self] in
+      let result = try? await view.runScript(.editElements, args: [
+        "op": op, "selector": selector, "delta": delta, "rule": rule, "labels": labels,
+      ])
+      guard let self, pickerRevision == revision, activeView === view, hostOf(url: activeUrl) == host else { return }
+      switch op {
+      case "preview":
+        previewPaused = result != "true"
+        previewRule = rule
+      case "clear":
+        pickerRevision += 1
+        picked = nil
+        editingLayout = false
+        previewRule = nil
+      case "hide", "save":
+        guard let result, let next = saveElementRule(rules: activeHidden, host: host, json: result, layout: op == "save") else {
+          showNotice(strings.t("picker.paused"))
+          return
+        }
+        setHidden(next)
+        if activeTab?.private == false {
+          app.telemetry.browserAction(action: op == "save" ? .elementLayout : .elementHidden, nowMs: AppModel.now())
+        }
+      case "begin":
+        editingLayout = result == "true"
+        if !editingLayout { showNotice(strings.t("picker.paused")) }
+      default: break
+      }
+    }
   }
+
+  func previewNextRule() {
+    let rules = activeHidden
+    guard !rules.isEmpty else { return }
+    let index = previewRule.flatMap { rules.firstIndex(of: $0) } ?? -1
+    editElement("preview", rule: rules[(index + 1) % rules.count])
+  }
+
+  func restoreRule() {
+    guard let previewRule, activeHidden.contains(previewRule) else { return }
+    setHidden(activeHidden.filter { $0 != previewRule })
+  }
+
+  func hidePicked() { editElement("hide") }
 
   func undoHide() {
-    setHidden(Array(activeHidden.dropLast()))
+    if let previous = elementUndo.popLast() { setHidden(previous, remember: false) }
+    else { setHidden(Array(activeHidden.dropLast()), remember: false) }
   }
 
-  /// Brings back everything hidden on the site showing.
-  func showHidden() {
-    setHidden([])
-  }
+  func showHidden() { setHidden([]) }
 
   /// Reads what the picked element is, for the inspect sheet.
   func inspectPicked() {
@@ -2340,12 +2439,14 @@ extension BrowserModel {
 
   /// Runs Reader's open script with the chosen look; false when the page has no article.
   private func startReader(_ view: EngineView) async -> Bool {
+    if activeView === view { stopTranslation(app.activeTabId) }
     struct Opened: Decodable { let ok: Bool }
     let text = try? await view.runScript(.openReader, args: ["variables": readerVariables(settings: app.preferences.reader)])
     return text.flatMap { try? JSONDecoder().decode(Opened.self, from: Data($0.utf8)) }?.ok ?? false
   }
 
   func exitReader() {
+    stopTranslation(app.activeTabId)
     panel = nil
     readerTab = nil
     guard let view = activeView else { return }
