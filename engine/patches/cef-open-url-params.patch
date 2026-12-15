@@ -121,10 +121,10 @@ index 33632d26b..08af46aa9 100644
 +}
 +
 +bool KeepsOpenedURL(WindowOpenDisposition disposition) {
-+  return disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-+         disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB ||
-+         disposition == WindowOpenDisposition::NEW_WINDOW ||
-+         disposition == WindowOpenDisposition::NEW_SPLIT_VIEW;
++  return disposition == WindowOpenDisposition::kNewForegroundTab ||
++         disposition == WindowOpenDisposition::kNewBackgroundTab ||
++         disposition == WindowOpenDisposition::kNewWindow ||
++         disposition == WindowOpenDisposition::kNewSplitView;
 +}
 +
 +}  // namespace
