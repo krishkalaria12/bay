@@ -139,7 +139,8 @@ const walk = node => {
   }
   if (boundary) flush();
 };
-walk(document.body || document.documentElement);
+const article = window[Symbol.for("bay.reader")]?.main;
+walk(article?.isConnected ? article : document.body || document.documentElement);
 flush();
 if (state.ranges.length) {
   const first = state.ranges.findIndex(range => range.getBoundingClientRect().bottom >= (window.visualViewport?.offsetTop ?? 0));

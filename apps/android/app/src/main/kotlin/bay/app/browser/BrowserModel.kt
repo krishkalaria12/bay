@@ -2282,6 +2282,36 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     // Find on page
 
+    data class Heading(val label: String, val depth: Int)
+    data class Outline(val token: String, val rows: List<Heading>)
+
+    suspend fun pageOutline(): Outline? {
+        val view = activeView ?: return null
+        return runCatching {
+            val value = JSONObject(view.runScript(PageScript.PAGE_OUTLINE))
+            val rows = value.getJSONArray("rows")
+            if (activeView !== view || rows.length() !in 2..160) return null
+            Outline(value.getString("token"), List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                Heading(row.getString("label").take(170), row.getInt("depth").coerceIn(0, 5))
+            })
+        }.getOrNull()
+    }
+
+    fun jumpToHeading(outline: Outline, index: Int) {
+        val view = activeView ?: return
+        if (find != null) endFind()
+        panel = null
+        scope.launch {
+            if (activeView !== view) return@launch
+            val args = mapOf("token" to outline.token, "index" to index)
+            val jumped = runCatching { view.runScript(PageScript.PAGE_OUTLINE, args) }.getOrNull()
+            if (jumped == "true" && activeView === view && activeTab?.private == false) {
+                app.telemetry.browserAction(BrowserAction.OUTLINE_JUMP, AppModel.now())
+            }
+        }
+    }
+
     fun startFind() {
         find = FindState()
     }

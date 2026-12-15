@@ -18,6 +18,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case markdown
   case openReader = "open-reader"
   case pageColor = "page-color"
+  case pageOutline = "page-outline"
   case pageFont = "page-font"
   case pageTweaks = "page-tweaks"
   case pauseMedia = "pause-media"

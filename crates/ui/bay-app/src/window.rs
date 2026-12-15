@@ -18,6 +18,7 @@ use crate::command_bar::CommandBar;
 use crate::sidebar;
 
 mod drag_input;
+mod outline;
 
 #[path = "tab_switcher.rs"]
 mod switcher;
@@ -94,6 +95,7 @@ pub struct BrowserWindow {
     /// Find on the shown tab: its field, and the request it was last focused for.
     pub find_field: Entity<TextInput>,
     pub replace_field: Entity<TextInput>,
+    outline: Option<outline::Outline>,
     find_request: Option<(String, u64)>,
     /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
     pub find_note: Option<(String, bool)>,
@@ -263,6 +265,7 @@ impl BrowserWindow {
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
+            outline: None,
             find_request: None,
             find_note: None,
             find_note_version: 0,
@@ -418,7 +421,8 @@ impl BrowserWindow {
             {
                 live.page().find(&query, true, false);
             }
-            self.find_request = Some((tab, request));
+            self.find_request = Some((tab.clone(), request));
+            self.load_outline(&tab, cx);
             self.find_field
                 .update(cx, |field, cx| field.set_text(query, cx));
             window.focus(&self.find_field.focus_handle(cx), cx);
@@ -969,6 +973,7 @@ impl BrowserWindow {
     pub fn close_find(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
         let tab = tab.to_owned();
         self.find_request = None;
+        self.outline = None;
         self.find_note = None;
         let shell = self.shell.clone();
         shell.update(cx, |shell, cx| {

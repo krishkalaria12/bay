@@ -23,6 +23,7 @@ enum class PageScript(val key: String) {
   MARKDOWN("markdown"),
   OPEN_READER("open-reader"),
   PAGE_COLOR("page-color"),
+  PAGE_OUTLINE("page-outline"),
   PAGE_FONT("page-font"),
   PAGE_TWEAKS("page-tweaks"),
   PAUSE_MEDIA("pause-media"),

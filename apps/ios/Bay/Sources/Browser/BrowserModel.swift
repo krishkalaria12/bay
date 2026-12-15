@@ -2500,6 +2500,37 @@ extension BrowserModel {
 
   // MARK: Find on page
 
+  struct Outline: Decodable {
+    struct Heading: Decodable {
+      let depth: Int
+      let label: String
+    }
+    let token: String
+    let rows: [Heading]
+  }
+
+  func pageOutline() async -> Outline? {
+    guard let view = activeView, let text = try? await view.runScript(.pageOutline),
+      !Task.isCancelled, activeView === view,
+      let outline = try? JSONDecoder().decode(Outline.self, from: Data(text.utf8)),
+      (2...160).contains(outline.rows.count)
+    else { return nil }
+    return outline
+  }
+
+  func jumpToHeading(_ outline: Outline, index: Int) {
+    guard let view = activeView else { return }
+    if find != nil { endFind() }
+    panel = nil
+    Task { [weak self] in
+      guard let self, activeView === view,
+        (try? await view.runScript(.pageOutline, args: ["token": outline.token, "index": index])) == "true",
+        activeView === view, activeTab?.private == false
+      else { return }
+      app.telemetry.browserAction(action: .outlineJump, nowMs: AppModel.now())
+    }
+  }
+
   func startFind() {
     find = FindState()
   }

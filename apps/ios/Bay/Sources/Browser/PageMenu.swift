@@ -22,12 +22,30 @@ struct PageMenu: View {
   let onSettings: () -> Void
   @State private var tools = false
 
+  @State private var outline: BrowserModel.Outline?
+  @State private var showingOutline = false
+
   var body: some View {
-    if tools {
-      toolsPage
-    } else {
-      mainPage
+    Group {
+      if showingOutline, let outline {
+        let title = strings.t("pageMenu.outline")
+        PanelSheet(title: title, testID: "outline-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { showingOutline = false }) {
+          RowGroup {
+            ForEach(outline.rows.indices, id: \.self) { index in
+              let heading = outline.rows[index]
+              ActionRow(heading.label, testID: "outline-\(index)", inset: Space.lg + CGFloat(min(5, max(0, heading.depth))) * Space.md) {
+                browser.jumpToHeading(outline, index: index)
+              }
+            }
+          }
+        }
+      } else if tools {
+        toolsPage
+      } else {
+        mainPage
+      }
     }
+    .loadOutline(browser, into: $outline)
   }
 
   /// Closes the menu, then does what was picked.
@@ -86,6 +104,10 @@ struct PageMenu: View {
             ForEach(translationLanguages, id: \.id) { language in
               Button(language.name) { act { browser.translate(to: language.id) }() }
             }
+          }
+          if outline != nil {
+            RowDivider()
+            ActionRow(strings.t("pageMenu.outline"), testID: "page-outline", icon: .file, chevron: true) { showingOutline = true }
           }
           RowDivider()
           ZoomRow(zoom: zoom, onZoom: browser.setZoom)
@@ -360,12 +382,24 @@ struct BlockingCard: View {
   }
 }
 
+private extension View {
+  func loadOutline(_ browser: BrowserModel, into outline: Binding<BrowserModel.Outline?>) -> some View {
+    let identity = [browser.activeTab?.id, browser.activeUrl, browser.readerTab, String(browser.activeNavigation.isLoading)]
+    return task(id: identity) {
+      outline.wrappedValue = nil
+      let headings = await browser.pageOutline()
+      if !Task.isCancelled { outline.wrappedValue = headings }
+    }
+  }
+}
+
 /// Find on page: sits above the keyboard in place of the bar, like Safari's.
 struct FindBar: View {
   static let height: CGFloat = 44 + 2 * Space.sm
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   @FocusState private var focused: Bool
+  @State private var outline: BrowserModel.Outline?
 
   var body: some View {
     let find = browser.find ?? .init()
@@ -400,6 +434,7 @@ struct FindBar: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("find-bar")
     .onAppear { focused = true }
+    .loadOutline(browser, into: $outline)
   }
 
   private func options(_ find: BrowserModel.FindState) -> some View {
@@ -413,6 +448,18 @@ struct FindBar: View {
         Text(verbatim: strings.t("find.wholeWords"))
       }
       .accessibilityIdentifier("find-whole-words")
+      if let outline {
+        Menu(strings.t("pageMenu.outline")) {
+          ForEach(outline.rows.indices, id: \.self) { index in
+            let row = outline.rows[index]
+            Button(String(repeating: "　", count: max(0, min(row.depth, 5))) + row.label) {
+              browser.jumpToHeading(outline, index: index)
+            }
+            .accessibilityIdentifier("outline-\(index)")
+          }
+        }
+        .accessibilityIdentifier("find-outline")
+      }
     } label: {
       BayIconView(.tune, size: 22, color: active ? BayColor.accent : BayColor.muted).frame(width: 44, height: 44)
     }

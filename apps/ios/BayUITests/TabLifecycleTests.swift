@@ -31,6 +31,24 @@ final class TabLifecycleTests: XCTestCase {
     return item
   }
 
+  func testOutlineNavigatesRepeatedNestedHeadings() throws {
+    let fixture = try launch("""
+      <h2>Topic</h2><p style="height:160vh">Before</p>
+      <h3>Topic</h3><button>Reached nested topic</button><p style="height:120vh">After</p>
+      """)
+    defer { fixture.listener.cancel() }
+    let target = app.buttons["Reached nested topic"]
+    XCTAssertTrue(target.waitForExistence(timeout: 12))
+    XCTAssertFalse(target.isHittable)
+    button("bar-more").tap()
+    button("page-outline").tap()
+    let nested = button("outline-2")
+    XCTAssertEqual(nested.label, "Topic (2)")
+    nested.tap()
+    let reached = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: target)
+    wait(for: [reached], timeout: 8)
+  }
+
   func testSerializedPressureCaptures() throws {
     for mode in ["burst", "serial"] {
       let fixture = try launch("<p>Snapshot fixture</p>", arguments: ["-bayMode", "minimal", "-bayCapture", mode])

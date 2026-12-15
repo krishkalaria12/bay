@@ -19,6 +19,7 @@ pub enum BrowserAction {
     FindBoth,
     FindDefault,
     ReadingResumed,
+    OutlineJump,
     RepairReload,
     RepairBlocker,
     RepairBoost,

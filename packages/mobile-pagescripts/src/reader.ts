@@ -113,8 +113,16 @@ const priority = document.documentElement.style.getPropertyPriority("overflow");
 document.documentElement.style.overflow = "hidden";
 document.documentElement.append(host);
 state.host = host;
+state.main = main;
+window[Symbol.for("bay.outline")]?.transfer?.(main);
 state.title = title.textContent;
 state.close = () => {
+  const outline = window[Symbol.for("bay.outline")];
+  if (outline) {
+    outline.transfer?.(document);
+    outline.transfer = null;
+  }
+  state.main = null;
   host.remove();
   if (overflow) document.documentElement.style.setProperty("overflow", overflow, priority);
   else document.documentElement.style.removeProperty("overflow");

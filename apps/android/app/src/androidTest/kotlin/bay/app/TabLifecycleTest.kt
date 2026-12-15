@@ -1,6 +1,8 @@
 package bay.app
 
 import android.content.ComponentCallbacks2
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -50,6 +52,22 @@ class TabLifecycleTest {
 
     private fun script(view: BayEngineView, source: String) = runBlocking {
         withTimeout(5_000) { withContext(Dispatchers.Main) { view.evaluate(source) } }
+    }
+
+    @Test fun outlineNavigatesRepeatedNestedHeadings() = fixture { browser, _ ->
+        val view = rule.runOnUiThread { browser.view(checkNotNull(browser.activeTab)) }
+        script(view, """
+            document.body.insertAdjacentHTML('beforeend', '<h2>Topic</h2><p style="height:160vh">Before</p>' +
+                '<h3>Topic</h3><p style="height:120vh">After</p>');
+            return true;
+        """.trimIndent())
+        val visible = "const r = document.querySelector('h3').getBoundingClientRect(); return r.top >= -1 && r.bottom < innerHeight;"
+        assertEquals("false", script(view, visible))
+        rule.onNodeWithTag("bar-more").performClick()
+        rule.waitUntil(10_000) { rule.onNodeWithTag("page-outline").isDisplayed() }
+        rule.onNodeWithTag("page-outline").performScrollTo().performClick()
+        rule.onNodeWithTag("outline-2").assertTextEquals("Topic (2)").performClick()
+        rule.waitUntil(10_000) { script(view, visible) == "true" }
     }
 
     @Suppress("DEPRECATION")

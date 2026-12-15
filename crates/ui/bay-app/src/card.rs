@@ -1487,6 +1487,18 @@ fn find_bar(
                                 // The shared field pads its text by 4 pt, AppKit's by 1.
                                 .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
                                 .child(count)
+                                .when(view.has_outline(tab_id, cx), |row| {
+                                    let browser = cx.entity();
+                                    row.child(
+                                        small("find-outline", "text.alignleft", true)
+                                            .aria_label("Page outline")
+                                            .on_click(move |_, window, cx| {
+                                                browser.update(cx, |view, cx| {
+                                                    view.show_outline(window, cx)
+                                                })
+                                            }),
+                                    )
+                                })
                                 .child(small("find-up", "chevron.up", has_matches).on_click(
                                     move |_, _, cx| {
                                         if has_matches {
