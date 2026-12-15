@@ -611,7 +611,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .flatten()
                     .find(|s| !s.is_empty())
                     .unwrap_or(&t.url);
-                let text = crate::live::menus::markdown_link(title, &t.url);
+                let text = bay_runtime::command_bar::markdown_link(title, &t.url);
                 crate::site::copy_text(&text, cx);
             }
         }

@@ -298,6 +298,17 @@ pub fn with_actions(
     items
 }
 
+/// A link as Markdown (markdownLink).
+pub fn markdown_link(title: &str, url: &str) -> String {
+    let title = title.replace('[', "\\[").replace(']', "\\]");
+    format!("[{title}]({url})")
+}
+
+/// A row as a Markdown link, titled as the row shows it.
+pub fn row_markdown_link(row: &Suggestion) -> Option<String> {
+    row_url(row).map(|url| markdown_link(&title_of(row), &url))
+}
+
 /// The address a row opens, when it has one.
 pub fn row_url(row: &Suggestion) -> Option<String> {
     match row {

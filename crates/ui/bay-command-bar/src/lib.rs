@@ -16,9 +16,9 @@ use bay_core::input::url::resolve_input;
 use bay_platform::{about, desktop, dialogs, net};
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
-    ACTION, ROW_LIMIT, SuggestionRequests, action_row, fill_text, forgettable, row_url,
-    same_destination, scoped_rows, strip_scheme, suggestion_source, title_of, top_result_url,
-    with_actions,
+    ACTION, ROW_LIMIT, SuggestionRequests, action_row, fill_text, forgettable, row_markdown_link,
+    row_url, same_destination, scoped_rows, strip_scheme, suggestion_source, title_of,
+    top_result_url, with_actions,
 };
 use bay_runtime::palette_menu::PaletteAction;
 use bay_state::store::{CreateWindow, NewTab};
@@ -955,8 +955,15 @@ impl CommandBar {
     fn copy_link(&mut self, page_action: &str, cx: &mut Context<Self>) {
         if self.page_context {
             self.run_action(page_action, cx);
-        } else if let Some(url) = self.current_row().as_ref().and_then(row_url) {
-            bay_widgets::copy_text(&url, cx);
+        } else if let Some(row) = self.current_row() {
+            let text = if page_action == "copyUrlAsMarkdown" {
+                row_markdown_link(&row)
+            } else {
+                row_url(&row)
+            };
+            if let Some(text) = text {
+                bay_widgets::copy_text(&text, cx);
+            }
         }
     }
 
