@@ -421,6 +421,12 @@ mod tests {
         );
         assert!(typed.items.iter().any(|item| matches!(item, Suggestion::Search { query, suggested: true, .. } if query == "github desktop")));
 
+        let stale = store.suggestions("git".into(), vec![], None, 225. * 86_400_000.);
+        assert!(stale.completion.is_empty());
+        assert!(stale.items.iter().any(
+            |item| matches!(item, Suggestion::Page { url, .. } if url == "https://github.com/")
+        ));
+
         let math = store.suggestions("2+2".into(), Vec::new(), None, 5_000.0);
         assert!(matches!(&math.items[0], Suggestion::Calc { value, .. } if value == "4"));
         assert!(
