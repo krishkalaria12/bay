@@ -27,6 +27,8 @@ pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
 pub enum FeatureOutcome {
     ExtensionInstalled { unpacked: bool, success: bool },
     ExtensionsLoaded(usize),
+    PreferencesImported,
+    PreferencesExported,
     PasskeyAccessRequested(bool),
     Translated(bool),
     Imported { kind: &'static str, success: bool },

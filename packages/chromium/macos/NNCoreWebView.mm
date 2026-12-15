@@ -368,6 +368,7 @@ const char kPageReportsKey = 0;
   BOOL _navigationQueued;
   NSString *_pageTheme;
   NSString *_pageThemeSource;
+  NSString *_networkAuthenticationURL;
   NSUInteger _createGeneration;
   NSUInteger _blockedGeneration;
   // Requests the content blocker stopped on this page (onContentBlocked), as CEF's NNClient counts them.
@@ -1168,6 +1169,7 @@ const char kPageReportsKey = 0;
         @"canGoBack" : @(_tab.canGoBack),
         @"canGoForward" : @(_tab.canGoForward),
         @"isLoading" : @(_tab.loading),
+        @"networkAuthentication" : @([_networkAuthenticationURL isEqualToString:url]),
         @"themeColor" : theme ?: NSNull.null,
         @"themeColorSource" : themeSource ?: NSNull.null,
   };
@@ -1232,6 +1234,7 @@ const char kPageReportsKey = 0;
 // script says, and none on a page it doesn't run in (an error page, chrome://). A page back from the back/forward cache
 // says again as it shows (page_script.js, pageshow).
 - (void)tabDidCommitDocument:(NNCoreTab *)tab {
+  _networkAuthenticationURL = nil;
   _pageTheme = nil;
   _pageThemeSource = nil;
   [self queueNavigation];
@@ -1292,6 +1295,13 @@ const char kPageReportsKey = 0;
     if (main && ![(Text(dict, @"url", 8192) ?: @"about:") hasPrefix:@"about:"]) _requestedURL = nil;
     // The frame's settings, as CEF's NNClient answers hello: autoplay blocked for the top page's site.
     NSString *frameURL = Text(dict, @"url", 8192) ?: tab.url;
+    // A hint from the injected document-start script can only reveal the system
+    // settings button. No renderer-provided address is opened for sign-in.
+    if (main && [dict[@"networkAuthentication"] isEqual:@YES] &&
+        [frameURL hasPrefix:@"http://"] && [frameURL isEqualToString:tab.url]) {
+      _networkAuthenticationURL = [frameURL copy];
+      [self queueNavigation];
+    }
     NSString *origin = OriginOf(main ? frameURL : tab.url);
     // The content blocker's cosmetic filters for the new document: its site's sheet now, its scriptlets in its main
     // world, and generic hiding for the classes and ids the page script then reports ("cosmetic").

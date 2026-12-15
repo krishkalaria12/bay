@@ -111,6 +111,10 @@ void TabObserver::EnsureObservers() {
 base::DictValue TabObserver::NavigationState(const GURL& url) const {
   auto* contents = web_contents();
   auto& navigation = contents->GetController();
+  const auto* entry = navigation.GetLastCommittedEntry();
+  const bool network_authentication =
+      entry && entry->GetURL() == url && url.SchemeIs("http") &&
+      !entry->GetHasPostData() && entry->GetHttpStatusCode() == 511;
   auto theme = contents->GetThemeColor();
   const char* source = "meta";
   if (!theme || SkColorGetA(*theme) == 0) {
@@ -124,6 +128,7 @@ base::DictValue TabObserver::NavigationState(const GURL& url) const {
       .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
       .Set("isLoading", contents->IsLoading())
       .Set("documentEpoch", document_epoch_)
+      .Set("networkAuthentication", network_authentication)
       .Set("themeColor", has_theme
                              ? base::Value(base::StringPrintf(
                                    "#%02x%02x%02x", SkColorGetR(*theme),

@@ -1447,7 +1447,10 @@
     installProcedural(config.procedural);
   };
 
-  send("hello", { top: isTop, url });
+  // Before author scripts run, use only this navigation's HTTP status. No fetch
+  // and no page text or redirect heuristics. Older hosts may omit responseStatus.
+  const networkAuthentication = isTop && location.protocol === "http:" && globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.responseStatus === 511;
+  send("hello", { top: isTop, url, networkAuthentication });
 
   const receive = (kind, json) => {
     const handler = handlers[kind];

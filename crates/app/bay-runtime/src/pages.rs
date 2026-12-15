@@ -64,6 +64,16 @@ pub enum PageOp {
     },
 }
 
+/// One inline recovery action for a single document. A later error (including a
+/// certificate failure) invalidates even an in-flight operating system answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NetworkSignIn {
+    #[default]
+    None,
+    Checking,
+    Required,
+}
+
 /// What a page says of itself that the store doesn't keep (components/window/pageState.ts): shown by its pane.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageFacts {
@@ -81,6 +91,7 @@ pub struct PageFacts {
     pub unresponsive: bool,
     /// The content blocker stopped this page (its address): "Bay blocked this page" shows over it.
     pub blocked_page: Option<String>,
+    pub network_sign_in: NetworkSignIn,
     /// Requests the content blocker stopped on the page.
     pub blocked_count: u32,
     /// It was opened from a New Tab page: Back past its first page shows that New Tab page again (historyMenu.ts).
@@ -92,6 +103,20 @@ pub struct PageFacts {
 }
 
 impl PageFacts {
+    /// An answer can arrive after retry, a blocked load or a certificate error.
+    /// Returns true when the pane needs to reveal the action.
+    pub fn network_status(&mut self, captive: bool) -> bool {
+        if self.network_sign_in != NetworkSignIn::Checking {
+            return false;
+        }
+        self.network_sign_in = if captive {
+            NetworkSignIn::Required
+        } else {
+            NetworkSignIn::None
+        };
+        captive
+    }
+
     /// Whether Back goes somewhere past the page's own history.
     pub fn leads_back(&self) -> bool {
         self.back_to_new_tab || self.engine_back.is_some()
@@ -539,8 +564,17 @@ impl Pages {
                     b.close_tab(tab_id);
                 }
             }
-            PageEvent::LoadError { url, blocked_page } => {
+            PageEvent::LoadError {
+                url,
+                blocked_page,
+                network_failure,
+            } => {
                 self.clear_pending(tab_id);
+                self.facts_mut(tab_id).network_sign_in = if network_failure {
+                    NetworkSignIn::Checking
+                } else {
+                    NetworkSignIn::None
+                };
                 if blocked_page {
                     self.facts_mut(tab_id).blocked_page = Some(url);
                 }
@@ -555,6 +589,7 @@ impl Pages {
                 }
                 let facts = self.facts_mut(tab_id);
                 facts.status.clear();
+                facts.network_sign_in = NetworkSignIn::None;
                 facts.chrome_tab = 0;
                 facts.was_new_tab = false;
                 b.update_live(
@@ -581,6 +616,7 @@ impl Pages {
                 if !quitting {
                     let facts = self.facts_mut(tab_id);
                     facts.crashed = true;
+                    facts.network_sign_in = NetworkSignIn::None;
                     facts.fullscreen = false;
                     facts.status.clear();
                 }
@@ -700,10 +736,21 @@ impl Pages {
             .get(tab_id)
             .and_then(|t| t.new_tab_history.as_ref())
             .is_some_and(|kept| kept.url == url);
+        let new_load = (n.is_loading && !b.live.get(tab_id).is_some_and(|l| l.is_loading))
+            || b.tabs.get(tab_id).is_some_and(|tab| tab.url != url);
         b.navigated(tab_id, &url, &n.title, live);
         let facts = self.facts_mut(tab_id);
         if facts.was_new_tab && !behind_new_tab && !url.is_empty() && !is_blank(&url) {
             facts.back_to_new_tab = true;
+        }
+        if new_load {
+            facts.network_sign_in = NetworkSignIn::None;
+        }
+        if !n.is_loading
+            && n.network_authentication
+            && bay_core::browser::network_sign_in(&url, "HTTP_511", false)
+        {
+            facts.network_sign_in = NetworkSignIn::Required;
         }
         // A page that loads somewhere else is no longer the blocked one.
         if facts
@@ -802,6 +849,8 @@ pub struct Navigation {
     pub committed_url: String,
     /// Native document starts, when supported. Title/theme reports keep this unchanged.
     pub document_epoch: Option<u64>,
+    /// A main-frame HTTP 511, reported by hosts with access to the response.
+    pub network_authentication: bool,
 }
 
 /// Distinguishes documents without treating every navigation-state report as a new document.
@@ -879,6 +928,7 @@ pub enum PageEvent {
     LoadError {
         url: String,
         blocked_page: bool,
+        network_failure: bool,
     },
     DownloadNavigation {
         committed_url: String,
@@ -967,6 +1017,8 @@ impl PageEvent {
             "loadError" => Self::LoadError {
                 url: to_app_url(&text("url")),
                 blocked_page: flag("blockedPage"),
+                network_failure: !flag("blockedPage")
+                    && bay_core::browser::network_sign_in(&text("url"), &text("text"), true),
             },
             "downloadNavigation" => Self::DownloadNavigation {
                 committed_url: text("committedUrl"),

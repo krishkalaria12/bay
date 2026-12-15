@@ -44,7 +44,7 @@ const manifest = {
 function notebook(base) {
   bay.commands.on("remember", async ({ tab, source }) => {
     const active = await bay.tabs.active();
-    await bay.storage.set(source, { url: tab.url, active: active.url });
+    await bay.storage.set(source, { url: tab.url, active: active.url, count: ((await bay.storage.get(source))?.count ?? 0) + 1 });
   });
   bay.views.onSelect("notes", async ({ item }) => {
     await bay.storage.set("selected", item);
@@ -110,9 +110,25 @@ try {
   assert.equal(state.toolbar[id + "/notes"].badge, "1");
   await plugins({ do: "setting", key: "label", value: "Changed" });
   await until("setting", (s) => s.toolbar[id + "/notes"]?.title === "Changed");
+  await ask({ run: "updateSettings", args: { searchSuggestions: false } });
+  await ask({ app: "a11y", enabled: true });
+  const visible = async (title) =>
+    (await ask({ app: "a11y" })).windows.some(({ tree }) => Object.values(tree?.nodes ?? {}).some((n) => n.aria?.label === "Local notebook · " + title));
+  async function search(title) {
+    await ask({ run: "openPanel", args: { window, text: title.slice(0, -1) } });
+    await until("command bar focus", async () =>
+      (await ask({ app: "a11y" })).windows.some(({ tree }) => tree?.nodes?.[tree.gpui_focus]?.aria?.role === "TextInput"),
+    );
+    await ask({ app: "keys", keys: ["right", title.slice(-1)] });
+    await until("search result for " + title, () => visible(title));
+  }
   await plugins({ do: "button", button: "save" });
-  await until("toolbar command", (_, s) => s.toolbar?.active === origin + "/first");
-  await plugins({ do: "button", button: "notes" });
+  await until("toolbar command", (_, s) => s.toolbar?.active === origin + "/first" && s.toolbar.count === 1);
+  await search("Save note");
+  await ask({ app: "keys", keys: ["enter"] });
+  await until("search uses the toolbar command", (_, s) => s.toolbar?.active === origin + "/first" && s.toolbar.count === 2);
+  await search("Changed");
+  await ask({ app: "keys", keys: ["enter"] });
   await until("sidebar panel", (s) => s.panels[window]?.[1] === "notes");
   await plugins({ do: "select", view: "notes", item: "first" });
   await until("selection", (_, s) => s.selected === "first" && seen.has("/selected"));
@@ -136,7 +152,10 @@ try {
   // installation with the same ID must never inherit that open panel.
   await plugins({ do: "button", button: "notes" });
   await until("reopened panel", (s) => s.panels[window]?.[1] === "notes");
+  await search("Save note");
   await plugins({ do: "enable", on: false });
+  await until("disabled search result disappears", async () => !(await visible("Save note")));
+  await ask({ app: "keys", keys: ["escape"] });
   await until("disabled", (s) => !s.running.includes(id) && !s.toolbar[id + "/notes"] && !s.views[id + "/notes"] && !s.tabMenu);
   assert.equal((await plugins()).panels[window], undefined, "Disabled plugin retained its sidebar panel");
   await plugins({ do: "enable", on: true });

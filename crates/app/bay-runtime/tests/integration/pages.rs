@@ -766,3 +766,61 @@ fn background_batch_promotes_visible_cancels_closed_and_releases_stalled_slots()
     assert!(pages.background_due().is_none());
     assert!(pages.window_of(&ids[2]).is_none());
 }
+
+#[test]
+fn portal_status_applies_only_to_an_eligible_failure_until_retry() {
+    use bay_runtime::pages::NetworkSignIn;
+    let mut b = browser();
+    let url = "https://reader.example/article";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let failure = |code: &str| event("loadError", json!({"url":url, "text":code}));
+    let offline = failure("net::ERR_INTERNET_DISCONNECTED");
+    pages.apply(&mut b, &tab, offline.clone(), false);
+    assert!(!pages.facts_mut(&tab).network_status(false));
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+
+    pages.apply(&mut b, &tab, offline.clone(), false);
+    assert!(pages.facts_mut(&tab).network_status(true));
+    assert!(
+        !pages.facts_mut(&tab).network_status(true),
+        "no duplicate prompt"
+    );
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::Required);
+    assert_eq!(b.tabs[&tab].url, url);
+
+    for loading in [true, false] {
+        let report = event("navigation", json!({"url":url, "isLoading":loading}));
+        pages.apply(&mut b, &tab, report, false);
+        assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+    }
+    assert_eq!(b.tabs[&tab].url, url);
+    pages.apply(&mut b, &tab, offline, false);
+    pages.apply(
+        &mut b,
+        &tab,
+        failure("net::ERR_CERT_AUTHORITY_INVALID"),
+        false,
+    );
+    assert!(!pages.facts_mut(&tab).network_status(true), "late OS reply");
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+}
+
+#[test]
+fn portal_challenge_is_scoped_to_the_failed_http_document() {
+    use bay_runtime::pages::NetworkSignIn;
+    let mut b = browser();
+    let url = "http://reader.example/article";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let report = |address: &str| {
+        event(
+            "navigation",
+            json!({"url":address, "networkAuthentication":true}),
+        )
+    };
+    pages.apply(&mut b, &tab, report(url), false);
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::Required);
+    pages.apply(&mut b, &tab, report("https://reader.example/"), false);
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+}

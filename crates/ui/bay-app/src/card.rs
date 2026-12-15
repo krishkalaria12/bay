@@ -3,6 +3,7 @@
 //! what sits on the page (Find, the link under the pointer, a crashed or blocked page, the load glow); and a link's peek
 //! over the pane it came from (linkOverlay/PeekLayer.tsx).
 
+mod portal;
 pub(crate) mod split_controls;
 pub(crate) mod split_drop;
 
@@ -463,6 +464,12 @@ fn pane(
         }
         if let Some(blocked) = &facts.blocked_page {
             body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
+        } else if facts.network_sign_in == bay_runtime::pages::NetworkSignIn::Required
+            && !facts.crashed
+            && !facts.unresponsive
+            && !loading
+        {
+            body = body.child(portal::sign_in(view, theme, tab_id));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {

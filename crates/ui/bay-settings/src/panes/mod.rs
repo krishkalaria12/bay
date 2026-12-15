@@ -15,6 +15,7 @@ pub mod kit;
 mod links;
 mod pane_state;
 mod passwords;
+mod preferences;
 mod privacy;
 mod search;
 pub mod sheet_keys;
