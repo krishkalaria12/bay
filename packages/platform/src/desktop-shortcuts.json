@@ -258,6 +258,12 @@
     "mod": true
   },
   {
+    "command": "switchSpace",
+    "key": "1",
+    "alt": true,
+    "note": "Alt+1 … Alt+9 as in Arc for Windows, arg #N names the Nth space"
+  },
+  {
     "command": "focusNextPane",
     "key": "F6"
   },

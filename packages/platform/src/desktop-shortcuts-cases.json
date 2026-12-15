@@ -39,6 +39,10 @@
         "command": "toggleSidebar"
       },
       {
+        "keys": ["2", "option"],
+        "command": "switchSpace:#2"
+      },
+      {
         "keys": ["", "command", "option"],
         "command": "nextTab"
       },

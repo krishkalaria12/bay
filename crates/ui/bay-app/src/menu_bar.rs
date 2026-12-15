@@ -1285,6 +1285,25 @@ fn native_items(
     for b in bindings.into_iter().filter(|b| !b.id.is_empty()) {
         keys.entry(b.id).or_default().push_back(b.combo);
     }
+    // The table names spaces by place ("switchSpace|#2" is Alt+2); the Space menu's items, in order, by id.
+    fn space_items(items: &[MenuItem], out: &mut Vec<String>) {
+        for item in items {
+            match (&item.children, &item.id) {
+                (Some(children), _) => space_items(children, out),
+                (None, Some(id)) if id.starts_with("switchSpace|") && !out.contains(id) => {
+                    out.push(id.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut space_ids = Vec::new();
+    space_items(&items, &mut space_ids);
+    for (n, id) in space_ids.into_iter().enumerate() {
+        if let Some(combos) = keys.remove(&format!("switchSpace|#{}", n + 1)) {
+            keys.entry(id).or_default().extend(combos);
+        }
+    }
     let control = &["control"][..];
     let fixed = [
         ("undo:", "z", control),
@@ -1325,6 +1344,7 @@ mod tests {
     fn desktop_commands_keep_every_key_the_table_gives_them() {
         let mut b = Browser::new(bay_state::store::resolve_typed);
         b.create_window(Default::default());
+        let work = b.create_space("Work", None, None, None, None);
         let items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);
         let mut all = Vec::new();
         leaves(&items, &mut all);
@@ -1344,6 +1364,10 @@ mod tests {
         assert_eq!(
             keys("toggleSidebar"),
             [(false, "s".into(), vec!["control".into()])]
+        );
+        assert_eq!(
+            keys(&format!("switchSpace|{work}")),
+            [(false, "2".into(), vec!["option".into()])]
         );
     }
 }
