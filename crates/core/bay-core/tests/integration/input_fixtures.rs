@@ -177,6 +177,8 @@ fn replay(name: &str, args: &[Value]) -> Result<Value, String> {
                     url: url_of(engine),
                 },
             );
+            // The shared fixtures include the revised archive confidence and the
+            // two-page search budget. pagesAhead is the navigation ceiling.
             let suggest = SuggestOptions {
                 limit: number("limit", 8.0) as u32,
                 remote_limit: number("remoteLimit", 4.0) as u32,

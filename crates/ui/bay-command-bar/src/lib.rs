@@ -6,7 +6,7 @@
 
 use bay_core::input::engines::{SearchEngine, suggest_request_url};
 use bay_core::input::scope_suggest::scope_suggest_request;
-use bay_core::input::site_search::{SearchScope, find_scope, scoped_search_url};
+use bay_core::input::site_search::{SearchScope, find_scope_with_host, scoped_search_url};
 use bay_core::input::suggest::{SuggestEngine, SuggestOptions, Suggestion};
 use bay_core::input::url::resolve_input;
 use bay_platform::{about, desktop, dialogs, net};
@@ -30,10 +30,30 @@ use std::rc::Rc;
 
 pub type Host = Rc<dyn CommandBarHost>;
 
+/// Only the kind and position of a choice cross the diagnostics boundary.
+pub enum RowKind {
+    Page,
+    History,
+    Tab,
+    Archived,
+    Bookmark,
+    PastSearch,
+    Search,
+    Prediction,
+    Command,
+    Create,
+    Calculator,
+    Emoji,
+    Scope,
+    Result,
+}
+
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
     fn completion_opened(&self);
+    fn completion_rejected(&self);
+    fn row_chosen(&self, kind: RowKind, rank: usize);
     fn history_search_opened(&self);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
@@ -160,6 +180,7 @@ pub struct CommandBar {
     items: Vec<Suggestion>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
+    available_actions: Vec<BarAction>,
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
     selected: Option<usize>,
@@ -233,6 +254,7 @@ impl CommandBar {
             suppress_completion: false,
             items: Vec::new(),
             actions: Vec::new(),
+            available_actions: Vec::new(),
             completion: String::new(),
             selected: None,
             keyboard_selection: false,
@@ -434,7 +456,10 @@ impl CommandBar {
 
     /// The field changed: what was typed is what's before the selected completion.
     fn typed_changed(&mut self, text: String, cx: &mut Context<Self>) {
-        self.host.query_timing(true);
+        let measure = self.regular_window(cx);
+        if measure {
+            self.host.query_timing(true);
+        }
         // Deleting just the selected suffix leaves the original prefix unchanged.
         self.suppress_completion = text.len() <= self.typed.len() || !text.starts_with(&self.typed);
         self.typed = text;
@@ -443,19 +468,27 @@ impl CommandBar {
         self.selected = Some(0);
         self.keyboard_selection = false;
         self.refresh(cx);
-        self.host.query_timing(false);
+        if measure {
+            self.host.query_timing(false);
+        }
     }
 
     fn engine(&self, cx: &App) -> SearchEngine {
         self.host.store(cx).settings.search_engine()
     }
 
+    fn regular_window(&self, cx: &App) -> bool {
+        self.host
+            .store(cx)
+            .windows
+            .get(&self.window_id)
+            .is_some_and(|w| !w.incognito)
+    }
+
     fn suggestions_allowed(&self, cx: &App) -> bool {
         let b = self.host.store(cx);
         self.is_open(cx)
-            && b.windows
-                .get(&self.window_id)
-                .is_some_and(|window| !window.incognito)
+            && self.regular_window(cx)
             && b.settings
                 .value("searchSuggestions")
                 .and_then(|value| value.as_bool())
@@ -533,27 +566,29 @@ impl CommandBar {
         let source = match &self.source {
             Some((revision, source)) if *revision == current_revision => source.clone(),
             _ => {
+                let url = b
+                    .active_tab_id(&self.window_id, None)
+                    .and_then(|id| b.tabs.get(&id))
+                    .map_or("", |tab| tab.url.as_str());
+                let mut actions = bar_actions(
+                    b,
+                    &self.window_id,
+                    bay_library::boosts::available(url),
+                    |id| self.host.runs(id),
+                );
+                actions.extend(self.host.plugin_actions(!url.is_empty()));
+                self.available_actions = actions;
                 let source = std::rc::Rc::new(suggestion_source(b, &self.window_id));
                 self.source = Some((current_revision, source.clone()));
                 source
             }
         };
-        let url = b
-            .active_tab_id(&self.window_id, None)
-            .and_then(|id| b.tabs.get(&id))
-            .map_or("", |tab| tab.url.as_str());
-        let mut actions = bar_actions(
-            b,
-            &self.window_id,
-            bay_library::boosts::available(url),
-            |id| self.host.runs(id),
-        );
-        actions.extend(self.host.plugin_actions(!url.is_empty()));
-        let (lead, after) = shown_actions(&query, &actions);
+        let actions = &self.available_actions;
+        let (lead, after) = shown_actions(&query, actions);
         let exact_command = lead.is_some()
             || query
                 .strip_prefix('?')
-                .is_some_and(|q| shown_actions(q.trim(), &actions).0.is_some());
+                .is_some_and(|q| shown_actions(q.trim(), actions).0.is_some());
         let endpoint = if exact_command {
             None
         } else {
@@ -585,7 +620,7 @@ impl CommandBar {
                 .unwrap_or(true),
         };
         let result = source.suggest(&self.typed, &options);
-        let mut rows = source.with_commands(&self.typed, result, lead.as_ref(), &after);
+        let mut rows = source.with_commands(result, lead.as_ref(), &after);
         if late {
             if let Some(first) = self.items.first() {
                 source.preserve_rows(&mut rows.items, first, selected.as_ref());
@@ -846,6 +881,7 @@ impl CommandBar {
             "newTab" => self.choose(Some(row), Disposition::NewTab, false, window, cx),
             "background" => {
                 if let Some(url) = url {
+                    self.record_choice(&row, cx);
                     self.go(&url, Disposition::NewTab, true, cx);
                 }
             }
@@ -958,6 +994,25 @@ impl CommandBar {
         });
     }
 
+    // Backspace is handled inside TextInput. Observe its action before deletion so
+    // pasting, undoing, or editing a different selection never counts as rejection.
+    fn record_rejection(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::EntityInputHandler;
+        if self.selected != Some(0) || self.completion.is_empty() || !self.regular_window(cx) {
+            return;
+        }
+        let start = self.typed.encode_utf16().count();
+        let suffix = start..start + self.completion.encode_utf16().count();
+        if self.field.update(cx, |field, cx| {
+            !field.is_composing()
+                && field
+                    .selected_text_range(false, window, cx)
+                    .is_some_and(|s| s.reversed && s.range == suffix)
+        }) {
+            self.host.completion_rejected();
+        }
+    }
+
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_presence.target() {
             return self.close_menu(window, cx);
@@ -966,6 +1021,7 @@ impl CommandBar {
             return self.leave_scope(false, cx);
         }
         if self.keyboard_selection || !self.completion.is_empty() {
+            self.record_rejection(window, cx);
             self.restore_typed(cx);
             // Enter now submits the original text, even if the top row is a page.
             self.selected = self.items.iter().position(|row| {
@@ -1060,28 +1116,10 @@ impl CommandBar {
 
     fn tab_scope(&self, cx: &App) -> Option<SearchScope> {
         let b = self.host.store(cx);
-        let space = b
-            .windows
-            .get(&self.window_id)
-            .map(|w| w.space_id.clone())
-            .unwrap_or_default();
-        find_scope(&self.typed, &b.settings.search_engines(), || {
-            let mut hosts: Vec<String> = b
-                .tabs
-                .values()
-                .filter(|t| t.space_id == space && !t.url.is_empty())
-                .map(|t| bay_core::input::url::host_of(&t.url))
-                .collect();
-            hosts.extend(
-                b.windows
-                    .get(&self.window_id)
-                    .filter(|w| !w.incognito)
-                    .and_then(|_| b.history.get(&space))
-                    .into_iter()
-                    .flatten()
-                    .map(|h| bay_core::input::url::host_of(&h.url)),
-            );
-            hosts
+        find_scope_with_host(&self.typed, &b.settings.search_engines(), |host| {
+            self.source
+                .as_ref()
+                .is_some_and(|(_, source)| source.knows_host(host))
         })
     }
 
@@ -1137,9 +1175,10 @@ impl CommandBar {
     /// ⇧↩: a site search's top result, else the row in a new window.
     fn open_shift(&mut self, _: &OpenShift, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.current_row();
-        if let Some(Suggestion::Search { query, .. }) = &current
+        if let Some(row @ Suggestion::Search { query, .. }) = &current
             && self.scope.is_none()
         {
+            self.record_choice(row, cx);
             return self.go(&top_result_url(query), Disposition::Current, false, cx);
         }
         self.choose(current, Disposition::NewWindow, false, window, cx);
@@ -1208,6 +1247,49 @@ impl CommandBar {
 
     // MARK: Opening
 
+    fn record_choice(&self, row: &Suggestion, cx: &App) {
+        if !self.regular_window(cx) {
+            return;
+        }
+        // Clicks and context-menu actions need not target the keyboard selection.
+        let Some(rank) = self.items.iter().position(|item| item == row) else {
+            return;
+        };
+        let past_search = self.history_search(row).is_some();
+        let kind = match row {
+            Suggestion::Page {
+                tab_id: Some(_), ..
+            } => RowKind::Tab,
+            Suggestion::Page {
+                cleaned_id: Some(_),
+                ..
+            } => RowKind::Archived,
+            Suggestion::Page {
+                bookmarked: true, ..
+            } => RowKind::Bookmark,
+            Suggestion::Page { .. } if past_search => RowKind::PastSearch,
+            Suggestion::Page { visited: true, .. } => RowKind::History,
+            Suggestion::Page { .. } => RowKind::Page,
+            Suggestion::Search {
+                suggested: true, ..
+            } => RowKind::Prediction,
+            Suggestion::Search { .. } => RowKind::Search,
+            Suggestion::Create { id, .. } if id.starts_with(ACTION) => RowKind::Command,
+            Suggestion::Create { .. } => RowKind::Create,
+            Suggestion::Calc { .. } => RowKind::Calculator,
+            Suggestion::Emoji { .. } => RowKind::Emoji,
+            Suggestion::Scope { .. } => RowKind::Scope,
+            Suggestion::Result { .. } => RowKind::Result,
+        };
+        self.host.row_chosen(kind, rank);
+        if rank == 0 && self.selected == Some(0) && !self.completion.is_empty() {
+            self.host.completion_opened();
+        }
+        if past_search {
+            self.host.history_search_opened();
+        }
+    }
+
     fn choose(
         &mut self,
         row: Option<Suggestion>,
@@ -1244,22 +1326,9 @@ impl CommandBar {
                 cx,
             );
         };
+        self.record_choice(&row, cx);
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
-        }
-        if self
-            .host
-            .store(cx)
-            .windows
-            .get(&self.window_id)
-            .is_some_and(|w| !w.incognito)
-        {
-            if !self.completion.is_empty() && self.items.first() == Some(&row) {
-                self.host.completion_opened();
-            }
-            if self.history_search(&row).is_some() {
-                self.host.history_search_opened();
-            }
         }
         match row {
             Suggestion::Page {
@@ -1904,6 +1973,11 @@ impl Render for CommandBar {
                     .min_w_0()
                     .ml(px(-3.))
                     .text_color(color(&theme.text_primary))
+                    .capture_action(cx.listener(
+                        |this, _: &bay_widgets::text_input::Backspace, window, cx| {
+                            this.record_rejection(window, cx);
+                        },
+                    ))
                     .child(self.field.clone()),
             );
 

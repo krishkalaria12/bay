@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::calc::calculate;
 use super::emoji::find_emoji;
@@ -80,7 +81,7 @@ pub struct SuggestOptions {
     pub limit: u32,
     /// The engine's suggestions, at most.
     pub remote_limit: u32,
-    /// How many rows (matching sites, then pages) come before the engine's suggestions.
+    /// Upper bound on local pages before predictions. Search-like queries use at most two.
     pub pages_ahead: u32,
     pub now: f64,
     pub engine: SuggestEngine,
@@ -189,33 +190,40 @@ fn page_key(url: &str) -> String {
         .to_owned()
 }
 
-#[derive(Clone)]
+/// Matching may ignore accents. Display and inline completion always use the original string.
+pub fn fold_for_match(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.nfkd()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
+}
+
 struct PageText {
-    url: String,
     key: String,
     shown: String,
     shown_lower: String,
     title_lower: String,
+    host: String,
+    origin: Option<String>,
 }
 
 impl PageText {
     fn new(url: &str, title: &str, key: &dyn Fn(&str) -> String) -> Self {
         let shown = display_url(url);
         Self {
-            url: url.into(),
             key: key(url),
-            shown_lower: shown.to_lowercase(),
+            shown_lower: fold_for_match(&shown),
+            host: host_part(&shown).to_lowercase(),
+            origin: ORIGIN.find(url).map(|m| m.as_str().to_owned()),
             shown,
-            title_lower: title.to_lowercase(),
+            title_lower: fold_for_match(title),
         }
-    }
-
-    fn origin(&self) -> Option<String> {
-        ORIGIN.find(&self.url).map(|m| m.as_str().to_owned())
     }
 }
 
-#[derive(Clone)]
 struct Candidate {
     url: String,
     title: String,
@@ -299,7 +307,6 @@ fn tabs_over(
     pool: &mut Pool,
     tabs: &[SuggestTab],
     cleaned: &[SuggestArchived],
-    now: f64,
     current_tab_id: Option<&str>,
     key: &dyn Fn(&str) -> String,
 ) -> TabsOver {
@@ -325,7 +332,7 @@ fn tabs_over(
                 title: tab.title.clone(),
                 favicon: tab.favicon.clone(),
                 visits: 0.0,
-                last_visit: now,
+                last_visit: tab.last_active_at.unwrap_or_default(),
                 bookmarked: false,
                 tab_id: Some(tab.id.clone()),
                 cleaned_id: None,
@@ -371,35 +378,28 @@ fn take_icon(candidate: &mut Candidate, icon: &Option<String>, over_own: bool) {
 }
 
 // The tab a site's address goes to when none is on that very page: one pinned to the site, else the one used last.
-fn tab_on_site<'a>(
-    tabs: &'a [SuggestTab],
-    host: &str,
-    current_tab_id: Option<&str>,
-) -> Option<&'a SuggestTab> {
-    if host.is_empty() {
-        return None;
-    }
-    let mut best: Option<&SuggestTab> = None;
-    let mut best_pinned = false;
+fn tabs_by_host(tabs: &[SuggestTab], current: Option<&str>) -> HashMap<String, SuggestTab> {
+    let mut best = HashMap::<String, (bool, &SuggestTab)>::new();
     for tab in tabs {
-        if tab.url.is_empty() || Some(tab.id.as_str()) == current_tab_id {
+        if tab.url.is_empty() || Some(tab.id.as_str()) == current {
             continue;
         }
-        let pinned = tab
-            .pinned_url
-            .as_deref()
-            .is_some_and(|pinned| !pinned.is_empty() && host_of(pinned) == host);
-        if !pinned && host_of(&tab.url) != host {
-            continue;
-        }
-        let newer = tab.last_active_at.unwrap_or(0.0)
-            > best.and_then(|best| best.last_active_at).unwrap_or(0.0);
-        if best.is_none() || (pinned && !best_pinned) || (pinned == best_pinned && newer) {
-            best = Some(tab);
-            best_pinned = pinned;
+        let pinned = tab.pinned_url.as_deref().filter(|u| !u.is_empty());
+        for (url, is_pin) in [(Some(tab.url.as_str()), false), (pinned, true)] {
+            let Some(host) = url.map(host_of).filter(|host| !host.is_empty()) else {
+                continue;
+            };
+            let slot = best.entry(host).or_insert((is_pin, tab));
+            if (is_pin, tab.last_active_at.unwrap_or_default())
+                > (slot.0, slot.1.last_active_at.unwrap_or_default())
+            {
+                *slot = (is_pin, tab);
+            }
         }
     }
-    best
+    best.into_iter()
+        .map(|(host, (_, tab))| (host, tab.clone()))
+        .collect()
 }
 
 fn is_word_char(c: char) -> bool {
@@ -496,13 +496,14 @@ fn match_score(text: &PageText, query: &Query) -> f64 {
     score
 }
 
+/// The visit contribution halves every 30 days, with no cutoff for older pages.
+fn visit_score(visits: f64, last_visit: f64, now: f64) -> f64 {
+    let days = ((now - last_visit) / DAY).max(0.);
+    (1. + visits.max(0.)).log2() * 8. * (-days / 30.).exp2()
+}
+
 fn frecency(c: &Candidate, tab_id: bool, cleaned_id: bool, now: f64) -> f64 {
-    let age_days = if c.last_visit != 0.0 {
-        ((now - c.last_visit) / DAY).max(0.0)
-    } else {
-        10.0
-    };
-    (1.0 + c.visits).log2() * 8.0 - age_days.min(30.0)
+    visit_score(c.visits, c.last_visit, now)
         + if c.bookmarked { 20.0 } else { 0.0 }
         + if tab_id {
             6.0
@@ -514,21 +515,30 @@ fn frecency(c: &Candidate, tab_id: bool, cleaned_id: bool, now: f64) -> f64 {
 }
 
 #[derive(Clone)]
-struct Ranked {
-    c: Candidate,
+struct Ranked<'a> {
+    c: &'a Candidate,
     tab_id: Option<String>,
     cleaned_id: Option<String>,
     m: f64,
     s: f64,
 }
 
-struct TopList {
-    items: Vec<Ranked>,
+impl Ranked<'_> {
+    fn confident(&self, now: f64, runner_up: Option<&Self>) -> bool {
+        (self.tab_id.is_some()
+            || self.c.bookmarked
+            || visit_score(self.c.visits, self.c.last_visit, now) >= 7.)
+            && runner_up.is_none_or(|next| self.s - next.s >= 4.)
+    }
+}
+
+struct TopList<'a> {
+    items: Vec<Ranked<'a>>,
     size: usize,
 }
 
-impl TopList {
-    fn offer(&mut self, ranked: Ranked) {
+impl<'a> TopList<'a> {
+    fn offer(&mut self, ranked: Ranked<'a>) {
         if self.items.len() == self.size && self.items.last().is_some_and(|last| last.s >= ranked.s)
         {
             return;
@@ -564,10 +574,17 @@ fn page_suggestion(
     }
 }
 
-fn suggestion_key(s: &Suggestion, key: &dyn Fn(&str) -> String) -> String {
+fn suggestion_key(
+    s: &Suggestion,
+    key: &dyn Fn(&str) -> String,
+    plain: &dyn Fn(&str) -> bool,
+) -> String {
     match s {
+        Suggestion::Page { url, title, .. } if plain(url) => {
+            format!("search:{}", title.to_lowercase())
+        }
         Suggestion::Page { url, .. } => format!("page:{}", key(url)),
-        Suggestion::Search { url, .. } => format!("search:{url}"),
+        Suggestion::Search { query, .. } => format!("search:{}", query.trim().to_lowercase()),
         Suggestion::Calc { expression, .. } => format!("calc:{expression}"),
         Suggestion::Emoji { value, .. } => format!("emoji:{value}"),
         Suggestion::Create { id, .. } => format!("create:{id}"),
@@ -578,15 +595,21 @@ fn suggestion_key(s: &Suggestion, key: &dyn Fn(&str) -> String) -> String {
 
 struct Output<'a> {
     page_key: &'a dyn Fn(&str) -> String,
+    plain: &'a dyn Fn(&str) -> bool,
     items: Vec<Suggestion>,
     seen: HashSet<String>,
     limit: usize,
 }
 
 impl<'a> Output<'a> {
-    fn new(limit: usize, page_key: &'a dyn Fn(&str) -> String) -> Self {
+    fn new(
+        limit: usize,
+        page_key: &'a dyn Fn(&str) -> String,
+        plain: &'a dyn Fn(&str) -> bool,
+    ) -> Self {
         Self {
             page_key,
+            plain,
             items: Vec::new(),
             seen: HashSet::new(),
             limit,
@@ -595,7 +618,7 @@ impl<'a> Output<'a> {
 
     fn push(&mut self, rows: impl IntoIterator<Item = Suggestion>) {
         for row in rows {
-            let key = suggestion_key(&row, self.page_key);
+            let key = suggestion_key(&row, self.page_key, self.plain);
             if self.items.len() >= self.limit || self.seen.contains(&key) {
                 continue;
             }
@@ -633,26 +656,22 @@ fn host_part(shown: &str) -> &str {
 // A page counts toward its site when the query starts the site's address, or (three letters or more) one of its
 // names before the domain's end ("cloud" in dash.cloudflare.com, not "com").
 fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, q: &str) {
-    let Some(origin) = c.text.origin() else {
+    let Some(origin) = c.text.origin.as_ref() else {
         return;
     };
-    let host = host_part(&c.text.shown_lower);
+    let host = &c.text.host;
     let prefix = host.starts_with(q);
-    let labels: Vec<&str> = host.split('.').collect();
-    let names = if labels.len() > 2 {
-        &labels[1..labels.len() - 1]
-    } else {
-        &[][..]
-    };
-    if !prefix && (js::utf16_len(q) < 3 || !names.iter().any(|name| name.starts_with(q))) {
+    if !prefix
+        && (q.chars().count() < 3 || !host.rsplit('.').skip(1).any(|label| label.starts_with(q)))
+    {
         return;
     }
-    match sites.get_mut(&origin) {
+    match sites.get_mut(origin) {
         None => {
             sites.insert(
                 origin.clone(),
                 Site {
-                    origin,
+                    origin: origin.clone(),
                     prefix,
                     visits: c.visits,
                     last_visit: c.last_visit,
@@ -674,13 +693,8 @@ fn add_site(sites: &mut IndexMap<String, Site>, c: &Candidate, q: &str) {
 
 fn top_sites(sites: IndexMap<String, Site>, now: f64, count: usize) -> Vec<Site> {
     let score = |site: &Site| {
-        let age_days = if site.last_visit != 0.0 {
-            ((now - site.last_visit) / DAY).max(0.0)
-        } else {
-            10.0
-        };
-        (if site.prefix { 40.0 } else { 0.0 }) + (1.0 + site.visits).log2() * 8.0
-            - age_days.min(30.0)
+        (if site.prefix { 40.0 } else { 0.0 })
+            + visit_score(site.visits, site.last_visit, now)
             + if site.bookmarked { 20.0 } else { 0.0 }
     };
     let mut sites: Vec<Site> = sites.into_values().collect();
@@ -707,10 +721,10 @@ fn site_row(site: &Site) -> Suggestion {
 }
 
 fn inline_match(text: &PageText, q: &str) -> bool {
-    if host_part(&text.shown_lower).contains('@') {
+    if text.host.contains('@') {
         return false;
     }
-    if host_part(&text.shown_lower).starts_with(q) && text.origin().is_some() {
+    if text.host.starts_with(q) && text.origin.is_some() {
         return true;
     }
     q.contains('/') && !text.shown.contains(['?', '#']) && text.shown_lower.starts_with(q)
@@ -724,7 +738,7 @@ struct InlineTarget {
 
 fn inline_target(q: &str, c: &Candidate) -> InlineTarget {
     let host = host_part(&c.text.shown);
-    match c.text.origin() {
+    match c.text.origin.as_ref() {
         Some(origin) if host.to_lowercase().starts_with(q) => InlineTarget {
             text: host.to_owned(),
             url: format!("{origin}/"),
@@ -777,299 +791,413 @@ pub fn build_suggestions(
     source: &SuggestionSource,
     options: &SuggestOptions,
 ) -> SuggestionResult {
-    build_suggestions_with_searches(raw, source, options, |_| None)
+    SuggestionIndex::new(source, options.current_tab_id.as_deref(), |_| None).suggest(
+        raw,
+        options,
+        |_| None,
+        |_| false,
+    )
 }
 
-/// Use the same search identity for history, bookmarks, and open or archived tabs.
-/// Unlike a page anchor, a fragment or trailing slash can be part of a search term.
-pub fn build_suggestions_with_searches<'a>(
-    raw: &str,
-    source: &SuggestionSource,
-    options: &SuggestOptions,
-    search_key: impl Fn(&str) -> Option<&'a str>,
-) -> SuggestionResult {
-    let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
-    let limit = options.limit as usize;
-    let query = js::trim(raw);
-    let empty = SuggestionResult {
-        items: Vec::new(),
-        completion: String::new(),
-    };
-    if query.is_empty() {
-        return empty;
-    }
-    let q = query.to_lowercase();
-    let tokens: Vec<String> = q
-        .split(|c: char| c.is_whitespace() || c == '\u{feff}')
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let engine = &options.engine;
-    let remote_rows = |text: &str| -> Vec<Suggestion> {
-        dedupe_suggestions(&options.remote, text)
-            .into_iter()
-            .take(options.remote_limit as usize)
-            .map(|t| Suggestion::Search {
-                url: search_url(&engine.url, &t),
-                query: t,
-                engine: engine.name.clone(),
-                suggested: true,
-            })
-            .collect()
-    };
+/// Precomputed per store revision and active tab. Time and predictions stay query-local.
+pub struct SuggestionIndex {
+    pool: Pool,
+    over: TabsOver,
+    tabs: HashMap<String, SuggestTab>,
+    current_tab_id: Option<String>,
+}
 
-    if let Some(rest) = query.strip_prefix('?') {
-        let text = js::trim(rest);
-        if text.is_empty() {
-            return empty;
+impl SuggestionIndex {
+    pub fn new<'a>(
+        source: &SuggestionSource,
+        current_tab_id: Option<&str>,
+        search_key: impl Fn(&str) -> Option<&'a str>,
+    ) -> Self {
+        let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
+        let mut pool = pool(&source.history, &source.bookmarks, &key);
+        let over = tabs_over(
+            &mut pool,
+            &source.tabs,
+            &source.cleaned,
+            current_tab_id,
+            &key,
+        );
+        Self {
+            pool,
+            over,
+            tabs: tabs_by_host(&source.tabs, current_tab_id),
+            current_tab_id: current_tab_id.map(str::to_owned),
         }
-        let mut out = Output::new(limit, &key);
-        out.push([Suggestion::Search {
-            query: text.into(),
-            url: search_url(&engine.url, text),
-            engine: engine.name.clone(),
-            suggested: false,
-        }]);
-        out.push(remote_rows(text));
-        return SuggestionResult {
-            items: out.items,
+    }
+
+    pub fn current_tab_id(&self) -> Option<&str> {
+        self.current_tab_id.as_deref()
+    }
+
+    pub fn suggest<'a>(
+        &self,
+        raw: &str,
+        options: &SuggestOptions,
+        search_key: impl Fn(&str) -> Option<&'a str>,
+        plain_search: impl Fn(&str) -> bool,
+    ) -> SuggestionResult {
+        let key = |url: &str| search_key(url).map_or_else(|| page_key(url), str::to_owned);
+        let limit = options.limit as usize;
+        let query = js::trim(raw);
+        let empty = SuggestionResult {
+            items: Vec::new(),
             completion: String::new(),
         };
-    }
-
-    let mut pool = pool(&source.history, &source.bookmarks, &key);
-    let over = tabs_over(
-        &mut pool,
-        &source.tabs,
-        &source.cleaned,
-        options.now,
-        options.current_tab_id.as_deref(),
-        &key,
-    );
-    let current_key = options.current_url.as_deref().map(&key);
-    let known = |url: &str| -> Option<Suggestion> {
-        let key = key(url);
-        let c = pool
-            .by_key
-            .get(&key)
-            .map(|&i| &pool.list[i])
-            .or_else(|| over.extra.iter().find(|x| x.text.key == key))?;
-        let mut row = page_suggestion(
-            c,
-            over.tab_ids.get(&key).cloned(),
-            over.cleaned_ids.get(&key).cloned(),
-        );
-        // An explicitly entered search URL keeps its exact parameters.
-        if c.url != url
-            && search_key(url).is_some()
-            && let Suggestion::Page { url: target, .. } = &mut row
-        {
-            *target = url.to_owned();
+        if query.is_empty() {
+            return empty;
         }
-        Some(row)
-    };
-    // Only a bare host as typed looks for the site's tab: a scheme or a path asks for that address.
-    let to_address = |url: &str, favicon: Option<String>| -> Suggestion {
-        let row = known(url);
-        if let Some(
-            row @ Suggestion::Page {
-                tab_id: Some(_), ..
-            },
-        ) = &row
-        {
-            return row.clone();
+        let q = fold_for_match(query);
+        if q.is_empty() {
+            return empty;
         }
-        let tab = if BARE_HOST.is_match(query) {
-            tab_on_site(
-                &source.tabs,
-                &host_of(url),
-                options.current_tab_id.as_deref(),
-            )
-        } else {
-            None
+        let tokens: Vec<String> = q
+            .split(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let engine = &options.engine;
+        let remote_rows = |text: &str| -> Vec<Suggestion> {
+            dedupe_suggestions(&options.remote, text)
+                .into_iter()
+                .take(options.remote_limit as usize)
+                .map(|t| Suggestion::Search {
+                    url: search_url(&engine.url, &t),
+                    query: t,
+                    engine: engine.name.clone(),
+                    suggested: true,
+                })
+                .collect()
         };
-        if let Some(tab) = tab {
-            let title = tab
-                .custom_title
-                .clone()
-                .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| tab.title.clone());
-            return Suggestion::Page {
-                url: tab.url.clone(),
-                title,
-                favicon: tab.favicon.clone(),
-                tab_id: Some(tab.id.clone()),
+
+        if let Some(rest) = query.strip_prefix('?') {
+            let text = js::trim(rest);
+            if text.is_empty() {
+                return empty;
+            }
+            let mut out = Output::new(limit, &key, &plain_search);
+            out.push([Suggestion::Search {
+                query: text.into(),
+                url: search_url(&engine.url, text),
+                engine: engine.name.clone(),
+                suggested: false,
+            }]);
+            out.push(remote_rows(text));
+            return SuggestionResult {
+                items: out.items,
+                completion: String::new(),
+            };
+        }
+
+        let pool = &self.pool;
+        let over = &self.over;
+        let current_key = options.current_url.as_deref().map(&key);
+        let known = |url: &str| -> Option<Suggestion> {
+            let key = key(url);
+            let c = pool
+                .by_key
+                .get(&key)
+                .map(|&i| &pool.list[i])
+                .or_else(|| over.extra.iter().find(|x| x.text.key == key))?;
+            let mut row = page_suggestion(
+                c,
+                over.tab_ids.get(&key).cloned(),
+                over.cleaned_ids.get(&key).cloned(),
+            );
+            // An explicitly entered search URL keeps its exact parameters.
+            if c.url != url
+                && search_key(url).is_some()
+                && let Suggestion::Page { url: target, .. } = &mut row
+            {
+                *target = url.to_owned();
+            }
+            Some(row)
+        };
+        // Only a bare host as typed looks for the site's tab: a scheme or a path asks for that address.
+        let to_address = |url: &str, favicon: Option<String>| -> Suggestion {
+            let row = known(url);
+            if let Some(
+                row @ Suggestion::Page {
+                    tab_id: Some(_), ..
+                },
+            ) = &row
+            {
+                return row.clone();
+            }
+            let tab = if BARE_HOST.is_match(query) {
+                self.tabs.get(&host_of(url))
+            } else {
+                None
+            };
+            if let Some(tab) = tab {
+                let title = tab
+                    .custom_title
+                    .clone()
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| tab.title.clone());
+                return Suggestion::Page {
+                    url: tab.url.clone(),
+                    title,
+                    favicon: tab.favicon.clone(),
+                    tab_id: Some(tab.id.clone()),
+                    cleaned_id: None,
+                    bookmarked: false,
+                    visited: false,
+                    location: None,
+                };
+            }
+            row.unwrap_or(Suggestion::Page {
+                url: url.into(),
+                title: String::new(),
+                favicon,
+                tab_id: None,
                 cleaned_id: None,
                 bookmarked: false,
                 visited: false,
                 location: None,
-            };
-        }
-        row.unwrap_or(Suggestion::Page {
-            url: url.into(),
-            title: String::new(),
-            favicon,
-            tab_id: None,
-            cleaned_id: None,
-            bookmarked: false,
-            visited: false,
-            location: None,
-        })
-    };
+            })
+        };
 
-    let one_word = tokens.len() == 1;
-    let completes = options.website_first && one_word;
-    let parsed = parse_query(&q, &tokens);
-    let mut top = TopList {
-        items: Vec::new(),
-        size: limit + 1,
-    };
-    // One word that isn't a path: the sites whose address it starts, each counted over all its pages.
-    let mut sites: Option<IndexMap<String, Site>> =
-        (one_word && !q.contains(['/', '?', '#', ':'])).then(IndexMap::new);
-    let mut inline: Option<Ranked> = None;
+        let one_word = tokens.len() == 1;
+        let completes = options.website_first && one_word;
+        let parsed = parse_query(&q, &tokens);
+        let mut top = TopList {
+            items: Vec::new(),
+            size: limit + 1,
+        };
+        // One word that isn't a path: the sites whose address it starts, each counted over all its pages.
+        let mut sites: Option<IndexMap<String, Site>> =
+            (one_word && !q.contains(['/', '?', '#', ':'])).then(IndexMap::new);
+        let mut inline: Option<Ranked> = None;
 
-    for c in pool.list.iter().chain(&over.extra) {
-        let m = match_score(&c.text, &parsed);
-        if m <= 0.0 {
-            continue;
-        }
-        let tab_id = c
-            .tab_id
-            .clone()
-            .or_else(|| over.tab_ids.get(&c.text.key).cloned());
-        let cleaned_id = if tab_id.is_some() {
-            None
-        } else {
-            c.cleaned_id
+        for c in pool.list.iter().chain(&over.extra) {
+            let m = match_score(&c.text, &parsed);
+            if m <= 0.0 {
+                continue;
+            }
+            let tab_id = c
+                .tab_id
                 .clone()
-                .or_else(|| over.cleaned_ids.get(&c.text.key).cloned())
+                .or_else(|| over.tab_ids.get(&c.text.key).cloned());
+            let cleaned_id = if tab_id.is_some() {
+                None
+            } else {
+                c.cleaned_id
+                    .clone()
+                    .or_else(|| over.cleaned_ids.get(&c.text.key).cloned())
+            };
+            let derank = if current_key.as_deref() == Some(c.text.key.as_str()) {
+                80.0
+            } else {
+                0.0
+            };
+            let s = m + frecency(c, tab_id.is_some(), cleaned_id.is_some(), options.now) - derank;
+            let ranked = Ranked {
+                c,
+                tab_id,
+                cleaned_id,
+                m,
+                s,
+            };
+            if let Some(sites) = sites.as_mut() {
+                add_site(sites, c, &q);
+            }
+            if completes
+                && inline.as_ref().is_none_or(|inline| ranked.s > inline.s)
+                && inline_match(&c.text, &q)
+            {
+                inline = Some(ranked.clone());
+            }
+            top.offer(ranked);
+        }
+        let ranked = top.items;
+
+        let search = Suggestion::Search {
+            query: query.into(),
+            url: search_url(&engine.url, query),
+            engine: engine.name.clone(),
+            suggested: false,
         };
-        let derank = if current_key.as_deref() == Some(c.text.key.as_str()) {
-            80.0
+        let typed_url = fixup_url(query);
+        let answer = if options.calculator_enabled {
+            calculate(query)
         } else {
-            0.0
+            None
         };
-        let s = m + frecency(c, tab_id.is_some(), cleaned_id.is_some(), options.now) - derank;
-        let ranked = Ranked {
-            c: c.clone(),
-            tab_id,
-            cleaned_id,
-            m,
-            s,
-        };
-        if let Some(sites) = sites.as_mut() {
-            add_site(sites, c, &q);
-        }
-        if completes
-            && inline.as_ref().is_none_or(|inline| ranked.s > inline.s)
-            && inline_match(&c.text, &q)
+        let emoji: Vec<Suggestion> = find_emoji(query, 5)
+            .into_iter()
+            .map(|m| Suggestion::Emoji {
+                value: m.value,
+                name: m.name,
+            })
+            .collect();
+        let creates = match_quick_create(raw.trim_start(), 3);
+
+        let target = inline
+            .as_ref()
+            .filter(|best| {
+                let other = ranked.iter().find(|row| {
+                    row.c.text.key != best.c.text.key
+                        && (q.contains('/') || row.c.text.host != best.c.text.host)
+                });
+                best.confident(options.now, other)
+            })
+            .map(|inline| inline_target(&q, inline.c));
+        let completion = target
+            .as_ref()
+            .and_then(|target| completion_suffix(raw, &target.text))
+            .map(str::to_owned)
+            .unwrap_or_default();
+
+        let navigation = typed_url.is_some() || inline.is_some();
+        let first = if !creates.is_empty() && TWO_WORDS.is_match(query) {
+            create_row(creates[0].clone())
+        } else if let Some(target) = target.as_ref().filter(|_| !completion.is_empty()) {
+            to_address(&target.url, target.favicon.clone())
+        } else if let Some(url) = &typed_url {
+            to_address(url, None)
+        } else if let Some(best) = ranked
+            .first()
+            .filter(|best| options.website_first && best.m >= 40.0)
         {
-            inline = Some(ranked.clone());
+            page_suggestion(best.c, best.tab_id.clone(), best.cleaned_id.clone())
+        } else {
+            search.clone()
+        };
+
+        let mut out = Output::new(limit, &key, &plain_search);
+        out.push(emoji);
+        if let Some(answer) = &answer {
+            out.push([Suggestion::Calc {
+                expression: answer.expression.clone(),
+                value: answer.display.clone(),
+                url: search_url(&engine.url, &answer.expression),
+            }]);
         }
-        top.offer(ranked);
-    }
-    let ranked = top.items;
-
-    let search = Suggestion::Search {
-        query: query.into(),
-        url: search_url(&engine.url, query),
-        engine: engine.name.clone(),
-        suggested: false,
-    };
-    let typed_url = fixup_url(query);
-    let answer = if options.calculator_enabled {
-        calculate(query)
-    } else {
-        None
-    };
-    let emoji: Vec<Suggestion> = find_emoji(query, 5)
-        .into_iter()
-        .map(|m| Suggestion::Emoji {
-            value: m.value,
-            name: m.name,
-        })
-        .collect();
-    let creates = match_quick_create(raw.trim_start(), 3);
-
-    let target = inline.as_ref().map(|inline| inline_target(&q, &inline.c));
-    let completion = target
-        .as_ref()
-        .and_then(|target| completion_suffix(raw, &target.text))
-        .map(str::to_owned)
-        .unwrap_or_default();
-
-    let first = if !creates.is_empty() && TWO_WORDS.is_match(query) {
-        create_row(creates[0].clone())
-    } else if let Some(target) = target.as_ref().filter(|_| !completion.is_empty()) {
-        to_address(&target.url, target.favicon.clone())
-    } else if let Some(url) = &typed_url {
-        to_address(url, None)
-    } else if let Some(best) = ranked
-        .first()
-        .filter(|best| options.website_first && best.m >= 40.0)
-    {
-        page_suggestion(&best.c, best.tab_id.clone(), best.cleaned_id.clone())
-    } else {
-        search.clone()
-    };
-
-    let mut out = Output::new(limit, &key);
-    let has_emoji = !emoji.is_empty();
-    out.push(emoji);
-    if let Some(answer) = &answer {
-        out.push([Suggestion::Calc {
-            expression: answer.expression.clone(),
-            value: answer.display.clone(),
-            url: search_url(&engine.url, &answer.expression),
-        }]);
-    }
-    out.push([first, search]);
-    out.push(creates.into_iter().map(create_row));
-    // The sites themselves, as Chrome's omnibox lists them, ahead of the engine's suggestions, with the best pages.
-    let pages_ahead = options.pages_ahead as usize;
-    let shown_sites = sites
-        .map(|sites| top_sites(sites, options.now, if pages_ahead > 3 { 4 } else { 2 }))
-        .unwrap_or_default();
-    let site_rows: Vec<Suggestion> = shown_sites
-        .iter()
-        .map(|site| known(&format!("{}/", site.origin)).unwrap_or_else(|| site_row(site)))
-        .collect();
-    let site_origins: HashSet<&str> = shown_sites
-        .iter()
-        .map(|site| site.origin.as_str())
-        .collect();
-    let page_rows: Vec<Suggestion> = ranked
-        .iter()
-        .map(|x| page_suggestion(&x.c, x.tab_id.clone(), x.cleaned_id.clone()))
-        .collect();
-    let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(ORIGIN.find(url).map_or("", |m| m.as_str())));
-    // Other sites' pages first; a shown site's deeper pages fill what room is left.
-    let ahead: Vec<Suggestion> = page_rows
-        .iter()
-        .filter(|row| !deeper(row))
-        .chain(page_rows.iter().filter(|row| deeper(row)))
-        .take(pages_ahead.saturating_sub(site_rows.len()))
-        .cloned()
-        .collect();
-    out.push(site_rows);
-    out.push(ahead);
-    out.push(remote_rows(query));
-    out.push(page_rows);
-    let completion = if answer.is_some() || has_emoji {
-        String::new()
-    } else {
-        completion
-    };
-    SuggestionResult {
-        items: out.items,
-        completion,
+        out.push([first, search]);
+        out.push(creates.into_iter().map(create_row));
+        // The sites themselves, as Chrome's omnibox lists them, ahead of the engine's suggestions, with the best pages.
+        let pages_ahead = (options.pages_ahead as usize).min(if navigation { 8 } else { 2 });
+        let shown_sites = sites
+            .map(|sites| top_sites(sites, options.now, if pages_ahead > 3 { 4 } else { 2 }))
+            .unwrap_or_default();
+        let site_rows: Vec<Suggestion> = shown_sites
+            .iter()
+            .map(|site| known(&format!("{}/", site.origin)).unwrap_or_else(|| site_row(site)))
+            .collect();
+        let site_origins: HashSet<&str> = shown_sites
+            .iter()
+            .map(|site| site.origin.as_str())
+            .collect();
+        let page_rows: Vec<Suggestion> = ranked
+            .iter()
+            .map(|x| page_suggestion(x.c, x.tab_id.clone(), x.cleaned_id.clone()))
+            .collect();
+        let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(ORIGIN.find(url).map_or("", |m| m.as_str())));
+        // Other sites' pages first; a shown site's deeper pages fill what room is left.
+        // Count emitted destinations, including the default. Duplicates never consume a slot.
+        let mut pages = out
+            .items
+            .iter()
+            .filter(|r| matches!(r, Suggestion::Page { .. }))
+            .count();
+        let is_past = |r: &Suggestion| matches!(r, Suggestion::Page {url, ..} if plain_search(url));
+        let mut past = out.items.iter().filter(|r| is_past(r)).count();
+        for row in site_rows
+            .iter()
+            .chain(page_rows.iter().filter(|row| !deeper(row)))
+            .chain(page_rows.iter().filter(|row| deeper(row)))
+        {
+            if pages >= pages_ahead {
+                break;
+            }
+            if is_past(row) && past >= 2 {
+                continue;
+            }
+            let before = out.items.len();
+            out.push([row.clone()]);
+            if out.items.len() > before {
+                pages += 1;
+                past += usize::from(is_past(row));
+            }
+        }
+        out.push(remote_rows(query));
+        out.push(site_rows);
+        out.push(page_rows);
+        let completion = match out.items.first() {
+            Some(Suggestion::Page { url, title, .. }) if search_key(url).is_some() => ranked
+                .first()
+                .filter(|best| best.c.url == *url && best.confident(options.now, ranked.get(1)))
+                .and_then(|_| completion_suffix(raw, title))
+                .unwrap_or_default()
+                .to_owned(),
+            Some(Suggestion::Page { .. }) => completion,
+            _ => String::new(),
+        };
+        SuggestionResult {
+            items: out.items,
+            completion,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visit_evidence_halves_continuously_and_bookmarks_and_tabs_stay_eligible() {
+        assert_eq!(visit_score(3., DAY, 31. * DAY), 8.);
+        assert_eq!(visit_score(3., DAY, 61. * DAY), 4.);
+        let mut options = options();
+        options.now = DAY * 225.;
+        let mut source = SuggestionSource::default();
+        source.history.push(SuggestHistory {
+            url: "https://github.com/".into(),
+            title: "GitHub".into(),
+            favicon: None,
+            visits: 1.,
+            last_visit: DAY,
+        });
+        assert!(
+            build_suggestions("git", &source, &options)
+                .completion
+                .is_empty()
+        );
+        source.bookmarks.push(SuggestBookmark {
+            url: "https://github.com/".into(),
+            title: "GitHub".into(),
+            favicon: None,
+        });
+        assert_eq!(
+            build_suggestions("git", &source, &options).completion,
+            "hub.com"
+        );
+        source.bookmarks.clear();
+        source.tabs.push(SuggestTab {
+            id: "tab".into(),
+            url: "https://github.com/".into(),
+            title: "GitHub".into(),
+            favicon: None,
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: Some(options.now),
+        });
+        assert_eq!(
+            build_suggestions("git", &source, &options).completion,
+            "hub.com"
+        );
+        options.current_tab_id = Some("tab".into());
+        assert!(
+            build_suggestions("git", &source, &options)
+                .completion
+                .is_empty()
+        );
+    }
 
     #[test]
     fn completion_uses_the_actual_prefix_and_original_character_boundaries() {

@@ -1,6 +1,6 @@
 //! Browser commands, plugins and engine state used by the palette.
 use crate::{app::Inbound, host::ShellHost};
-use bay_command_bar::CommandBarHost;
+use bay_command_bar::{CommandBarHost, RowKind};
 use bay_runtime::bar_actions::BarAction;
 use gpui::App;
 
@@ -10,6 +10,33 @@ impl CommandBarHost for ShellHost {
     }
     fn completion_opened(&self) {
         crate::diagnostics::hit("command_bar_completions_opened");
+    }
+    fn completion_rejected(&self) {
+        crate::diagnostics::hit("command_bar_completions_rejected");
+    }
+    fn row_chosen(&self, kind: RowKind, rank: usize) {
+        crate::diagnostics::hit(match kind {
+            RowKind::Page => "command_bar_chosen_page",
+            RowKind::History => "command_bar_chosen_history",
+            RowKind::Tab => "command_bar_chosen_tab",
+            RowKind::Archived => "command_bar_chosen_archived",
+            RowKind::Bookmark => "command_bar_chosen_bookmark",
+            RowKind::PastSearch => "command_bar_chosen_past_search",
+            RowKind::Search => "command_bar_chosen_search",
+            RowKind::Prediction => "command_bar_chosen_prediction",
+            RowKind::Command => "command_bar_chosen_command",
+            RowKind::Create => "command_bar_chosen_create",
+            RowKind::Calculator => "command_bar_chosen_calculator",
+            RowKind::Emoji => "command_bar_chosen_emoji",
+            RowKind::Scope => "command_bar_chosen_scope",
+            RowKind::Result => "command_bar_chosen_result",
+        });
+        crate::diagnostics::hit(match rank {
+            0 => "command_bar_rank_0",
+            1..=2 => "command_bar_rank_1_2",
+            3..=5 => "command_bar_rank_3_5",
+            _ => "command_bar_rank_6_plus",
+        });
     }
     fn history_search_opened(&self) {
         crate::diagnostics::hit("command_bar_history_searches_opened");

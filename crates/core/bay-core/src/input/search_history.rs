@@ -16,10 +16,15 @@ pub struct SearchKey {
 pub struct PastSearch {
     pub key: SearchKey,
     pub engine: String,
+    pub engine_url: String,
     pub filter: Option<&'static str>,
 }
 
 impl PastSearch {
+    pub fn plain(&self) -> bool {
+        self.key.parameters.is_empty() && self.key.fragment.is_none()
+    }
+
     pub fn words(&self) -> &str {
         &self.key.words
     }
@@ -40,6 +45,24 @@ impl SearchTemplates {
     }
 
     pub fn recognize(&self, url: &str) -> Option<PastSearch> {
+        // Most visits are not to a search host. Leave IDNs, ports and noncanonical
+        // authorities to Url so the fast path cannot change how they are interpreted.
+        let authority = url.split_once("://")?.1.split(['/', '?', '#']).next()?;
+        if authority.is_ascii() && !authority.contains([':', '@', '%', '\\']) {
+            let bare = authority
+                .get(..4)
+                .filter(|p| p.eq_ignore_ascii_case("www."))
+                .map_or(authority, |_| &authority[4..]);
+            if !self.0.iter().any(|(_, template)| {
+                template.host_str().is_some_and(|host| {
+                    host.strip_prefix("www.")
+                        .unwrap_or(host)
+                        .eq_ignore_ascii_case(bare)
+                })
+            }) {
+                return None;
+            }
+        }
         let page = Url::parse(url).ok()?;
         if !web_page(&page) {
             return None;
@@ -75,6 +98,7 @@ impl SearchTemplates {
                         fragment,
                     },
                     engine: engine.name.clone(),
+                    engine_url: engine.url.clone(),
                     filter,
                 })
             })

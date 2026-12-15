@@ -5,12 +5,12 @@ use bay_core::input::search_history::{SearchKey, SearchTemplates};
 use bay_core::input::site_search::{SearchScope, scoped_search_url};
 use bay_core::input::suggest::{
     SuggestArchived, SuggestBookmark, SuggestHistory, SuggestOptions, SuggestTab, Suggestion,
-    SuggestionResult, SuggestionSource, build_suggestions_with_searches, completion_suffix,
-    display_url,
+    SuggestionIndex, SuggestionResult, SuggestionSource, display_url,
 };
 use bay_state::Browser;
 use bay_state::store::HistoryEntry;
-use std::collections::HashMap;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 
 /// Maximum rows in the command bar, including matched actions.
 pub const ROW_LIMIT: u32 = 20;
@@ -191,6 +191,10 @@ pub fn page_address(url: &str) -> String {
 
 pub struct SearchGroup {
     pub detail: String,
+    pub engine: String,
+    pub engine_url: String,
+    pub filter: Option<&'static str>,
+    plain: bool,
     pub urls: Vec<String>,
 }
 
@@ -201,6 +205,9 @@ pub struct CommandBarSource {
     search_rows: HashMap<String, usize>,
     searches: HashMap<usize, SearchGroup>,
     history_len: usize,
+    index: OnceCell<SuggestionIndex>,
+    hosts: HashSet<String>,
+    visits: HashMap<String, f64>,
 }
 
 impl CommandBarSource {
@@ -210,6 +217,10 @@ impl CommandBarSource {
         let rows = &mut self.suggestions.history;
         // The store supplies newest first. Keep that URL for Enter and every alias for Forget.
         for h in history {
+            self.visits.insert(h.url.clone(), h.last_visit.0);
+            if let Some(host) = crate::palette_start::fast_web_host(&h.url) {
+                self.hosts.insert(host.into_owned());
+            }
             let title = if let Some(search) = templates.recognize(&h.url) {
                 if let Some(&index) = ranked.get(&search.key) {
                     let row = &mut rows[index];
@@ -226,6 +237,7 @@ impl CommandBarSource {
                     continue;
                 }
                 let title = search.words().to_owned();
+                let plain = search.plain();
                 let filter = search
                     .filter
                     .map(|label| format!(" · {label}"))
@@ -237,6 +249,10 @@ impl CommandBarSource {
                     SearchGroup {
                         detail: format!("{}{filter} · History", search.engine),
                         urls: vec![h.url.clone()],
+                        engine: search.engine,
+                        engine_url: search.engine_url,
+                        filter: search.filter,
+                        plain,
                     },
                 );
                 title
@@ -263,9 +279,40 @@ impl CommandBarSource {
     }
 
     pub fn suggest(&self, typed: &str, options: &SuggestOptions) -> SuggestionResult {
-        build_suggestions_with_searches(typed, &self.suggestions, options, |url| {
-            self.search_key(url)
-        })
+        let build = || {
+            SuggestionIndex::new(
+                &self.suggestions,
+                options.current_tab_id.as_deref(),
+                |url| self.search_key(url),
+            )
+        };
+        let index = self.index.get_or_init(build);
+        let changed;
+        let index = if index.current_tab_id() == options.current_tab_id.as_deref() {
+            index
+        } else {
+            changed = build();
+            &changed
+        };
+        index.suggest(
+            typed,
+            options,
+            |url| self.search_key(url),
+            |url| {
+                self.search_rows
+                    .get(url)
+                    .and_then(|index| self.searches.get(index))
+                    .is_some_and(|group| group.plain && group.engine_url == options.engine.url)
+            },
+        )
+    }
+
+    pub fn knows_host(&self, host: &str) -> bool {
+        self.hosts.contains(host)
+    }
+
+    pub fn last_visit(&self, url: &str) -> Option<f64> {
+        self.visits.get(url).copied()
     }
 
     fn search_key(&self, url: &str) -> Option<&str> {
@@ -286,7 +333,6 @@ impl CommandBarSource {
     /// Only the destination at the head of the final list can supply a suffix.
     pub fn with_commands(
         &self,
-        typed: &str,
         result: SuggestionResult,
         lead: Option<&BarAction>,
         after: &[BarAction],
@@ -294,9 +340,9 @@ impl CommandBarSource {
         let original = result.items.first().cloned();
         let items = with_actions(result.items, lead, after);
         let completion = match items.first() {
-            Some(row @ Suggestion::Page { .. }) if Some(row) == original.as_ref() => self
-                .history_completion(typed, Some(row))
-                .unwrap_or(result.completion),
+            Some(row @ Suggestion::Page { .. }) if Some(row) == original.as_ref() => {
+                result.completion
+            }
             _ => String::new(),
         };
         SuggestionResult { items, completion }
@@ -320,15 +366,6 @@ impl CommandBarSource {
             items.truncate(ROW_LIMIT as usize - 1);
             items.push(selected.clone());
         }
-    }
-
-    pub fn history_completion(&self, typed: &str, first: Option<&Suggestion>) -> Option<String> {
-        let row = first?;
-        self.search(row)?;
-        let Suggestion::Page { title, .. } = row else {
-            return None;
-        };
-        completion_suffix(typed, title).map(str::to_owned)
     }
 }
 
@@ -433,6 +470,11 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
         },
         ..Default::default()
     };
+    for tab in &source.suggestions.tabs {
+        if let Some(host) = crate::palette_start::fast_web_host(&tab.url) {
+            source.hosts.insert(host.into_owned());
+        }
+    }
     if !w.incognito
         && let Some(history) = b.history.get(&space)
     {
@@ -475,7 +517,8 @@ pub fn with_actions(
                 }
             )
         })
-        .map_or(first, |i| first + i + 1);
+        // A past search can absorb the typed row. Related actions still go below it.
+        .map_or((first + 1).min(items.len()), |i| first + i + 1);
     items.splice(search..search, after.iter().map(action_row));
     items.splice(first..first, lead.map(action_row));
     items.truncate(ROW_LIMIT as usize);
@@ -559,6 +602,88 @@ mod tests {
     }
 
     #[test]
+    fn completion_needs_a_clear_recent_prefix() {
+        let mut opts = options();
+        opts.now = 225. * 86400000.;
+        let make = |terms: &[(&str, f64, f64)]| {
+            let mut source = CommandBarSource::default();
+            let visits: Vec<_> = terms
+                .iter()
+                .map(|&(query, count, days)| {
+                    let mut entry = visit(&format!("https://google.com/search?q={query}"));
+                    entry.visits = JsNumber(count);
+                    entry.last_visit = JsNumber(opts.now - days * 86400000.);
+                    entry
+                })
+                .collect();
+            source.add_history(
+                &visits,
+                &SearchTemplates::new(Settings::default().search_engines()),
+            );
+            source
+        };
+        let old = make(&[("weather+in+tokyo", 1., 224.)]);
+        let result = old.suggest("weat", &opts);
+        assert!(result.completion.is_empty());
+        assert!(result.items.iter().any(|r| old.search(r).is_some()));
+        let close = make(&[("weather+in+tokyo", 3., 1.), ("weather+in+paris", 3., 2.)]);
+        assert!(close.suggest("weat", &opts).completion.is_empty());
+        let clear = make(&[("weather+in+tokyo", 8., 1.), ("weather+in+paris", 1., 2.)]);
+        assert_eq!(clear.suggest("weat", &opts).completion, "her in tokyo");
+        assert!(clear.suggest("tokyo", &opts).completion.is_empty());
+        let accented = make(&[("caf%C3%A9+menu", 8., 1.)]);
+        let result = accented.suggest("cafe", &opts);
+        assert_eq!(title_of(&result.items[0]), "café menu");
+        assert!(result.completion.is_empty());
+    }
+
+    #[test]
+    fn predictions_are_visible_and_plain_searches_share_one_destination() {
+        let mut opts = options();
+        opts.remote = vec!["walking dead episode 1".into(), "walking dead cast".into()];
+        let mut source = CommandBarSource::default();
+        let mut entries: Vec<_> = (1..=9)
+            .map(|number| {
+                visit(&format!(
+                    "https://google.com/search?q=walking+dead+episode+{number}"
+                ))
+            })
+            .collect();
+        entries.extend([
+            visit("https://google.com/search?q=walking+dead+episode+1&udm=2"),
+            visit("https://google.com/search?q=walking+dead+episode+1&filter=0"),
+            visit("https://duckduckgo.com/?q=walking+dead+episode+1"),
+        ]);
+        source.add_history(
+            &entries,
+            &SearchTemplates::new(Settings::default().search_engines()),
+        );
+        let rows = source.suggest("walking dea", &opts).items;
+        let prediction = rows
+            .iter()
+            .position(|r| {
+                matches!(
+                    r,
+                    Suggestion::Search {
+                        suggested: true,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(prediction <= 3);
+        for query in ["walking dea", "walking dead episode 1"] {
+            let rows = source.suggest(query, &opts).items;
+            assert_eq!(
+                rows.iter()
+                    .filter(|r| title_of(r) == "walking dead episode 1")
+                    .count(),
+                4
+            );
+        }
+    }
+
+    #[test]
     fn first_history_search_completes_only_the_missing_words() {
         let url = "https://www.google.com/search?q=walking+dead%20season+11+subtitles&client=old";
         let mut source = CommandBarSource::default();
@@ -570,22 +695,21 @@ mod tests {
         let typed = "Walking dea";
         for remote in [vec![], vec!["walking dead cast".into()]] {
             options.remote = remote;
-            let rows = source.suggest(typed, &options).items;
-            assert_eq!(row_url(&rows[0]).as_deref(), Some(url));
-            assert_eq!(
-                source.history_completion(typed, rows.first()).as_deref(),
-                Some("d season 11 subtitles")
-            );
-            assert_eq!(source.history_completion(typed, rows.get(1)), None);
-            assert_eq!(source.history_completion("season", rows.first()), None);
-            assert_eq!(
-                source.history_completion(&title_of(&rows[0]), rows.first()),
-                None
+            let result = source.suggest(typed, &options);
+            assert_eq!(row_url(&result.items[0]).as_deref(), Some(url));
+            assert_eq!(result.completion, "d season 11 subtitles");
+            assert!(source.suggest("season", &options).completion.is_empty());
+            assert!(
+                source
+                    .suggest(&title_of(&result.items[0]), &options)
+                    .completion
+                    .is_empty()
             );
         }
         options.website_first = false;
-        let rows = source.suggest(typed, &options).items;
-        assert_eq!(source.history_completion(typed, rows.first()), None);
+        let result = source.suggest(typed, &options);
+        assert!(result.completion.is_empty());
+        let rows = result.items;
         assert_eq!(
             fill_text(&rows[1], source.search(&rows[1])).as_deref(),
             Some("walking dead season 11 subtitles")
@@ -812,11 +936,13 @@ mod tests {
             hint: None,
             keywords: vec![],
         };
-        let rows = source.with_commands("settings", result.clone(), Some(&action), &[]);
+        let rows = source.with_commands(result.clone(), Some(&action), &[]);
         assert!(rows.completion.is_empty());
         let mut late = result.items.clone();
         source.preserve_rows(&mut late, &rows.items[0], rows.items.get(2));
         assert_eq!(late, rows.items);
+        let merged = with_actions(vec![result.items[0].clone()], None, &[action]);
+        assert_eq!(merged[0], result.items[0]);
     }
 
     #[test]

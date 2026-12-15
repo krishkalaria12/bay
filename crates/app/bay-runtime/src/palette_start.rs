@@ -146,7 +146,7 @@ pub fn palette_start(
 }
 
 /// Fast zero-alloc host extraction matching `host_of` for standard lowercase ASCII `http://` / `https://` URLs.
-fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+pub(crate) fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
     let b = url.as_bytes();
     let rest = if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
         &url[8..]
