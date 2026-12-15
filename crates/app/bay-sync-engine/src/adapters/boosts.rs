@@ -308,6 +308,9 @@ impl Adapter for BoostsAdapter {
                 let id = boost["id"].as_str().unwrap_or_default().to_owned();
                 // Consent belongs to the site where this device turned the script on: a synced host edit can't carry it.
                 let moved = boosts.get(&id).map(|b| &b["host"]) != Some(&boost["host"]);
+                if moved && let Some(Value::Object(rules)) = doc.get_mut("elementRules") {
+                    rules.remove(&id);
+                }
                 if moved && let Some(Value::Object(script)) = scripts.get_mut(&id) {
                     script.insert("enabled".into(), Value::Bool(false));
                     script.insert("privateWindows".into(), Value::Bool(false));
@@ -317,6 +320,9 @@ impl Adapter for BoostsAdapter {
             for id in removed {
                 boosts.shift_remove(&id);
                 scripts.remove(&id);
+                if let Some(Value::Object(rules)) = doc.get_mut("elementRules") {
+                    rules.remove(&id);
+                }
             }
             let boosts: Map<String, Value> = boosts
                 .into_iter()

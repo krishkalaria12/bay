@@ -35,6 +35,7 @@ pub trait BoostPages {
     fn page_token(&self, tab: &str) -> Option<u64>;
     fn apply_style(&self, tab: &str, style: &str);
     fn evaluate_picker(&self, tab: &str, script: &str);
+    fn record_element_edit(&self, layout: bool);
 }
 
 fn show(cx: &mut App, window: &str, toast: bay_host::Toast) {
