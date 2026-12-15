@@ -10,7 +10,7 @@ use bay_state::store::HistoryEntry;
 
 use crate::bar_actions::BarAction;
 
-/// A titled run of rows ("Open Tabs", "Frequent").
+/// A titled run of rows ("Recent Tabs", "Frequent").
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaletteSection {
     pub id: &'static str,
@@ -83,7 +83,8 @@ pub fn current_page_actions(url: &str, title: &str) -> Vec<PaletteSection> {
     }]
 }
 
-/// The last four other tabs, two recent pages and the three most visited sites. `tabs` are the window's tabs in its space; `title` names a tab as the sidebar does.
+/// The palette's start (paletteStart): the four tabs used last besides the current one, then the three sites visited
+/// most. `tabs` are the window's tabs in its space; `title` names a tab as the sidebar does.
 pub fn palette_start(
     tabs: &[&Tab],
     history: &[HistoryEntry],
@@ -131,44 +132,13 @@ pub fn palette_start(
             host: None,
         })
         .collect();
-    let pages = history
-        .iter()
-        .take(32)
-        .filter(|page| {
-            !page.title.is_empty()
-                && page.title != page.url
-                && !tabs.iter().any(|tab| tab.url == page.url)
-                && fast_web_host(&page.url).is_some()
-        })
-        .take(2)
-        .map(|page| PaletteRow::Page {
-            suggestion: Suggestion::Page {
-                url: page.url.clone(),
-                title: page.title.clone(),
-                favicon: page.favicon.clone(),
-                tab_id: None,
-                cleaned_id: None,
-                bookmarked: false,
-                visited: true,
-                location: None,
-            },
-            host: None,
-        })
-        .collect::<Vec<_>>();
     let frequent = frequent_sites(history);
     let mut sections = Vec::new();
     if !recent.is_empty() {
         sections.push(PaletteSection {
-            id: "tabs",
-            title: Some("Open Tabs"),
-            rows: recent,
-        });
-    }
-    if !pages.is_empty() {
-        sections.push(PaletteSection {
             id: "recent",
-            title: Some("Recent"),
-            rows: pages,
+            title: Some("Recent Tabs"),
+            rows: recent,
         });
     }
     if !frequent.is_empty() {
@@ -354,7 +324,7 @@ mod tests {
         let refs: Vec<&Tab> = tabs.iter().collect();
         let start = palette_start(&refs, &[], "e", |t| t.title.clone());
         assert_eq!(start.len(), 1);
-        assert_eq!(start[0].title, Some("Open Tabs"));
+        assert_eq!(start[0].title, Some("Recent Tabs"));
         assert_eq!(
             urls(&start[0]),
             [

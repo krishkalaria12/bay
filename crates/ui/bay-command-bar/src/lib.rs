@@ -104,14 +104,13 @@ actions!(
     ]
 );
 
-const PALETTE_FIELD_HEIGHT: f32 = 56.;
+const PALETTE_FIELD_HEIGHT: f32 = 58.;
 const PALETTE_FOOTER_HEIGHT: f32 = 46.;
 const PALETTE_ROW_HEIGHT: f32 = 40.;
 const CALCULATION_ROW_HEIGHT: f32 = 72.;
-const MIN_ROWS: f32 = 5.;
-const MAX_ROWS: f32 = 8.;
+const PALETTE_HEIGHT: f32 = 470.;
 const PALETTE_LIST_TOP: f32 = 6.;
-const PALETTE_MAX_WIDTH: f32 = 680.;
+const PALETTE_MAX_WIDTH: f32 = 760.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
@@ -1618,6 +1617,19 @@ impl CommandBar {
         } else {
             ""
         };
+        let start_state = self.scope.is_none()
+            && !self.search_tabs
+            && !self.page_context
+            && (!self.edited || self.typed.trim().is_empty());
+        let start_tab = start_state
+            && matches!(
+                s,
+                Suggestion::Page {
+                    tab_id: Some(_),
+                    ..
+                }
+            )
+            && !self.new_tab;
         let icon: AnyElement = match s {
             _ if action.is_some() => Icon::new(action.map_or("command", |a| a.icon.as_str()))
                 .size(12.)
@@ -1653,12 +1665,14 @@ impl CommandBar {
                         detail = title;
                     }
                     title = if query.contains('/') { address } else { host };
-                } else if title != host {
+                } else if !start_tab && title != host {
                     detail = host;
                 }
                 if let Some(id) = tab_id {
-                    metadata = self.other_space(id, cx).unwrap_or_default();
-                    symbol = Some("square.on.square");
+                    if !start_tab {
+                        metadata = self.other_space(id, cx).unwrap_or_default();
+                        symbol = Some("square.on.square");
+                    }
                 } else if let Some(id) = cleaned_id {
                     archived = true;
                     metadata = b
@@ -1731,34 +1745,46 @@ impl CommandBar {
             .child(icon);
         let hint = action.and_then(|a| a.hint.as_deref());
         let label = self.submit_label(Some(s), "");
-        let trailing = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .gap(px(6.))
-            .text_size(px(12.))
-            .text_color(tertiary)
-            .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                "tnum".into(),
-                1,
-            )])))
-            .when(!metadata.is_empty(), |d| {
-                d.child(SharedString::from(metadata))
-            })
-            .when_some(symbol, |d, name| {
-                d.child(Icon::new(name).size(12.).color(tertiary))
-            })
-            .when_some(hint, |d, hint| d.child(keycaps(theme, hint, tint)))
-            .when(selected && !label.is_empty(), |d| {
-                d.child(
-                    div()
-                        .truncate()
-                        .max_w(px(168.))
-                        .text_color(secondary)
-                        .child(SharedString::from(label.clone())),
-                )
-            })
-            .when(selected, |d| d.child(keycaps(theme, "↩", tint)));
+        let trailing = if start_tab {
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .text_color(secondary)
+                .child("Switch to Tab")
+                .child(keycaps(theme, "→", tint))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(tertiary)
+                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                    "tnum".into(),
+                    1,
+                )])))
+                .when(!metadata.is_empty(), |d| {
+                    d.child(SharedString::from(metadata))
+                })
+                .when_some(symbol, |d, name| {
+                    d.child(Icon::new(name).size(12.).color(tertiary))
+                })
+                .when_some(hint, |d, hint| d.child(keycaps(theme, hint, tint)))
+                .when(selected && !label.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .truncate()
+                            .max_w(px(168.))
+                            .text_color(secondary)
+                            .child(SharedString::from(label.clone())),
+                    )
+                })
+                .when(selected, |d| d.child(keycaps(theme, "↩", tint)))
+        };
         let fill = colors.map(|c| c.0).or_else(|| {
             if selected {
                 Some(color(match (theme.dark, theme.glass) {
@@ -2035,50 +2061,28 @@ impl Render for CommandBar {
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = PALETTE_MAX_WIDTH.min(vw - 32.).max(0.);
-        let left = (vw - width) / 2.;
-        let top = (vh * 0.18).clamp(40., 160.);
-        let hairline = 1. / window.scale_factor();
         let now = bay_widgets::clock::now();
         let reduced = cx.reduce_motion();
         let has_rows = !self.items.is_empty();
-        let headers = self
-            .sections
-            .iter()
-            .filter(|(title, count)| title.is_some() && *count > 0)
-            .count();
-        let list_height = self
-            .items
-            .iter()
-            .map(|item| {
-                if matches!(item, Suggestion::Calc { .. }) {
-                    CALCULATION_ROW_HEIGHT
-                } else {
-                    PALETTE_ROW_HEIGHT
-                }
-            })
-            .sum::<f32>()
-            + headers as f32 * 26.;
-        let list_area =
-            list_height.clamp(MIN_ROWS * PALETTE_ROW_HEIGHT, MAX_ROWS * PALETTE_ROW_HEIGHT);
-        let mut natural = PALETTE_FIELD_HEIGHT
-            + PALETTE_FOOTER_HEIGHT
-            + 2. * (hairline + PALETTE_LIST_TOP)
-            + list_area;
+        let start_state = self.scope.is_none()
+            && !self.search_tabs
+            && !self.page_context
+            && (!self.edited || self.typed.trim().is_empty());
+        let max_height = (vh - 56.).clamp(160., 620.);
+        let mut target_height = PALETTE_HEIGHT.min(max_height);
         if let Some(menu) = self
             .menu
             .as_ref()
             .filter(|_| self.menu_presence.visible(now, reduced))
         {
-            natural = natural.max(PALETTE_FIELD_HEIGHT + menu.natural_height(cx) + 16.);
+            target_height = target_height
+                .max(PALETTE_FIELD_HEIGHT + menu.natural_height(cx) + 16.)
+                .min(max_height);
         }
-        let max_height = (vh - top - 24.).max(0.);
-        let (height, moving) = self.height.frame(
-            natural.min(max_height),
-            self.requests.pending().is_some(),
-            now,
-            reduced,
-        );
+        let (height, moving) = self.height.frame(target_height, false, now, reduced);
         let height = height.min(max_height);
+        let left = (vw - width) / 2.;
+        let top = ((vh - height) / 2.).max(16.);
         if moving || (!reduced && !self.fading_rows.is_empty() && now - self.height.changed < 0.09)
         {
             window.request_animation_frame();
@@ -2163,11 +2167,22 @@ impl Render for CommandBar {
                         .child(keycaps(&theme, "Tab", None)),
                 )
             });
+        let right_menu_fade = if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.side == Side::Right)
+        {
+            1. - self.menu_presence.value(now, reduced)
+        } else {
+            1.
+        };
         let show_top_result = self.top_result().is_some();
+        let submit = self.submit_label(self.current_row().as_ref(), "Open");
         let footer = div()
             .h(px(PALETTE_FOOTER_HEIGHT))
             .flex_none()
             .px(px(12.))
+            .pb(px(4.))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -2192,12 +2207,19 @@ impl Render for CommandBar {
                     .truncate()
                     .text_size(px(12.))
                     .text_color(color(&theme.text_secondary))
-                    .children(self.footer_detail(&theme, cx)),
+                    .when(!start_state, |d| d.children(self.footer_detail(&theme, cx))),
             )
-            .when(show_top_result || has_rows, |d| {
+            .when(!self.page_context, |d| {
                 d.child(
                     footer_group(&theme)
+                        .opacity(right_menu_fade)
                         .gap(px(4.))
+                        .child(
+                            footer_button("command-bar-submit", &theme, &submit, None, Some("↩"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open(&Open, window, cx)),
+                                ),
+                        )
                         .when(show_top_result, |g| {
                             g.child(
                                 footer_button(
@@ -2228,7 +2250,6 @@ impl Render for CommandBar {
                         }),
                 )
             });
-        let rule = || div().h(px(hairline)).flex_none().bg(color(&theme.divider));
         let menu = self.render_menu(&theme, width, height, window, cx);
         let progress = self.presence.value(now, cx.reduce_motion());
         let closing = !self.presence.target();
@@ -2280,14 +2301,13 @@ impl Render for CommandBar {
                 "Command bar"
             })
             .child(
-                PaletteSurface::new(&theme, 20., false).child(
+                PaletteSurface::new(&theme, 22., false).child(
                     div()
                         .h(px(height))
                         .flex()
                         .flex_col()
                         .text_color(color(&theme.text_primary))
                         .child(field_row)
-                        .child(rule())
                         .child(
                             div()
                                 .id("command-bar-rows")
@@ -2303,7 +2323,6 @@ impl Render for CommandBar {
                                 .children(list)
                                 .children(empty),
                         )
-                        .child(rule())
                         .child(footer),
                 ),
             )
