@@ -104,13 +104,13 @@ actions!(
     ]
 );
 
-const PALETTE_FIELD_HEIGHT: f32 = 58.;
+const PALETTE_FIELD_HEIGHT: f32 = 56.;
 const PALETTE_FOOTER_HEIGHT: f32 = 46.;
 const PALETTE_ROW_HEIGHT: f32 = 40.;
 const CALCULATION_ROW_HEIGHT: f32 = 72.;
-const PALETTE_HEIGHT: f32 = 470.;
+const PALETTE_VISIBLE_ROWS: f32 = 8.;
 const PALETTE_LIST_TOP: f32 = 6.;
-const PALETTE_MAX_WIDTH: f32 = 760.;
+const PALETTE_MAX_WIDTH: f32 = 680.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
@@ -384,7 +384,8 @@ impl CommandBar {
     /// window's recent tabs and the space's frequent sites.
     fn show_start(&mut self, cx: &mut Context<Self>) {
         self.source = None;
-        use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start};
+        use bay_core::input::search_history::SearchTemplates;
+        use bay_runtime::palette_start::{PaletteRow, current_page_actions, palette_start_for};
         let b = self.host.store(cx);
         let active = b.active_tab_id(&self.window_id, None);
         let tab = active.as_ref().and_then(|id| b.tabs.get(id));
@@ -411,9 +412,14 @@ impl CommandBar {
                     .filter(|w| !w.incognito)
                     .and_then(|_| b.history.get(&space))
                     .map_or(&[][..], Vec::as_slice);
-                palette_start(&tabs, history, active.as_deref().unwrap_or(""), |t| {
-                    bay_runtime::library::lists::tab_title(t)
-                })
+                let templates = SearchTemplates::new(b.settings.search_engines());
+                palette_start_for(
+                    &tabs,
+                    history,
+                    active.as_deref().unwrap_or(""),
+                    &templates,
+                    bay_runtime::library::lists::tab_title,
+                )
             }
         };
         self.items.clear();
@@ -1665,14 +1671,15 @@ impl CommandBar {
                         detail = title;
                     }
                     title = if query.contains('/') { address } else { host };
-                } else if !start_tab && title != host {
+                } else if (!start_tab
+                    || !bay_runtime::palette_start::title_names_site(&title, &host))
+                    && title != host
+                {
                     detail = host;
                 }
                 if let Some(id) = tab_id {
-                    if !start_tab {
-                        metadata = self.other_space(id, cx).unwrap_or_default();
-                        symbol = Some("square.on.square");
-                    }
+                    metadata = self.other_space(id, cx).unwrap_or_default();
+                    symbol = Some("square.on.square");
                 } else if let Some(id) = cleaned_id {
                     archived = true;
                     metadata = b
@@ -1745,46 +1752,34 @@ impl CommandBar {
             .child(icon);
         let hint = action.and_then(|a| a.hint.as_deref());
         let label = self.submit_label(Some(s), "");
-        let trailing = if start_tab {
-            div()
-                .flex()
-                .items_center()
-                .flex_none()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(secondary)
-                .child("Switch to Tab")
-                .child(keycaps(theme, "→", tint))
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .flex_none()
-                .gap(px(6.))
-                .text_size(px(12.))
-                .text_color(tertiary)
-                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                    "tnum".into(),
-                    1,
-                )])))
-                .when(!metadata.is_empty(), |d| {
-                    d.child(SharedString::from(metadata))
-                })
-                .when_some(symbol, |d, name| {
-                    d.child(Icon::new(name).size(12.).color(tertiary))
-                })
-                .when_some(hint, |d, hint| d.child(keycaps(theme, hint, tint)))
-                .when(selected && !label.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .truncate()
-                            .max_w(px(168.))
-                            .text_color(secondary)
-                            .child(SharedString::from(label.clone())),
-                    )
-                })
-                .when(selected, |d| d.child(keycaps(theme, "↩", tint)))
-        };
+        let trailing = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .text_color(tertiary)
+            .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                "tnum".into(),
+                1,
+            )])))
+            .when(!metadata.is_empty(), |d| {
+                d.child(SharedString::from(metadata))
+            })
+            .when_some(symbol, |d, name| {
+                d.child(Icon::new(name).size(12.).color(tertiary))
+            })
+            .when_some(hint, |d, hint| d.child(keycaps(theme, hint, tint)))
+            .when(selected && !label.is_empty(), |d| {
+                d.child(
+                    div()
+                        .truncate()
+                        .max_w(px(168.))
+                        .text_color(secondary)
+                        .child(SharedString::from(label.clone())),
+                )
+            })
+            .when(selected, |d| d.child(keycaps(theme, "↩", tint)));
         let fill = colors.map(|c| c.0).or_else(|| {
             if selected {
                 Some(color(match (theme.dark, theme.glass) {
@@ -2068,8 +2063,14 @@ impl Render for CommandBar {
             && !self.search_tabs
             && !self.page_context
             && (!self.edited || self.typed.trim().is_empty());
+        let hairline = 1. / window.scale_factor();
         let max_height = (vh - 56.).clamp(160., 620.);
-        let mut target_height = PALETTE_HEIGHT.min(max_height);
+        let base_height = PALETTE_FIELD_HEIGHT
+            + PALETTE_FOOTER_HEIGHT
+            + PALETTE_LIST_TOP * 2.
+            + PALETTE_ROW_HEIGHT * PALETTE_VISIBLE_ROWS
+            + hairline * 2.;
+        let mut target_height = base_height.min(max_height);
         if let Some(menu) = self
             .menu
             .as_ref()
@@ -2177,12 +2178,10 @@ impl Render for CommandBar {
             1.
         };
         let show_top_result = self.top_result().is_some();
-        let submit = self.submit_label(self.current_row().as_ref(), "Open");
         let footer = div()
             .h(px(PALETTE_FOOTER_HEIGHT))
             .flex_none()
             .px(px(12.))
-            .pb(px(4.))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -2207,19 +2206,13 @@ impl Render for CommandBar {
                     .truncate()
                     .text_size(px(12.))
                     .text_color(color(&theme.text_secondary))
-                    .when(!start_state, |d| d.children(self.footer_detail(&theme, cx))),
+                    .children(self.footer_detail(&theme, cx)),
             )
-            .when(!self.page_context, |d| {
+            .when(!self.page_context && (show_top_result || has_rows), |d| {
                 d.child(
                     footer_group(&theme)
                         .opacity(right_menu_fade)
                         .gap(px(4.))
-                        .child(
-                            footer_button("command-bar-submit", &theme, &submit, None, Some("↩"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.open(&Open, window, cx)),
-                                ),
-                        )
                         .when(show_top_result, |g| {
                             g.child(
                                 footer_button(
@@ -2250,6 +2243,7 @@ impl Render for CommandBar {
                         }),
                 )
             });
+        let rule = || div().h(px(hairline)).flex_none().bg(color(&theme.divider));
         let menu = self.render_menu(&theme, width, height, window, cx);
         let progress = self.presence.value(now, cx.reduce_motion());
         let closing = !self.presence.target();
@@ -2301,13 +2295,14 @@ impl Render for CommandBar {
                 "Command bar"
             })
             .child(
-                PaletteSurface::new(&theme, 22., false).child(
+                PaletteSurface::new(&theme, 20., false).child(
                     div()
                         .h(px(height))
                         .flex()
                         .flex_col()
                         .text_color(color(&theme.text_primary))
                         .child(field_row)
+                        .when(!start_state, |d| d.child(rule()))
                         .child(
                             div()
                                 .id("command-bar-rows")
@@ -2318,11 +2313,12 @@ impl Render for CommandBar {
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
                                 .px(px(8.))
-                                .py(px(PALETTE_LIST_TOP))
+                                .my(px(PALETTE_LIST_TOP))
                                 .role(Role::ListBox)
                                 .children(list)
                                 .children(empty),
                         )
+                        .child(rule())
                         .child(footer),
                 ),
             )
