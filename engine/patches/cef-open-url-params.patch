@@ -1,8 +1,8 @@
 diff --git a/include/cef_bay.h b/include/cef_bay.h
-index db46768..a44fe57 100644
+index a96a5df87..66409c4ed 100644
 --- a/include/cef_bay.h
 +++ b/include/cef_bay.h
-@@ -116,4 +116,30 @@
+@@ -113,4 +113,30 @@
  // frame's own browser, not its Chrome window's active tab.
  #define CEF_NN_MEDIA_REQUEST_SOURCE 1
  
@@ -34,7 +34,7 @@ index db46768..a44fe57 100644
 +
  #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/libcef/browser/browser_contents_delegate.cc b/libcef/browser/browser_contents_delegate.cc
-index b1591e9..bfdfed9 100644
+index 33632d26b..08af46aa9 100644
 --- a/libcef/browser/browser_contents_delegate.cc
 +++ b/libcef/browser/browser_contents_delegate.cc
 @@ -4,6 +4,16 @@
@@ -54,7 +54,7 @@ index b1591e9..bfdfed9 100644
  #include "base/memory/raw_ptr.h"
  #include "cef/libcef/browser/browser_event_util.h"
  #include "cef/libcef/browser/browser_host_base.h"
-@@ -111,6 +121,135 @@ void CefBrowserContentsDelegate::RemoveObserver(Observer* observer) {
+@@ -121,6 +131,135 @@ void CefBrowserContentsDelegate::RemoveObserver(Observer* observer) {
    observers_.RemoveObserver(observer);
  }
  
@@ -190,7 +190,7 @@ index b1591e9..bfdfed9 100644
  // |source| may be NULL for navigations in the current tab, or if the
  // navigation originates from a guest view via MaybeAllowNavigation.
  content::WebContents* CefBrowserContentsDelegate::OpenURLFromTabEx(
-@@ -120,6 +259,17 @@ content::WebContents* CefBrowserContentsDelegate::OpenURLFromTabEx(
+@@ -130,6 +269,17 @@ content::WebContents* CefBrowserContentsDelegate::OpenURLFromTabEx(
          navigation_handle_callback) {
    bool cancel = false;
  
@@ -208,7 +208,7 @@ index b1591e9..bfdfed9 100644
    if (auto c = client()) {
      if (auto handler = c->GetRequestHandler()) {
        // May return nullptr for omnibox navigations.
-@@ -135,6 +285,12 @@ content::WebContents* CefBrowserContentsDelegate::OpenURLFromTabEx(
+@@ -145,6 +295,12 @@ content::WebContents* CefBrowserContentsDelegate::OpenURLFromTabEx(
            params.user_gesture);
      }
    }
@@ -222,7 +222,7 @@ index b1591e9..bfdfed9 100644
    if (!cancel) {
      // TODO: Do something with |navigation_handle_callback|.
 diff --git a/libcef/browser/browser_info_manager.cc b/libcef/browser/browser_info_manager.cc
-index de45eec..394af86 100644
+index b6332b97c..9c08fa947 100644
 --- a/libcef/browser/browser_info_manager.cc
 +++ b/libcef/browser/browser_info_manager.cc
 @@ -191,6 +191,17 @@ bool CefBrowserInfoManager::CanCreateWindow(

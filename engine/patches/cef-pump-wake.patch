@@ -1,7 +1,8 @@
 diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 66409c4ed..dd0355d72 100644
 --- a/include/cef_bay.h
 +++ b/include/cef_bay.h
-@@ -139,4 +139,10 @@
+@@ -139,4 +139,10 @@ typedef int (*cef_nn_open_url_has_body_t)(int id);
  // noreferrer, and "nn_no_referrer" when it sent no referrer.
  #define CEF_NN_POPUP_OPENER_SUPPRESSED 1
  
@@ -13,6 +14,7 @@ diff --git a/include/cef_bay.h b/include/cef_bay.h
 +
  #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/libcef/browser/browser_message_loop.cc b/libcef/browser/browser_message_loop.cc
+index 0fdd1e838..5b2c35bdb 100644
 --- a/libcef/browser/browser_message_loop.cc
 +++ b/libcef/browser/browser_message_loop.cc
 @@ -4,6 +4,8 @@
@@ -24,7 +26,7 @@ diff --git a/libcef/browser/browser_message_loop.cc b/libcef/browser/browser_mes
  #include "base/memory/ptr_util.h"
  #include "base/message_loop/message_pump.h"
  #include "base/message_loop/message_pump_for_ui.h"
-@@ -26,25 +28,45 @@
+@@ -26,25 +28,45 @@ class MessagePumpExternal : public base::MessagePumpForUI {
                        CefRefPtr<CefBrowserProcessHandler> handler)
        : max_time_slice_(max_time_slice), handler_(handler) {}
  
@@ -80,7 +82,7 @@ diff --git a/libcef/browser/browser_message_loop.cc b/libcef/browser/browser_mes
      }
    }
  
-@@ -56,39 +78,11 @@
+@@ -56,36 +78,11 @@ class MessagePumpExternal : public base::MessagePumpForUI {
        const Delegate::NextWorkInfo& next_work_info) override {
      const base::TimeDelta& delta =
          next_work_info.delayed_run_time - next_work_info.recent_now;
@@ -110,10 +112,7 @@ diff --git a/libcef/browser/browser_message_loop.cc b/libcef/browser/browser_mes
 -      }
 -    }
 -
--    // Idle means no immediate work, as in Chromium's own pumps: a browser
--    // always has delayed tasks queued, so waiting for none of those too never
--    // ran the next-idle callbacks (autofill popups only accept clicks and
--    // Enter after one).
+-    // Future delayed tasks do not prevent the thread from being idle.
 -    if (!more_immediate_work) {
 -      delegate->DoIdleWork();
 -    }
