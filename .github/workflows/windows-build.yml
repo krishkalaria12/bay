@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: windows-engine-state-5-gpui
+  STATE_ARTIFACT: windows-engine-state-6-gpui
   ENGINE_ARTIFACT: windows-engine-gpui
 defaults:
   run:
