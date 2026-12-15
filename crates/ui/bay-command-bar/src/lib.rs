@@ -728,8 +728,10 @@ impl CommandBar {
 
     /// The row's actions (⌘K, rowActions.ts rowMenuActions), in the palette's menu over Actions: open it as ↩ does,
     /// in a new tab, behind, copy its link, and close its tab or forget the page.
+    /// With no row selected (the field holding the page's own address) it's the top row's, as the palette's selection
+    /// starts there (CommandBar.tsx `items[selectedIndex]`).
     fn row_menu(&mut self, _: &RowMenu, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.current_row() else {
+        let Some(row) = self.current_row().or_else(|| self.items.first().cloned()) else {
             return;
         };
         let host = self.selected_host();
@@ -1840,6 +1842,7 @@ impl Render for CommandBar {
 
         let label = self.submit_label(self.current_row().as_ref(), "Open");
         let top_result = self.top_result();
+        let has_rows = !self.items.is_empty();
         let footer = div()
             .h(px(PALETTE_FOOTER_HEIGHT))
             .flex_none()
@@ -1885,18 +1888,21 @@ impl Render for CommandBar {
                                 )),
                             )
                         })
-                        .child(
-                            footer_button(
-                                "command-bar-actions",
-                                &theme,
-                                "Actions",
-                                None,
-                                Some(bay_widgets::tokens::hint("⌘K", "Ctrl+K")),
+                        // ⌘K acts on a row: with none there's nothing for it to open.
+                        .when(has_rows, |g| {
+                            g.child(
+                                footer_button(
+                                    "command-bar-actions",
+                                    &theme,
+                                    "Actions",
+                                    None,
+                                    Some(bay_widgets::tokens::hint("⌘K", "Ctrl+K")),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.row_menu(&RowMenu, window, cx),
+                                )),
                             )
-                            .on_click(cx.listener(
-                                |this, _, window, cx| this.row_menu(&RowMenu, window, cx),
-                            )),
-                        ),
+                        }),
                 )
             });
 
