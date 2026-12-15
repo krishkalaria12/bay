@@ -53,6 +53,13 @@
     "note": "as on macOS; Ctrl+Shift+W is Chrome's close window, as ⇧⌘W is Bay's"
   },
   {
+    "command": "cleanUpTabs",
+    "key": "K",
+    "mod": true,
+    "alt": true,
+    "note": "Arc for Windows: Ctrl+Alt+K"
+  },
+  {
     "command": "print",
     "key": "P",
     "mod": true
@@ -63,6 +70,13 @@
     "mod": true,
     "shift": true,
     "note": "Chrome uses this for DevTools inspect; Bay's menu wins while DevTools is closed"
+  },
+  {
+    "command": "copyUrlAsMarkdown",
+    "key": "C",
+    "mod": true,
+    "alt": true,
+    "shift": true
   },
   {
     "command": "findInPage",
@@ -106,12 +120,6 @@
     "mod": true
   },
   {
-    "command": "bookmarkAllTabs",
-    "key": "D",
-    "mod": true,
-    "shift": true
-  },
-  {
     "command": "manageBookmarks",
     "key": "O",
     "mod": true,
@@ -145,7 +153,7 @@
     "key": "I",
     "mod": true,
     "shift": true,
-    "note": "Chrome also takes F12"
+    "note": "Chrome also takes F12 and Ctrl+Shift+C (inspect); Bay's Ctrl+Shift+C copies the URL, as Arc's"
   },
   {
     "command": "toggleDevTools",
@@ -160,23 +168,18 @@
     "shift": true
   },
   {
-    "command": "inspectElements",
-    "key": "C",
-    "mod": true,
-    "shift": true
-  },
-  {
     "command": "viewSource",
     "key": "U",
     "mod": true
   },
   {
-    "command": "savePage",
-    "key": "S",
-    "mod": true
+    "command": "capture",
+    "key": "2",
+    "mod": true,
+    "shift": true
   },
   {
-    "command": "capture",
+    "command": "toggleTabLayout",
     "key": "S",
     "mod": true,
     "shift": true
@@ -218,6 +221,32 @@
     "mod": true
   },
   {
+    "command": "nextTab",
+    "key": "Down",
+    "mod": true,
+    "alt": true,
+    "note": "Arc for Windows' keys, as ⌥⌘↓ and ⌥⌘↑"
+  },
+  {
+    "command": "previousTab",
+    "key": "Up",
+    "mod": true,
+    "alt": true
+  },
+  {
+    "command": "nextSpace",
+    "key": "Right",
+    "mod": true,
+    "alt": true,
+    "note": "Arc for Windows: Ctrl+Alt+Right and Left"
+  },
+  {
+    "command": "previousSpace",
+    "key": "Left",
+    "mod": true,
+    "alt": true
+  },
+  {
     "command": "selectTab",
     "key": "1",
     "mod": true,
@@ -235,6 +264,31 @@
   {
     "command": "focusPreviousPane",
     "key": "F6",
+    "shift": true
+  },
+  {
+    "command": "focusNextPane",
+    "key": "]",
+    "mod": true,
+    "shift": true,
+    "note": "Arc's split keys, as ⌃⇧] and the rest"
+  },
+  {
+    "command": "focusPreviousPane",
+    "key": "[",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "openSplitPane",
+    "key": "=",
+    "mod": true,
+    "shift": true
+  },
+  {
+    "command": "removeFromSplit",
+    "key": "-",
+    "mod": true,
     "shift": true
   },
   {
@@ -258,9 +312,14 @@
   },
   {
     "command": "toggleSidebar",
-    "key": "B",
+    "key": "S",
     "mod": true,
-    "note": "no Chrome convention; Ctrl+Shift+B stays the bookmarks bar"
+    "note": "Arc for Windows: Ctrl+S, as ⌘S; Save Page As… stays in the menu, as on macOS"
+  },
+  {
+    "command": "focusSidebar",
+    "key": ".",
+    "mod": true
   },
   {
     "command": "tabSwitcher",
@@ -299,20 +358,27 @@
     "alt": true
   },
   {
+    "command": "newEasel",
+    "key": "E",
+    "mod": true,
+    "shift": true
+  },
+  {
     "command": "openSpaceMenu",
-    "key": "P",
+    "key": "M",
     "mod": true,
     "shift": true
   },
   {
     "command": "moveTabUp",
-    "key": "Up",
+    "key": "PageUp",
     "mod": true,
-    "shift": true
+    "shift": true,
+    "note": "Chrome's keys; Ctrl+Shift+Up and Down select text in a page's fields"
   },
   {
     "command": "moveTabDown",
-    "key": "Down",
+    "key": "PageDown",
     "mod": true,
     "shift": true
   },
@@ -320,22 +386,18 @@
     "command": "moveTabToWindow",
     "key": "N",
     "mod": true,
-    "shift": true
+    "shift": true,
+    "alt": true
   },
   {
     "command": "togglePin",
-    "key": "P",
+    "key": "D",
     "mod": true,
-    "alt": true
+    "shift": true
   },
   {
     "command": "toggleMute",
     "key": "M",
-    "mod": true
-  },
-  {
-    "command": "duplicateTab",
-    "key": "K",
     "mod": true
   },
   {
