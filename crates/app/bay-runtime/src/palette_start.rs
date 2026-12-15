@@ -3,14 +3,14 @@
 
 use std::collections::HashMap;
 
-use bay_core::input::suggest::{Suggestion, display_url};
+use bay_core::input::suggest::Suggestion;
 use bay_core::input::url::{host_of, parse_url};
 use bay_state::model::Tab;
 use bay_state::store::HistoryEntry;
 
 use crate::bar_actions::BarAction;
 
-/// A titled run of rows ("Recent Tabs", "Frequent").
+/// A titled run of rows ("Open Tabs", "Frequent").
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaletteSection {
     pub id: &'static str,
@@ -47,21 +47,27 @@ fn action(id: &str, title: &str, icon: &str, hint: Option<&str>) -> BarAction {
 /// ⌘L on a page, nothing typed (currentPageActions): copy its link, as Markdown, or duplicate its tab.
 pub fn current_page_actions(url: &str, title: &str) -> Vec<PaletteSection> {
     let title = if title.is_empty() {
-        display_url(url)
+        crate::command_bar::footer_address(url)
     } else {
         title.to_owned()
     };
+    // These are the bar's own fixed Copy Link bindings, independent of menu overrides.
+    let (copy, markdown) = if cfg!(target_os = "macos") {
+        ("⇧⌘C", "⌥⇧⌘C")
+    } else {
+        ("Ctrl+Shift+C", "Ctrl+Alt+Shift+C")
+    };
     let rows = vec![
         PaletteRow::Action {
-            action: action("copyUrl", "Copy Link", "link", Some("⇧⌘C")),
-            detail: display_url(url),
+            action: action("copyUrl", "Copy Link", "link", Some(copy)),
+            detail: crate::command_bar::footer_address(url),
         },
         PaletteRow::Action {
             action: action(
                 "copyUrlAsMarkdown",
                 "Copy Markdown Link",
                 "doc.plaintext",
-                Some("⌥⇧⌘C"),
+                Some(markdown),
             ),
             detail: format!("[{title}]"),
         },
@@ -77,8 +83,7 @@ pub fn current_page_actions(url: &str, title: &str) -> Vec<PaletteSection> {
     }]
 }
 
-/// The palette's start (paletteStart): the four tabs used last besides the current one, then the three sites visited
-/// most. `tabs` are the window's tabs in its space; `title` names a tab as the sidebar does.
+/// The last four other tabs, two recent pages and the three most visited sites. `tabs` are the window's tabs in its space; `title` names a tab as the sidebar does.
 pub fn palette_start(
     tabs: &[&Tab],
     history: &[HistoryEntry],
@@ -126,13 +131,44 @@ pub fn palette_start(
             host: None,
         })
         .collect();
+    let pages = history
+        .iter()
+        .take(32)
+        .filter(|page| {
+            !page.title.is_empty()
+                && page.title != page.url
+                && !tabs.iter().any(|tab| tab.url == page.url)
+                && fast_web_host(&page.url).is_some()
+        })
+        .take(2)
+        .map(|page| PaletteRow::Page {
+            suggestion: Suggestion::Page {
+                url: page.url.clone(),
+                title: page.title.clone(),
+                favicon: page.favicon.clone(),
+                tab_id: None,
+                cleaned_id: None,
+                bookmarked: false,
+                visited: true,
+                location: None,
+            },
+            host: None,
+        })
+        .collect::<Vec<_>>();
     let frequent = frequent_sites(history);
     let mut sections = Vec::new();
     if !recent.is_empty() {
         sections.push(PaletteSection {
-            id: "recent",
-            title: Some("Recent Tabs"),
+            id: "tabs",
+            title: Some("Open Tabs"),
             rows: recent,
+        });
+    }
+    if !pages.is_empty() {
+        sections.push(PaletteSection {
+            id: "recent",
+            title: Some("Recent"),
+            rows: pages,
         });
     }
     if !frequent.is_empty() {
@@ -318,7 +354,7 @@ mod tests {
         let refs: Vec<&Tab> = tabs.iter().collect();
         let start = palette_start(&refs, &[], "e", |t| t.title.clone());
         assert_eq!(start.len(), 1);
-        assert_eq!(start[0].title, Some("Recent Tabs"));
+        assert_eq!(start[0].title, Some("Open Tabs"));
         assert_eq!(
             urls(&start[0]),
             [

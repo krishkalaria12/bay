@@ -928,7 +928,7 @@ impl SuggestionIndex {
             {
                 return row.clone();
             }
-            let tab = if BARE_HOST.is_match(query) {
+            let tab = if BARE_HOST.is_match(query) && query.eq_ignore_ascii_case(&host_of(url)) {
                 self.tabs.get(&host_of(url))
             } else {
                 None
@@ -1197,6 +1197,32 @@ mod tests {
                 .completion
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn completed_origin_does_not_switch_to_an_unrelated_path() {
+        let mut source = SuggestionSource::default();
+        source.tabs.push(SuggestTab {
+            id: "tab".into(),
+            url: "https://github.com/org/repo".into(),
+            title: "Repository".into(),
+            favicon: None,
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: None,
+        });
+        let result = build_suggestions("git", &source, &options());
+        assert_eq!(result.completion, "hub.com");
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { url, tab_id: None, .. } if url.trim_end_matches('/') == "https://github.com")
+        );
+        assert!(result.items.iter().any(|row| matches!(
+            row,
+            Suggestion::Page {
+                tab_id: Some(_),
+                ..
+            }
+        )));
     }
 
     #[test]

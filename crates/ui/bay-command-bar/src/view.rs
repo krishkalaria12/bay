@@ -1,6 +1,8 @@
 //! The palette's pieces (commandBar/CommandBarSurface.tsx, CommandBarContent.tsx, Keycaps.tsx, ScopeChip.tsx,
 //! CalculationAnswer.tsx): its surface, keycaps, the footer's buttons, a result row's parts and a site's icon.
 
+use bay_runtime::bar_actions::keycap_tokens;
+use bay_runtime::command_bar::presentation::highlights;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
@@ -39,8 +41,19 @@ impl ParentElement for PaletteSurface {
 impl RenderOnce for PaletteSurface {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &self.theme;
+        let glass = cfg!(target_os = "macos") && t.glass && window.liquid_glass_available();
         let shadow = vec![BoxShadow {
-            color: hsla(0., 0., 0., if t.dark { 0.36 } else { 0.18 }),
+            color: hsla(
+                0.,
+                0.,
+                0.,
+                match (glass, t.dark) {
+                    (true, true) => 0.36,
+                    (true, false) => 0.18,
+                    (false, true) => 0.40,
+                    _ => 0.20,
+                },
+            ),
             offset: point(px(0.), px(if self.raised { 8. } else { 16. })),
             blur_radius: px(if self.raised { 22. } else { 36. }),
             spread_radius: px(0.),
@@ -53,15 +66,28 @@ impl RenderOnce for PaletteSurface {
             .absolute()
             .inset_0()
             .rounded(radius)
-            .border(px(0.5))
-            .border_color(color(if t.dark { "#FFFFFF24" } else { "#00000020" }))
+            .border(px(if glass {
+                1. / window.scale_factor()
+            } else {
+                1.
+            }))
+            .border_color(color(if !glass {
+                &t.panel_border
+            } else if t.dark {
+                "#FFFFFF24"
+            } else {
+                "#00000020"
+            }))
             .pointer_events_none();
         let mac_glass = cfg!(target_os = "macos") && t.glass;
-        if mac_glass && window.liquid_glass_available() {
+        if glass {
             let tint = match (t.dark, self.raised) {
-                (true, true) => "#353238A0",
+                // The raised menu sits over labels and shortcuts. Keep them from
+                // showing through its own text when both surfaces use glass.
+                (true, true) => "#353238F2",
+                (false, true) => "#F5F4F5F2",
                 (true, false) => "#1E1C24B0",
-                (false, _) => "#F5F4F5B0",
+                (false, false) => "#F5F4F5B0",
             };
             return liquid_glass()
                 .tint(color(tint))
@@ -104,17 +130,18 @@ pub fn keycaps(theme: &Theme, hint: &str, tint: Option<Rgba>) -> AnyElement {
         .flex()
         .flex_none()
         .gap(px(3.))
-        .children(hint.chars().filter(|c| !c.is_whitespace()).map(|key| {
+        .children(keycap_tokens(hint).into_iter().map(|key| {
             div()
                 .h(px(20.))
-                .min_w(px(19.))
-                .px(px(4.))
+                .min_w(px(20.))
+                .px(px(if key.chars().count() == 1 { 4. } else { 6. }))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
                 .bg(fill)
-                .text_size(px(12.))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(text)
                 .child(SharedString::from(key.to_string()))
         }))
@@ -133,15 +160,16 @@ pub fn footer_button(
     let hover = color(&theme.row_hover);
     div()
         .id(id)
-        .h(px(30.))
+        .h(px(28.))
+        .flex_none()
         .when(round, |d| {
-            d.w(px(30.))
+            d.w(px(28.))
                 .bg(color(if theme.dark { "#FFFFFF0C" } else { "#00000006" }))
                 .border(px(0.5))
                 .border_color(color(if theme.dark { "#FFFFFF16" } else { "#00000010" }))
         })
-        .when(!round, |d| d.px(px(9.)))
-        .rounded(px(16.))
+        .when(!round, |d| d.px(px(10.)))
+        .rounded(px(14.))
         .flex()
         .items_center()
         .justify_center()
@@ -173,7 +201,7 @@ pub fn footer_button(
         .children(hint.map(|hint| keycaps(theme, hint, None)))
 }
 
-/// A section's title over its rows ("Recent Tabs", "Frequent").
+/// A section's title over its rows ("Open Tabs", "Recent", "Frequent").
 pub fn section_title(theme: &Theme, title: &str, first: bool) -> AnyElement {
     div()
         .h(px(26.))
@@ -274,7 +302,7 @@ pub fn host_initial(url: &str) -> Option<String> {
 }
 
 /// A calculation's answer (CalculationAnswer): its sign in a tile, the sum over the answer, and Copy at the end.
-pub fn calculation(theme: &Theme, expression: &str, value: &str, selected: bool) -> AnyElement {
+pub fn calculation(theme: &Theme, expression: &str, value: &str) -> AnyElement {
     div()
         .flex_1()
         .min_w_0()
@@ -321,17 +349,26 @@ pub fn calculation(theme: &Theme, expression: &str, value: &str, selected: bool)
                         .child(SharedString::from(value.to_owned())),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .child(
-                    Icon::new("doc.on.doc")
-                        .size(13.)
-                        .color(color(&theme.text_secondary)),
-                )
-                .when(selected, |d| d.child(keycaps(theme, "↩", None))),
-        )
         .into_any_element()
+}
+
+pub fn styled(text: String, typed: &str, search: bool) -> gpui::StyledText {
+    let ranges = highlights(&text, typed, search);
+    gpui::StyledText::new(text).with_highlights(ranges.into_iter().map(|range| {
+        (
+            range,
+            gpui::HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            },
+        )
+    }))
+}
+
+/// The default translucent secondary colours fall below 4.5:1 on light panels.
+/// Use opaque ink on solid surfaces so row highlights cannot wash out the text.
+pub fn opaque_theme(theme: &mut std::rc::Rc<Theme>) {
+    let t = std::rc::Rc::make_mut(theme);
+    t.glass = false;
+    t.text_secondary = if t.dark { "#C1C1C6" } else { "#55555C" }.into();
 }

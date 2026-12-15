@@ -73,6 +73,8 @@ mod menu;
 mod network;
 mod view;
 
+use bay_core::input::url::host_of;
+use bay_runtime::command_bar::presentation::{BarHeight, age};
 use bay_widgets::palette::footer_group;
 pub use view::tab_icon;
 
@@ -102,13 +104,14 @@ actions!(
     ]
 );
 
-const PALETTE_FIELD_HEIGHT: f32 = 58.;
-const PALETTE_FOOTER_HEIGHT: f32 = 44.;
-const PALETTE_ROW_HEIGHT: f32 = 38.;
+const PALETTE_FIELD_HEIGHT: f32 = 56.;
+const PALETTE_FOOTER_HEIGHT: f32 = 46.;
+const PALETTE_ROW_HEIGHT: f32 = 40.;
 const CALCULATION_ROW_HEIGHT: f32 = 72.;
-const PALETTE_HEIGHT: f32 = 470.;
+const MIN_ROWS: f32 = 5.;
+const MAX_ROWS: f32 = 8.;
 const PALETTE_LIST_TOP: f32 = 6.;
-const PALETTE_MAX_WIDTH: f32 = 760.;
+const PALETTE_MAX_WIDTH: f32 = 680.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
@@ -130,10 +133,10 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", Previous, c),
         KeyBinding::new("backspace", LeaveScope, c),
         KeyBinding::new("shift-backspace", Forget, c),
-        KeyBinding::new("ctrl-enter", OpenDotCom, c),
     ];
     if macos {
         keys.extend([
+            KeyBinding::new("ctrl-enter", OpenDotCom, c),
             KeyBinding::new("cmd-enter", OpenNewTab, c),
             KeyBinding::new("cmd-shift-enter", ForceSearch, c),
             KeyBinding::new("ctrl-shift-enter", OpenDotComWindow, c),
@@ -144,6 +147,7 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         ]);
     } else {
         keys.extend([
+            KeyBinding::new("ctrl-enter", OpenNewTab, c),
             KeyBinding::new("ctrl-shift-enter", ForceSearch, c),
             KeyBinding::new("ctrl-k", RowMenu, c),
             KeyBinding::new("ctrl-/", AppMenu, c),
@@ -188,6 +192,8 @@ pub struct CommandBar {
     requests: SuggestionRequests,
     network: network::Network,
     hovered: Option<usize>,
+    height: BarHeight,
+    fading_rows: Vec<usize>,
     scope: Option<SearchScope>,
     /// What was typed before a scope was entered (Backspace on its chip puts it back).
     scope_from: String,
@@ -261,6 +267,8 @@ impl CommandBar {
             requests: SuggestionRequests::default(),
             network: Default::default(),
             hovered: None,
+            height: Default::default(),
+            fading_rows: Vec::new(),
             scope: None,
             scope_from: String::new(),
             sidebar_width: 0.,
@@ -294,8 +302,8 @@ impl CommandBar {
             let closing = self.presence.target() || self.session.is_some();
             self.presence.set(
                 false,
-                0.120,
-                bay_runtime::overlay_motion::Curve::PageSwitch,
+                0.110,
+                bay_runtime::overlay_motion::Curve::InQuad,
                 bay_widgets::clock::now(),
             );
             self.session = None;
@@ -307,7 +315,7 @@ impl CommandBar {
         }
         self.presence.set(
             true,
-            0.150,
+            0.170,
             bay_runtime::overlay_motion::Curve::OutCubic,
             bay_widgets::clock::now(),
         );
@@ -329,6 +337,7 @@ impl CommandBar {
             }
             return;
         }
+        self.height = BarHeight::default();
         self.session.clone_from(&panel.session_id);
         self.new_tab = panel.mode.as_deref() == Some("newTab");
         self.search_tabs = panel.mode.as_deref() == Some("searchTabs");
@@ -496,6 +505,8 @@ impl CommandBar {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.height.changed = bay_widgets::clock::now();
+        self.fading_rows.clear();
         self.refresh_rows(false, cx);
     }
 
@@ -523,7 +534,11 @@ impl CommandBar {
                 Some(network::Reply::Site(rows)) => rows,
                 _ => Vec::new(),
             };
-            self.items = scoped_rows(&scope, &query, &self.engine(cx).url, results);
+            let rows = scoped_rows(&scope, &query, &self.engine(cx).url, results);
+            if late {
+                self.note_arrival(&rows);
+            }
+            self.items = rows;
             self.one_section();
             self.completion.clear();
             self.restore_selection(selected, late, cx);
@@ -548,6 +563,7 @@ impl CommandBar {
                             && bar.host.plugin_provider(&bar.window_id, &query, cx)
                                 == Some(provider)
                         {
+                            bar.note_arrival(&rows);
                             bar.items = rows;
                             bar.one_section();
                             bar.selected = (!bar.items.is_empty()).then_some(0);
@@ -625,6 +641,7 @@ impl CommandBar {
             if let Some(first) = self.items.first() {
                 source.preserve_rows(&mut rows.items, first, selected.as_ref());
             }
+            self.note_arrival(&rows.items);
         } else {
             self.completion = if self.suppress_completion || self.field.read(cx).is_composing() {
                 String::new()
@@ -637,6 +654,16 @@ impl CommandBar {
         self.actions = lead.into_iter().chain(after).collect();
         self.restore_selection(selected, late, cx);
         cx.notify();
+    }
+
+    fn note_arrival(&mut self, rows: &[Suggestion]) {
+        self.height.changed = bay_widgets::clock::now();
+        self.fading_rows = rows
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter_map(|(i, row)| (!self.items.contains(row)).then_some(i))
+            .collect();
     }
 
     fn history_search(&self, row: &Suggestion) -> Option<&SearchGroup> {
@@ -1197,19 +1224,16 @@ impl CommandBar {
         self.go(&url, Disposition::Current, false, cx);
     }
 
-    fn dot_com(&mut self, disposition: Disposition, cx: &mut Context<Self>) -> bool {
+    fn dot_com(&mut self, disposition: Disposition, cx: &mut Context<Self>) {
         let text = self.typed.trim().to_owned();
         if text.is_empty() || text.contains(|c: char| c.is_whitespace() || ".:/".contains(c)) {
-            return false;
+            return;
         }
         self.go(&format!("https://www.{text}.com"), disposition, false, cx);
-        true
     }
 
-    fn open_dot_com(&mut self, _: &OpenDotCom, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.dot_com(Disposition::Current, cx) && !cfg!(target_os = "macos") {
-            self.open_new_tab(&OpenNewTab, window, cx);
-        }
+    fn open_dot_com(&mut self, _: &OpenDotCom, _: &mut Window, cx: &mut Context<Self>) {
+        self.dot_com(Disposition::Current, cx);
     }
 
     fn open_dot_com_window(
@@ -1493,49 +1517,82 @@ impl CommandBar {
         children
     }
 
-    /// What's beside a row's title (PaletteResultRow detail): a page's address when it isn't the title, the engine a
-    /// typed search goes to, a calculation's sum; nothing for an open tab.
-    fn detail_of(&self, i: usize, s: &Suggestion, title: &str) -> Option<String> {
-        if let Some(Some(detail)) = self.details.get(i) {
-            return Some(detail.clone());
+    fn visit(&self, url: &str, cx: &App) -> Option<f64> {
+        if let Some((_, source)) = self.source.as_ref() {
+            return source.last_visit(url);
         }
-        if let Some(search) = self.history_search(s) {
-            return Some(search.detail.clone());
-        }
-        let detail = match s {
-            Suggestion::Page {
-                tab_id: Some(_), ..
-            } => String::new(),
-            Suggestion::Page { url, .. } | Suggestion::Create { url, .. } => {
-                if self.action_of(s).is_some() {
-                    String::new()
-                } else {
-                    let shown = page_address(url);
-                    if shown == title { String::new() } else { shown }
-                }
-            }
-            Suggestion::Search {
-                engine, suggested, ..
-            } if !suggested => engine.clone(),
-            Suggestion::Calc { expression, .. } => expression.clone(),
-            Suggestion::Result { detail, .. } => detail.clone(),
-            _ => String::new(),
-        };
-        (!detail.is_empty()).then_some(detail)
+        let b = self.host.store(cx);
+        let space = &b
+            .windows
+            .get(&self.window_id)
+            .filter(|w| !w.incognito)?
+            .space_id;
+        b.history
+            .get(space)?
+            .iter()
+            .take(32)
+            .find(|h| h.url == url)
+            .map(|h| h.last_visit.0)
     }
 
-    /// The selected row's colours in a site's search: its accent, with black or white text (scopeColors.ts).
+    fn other_space(&self, id: &str, cx: &App) -> Option<String> {
+        let b = self.host.store(cx);
+        let space = &b.tabs.get(id)?.space_id;
+        if space == &b.windows.get(&self.window_id)?.space_id {
+            return None;
+        }
+        Some(b.spaces.get(space)?.name.clone())
+    }
+
+    fn footer_detail(&self, theme: &bay_theme::Theme, cx: &App) -> Option<gpui::StyledText> {
+        let index = self.selected?;
+        let row = self.items.get(index)?;
+        let detail = match row {
+            Suggestion::Search { engine, .. } => format!("Search {engine}"),
+            Suggestion::Page { url, tab_id, .. } => {
+                if let Some(space) = tab_id.as_deref().and_then(|id| self.other_space(id, cx)) {
+                    format!("Open in {space} · {}", host_of(url))
+                } else if let Some(group) = self.history_search(row) {
+                    let mut detail = format!("Searched {}", group.engine);
+                    if let Some(at) = self.visit(url, cx) {
+                        detail.push_str(" · ");
+                        detail.push_str(&bay_runtime::site_previews::ago(
+                            at,
+                            self.host.store(cx).now(),
+                        ));
+                    }
+                    detail
+                } else {
+                    let address = bay_runtime::command_bar::footer_address(url);
+                    let end = address.find(['/', '?', '#']).unwrap_or(address.len());
+                    let path = end..address.len();
+                    return Some(gpui::StyledText::new(address).with_highlights([(
+                        path,
+                        gpui::HighlightStyle {
+                            color: Some(color(&theme.text_tertiary).into()),
+                            ..Default::default()
+                        },
+                    )]));
+                }
+            }
+            Suggestion::Result { detail, .. } => detail.clone(),
+            Suggestion::Calc { expression, .. } => expression.clone(),
+            _ => self.details.get(index)?.clone()?,
+        };
+        Some(gpui::StyledText::new(detail))
+    }
+
+    /// The selected row's colours in a site's search: its accent, with black or white text.
     fn scope_colors(&self) -> Option<(gpui::Rgba, gpui::Rgba)> {
-        let accent = self.scope.as_ref()?.color.clone()?;
-        let text = if bay_theme::is_light_color(&accent) {
+        let accent = self.scope.as_ref()?.color.as_ref()?;
+        let text = if bay_theme::is_light_color(accent) {
             "#000000"
         } else {
             "#FFFFFF"
         };
-        Some((color(&accent), color(text)))
+        Some((color(accent), color(text)))
     }
 
-    /// A result row (PaletteResultRow): its icon, title, what's beside it, and its keycaps at the end.
     fn row(
         &self,
         i: usize,
@@ -1546,122 +1603,181 @@ impl CommandBar {
         let selected = self.selected == Some(i);
         let colors = self.scope_colors().filter(|_| selected);
         let tint = colors.map(|c| c.1);
-        let title = title_of(s);
-        let action = self.action_of(s);
-        let switches = matches!(
-            s,
-            Suggestion::Page {
-                tab_id: Some(_),
-                ..
-            }
-        );
-        let detail = self.detail_of(i, s, &title);
-        let history_search = self.history_search(s).is_some();
         let secondary = tint.unwrap_or_else(|| color(&theme.text_secondary));
+        let tertiary = tint.unwrap_or_else(|| color(&theme.text_tertiary));
+        let action = self.action_of(s);
+        let past = self.history_search(s);
+        let search = past.is_some() || matches!(s, Suggestion::Search { .. });
+        let mut title = title_of(s);
+        let mut detail = String::new();
+        let mut metadata = String::new();
+        let mut symbol = None;
+        let mut archived = false;
+        let query = if self.edited || self.search_tabs {
+            &self.typed[..]
+        } else {
+            ""
+        };
         let icon: AnyElement = match s {
             _ if action.is_some() => Icon::new(action.map_or("command", |a| a.icon.as_str()))
-                .size(13.)
+                .size(12.)
                 .color(secondary)
                 .into_any_element(),
-            Suggestion::Page { url, favicon, .. } => {
-                self.favicon(url, favicon.as_deref(), 16., theme, cx)
+            Suggestion::Page {
+                url,
+                favicon,
+                tab_id,
+                cleaned_id,
+                bookmarked,
+                visited,
+                ..
+            } => {
+                let b = self.host.store(cx);
+                let now = b.now();
+                let host = host_of(url);
+                let navigating = i == 0
+                    && past.is_none()
+                    && !query.is_empty()
+                    && (!self.completion.is_empty() || query.eq_ignore_ascii_case(&host));
+                if let Some(group) = past {
+                    let default = group.engine_url == self.engine(cx).url;
+                    detail = match (default, group.filter) {
+                        (true, Some(filter)) => filter.to_owned(),
+                        (false, Some(filter)) => format!("{} · {filter}", group.engine),
+                        (false, None) => group.engine.clone(),
+                        _ => String::new(),
+                    };
+                } else if navigating && !host.is_empty() {
+                    let address = page_address(url);
+                    if title != address && title != host {
+                        detail = title;
+                    }
+                    title = if query.contains('/') { address } else { host };
+                } else if title != host {
+                    detail = host;
+                }
+                if let Some(id) = tab_id {
+                    metadata = self.other_space(id, cx).unwrap_or_default();
+                    symbol = Some("square.on.square");
+                } else if let Some(id) = cleaned_id {
+                    archived = true;
+                    metadata = b
+                        .cleaned_tabs_for(&self.window_id)
+                        .iter()
+                        .find(|item| &item.id == id)
+                        .map_or_else(
+                            || "Archived".into(),
+                            |item| format!("Archived · {}", age(item.closed_at.0, now, true)),
+                        );
+                } else if *bookmarked {
+                    symbol = Some("bookmark");
+                } else if *visited
+                    && !navigating
+                    && let Some(at) = self.visit(url, cx)
+                {
+                    metadata = age(at, now, false);
+                }
+                if past.is_some_and(|group| {
+                    group.engine_url == self.engine(cx).url || group.filter.is_some()
+                }) {
+                    Icon::new("clock.arrow.circlepath")
+                        .size(15.)
+                        .color(secondary)
+                        .into_any_element()
+                } else {
+                    self.favicon(url, favicon.as_deref(), 16., theme, cx)
+                }
             }
             Suggestion::Create { site, .. } => {
                 self.favicon(&format!("https://{site}"), None, 16., theme, cx)
             }
             Suggestion::Result {
-                image: Some(image), ..
-            } => img(image.clone())
-                .size(px(16.))
-                .rounded(px(3.))
-                .into_any_element(),
+                image,
+                detail: text,
+                ..
+            } => {
+                detail = text.clone();
+                if let Some(image) = image {
+                    img(image.clone())
+                        .size(px(16.))
+                        .rounded(px(3.))
+                        .into_any_element()
+                } else {
+                    Icon::new("doc.text.magnifyingglass")
+                        .size(15.)
+                        .color(secondary)
+                        .into_any_element()
+                }
+            }
             Suggestion::Emoji { value, .. } => div()
-                .w(px(20.))
-                .flex()
-                .justify_center()
                 .text_size(px(17.))
                 .child(SharedString::from(value.clone()))
                 .into_any_element(),
-            other => Icon::new(match other {
-                Suggestion::Scope { .. } => "magnifyingglass.circle",
-                Suggestion::Result { .. } => "doc.text.magnifyingglass",
-                _ => "magnifyingglass",
+            _ => Icon::new("magnifyingglass")
+                .size(15.)
+                .color(secondary)
+                .into_any_element(),
+        };
+        let icon = div()
+            .size(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(action.is_some(), |d| {
+                d.rounded(px(5.)).bg(color(&theme.toolbar_hover))
             })
-            .size(13.)
-            .color(secondary)
-            .into_any_element(),
-        };
-        let icon = if self.page_context {
-            div()
-                .size(px(20.))
-                .flex_none()
-                .rounded(px(5.))
-                .bg(color(&theme.toolbar_hover))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon)
-                .into_any_element()
-        } else {
-            div()
-                .min_w(px(16.))
-                .h(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon)
-                .into_any_element()
-        };
-        let hint = action.and_then(|a| a.hint.clone());
-        let trailing: Option<AnyElement> = if switches {
-            Some(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(secondary)
-                            .child("Switch to Tab"),
-                    )
-                    .child(keycaps(theme, "→", tint))
-                    .into_any_element(),
-            )
-        } else if let (Some(hint), true) = (&hint, self.page_context) {
-            Some(keycaps(theme, hint, None))
-        } else if selected {
-            Some(keycaps(theme, "↩", tint))
-        } else if let Suggestion::Scope { .. } = s {
-            Some(keycaps(theme, "⇥", None))
-        } else {
-            hint.map(|hint| keycaps(theme, &hint, None))
-        };
+            .when(archived, |d| d.opacity(0.6))
+            .child(icon);
+        let hint = action.and_then(|a| a.hint.as_deref());
+        let label = self.submit_label(Some(s), "");
+        let trailing = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .text_color(tertiary)
+            .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                "tnum".into(),
+                1,
+            )])))
+            .when(!metadata.is_empty(), |d| {
+                d.child(SharedString::from(metadata))
+            })
+            .when_some(symbol, |d, name| {
+                d.child(Icon::new(name).size(12.).color(tertiary))
+            })
+            .when_some(hint, |d, hint| d.child(keycaps(theme, hint, tint)))
+            .when(selected && !label.is_empty(), |d| {
+                d.child(
+                    div()
+                        .truncate()
+                        .max_w(px(168.))
+                        .text_color(secondary)
+                        .child(SharedString::from(label.clone())),
+                )
+            })
+            .when(selected, |d| d.child(keycaps(theme, "↩", tint)));
         let fill = colors.map(|c| c.0).or_else(|| {
-            selected.then(|| color(if theme.dark { "#FFFFFF10" } else { "#0000000B" }))
-        });
-        let fill = fill.or_else(|| {
-            (self.hovered == Some(i))
-                .then(|| color(if theme.dark { "#FFFFFF0A" } else { "#00000006" }))
-        });
-        let label = match s {
-            Suggestion::Page {
-                tab_id: Some(_), ..
-            } => format!("{title}, switch to tab"),
-            Suggestion::Page {
-                cleaned_id: Some(_),
-                ..
-            } => format!("{title}, restore tab"),
-            Suggestion::Emoji { .. } => format!("{title}, copy emoji"),
-            Suggestion::Calc { expression, .. } => format!("{title}, {expression}, copy answer"),
-            _ if self.history_search(s).is_some() => {
-                format!("{title}, {}", detail.as_deref().unwrap_or_default())
+            if selected {
+                Some(color(match (theme.dark, theme.glass) {
+                    (false, _) => "#0000000D",
+                    (true, true) => "#FFFFFF18",
+                    _ => "#FFFFFF14",
+                }))
+            } else if self.hovered == Some(i) {
+                Some(color(if theme.dark { "#FFFFFF0A" } else { "#00000006" }))
+            } else {
+                None
             }
-            _ => title.clone(),
+        });
+        let label = if let Some(group) = past {
+            format!("{title}, searched {}", group.engine)
+        } else if label.is_empty() {
+            title.clone()
+        } else {
+            format!("{title}, {label}")
         };
         let bar = cx.entity();
         let (hover, menu_bar) = (bar.clone(), bar.clone());
@@ -1675,11 +1791,17 @@ impl CommandBar {
             .id(("suggestion", i))
             .h(px(height))
             .flex_none()
-            .px(px(10.))
+            .pl(px(12.))
+            .pr(px(10.))
             .flex()
             .items_center()
-            .gap(px(11.))
-            .rounded(px(9.))
+            .gap(px(8.))
+            .rounded(px(12.))
+            .when(self.fading_rows.contains(&i) && !cx.reduce_motion(), |d| {
+                d.opacity(
+                    ((bay_widgets::clock::now() - self.height.changed) / 0.09).clamp(0., 1.) as f32,
+                )
+            })
             .when_some(fill, |r, fill| r.bg(fill))
             .role(Role::ListBoxOption)
             .aria_label(SharedString::from(label))
@@ -1715,36 +1837,36 @@ impl CommandBar {
             .map(|r| match s {
                 Suggestion::Calc {
                     expression, value, ..
-                } => r.child(view::calculation(theme, expression, value, selected)),
+                } => r.child(view::calculation(theme, expression, value)),
                 _ => r
-                    .child(icon)
+                    .child(icon.mr(px(4.)))
                     .child(
                         div()
                             .flex_shrink(1.)
                             .min_w_0()
-                            .max_w(gpui::relative(if history_search {
-                                0.66
-                            } else if detail.is_some() {
-                                0.53
-                            } else {
-                                0.85
-                            }))
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::NORMAL)
                             .text_color(tint.unwrap_or_else(|| color(&theme.text_primary)))
-                            .child(SharedString::from(title)),
+                            .child(view::styled(title, query, search)),
                     )
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
+                            .flex_1()
                             .truncate()
                             .text_size(px(13.))
                             .text_color(secondary)
-                            .children(detail.map(SharedString::from)),
-                    )
-                    .children(trailing),
+                            .when(!detail.is_empty(), |d| {
+                                d.child(view::styled(
+                                    detail,
+                                    if search { "" } else { query },
+                                    false,
+                                ))
+                            }),
+                    ),
             })
+            .child(trailing)
             .into_any_element()
     }
 
@@ -1770,40 +1892,38 @@ impl CommandBar {
         site_icon(image, url, size, theme)
     }
 
-    /// The field's icon (PaletteContent leadingIcon): the page's own on ⌘L, the tab a typed row switches to, else
-    /// a magnifying glass.
     fn leading_icon(&self, theme: &bay_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(scope) = &self.scope {
+            return self.scope_chip(scope, theme, cx);
+        }
         let page = if self.page_context {
             let b = self.host.store(cx);
             b.active_tab_id(&self.window_id, None)
                 .and_then(|id| b.tabs.get(&id))
                 .map(|t| (t.url.clone(), t.favicon.clone()))
+        } else if !self.completion.is_empty()
+            && self.selected == Some(0)
+            && let Some(row @ Suggestion::Page { url, favicon, .. }) = self.items.first()
+            && self.history_search(row).is_none()
+        {
+            Some((url.clone(), favicon.clone()))
         } else {
-            match self.current_row() {
-                Some(Suggestion::Page {
-                    url,
-                    favicon,
-                    tab_id: Some(_),
-                    ..
-                }) if !self.typed.trim().is_empty() => Some((url, favicon)),
-                _ => None,
-            }
+            None
         };
-        match page {
-            Some((url, favicon)) => self.favicon(&url, favicon.as_deref(), 20., theme, cx),
-            None => div()
-                .size(px(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("magnifyingglass")
-                        .size(16.)
-                        .color(color(&theme.text_secondary)),
-                )
-                .into_any_element(),
-        }
+        div()
+            .size(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(match page {
+                Some((url, favicon)) => self.favicon(&url, favicon.as_deref(), 16., theme, cx),
+                None => Icon::new("magnifyingglass")
+                    .size(16.)
+                    .color(color(&theme.text_secondary))
+                    .into_any_element(),
+            })
+            .into_any_element()
     }
 
     /// A site's search as a chip before the field (ScopeChip, large): its icon and name, in its accent.
@@ -1838,12 +1958,12 @@ impl CommandBar {
             .into_any_element()
     }
 
-    /// What ↩ does to a row, on the footer's first button and atop its menu; `open` for a plain one.
+    /// What ↩ does to a row, shown on the selection and atop the row menu.
     fn submit_label(&self, row: Option<&Suggestion>, open: &str) -> String {
         match row {
             Some(Suggestion::Page {
                 tab_id: Some(_), ..
-            }) => "Switch to Tab".to_owned(),
+            }) if !self.new_tab => "Switch to Tab".to_owned(),
             Some(Suggestion::Page {
                 cleaned_id: Some(_),
                 ..
@@ -1889,7 +2009,10 @@ impl Focusable for CommandBar {
 
 impl Render for CommandBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = bay_pages::page_theme(self.host.store(cx), &self.window_id, window);
+        let mut theme = bay_pages::page_theme(self.host.store(cx), &self.window_id, window);
+        if !cfg!(target_os = "macos") || !theme.glass {
+            view::opaque_theme(&mut theme);
+        }
         self.theme_placeholder.clone_from(&theme.placeholder);
         let placeholder = color(&theme.placeholder);
         let scope_name = self.scope.as_ref().map(|s| s.name.clone());
@@ -1909,14 +2032,57 @@ impl Render for CommandBar {
                 cx,
             );
         });
-        // Centred in the window (CenteredPalette): 760 wide at most, one height whatever it lists.
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let width = PALETTE_MAX_WIDTH.min(vw - 32.);
-        let max_height = (vh - 56.).clamp(160., 620.);
-        let height = PALETTE_HEIGHT.min(max_height);
+        let width = PALETTE_MAX_WIDTH.min(vw - 32.).max(0.);
         let left = (vw - width) / 2.;
-        let top = ((vh - height) / 2.).max(16.);
+        let top = (vh * 0.18).clamp(40., 160.);
+        let hairline = 1. / window.scale_factor();
+        let now = bay_widgets::clock::now();
+        let reduced = cx.reduce_motion();
+        let has_rows = !self.items.is_empty();
+        let headers = self
+            .sections
+            .iter()
+            .filter(|(title, count)| title.is_some() && *count > 0)
+            .count();
+        let list_height = self
+            .items
+            .iter()
+            .map(|item| {
+                if matches!(item, Suggestion::Calc { .. }) {
+                    CALCULATION_ROW_HEIGHT
+                } else {
+                    PALETTE_ROW_HEIGHT
+                }
+            })
+            .sum::<f32>()
+            + headers as f32 * 26.;
+        let list_area =
+            list_height.clamp(MIN_ROWS * PALETTE_ROW_HEIGHT, MAX_ROWS * PALETTE_ROW_HEIGHT);
+        let mut natural = PALETTE_FIELD_HEIGHT
+            + PALETTE_FOOTER_HEIGHT
+            + 2. * (hairline + PALETTE_LIST_TOP)
+            + list_area;
+        if let Some(menu) = self
+            .menu
+            .as_ref()
+            .filter(|_| self.menu_presence.visible(now, reduced))
+        {
+            natural = natural.max(PALETTE_FIELD_HEIGHT + menu.natural_height(cx) + 16.);
+        }
+        let max_height = (vh - top - 24.).max(0.);
+        let (height, moving) = self.height.frame(
+            natural.min(max_height),
+            self.requests.pending().is_some(),
+            now,
+            reduced,
+        );
+        let height = height.min(max_height);
+        if moving || (!reduced && !self.fading_rows.is_empty() && now - self.height.changed < 0.09)
+        {
+            window.request_animation_frame();
+        }
         // The sidebar (or the top strip) keeps its clicks: activating a tab also closes the palette.
         let (inset_left, inset_right, inset_top) = {
             let b = self.host.store(cx);
@@ -1946,26 +2112,21 @@ impl Render for CommandBar {
             }
             at += count;
         }
-        let empty = items.is_empty().then(|| {
-            div()
-                .px(px(10.))
-                .py(px(10.))
-                .text_size(px(13.))
-                .text_color(color(&theme.text_secondary))
-                .child("Type an address or search.")
-        });
-
+        let offer = (self.edited
+            && self.scope.is_none()
+            && !self.search_tabs
+            && !self.field.read(cx).is_composing())
+        .then(|| self.tab_scope(cx))
+        .flatten();
         let field_row = div()
             .h(px(PALETTE_FIELD_HEIGHT))
             .flex_none()
-            .px(px(16.))
+            .pl(px(16.))
+            .pr(px(if offer.is_some() { 8. } else { 16. }))
             .flex()
             .items_center()
             .gap(px(8.))
             .child(self.leading_icon(&theme, cx))
-            .when_some(self.scope.clone(), |row, scope| {
-                row.child(self.scope_chip(&scope, &theme, cx))
-            })
             // The shared field pads its text by 4 pt; AppKit's by 1.
             .child(
                 div()
@@ -1979,18 +2140,37 @@ impl Render for CommandBar {
                         },
                     ))
                     .child(self.field.clone()),
-            );
-
-        let label = self.submit_label(self.current_row().as_ref(), "Open");
-        let top_result = self.top_result();
-        let has_rows = !self.items.is_empty();
+            )
+            .when_some(offer, |d, scope| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(6.))
+                        .h(px(28.))
+                        .rounded(px(14.))
+                        .bg(color(&theme.toolbar_hover))
+                        .text_color(color(&theme.text_secondary))
+                        .text_size(px(12.))
+                        .child(
+                            div()
+                                .max_w(px(160.))
+                                .truncate()
+                                .child(SharedString::from(format!("Search {}", scope.name))),
+                        )
+                        .child(keycaps(&theme, "Tab", None)),
+                )
+            });
+        let show_top_result = self.top_result().is_some();
         let footer = div()
             .h(px(PALETTE_FOOTER_HEIGHT))
             .flex_none()
-            .px(px(7.))
-            .pb(px(7.))
+            .px(px(12.))
             .flex()
             .items_center()
+            .gap(px(10.))
             .child(
                 footer_button(
                     "command-bar-menu",
@@ -2005,17 +2185,20 @@ impl Render for CommandBar {
                 )))
                 .on_click(cx.listener(|this, _, window, cx| this.app_menu(&AppMenu, window, cx))),
             )
-            .child(div().flex_1())
-            .when(!self.page_context, |f| {
-                f.child(
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(color(&theme.text_secondary))
+                    .children(self.footer_detail(&theme, cx)),
+            )
+            .when(show_top_result || has_rows, |d| {
+                d.child(
                     footer_group(&theme)
-                        .child(
-                            footer_button("command-bar-submit", &theme, &label, None, Some("↩"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.open(&Open, window, cx)),
-                                ),
-                        )
-                        .when(top_result.is_some(), |g| {
+                        .gap(px(4.))
+                        .when(show_top_result, |g| {
                             g.child(
                                 footer_button(
                                     "command-bar-top-result",
@@ -2029,7 +2212,6 @@ impl Render for CommandBar {
                                 )),
                             )
                         })
-                        // ⌘K acts on a row: with none there's nothing for it to open.
                         .when(has_rows, |g| {
                             g.child(
                                 footer_button(
@@ -2046,14 +2228,21 @@ impl Render for CommandBar {
                         }),
                 )
             });
-
+        let rule = || div().h(px(hairline)).flex_none().bg(color(&theme.divider));
         let menu = self.render_menu(&theme, width, height, window, cx);
-        let now = bay_widgets::clock::now();
         let progress = self.presence.value(now, cx.reduce_motion());
         let closing = !self.presence.target();
         if self.presence.moving(now, cx.reduce_motion()) {
             window.request_animation_frame();
         }
+        let empty = (!has_rows).then(|| {
+            div()
+                .px(px(12.))
+                .py(px(10.))
+                .text_size(px(13.))
+                .text_color(color(&theme.text_tertiary))
+                .child("Type an address or search.")
+        });
         let palette = div()
             .id("command-bar")
             .absolute()
@@ -2091,13 +2280,14 @@ impl Render for CommandBar {
                 "Command bar"
             })
             .child(
-                PaletteSurface::new(&theme, 22., false).child(
+                PaletteSurface::new(&theme, 20., false).child(
                     div()
                         .h(px(height))
                         .flex()
                         .flex_col()
                         .text_color(color(&theme.text_primary))
                         .child(field_row)
+                        .child(rule())
                         .child(
                             div()
                                 .id("command-bar-rows")
@@ -2107,19 +2297,19 @@ impl Render for CommandBar {
                                 .flex_col()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
-                                .px(px(7.))
-                                .pt(px(PALETTE_LIST_TOP))
-                                .pb(px(6.))
+                                .px(px(8.))
+                                .py(px(PALETTE_LIST_TOP))
                                 .role(Role::ListBox)
                                 .children(list)
                                 .children(empty),
                         )
+                        .child(rule())
                         .child(footer),
                 ),
             )
             .children(menu)
             .opacity(progress)
-            .when(!closing, |d| d.mt(px((1. - progress) * 6.)));
+            .mt(px((1. - progress) * 6.));
         deferred(
             div()
                 .absolute()

@@ -1,5 +1,7 @@
 //! Command bar suggestions, row ordering, destinations and remote request lifetimes.
 
+pub mod presentation;
+
 use crate::bar_actions::BarAction;
 use bay_core::input::search_history::{SearchKey, SearchTemplates};
 use bay_core::input::site_search::{SearchScope, scoped_search_url};
@@ -179,18 +181,20 @@ pub fn same_destination(
 /// A display address never includes credentials, query strings or fragments.
 /// Copy and open always use the unmodified destination from the suggestion.
 pub fn page_address(url: &str) -> String {
+    footer_address(url.split(['?', '#']).next().unwrap_or_default())
+}
+
+/// Show the destination of the selected page, including its query, without user information.
+pub fn footer_address(url: &str) -> String {
     let Ok(mut page) = url::Url::parse(url) else {
         return String::new();
     };
     let _ = page.set_username("");
     let _ = page.set_password(None);
-    page.set_query(None);
-    page.set_fragment(None);
     display_url(page.as_str())
 }
 
 pub struct SearchGroup {
-    pub detail: String,
     pub engine: String,
     pub engine_url: String,
     pub filter: Option<&'static str>,
@@ -238,16 +242,11 @@ impl CommandBarSource {
                 }
                 let title = search.words().to_owned();
                 let plain = search.plain();
-                let filter = search
-                    .filter
-                    .map(|label| format!(" · {label}"))
-                    .unwrap_or_default();
                 ranked.insert(search.key, rows.len());
                 self.search_rows.insert(h.url.clone(), rows.len());
                 self.searches.insert(
                     rows.len(),
                     SearchGroup {
-                        detail: format!("{}{filter} · History", search.engine),
                         urls: vec![h.url.clone()],
                         engine: search.engine,
                         engine_url: search.engine_url,
@@ -749,17 +748,10 @@ mod tests {
             row_markdown_link(&rows[0]),
             Some(format!("[red pandas]({newest})"))
         );
-        assert_eq!(group.detail, "Google · History");
-        assert!(
-            searches
-                .iter()
-                .any(|g| g.detail == "Google · Images · History")
-        );
-        assert!(
-            searches
-                .iter()
-                .any(|g| g.detail == "Google · Videos · History")
-        );
+        assert_eq!(group.engine, "Google");
+        assert_eq!(group.filter, None);
+        assert!(searches.iter().any(|g| g.filter == Some("Images")));
+        assert!(searches.iter().any(|g| g.filter == Some("Videos")));
         b.remove_history(&space, &group.urls);
         assert!(source.history_shrank(&b, &window));
         let refreshed = suggestion_source(&b, &window);
@@ -837,6 +829,13 @@ mod tests {
             page_address("file:///guide?token=private#section"),
             "/guide"
         );
+    }
+
+    #[test]
+    fn the_selected_page_shows_its_full_destination_without_credentials() {
+        let url = "https://name:password@docs.example:8000/guide?q=rust#part";
+        assert_eq!(footer_address(url), "docs.example:8000/guide?q=rust#part");
+        assert_eq!(page_address(url), "docs.example:8000/guide");
     }
 
     #[test]

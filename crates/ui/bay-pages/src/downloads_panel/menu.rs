@@ -211,6 +211,7 @@ impl DownloadsPanel {
             selected,
             "palette-menu",
             false,
+            34.,
             keycaps,
             |this: &mut Self| this.menu.as_mut().map(|m| &mut m.list),
             Self::choose,
