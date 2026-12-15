@@ -92,6 +92,9 @@ unsafe extern "C" {
     fn bay_shell_window_set_lights_center(window: *mut c_void, has_center: bool, x: f64, y: f64);
     fn bay_shell_window_simulate_swipe(window: *mut c_void, x: f64, y: f64, steps: *const c_char);
     fn bay_shell_window_simulate_mouse(window: *mut c_void, steps: *const c_char);
+    fn bay_shell_window_simulate_keys(window: *mut c_void, steps: *const c_char);
+    fn bay_shell_simulated_keys() -> *mut c_char;
+    fn bay_shell_menu_keys() -> *mut c_char;
     fn bay_shell_window_set_alpha(window: *mut c_void, alpha: f64);
     fn bay_shell_window_frame(window: *mut c_void, out: *mut f64);
     fn bay_shell_window_set_lights_mode(
@@ -316,6 +319,13 @@ mod stub {
     ) {
     }
     pub(super) unsafe fn bay_shell_window_simulate_mouse(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_window_simulate_keys(_: *mut c_void, _: *const c_char) {}
+    pub(super) unsafe fn bay_shell_simulated_keys() -> *mut c_char {
+        std::ptr::null_mut()
+    }
+    pub(super) unsafe fn bay_shell_menu_keys() -> *mut c_char {
+        std::ptr::null_mut()
+    }
     pub(super) unsafe fn bay_shell_window_set_alpha(_: *mut c_void, _: f64) {}
     pub(super) unsafe fn bay_shell_window_frame(_: *mut c_void, _: *mut f64) {}
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
@@ -579,6 +589,32 @@ pub fn info_string(key: &str) -> Option<String> {
     Some(value)
 }
 
+/// Development: what took each key press the last `simulate_keys` sent, once they've all run (JSON; "null" before).
+pub fn simulated_keys() -> String {
+    // SAFETY: main thread; a strdup'd string or null comes back, freed here.
+    let raw = unsafe { bay_shell_simulated_keys() };
+    if raw.is_null() {
+        return "null".to_owned();
+    }
+    let value = text(raw);
+    // SAFETY: the string bay_shell_simulated_keys allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    value
+}
+
+/// Development: the main menu's items with key equivalents (JSON; "null" without the engine).
+pub fn menu_keys() -> String {
+    // SAFETY: main thread; a strdup'd string or null comes back, freed here.
+    let raw = unsafe { bay_shell_menu_keys() };
+    if raw.is_null() {
+        return "null".to_owned();
+    }
+    let value = text(raw);
+    // SAFETY: the string bay_shell_menu_keys allocated with strdup.
+    unsafe { libc_free(raw.cast()) };
+    value
+}
+
 /// The engine's facts (its Chromium version, …), as NNCoreHost reports them.
 pub fn engine_info() -> Option<serde_json::Value> {
     // SAFETY: main thread; a malloc'd string or null comes back, freed here.
@@ -826,6 +862,14 @@ impl ChromeWindow {
         let steps = c(steps);
         // SAFETY: a live window, main thread; read during the call.
         unsafe { bay_shell_window_simulate_mouse(self.0.as_ptr(), steps.as_ptr()) }
+    }
+
+    /// Development: key presses sent to this window alone, through AppKit's order (its key equivalents, the main
+    /// menu's, then key down); `steps` is a JSON array of {key, modifiers}. `simulated_keys` reads what took each.
+    pub fn simulate_keys(&self, steps: &str) {
+        let steps = c(steps);
+        // SAFETY: a live window, main thread; read during the call.
+        unsafe { bay_shell_window_simulate_keys(self.0.as_ptr(), steps.as_ptr()) }
     }
 
     /// The window's opacity: a new one is held clear until its content has drawn.

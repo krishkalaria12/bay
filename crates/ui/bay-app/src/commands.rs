@@ -181,6 +181,8 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return crate::diagnostics::copy_last(cx);
     }
     crate::diagnostics::command(command);
+    // The harness's trace hears which command a key or menu ran (the shortcut sweep reads it).
+    crate::sidebar::dev::record(|| serde_json::json!({ "kind": "command", "id": id }));
     if command == "toolTour" {
         return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
     }

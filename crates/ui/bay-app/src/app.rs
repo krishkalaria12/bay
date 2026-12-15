@@ -2570,6 +2570,7 @@ impl Shell {
         let mut hover: Option<String> = None;
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
+        let mut native_keys: Option<String> = None;
         let mut mouse_in_settings = false;
         let mut mouse_window = None;
         let mut keys_in_settings = false;
@@ -2685,6 +2686,26 @@ impl Shell {
                     }
                     // Mouse events sent to the focused window alone: `{"app": "mouse", "steps": [{"type": "down",
                     // "x": 100, "y": 200}, …]}` (points from its content's top-left).
+                    // Key presses as the Mac's keyboard sends them, through its menus and native views too (unlike
+                    // "keys", which goes straight to GPUI): `{"app": "nativeKeys", "keys": ["cmd-k", "escape"]}` sends
+                    // them to the focused window; without keys, what took each of the last ones.
+                    "nativeKeys" => {
+                        let presses: Vec<serde_json::Value> = command
+                            .get("keys")
+                            .and_then(|k| k.as_array())
+                            .map(|k| k.iter().filter_map(|v| v.as_str()).map(native_press).collect())
+                            .unwrap_or_default();
+                        if command["menu"] == true {
+                            let keys = shell::menu_keys();
+                            return Some(Ok(serde_json::from_str(&keys).unwrap_or_default()));
+                        }
+                        if presses.is_empty() {
+                            let taken = shell::simulated_keys();
+                            return Some(Ok(serde_json::from_str(&taken).unwrap_or_default()));
+                        }
+                        native_keys = Some(serde_json::Value::Array(presses).to_string());
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     "mouse" => {
                         mouse_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
@@ -3016,6 +3037,16 @@ impl Shell {
             });
             mouse = None;
         }
+        if let Some(steps) = native_keys
+            && let Some(open) = self
+                .store
+                .ui
+                .focused_window_id
+                .as_ref()
+                .and_then(|id| self.open.get(id))
+        {
+            open.chrome.simulate_keys(&steps);
+        }
         if let Some(steps) = mouse
             && let Some(open) = mouse_window
                 .as_ref()
@@ -3335,4 +3366,23 @@ pub(crate) fn stop() {
     drop(app);
     REFRESH.with_borrow_mut(|slot| *slot = None);
     KICK.with_borrow_mut(|slot| *slot = None);
+}
+
+/// A GPUI-style key ("cmd-shift-k", "alt-left", "cmd--") as the native key simulator takes it: {key, modifiers}.
+fn native_press(spec: &str) -> serde_json::Value {
+    let (mods, key) = match spec.strip_suffix("--") {
+        Some(rest) => (rest, "-"),
+        None => spec.rsplit_once('-').unwrap_or(("", spec)),
+    };
+    let modifiers: Vec<&str> = mods
+        .split('-')
+        .filter_map(|m| match m {
+            "cmd" => Some("command"),
+            "shift" => Some("shift"),
+            "alt" | "opt" => Some("option"),
+            "ctrl" => Some("control"),
+            _ => None,
+        })
+        .collect();
+    serde_json::json!({ "key": key, "modifiers": modifiers })
 }
