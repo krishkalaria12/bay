@@ -13,7 +13,6 @@ import org.chromium.base.PathUtils;
 import org.chromium.base.library_loader.LibraryLoader;
 import org.chromium.base.library_loader.LibraryProcessType;
 import org.chromium.net.NetworkChangeNotifier;
-import org.chromium.ui.base.ResourceBundle;
 
 /**
  * Process setup the app's {@link Application} must run. Android starts the app's Application class in every process,
@@ -41,8 +40,8 @@ public final class BayEngineApplication {
     public static boolean attachBaseContext(Application application) {
         ContextUtils.initApplicationContext(application);
         boolean child = isEngineChildProcess(application);
-        // Bay draws its own UI in its own languages: the engine's few strings are en-US, in bay_engine.pak.
-        ResourceBundle.setNoAvailableLocalePaks();
+        // Bay draws its own UI in its own languages: the engine's few strings are en-US, in bay_engine.pak. ResourceBundle
+        // reads its locale paks from BuildConfig.LOCALES, which bay/mobile's BUILD.gn leaves empty.
         LibraryLoader.getInstance()
                 .setLibraryProcessType(
                         child ? LibraryProcessType.PROCESS_CHILD : LibraryProcessType.PROCESS_BROWSER);

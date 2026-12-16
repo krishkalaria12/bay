@@ -5,6 +5,7 @@ package org.bay.engine;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.LocaleList;
 import android.util.SparseArray;
 
 import androidx.annotation.Nullable;
@@ -56,7 +57,7 @@ public final class BayEngine {
 
     private BayEngine() {}
 
-    /** The engine's Chromium version, such as 154.0.8037.58. */
+    /** The engine's Chromium version, such as 158.0.8127.108. */
     public static String getVersion() {
         return VersionInfo.getProductVersion();
     }
@@ -159,6 +160,12 @@ public final class BayEngine {
                         cachePath,
                         resourcesPath,
                         requestId);
+    }
+
+    /** The device's languages, most preferred first: BCP 47 tags joined by commas (Accept-Language). */
+    @CalledByNative
+    private static String getDefaultLocaleList() {
+        return LocaleList.getDefault().toLanguageTags();
     }
 
     @CalledByNative
