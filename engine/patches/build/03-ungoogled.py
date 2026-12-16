@@ -5,7 +5,7 @@ Reproduces the patch set this build ships (logs/ungoogled-final.tsv; the
 each exception is explained in the patch list's header):
   - SKIP: not applied, with the reason;
   - PARTIAL_EXCLUDE: applied without the listed files (git apply --exclude);
-  - PARTIAL_FUZZY: applied with `patch`, dropping the hunk CEF already covers;
+  - DROP_HUNK: applied without the one hunk CEF already covers;
   - FIXUPS: small edits after the series (CEF build requirements);
   - CONTEXT: a hunk whose context assumes a skipped patch, given the context the tree has;
   - everything else: `git apply` exactly, falling back to `patch -F2`.
@@ -16,6 +16,7 @@ Usage: 03-ungoogled.py [--dry-run]
 import hashlib
 import pathlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -90,10 +91,17 @@ CONTEXT = {
         '-        external>\n'
         '-    </cr-link-row>\n'
         '     ${this.showDisableSafebrowsingDialog_ ? html`\n'
-        '       <settings-simple-confirmation-dialog\n'),
+        '       <settings-simple-confirmation-dialog\n'
+        '           title-text="$i18n{safeBrowsingDisableDialog}"\n'),
 }
-PARTIAL_FUZZY = {
-    'core/ungoogled-chromium/disable-gcm.patch': 'GCMClientImpl::Start hunk (CEF already stubs Start)',
+# CEF's components_gcm_disable.patch already stubs GCMClientImpl::Start, so upstream's hunk emptying it cannot
+# apply. Dropped from the patch text rather than read back from `patch`'s rejects, which GNU and macOS report
+# differently. Keyed by SHA-256 like CONTEXT.
+DROP_HUNK = {
+    'core/ungoogled-chromium/disable-gcm.patch': (
+        'a8bf37e28cf71d996e0ebd4ed811f8e9f77384a566a048df8d18a8b80d96608e',
+        ' void GCMClientImpl::Start(StartMode start_mode) {\n',
+        'GCMClientImpl::Start hunk (CEF already stubs Start)'),
 }
 # Small edits after the series: (file, old text, new text).
 FIXUPS = [
@@ -137,26 +145,36 @@ def run(cmd):
     return subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
 
 
-def with_context(rel, path, scratch):
-    """The patch to apply for `rel`: upstream's, or a copy with CONTEXT's hunk."""
-    if rel not in CONTEXT:
+def adjusted(rel, path, scratch):
+    """The patch to apply for `rel`: upstream's, or a copy with CONTEXT's hunk or without DROP_HUNK's."""
+    entry = CONTEXT.get(rel) or DROP_HUNK.get(rel)
+    if entry is None:
         return path
-    digest, old, new = CONTEXT[rel]
     data = pathlib.Path(path).read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
-        sys.exit(f'{rel} changed upstream; recheck its CONTEXT entry')
+    if hashlib.sha256(data).hexdigest() != entry[0]:
+        sys.exit(f'{rel} changed upstream; recheck its {"CONTEXT" if rel in CONTEXT else "DROP_HUNK"} entry')
     text = data.decode()
-    assert text.count(old) == 1, f'CONTEXT hunk missing in {rel}'
-    adjusted = pathlib.Path(scratch) / pathlib.Path(rel).name
-    adjusted.write_text(text.replace(old, new, 1))
-    return str(adjusted)
+    if rel in CONTEXT:
+        _, old, new = entry
+        assert text.count(old) == 1, f'CONTEXT hunk missing in {rel}'
+        text = text.replace(old, new, 1)
+    else:
+        # A hunk runs from its @@ line to the next @@ or file header.
+        parts = re.split(r'(?m)^(?=@@ |--- )', text)
+        hunks = [i for i, part in enumerate(parts) if part.startswith('@@ ') and entry[1] in part]
+        assert len(hunks) == 1, f'DROP_HUNK hunk missing in {rel}'
+        del parts[hunks[0]]
+        text = ''.join(parts)
+    out = pathlib.Path(scratch) / pathlib.Path(rel).name
+    out.write_text(text)
+    return str(out)
 
 
 scratch_directory = tempfile.TemporaryDirectory(prefix='bay-ungoogled-')
 scratch = scratch_directory.name
 rows = []
 for base, rel in series():
-    path = with_context(rel, str(base / rel), scratch)
+    path = adjusted(rel, str(base / rel), scratch)
     if rel in SKIP:
         rows.append((rel, 'skipped', SKIP[rel]))
         continue
@@ -167,32 +185,17 @@ for base, rel in series():
             run(['git', 'apply', '-p1', *excl, path]).check_returncode()
         rows.append((rel, 'partial' if ok else 'FAILED', 'without ' + ', '.join(PARTIAL_EXCLUDE[rel])))
         continue
-    if rel in PARTIAL_FUZZY:
-        result = run(['patch', '-p1', '-F2', '--dry-run', '--forward', '-i', path])
-        # The CEF-stubbed Start hunk is the only accepted reject. Never hide
-        # additional conflicts as a successful partial application.
-        rejects = [line for line in result.stdout.splitlines() if 'FAILED at' in line]
-        expected = len(rejects) == 1 and 'Hunk #1 FAILED at' in rejects[0]
-        if result.returncode != 0 and not expected:
-            rows.append((rel, 'FAILED', result.stdout + result.stderr))
-            continue
-        if not dry:
-            applied = run(['patch', '-p1', '-F2', '--forward', '--no-backup-if-mismatch', '-r', '-', '-i', path])
-            if applied.returncode not in ((0, 1) if expected else (0,)):
-                rows.append((rel, 'FAILED', applied.stdout + applied.stderr))
-                continue
-        rows.append((rel, 'partial', 'dropped: ' + PARTIAL_FUZZY[rel] if expected else 'applied exactly'))
-        continue
+    status = ('partial', 'dropped: ' + DROP_HUNK[rel][2]) if rel in DROP_HUNK else None
     if run(['git', 'apply', '--check', '-p1', path]).returncode == 0:
         if not dry:
             run(['git', 'apply', '-p1', path]).check_returncode()
-        rows.append((rel, 'applied', 'exact'))
+        rows.append((rel, *(status or ('applied', 'exact'))))
         continue
     p = run(['patch', '-p1', '-F2', '--dry-run', '--forward', '-i', path])
     if p.returncode == 0:
         if not dry:
             run(['patch', '-p1', '-F2', '--forward', '--no-backup-if-mismatch', '-i', path]).check_returncode()
-        rows.append((rel, 'applied', 'with fuzz/offset'))
+        rows.append((rel, *(status or ('applied', 'with fuzz/offset'))))
         continue
     detail = [l for l in (p.stdout + p.stderr).splitlines() if 'failed' in l.lower() or 'No such' in l]
     rows.append((rel, 'FAILED', ' | '.join(detail)[:500]))
