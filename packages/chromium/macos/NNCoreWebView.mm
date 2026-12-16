@@ -1510,6 +1510,11 @@ const char kPageReportsKey = 0;
     NSString *state = Text(dict, @"state", 8);
     if ([@[ @"down", @"up", @"top" ] containsObject:state ?: @""])
       [self emit:@"pageMessage" payload:@{@"kind" : @"scroll", @"data" : @{@"state" : state}}];
+  } else if ([kind isEqualToString:@"httpForbidden"] && main && dict) {
+    // A hint for a user action only. Never navigate to an address supplied by a script.
+    NSString *url = tab.url;
+    if (url.length && [url isEqualToString:Text(dict, @"url", 8192)])
+      [self emit:@"httpForbidden" payload:@{@"url" : url}];
   } else if ([kind isEqualToString:@"drm"] && dict) {
     // Protected video Chromium can't play (page_script.js › Protected video): the app offers WebKit.
     [self emit:@"pageMessage" payload:@{@"kind" : @"drm", @"data" : @{@"keySystem" : Text(dict, @"keySystem", 64) ?: @"", @"main" : @(main)}}];

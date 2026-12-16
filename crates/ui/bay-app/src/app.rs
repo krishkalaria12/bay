@@ -3165,6 +3165,7 @@ fn pane_report(event: &PageEvent) -> bool {
     match event {
         PageEvent::Progress(_)
         | PageEvent::Status(_)
+        | PageEvent::HttpForbidden(_)
         | PageEvent::ContentBlocked { .. }
         | PageEvent::Fullscreen(_)
         | PageEvent::Unresponsive(_) => true,
