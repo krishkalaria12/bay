@@ -34,11 +34,17 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
         "windows_opened": "number",
+        "dock_windows_selected": "number",
+        "dock_show_all": "number",
+        "dock_pins_repaired": "number",
+        "top_edge_move_requests": "number",
+        "http_forbidden_retries": "number",
+        "http_forbidden_engine_switches": "number",
         "spaces_opened": "number",
         "tabs_closed": "number",
         "tabs_pinned": "number",
@@ -109,6 +115,15 @@
         "sync_enabled": "number",
         "sync_disabled": "number",
         "sidebar_drops": "number"
+      }
+    },
+    "setup_choices": {
+      "group": "Usage",
+      "line": "Whether you chose sidebar tabs, system appearance and a seven-day check-in during setup.",
+      "fields": {
+        "sidebar": "boolean",
+        "system_appearance": "boolean",
+        "check_in": "boolean"
       }
     },
     "settings_snapshot": {

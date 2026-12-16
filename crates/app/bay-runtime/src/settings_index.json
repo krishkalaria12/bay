@@ -126,6 +126,12 @@
     "words": "dark websites dark pages force dark dark reader night mode invert darken web content color scheme"
   },
   {
+    "id": "appearance.dockWindowCount",
+    "pane": "appearance",
+    "title": "Show window count on the Dock icon",
+    "words": "badge mac windows minimized"
+  },
+  {
     "id": "appearance.density",
     "pane": "appearance",
     "title": "Density",

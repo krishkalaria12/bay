@@ -49,6 +49,14 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         return;
     }
     match outcome {
+        SetupChoices {
+            sidebar,
+            system_appearance,
+            check_in,
+        } => telemetry::record(
+            "setup_choices",
+            json!({"sidebar":sidebar, "system_appearance":system_appearance, "check_in":check_in}),
+        ),
         ExtensionInstalled { unpacked, success } => {
             if !success {
                 hit("extension_install_failed");

@@ -1510,6 +1510,14 @@
 
   send("hello", { top: isTop, url });
 
+  // A server's 403 is a committed document, so Chromium won't report a load error.
+  // Read the navigation entry before page code runs. Leave verification pages in place.
+  if (isTop && performance.getEntriesByType("navigation")[0]?.responseStatus === 403) {
+    addEventListener("pageshow", (event) => {
+      if (event.isTrusted) send("httpForbidden", { url });
+    });
+  }
+
   const receive = (kind, json) => {
     const handler = handlers[kind];
 

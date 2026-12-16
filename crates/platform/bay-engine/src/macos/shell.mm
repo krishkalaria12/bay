@@ -132,8 +132,9 @@ extern "C" NSMenu *BayShellDockMenu(void) {
     any = YES;
     shown |= window.isVisible && !window.isMiniaturized;
   }
-  NSMenu *menu = [[NSMenu alloc] init];
+  NSMenu *menu = [BayDockMenu menu];
   if (any) {
+    [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:shown ? @"Hide All Little Bay Windows" : @"Show All Little Bay Windows"
                                                action:@selector(toggle:) keyEquivalent:@""];
     item.target = BayLittleDockTarget.shared;

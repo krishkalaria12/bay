@@ -47,6 +47,7 @@
   "bookmarksBar": "never",
   "hideBookmarksBarImport": false,
   "appearance": "auto",
+  "dockWindowCount": false,
   "adaptiveDarkMode": false,
   "adaptiveDarkModeSites": {},
   "density": "comfortable",
