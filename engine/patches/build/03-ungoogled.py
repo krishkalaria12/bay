@@ -125,6 +125,10 @@ FIXUPS = [
      '        screen_ai_binary_path.value());\n  }\n',
      '        screen_ai_binary_path.value());\n  }\n'
      '#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)\n'),
+    # remove-uneeded-ui drops the password leak toggle from security_page.html; the WebUI lint fails on the element
+    # map entry left behind (upstream removes it in a Safe Browsing patch skipped above, SB).
+    ('chrome/browser/resources/settings/privacy_page/security/security_page.ts',
+     '    passwordsLeakToggle: SettingsToggleButtonElement,\n', ''),
     ('chrome/browser/chrome_content_browser_client.cc',
      '#include "services/network/public/cpp/web_sandbox_flags.h"\n',
      '#include "services/network/public/cpp/web_sandbox_flags.h"\n'
@@ -204,7 +208,9 @@ if not dry:
     for rel, old, new in FIXUPS:
         f = SRC / rel
         s = f.read_text()
-        if new not in s:
+        # Still to do: an insertion's text is missing, or a removal's text is still there.
+        pending = (new not in s) if new else (old in s)
+        if pending:
             assert s.count(old) == 1, f'fixup anchor missing in {rel}'
             f.write_text(s.replace(old, new, 1))
 
