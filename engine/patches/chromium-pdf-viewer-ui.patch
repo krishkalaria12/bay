@@ -2270,3 +2270,22 @@ index ee7e1e52a..69fadd432 100644
    }
  
    DCHECK(!image_data.isNull());
+diff --git a/extensions/browser/mime_handler/mime_handler_page.cc b/extensions/browser/mime_handler/mime_handler_page.cc
+index 43822cb9a..cca31ccf0 100644
+--- a/extensions/browser/mime_handler/mime_handler_page.cc
++++ b/extensions/browser/mime_handler/mime_handler_page.cc
+@@ -59,6 +59,14 @@ std::string CreateTemplateMimeHandlerPage(const GURL& resource_url,
+                                        SkColorGetR(color), SkColorGetG(color),
+                                        SkColorGetB(color));
+     }
++    // Bay: the PDF viewer's page colour while it loads, light and dark
++    // (chrome/browser/resources/pdf/elements/shared_vars.css
++    // --bay-pdf-background).
++    if (mime_type == "application/pdf") {
++      maybe_color =
++          "color-scheme:light dark;"
++          "background-color:light-dark(rgb(255,255,255),rgb(30,30,31));";
++    }
+ 
+     return base::ReplaceStringPlaceholders(
+         html, {maybe_color, internal_id, mime_type, internal_id},
