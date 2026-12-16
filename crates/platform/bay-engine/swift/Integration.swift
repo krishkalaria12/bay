@@ -12,7 +12,7 @@ public final class BayScripting: NSObject {
 func registerIntegrationServices() {
   MacServices.on("integration.start") { _, reply in
     ShellScripting.send = { MacServices.emit("integration.command", $0) }
-    reply(true)
+    reply(["dockRepaired": !TestInstance.isOne && DockTile.update(add: false)])
   }
   MacServices.on("integration.publish") { args, reply in
     let scripts = args["scripts"] as? [String: Any] ?? [:]

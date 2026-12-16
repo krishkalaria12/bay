@@ -29,7 +29,7 @@ func registerOnboardingServices() {
   }
   MacServices.on("onboarding.system") { args, reply in
     guard !OnboardingServices.testing else { return reply(["inDock": false]) }
-    if args["addDock"] as? Bool == true { _ = DockTile.add() }
+    if args["addDock"] as? Bool == true { _ = DockTile.update(add: true) }
     reply(["inDock": DockTile.isInDock])
   }
 }

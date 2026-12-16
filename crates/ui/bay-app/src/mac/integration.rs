@@ -17,7 +17,11 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    services::call("integration.start", &json!({}), |_| {});
+    services::call("integration.start", &json!({}), |result| {
+        if result["dockRepaired"] == true {
+            crate::diagnostics::hit("dock_pins_repaired");
+        }
+    });
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
     services::subscribe("integration", move |name, payload| {
