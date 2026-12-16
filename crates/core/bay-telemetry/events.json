@@ -117,6 +117,15 @@
         "sidebar_drops": "number"
       }
     },
+    "setup_choices": {
+      "group": "Usage",
+      "line": "Whether you chose sidebar tabs, system appearance and a seven-day check-in during setup.",
+      "fields": {
+        "sidebar": "boolean",
+        "system_appearance": "boolean",
+        "check_in": "boolean"
+      }
+    },
     "settings_snapshot": {
       "group": "Usage",
       "line": "Daily counts of spaces, windows and tabs.",
