@@ -1280,6 +1280,11 @@ impl Render for BrowserWindow {
         } else {
             layout::CARD_TOP
         };
+        let drag_gap = if fullscreen_page || small || caption_bar {
+            0.
+        } else {
+            layout::top_drag_gap(tab_layout_top, w_sidebar_open, address_in_sidebar)
+        };
         let (top, bottom, end) = if fullscreen_page {
             (0., 0., 0.)
         } else if small {
@@ -1295,7 +1300,7 @@ impl Render for BrowserWindow {
         } else if caption_bar {
             (caption_bar_height, layout::CARD_INSET, layout::CARD_INSET)
         } else {
-            (layout::CARD_TOP, layout::CARD_INSET, layout::CARD_INSET)
+            (drag_gap, layout::CARD_INSET, layout::CARD_INSET)
         };
         let caption_buttons = (!fullscreen_page)
             .then(|| {
@@ -1572,53 +1577,25 @@ impl Render for BrowserWindow {
             .child(content)
             .children(strip)
             .children(little_bay_bar)
-            // No sidebar to move the window by: the gap over the page does.
-            .when(
-                !sidebar_open && !fullscreen_page && !tab_layout_top,
-                |root| {
-                    root.child(
-                        div()
-                            .id("drag-top")
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(layout::CARD_TOP))
-                            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                                if event.click_count == 2 {
-                                    window.zoom_window();
-                                } else {
-                                    window.start_window_move();
-                                }
-                            })
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                crate::platform::caption::on_titlebar_right_click,
-                            ),
-                    )
-                },
-            )
-            .when(caption_bar, |root| {
+            // Use only the space above the page, leaving the sidebar header to its own controls.
+            .when(caption_bar || drag_gap > 0., |root| {
                 root.child(
                     div()
-                        .id("caption-drag-bar")
+                        .id(if caption_bar {
+                            "caption-drag-bar"
+                        } else {
+                            "drag-top"
+                        })
                         .absolute()
                         .top_0()
-                        .h(px(caption_bar_height))
-                        .left(px(if sidebar_open && !right {
-                            sidebar_width
-                        } else {
-                            0.
-                        }))
-                        .right(px(if sidebar_open && right {
-                            sidebar_width
-                        } else {
-                            0.
-                        }))
+                        .h(px(top))
+                        .left(px(if right { 0. } else { shown_width }))
+                        .right(px(if right { shown_width } else { 0. }))
                         .on_mouse_down(MouseButton::Left, |event, window, _| {
                             if event.click_count == 2 {
                                 window.zoom_window();
                             } else {
+                                crate::diagnostics::hit("top_edge_move_requests");
                                 window.start_window_move();
                             }
                         })

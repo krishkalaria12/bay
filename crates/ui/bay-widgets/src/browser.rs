@@ -16,6 +16,36 @@ pub mod layout {
     pub const CARD_RADIUS: f32 = 10.;
     /// The top tab strip's height, and the card's inset under it (window/constants.ts).
     pub const TOP_STRIP_HEIGHT: f32 = 42.;
+
+    /// Reserve the same space we hit-test. A visible tab strip handles its own drags.
+    pub fn top_drag_gap(top_tabs: bool, sidebar_open: bool, address_in_sidebar: bool) -> f32 {
+        if top_tabs && sidebar_open {
+            0.
+        } else if cfg!(target_os = "macos") && address_in_sidebar {
+            // Without a toolbar the gap is the only grip above the web view.
+            12.
+        } else {
+            CARD_TOP
+        }
+    }
+
+    #[test]
+    fn only_a_visible_tab_strip_replaces_the_top_grip() {
+        for open in [false, true] {
+            let gap = top_drag_gap(false, open, true);
+            assert_eq!(
+                gap,
+                if cfg!(target_os = "macos") {
+                    12.
+                } else {
+                    CARD_TOP
+                }
+            );
+            assert_eq!(top_drag_gap(false, open, false), CARD_TOP);
+        }
+        assert_eq!(top_drag_gap(true, false, false), CARD_TOP);
+        assert_eq!(top_drag_gap(true, true, false), 0.);
+    }
 }
 
 /// Empty drag preview for controls that move in place.
