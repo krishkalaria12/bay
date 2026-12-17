@@ -1383,7 +1383,7 @@ impl Render for BrowserWindow {
         let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
             let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
             let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-            self.library_swipe_area(slide, library.open, cx)
+            self.sidebar_swipe_area(slide, library.open, cx)
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
@@ -1418,7 +1418,7 @@ impl Render for BrowserWindow {
             } else {
                 let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-                self.library_swipe_area(slide, library.open, cx)
+                self.sidebar_swipe_area(slide, library.open, cx)
             }
         });
         // Sidebar layout can start a fold after the earlier motion step.

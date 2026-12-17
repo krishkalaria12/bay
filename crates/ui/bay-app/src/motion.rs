@@ -177,8 +177,14 @@ impl crate::window::BrowserWindow {
         let now = now();
         match event.gesture_phase {
             ScrollPhase::MayBegin | ScrollPhase::Began => {
+                // New fingers while the last swipe still holds the pages: its end never came, so they go home
+                // instead of staying where it left them.
+                if self.motion.travel.take().is_some() || self.motion.pager.tracking() {
+                    self.motion.pager.release(now, true);
+                    crate::diagnostics::hit("space_swipes_recovered");
+                    cx.notify();
+                }
                 self.motion.pending = Some((dx, dy));
-                self.motion.travel = None;
             }
             ScrollPhase::Changed | ScrollPhase::Stationary => {
                 if let Some(travel) = self.motion.travel.as_mut() {
@@ -335,21 +341,25 @@ impl crate::window::BrowserWindow {
         }
     }
 
-    /// The Library in the sidebar, taking two fingers toward the first space.
-    pub fn library_swipe_area(
+    /// The sidebar's slot, taking two fingers between spaces and to and from the Library. It holds still while the
+    /// pages move: a swipe toward the Library slides the tabs out from under the pointer, and a listener on them
+    /// stopped hearing the fingers there, leaving the pages stuck halfway.
+    pub fn sidebar_swipe_area(
         &self,
         slide: gpui::AnyElement,
         open: bool,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div};
-        if !open && self.motion.library_travel.is_none() {
-            return slide;
-        }
+        let library = open || self.motion.library_travel.is_some();
         div()
-            .id("sidebar-library-swipe")
+            .id("sidebar-swipe")
             .size_full()
-            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                if !library {
+                    this.swipe(event, cx);
+                    return;
+                }
                 if this.library_scroll(event, cx) {
                     cx.stop_propagation();
                 }
