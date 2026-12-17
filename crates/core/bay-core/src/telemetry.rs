@@ -10,6 +10,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// The host can only send a fixed action from a non-private context.
+#[derive(Debug, Clone, Copy, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserAction {
+    FindCase,
+    FindWord,
+    FindBoth,
+    FindDefault,
+    ReadingResumed,
+    RepairReload,
+    RepairBlocker,
+    RepairBoost,
+    RepairPermissions,
+    RepairDisplay,
+    RepairClear,
+    DownloadActive,
+    DownloadOpen,
+    DownloadAgain,
+    DownloadCancel,
+    SelectionOpen,
+    SelectionPreview,
+    EditUndone,
+}
+
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum PhoneFault {
     IosCrash,
@@ -229,6 +253,35 @@ impl PhoneTelemetry {
         }
     }
 
+    pub fn browser_action(&self, action: BrowserAction, now_ms: i64) {
+        let mut state = self.lock();
+        if !state.client.saved.sharing {
+            return;
+        }
+        let now = now_ms as f64;
+        state.client.record(
+            "browser_action",
+            json!({"action": action}),
+            random_id(now),
+            now,
+        );
+    }
+
+    /// Count only normal tabs actually recovered by Undo. The host supplies no page data.
+    pub fn tabs_reopened(&self, count: u32, now_ms: i64) {
+        let mut state = self.lock();
+        if count == 0 || !state.client.saved.sharing {
+            return;
+        }
+        let now = now_ms as f64;
+        state.client.record(
+            "usage_counts",
+            json!({"tabs_reopened": count}),
+            random_id(now),
+            now,
+        );
+    }
+
     /// Called on foreground entry and every half minute while active. Never hold the lock
     /// across HTTP. An opt-out may invalidate a delivery before its response comes back.
     pub async fn tick(&self, http: Arc<dyn HttpClient>, now_ms: i64) {
@@ -319,6 +372,35 @@ mod tests {
                     && !body.contains("23.4")
             );
         }
+    }
+
+    #[test]
+    fn browser_actions_require_consent_and_use_the_registered_enum() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        phone.browser_action(BrowserAction::SelectionOpen, START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.browser_action(BrowserAction::SelectionOpen, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 1);
+        assert!(!phone.set_sharing(false, START + 4));
+        phone.browser_action(BrowserAction::RepairDisplay, START + 5);
+        assert_eq!(phone.lock().client.queued(), 0);
+    }
+
+    #[test]
+    fn tab_undo_counts_only_successful_restores_with_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Android, true);
+        phone.tabs_reopened(2, START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.tabs_reopened(0, START + 3);
+        assert_eq!(phone.lock().client.queued(), before);
+        phone.tabs_reopened(2, START + 4);
+        assert_eq!(phone.lock().client.queued(), before + 1);
     }
 
     #[test]

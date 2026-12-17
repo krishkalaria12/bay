@@ -32,9 +32,35 @@
         "duration_minutes": "number"
       }
     },
+    "browser_action": {
+      "group": "Usage",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, open or preview a selected address or undo a tab edit.",
+      "fields": {
+        "action": [
+          "find_case",
+          "find_word",
+          "find_both",
+          "find_default",
+          "reading_resumed",
+          "repair_reload",
+          "repair_blocker",
+          "repair_boost",
+          "repair_permissions",
+          "repair_display",
+          "repair_clear",
+          "download_active",
+          "download_open",
+          "download_again",
+          "download_cancel",
+          "selection_open",
+          "selection_preview",
+          "edit_undone"
+        ]
+      }
+    },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",

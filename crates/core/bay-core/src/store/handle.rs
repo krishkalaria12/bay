@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::Action;
 use super::bookmarks::{
     BOOKMARKS_ROOT, BookmarkFolderChoice, BookmarkListing, bookmark_folders, bookmark_listing,
     bookmark_of, empty_bookmarks, folder_children, is_bookmarked,
@@ -22,7 +21,21 @@ use super::model::{
 };
 use super::parse::parse_browser_data;
 use super::types::*;
+use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
+
+/// Engines supply serialized URLs. Only fragments are local to the browser.
+/// Keep the query (including its order and signatures) byte-for-byte intact.
+pub fn download_url(address: &str) -> Option<&str> {
+    let url = url::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(address.split('#').next().unwrap_or_default())
+}
 
 /// The saved browsing state, in the app's documents.
 pub const STATE_FILE: &str = "browser.json";
@@ -57,6 +70,9 @@ pub enum StoreError {
 }
 
 struct State {
+    // Only the latest toast can undo a close. The store never owns the closed pages.
+    latest_close: std::sync::Weak<TabClose>,
+    latest_edit: std::sync::Weak<TabEdit>,
     data: BrowserData,
     revision: u64,
     saved_revision: u64,
@@ -137,6 +153,14 @@ fn save_if_changed(state: &Mutex<State>, file: &Path) -> Result<(), StoreError> 
 }
 
 impl BrowserStore {
+    fn changed(&self, revision: u64) {
+        let _ = lock(&self.saver).send(());
+        let observers = lock(&self.observers).clone();
+        for observer in observers {
+            observer.changed(revision);
+        }
+    }
+
     /// The whole state, for the core's own readers (sync's adapters).
     pub(crate) fn snapshot(&self) -> BrowserData {
         lock(&self.state).data.clone()
@@ -156,6 +180,8 @@ impl BrowserStore {
         );
         let (data, outcome) = load(&file, &fallback);
         let state = Arc::new(Mutex::new(State {
+            latest_close: Default::default(),
+            latest_edit: Default::default(),
             data,
             revision: 0,
             saved_revision: 0,
@@ -200,16 +226,96 @@ impl BrowserStore {
             let Some(next) = reduce(&state.data, &action) else {
                 return false;
             };
+            if state
+                .latest_close
+                .upgrade()
+                .is_some_and(|close| close.invalidated_by(&action))
+            {
+                state.latest_close = Default::default();
+            }
             state.data = next;
             state.revision += 1;
             state.revision
         };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
+        self.changed(revision);
         true
+    }
+
+    /// Apply a supported edit and retain its inverse only for the lifetime of the Undo toast.
+    pub fn edit_tabs(&self, action: Action) -> Option<Arc<TabEdit>> {
+        let (edit, revision) = {
+            let mut state = lock(&self.state);
+            let edit = Arc::new(TabEdit::apply(&mut state.data, &action)?);
+            state.latest_close = Default::default();
+            state.latest_edit = Arc::downgrade(&edit);
+            state.revision += 1;
+            (edit, state.revision)
+        };
+        self.changed(revision);
+        Some(edit)
+    }
+
+    pub fn undo_tab_edit(&self, edit: Arc<TabEdit>) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            if !state.latest_edit.ptr_eq(&Arc::downgrade(&edit)) {
+                return false;
+            }
+            state.latest_edit = Default::default();
+            if !edit.restore(&mut state.data) {
+                return false;
+            }
+            state.revision += 1;
+            state.revision
+        };
+        self.changed(revision);
+        true
+    }
+
+    /// Close one Space’s cards together. Only normal pages produce an Undo handle.
+    pub fn close_tabs(
+        &self,
+        ids: Vec<String>,
+        fallback: BrowserTab,
+        archive: bool,
+        now: i64,
+    ) -> Option<Arc<TabClose>> {
+        let (close, revision) = {
+            let mut state = lock(&self.state);
+            let close = Arc::new(TabClose::apply(
+                &mut state.data,
+                &ids,
+                fallback,
+                archive,
+                now,
+            )?);
+            // Blank and private closes don't replace the current Undo toast.
+            if close.count() > 0 {
+                state.latest_close = Arc::downgrade(&close);
+                state.latest_edit = Default::default();
+            }
+            state.revision += 1;
+            (close, state.revision)
+        };
+        self.changed(revision);
+        (close.count() > 0).then_some(close)
+    }
+
+    /// Restore the original session keys in one change. A stale Undo is a no-op.
+    pub fn undo_close(&self, close: Arc<TabClose>) -> u32 {
+        let revision = {
+            let mut state = lock(&self.state);
+            if !state.latest_close.ptr_eq(&Arc::downgrade(&close))
+                || !close.restore(&mut state.data)
+            {
+                return 0;
+            }
+            state.latest_close = Default::default();
+            state.revision += 1;
+            state.revision
+        };
+        self.changed(revision);
+        close.count()
     }
 
     /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
@@ -219,6 +325,8 @@ impl BrowserStore {
             let mut state = lock(&self.state);
             let mut preferences = state.data.preferences.clone();
             preferences.hidden_elements.clear();
+            state.latest_close = Default::default();
+            state.latest_edit = Default::default();
             state.data = initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
@@ -226,11 +334,7 @@ impl BrowserStore {
             state.revision += 1;
             state.revision
         };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
+        self.changed(revision);
     }
 
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.
@@ -369,6 +473,37 @@ impl BrowserStore {
     /// Newest first.
     pub fn downloads(&self) -> Vec<DownloadItem> {
         lock(&self.state).data.downloads.clone()
+    }
+
+    /// Active transfers first, then saved copies newest first. The host verifies
+    /// each file (including MediaStore URIs and relocated iOS containers).
+    pub fn download_matches(
+        &self,
+        address: String,
+        profile: String,
+        is_private: bool,
+    ) -> Vec<DownloadItem> {
+        let Some(key) = download_url(&address) else {
+            return vec![];
+        };
+        if profile.is_empty() {
+            return vec![];
+        }
+        let mut matches: Vec<_> = lock(&self.state)
+            .data
+            .downloads
+            .iter()
+            .filter(|item| {
+                item.private == is_private
+                    && item.profile.as_ref() == Some(&profile)
+                    && (item.state == DownloadState::Downloading
+                        || (item.state == DownloadState::Finished && item.path.is_some()))
+                    && download_url(&item.url) == Some(key)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by_key(|item| item.state != DownloadState::Downloading);
+        matches
     }
 
     pub fn preferences(&self) -> BrowserPreferences {
@@ -581,6 +716,73 @@ mod tests {
 
     fn tab(id: &str, url: &str) -> BrowserTab {
         create_tab(id, 10, url, false, PERSONAL_SPACE_ID)
+    }
+
+    #[test]
+    fn downloads_match_only_repeatable_requests_in_the_same_session() {
+        use super::super::model::{DownloadEvent, DownloadEventState};
+        let dir = temp_dir("download-matches");
+        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
+        let address = "https://example.org/file?key=a";
+        let send = |id: &str, state: DownloadEventState, profile: Option<&str>, private| {
+            store.dispatch(Action::Download {
+                update: DownloadEvent {
+                    id: id.into(),
+                    state,
+                    url: address.into(),
+                    filename: "file".into(),
+                    received: 0,
+                    total: 5,
+                    private,
+                    profile: profile.map(str::to_owned),
+                    path: Some("file:///Downloads/file".into()),
+                    error: None,
+                    waiting: None,
+                },
+                now: 10,
+            });
+        };
+        let matches = |url: &str, private| {
+            store
+                .download_matches(url.into(), "one".into(), private)
+                .into_iter()
+                .map(|d| d.id)
+                .collect::<Vec<_>>()
+        };
+        send("live", DownloadEventState::Started, Some("one"), false);
+        send("saved", DownloadEventState::Finished, Some("one"), false);
+        send("incognito", DownloadEventState::Started, Some("one"), true);
+        send("other", DownloadEventState::Finished, Some("two"), false);
+        send("post", DownloadEventState::Started, None, false);
+        send("failed", DownloadEventState::Failed, Some("one"), false);
+        assert_eq!(
+            matches(&format!("{address}#page=3"), false),
+            ["live", "saved"]
+        );
+        assert_eq!(matches(address, true), ["incognito"]);
+        assert!(matches("https://example.org/file?key=b", false).is_empty());
+        send("live", DownloadEventState::Cancelled, None, false);
+        assert_eq!(matches(address, false), ["saved"]);
+        for url in [
+            "data:foo",
+            "blob:https://example.org/file",
+            "file:///file",
+            "https://user@example.org/a",
+        ] {
+            assert_eq!(download_url(url), None);
+        }
+        store.flush().unwrap();
+        let reopened = BrowserStore::open(dir.to_string_lossy().into(), "next".into(), 12);
+        assert_eq!(
+            reopened.download_matches(address.into(), "one".into(), false)[0].id,
+            "saved"
+        );
+        assert!(
+            reopened
+                .download_matches(address.into(), "one".into(), true)
+                .is_empty()
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import UIKit
 @MainActor
 final class AppModel: ObservableObject {
   let store: BrowserStore
+  let reading: ReadingProgress
   /// Fetches sites' icons from the sites themselves into the documents folder; `favicons` lists what it has kept.
   let iconFetcher: Favicons
   let sync: PhoneSync
@@ -63,6 +64,7 @@ final class AppModel: ObservableObject {
 
   init(barTitle: String) {
     let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
+    reading = ReadingProgress(documentsDir: documents)
     crashLog = CrashLog(documentsDir: documents)
     telemetry = PhoneTelemetry(
       documentsDir: documents, platform: .ios,
@@ -104,9 +106,37 @@ final class AppModel: ObservableObject {
   /// The model follows the change at once, so the code that dispatched it reads the new state: the store's own notice
   /// comes a turn later.
   func dispatch(_ action: Action) -> Bool {
+    if case .clearHistory(let spaceId) = action { reading.clearSpace(space: spaceId) }
     let changed = store.dispatch(action: action)
     if changed { refresh() }
     return changed
+  }
+
+  func editTabs(_ action: Action) -> TabEdit? {
+    guard let edit = store.editTabs(action: action) else { return nil }
+    refresh()
+    return edit
+  }
+
+  func undoTabEdit(_ edit: TabEdit) {
+    guard store.undoTabEdit(edit: edit) else { return }
+    refresh()
+    if tabs.first(where: { $0.id == activeTabId })?.private == false {
+      telemetry.browserAction(action: .editUndone, nowMs: Self.now())
+    }
+  }
+
+  func closeTabs(_ ids: [String], fallback: BrowserTab, archive: Bool) -> TabClose? {
+    let close = store.closeTabs(ids: ids, fallback: fallback, archive: archive, now: Self.now())
+    refresh()
+    return close
+  }
+
+  func undoClose(_ close: TabClose) {
+    let count = store.undoClose(close: close)
+    guard count > 0 else { return }
+    refresh()
+    telemetry.tabsReopened(count: count, nowMs: Self.now())
   }
 
   /// Follows a link's redirects without opening it, as the link menu will.

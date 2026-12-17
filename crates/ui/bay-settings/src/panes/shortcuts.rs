@@ -250,12 +250,16 @@ fn action_row(
         record,
         clear,
     ));
-    rich_row(
-        theme,
-        SharedString::from(item.title.clone()),
-        text.map(|t| description(theme, t, clash.then_some(WARNING))),
-        controls,
-    )
+    div()
+        .relative()
+        .child(crate::controls::probe(format!("row-shortcut-{}", item.id)))
+        .child(rich_row(
+            theme,
+            SharedString::from(item.title.clone()),
+            text.map(|t| description(theme, t, clash.then_some(WARNING))),
+            controls,
+        ))
+        .into_any_element()
 }
 
 /// Settings › Shortcuts (ShortcutsPane).

@@ -21,6 +21,7 @@ use crate::app::Inbound;
 use crate::platform::{self as host, ServiceEngine};
 
 pub mod bundled;
+pub mod duplicates;
 
 /// What an engine answer brings back to the app's queue.
 pub enum Answer {
@@ -91,6 +92,7 @@ pub struct EngineLink {
     cache_scheduled: bool,
     /// Downloads to open as they finish (Open When Done).
     pub open_when_done: HashSet<String>,
+    download_questions: HashSet<String>,
 }
 
 /// Past this many icons, those no row drew since the cache last made room are let go.
@@ -120,6 +122,7 @@ impl EngineLink {
             legacy_bookmarks: None,
             cache_scheduled: false,
             open_when_done: HashSet::new(),
+            download_questions: HashSet::new(),
             data: crate::app::data_dir(),
         }
     }

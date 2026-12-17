@@ -17,7 +17,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
-import org.bay.engine.BayEngine
 import org.bay.engine.BayTab
 import org.bay.engine.BayTabClient
 import org.chromium.content_public.browser.RenderCoordinates
@@ -113,9 +112,11 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       field = value
       val current = tab ?: return
       if (tabIsPrivate) return
-      val address = current.url?.takeIf { startedLoading && it.isNotEmpty() }
+      val address = current.url?.takeIf { startedLoading && isWebUrl(Uri.parse(it)) }
+      cancelPageRequests()
       destroyTab()
-      createTab()
+      // A saved session from the previous profile must not start a second navigation here.
+      createTab(restore = false)
       if (address != null) load(address)
     }
 
@@ -240,7 +241,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     tab?.setPrefersDark(prefersDark(newConfig))
   }
 
-  private fun createTab() {
+  private fun createTab(restore: Boolean = true) {
     val activity = activityFor(context) ?: Engine.host?.currentActivity
     if (activity == null) {
       Log.e("BayEngine", "A page view without an activity can't show a page.")
@@ -265,7 +266,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       lastActive = this
       created.showPage()
     }
-    restoreState()
+    if (restore) restoreState()
     val address = pendingLoad ?: pendingInitial?.takeUnless { restoredState }
     pendingLoad = null
     pendingInitial = null
@@ -297,14 +298,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       return
     }
     cancelPageRequests()
-    val target = replacementFor(address)
+    // Use the same query policy as Copy and Share, even on older engine builds.
+    val target = bay.core.cleanUrl(address)
     current.loadUrl(target)
     // The engine reports a start once the request goes out; report the load now, as WebKit does.
     emitState(pending = target)
   }
-
-  /** The address without tracking parameters. The engine moves it to HTTPS when it can (BayHttpsUpgradeThrottle). */
-  private fun replacementFor(address: String): String = BayEngine.cleanUrl(address) ?: address
 
   /** Loads once, when the view is created, unless a navigation already started. Invalid addresses are ignored. */
   fun loadInitial(address: String?) {
@@ -336,6 +335,16 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     tab?.reload()
   }
 
+  fun reloadWithoutCache() {
+    tab?.webContents?.navigationController?.reloadBypassingCache(true)
+  }
+
+  /** BayTab forgets grants on document replacement. Refuse unanswered requests first. */
+  fun resetPagePermissions() {
+    cancelPageRequests()
+    reload()
+  }
+
   fun stop() {
     gestures.abortRefresh()
     tab?.stop()
@@ -350,6 +359,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   // MARK: State (B6) and snapshots
+
+  /** Includes cross-origin entries, even after Chromium rebuilds the back/forward list. */
+  val historyIndex: Int get() = tab?.webContents?.navigationController?.lastCommittedEntryIndex ?: -1
 
   /** Restores the tab's back/forward history from its state file, before its first load. */
   private fun restoreState() {

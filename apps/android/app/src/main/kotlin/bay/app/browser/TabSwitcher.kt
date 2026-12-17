@@ -288,15 +288,16 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
             val clearOfBar = with(LocalDensity.current) { (52.dp + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
-            var lastCount by remember(app.activeSpaceId) { mutableStateOf<Int?>(null) }
+            var lastGrid by remember(app.activeSpaceId) { mutableStateOf<Pair<Int, String?>?>(null) }
             LaunchedEffect(app.activeSpaceId, tabs.size) {
-                val before = lastCount
-                lastCount = tabs.size
-                val active = app.activeTabId
-                // Undo appends an active tab. Only reveal the added card, never chase selection after a close.
-                if (before != null && (tabs.size <= before || tabs.lastOrNull()?.id != active)) return@LaunchedEffect
-                if (tabs.none { it.id == active }) return@LaunchedEffect
-                val card = snapshotFlow { browser.cardFrames[active]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
+                val before = lastGrid
+                val last = tabs.lastOrNull()?.id
+                lastGrid = tabs.size to last
+                // Preserve the viewport when a middle card returns. A last row may be under the bar.
+                if (before != null && (tabs.size <= before.first || last == before.second)) return@LaunchedEffect
+                val reveal = if (before == null) app.activeTabId else last ?: return@LaunchedEffect
+                if (tabs.none { it.id == reveal }) return@LaunchedEffect
+                val card = snapshotFlow { browser.cardFrames[reveal]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
                 val past = card.bottom - (viewport.bottom - clearOfBar)
                 if (past <= 0f) return@LaunchedEffect
                 val target = scroll.value + past.toInt()
@@ -318,6 +319,7 @@ fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit)
                             SpaceGlyph(space, name, 30.dp)
                             BayText(name, Modifier.testTag("tab-switcher-space").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
                         }
+                        if (browser.activeTab?.private != true) ReadingMenu(browser, strings)
                         Box(
                             Modifier.size(40.dp).testTag("tab-switcher-settings").pressFeedback(onClick = onSettings)
                                 .clearAndSetSemantics { contentDescription = strings.t("bar.settings"); role = Role.Button }
@@ -420,6 +422,40 @@ internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flin
     return if (distance > 0f) travel else -travel
 }
 
+@Composable
+private fun ReadingMenu(browser: BrowserModel, strings: Strings) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(40.dp).testTag("reading-options").pressFeedback { open = true }
+                .clearAndSetSemantics { contentDescription = strings.t("reading.options"); role = Role.Button }
+                .background(Theme.colors.fill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { BayIconView(BayIcon.READER, size = IconSize.small, color = Theme.colors.muted) }
+        if (open) HoldMenu(onDismiss = { open = false }) {
+            val unfinished = browser.app.tabs.filter { browser.readingPercent(it, unfinishedOnly = true) > 0 }
+            if (unfinished.isNotEmpty()) {
+                BayText(strings.t("reading.continue"), Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
+                    variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+                unfinished.sortedByDescending { it.lastVisit }.take(3).forEach { tab ->
+                    bay.design.ActionRow(
+                        tab.title.ifEmpty { displayUrl(tab.url) }, "reading-continue-${tab.id}",
+                        detail = strings.t("reading.percent", mapOf("percent" to "${browser.readingPercent(tab)}")),
+                    ) {
+                        open = false
+                        browser.continueReading(tab)
+                    }
+                }
+            }
+            val enabled = browser.app.reading.enabled()
+            bay.design.ActionRow(strings.t("reading.progress"), "reading-progress", toggle = enabled) {
+                open = false
+                browser.setReadingEnabled(!enabled)
+            }
+        }
+    }
+}
+
 /**
  * A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its site below. Swiped left
  * it goes to the archive; swiped right it closes for good, as the close button does. Up and down scroll the tabs.
@@ -441,6 +477,7 @@ private fun TabCard(
     val dropping = carried != null && browser.cardDropSpace != null
     val shrink by androidx.compose.animation.core.animateFloatAsState(if (carried == null) 1f else if (dropping) 0.6f else 0.9f, label = "carry")
     val height = width * CARD_RATIO
+    val percent = remember(tab, browser.readingRevision) { browser.readingPercent(tab) }
     val title = tab.title.ifEmpty { if (tab.url.isEmpty()) strings.t("tabs.newTab") else displayUrl(tab.url) }
     val site = if (tab.url.isEmpty()) title else displayUrl(tab.url).removePrefix("www.").substringBefore('/')
     val shape = RoundedCornerShape(Radius.tile)
@@ -521,7 +558,8 @@ private fun TabCard(
                     .testTag("tab-card-$index")
                     .clearAndSetSemantics {
                         contentDescription = strings.t("tabs.openLabel", mapOf("title" to title))
-                        stateDescription = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
+                        val position = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
+                        stateDescription = if (percent > 0) position + ", " + strings.t("reading.percent", mapOf("percent" to "$percent")) else position
                         role = Role.Button
                         selected = active
                         onClick { if (!dismissing) browser.pick(tab, frame); true }
@@ -599,6 +637,10 @@ private fun TabCard(
                         if (!tab.private) Wallpaper(app.preferences.wallpaper)
                         BayIconView(BayIcon.ADD, Modifier.padding(bottom = Space.md), size = IconSize.small, color = Theme.colors.muted)
                     }
+                }
+                if (percent > 0) {
+                    Box(Modifier.align(Alignment.BottomStart).padding(Space.md).fillMaxWidth(percent / 100f)
+                        .height(3.dp).background(Theme.colors.accent, CircleShape))
                 }
             }
             Box(

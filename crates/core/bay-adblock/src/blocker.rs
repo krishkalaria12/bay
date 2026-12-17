@@ -880,7 +880,12 @@ mod tests {
                 .rewrite
                 .is_none()
         );
-        let blocked = document("https://ads.example/?fbclid=abc");
+        assert!(
+            document("https://news.example/story?fbclid=x&%53ignature=ab")
+                .rewrite
+                .is_none()
+        );
+        let blocked = document("https://ads.example/?fbclid=abc&X-Amz-Signature=ab");
         assert!(blocked.blocked && blocked.rewrite.is_none());
     }
 

@@ -51,6 +51,29 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("tab switcher")
   }
 
+  func testFindWholeWords() throws {
+    app.launchArguments += ["-AppleLanguages", "(en)"]
+    try openPage()
+    app.buttons["bar-more"].tap()
+    let find = app.buttons["page-find"]
+    XCTAssertTrue(find.waitForExistence(timeout: 5))
+    find.tap()
+    let field = app.textFields["find-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("xam")
+    let count = app.staticTexts["find-count"]
+    let found = expectation(for: NSPredicate(format: "label CONTAINS ' of '"), evaluatedWith: count)
+    wait(for: [found], timeout: 5)
+    app.buttons["find-options"].tap()
+    let words = app.buttons["Whole words"]
+    XCTAssertTrue(words.waitForExistence(timeout: 3))
+    words.tap()
+    let none = expectation(for: NSPredicate(format: "label == 'No matches'"), evaluatedWith: count)
+    wait(for: [none], timeout: 5)
+    app.buttons["find-done"].tap()
+    XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 3))
+  }
+
   func testDismissTabAndUndo() throws {
     app.launchArguments += ["-AppleLanguages", "(en)"]
     try openPage()

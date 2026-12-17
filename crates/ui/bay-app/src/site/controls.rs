@@ -215,7 +215,9 @@ fn panel(
         .overflow_y_scroll()
         .pt(px(10.))
         .pb(px(5.));
-    if !site.details_open {
+    if site.repair_open {
+        scroll = scroll.child(super::repair::panel(&shell, theme, tab_id, site, cx)?);
+    } else if !site.details_open {
         scroll = scroll
             .child(tiles(
                 &shell,
@@ -569,12 +571,27 @@ fn this_site(
             })
             .into_any_element()
     });
+    let repair_tab = tab_id.to_owned();
     let developer = super::developer::enabled(shell.read(cx), tab_id);
     let (developer_shell, developer_tab) = (shell.clone(), tab_id.to_owned());
     let mut col = div()
         .flex()
         .flex_col()
         .child(heading(theme, "This site", 17.))
+        .child(
+            row("site-repair", "Repair this site")
+                .icon("arrow.clockwise")
+                .acts(true)
+                .build(theme)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let site = state(cx).tabs.tab(&repair_tab);
+                    site.repair_open = true;
+                    site.certificate_open = false;
+                    site.cleared = None;
+                    cx.refresh_windows();
+                }),
+        )
         .child(
             row("site-blocker-row", "Block ads and trackers")
                 .icon("shield.lefthalf.filled")
@@ -1137,6 +1154,7 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }),
         "details" => {
             let t = state(cx).tabs.tab(tab_id);
+            t.repair_open = false;
             t.details_open = !t.details_open;
         }
         _ => {}
@@ -1278,6 +1296,7 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         "settings" => {
             let t = state(cx).tabs.tab(tab_id);
+            t.repair_open = false;
             t.details_open = !t.details_open;
         }
         _ => {}

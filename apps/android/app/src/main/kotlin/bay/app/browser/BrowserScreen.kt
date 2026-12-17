@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,7 +104,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         accessibility?.addTouchExplorationStateChangeListener(listener)
         onDispose { accessibility?.removeTouchExplorationStateChangeListener(listener) }
     }
-    LaunchedEffect(app.activeTabId) { browser.showBar() }
+    LaunchedEffect(app.activeTabId) {
+        browser.selection = null
+        browser.showBar()
+    }
     LaunchedEffect(app.activeTabId, app.tabs.map { it.url }) { browser.refreshMounted() }
     LaunchedEffect(app.preferences) { browser.preferencesChanged() }
     // A site with the mini player off pauses once its tab is left.
@@ -140,9 +144,14 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                     verticalArrangement = Arrangement.spacedBy(Space.md),
                 ) {
                     browser.player?.let { (tab, media) -> MiniPlayer(browser, strings, tab, media) }
+                    if (onPage && !browser.covered && browser.panel == null && browser.find == null &&
+                        browser.picking == null && !browser.fullscreen && !(browser.locked && browser.activeTab?.private == true)
+                    ) {
+                        browser.selection?.takeIf { it.tabId == app.activeTabId }?.let { SelectionActions(browser, strings, it) }
+                    }
                     browser.downloadToast?.let { item -> DownloadToast(browser, strings, item) }
                     // Under Settings the toast shows on Settings instead (SettingsScreen).
-                    if (!browser.covered) browser.toast?.let { toast -> Toast(toast, browser::dismissToast) }
+                    if (!browser.covered) browser.toast?.takeIf { it.editor == null || it.editor != browser.panel }?.let { toast -> Toast(toast, browser::dismissToast) }
                     val tip = browser.tip
                     if (tip != null) {
                         val key = if (tip == TipId.BLOCKING) "tip.blocking" else "tip.bar"
@@ -177,8 +186,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             val density = LocalDensity.current
             // Only the system navigation area stays reserved while reading. TalkBack keeps the full bar.
             val navigation = WindowInsets.navigationBars.getBottom(density)
-            val barCover = navigation + with(density) { (Space.xs + BAR_HEIGHT + Space.sm).roundToPx() }
-            val minimum = if (keepBar) barCover else navigation
+            // Find owns a fixed viewport above its input and the IME, including the last line of a page.
+            val finding = browser.find != null
+            val barCover = if (finding) 0 else navigation + with(density) { (Space.xs + BAR_HEIGHT + Space.sm).roundToPx() }
+            val minimum = if (keepBar || finding) barCover else navigation
             LaunchedEffect(barCover, minimum) { browser.barCoverChanged(barCover, minimum) }
             if (shown) {
                 // Behind the page until it draws its first frame: the colour along its bottom edge, else the engine's blank white.
@@ -208,9 +219,9 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             }
             PagesHost(
                 browser, shown && !behind,
-                Modifier.fillMaxSize().graphicsLayer {
-                    translationX = slide.value + browser.tabSwipe.offset.value
-                },
+                Modifier.fillMaxSize()
+                    .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = FIND_BAR_HEIGHT + Space.xs) else Modifier)
+                    .graphicsLayer { translationX = slide.value + browser.tabSwipe.offset.value },
                 visible = shown, topInset = top, header = header,
             )
             if (shown) {

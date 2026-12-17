@@ -57,6 +57,42 @@ pub fn parse_engine_download(
     Some(download)
 }
 
+/// The engine only holds fresh, known GET transfers. Prefer a running job,
+/// even when a newer saved copy exists. Old reports without method metadata
+/// and dangerous files are never offered for automatic reuse.
+pub fn duplicate<'a>(
+    incoming: &Download,
+    downloads: &'a [Download],
+    exists: impl Fn(&str) -> bool,
+) -> Option<&'a Download> {
+    use bay_core::store::handle::download_url;
+    let eligible = |item: &Download| {
+        item.extra.get("repeatable").and_then(Value::as_bool) == Some(true)
+            && item.extra.get("dangerous").and_then(Value::as_bool) != Some(true)
+    };
+    if incoming.profile.is_none() || !eligible(incoming) {
+        return None;
+    }
+    let key = download_url(&incoming.url)?;
+    let mut saved = None;
+    for d in downloads {
+        if d.id == incoming.id
+            || d.profile != incoming.profile
+            || !eligible(d)
+            || download_url(&d.url) != Some(key)
+        {
+            continue;
+        }
+        if d.state == "downloading" {
+            return Some(d);
+        }
+        if saved.is_none() && is_finished(d) && !d.path.is_empty() && exists(&d.path) {
+            saved = Some(d);
+        }
+    }
+    saved
+}
+
 /// "1.5 MB" (formatBytes): decimal units, one decimal place under ten.
 pub fn format_bytes(n: f64) -> String {
     if n < 0. {

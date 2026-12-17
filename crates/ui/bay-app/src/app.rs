@@ -445,6 +445,7 @@ impl Live {
 
 pub struct Shell {
     pub store: Browser,
+    pub(crate) reading: std::sync::Arc<bay_core::reading::ReadingProgress>,
     windows: Windows,
     pages: Pages,
     pending_offers: host::adoption::PendingOffers,
@@ -521,6 +522,11 @@ impl Shell {
         });
         Self {
             store,
+            reading: bay_core::reading::ReadingProgress::new(
+                data_dir()
+                    .map(|dir| dir.root().to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
             windows: Windows::default(),
             pages: Pages::default(),
             pending_offers: Default::default(),
@@ -2054,6 +2060,12 @@ impl Shell {
                     self.escape_in_page(&tab_id, cx);
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
+                if name == "pageMessage" && payload["kind"] == "reading" {
+                    if self.reading_message(&tab_id, &payload["data"]) {
+                        self.redraw_pane(&tab_id, cx);
+                    }
+                    return;
+                }
                 if name == "pageMessage" {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
@@ -2117,6 +2129,7 @@ impl Shell {
                         .and_then(serde_json::Value::as_bool)
                         == Some(false)
                 {
+                    self.watch_reading(&tab_id);
                     let (entity, tab) = (cx.entity(), tab_id.clone());
                     cx.defer(move |cx| {
                         crate::translate::detect(&crate::translate_host::host(&entity), &tab, cx)
@@ -2228,9 +2241,23 @@ impl Shell {
                     cx.spawn(async move |_, cx| cx.update(crate::plugins::reload))
                         .detach();
                 }
-                crate::tidy::downloads::engine_event(&self.engine, &event, cx);
-                if !crate::cli::engine_event(&event, cx) {
-                    self.engine.event(&mut self.store, &self.pages, event);
+                if event.topic == "downloads.changed"
+                    && event.payload["download"]["checkDuplicate"] == true
+                {
+                    let manager = event.payload["profile"].as_str().unwrap_or_default();
+                    let value = &event.payload["download"];
+                    let incoming = bay_runtime::downloads::parse_engine_download(
+                        value,
+                        manager,
+                        &self.store,
+                        &self.pages,
+                    );
+                    crate::engine::duplicates::check(self, manager, value, incoming, cx);
+                } else {
+                    crate::tidy::downloads::engine_event(&self.engine, &event, cx);
+                    if !crate::cli::engine_event(&event, cx) {
+                        self.engine.event(&mut self.store, &self.pages, event);
+                    }
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),

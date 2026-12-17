@@ -124,7 +124,8 @@ private fun HistoryPanel(browser: BrowserModel, strings: Strings, visible: Boole
     // Read again whenever the store moves.
     val any = remember(app.revision, space) { app.store.history(space, "", 0u, 1u).isNotEmpty() }
     val entries = remember(app.revision, space, needle) { app.store.history(space, needle, 0u, HISTORY_SHOWN) }
-    PanelSheet(visible, title, "history-screen", strings.sheetWords(title), { browser.panel = null }, maxFraction = LIST_FRACTION) {
+    val position = rememberPanelScroll(browser, "history-$space", needle, cleared = !any)
+    PanelSheet(visible, title, "history-screen", strings.sheetWords(title), { browser.panel = null }, maxFraction = LIST_FRACTION, scrollModifier = position.modifier) {
         SheetSearchField(query, { query = it }, strings.t("history.search"), "history-search")
         when {
             !any -> EmptyNote(strings.t("history.empty"), strings.t("history.emptyDetail"), "history-empty")
@@ -137,6 +138,7 @@ private fun HistoryPanel(browser: BrowserModel, strings: Strings, visible: Boole
                         browser, entry.url, rowTitle, "${siteName(entry.url)} · ${clockTime(entry.lastVisit, strings.locale)}",
                         strings.t("history.openLabel", mapOf("title" to rowTitle)), strings.t("history.removeLabel", mapOf("title" to rowTitle)),
                         "history-open-${entry.url}", "history-remove-${entry.url}",
+                        modifier = position.row(entry.url),
                         onOpen = { browser.openListed(entry.url) },
                         onRemove = { app.dispatch(Action.RemoveHistory(space, entry.url)) },
                     )
@@ -159,7 +161,7 @@ private fun HistoryPanel(browser: BrowserModel, strings: Strings, visible: Boole
  * back, its button takes it off the list.
  */
 @Composable
-fun ArchiveList(browser: BrowserModel, strings: Strings, query: String) {
+internal fun ArchiveList(browser: BrowserModel, strings: Strings, query: String, position: PanelScroll) {
     val app = browser.app
     var confirming by remember(app.activeSpaceId) { mutableStateOf(false) }
     val space = app.activeSpaceId
@@ -186,6 +188,7 @@ fun ArchiveList(browser: BrowserModel, strings: Strings, query: String) {
                     },
                     onRemove = { app.dispatch(Action.RemoveArchived(item.tab.id)) },
                     // The drawer draws its own wash under the rows, and swipes sideways between spaces.
+                    modifier = position.row(item.tab.id),
                     flat = true,
                 )
             }
@@ -208,12 +211,13 @@ private fun DownloadsPanel(browser: BrowserModel, strings: Strings, visible: Boo
     val title = strings.t("downloads.title")
     // While private tabs are locked, their downloads stay out of sight too.
     val items = if (browser.locked) app.downloads.filter { !it.private } else app.downloads
-    PanelSheet(visible, title, "downloads-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f) {
+    val position = rememberPanelScroll(browser, "downloads", browser.locked.toString(), cleared = app.downloads.isEmpty())
+    PanelSheet(visible, title, "downloads-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f, scrollModifier = position.modifier) {
         if (items.isEmpty()) {
             BayText(strings.t("downloads.empty"), Modifier.testTag("downloads-empty"), tone = TextTone.MUTED)
             return@PanelSheet
         }
-        items.forEachIndexed { index, item -> DownloadRow(browser, strings, item, index) }
+        items.forEachIndexed { index, item -> DownloadRow(browser, strings, item, index, position.row(item.id)) }
         if (items.any { it.state != DownloadState.DOWNLOADING }) {
             Box(Modifier.padding(top = Space.md)) {
                 ActionRow(strings.t("downloads.clearList"), "downloads-clear") { app.dispatch(Action.ClearDownloads) }
@@ -223,11 +227,11 @@ private fun DownloadsPanel(browser: BrowserModel, strings: Strings, visible: Boo
 }
 
 @Composable
-private fun DownloadRow(browser: BrowserModel, strings: Strings, item: DownloadItem, index: Int) {
+private fun DownloadRow(browser: BrowserModel, strings: Strings, item: DownloadItem, index: Int, modifier: Modifier) {
     val status = downloadStatus(item, strings)
     val running = item.state == DownloadState.DOWNLOADING
     val finished = item.state == DownloadState.FINISHED
-    Row(Modifier.fillMaxWidth().hairline(), horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().hairline(), horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
         Column(
             Modifier.weight(1f).heightIn(min = 56.dp).testTag("download-$index")
                 .pressFeedback(enabled = finished) { browser.openDownload(item) }
@@ -374,6 +378,7 @@ private fun SiteRow(
     removeTestID: String,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier,
     flat: Boolean = false,
 ) {
     val colors = Theme.colors
@@ -382,7 +387,7 @@ private fun SiteRow(
     val offset = remember { Animatable(0f) }
     val distance = with(density) { REMOVE_DISTANCE.toPx() }
     val away = with(density) { REMOVE_WIDTH.toPx() }
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth()) {
         // What the swipe uncovers.
         BayIconView(
             BayIcon.DELETE,

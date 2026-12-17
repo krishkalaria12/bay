@@ -26,35 +26,11 @@ impl TrackingParams {
 
     /// The URL without tracking parameters, or `None` when nothing was removed.
     pub fn clean(&self, url: &str) -> Option<String> {
-        let query_start = url
-            .find(['?', '#'])
-            .filter(|&index| url[index..].starts_with('?'))?;
-        let hostname = web_hostname(url)?;
-        let (base, rest) = url.split_at(query_start);
-        let (query, hash) = rest
-            .find('#')
-            .map_or((rest, ""), |index| rest.split_at(index));
-        let pairs: Vec<&str> = query[1..].split('&').collect();
-        let kept: Vec<&str> = pairs
-            .iter()
-            .copied()
-            .filter(|pair| {
-                !pair.is_empty()
-                    && !self.is_tracking(
-                        &decode_name(pair.split('=').next().unwrap_or("")),
-                        &hostname,
-                    )
-            })
-            .collect();
-        if kept.len() == pairs.len() {
+        if !url.contains('?') {
             return None;
         }
-        let query = if kept.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", kept.join("&"))
-        };
-        Some(format!("{base}{query}{hash}"))
+        let hostname = web_hostname(url)?;
+        bay_url::strip_tracking(url, |name| self.is_tracking(name, &hostname))
     }
 
     fn is_tracking(&self, name: &str, hostname: &str) -> bool {
@@ -97,32 +73,6 @@ fn web_hostname(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// `decodeURIComponent` of a parameter name, with `+` as a space, lowercased; the raw name if it isn't valid.
-fn decode_name(raw: &str) -> String {
-    let bytes = raw.replace('+', " ").into_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = bytes
-                .get(index + 1..index + 3)
-                .and_then(|h| std::str::from_utf8(h).ok())
-                .and_then(|h| u8::from_str_radix(h, 16).ok());
-            match hex {
-                Some(byte) => {
-                    decoded.push(byte);
-                    index += 3;
-                    continue;
-                }
-                None => return raw.to_lowercase(),
-            }
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(decoded).map_or_else(|_| raw.to_lowercase(), |name| name.to_lowercase())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +110,10 @@ mod tests {
     #[test]
     fn leaves_clean_and_non_web_urls_alone() {
         let p = params();
+        assert_eq!(
+            p.clean("https://a.com/x?utm_source=x&X-Amz-%53ignature=y"),
+            None
+        );
         assert_eq!(p.clean("https://a.com/x?id=4"), None);
         assert_eq!(p.clean("https://a.com/#utm_source=1"), None);
         assert_eq!(p.clean("https://other.com/?si=1"), None);

@@ -250,11 +250,16 @@ impl Render for LibraryPage {
             div().flex_1().min_h_0().child(downloads).into_any_element()
         } else {
             let this = cx.entity();
+            let query = self.search.read(cx).text().to_owned();
             let b = Body {
                 host: self.host.clone(),
                 window_id: self.window_id.clone(),
                 theme: theme.clone(),
-                query: self.search.read(cx).text().to_owned(),
+                scroll: cx.default_global::<bay_widgets::PanelPositions>().get(
+                    ("library", &self.window_id, &self.tab_id, section.id()),
+                    (&query, section == Section::Archive && self.only_small),
+                ),
+                query,
                 width: self.width,
                 compact: false,
                 only_small: self.only_small,

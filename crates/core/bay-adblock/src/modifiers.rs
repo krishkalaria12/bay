@@ -1082,6 +1082,9 @@ impl Modifiers {
         mut blocked: bool,
         rewrite: Option<String>,
     ) -> (bool, Option<String>, bool) {
+        // A query rewrite would invalidate the signature. Keep blocking and redirect
+        // rules independent of parameter filtering.
+        let rewrite = rewrite.filter(|_| !bay_url::has_signature(url));
         if !self.index.has_request_rules() {
             return (blocked, rewrite, false);
         }
@@ -1147,6 +1150,9 @@ impl Modifiers {
                             continue;
                         }
                         if let Some(rewritten) = prune.apply(next.as_deref().unwrap_or(url)) {
+                            if next.is_none() && bay_url::has_signature(url) {
+                                break;
+                            }
                             next = Some(rewritten);
                         }
                     }

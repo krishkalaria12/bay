@@ -768,6 +768,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "base64 0.22.1",
+ "bay-url",
  "ego-tree",
  "encoding_rs",
  "fancy-regex",
@@ -929,6 +930,7 @@ dependencies = [
  "bay-sync",
  "bay-sync-protocol",
  "bay-telemetry",
+ "bay-url",
  "fancy-regex",
  "getrandom 0.4.3",
  "hex",
@@ -1488,6 +1490,10 @@ dependencies = [
  "gpui",
  "serde_json",
 ]
+
+[[package]]
+name = "bay-url"
+version = "0.1.0"
 
 [[package]]
 name = "bay-widgets"

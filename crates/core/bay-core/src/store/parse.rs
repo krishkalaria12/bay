@@ -475,6 +475,7 @@ pub fn parse_browser_data(
                         string(entry.get("error")).map(str::to_owned)
                     },
                     waiting: None,
+                    profile: non_empty(entry.get("profile")).map(str::to_owned),
                     started_at: timestamp(entry.get("startedAt"))?,
                     private: false,
                 })

@@ -345,6 +345,10 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
     } else {
         app.store.bookmarkTreeRows(app.activeSpaceId, open.toList())
     }
+    val position = rememberPanelScroll(
+        browser, (if (archive) "archive-" else "bookmarks-") + app.activeSpaceId, query.orEmpty(),
+        cleared = !searching && if (archive) app.store.archive(app.activeSpaceId).isEmpty() else rows.isEmpty(),
+    )
     val pullToSearch = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
     val pull = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -446,10 +450,10 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                         }
                     }
                     Column(
-                        Modifier.weight(1f).nestedScroll(pull).verticalScroll(rememberScrollState())
+                        Modifier.weight(1f).nestedScroll(pull).then(position.modifier)
                             .padding(horizontal = Space.sm).padding(bottom = 80.dp),
                     ) {
-                        if (archive) ArchiveList(browser, strings, query.orEmpty())
+                        if (archive) ArchiveList(browser, strings, query.orEmpty(), position)
                         if (!archive && rows.isEmpty() && space != null && !searching) {
                             Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
                                 BayText(strings.t("drawer.empty", mapOf("space" to spaceName(space, strings))), variant = TextVariant.CALLOUT, color = Theme.colors.muted)
@@ -460,7 +464,7 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                             }
                         }
                         rows.forEach { row ->
-                            DrawerRow(app, strings, row, row.url == browser.activeUrl, row.id in open,
+                            DrawerRow(position.row(row.id), app, strings, row, row.url == browser.activeUrl, row.id in open,
                                 offset = if (dragging == row.id) dragged else 0f,
                                 canDrag = !searching,
                                 onTap = {
@@ -644,6 +648,7 @@ private fun DrawerMove(app: AppModel, strings: Strings, row: bay.core.BookmarkTr
  */
 @Composable
 private fun DrawerRow(
+    modifier: Modifier,
     app: AppModel,
     strings: Strings,
     row: bay.core.BookmarkTreeRow,
@@ -672,7 +677,7 @@ private fun DrawerRow(
     }
     val view = androidx.compose.ui.platform.LocalView.current
     Box(
-        Modifier.zIndex(if (lifted) 1f else 0f)
+        modifier.zIndex(if (lifted) 1f else 0f)
             .onGloballyPositioned { coordinates ->
                 val top = coordinates.positionInParent().y
                 onPlaced(top, top + coordinates.size.height)

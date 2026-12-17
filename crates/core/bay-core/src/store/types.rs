@@ -211,6 +211,9 @@ pub struct DownloadItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
     pub started_at: i64,
+    /// Absent on legacy records and requests that cannot safely be repeated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// From a private tab: kept in memory only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,

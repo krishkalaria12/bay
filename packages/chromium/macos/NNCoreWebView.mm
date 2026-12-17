@@ -1498,6 +1498,8 @@ const char kPageReportsKey = 0;
   } else if ([kind isEqualToString:@"devMode"] && main && dict) {
     // Developer Mode's inspector, which the app put in the page (bay-app scripts/inspectorScript.ts).
     [self emit:@"pageMessage" payload:@{@"kind" : @"devMode", @"data" : dict}];
+  } else if ([kind isEqualToString:@"reading"] && main && dict) {
+    [self emit:@"pageMessage" payload:@{@"kind" : kind, @"data" : dict}];
   } else if (([kind isEqualToString:@"capture"] || [kind isEqualToString:@"captureGesture"]) && main && dict) {
     // Capture's selection, which the app put in the page (bay-runtime capture), and ⌘⇧ with a drag
     // starting it (page_script.js › Capture).
