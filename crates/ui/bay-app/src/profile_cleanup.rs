@@ -61,6 +61,7 @@ pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
                         cx.update(|cx| cx.global_mut::<Cleanup>().failed.insert(profile));
                         continue;
                     }
+                    let _ = this.read_with(cx, |shell, _| shell.sites.clear(Some(&profile)));
                     crate::plugins::purge_profile(&profile);
                     let base = crate::plugins::resource_root();
                     let key = profile.clone();

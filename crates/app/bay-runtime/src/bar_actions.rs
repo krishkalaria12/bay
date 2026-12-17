@@ -19,6 +19,9 @@ enum Needs {
     /// An http(s) site.
     Site,
     Tab,
+    TabJump {
+        forward: bool,
+    },
     /// A split that can be pinned as one row.
     Split,
     /// A window that isn't private.
@@ -470,6 +473,12 @@ const DEFS: &[Def] = &[
     def("openSplitPane", "Open Split Pane", "rectangle.split.2x1")
         .hint("⌃⇧=")
         .needs(Needs::Tab),
+    def("tabBack", "Back Through Tabs", "chevron.left")
+        .hint("⌥⌘[")
+        .needs(Needs::TabJump { forward: false }),
+    def("tabForward", "Forward Through Tabs", "chevron.right")
+        .hint("⌥⌘]")
+        .needs(Needs::TabJump { forward: true }),
     def("nextTab", "Next Tab", "chevron.right")
         .hint("⇧⌘]")
         .needs(Needs::Tab),
@@ -582,6 +591,7 @@ pub fn bar_actions(
             Needs::Page => !url.is_empty(),
             Needs::Site => !site_key(url).is_empty(),
             Needs::Tab => tab.is_some(),
+            Needs::TabJump { forward } => b.can_jump_tab(window_id, forward),
             Needs::Split => tab.is_some_and(|t| pinnable_split(b, &t.id)),
             Needs::Spaces => !private,
             Needs::Boost => boosts && crate::library::boosts::boost_host(url).is_some(),
@@ -820,6 +830,20 @@ mod tests {
         let actions = bar_actions(&b, &w, false, |_| true);
         assert!(actions.iter().all(|a| a.id != "clearCookiesAndCache"));
         assert!(actions.iter().any(|a| a.id == "pinExtensions"));
+    }
+
+    #[test]
+    fn only_reachable_tab_jumps_are_offered() {
+        let (mut b, w) = browser("https://example.com");
+        let jumps = |b: &Browser| {
+            bar_actions(b, &w, false, |c| matches!(c, "tabBack" | "tabForward"))
+                .into_iter()
+                .map(|a| a.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(jumps(&b), ["tabBack"]);
+        assert!(b.jump_tab(&w, false));
+        assert_eq!(jumps(&b), ["tabForward"]);
     }
 
     #[test]

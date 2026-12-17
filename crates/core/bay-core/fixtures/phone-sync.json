@@ -257,7 +257,8 @@
     "tabs": [
      {
       "u": "https://phone.example/",
-      "t": "On the phone"
+      "t": "On the phone",
+      "at": 1794830400000
      }
     ]
    },

@@ -196,11 +196,19 @@ internal object BayEngineBackend {
     val jobs = mutableMapOf<String, String>()
     EngineDownloads.setListener(object : EngineDownloads.Listener, ScopedDownloadListener {
       override fun onStarted(id: String, url: String, filename: String, mimeType: String, total: Long, isPrivate: Boolean) {
-        onRequested(id, url, filename, mimeType, total, isPrivate, "") { }
+        // Older engines notify after starting. Cancel before a preview can publish a file.
+        onRequested(id, url, filename, mimeType, total, isPrivate, "") { if (!it) EngineDownloads.cancel(id) }
       }
 
       override fun onRequested(id: String, url: String, filename: String, mimeType: String, total: Long,
                                isPrivate: Boolean, profile: String, decide: Consumer<Boolean>) {
+        val preview = BayEngineView.lastActive
+        if (preview?.isLinkPreview == true && preview.isPrivate == isPrivate &&
+            (profile.isEmpty() || isPrivate || profile == preview.profile) &&
+            preview.previewAddress?.substringBefore('#') == url.substringBefore('#')) {
+          decide.accept(false)
+          return
+        }
         if (isPrivate) privateDownloads += id
         val answer: (Boolean) -> Unit = { proceed ->
           if (proceed) {

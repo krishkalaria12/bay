@@ -69,19 +69,7 @@ pub struct SyncedDevice {
     pub current: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemoteTab {
-    pub url: String,
-    pub title: String,
-}
-
-/// Another device's open tabs in a space, for the tab overflow menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemoteTabs {
-    pub device_id: String,
-    pub name: String,
-    pub tabs: Vec<RemoteTab>,
-}
+pub use bay_core::sync::tab_search::{RemoteTab, RemoteTabs};
 
 /// A space another device syncs that this one doesn't have.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -713,50 +701,7 @@ impl Engine {
             if !link.enabled {
                 continue;
             }
-            // A device that stopped syncing took its record away; one without a name record is on its way out.
-            let tabs: Vec<RemoteTabs> = visible(scope, "tabs:")
-                .into_iter()
-                .filter_map(|(k, v)| {
-                    let device = &k["tabs:".len()..];
-                    let tabs: Vec<RemoteTab> = v
-                        .get("tabs")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .map(|t| RemoteTab {
-                            url: t
-                                .get("u")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .into(),
-                            title: t
-                                .get("t")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .into(),
-                        })
-                        .collect();
-                    if Some(device) == me || !names.contains_key(device) || tabs.is_empty() {
-                        return None;
-                    }
-                    let name = names
-                        .get(device)
-                        .filter(|n| !n.is_empty())
-                        .cloned()
-                        .or_else(|| {
-                            v.get("n")
-                                .and_then(Value::as_str)
-                                .filter(|n| !n.is_empty())
-                                .map(str::to_owned)
-                        })
-                        .unwrap_or_else(|| "Unknown Device".into());
-                    Some(RemoteTabs {
-                        device_id: device.to_owned(),
-                        name,
-                        tabs,
-                    })
-                })
-                .collect();
+            let tabs = bay_core::sync::tab_search::read_tabs(app, scope, me);
             remote_tabs.insert(space.clone(), tabs);
         }
         let linked = self.doc.linked();

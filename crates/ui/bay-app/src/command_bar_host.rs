@@ -5,6 +5,109 @@ use bay_runtime::bar_actions::BarAction;
 use gpui::App;
 
 impl CommandBarHost for ShellHost {
+    fn discovered_scope(
+        &self,
+        window: &str,
+        text: &str,
+        prefix: bool,
+        cx: &App,
+    ) -> Option<bay_core::input::site_search::SearchScope> {
+        let shell = self.0.read(cx);
+        let win = shell.store.windows.get(window)?;
+        if win.incognito || bay_state::store::is_incognito_space(&win.space_id) {
+            return None;
+        }
+        shell.sites.resolve(
+            shell.store.engine_profile_ref(&win.space_id),
+            text,
+            &shell.store.settings.search_engines(),
+            prefix,
+        )
+    }
+
+    fn site_search_used(&self, window: &str, cx: &App) {
+        if self
+            .0
+            .read(cx)
+            .store
+            .windows
+            .get(window)
+            .is_some_and(|win| {
+                !win.incognito && !bay_state::store::is_incognito_space(&win.space_id)
+            })
+        {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"site_search_used"}),
+            );
+        }
+    }
+
+    fn sync_revision(&self) -> u64 {
+        crate::sync::revision()
+    }
+
+    fn synced_tabs(
+        &self,
+        window: &str,
+        query: &str,
+        cx: &App,
+    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch> {
+        let shell = self.0.read(cx);
+        let Some(window) = shell
+            .store
+            .windows
+            .get(window)
+            .filter(|w| !w.incognito && !bay_state::store::is_incognito_space(&w.space_id))
+        else {
+            return Vec::new();
+        };
+        let sync = crate::sync::ui();
+        if !sync.enabled
+            || !sync.types.tabs
+            || matches!(
+                sync.status,
+                bay_sync_engine::SyncStatus::Locked | bay_sync_engine::SyncStatus::Reset
+            )
+        {
+            return Vec::new();
+        }
+        let Some(tabs) = sync.remote_tabs.get(&window.space_id) else {
+            return Vec::new();
+        };
+        bay_core::sync::tab_search::tab_matches(
+            tabs,
+            query,
+            shell.store.now() as i64,
+            shell.reading.enabled(),
+        )
+    }
+
+    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App) {
+        let shell = self.0.read(cx);
+        let Some(tab) = shell.store.tabs.get(tab) else {
+            return;
+        };
+        if bay_state::store::is_incognito_space(&tab.space_id)
+            || shell
+                .store
+                .windows
+                .get(&tab.window_id)
+                .is_some_and(|w| w.incognito)
+        {
+            return;
+        }
+        if percent > 0 {
+            shell
+                .reading
+                .resume_synced(&tab.space_id, &tab.id, &tab.url, false, percent);
+        }
+        crate::telemetry::record(
+            "browser_action",
+            serde_json::json!({"action":"remote_tab_opened"}),
+        );
+    }
+
     fn query_timing(&self, started: bool) {
         crate::diagnostics::omnibox(started);
     }

@@ -1,0 +1,297 @@
+//! A local projection of already decrypted, space-specific tab records. Never query a peer as the user types.
+use std::cmp::Reverse;
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{hlc::parse_hlc, scope::ScopeState};
+use crate::input::address::is_web_url;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTab {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub active_ms: i64,
+    #[serde(default)]
+    pub percent: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTabs {
+    pub device_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub last_seen_ms: i64,
+    pub tabs: Vec<RemoteTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncedTabSource {
+    pub device_id: String,
+    pub name: String,
+    pub active_ms: i64,
+    pub percent: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncedTabMatch {
+    pub url: String,
+    pub title: String,
+    pub sources: Vec<SyncedTabSource>,
+}
+
+/// Extra keys are optional on the existing encrypted record. No local entry IDs, text or paragraph data.
+pub fn tab_record(url: &str, title: &str, active_ms: i64, percent: i32) -> Value {
+    let mut tab = json!({ "u": url, "t": title });
+    if active_ms > 0 {
+        tab["at"] = json!(active_ms);
+    }
+    if (1..=98).contains(&percent) {
+        tab["r"] = json!(percent);
+    }
+    tab
+}
+
+/// Check the device directory even when a profile still has the last snapshot of a retired device.
+pub fn read_tabs(app: &ScopeState, profile: &ScopeState, me: Option<&str>) -> Vec<RemoteTabs> {
+    // The app directory is small. A profile can hold tens of thousands of history records.
+    app.records
+        .iter()
+        .filter_map(|(key, directory)| {
+            let device = key.strip_prefix("dev:")?;
+            if Some(device) == me || device.is_empty() {
+                return None;
+            }
+            let directory = directory.v.as_ref()?;
+            let record = profile.records.get(&format!("tabs:{device}"))?;
+            let value = record.v.as_ref()?;
+            let name = [directory, value]
+                .into_iter()
+                .filter_map(|record| record.get("n")?.as_str())
+                .find(|name| !name.trim().is_empty())?;
+            // Older clients only supply the time when the open-tabs list was last changed.
+            let written = parse_hlc(&record.h).wall;
+            let last_seen_ms = profile
+                .seen
+                .get(device)
+                .copied()
+                .unwrap_or_default()
+                .max(app.seen.get(device).copied().unwrap_or_default())
+                .max(written);
+            let tabs: Vec<_> = value
+                .get("tabs")?
+                .as_array()?
+                .iter()
+                .filter_map(|tab| {
+                    let url = tab.get("u")?.as_str()?;
+                    if !is_web_url(url) || tab.get("private").and_then(Value::as_bool) == Some(true)
+                    {
+                        return None;
+                    }
+                    Some(RemoteTab {
+                        url: url.to_owned(),
+                        title: tab
+                            .get("t")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        active_ms: tab
+                            .get("at")
+                            .and_then(Value::as_i64)
+                            .filter(|at| *at > 0)
+                            .unwrap_or(written),
+                        percent: tab
+                            .get("r")
+                            .and_then(Value::as_i64)
+                            .filter(|p| (1..=98).contains(p))
+                            .unwrap_or_default() as i32,
+                    })
+                })
+                .collect();
+            (!tabs.is_empty()).then_some(RemoteTabs {
+                device_id: device.to_owned(),
+                name: name.to_owned(),
+                last_seen_ms,
+                tabs,
+            })
+        })
+        .collect()
+}
+
+/// Allow cached results offline, but drop peers silent for a full history window. Keep query strings and
+/// fragments distinct: two chapters or accounts can share the same path.
+pub fn tab_matches(
+    devices: &[RemoteTabs],
+    query: &str,
+    now_ms: i64,
+    reading: bool,
+) -> Vec<SyncedTabMatch> {
+    let lower = query.to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut groups: IndexMap<String, SyncedTabMatch> = IndexMap::new();
+    for device in devices {
+        if device.last_seen_ms <= 0
+            || now_ms.saturating_sub(device.last_seen_ms)
+                > super::phone::adapters::HISTORY_WINDOW_MS
+        {
+            continue;
+        }
+        for tab in &device.tabs {
+            let Ok(url) = url::Url::parse(&tab.url) else {
+                continue;
+            };
+            let group = groups.entry(url.into()).or_insert_with(|| SyncedTabMatch {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                sources: Vec::new(),
+            });
+            let active_ms = tab.active_ms.clamp(0, now_ms.max(0));
+            let source = SyncedTabSource {
+                device_id: device.device_id.clone(),
+                name: device.name.clone(),
+                active_ms,
+                percent: if reading { tab.percent } else { 0 },
+            };
+            if group.sources.iter().all(|s| active_ms > s.active_ms) {
+                group.title.clone_from(&tab.title);
+                group.url.clone_from(&tab.url);
+            }
+            if let Some(previous) = group
+                .sources
+                .iter_mut()
+                .find(|s| s.device_id == source.device_id)
+            {
+                if active_ms > previous.active_ms {
+                    *previous = source;
+                }
+            } else {
+                group.sources.push(source);
+            }
+        }
+    }
+    let mut results: Vec<_> = groups
+        .into_values()
+        .filter_map(|mut group| {
+            let mut haystack = format!("{} {}", group.url, group.title).to_lowercase();
+            for source in &group.sources {
+                haystack.push(' ');
+                haystack.push_str(&source.name.to_lowercase());
+            }
+            if !words.iter().all(|word| haystack.contains(word)) {
+                return None;
+            }
+            group.sources.sort_by_key(|s| Reverse(s.active_ms));
+            if group.title.trim().is_empty() {
+                group.title.clone_from(&group.url)
+            }
+            Some(group)
+        })
+        .collect();
+    // Revalidation uses the complete URL. It must survive the cap even with many newer child URLs.
+    results.sort_by_key(|group| (group.url != query, Reverse(group.sources[0].active_ms)));
+    results.truncate(8);
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::{
+        hlc::format_hlc,
+        phone::engine::{SyncDoc, space_tabs},
+        scope::SyncRecord,
+    };
+    const NOW: i64 = 1_794_830_400_000;
+
+    fn record(device: &str, value: Value) -> SyncRecord {
+        SyncRecord {
+            h: format_hlc(NOW, 0, device),
+            v: Some(value),
+            o: (device.into(), 1),
+        }
+    }
+
+    fn linked() -> SyncDoc {
+        let mut doc = SyncDoc::new("local");
+        doc.spaces = Some(IndexMap::from([("home".into(), "main".into())]));
+        for (id, name) in [("local", "Here"), ("mac", "MacBook"), ("phone", "Phone")] {
+            doc.scopes
+                .entry("app".into())
+                .or_default()
+                .records
+                .insert(format!("dev:{id}"), record(id, json!({"n": name})));
+            doc.scopes.entry("p:main".into()).or_default().records.insert(format!("tabs:{id}"), record(id, json!({
+                "n": "Old name", "tabs": [{"u":"https://example.test/", "t":"A chapter"}]
+            })));
+        }
+        doc
+    }
+
+    #[test]
+    fn legacy_snapshots_are_local_to_the_linked_space_and_retired_devices_disappear() {
+        let mut doc = linked();
+        let rows = tab_matches(&space_tabs(&doc, "home"), "chap mac", NOW, true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sources.len(), 2);
+        assert_eq!(rows[0].sources[0].name, "MacBook");
+        assert_eq!(rows[0].sources[0].active_ms, NOW);
+        assert_eq!(rows[0].sources[0].percent, 0);
+        assert!(space_tabs(&doc, "work").is_empty());
+        doc.scopes["app"].records["dev:mac"].v = None;
+        let tabs = space_tabs(&doc, "home");
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].device_id, "phone");
+        assert!(tab_matches(&tabs, "chapter", NOW + 91 * 86_400_000, true).is_empty());
+        doc.types.tabs = false;
+        assert!(space_tabs(&doc, "home").is_empty());
+    }
+
+    #[test]
+    fn an_exact_url_remains_openable_when_many_newer_paths_share_its_prefix() {
+        let mut tabs = space_tabs(&linked(), "home");
+        tabs[0].tabs.extend((1..=12).map(|n| RemoteTab {
+            url: format!("https://example.test/{n}"),
+            title: n.to_string(),
+            active_ms: NOW + n,
+            percent: 0,
+        }));
+        let rows = tab_matches(&tabs, "https://example.test/", NOW + 12, true);
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[0].url, "https://example.test/");
+        assert_eq!(rows[1].url, "https://example.test/12");
+        assert!(tab_matches(&tabs, "   ", NOW, true).is_empty());
+    }
+
+    #[test]
+    fn newest_per_device_keeps_resume_choices_and_distinct_fragments() {
+        let mut doc = linked();
+        doc.scopes["p:main"].records["tabs:phone"].v = Some(json!({"tabs":[
+            tab_record("https://EXAMPLE.test", "Same", NOW - 5, 36),
+            tab_record("https://example.test/", "Older", NOW - 10, 18),
+            tab_record("https://example.test/#next", "Next", NOW - 20, 60),
+            {"u":"javascript:bad()"}, {"u":"https://name:pw@example.test"},
+            {"u":"https://private.test/", "private": true}
+        ]}));
+        let tabs = space_tabs(&doc, "home");
+        let rows = tab_matches(&tabs, "phone", NOW, true);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].url, "https://example.test/");
+        assert_eq!(rows[0].sources.len(), 2);
+        assert_eq!(rows[0].sources[1].percent, 36);
+        assert_eq!(rows[1].url, "https://example.test/#next");
+        assert_eq!(rows[1].sources[0].percent, 60);
+        assert!(
+            tab_matches(&tabs, "phone", NOW, false)
+                .iter()
+                .flat_map(|row| &row.sources)
+                .all(|source| source.percent == 0)
+        );
+    }
+}

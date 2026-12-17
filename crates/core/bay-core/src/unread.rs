@@ -84,6 +84,8 @@ pub fn unread_from_title(url: &str, title: &str) -> Option<Unread> {
             .unwrap_or_default();
         match digits.parse::<u64>() {
             Ok(0) => return None,
+            // "(2026) Annual report" is a year, unless a known site's format says otherwise.
+            Ok(1900..=2099) if site.is_none() => return None,
             Ok(count) => return Some(Unread::Count(count)),
             Err(_) => {}
         }
@@ -91,6 +93,30 @@ pub fn unread_from_title(url: &str, title: &str) -> Option<Unread> {
     site.and_then(|s| s.dot.as_ref())
         .filter(|dot| dot.is_match(text))
         .map(|_| Unread::Dot)
+}
+
+/// A pin can have been saved while the page showed a count. Never repeat that old
+/// count in its name after the page updates, closes or the user hides badges.
+pub(crate) fn pin_title(url: &str, title: &str) -> String {
+    let Some(unread) = unread_from_title(url, title) else {
+        return title.to_owned();
+    };
+    let text = title.trim();
+    match unread {
+        Unread::Dot => text
+            .trim_start_matches(['!', '•', '*'])
+            .trim_start()
+            .to_owned(),
+        Unread::Count(_) => {
+            let Some((prefix, rest)) = text.split_once('(') else {
+                return text.to_owned();
+            };
+            let Some((_, suffix)) = rest.split_once(')') else {
+                return text.to_owned();
+            };
+            format!("{}{}", prefix.trim_end(), suffix).trim().to_owned()
+        }
+    }
 }
 
 /// As the badge shows it: "999+" past three digits.

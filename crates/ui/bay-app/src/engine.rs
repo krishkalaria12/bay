@@ -446,6 +446,9 @@ impl EngineLink {
 
     /// Both engines' download reports share completion handling and the app's list.
     pub fn download_changed(&mut self, b: &mut Browser, d: bay_state::model::Download) {
+        if d.state == "downloading" || bay_runtime::downloads::is_finished(&d) {
+            b.cue_download(&d);
+        }
         if d.state != "downloading"
             && self.open_when_done.remove(&d.id)
             && bay_runtime::downloads::is_finished(&d)

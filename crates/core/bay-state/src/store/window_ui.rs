@@ -140,8 +140,30 @@ impl Browser {
     pub fn set_downloads_open(&mut self, window_id: &str, open: bool) {
         if let Some(ui) = self.window_ui_mut(window_id) {
             ui.downloads_open = open;
+            ui.download_focus = None;
             if open {
                 ui.panel = Panel::default();
+            }
+        }
+    }
+
+    /// The app calls this for a live engine report, before inserting a newly confirmed transfer.
+    pub fn cue_download(&mut self, download: &Download) {
+        if let Some(window) = self.ui.focused_window_id.clone()
+            && !self.downloads.iter().any(|d| d.id == download.id)
+            && download_visible_in(download, self.windows.get(&window))
+            && let Some(ui) = self.window_ui_mut(&window)
+        {
+            ui.download_cue = Some(download.id.clone());
+        }
+    }
+
+    /// Reveal the original transfer only in a window that can see its profile.
+    pub fn reveal_download(&mut self, window_id: &str, id: &str) {
+        if self.downloads_in(window_id).iter().any(|d| d.id == id) {
+            self.set_downloads_open(window_id, true);
+            if let Some(ui) = self.window_ui_mut(window_id) {
+                ui.download_focus = Some(id.to_owned());
             }
         }
     }

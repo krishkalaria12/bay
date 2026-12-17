@@ -108,6 +108,7 @@ struct Inner {
 #[derive(uniffi::Object)]
 pub struct PhoneSync {
     store: Arc<BrowserStore>,
+    reading: std::sync::OnceLock<Arc<crate::reading::ReadingProgress>>,
     http: Arc<dyn HttpClient>,
     secrets: Arc<dyn SecretStore>,
     doc_file: PathBuf,
@@ -150,9 +151,18 @@ fn save_doc(file: &Path, doc: &SyncDoc) -> Result<(), String> {
 }
 
 /// The browser store as sync reads and changes it.
-struct StoreForSync(Arc<BrowserStore>);
+struct StoreForSync(
+    Arc<BrowserStore>,
+    Option<Arc<crate::reading::ReadingProgress>>,
+);
 
 impl StoreAccess for StoreForSync {
+    fn reading_percent(&self, tab: &str, url: &str) -> i32 {
+        self.1
+            .as_ref()
+            .map_or(0, |reading| reading.percent(tab, url, false, true))
+    }
+
     fn data(&self) -> BrowserData {
         self.0.snapshot()
     }
@@ -216,6 +226,7 @@ impl PhoneSync {
         };
         Arc::new(Self {
             store,
+            reading: Default::default(),
             http,
             secrets,
             doc_file,
@@ -231,6 +242,31 @@ impl PhoneSync {
             waiting: Mutex::new(None),
             observers: Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn attach_reading(&self, reading: Arc<crate::reading::ReadingProgress>) {
+        let _ = self.reading.set(reading);
+    }
+
+    pub fn tab_matches(
+        &self,
+        space: &str,
+        query: &str,
+        now_ms: i64,
+    ) -> Vec<super::tab_search::SyncedTabMatch> {
+        let Some(tabs) = lock(&self.inner)
+            .joined
+            .as_ref()
+            .map(|joined| super::phone::engine::space_tabs(&joined.doc, space))
+        else {
+            return Vec::new();
+        };
+        super::tab_search::tab_matches(
+            &tabs,
+            query,
+            now_ms,
+            self.reading.get().is_some_and(|reading| reading.enabled()),
+        )
     }
 
     pub fn observe(&self, observer: Arc<dyn SyncObserver>) {
@@ -429,7 +465,14 @@ impl PhoneSync {
         // A caller that gives up on the cycle drops it mid-way (a Kotlin job cancelled, say); the guard still lets the
         // next one run.
         let guard = CycleGuard(self);
-        let deps = self.deps(&keys, Arc::new(StoreForSync(self.store.clone())), true);
+        let deps = self.deps(
+            &keys,
+            Arc::new(StoreForSync(
+                self.store.clone(),
+                self.reading.get().cloned(),
+            )),
+            true,
+        );
         let result = run_cycle(&mut doc, &deps, false).await;
         std::mem::forget(guard);
         {
@@ -441,6 +484,12 @@ impl PhoneSync {
                 .as_mut()
                 .filter(|joined| Arc::ptr_eq(&joined.keys, &keys))
             {
+                // A type may have been switched off while this cycle awaited the relay. Never
+                // re-enable tab search from an older copy of the preferences.
+                if doc.types != joined.doc.types {
+                    doc.types = joined.doc.types;
+                    let _ = save_doc(&self.doc_file, &doc);
+                }
                 joined.doc = doc;
                 inner.status = match result {
                     Ok(outcome) if outcome.profile => SyncStatus::Synced,

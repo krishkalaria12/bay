@@ -1,6 +1,7 @@
 import BayCore
 import BayEngine
 import Foundation
+import ImageIO
 import UIKit
 
 /// The app's view of the core: the browser store's slices screens read, and sync's view, refreshed whenever either
@@ -26,12 +27,23 @@ final class AppModel: ObservableObject {
   /// asks often (a page's events, the mini player) shouldn't pay each time.
   private(set) var allTabs: [BrowserTab] = []
   @Published private(set) var preferences: BrowserPreferences
+  @Published private(set) var wallpaperPhoto: WallpaperPhoto?
+
+  var wallpaperDark: Bool? {
+    preferences.wallpaper == .photo ? wallpaperPhoto?.contrast.darkSurface : nil
+  }
+
+  func selectWallpaper(_ photo: WallpaperPhoto) {
+    wallpaperPhoto = photo
+    dispatch(.wallpaper(id: .photo, photo: WallpaperPhoto.file.absoluteString))
+  }
   @Published private(set) var syncView: SyncView
   /// Where the link check's link ended, while the stand-in screens prove the HTTP client.
   @Published private(set) var resolved: String?
   /// Downloads, newest first.
   @Published private(set) var downloads: [DownloadItem] = []
   /// The space's pinned pages: Essentials and rows.
+  @Published private(set) var pinBadges: [String: PinBadge] = [:]
   @Published private(set) var pins: [PinnedSite] = []
   /// The space's folders of pinned rows.
   @Published private(set) var folders: [BrowserFolder] = []
@@ -90,9 +102,16 @@ final class AppModel: ObservableObject {
       media: { [weak self] control in self?.mediaControl?(control) }
     )
     store.observe(observer: StoreChanges(model: self))
+    sync.attachReading(reading: reading)
     sync.observe(observer: SyncChanges(model: self))
     blocker = ContentBlocker(documentsDir: documents, http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()
+    if preferences.wallpaperPhoto != nil {
+      Task { [weak self] in
+        let photo = await Task.detached(priority: .utility) { WallpaperPhoto.decode(WallpaperPhoto.file, save: false) }.value
+        if self?.wallpaperPhoto == nil { self?.wallpaperPhoto = photo }
+      }
+    }
     // The icons of sites Bay shows without one, once a launch.
     Task { [iconFetcher] in await iconFetcher.fillKnown() }
   }
@@ -110,6 +129,12 @@ final class AppModel: ObservableObject {
     let changed = store.dispatch(action: action)
     if changed { refresh() }
     return changed
+  }
+
+  func jumpTab(forward: Bool) -> Bool {
+    guard store.jumpTab(forward: forward, now: Self.now()) else { return false }
+    refresh()
+    return true
   }
 
   func editTabs(_ action: Action) -> TabEdit? {
@@ -252,6 +277,7 @@ final class AppModel: ObservableObject {
     blocker?.follow(preferences)
     downloads = store.downloads()
     pins = store.pinnedSites(spaceId: activeSpaceId)
+    pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
     folders = store.folders(spaceId: activeSpaceId)
     recentHistory = store.history(spaceId: activeSpaceId, query: "", offset: 0, limit: 24)
     let icons = store.favicons()
@@ -290,5 +316,53 @@ private final class SyncChanges: SyncObserver, @unchecked Sendable {
 
   func changed(view: SyncView) {
     Task { @MainActor [weak model] in model?.syncChanged(view) }
+  }
+}
+
+/// One bounded local image shared by every card. Never read an arbitrary file URL supplied by preferences.
+struct WallpaperPhoto: Sendable {
+  let image: UIImage
+  let contrast: WallpaperContrast
+
+  static var file: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BayWallpaper.png")
+  }
+
+  /// ImageIO applies EXIF orientation and downsamples before decoding. The PNG copy contains no source metadata.
+  static func decode(_ url: URL, save: Bool) -> WallpaperPhoto? {
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: 2048, kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    let side = 32
+    var pixels = [UInt32](repeating: 0, count: side * side)
+    let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+      let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+      guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
+        bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout) else { return false }
+      context.interpolationQuality = .none
+      context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+      return true
+    }
+    guard drawn else { return nil }
+    // Core Graphics emits premultiplied ARGB. Android's getPixel and the shared sampler use straight alpha.
+    let samples = pixels.map { pixel -> UInt32 in
+      let alpha = pixel >> 24
+      guard alpha > 0, alpha < 255 else { return pixel }
+      func channel(_ shift: UInt32) -> UInt32 { min(255, ((pixel >> shift) & 255) * 255 / alpha) << shift }
+      return (alpha << 24) | channel(16) | channel(8) | channel(0)
+    }
+    guard let contrast = wallpaperContrast(samples: samples) else { return nil }
+    let photo = UIImage(cgImage: image)
+    if save {
+      guard let data = photo.pngData() else { return nil }
+      do {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file, options: .atomic)
+      } catch { return nil }
+    }
+    return WallpaperPhoto(image: photo, contrast: contrast)
   }
 }

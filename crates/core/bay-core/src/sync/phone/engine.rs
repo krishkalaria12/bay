@@ -409,52 +409,30 @@ pub fn synced_devices(doc: &SyncDoc) -> Vec<SyncedDevice> {
     devices
 }
 
-/// A page another device has open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteTab {
-    pub url: String,
-    pub title: String,
-}
-
-/// Another device's open tabs, to open here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteTabs {
-    pub device_id: String,
-    pub name: String,
-    pub tabs: Vec<RemoteTab>,
-}
+pub use crate::sync::tab_search::{RemoteTab, RemoteTabs};
 
 pub fn remote_tabs(doc: &SyncDoc) -> Vec<RemoteTabs> {
-    let Some(profile) = doc
-        .profile
-        .as_ref()
-        .and_then(|profile| doc.scopes.get(&format!("p:{profile}")))
-    else {
+    profile_tabs(doc, doc.profile.as_ref())
+}
+
+pub fn space_tabs(doc: &SyncDoc, space: &str) -> Vec<RemoteTabs> {
+    let profile = match &doc.spaces {
+        Some(links) => links.get(space),
+        None if space == PERSONAL_SPACE_ID => doc.profile.as_ref(),
+        None => None,
+    };
+    profile_tabs(doc, profile)
+}
+
+fn profile_tabs(doc: &SyncDoc, profile: Option<&String>) -> Vec<RemoteTabs> {
+    if !doc.types.tabs {
+        return Vec::new();
+    }
+    let (Some(app), Some(profile)) = (
+        doc.scopes.get(APP_SCOPE),
+        profile.and_then(|id| doc.scopes.get(&format!("p:{id}"))),
+    ) else {
         return Vec::new();
     };
-    visible(profile, "tabs:")
-        .iter()
-        .filter_map(|(key, value)| {
-            let device_id = key[5..].to_owned();
-            let tabs = value
-                .get("tabs")?
-                .as_array()?
-                .iter()
-                .map(|tab| {
-                    Some(RemoteTab {
-                        url: tab.get("u")?.as_str()?.into(),
-                        title: tab.get("t")?.as_str()?.into(),
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let name = value.get("n")?.as_str()?.to_owned();
-            (device_id != doc.device_id && !tabs.is_empty()).then_some(RemoteTabs {
-                device_id,
-                name,
-                tabs,
-            })
-        })
-        .collect()
+    crate::sync::tab_search::read_tabs(app, profile, Some(&doc.device_id))
 }

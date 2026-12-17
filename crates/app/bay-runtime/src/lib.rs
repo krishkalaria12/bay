@@ -97,7 +97,7 @@ pub mod tidy_tabs;
 pub mod toolbar_auto_hide;
 pub mod toolbar_hold;
 pub mod translate;
-pub mod unread;
+pub use bay_core::unread;
 pub mod updates;
 pub mod windows;
 

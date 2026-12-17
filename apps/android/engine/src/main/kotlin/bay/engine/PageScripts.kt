@@ -16,7 +16,9 @@ enum class PageScript(val key: String) {
   FIND_STEP("find-step"),
   FORCE_DARK("force-dark"),
   HIDE_ELEMENTS("hide-elements"),
+  IMAGE_BACKDROP("image-backdrop"),
   INSPECT("inspect"),
+  KEEP_PREVIEW("keep-preview"),
   MARKDOWN("markdown"),
   OPEN_READER("open-reader"),
   PAGE_COLOR("page-color"),
@@ -31,6 +33,7 @@ enum class PageScript(val key: String) {
   TOGGLE_MEDIA("toggle-media"),
   UPDATE_READER("update-reader"),
   WATCH_IMAGES("watch-images"),
+  DISCOVER_SITE("discover-site"),
   WATCH_READING("watch-reading"),
   WATCH_SELECTION("watch-selection"),
   WATCH_MEDIA("watch-media");

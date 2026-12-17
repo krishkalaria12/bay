@@ -310,9 +310,11 @@ private const val DRAWER_WIDTH = 0.86f
  * (switching to it); a tap on the sliver, or Back, puts it away.
  */
 @Composable
-fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
+internal fun BookmarksDrawer(browser: BrowserModel, strings: Strings, onPreview: (FolderPreview) -> Unit) {
     val app = browser.app
-    var open by remember { mutableStateOf(setOfNotNull(browser.drawerFolder)) }
+    var open by remember(app.activeSpaceId) {
+        mutableStateOf(browser.drawerOpenFolders[app.activeSpaceId].orEmpty() + setOfNotNull(browser.drawerFolder))
+    }
     var swipe by remember { mutableStateOf(0f) }
     // Over the list: a row being renamed or moved.
     var edit by remember { mutableStateOf<DrawerEdit?>(null) }
@@ -474,6 +476,15 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                                         browser.closeDrawer()
                                         browser.open(OpenTarget.Url(row.url), false)
                                     }
+                                },
+                                onPreview = {
+                                    onPreview(FolderPreview(
+                                        row.id, row.title,
+                                        onRename = { edit = DrawerEdit.Rename(row) },
+                                        onDelete = { app.dispatch(Action.RemoveBookmark(app.activeSpaceId, row.id)) },
+                                        onMove = { edit = DrawerEdit.Move(row) },
+                                        savePosition = { browser.drawerOpenFolders[app.activeSpaceId] = open },
+                                    ))
                                 },
                                 onRemove = { app.dispatch(Action.RemoveBookmark(app.activeSpaceId, row.id)) },
                                 onShare = { browser.share(row.url) },
@@ -657,6 +668,7 @@ private fun DrawerRow(
     offset: Float,
     canDrag: Boolean,
     onTap: () -> Unit,
+    onPreview: () -> Unit,
     onRemove: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
@@ -698,7 +710,8 @@ private fun DrawerRow(
                     contentDescription = label
                     role = Role.Button
                     onClick { onTap(); true }
-                    customActions = listOf(
+                    customActions = listOfNotNull(
+                        if (row.folder) androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("folder.preview")) { onPreview(); true } else null,
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.rename")) { onRename(); true },
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.move")) { onMove(); true },
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.remove")) { onRemove(); true },
@@ -729,7 +742,9 @@ private fun DrawerRow(
                                     change.consume()
                                     if (canDrag) onDrag(dy)
                                 }
-                                if (moved < 8.dp.toPx()) menu = true
+                                if (moved < 8.dp.toPx()) {
+                                    if (row.folder) onPreview() else menu = true
+                                }
                                 if (canDrag) onDragEnd()
                             }
                         }

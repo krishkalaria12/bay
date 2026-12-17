@@ -9,6 +9,7 @@ pub mod handle;
 pub mod importing;
 pub mod model;
 pub mod parse;
+mod pins;
 pub mod types;
 
 pub use model::{Action, reduce};

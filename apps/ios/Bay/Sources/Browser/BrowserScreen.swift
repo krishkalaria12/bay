@@ -42,6 +42,10 @@ struct BrowserScreen: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
+  private var wallpaperScheme: ColorScheme {
+    app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
+  }
+
   private var reading: Bool {
     browser.barHidden && browser.hasPage && browser.overlay == .none && !browser.fullscreen &&
       browser.find == nil && browser.picking == nil && browser.tip == nil &&
@@ -87,6 +91,7 @@ struct BrowserScreen: View {
         let shownSwitcher = switcherRevealed && browser.zoom == nil
         WallpaperView(id: app.preferences.wallpaper)
         TabSwitcher(browser: browser, onSettings: onSettings)
+          .environment(\.colorScheme, wallpaperScheme)
           .opacity(shownSwitcher ? 1 : 0)
           // Only falling away: coming up it keeps its size, so the cards are where the page reads them to land.
           .scaleEffect(browser.zoom == nil ? 1 : Self.switcherFrom)
@@ -102,7 +107,7 @@ struct BrowserScreen: View {
           PageErrorView(message: failure.message, retry: browser.retry)
         }
       } else if browser.overlay == .none {
-        startScreen.offset(x: browser.spaceSlide)
+        startScreen.environment(\.colorScheme, wallpaperScheme).offset(x: browser.spaceSlide)
       }
       if let zoom = browser.zoom {
         TabMorph(
@@ -118,7 +123,7 @@ struct BrowserScreen: View {
             MiniPlayer(browser: browser, tab: player.tab, media: player.media)
           }
           if let item = browser.downloadToast {
-            DownloadToast(browser: browser, item: item)
+            DownloadToast(browser: browser, item: item, compact: reading).id(item.id)
           }
           if let selection = browser.selection, selection.tabId == app.activeTabId, browser.overlay == .none,
              browser.panel == nil, !browser.covered, !browser.fullscreen, browser.find == nil,
@@ -171,7 +176,7 @@ struct BrowserScreen: View {
           browser: browser, initialText: browser.searchInNewTab ? "" : (browser.activeTab?.url ?? ""),
           // A new tab starts as a normal one unless asked for private; editing a private tab's address stays private.
           privately: browser.searchPrivately || (!browser.searchInNewTab && (browser.activeTab?.private ?? false)),
-          page: browser.searchOverPage)
+          page: browser.searchOverPage, onSettings: onSettings)
         .environment(\.colorScheme, searchOverDarkPage ? .dark : scheme)
       }
       Group {
@@ -197,7 +202,7 @@ struct BrowserScreen: View {
           .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
       }
     )
-    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: 0.62) {
+    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link ? 0.9 : 0.62) {
       Group {
         switch browser.panel {
         case .page:
@@ -237,12 +242,17 @@ struct BrowserScreen: View {
       browser.refreshMounted()
     }
     .onChange(of: app.activeTabId) { _ in
+      browser.forgetFolderOrigin()
       browser.selection = nil
       browser.resetBarScroll()
       browser.refreshMounted()
       browser.pauseMediaLeft()
     }
-    .onChange(of: browser.overlay) { _ in browser.pauseMediaLeft() }
+    .onChange(of: browser.overlay) { _ in
+      browser.forgetFolderOrigin()
+      browser.pauseMediaLeft()
+    }
+    .onChange(of: browser.drawerOpen) { _ in browser.forgetFolderOrigin() }
     .statusBarHidden(browser.fullscreen)
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
   }
@@ -269,7 +279,7 @@ struct BrowserScreen: View {
         .offset(x: browser.swipeOffset + (browser.swipeOffset < 0 ? width : -width))
     }
     if browser.swipeIncomingNew {
-      newTabPicture.offset(x: browser.swipeOffset + UIScreen.main.bounds.width + Self.swipeGap)
+      newTabPicture.environment(\.colorScheme, wallpaperScheme).offset(x: browser.swipeOffset + UIScreen.main.bounds.width + Self.swipeGap)
     }
   }
 
@@ -339,8 +349,8 @@ struct BrowserScreen: View {
   /// "Tap to search", pointing down at the bar.
   private var searchHint: some View {
     VStack(spacing: 2) {
-      BayText(strings.t("start.tapToSearch"), variant: .subhead, weight: .medium, tone: .muted)
-      BayIconView(.down, size: IconSize.small, color: BayColor.muted)
+      BayText(strings.t("start.tapToSearch"), variant: .subhead, weight: .medium, tone: .overWallpaper)
+      BayIconView(.down, size: IconSize.small, color: BayColor.foreground.opacity(0.7))
     }
     .allowsHitTesting(false)
     .accessibilityHidden(true)

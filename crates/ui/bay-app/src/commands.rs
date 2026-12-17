@@ -30,6 +30,8 @@ const RUNS: &[&str] = &[
     "forward",
     "nextTab",
     "previousTab",
+    "tabBack",
+    "tabForward",
     "selectTab",
     "selectLastTab",
     "moveTabDown",
@@ -484,6 +486,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "zoomIn" if page.is_some() => shell.page_zoom(&window_id, 1),
         "zoomOut" if page.is_some() => shell.page_zoom(&window_id, -1),
         "zoomReset" if page.is_some() => shell.page_zoom(&window_id, 0),
+        "tabBack" | "tabForward" => {
+            if b.jump_tab(&window_id, command == "tabForward") && !b.windows[&window_id].incognito {
+                crate::telemetry::record("browser_action", json!({"action": "tab_jump"}));
+            }
+        }
         "nextTab" => b.cycle(&window_id, 1),
         "previousTab" => b.cycle(&window_id, -1),
         "selectTab" | "selectLastTab" => {
@@ -906,6 +913,9 @@ fn states_in(
                 "share" => tab.is_some_and(|t| t.url.starts_with("http")),
                 "back" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).0),
                 "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
+                "tabBack" | "tabForward" => window
+                    .as_ref()
+                    .is_some_and(|w| b.can_jump_tab(w, command == "tabForward")),
                 "stop" => live.is_some_and(|l| l.is_loading),
                 "reload" | "forceReload" | "zoomIn" | "zoomOut" | "zoomReset" | "print"
                 | "viewSource" | "capture" | "captureFullPage" | "capturePortrait"

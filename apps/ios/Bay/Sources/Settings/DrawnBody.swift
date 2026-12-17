@@ -1,6 +1,8 @@
 import BayCore
 import BayDesign
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 extension PreferencesUpdate {
   /// An update that changes only the page zoom.
@@ -28,6 +30,7 @@ struct DrawnBody: View {
     case .wallpaper: WallpaperPicker(settings: settings)
     case .appIcon: AppIconPicker(settings: settings)
     case .textSize: TextSizeBody(settings: settings)
+    case .search: SiteSearchSettings()
     case .customEngine: CustomEngineBody(settings: settings)
     case .syncJoin: SyncJoinBody(settings: settings)
     case .syncPhrase: SyncPhraseBody(settings: settings)
@@ -42,6 +45,10 @@ private struct WallpaperPicker: View {
   @EnvironmentObject private var app: AppModel
   @ObservedObject var settings: SettingsModel
 
+  @State private var choosing = false
+  @State private var processing = false
+  @State private var failed = false
+
   private static let ids: [WallpaperId] = [.bay, .dusk, .forest, .plain, .photo]
 
   var body: some View {
@@ -49,11 +56,12 @@ private struct WallpaperPicker: View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: 3), spacing: Space.lg) {
       ForEach(Self.ids, id: \.self) { id in
         let selected = id == current
-        let empty = id == .photo && app.preferences.wallpaperPhoto == nil
+        let empty = id == .photo && app.wallpaperPhoto == nil
         let name = empty ? strings.t("settings.wallpaper.choose") : strings.t("settings.wallpapers.\(id)")
         Button {
-          // Your photo needs the system photo picker, which comes with the onboarding's (N6).
-          if id != .photo || !empty { app.dispatch(.wallpaper(id: id, photo: nil)) }
+          failed = false
+          if id == .photo && (empty || selected) { choosing = true }
+          else { app.dispatch(.wallpaper(id: id, photo: nil)) }
         } label: {
           VStack(spacing: Space.sm) {
             ZStack {
@@ -77,6 +85,50 @@ private struct WallpaperPicker: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings-wallpaper-\(id)")
       }
+    }
+    .disabled(processing)
+    .sheet(isPresented: $choosing) {
+      WallpaperPhotoPicker { provider in
+        choosing = false
+        guard let provider else { return }
+        processing = true
+        // The picker grants access only to this file and only for the duration of the callback.
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+          let photo = url.flatMap { WallpaperPhoto.decode($0, save: true) }
+          Task { @MainActor in
+            processing = false
+            if let photo { app.selectWallpaper(photo) } else { failed = true }
+          }
+        }
+      }
+    }
+    if processing { ProgressView() }
+    if failed {
+      BayText(strings.t("settings.wallpaper.failed"), variant: .footnote, tone: .danger).accessibilityIdentifier("settings-wallpaper-error")
+    } else if current == .photo && app.wallpaperPhoto != nil {
+      BayText(strings.t("settings.wallpaper.chooseAgain"), variant: .footnote, tone: .muted)
+    }
+  }
+}
+
+private struct WallpaperPhotoPicker: UIViewControllerRepresentable {
+  let picked: (NSItemProvider?) -> Void
+  func makeCoordinator() -> Coordinator { Coordinator(picked) }
+  func makeUIViewController(context: Context) -> PHPickerViewController {
+    var config = PHPickerConfiguration()
+    config.filter = .images
+    config.selectionLimit = 1
+    let picker = PHPickerViewController(configuration: config)
+    picker.delegate = context.coordinator
+    return picker
+  }
+  func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
+
+  @MainActor final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+    let picked: (NSItemProvider?) -> Void
+    init(_ picked: @escaping (NSItemProvider?) -> Void) { self.picked = picked }
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+      picked(results.first?.itemProvider)
     }
   }
 }

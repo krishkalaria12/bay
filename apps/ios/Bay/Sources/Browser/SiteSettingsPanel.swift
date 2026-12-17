@@ -44,7 +44,7 @@ struct SiteSettingsPanel: View {
     let swipe = setting.swipe ?? app.preferences.swipeToNavigate
     let changed =
       setting.textSize != nil || setting.reader || setting.desktopMode || setting.swipe != nil || setting.font != nil || setting.fullscreen
-      || setting.forceDark || !setting.miniPlayer
+      || setting.forceDark || !setting.miniPlayer || setting.hideUnread
     let downloaded = app.store.downloadsFrom(pageUrl: url)
     return PanelSheet(
       title: title, testID: "site-settings", words: strings.sheetWords(title), onClose: { browser.panel = nil },
@@ -99,6 +99,12 @@ struct SiteSettingsPanel: View {
           ActionRow(strings.t("site.reader"), testID: "site-reader", icon: .reader, toggle: setting.reader) {
             browser.changeSiteSetting { $0.reader = !setting.reader }
           }
+          if browser.isPinned || setting.hideUnread {
+            RowDivider()
+            ActionRow(strings.t("pin.showUnread"), testID: "site-pin-badges", icon: .pin, toggle: !setting.hideUnread) {
+              browser.changeSiteSetting { $0.hideUnread.toggle() }
+            }
+          }
         }
         RowGroup {
           ActionRow(strings.t("site.font"), testID: "site-font", icon: .font, value: fontValue(setting.font), chevron: true) { page = .font }
@@ -138,6 +144,7 @@ struct SiteSettingsPanel: View {
                 input.fullscreen = false
                 input.forceDark = false
                 input.miniPlayer = true
+                input.hideUnread = false
               }
             }
           }

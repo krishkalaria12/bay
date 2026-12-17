@@ -1,7 +1,7 @@
 //! The rows under the search field, ranked as the desktop ranks them: the typed address or a matching site first,
 //! the search, open tabs, history, bookmarks and archived tabs by match and frecency, the engine's suggestions, and
 //! the calculator, emoji and quick-create rows. Sites to search and bangs are added over these by the phone's
-//! search field (`search_field.rs`); commands are the desktop's alone.
+//! search field (`search_field.rs`). Phone commands are matched separately in `mobile_commands.rs`.
 
 use std::collections::{HashMap, HashSet};
 

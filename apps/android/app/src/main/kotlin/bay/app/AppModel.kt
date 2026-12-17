@@ -1,6 +1,12 @@
 package bay.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.AtomicFile
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +35,7 @@ import bay.core.TabEdit
 import bay.core.resolveLink
 import bay.engine.Engine
 import bay.engine.MediaControl
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +56,7 @@ class AppModel(context: Context, barTitle: String) {
     val reading = bay.core.ReadingProgress(documents)
     val store: BrowserStore = BrowserStore.open(documents, UUID.randomUUID().toString(), now())
     val http = UrlConnectionHttp()
-    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null)
+    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading) }
 
     /** Fetches sites' icons from the sites themselves into the app's files; [favicons] lists what it has kept. */
     val iconFetcher = bay.core.Favicons(store, http, documents)
@@ -92,6 +99,8 @@ class AppModel(context: Context, barTitle: String) {
         private set
 
     /** The space's pinned pages: Essentials and rows. */
+    var pinBadges by mutableStateOf(emptyMap<String, bay.core.PinBadge>())
+        private set
     var pins by mutableStateOf(emptyList<PinnedSite>())
         private set
 
@@ -119,6 +128,32 @@ class AppModel(context: Context, barTitle: String) {
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val wallpaperFile = File(context.filesDir, "BayWallpaper.png")
+    private val resolver = context.applicationContext.contentResolver
+    internal var wallpaperPhoto by mutableStateOf<WallpaperPhoto?>(null)
+        private set
+    val wallpaperDark: Boolean?
+        get() = if (preferences.wallpaper == bay.core.WallpaperId.PHOTO) wallpaperPhoto?.contrast?.darkSurface else null
+    var savingWallpaper by mutableStateOf(false)
+        private set
+
+    /** Decode off the UI thread while the system picker grants us access. Keep only a bounded, metadata-free copy. */
+    fun selectWallpaper(uri: Uri, failed: () -> Unit) {
+        if (savingWallpaper) return
+        savingWallpaper = true
+        scope.launch {
+            val photo = withContext(Dispatchers.IO) {
+                runCatching {
+                    require(uri.scheme == "content")
+                    decodeWallpaper(ImageDecoder.createSource(resolver, uri), wallpaperFile)
+                }.getOrNull()
+            }
+            savingWallpaper = false
+            if (photo == null) return@launch failed()
+            wallpaperPhoto = photo
+            dispatch(Action.Wallpaper(bay.core.WallpaperId.PHOTO, Uri.fromFile(wallpaperFile).toString()))
+        }
+    }
 
     /** What the content blocker is doing, for Settings. */
     var blockerStatus by mutableStateOf<BlockerStatus>(BlockerStatus.Off)
@@ -135,6 +170,13 @@ class AppModel(context: Context, barTitle: String) {
     }
 
     init {
+        // Reuse the decoded bitmap for the entire session, even when switching back from a built-in.
+        if (preferences.wallpaperPhoto != null) scope.launch {
+            val photo = withContext(Dispatchers.IO) {
+                runCatching { decodeWallpaper(ImageDecoder.createSource(wallpaperFile)) }.getOrNull()
+            }
+            if (wallpaperPhoto == null) wallpaperPhoto = photo
+        }
         // Downloads keep reporting after their tab closes, so the store hears them here.
         Engine.start(
             downloads = { update ->
@@ -171,6 +213,9 @@ class AppModel(context: Context, barTitle: String) {
         if (action is Action.ClearHistory) reading.clearSpace(action.spaceId)
         return store.dispatch(action).also { changed -> if (changed) refresh() }
     }
+
+    fun jumpTab(forward: Boolean): Boolean =
+        store.jumpTab(forward, now()).also { if (it) refresh() }
 
     fun editTabs(action: Action): TabEdit? = store.editTabs(action)?.also { refresh() }
 
@@ -281,6 +326,7 @@ class AppModel(context: Context, barTitle: String) {
         blocker.follow(preferences)
         downloads = store.downloads()
         pins = store.pinnedSites(activeSpaceId)
+        pinBadges = if (pins.isEmpty()) emptyMap() else store.pinBadges(activeSpaceId)
         folders = store.folders(activeSpaceId)
         recentHistory = store.history(activeSpaceId, "", 0u, 24u)
         val icons = store.favicons()
@@ -311,4 +357,31 @@ class AppModel(context: Context, barTitle: String) {
         private fun deviceName(context: Context): String =
             Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL ?: "Android"
     }
+}
+
+
+internal data class WallpaperPhoto(val image: ImageBitmap, val contrast: bay.core.WallpaperContrast)
+
+private fun decodeWallpaper(source: ImageDecoder.Source, destination: File? = null): WallpaperPhoto? {
+    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val scale = 2048.0 / maxOf(info.size.width, info.size.height)
+        if (scale < 1) decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+    }
+    val samples = List(32 * 32) { index ->
+        bitmap.getPixel((index % 32 * 2 + 1) * bitmap.width / 64, (index / 32 * 2 + 1) * bitmap.height / 64).toUInt()
+    }
+    val contrast = bay.core.wallpaperContrast(samples) ?: return null
+    if (destination != null) {
+        val file = AtomicFile(destination)
+        val stream = file.startWrite()
+        try {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+            file.finishWrite(stream)
+        } catch (error: Exception) {
+            file.failWrite(stream)
+            throw error
+        }
+    }
+    return WallpaperPhoto(bitmap.asImageBitmap(), contrast)
 }

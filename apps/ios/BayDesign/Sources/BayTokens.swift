@@ -217,6 +217,7 @@ public enum BayIcon: CaseIterable, Sendable {
   case error
   case chevron
   case wallpaper
+  case file
   case download
   case check
   case translate
@@ -283,6 +284,7 @@ public enum BayIcon: CaseIterable, Sendable {
     case "error": self = .error
     case "chevron": self = .chevron
     case "wallpaper": self = .wallpaper
+    case "file": self = .file
     case "download": self = .download
     case "check": self = .check
     case "translate": self = .translate
@@ -352,6 +354,7 @@ public enum BayIcon: CaseIterable, Sendable {
     case .error: return "exclamationmark.circle"
     case .chevron: return "chevron.forward"
     case .wallpaper: return "photo.on.rectangle"
+    case .file: return "doc.fill"
     case .download: return "arrow.down.circle"
     case .check: return "checkmark.circle"
     case .translate: return "translate"

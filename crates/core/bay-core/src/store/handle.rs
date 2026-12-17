@@ -2,6 +2,7 @@
 //! tells the app what changed, and saves `browser.json`: written to a
 //! temporary file and moved over the saved one, once the store has been still for a moment, and at once on `flush`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -23,6 +24,7 @@ use super::parse::parse_browser_data;
 use super::types::*;
 use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
+use crate::tab_trail::TabTrail;
 
 /// Engines supply serialized URLs. Only fragments are local to the browser.
 /// Keep the query (including its order and signatures) byte-for-byte intact.
@@ -74,12 +76,57 @@ struct State {
     latest_close: std::sync::Weak<TabClose>,
     latest_edit: std::sync::Weak<TabEdit>,
     data: BrowserData,
+    trails: HashMap<(String, bool), TabTrail>,
     revision: u64,
     saved_revision: u64,
 }
 
+impl State {
+    fn context(&self) -> Option<(String, bool)> {
+        let data = &self.data;
+        let tab = data
+            .tabs
+            .iter()
+            .find(|tab| tab.id == data.active_tab_id && tab.space_id == data.active_space_id)?;
+        Some((tab.space_id.clone(), tab.private))
+    }
+
+    fn record_visit(&mut self) {
+        // The last private tab leaving a Space destroys that session's history.
+        self.trails.retain(|(space, private), _| {
+            self.data
+                .tabs
+                .iter()
+                .any(|tab| tab.space_id == *space && tab.private == *private)
+        });
+        if let Some(context) = self.context() {
+            self.trails
+                .entry(context)
+                .or_default()
+                .record(&self.data.active_tab_id);
+        }
+    }
+
+    fn did_change(&mut self) {
+        self.record_visit();
+        self.revision += 1;
+    }
+
+    fn destination(&self, forward: bool) -> Option<((String, bool), usize)> {
+        let context = self.context()?;
+        let index = self.trails.get(&context)?.destination(forward, |id| {
+            self.data
+                .tabs
+                .iter()
+                .any(|tab| tab.id == id && tab.space_id == context.0 && tab.private == context.1)
+        })?;
+        Some((context, index))
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct BrowserStore {
+    pub(crate) sites: crate::input::discovery::SiteShortcuts,
     state: Arc<Mutex<State>>,
     file: PathBuf,
     observers: Mutex<Vec<Arc<dyn StoreObserver>>>,
@@ -161,6 +208,15 @@ impl BrowserStore {
         }
     }
 
+    pub(crate) fn discovery_tab(&self, id: &str) -> Option<BrowserTab> {
+        lock(&self.state)
+            .data
+            .tabs
+            .iter()
+            .find(|t| t.id == id && !t.private)
+            .cloned()
+    }
+
     /// The whole state, for the core's own readers (sync's adapters).
     pub(crate) fn snapshot(&self) -> BrowserData {
         lock(&self.state).data.clone()
@@ -179,13 +235,16 @@ impl BrowserStore {
             BrowserPreferences::default(),
         );
         let (data, outcome) = load(&file, &fallback);
-        let state = Arc::new(Mutex::new(State {
+        let mut state = State {
             latest_close: Default::default(),
             latest_edit: Default::default(),
             data,
             revision: 0,
             saved_revision: 0,
-        }));
+            trails: HashMap::new(),
+        };
+        state.record_visit();
+        let state = Arc::new(Mutex::new(state));
         let (sender, receiver) = mpsc::channel::<()>();
         let (saver_state, saver_file) = (Arc::clone(&state), file.clone());
         thread::Builder::new()
@@ -206,6 +265,7 @@ impl BrowserStore {
             })
             .expect("the save thread starts");
         Arc::new(Self {
+            sites: crate::input::discovery::SiteShortcuts::open(file.parent()),
             state,
             file,
             observers: Mutex::new(Vec::new()),
@@ -233,8 +293,40 @@ impl BrowserStore {
             {
                 state.latest_close = Default::default();
             }
+            if let Action::DeleteSpace { id, .. } = &action {
+                self.sites.clear(Some(id));
+            }
             state.data = next;
-            state.revision += 1;
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
+    }
+
+    pub fn can_jump_tab(&self, forward: bool) -> bool {
+        lock(&self.state).destination(forward).is_some()
+    }
+
+    /// Move the cursor and select the corresponding live tab in one observable change.
+    pub fn jump_tab(&self, forward: bool, now: i64) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            let Some((context, index)) = state.destination(forward) else {
+                return false;
+            };
+            let Some(id) = state
+                .trails
+                .get_mut(&context)
+                .and_then(|trail| trail.jump(index))
+            else {
+                return false;
+            };
+            let Some(next) = reduce(&state.data, &Action::ActivateTab { id, now }) else {
+                return false;
+            };
+            state.data = next;
+            state.did_change();
             state.revision
         };
         self.changed(revision);
@@ -248,7 +340,7 @@ impl BrowserStore {
             let edit = Arc::new(TabEdit::apply(&mut state.data, &action)?);
             state.latest_close = Default::default();
             state.latest_edit = Arc::downgrade(&edit);
-            state.revision += 1;
+            state.did_change();
             (edit, state.revision)
         };
         self.changed(revision);
@@ -265,7 +357,7 @@ impl BrowserStore {
             if !edit.restore(&mut state.data) {
                 return false;
             }
-            state.revision += 1;
+            state.did_change();
             state.revision
         };
         self.changed(revision);
@@ -294,7 +386,7 @@ impl BrowserStore {
                 state.latest_close = Arc::downgrade(&close);
                 state.latest_edit = Default::default();
             }
-            state.revision += 1;
+            state.did_change();
             (close, state.revision)
         };
         self.changed(revision);
@@ -311,7 +403,7 @@ impl BrowserStore {
                 return 0;
             }
             state.latest_close = Default::default();
-            state.revision += 1;
+            state.did_change();
             state.revision
         };
         self.changed(revision);
@@ -327,11 +419,13 @@ impl BrowserStore {
             preferences.hidden_elements.clear();
             state.latest_close = Default::default();
             state.latest_edit = Default::default();
+            state.trails.clear();
+            self.sites.clear(None);
             state.data = initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
             );
-            state.revision += 1;
+            state.did_change();
             state.revision
         };
         self.changed(revision);
@@ -409,6 +503,23 @@ impl BrowserStore {
             .filter(|site| site.space_id == space_id)
             .cloned()
             .collect()
+    }
+
+    /// Only cached tab titles contribute. No engine or stored badge needs refreshing.
+    pub fn pin_badges(
+        &self,
+        space_id: String,
+    ) -> std::collections::HashMap<String, super::pins::PinBadge> {
+        super::pins::pin_badges(&lock(&self.state).data, &space_id)
+    }
+
+    pub fn folder_preview(
+        &self,
+        space_id: String,
+        folder_id: String,
+        bookmarks: bool,
+    ) -> Vec<super::pins::FolderPreviewItem> {
+        super::pins::folder_preview(&lock(&self.state).data, &space_id, &folder_id, bookmarks)
     }
 
     /// A page of a space's history, newest first, narrowed to entries whose title or address holds `query`.
@@ -719,6 +830,84 @@ mod tests {
     }
 
     #[test]
+    fn tab_trail_only_changes_on_selection_and_stays_in_its_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "a".into(), 5);
+        let open = |id: &str, private, background| {
+            assert!(store.dispatch(Action::NewTab {
+                tab: BrowserTab {
+                    private,
+                    ..tab(id, &format!("https://{id}.example/"))
+                },
+                background,
+            }));
+        };
+        open("b", false, false);
+        open("background", false, true);
+        open("c", false, false);
+        let revision = store.revision();
+        assert!(store.can_jump_tab(false));
+        assert!(!store.can_jump_tab(true));
+        assert_eq!(store.revision(), revision);
+        assert!(store.jump_tab(false, 11));
+        assert_eq!(store.revision(), revision + 1);
+        assert_eq!(store.active_tab_id(), "b");
+        assert!(store.jump_tab(false, 12));
+        assert_eq!(store.active_tab_id(), "a");
+        assert!(!store.jump_tab(false, 13));
+        assert!(store.can_jump_tab(true));
+        open("d", false, false);
+        assert!(!store.can_jump_tab(true));
+        open("secret", true, false);
+        assert!(!store.can_jump_tab(false));
+        open("other", true, false);
+        assert!(store.jump_tab(false, 14));
+        assert_eq!(store.active_tab_id(), "secret");
+        store.close_tabs(
+            vec!["secret".into(), "other".into()],
+            tab("blank", ""),
+            false,
+            15,
+        );
+        assert!(
+            lock(&store.state)
+                .trails
+                .keys()
+                .all(|(_, private)| !private)
+        );
+        store.dispatch(Action::CreateSpace {
+            space: store.new_space("work".into(), "Work".into()),
+            blank_tab: create_tab("work-first", 16, "", false, "work"),
+        });
+        assert!(!store.can_jump_tab(false));
+        store.dispatch(Action::SelectSpace {
+            id: PERSONAL_SPACE_ID.into(),
+            blank_tab: None,
+        });
+        assert!(store.can_jump_tab(false));
+        store.reset("fresh".into(), 17);
+        assert!(!store.can_jump_tab(false));
+        assert!(!store.can_jump_tab(true));
+    }
+
+    #[test]
+    fn tab_trail_skips_closed_cards_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "a".into(), 5);
+        for id in ["b", "c"] {
+            store.dispatch(Action::NewTab {
+                tab: tab(id, "https://example.org/"),
+                background: false,
+            });
+        }
+        store.close_tabs(vec!["b".into()], tab("blank", ""), false, 11);
+        assert!(store.jump_tab(false, 12));
+        assert_eq!(store.active_tab_id(), "a");
+        assert!(store.jump_tab(true, 13));
+        assert_eq!(store.active_tab_id(), "c");
+    }
+
+    #[test]
     fn downloads_match_only_repeatable_requests_in_the_same_session() {
         use super::super::model::{DownloadEvent, DownloadEventState};
         let dir = temp_dir("download-matches");
@@ -866,9 +1055,11 @@ mod tests {
                 fullscreen: false,
                 force_dark: true,
                 mini_player: false,
+                hide_unread: true,
             },
         });
         let setting = store.site_setting("https://www.Example.com/a".into());
+        assert!(setting.hide_unread);
         assert_eq!((setting.text_size, setting.desktop_mode), (Some(120), true));
         assert_eq!(
             (setting.force_dark, setting.mini_player, setting.fullscreen),

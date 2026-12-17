@@ -16,7 +16,9 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/platform/web_url.h"
+#include "third_party/blink/public/platform/web_url_response.h"
 #include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_document_loader.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_script_source.h"
 #include "url/gurl.h"
@@ -67,7 +69,18 @@ void BayContentRendererClient::RenderFrameCreated(content::RenderFrame* render_f
 }
 
 void BayContentRendererClient::RunScriptsAtDocumentStart(content::RenderFrame* render_frame) {
-  RunScriptlets(render_frame->GetWebFrame());
+  // Apply before Blink paints its generated viewer, including slow images. The app also runs
+  // image-backdrop on navigation for older engines. Never infer a document type from the URL.
+  blink::WebLocalFrame* frame = render_frame->GetWebFrame();
+  auto* loader = frame->GetDocumentLoader();
+  if (frame->IsOutermostMainFrame() && loader &&
+      loader->GetWebResponse().MimeType().Utf8().starts_with("image/")) {
+    frame->GetDocument().InsertStyleSheet(blink::WebString::FromUtf8(
+        "html:root, html:root body { background-color: #242424 !important }"
+        "html:root body img { background-color: transparent !important; transition: none !important }"
+        ":where(svg:root) { background-color: #242424 }"));
+  }
+  RunScriptlets(frame);
   if (auto* communication = js_injection::JsCommunication::Get(render_frame)) {
     communication->RunScripts(js_injection::mojom::DocumentInjectionTime::kDocumentStart);
   }

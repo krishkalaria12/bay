@@ -120,7 +120,8 @@ impl SettingsPage {
     pub fn is_drawn(self) -> bool {
         matches!(
             self,
-            Self::CustomEngine
+            Self::Search
+                | Self::CustomEngine
                 | Self::Wallpaper
                 | Self::AppIcon
                 | Self::TextSize
