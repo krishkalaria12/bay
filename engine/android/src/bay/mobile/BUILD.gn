@@ -68,6 +68,7 @@ source_set("lib") {
   deps = [
     ":jni_headers",
     "//base",
+    "//base:i18n",
     "//bay/filter",
     "//bay/filter/mojom",
     "//cc",

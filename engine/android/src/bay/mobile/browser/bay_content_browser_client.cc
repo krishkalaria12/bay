@@ -5,8 +5,8 @@
 
 #include <utility>
 
-#include "base/android/locale_utils.h"
 #include "base/files/file_path.h"
+#include "base/i18n/android_locale.h"
 #include "base/memory/weak_ptr.h"
 #include "base/posix/global_descriptors.h"
 #include "bay/filter/nn_request_filter.h"
@@ -88,11 +88,11 @@ void BayContentBrowserClient::GetAdditionalMappedFilesForChildProcess(const base
 }
 
 std::string BayContentBrowserClient::GetApplicationLocale() {
-  return base::android::GetDefaultLocaleString();
+  return std::string(base::i18n::GetAndroidDefaultLocale().tag_string());
 }
 
 std::string BayContentBrowserClient::GetAcceptLangs(content::BrowserContext* context) {
-  return base::android::GetDefaultLocaleListString();
+  return DefaultLocaleList();
 }
 
 // Sites see Chrome on Android (Chrome/<major>.0.0.0, reduced), "Mobile" included: BayEngine starts the browser with
@@ -109,7 +109,7 @@ blink::UserAgentMetadata BayContentBrowserClient::GetUserAgentMetadata() {
   return embedder_support::GetUserAgentMetadata();
 }
 
-void BayContentBrowserClient::ConfigureNetworkContextParams(
+bool BayContentBrowserClient::ConfigureNetworkContextParams(
     content::BrowserContext* context,
     bool in_memory,
     const base::FilePath& relative_partition_path,
@@ -121,7 +121,7 @@ void BayContentBrowserClient::ConfigureNetworkContextParams(
   if (in_memory) {
     // A private profile: cookies, cache and everything else stay in memory.
     network_context_params->http_cache_enabled = true;
-    return;
+    return true;
   }
   // The normal profile keeps signed-in sites across restarts, session cookies included, as the system WebView did.
   // The app's private data directory is the protection; Android keeps no OS keychain for cookies.
@@ -135,6 +135,7 @@ void BayContentBrowserClient::ConfigureNetworkContextParams(
   network_context_params->persist_session_cookies = true;
   network_context_params->restore_old_session_cookies = true;
   network_context_params->http_cache_enabled = true;
+  return true;
 }
 
 std::vector<base::FilePath> BayContentBrowserClient::GetNetworkContextsParentDirectory() {
@@ -250,11 +251,13 @@ std::unique_ptr<content::LoginDelegate> BayContentBrowserClient::CreateLoginDele
     const GURL& url,
     scoped_refptr<net::HttpResponseHeaders> response_headers,
     bool first_auth_attempt,
+    bool do_not_prompt_for_login,
     content::GuestPageHolder* guest_page_holder,
     content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) {
   BayTab* tab = BayTab::FromWebContents(web_contents);
-  // Only the page itself asks: a subresource or proxy challenge with no tab is cancelled.
-  if (!tab || auth_info.is_proxy) {
+  // Only the page itself asks: a subresource or proxy challenge with no tab, or a request that must not prompt, is
+  // cancelled.
+  if (!tab || auth_info.is_proxy || do_not_prompt_for_login) {
     return nullptr;
   }
   return std::make_unique<BayLoginDelegate>(tab, auth_info, std::move(auth_required_callback));

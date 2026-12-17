@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/extensions/chrome_extension_function_details.cc b/chrome/browser/extensions/chrome_extension_function_details.cc
+index d903f7704..bbd80fcb4 100644
 --- a/chrome/browser/extensions/chrome_extension_function_details.cc
 +++ b/chrome/browser/extensions/chrome_extension_function_details.cc
 @@ -16,6 +16,11 @@
@@ -13,24 +14,23 @@ diff --git a/chrome/browser/extensions/chrome_extension_function_details.cc b/ch
  #if BUILDFLAG(ENABLE_PLATFORM_APPS)
  #include "extensions/browser/app_window/app_window.h"
  #include "extensions/browser/app_window/app_window_registry.h"
-@@ -44,7 +49,15 @@
-       // Only return the found controller if it's not about to be deleted,
+@@ -45,7 +50,14 @@ WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
        // otherwise fall through to finding another one.
-       if (!window_controller->GetBrowserWindowInterface()
--               ->IsDeleteScheduled()) {
-+               ->IsDeleteScheduled()
+       BrowserWindowInterface* bwi =
+           window_controller->GetBrowserWindowInterface();
+-      if (!bwi || !bwi->IsDeleteScheduled()) {
++      if ((!bwi || !bwi->IsDeleteScheduled())
 +#if BUILDFLAG(ENABLE_CEF)
 +          // Extension pages the CEF client shows outside any tab strip (its
 +          // popups, side panels) sit in hidden windows: their "current window"
 +          // is the last active one, as for Chrome's popups.
-+          && !cef::IsHiddenFromExtensions(
-+                 window_controller->GetBrowserWindowInterface())
++          && !(bwi && cef::IsHiddenFromExtensions(bwi))
 +#endif
 +      ) {
          return window_controller;
        }
      }
-@@ -60,6 +73,11 @@
+@@ -61,6 +73,11 @@ WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
    WindowController* window_controller = nullptr;
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
        [&](BrowserWindowInterface* browser) {

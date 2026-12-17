@@ -327,6 +327,9 @@ class ImportState : public ProfileState {
     // Write metadata before installation. The registrar consumes it before
     // registration and persists a dedicated disable reason in the same prefs.
     base::DictValue pending;
+    // Distinguish this hold from the pre-158 import bit during pref migration.
+    pending.Set("import_reason",
+                static_cast<int>(extensions::disable_reason::DISABLE_IMPORTING));
     pending.Set("enabled", job.enabled);
     pending.Set("store", job.store);
     pending.Set("grants", job.snapshot.grants.Clone());

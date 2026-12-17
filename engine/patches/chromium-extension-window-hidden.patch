@@ -1,10 +1,10 @@
 diff --git a/chrome/browser/extensions/browser_extension_window_controller.cc b/chrome/browser/extensions/browser_extension_window_controller.cc
-index 1ec1b8270d..69a50baa59 100644
+index 497220fc7..375ba747a 100644
 --- a/chrome/browser/extensions/browser_extension_window_controller.cc
 +++ b/chrome/browser/extensions/browser_extension_window_controller.cc
-@@ -29,6 +29,11 @@
- #include "extensions/common/mojom/context_type.mojom.h"
- #include "ui/base/base_window.h"
+@@ -32,6 +32,11 @@
+ #include "ui/base/page_transition_types.h"
+ #include "ui/base/window_open_disposition.h"
  
 +#include "cef/libcef/features/features.h"
 +#if BUILDFLAG(ENABLE_CEF)
@@ -14,7 +14,7 @@ index 1ec1b8270d..69a50baa59 100644
  // TODO(http://crbug.com/453008083): Stop including
  // "android/chrome_feature_list.h".
  #if BUILDFLAG(IS_ANDROID)
-@@ -183,6 +188,13 @@ bool BrowserExtensionWindowController::IsVisibleToTabsAPIForExtension(
+@@ -191,6 +196,13 @@ bool BrowserExtensionWindowController::IsVisibleToTabsAPIForExtension(
      return false;
    }
  

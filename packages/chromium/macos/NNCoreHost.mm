@@ -51,11 +51,9 @@ NSString *DirectoryName(NSString *name) {
   return name.length ? [@"Profile " stringByAppendingString:name] : @"Default";
 }
 
-// The installed app's Chrome user data dir, the one the CEF releases (0.2.21 and earlier) used, so an update from one
-// opens the same data in place. Nothing is copied or converted: both are Chromium 154.0.8037.58 with the same
-// profile layout ("Default", "Profile <id>") and the same Safe Storage keychain item ("Bay Safe Storage"), and
-// the app's documents stay in the folder above (ShellModule.documentURL). The release smoke test's carryover check
-// The release script's carryover opens a previous release's data this way.
+// Keep the profile layout ("Default", "Profile <id>") and Bay Safe Storage keychain item
+// used by earlier releases. Chromium upgrades profile data in place. The release carryover
+// test exercises this path on a copy of a previous release's data.
 NSString *InstalledDataDirectory() {
   NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
   NSString *bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"in.krishkalaria.bay";

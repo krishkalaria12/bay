@@ -66,7 +66,8 @@ if [[ -z "${NN_ENGINE_BUILD_LOCKED:-}" ]]; then
 fi
 unset NN_ENGINE_BUILD_LOCKED
 
-src=${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}
+source "$repo/engine/patches/build/env.sh" || exit 1
+src=$CHROMIUM_SRC
 out=out/Release_GN_arm64
 
 step() {
@@ -91,8 +92,6 @@ step "engine/nncore/apply.py --check" python3 "$repo/engine/nncore/apply.py" --c
 if [[ -n "$series_check" ]]; then
   step "engine/patches/series.py check" python3 "$repo/engine/patches/series.py" check
 fi
-# env.sh is written for an interactive shell; it sets PATH (depot_tools), DEPOT_TOOLS_UPDATE=0 and the CEF knobs.
-step "source engine/patches/build/env.sh" source "$repo/engine/patches/build/env.sh"
 step "cd $src" cd "$src"
 step "autoninja -C $out ${targets[*]}" autoninja -C "$out" "${targets[@]}"
 echo "engine-build: built ${targets[*]} in $src/$out" >&2

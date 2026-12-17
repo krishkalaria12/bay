@@ -1,8 +1,9 @@
-diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
---- a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
-+++ b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
+diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils.cc b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
+index 10ca06c60..aa5b6f281 100644
+--- a/chrome/browser/ui/extensions/extension_side_panel_utils.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
 @@ -15,6 +15,11 @@
- #include "content/public/browser/web_contents.h"
+ #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/extension_id.h"
  
 +#include "cef/libcef/features/features.h"
@@ -10,10 +11,10 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +#include "cef/libcef/browser/chrome/chrome_ui_hooks.h"
 +#endif
 +
- namespace extensions::side_panel_util {
- 
- namespace {
-@@ -35,6 +40,13 @@
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+@@ -59,6 +64,13 @@ bool IsKeyActiveInRegistry(SidePanelRegistry* registry,
  // Defined in extension_side_panel_utils.h
  void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
                                const ExtensionId& extension_id) {
@@ -24,10 +25,10 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +    return;
 +  }
 +#endif
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
-@@ -55,6 +67,13 @@
+   if (!browser_window) {
+     return;
+   }
+@@ -88,6 +100,13 @@ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
  void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
                                    content::WebContents* web_contents,
                                    const ExtensionId& extension_id) {
@@ -38,10 +39,10 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +    return;
 +  }
 +#endif
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
    auto* organizer_controller =
        organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(&browser_window)
-@@ -131,6 +150,13 @@
+@@ -172,6 +191,13 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
  void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
                                        content::WebContents& web_contents,
                                        const ExtensionId& extension_id) {
@@ -52,10 +53,10 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +    return;
 +  }
 +#endif
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
    auto* organizer_controller =
        organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(&browser_window)
-@@ -159,6 +185,13 @@
+@@ -210,6 +236,13 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
  // Declared in extension_side_panel_utils.h
  void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
                                     const ExtensionId& extension_id) {
@@ -66,10 +67,10 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +    return;
 +  }
 +#endif
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
-@@ -201,6 +234,13 @@
+   if (!browser_window) {
+     return;
+   }
+@@ -258,6 +291,13 @@ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
  void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
                                         content::WebContents* web_contents,
                                         const ExtensionId& extension_id) {
@@ -80,6 +81,6 @@ diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/
 +    return;
 +  }
 +#endif
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
+   if (!browser_window || !web_contents) {
+     return;
+   }

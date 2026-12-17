@@ -1,6 +1,33 @@
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index ffb072789..54bca9e10 100644
+--- a/include/cef_bay.h
++++ b/include/cef_bay.h
+@@ -57,4 +57,20 @@
+ // for iCloud Keychain passkeys.
+ #define CEF_NN_SAFE_STORAGE 1
+ 
++// CefBrowserHost::GetNavigationState / RestoreTabInBrowser / DuplicateTab:
++// reopened and duplicated tabs keep their back/forward history. Tabs Chrome
++// adds to a natively hosted window by any path stay natively hosted.
++#define CEF_NN_TAB_HISTORY 1
++
++// CefBrowserHost::DiscardTab / IsTabDiscarded and
++// CefLifeSpanHandler::OnTabDiscardedChanged.
++#define CEF_NN_TAB_DISCARD 1
++
++// CefRequestContext::ClearBrowsingData with these data types.
++#define CEF_NN_BROWSING_DATA 1
++#define CEF_NN_BROWSING_DATA_HISTORY (1 << 0)
++#define CEF_NN_BROWSING_DATA_SITE_DATA (1 << 1)
++#define CEF_NN_BROWSING_DATA_CACHE (1 << 2)
++#define CEF_NN_BROWSING_DATA_DOWNLOADS (1 << 3)
++
+ #endif  // CEF_INCLUDE_CEF_BAY_H_
+diff --git a/include/cef_browser.h b/include/cef_browser.h
+index e10e188a1..a62c9ded6 100644
 --- a/include/cef_browser.h
 +++ b/include/cef_browser.h
-@@ -1210,6 +1210,61 @@
+@@ -1242,6 +1242,61 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
    virtual void ResolvePasswordPrompt(const CefString& action,
                                       const CefString& username,
                                       const CefString& password) = 0;
@@ -60,11 +87,13 @@
 +  /*--cef(added=experimental)--*/
 +  virtual bool IsTabDiscarded() = 0;
  #endif
- };
  
+ #if CEF_API_ADDED(15800)
+diff --git a/include/cef_life_span_handler.h b/include/cef_life_span_handler.h
+index 3cd311183..4d5991116 100644
 --- a/include/cef_life_span_handler.h
 +++ b/include/cef_life_span_handler.h
-@@ -305,6 +305,17 @@
+@@ -305,6 +305,17 @@ class CefLifeSpanHandler : public virtual CefBaseRefCounted {
                                   int index,
                                   bool active,
                                   bool pinned) {}
@@ -82,29 +111,8 @@
  #endif
  };
  
---- a/include/cef_bay.h
-+++ b/include/cef_bay.h
-@@ -60,4 +60,20 @@
- // for iCloud Keychain passkeys.
- #define CEF_NN_SAFE_STORAGE 1
- 
-+// CefBrowserHost::GetNavigationState / RestoreTabInBrowser / DuplicateTab:
-+// reopened and duplicated tabs keep their back/forward history. Tabs Chrome
-+// adds to a natively hosted window by any path stay natively hosted.
-+#define CEF_NN_TAB_HISTORY 1
-+
-+// CefBrowserHost::DiscardTab / IsTabDiscarded and
-+// CefLifeSpanHandler::OnTabDiscardedChanged.
-+#define CEF_NN_TAB_DISCARD 1
-+
-+// CefRequestContext::ClearBrowsingData with these data types.
-+#define CEF_NN_BROWSING_DATA 1
-+#define CEF_NN_BROWSING_DATA_HISTORY (1 << 0)
-+#define CEF_NN_BROWSING_DATA_SITE_DATA (1 << 1)
-+#define CEF_NN_BROWSING_DATA_CACHE (1 << 2)
-+#define CEF_NN_BROWSING_DATA_DOWNLOADS (1 << 3)
-+
- #endif  // CEF_INCLUDE_CEF_BAY_H_
+diff --git a/include/cef_request_context.h b/include/cef_request_context.h
+index 77a1c0249..02edc0989 100644
 --- a/include/cef_request_context.h
 +++ b/include/cef_request_context.h
 @@ -365,6 +365,24 @@ class CefRequestContext : public CefPreferenceManager {
@@ -132,9 +140,11 @@
  };
  
  #endif  // CEF_INCLUDE_CEF_REQUEST_CONTEXT_H_
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+index da41f7ed2..f8f16cf33 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.cc
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
-@@ -384,6 +384,27 @@
+@@ -384,6 +384,27 @@ void AlloyBrowserHostImpl::ResolvePasswordPrompt(const CefString& action,
    NOTIMPLEMENTED();
  }
  
@@ -162,9 +172,11 @@
  bool AlloyBrowserHostImpl::IsWindowRenderingDisabled() {
    return IsWindowless();
  }
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
+index 9423aea19..8b179d0d9 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.h
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.h
-@@ -126,6 +126,13 @@
+@@ -126,6 +126,13 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
    void ResolvePasswordPrompt(const CefString& action,
                               const CefString& username,
                               const CefString& password) override;
@@ -178,15 +190,14 @@
  
    // CefBrowserHostBase methods:
    bool IsWindowless() const override;
+diff --git a/libcef/browser/browser_host_create.cc b/libcef/browser/browser_host_create.cc
+index 5a79742e1..98aa2222e 100644
 --- a/libcef/browser/browser_host_create.cc
 +++ b/libcef/browser/browser_host_create.cc
-@@ -179,6 +179,36 @@
-   }
-   return ChromeBrowserHostImpl::FromBaseChecked(host_base)
-       ->CreateTabInBrowser(client, url, settings, extra_info, foreground)
-+      .get();
-+}
-+
+@@ -182,6 +182,36 @@ CefRefPtr<CefBrowser> CefBrowserHost::CreateTabInBrowser(
+       .get();
+ }
+ 
 +// static
 +CefRefPtr<CefBrowser> CefBrowserHost::RestoreTabInBrowser(
 +    CefRefPtr<CefBrowser> existing,
@@ -214,12 +225,17 @@
 +  }
 +  return ChromeBrowserHostImpl::FromBaseChecked(host_base)
 +      ->RestoreTabInBrowser(client, navigation_state, settings, extra_info)
-       .get();
- }
- 
++      .get();
++}
++
+ // static
+ CefRefPtr<CefBrowser> CefBrowserHost::GetBrowserByIdentifier(int browser_id) {
+   // Verify that the context is in a valid state.
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index 5051001d7..48287c573 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.cc
 +++ b/libcef/browser/chrome/chrome_browser_delegate.cc
-@@ -38,7 +38,57 @@
+@@ -39,6 +39,56 @@
  #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
  #include "ui/base/page_transition_types.h"
  #include "ui/views/controls/webview/native_hosted_contents.h"
@@ -231,7 +247,7 @@
 +#include "chrome/browser/ui/browser_tabrestore.h"
 +#include "components/sessions/core/serialized_navigation_entry.h"
 +#include "components/sessions/core/serialized_user_agent_override.h"
- 
++
 +namespace {
 +
 +// Tells the clients of natively hosted tabs when Chrome discards them or they
@@ -273,11 +289,10 @@
 +};
 +
 +}  // namespace
-+
+ 
  ChromeBrowserDelegate::ChromeBrowserDelegate(
      Browser* browser,
-     const CefBrowserCreateParams& create_params,
-@@ -51,6 +101,9 @@
+@@ -52,6 +102,9 @@ ChromeBrowserDelegate::ChromeBrowserDelegate(
        hidden_from_extensions_(
            create_params.settings.hidden_from_extensions == STATE_ENABLED) {
    DCHECK(browser_);
@@ -286,8 +301,8 @@
 +  }
  
    if (opener) {
-     DCHECK(browser->GetType() ==
-@@ -276,16 +329,75 @@
+     // Document PiP windows use TYPE_FLOATING, which also includes always-on-top
+@@ -279,16 +332,75 @@ CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserDelegate::CreateTab(
               : nullptr;
  }
  
@@ -368,7 +383,7 @@
    }
  
    // Necessary to receive LoadingStateChanged calls during initial navigation.
-@@ -299,6 +411,11 @@
+@@ -302,6 +414,11 @@ void ChromeBrowserDelegate::OnWebContentsCreated(
  void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
                                            bool set_delegate) {
    DCHECK(web_contents);
@@ -380,6 +395,8 @@
    auto browser_host =
        ChromeBrowserHostImpl::GetBrowserForContents(web_contents);
  
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
+index cbdd28007..decd8aaf8 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.h
 +++ b/libcef/browser/chrome/chrome_browser_delegate.h
 @@ -8,6 +8,7 @@
@@ -401,7 +418,7 @@
  class CefWindowImpl;
  class CefWindowView;
  class ChromeBrowserHostImpl;
-@@ -110,6 +115,25 @@
+@@ -110,6 +115,25 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
        CefRefPtr<CefDictionaryValue> extra_info,
        bool foreground);
  
@@ -427,7 +444,7 @@
   private:
    // TabStripModelObserver methods (only with native_contents_hosting_):
    void OnTabStripModelChanged(
-@@ -121,6 +145,10 @@
+@@ -121,6 +145,10 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
    // Reports every tab's position/state (CefLifeSpanHandler::OnTabStripChanged).
    void NotifyTabStripChanged();
  
@@ -438,9 +455,11 @@
    static CefRefPtr<ChromeBrowserHostImpl> CreateBrowserHost(
        Browser* browser,
        content::WebContents* web_contents,
+diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
+index 847fa3973..f60461c21 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
-@@ -36,6 +36,14 @@
+@@ -37,6 +37,14 @@
  #include "extensions/browser/extension_registry.h"
  #include "components/sessions/content/session_tab_helper.h"
  #include "chrome/browser/ui/tabs/tab_model.h"
@@ -455,13 +474,12 @@
  
  // static
  CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserHostImpl::Create(
-@@ -600,7 +608,150 @@
-     delegate->OnBubbleHidden();
+@@ -598,6 +606,149 @@ void ChromeBrowserHostImpl::ResolvePasswordPrompt(const CefString& action,
    }
  }
-+
-+namespace {
  
++namespace {
++
 +// GetNavigationState's format: version, selected index, entry count, then each
 +// sessions::SerializedNavigationEntry as session restore pickles it.
 +constexpr int kNavigationStateVersion = 1;
@@ -606,9 +624,11 @@
  CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserHostImpl::CreateTabInBrowser(
      CefRefPtr<CefClient> client,
      const CefString& url,
+diff --git a/libcef/browser/chrome/chrome_browser_host_impl.h b/libcef/browser/chrome/chrome_browser_host_impl.h
+index 8998b1a0b..f5db22c8d 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.h
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.h
-@@ -121,6 +121,13 @@
+@@ -120,6 +120,13 @@ class ChromeBrowserHostImpl : public CefBrowserHostBase {
    void ResolvePasswordPrompt(const CefString& action,
                               const CefString& username,
                               const CefString& password) override;
@@ -622,7 +642,7 @@
  
    // Implementation of CefBrowserHost::CreateTabInBrowser for this browser's
    // Chrome window.
-@@ -131,6 +138,14 @@
+@@ -130,6 +137,14 @@ class ChromeBrowserHostImpl : public CefBrowserHostBase {
        CefRefPtr<CefDictionaryValue> extra_info,
        bool foreground);
  
@@ -637,6 +657,8 @@
    Browser* browser() const { return browser_; }
  
    // Return the CEF specialization of BrowserView.
+diff --git a/libcef/browser/request_context_impl.cc b/libcef/browser/request_context_impl.cc
+index 40dc0900a..69df8438c 100644
 --- a/libcef/browser/request_context_impl.cc
 +++ b/libcef/browser/request_context_impl.cc
 @@ -16,6 +16,8 @@
@@ -656,7 +678,7 @@
  #include "content/public/browser/child_process_host.h"
  #include "content/public/browser/ssl_host_state_delegate.h"
  #include "mojo/public/cpp/bindings/receiver.h"
-@@ -495,6 +498,19 @@
+@@ -494,6 +497,19 @@ void CefRequestContextImpl::ClearHttpCache(
                       callback));
  }
  
@@ -676,12 +698,10 @@
  void CefRequestContextImpl::ClearHttpAuthCredentials(
      CefRefPtr<CefCompletionCallback> callback) {
    GetBrowserContext(
-@@ -899,6 +915,76 @@
-       /*start_time=*/base::Time(), /*end_time=*/base::Time::Max(),
-       /*filter=*/nullptr,
+@@ -868,6 +884,76 @@ void CefRequestContextImpl::ClearHttpCacheInternal(
        base::BindOnce(&CefCompletionCallback::OnComplete, callback));
-+}
-+
+ }
+ 
 +namespace {
 +
 +// Runs the client's callback once Chrome's BrowsingDataRemover is done with
@@ -750,12 +770,16 @@
 +      begin, end.is_null() ? base::Time::Max() : end, remove_mask,
 +      content::BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
 +      new BrowsingDataDone(remover, callback));
- }
- 
++}
++
  void CefRequestContextImpl::ClearHttpAuthCredentialsInternal(
+     CefRefPtr<CefCompletionCallback> callback,
+     CefBrowserContext::Getter browser_context_getter) {
+diff --git a/libcef/browser/request_context_impl.h b/libcef/browser/request_context_impl.h
+index 7a61f4a5f..54c3a1b1b 100644
 --- a/libcef/browser/request_context_impl.h
 +++ b/libcef/browser/request_context_impl.h
-@@ -147,6 +147,10 @@
+@@ -147,6 +147,10 @@ class CefRequestContextImpl : public CefRequestContext {
    cef_color_variant_t GetChromeColorSchemeMode() override;
    cef_color_t GetChromeColorSchemeColor() override;
    cef_color_variant_t GetChromeColorSchemeVariant() override;
@@ -766,7 +790,7 @@
  
    const CefRequestContextSettings& settings() const { return config_.settings; }
  
-@@ -200,6 +204,12 @@
+@@ -198,6 +202,12 @@ class CefRequestContextImpl : public CefRequestContext {
        CefBrowserContext::Getter browser_context_getter);
    void ClearHttpCacheInternal(CefRefPtr<CefCompletionCallback> callback,
                                CefBrowserContext::Getter browser_context_getter);

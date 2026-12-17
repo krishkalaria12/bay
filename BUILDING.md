@@ -22,11 +22,14 @@ pnpm install
 
 ## 1. Download the engine sources
 
+To keep an older engine build, first run `export CB="$HOME/chromium-build-158"` and keep that
+variable set for the download, incremental builds and app staging. The default is `~/chromium-build`.
+
 ```bash
 scripts/download-engine
 ```
 
-This downloads the pinned CEF/Chromium 154.0.8037.58 source and its tools into `~/chromium-build`. It
+This downloads the pinned CEF/Chromium 158.0.8127.108 source and its tools into the selected directory. It
 doesn't compile anything. If the first Git fetch is interrupted, run it again: the script keeps the
 incomplete folder aside and starts over. Run it only once; after the first engine build, use the
 incremental command in step 2.
@@ -37,13 +40,14 @@ Prepare the downloaded tree and build Chrome's framework once:
 
 ```bash
 export NN_REPO="$PWD"
+export CB="${CB:-$HOME/chromium-build}"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 scripts/agent/locked chromium -- bash -c '
   set -e
-  bash "$HOME/chromium-build/scripts/02-cef-patch-and-gen.sh"
-  python3 "$HOME/chromium-build/scripts/03-ungoogled.py"
-  bash "$HOME/chromium-build/scripts/04-domain-substitution.sh"
+  bash "$CB/scripts/02-cef-patch-and-gen.sh"
+  python3 "$CB/scripts/03-ungoogled.py"
+  bash "$CB/scripts/04-domain-substitution.sh"
   "$NN_REPO/scripts/agent/engine-build" -- -j 4 chrome_framework
 '
 ```
@@ -58,7 +62,7 @@ scripts/agent/engine-build -- -j 4 chrome_framework
 ```
 
 `engine-build` copies the repo's engine code (`engine/chromium`, `engine/shared`, `engine/nncore`) into the Chromium tree
-first. Edit those folders in the repo, never the copies under `~/chromium-build`.
+first. Edit those folders in the repo, never the copies under the engine build directory.
 
 ## 3. Build and open the app
 
@@ -98,5 +102,8 @@ pnpm fmt:check
 - **"an engine build already exists"** from `scripts/download-engine`: the sources are already there.
   Use `scripts/agent/engine-build` instead.
 - **The app build can't find `Chromium Framework.framework`:** the engine hasn't been built yet, or not
-  at `~/chromium-build/chromium_git/chromium/src/out/Release_GN_arm64`. Run step 2.
+  at `$CB/chromium_git/chromium/src/out/Release_GN_arm64`. Run step 2.
+- **Metal shader compilation fails with “missing Metal Toolchain”** after installing or updating Xcode.
+  Run `xcodebuild -downloadComponent MetalToolchain`, verify with `xcrun -sdk macosx metal --version`,
+  then rerun `scripts/gpui/build-app.sh`. The Chromium framework can be reused.
 - **XCTest is missing** when running the Swift tests: set `DEVELOPER_DIR` to a full Xcode, as above.

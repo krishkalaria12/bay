@@ -1,7 +1,9 @@
+diff --git a/libcef/browser/views/native_widget_mac.h b/libcef/browser/views/native_widget_mac.h
+index 53d548401..95996affe 100644
 --- a/libcef/browser/views/native_widget_mac.h
 +++ b/libcef/browser/views/native_widget_mac.h
-@@ -45,6 +45,10 @@
-   void OnWindowInitialized() override;
+@@ -46,6 +46,10 @@ class CefNativeWidgetMac : public views::NativeWidgetMac {
+   ui::EventDispatchDetails DispatchKeyEventPostIME(ui::KeyEvent* key) override;
  
   private:
 +  // Bay: Chrome's key equivalents wait for the client's first
@@ -11,6 +13,8 @@
    const CefRefPtr<CefWindow> window_;
    const raw_ptr<CefWindowDelegate> window_delegate_;
  
+diff --git a/libcef/browser/views/native_widget_mac.mm b/libcef/browser/views/native_widget_mac.mm
+index 4268b42a1..b723520f5 100644
 --- a/libcef/browser/views/native_widget_mac.mm
 +++ b/libcef/browser/views/native_widget_mac.mm
 @@ -6,6 +6,7 @@
@@ -21,7 +25,7 @@
  #include "cef/libcef/browser/views/ns_window.h"
  #include "cef/libcef/browser/views/window_impl.h"
  #include "chrome/browser/apps/app_shim/app_shim_host_mac.h"
-@@ -61,6 +62,10 @@
+@@ -62,6 +63,10 @@
      return false;
    }
  
@@ -32,7 +36,7 @@
    return BrowserNativeWidgetMac::WillExecuteCommand(
        browser_view_->browser(), command, window_open_disposition,
        is_before_first_responder);
-@@ -70,7 +75,7 @@
+@@ -71,7 +76,7 @@
      int32_t command,
      WindowOpenDisposition window_open_disposition,
      bool is_before_first_responder) {
@@ -41,7 +45,7 @@
      return false;
    }
  
-@@ -79,6 +84,20 @@
+@@ -80,6 +85,20 @@
        is_before_first_responder);
  }
  

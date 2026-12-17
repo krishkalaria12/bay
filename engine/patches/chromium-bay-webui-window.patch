@@ -9,7 +9,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_window_factory.cc b/chrome/br
  #include "chrome/browser/ui/browser_window_deleter.h"
  #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
  #include "chrome/browser/ui/views/frame/browser_native_widget_factory.h"
-@@ -33,7 +34,7 @@
+@@ -35,7 +36,7 @@
    if (webui_browser::IsWebUIBrowserEnabled() &&
        browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
      return std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(
@@ -21,7 +21,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_window_factory.cc b/chrome/br
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/browser/ui/webui_browser/webui_browser_window.h
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.h
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.h
-@@ -48,6 +48,7 @@
+@@ -50,6 +50,7 @@
                             public webui_toolbar::IconTable::Delegate {
   public:
    explicit WebUIBrowserWindow(BrowserWindowInterface* browser);
@@ -32,7 +32,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.h b/chrome/bro
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/browser/ui/webui_browser/webui_browser_window.cc
 --- a/chrome/browser/ui/webui_browser/webui_browser_window.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_window.cc
-@@ -135,6 +135,10 @@
+@@ -137,6 +137,10 @@
  };
  
  WebUIBrowserWindow::WebUIBrowserWindow(BrowserWindowInterface* browser)
@@ -43,7 +43,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
      : browser_(browser) {
    // GuestContents is not approved for use in production. Restrict its
    // proxy content feature kAttachUnownedInnerWebContents to development,
-@@ -192,7 +196,7 @@
+@@ -194,7 +198,7 @@
        std::make_unique<ui::ScopedUnownedUserData<ExtensionsContainer>>(
            browser_->GetUnownedUserDataHost(), *extensions_container_);
  
@@ -55,7 +55,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
 diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 --- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-@@ -87,6 +87,7 @@
+@@ -93,6 +93,7 @@
  #include "chrome/browser/ui/tabs/tab_group_home/tab_group_home_ui.h"
  #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
  #include "chrome/browser/ui/webui_browser/webui_browser_ui.h"
@@ -63,7 +63,7 @@ diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/u
  #if !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/ui/webui/app_home/app_home_ui.h"
  #endif  // !BUILDFLAG(IS_CHROMEOS)
-@@ -399,6 +400,7 @@
+@@ -426,6 +427,7 @@
    map.AddWebUIConfig(std::make_unique<WebNNInternalsUIConfig>());
    map.AddWebUIConfig(std::make_unique<IndigoInternalsUIConfig>());
    map.AddWebUIConfig(std::make_unique<WebUIBrowserUIConfig>());
@@ -74,7 +74,7 @@ diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/u
 diff --git a/chrome/browser/ui/webui_browser/webui_browser_ui.cc b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
 --- a/chrome/browser/ui/webui_browser/webui_browser_ui.cc
 +++ b/chrome/browser/ui/webui_browser/webui_browser_ui.cc
-@@ -98,10 +98,14 @@
+@@ -102,6 +102,10 @@
                                /*enable_chrome_histograms=*/true) {
    WebUIBrowserWindow* webui_browser_window =
        WebUIBrowserWindow::FromWebShellWebContents(web_ui->GetWebContents());
@@ -85,24 +85,19 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_ui.cc b/chrome/browse
    Profile* profile = Profile::FromWebUI(web_ui);
    browser_ = webui_browser_window->browser();
  
-   webui::SetBrowserWindowInterface(web_ui->GetWebContents(), browser_);
- 
-   // Set up the chrome://webui-browser source.
-   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
 diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
 --- a/chrome/app/chrome_main.cc
 +++ b/chrome/app/chrome_main.cc
-@@ -21,7 +21,10 @@
+@@ -21,6 +21,9 @@
  #include "build/build_config.h"
  #if !defined(BUILDING_CHROME_RENDERER)
  #include "chrome/app/chrome_main_delegate.h"
 +#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 +#include "bay/core/nn_main_delegate.h"  // nogncheck
- #endif
 +#endif
+ #endif
  #include "chrome/app/startup_timestamps.h"
  #include "chrome/browser/headless/headless_mode_init.h"
- #include "chrome/common/buildflags.h"
 @@ -129,7 +132,10 @@
        base::TimeTicks::FromInternalValue(exe_entry_point_ticks),
        base::TimeTicks::FromInternalValue(preread_begin_ticks),
@@ -118,45 +113,45 @@ diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1320,6 +1320,7 @@
-       "//chrome/browser/ui/webui/webnn_internals",
+@@ -1626,6 +1626,7 @@
+       "//chrome/browser/ui/webui/webnn_internals:mojo_bindings",
        "//chrome/browser/ui/webui/whats_new",
        "//chrome/browser/ui/webui_browser",
 +      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/web_applications",
        "//chrome/browser/web_applications:features",
        "//chrome/browser/web_applications:sub_apps_service",
-@@ -2656,6 +2657,7 @@
+@@ -3290,6 +3291,7 @@
        "//chrome/browser/ui/webui/whats_new",
        "//chrome/browser/ui/webui/whats_new:impl",
        "//chrome/browser/ui/webui_browser",
 +      "//chrome/browser/bay/desktop:headers",
        "//chrome/browser/ui/webui_browser:impl",
-       "//chrome/browser/upgrade_detector",
-       "//chrome/browser/upgrade_detector:impl",
+       "//chrome/browser/ui/window_feature_controller",
+       "//chrome/browser/ui/window_sizer",
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -1575,6 +1575,7 @@
-       "//chrome/browser/ui/webui/whats_new",
-       "//chrome/browser/ui/webui/whats_new:impl",
-       "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/desktop:headers",
-       "//chrome/browser/ui/webui_browser:impl",
-       "//chrome/browser/ui/window_sizer",
-       "//chrome/browser/ui/window_sizer:impl",
-@@ -1726,6 +1727,7 @@
-       "//chrome/browser/ui/webui/searchbox",
-       "//chrome/browser/ui/webui/top_chrome:impl",
-       "//chrome/browser/ui/webui_browser",
-+      "//chrome/browser/bay/desktop:headers",
-       "//chrome/browser/ui/webui_browser:impl",
- 
-       # TODO(crbug.com/382237520): Remove this once NTP code is modularized.
+@@ -623,6 +623,7 @@
+     sources = [ "unload_controller.cc" ]
+     public_deps = [ ":unload_controller" ]
+     deps = [
++      "//chrome/browser/ui/webui_browser",
+       ":browser_commands",
+       ":browser_live_tab_context",
+       ":browser_manager_service",
+@@ -1371,6 +1372,7 @@
+       configs += [ "//cef/libcef/features:config" ]
+     }
+     deps = [
++      "//chrome/browser/ui/webui_browser",
+       ":browser_command_controller",
+       ":browser_header",
+       ":browser_init_state",
 diff --git a/chrome/browser/ui/webui_browser/BUILD.gn b/chrome/browser/ui/webui_browser/BUILD.gn
 --- a/chrome/browser/ui/webui_browser/BUILD.gn
 +++ b/chrome/browser/ui/webui_browser/BUILD.gn
-@@ -81,6 +81,7 @@
+@@ -84,6 +84,7 @@
    }
  
    deps = [
@@ -177,10 +172,10 @@ diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
  #include "chrome/browser/ai/ai_data_keyed_service.h"          // nogncheck
  #include "chrome/browser/ai/ai_data_keyed_service_factory.h"  // nogncheck
  #include "chrome/browser/bookmarks/bookmark_model_factory.h"
-@@ -620,6 +623,13 @@
+@@ -636,6 +639,13 @@
+     return;
+   }
  
- 
- void Browser::TabStripEmpty() {
 +  // The WebUI owns the window even when its last page is parked or closed.
 +#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 +  if (WebUIBrowserWindow::FromBrowser(this) &&
@@ -204,16 +199,16 @@ diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_c
  #include "base/task/single_thread_task_runner.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/devtools/devtools_window.h"
-@@ -577,6 +580,12 @@
+@@ -648,6 +651,12 @@
  }
  
  void UnloadController::TabStripEmpty() {
 +#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-+  if (!is_attempting_to_close_browser_ &&
++  if (!is_attempting_to_close_browser() &&
 +      WebUIBrowserWindow::FromBrowser(browser_)) {
 +    return;
 +  }
 +#endif
-   // Set is_attempting_to_close_browser_ here, so that extensions, etc, do not
-   // attempt to add tabs to the browser before it closes.
-   is_attempting_to_close_browser_ = true;
+   // Set state_ here, so that extensions, etc, do not attempt to add tabs to the
+   // browser before it closes.
+   if (state_ == State::kIdle) {

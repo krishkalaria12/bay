@@ -230,7 +230,7 @@ bool PageInteractionEvents::Dispatch(content::WebContents* contents,
                                         ContentSettingsType::POPUPS,
                                         CONTENT_SETTING_ALLOW);
   }
-  helper->ShowBlockedPopup(id, WindowOpenDisposition::NEW_FOREGROUND_TAB);
+  helper->ShowBlockedPopup(id, WindowOpenDisposition::kNewForegroundTab);
   std::move(response).Run(Success());
   return true;
 }

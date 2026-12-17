@@ -18,6 +18,7 @@
 #include "bay/mobile/browser/bay_browser_context.h"
 #include "bay/mobile/browser/bay_browser_main_parts.h"
 #include "bay/mobile/browser/bay_content_blocker.h"
+#include "bay/mobile/browser/bay_content_browser_client.h"
 #include "content/public/browser/browsing_data_remover.h"
 
 // Must come after the headers above.
@@ -102,6 +103,11 @@ static bool JNI_BayEngine_SetTrackingParameters(JNIEnv* env, const JavaRef<jstri
 static ScopedJavaLocalRef<jstring> JNI_BayEngine_CleanUrl(JNIEnv* env, const JavaRef<jstring>& url) {
   const std::string cleaned = BayContentBlocker::CleanUrl(ConvertJavaStringToUTF8(env, url));
   return cleaned.empty() ? ScopedJavaLocalRef<jstring>() : ConvertUTF8ToJavaString(env, cleaned);
+}
+
+std::string DefaultLocaleList() {
+  JNIEnv* env = base::android::AttachCurrentThread();
+  return ConvertJavaStringToUTF8(env, Java_BayEngine_getDefaultLocaleList(env));
 }
 
 // The persistent profile. Owned by the browser's main parts for the life of the process.

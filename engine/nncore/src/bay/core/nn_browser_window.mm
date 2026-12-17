@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/find_bar/find_bar.h"
 #include "chrome/browser/ui/find_bar/find_bar_controller.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "ui/gfx/range/range.h"
 #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 #include "chrome/browser/ui/views/frame/contents_container_view.h"
@@ -277,7 +278,7 @@ bool NNBrowserWindow::IsFullscreen() const {
   // A page fullscreen in a window that already was (no EnterFullscreen came) stays "in
   // fullscreen" after the user leaves the window's: Chrome would ignore its exit otherwise.
   ExclusiveAccessManager* manager =
-      browser_ ? browser_->GetFeatures().exclusive_access_manager() : nullptr;
+      browser_ ? ExclusiveAccessManager::From(browser_.get()) : nullptr;
   return manager && manager->fullscreen_controller()->IsTabFullscreen();
 }
 
@@ -457,7 +458,7 @@ DownloadBubbleUIController* NNBrowserWindow::GetDownloadBubbleUIController() {
 
 void NNBrowserWindow::ConfirmBrowserCloseWithPendingDownloads(
     int download_count,
-    UnloadController::DownloadCloseType dialog_type,
+    DownloadCloseType dialog_type,
     base::OnceCallback<void(bool)> callback) {
   // Chrome asks here when closing this Browser would cancel an off-the-record profile's
   // downloads. A close or quit the host started has asked already; anything else (an
@@ -658,7 +659,7 @@ void NNBrowserWindow::UpdateExclusiveAccessBubble(
 
 void NNBrowserWindow::ReportFullscreenTab() {
   ExclusiveAccessManager* manager =
-      browser_ ? browser_->GetFeatures().exclusive_access_manager() : nullptr;
+      browser_ ? ExclusiveAccessManager::From(browser_.get()) : nullptr;
   FullscreenController* controller =
       manager ? manager->fullscreen_controller() : nullptr;
   content::WebContents* now = controller && controller->IsTabFullscreen()

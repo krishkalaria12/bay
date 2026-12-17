@@ -17,7 +17,7 @@ _gn_args=(
   # Newer SDK than Chromium expects: never fail on warnings.
   treat_warnings_as_errors=false
   fatal_linker_warnings=false
-  # ungoogled-chromium flags.gn (154.0.8037.57-1), the subset that is safe with CEF.
+  # ungoogled-chromium flags.gn (158.0.8127.107-1), the subset that is safe with CEF.
   # Not used: safe_browsing_mode=0, enable_mdns/enable_service_discovery/enable_reporting=false
   # (build-breaking risk with CEF; domain substitution already cuts their Google endpoints).
   disable_fieldtrial_testing_config=true
