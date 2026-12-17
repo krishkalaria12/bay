@@ -80,6 +80,7 @@ if (is_win || is_linux) {
     ]
     deps = [
       "//ui/accessibility",
+      "//ui/base/mojom:ui_base_types",
       "//ui/events",
     ]
   }
@@ -107,7 +108,7 @@ if (is_win || is_linux) {
       "//chrome/browser/lifetime",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles/keep_alive",
-      "//chrome/browser/ui",
+      "//chrome/browser/ui:core",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/webui_browser",
       "//components/input",
@@ -116,6 +117,7 @@ if (is_win || is_linux) {
       "//ui/accessibility",
       "//ui/aura",
       "//ui/base",
+      "//ui/base/mojom:ui_base_types",
       "//ui/compositor",
       "//ui/display",
       "//ui/events",

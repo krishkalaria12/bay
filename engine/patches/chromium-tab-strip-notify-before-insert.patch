@@ -1,6 +1,8 @@
---- a/chrome/browser/ui/tabs/tab_strip_model.cc	2026-09-25 09:12:51
-+++ b/chrome/browser/ui/tabs/tab_strip_model.cc	2026-09-25 09:04:23
-@@ -1324,6 +1324,11 @@
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index fe965c40f..b1481ef88 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -1244,6 +1244,11 @@ int TabStripModel::GetIndexOfWebContents(const WebContents* contents) const {
  
  void TabStripModel::NotifyTabChanged(tabs::TabInterface* tab,
                                       TabChangeType change_type) {

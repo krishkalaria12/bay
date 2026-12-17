@@ -1,19 +1,8 @@
---- a/components/update_client/update_checker.cc
-+++ b/components/update_client/update_checker.cc
-@@ -106,7 +106,9 @@
-     scoped_refptr<UpdateContext> context,
-     const base::flat_map<std::string, std::string>& additional_attributes,
-     UpdateCheckCallback update_check_callback) {
--  return;
-+  // ungoogled-chromium's block-requests.patch returned here, which left every
-+  // update check pending forever: Web Store extensions never updated. The
-+  // component updater's hosts stay blocked by domain substitution.
-   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
- 
-   update_check_callback_ = std::move(update_check_callback);
+diff --git a/chrome/browser/extensions/updater/chrome_update_client_config.cc b/chrome/browser/extensions/updater/chrome_update_client_config.cc
+index a4955ea46..b4834042c 100644
 --- a/chrome/browser/extensions/updater/chrome_update_client_config.cc
 +++ b/chrome/browser/extensions/updater/chrome_update_client_config.cc
-@@ -224,7 +224,9 @@
+@@ -224,7 +224,9 @@ std::vector<GURL> ChromeUpdateClientConfig::UpdateUrl() const {
    if (url_override_.has_value()) {
      return {*url_override_};
    }
@@ -24,3 +13,18 @@
  }
  
  std::vector<GURL> ChromeUpdateClientConfig::PingUrl() const {
+diff --git a/components/update_client/update_checker.cc b/components/update_client/update_checker.cc
+index 15aa54124..11155fca0 100644
+--- a/components/update_client/update_checker.cc
++++ b/components/update_client/update_checker.cc
+@@ -104,7 +104,9 @@ void UpdateCheckerImpl::CheckForUpdates(
+     scoped_refptr<UpdateContext> context,
+     const base::flat_map<std::string, std::string>& additional_attributes,
+     UpdateCheckCallback update_check_callback) {
+-  return;
++  // ungoogled-chromium's block-requests.patch returned here, which left every
++  // update check pending forever: Web Store extensions never updated. The
++  // component updater's hosts stay blocked by domain substitution.
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+   update_check_callback_ = std::move(update_check_callback);

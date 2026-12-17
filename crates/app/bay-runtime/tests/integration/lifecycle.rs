@@ -137,3 +137,44 @@ fn idle_time_counts_only_while_the_app_is_in_front() {
     life.set_active(true, 1000.);
     assert_eq!(life.active_clock(1005.), 15.);
 }
+
+#[test]
+fn hidden_tabs_past_recent_freeze_after_wait_and_unfreeze_when_shown() {
+    use bay_runtime::lifecycle::{FREEZE_AFTER_MS, FREEZE_RECENT};
+    let (mut b, w, tabs) = setup();
+    let shown = b.active_tab_id(&w, None).unwrap();
+    let mut loaded = tabs.clone();
+    loaded.push(shown.clone());
+    let mut life = Lifecycle::new(0.);
+    life.set_active(false, 0.);
+    life.track_shown(&b, &loaded, 0.);
+    assert!(
+        life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS - 1.)
+            .is_empty()
+    );
+    assert_eq!(life.next_freeze_due(&b, &loaded, 0.), Some(FREEZE_AFTER_MS));
+    let to_freeze = life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS);
+    assert!(
+        !to_freeze.contains(&shown),
+        "shown tab must never be frozen"
+    );
+    assert_eq!(
+        to_freeze.len(),
+        loaded.len() - FREEZE_RECENT,
+        "keeps only the recent tabs unfrozen"
+    );
+    for id in &to_freeze {
+        life.frozen.insert(id.clone());
+    }
+    assert!(
+        life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS + 1000.)
+            .is_empty()
+    );
+    let target = to_freeze[0].clone();
+    b.activate(&target, Some(&w));
+    life.track_shown(&b, &loaded, FREEZE_AFTER_MS + 2000.);
+    assert!(
+        !life.frozen.contains(&target),
+        "becoming shown clears frozen state"
+    );
+}

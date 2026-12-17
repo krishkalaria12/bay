@@ -2,7 +2,7 @@
 # Step 2: our CEF patches, translated API files and CEF's Chromium patches.
 # GN generation waits until step 4 has installed Bay's source targets and BRANDING file.
 set -euo pipefail
-source ~/chromium-build/scripts/env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 series="$NN_REPO/engine/patches/series.py"
 # The base `series.py check` compares against: CEF's files as the series finds them (once per checkout).
 python3 "$series" capture-base --phase cef

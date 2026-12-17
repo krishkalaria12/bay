@@ -10,6 +10,9 @@ use bay_state::Browser;
 /// The sweep's interval, the clean-up's, and how long a page has to say whether it holds unsaved input.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
 pub const CLEAN_UP_EVERY_MS: f64 = 30. * 60. * 1000.;
+/// Hidden tabs past the most recent few are frozen (lossless, instant-resume) after this wall-clock wait.
+pub const FREEZE_AFTER_MS: f64 = 13_000.;
+pub const FREEZE_RECENT: usize = 2;
 /// How long after launch, and after each other, the recent tabs reopen.
 pub const RELOAD_SPACING_MS: f64 = 2_000.;
 const PER_SWEEP: usize = 6;
@@ -124,9 +127,12 @@ pub struct Lifecycle {
     active_since: f64,
     active_total: f64,
     hidden_at: HashMap<String, f64>,
+    hidden_wall_at: HashMap<String, f64>,
     last_shown: HashSet<String>,
     /// Tabs whose page Chrome discarded (asleep), until it's ready again.
     pub discarded: HashSet<String>,
+    /// Hidden tabs whose page is currently frozen (`WebContents::SetPageFrozen(true)`).
+    pub frozen: HashSet<String>,
     pub system: System,
 }
 
@@ -172,21 +178,88 @@ impl Lifecycle {
         let clock = self.active_clock(now);
         for id in self.last_shown.difference(&shown) {
             self.hidden_at.insert(id.clone(), clock);
+            self.hidden_wall_at.insert(id.clone(), now);
         }
         for id in &shown {
             self.hidden_at.remove(id);
+            self.hidden_wall_at.remove(id);
+            self.frozen.remove(id);
         }
         for id in loaded {
-            if !self.hidden_at.contains_key(id)
-                && !shown.contains(id)
-                && !self.discarded.contains(id)
-            {
-                self.hidden_at.insert(id.clone(), clock);
+            if !shown.contains(id) && !self.discarded.contains(id) {
+                self.hidden_at.entry(id.clone()).or_insert(clock);
+                self.hidden_wall_at.entry(id.clone()).or_insert(now);
             }
         }
         self.hidden_at.retain(|id, _| b.tabs.contains_key(id));
+        self.hidden_wall_at.retain(|id, _| b.tabs.contains_key(id));
         self.discarded.retain(|id| b.tabs.contains_key(id));
+        self.frozen.retain(|id| b.tabs.contains_key(id));
         self.last_shown = shown;
+    }
+
+    fn recent_ids(b: &Browser, count: usize) -> HashSet<&str> {
+        let mut by_recent: Vec<&bay_state::model::Tab> =
+            b.tabs.values().filter(|t| !t.url.is_empty()).collect();
+        by_recent.sort_by(|a, c| c.last_active_at.0.total_cmp(&a.last_active_at.0));
+        by_recent
+            .iter()
+            .take(count)
+            .map(|t| t.id.as_str())
+            .collect()
+    }
+
+    fn freeze_eligible(
+        &self,
+        b: &Browser,
+        id: &str,
+        recent: &HashSet<&str>,
+        shown: &HashSet<String>,
+    ) -> bool {
+        let Some(t) = b.tabs.get(id) else {
+            return false;
+        };
+        if shown.contains(id)
+            || self.discarded.contains(id)
+            || self.frozen.contains(id)
+            || recent.contains(id)
+            || site_kept_awake(b, &t.url)
+        {
+            return false;
+        }
+        keep_alive_reason(b, id).is_none()
+    }
+
+    /// Hidden loaded tabs past the recent few that have been out of sight long enough to freeze.
+    pub fn freeze_candidates(&self, b: &Browser, loaded: &[String], now: f64) -> Vec<String> {
+        let shown = shown_tabs(b);
+        let recent = Self::recent_ids(b, FREEZE_RECENT);
+        loaded
+            .iter()
+            .filter(|id| {
+                self.freeze_eligible(b, id, &recent, &shown)
+                    && self
+                        .hidden_wall_at
+                        .get(*id)
+                        .is_some_and(|at| now - at >= FREEZE_AFTER_MS)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The earliest wall-clock timestamp when an unfrozen hidden tab becomes eligible to freeze.
+    pub fn next_freeze_due(&self, b: &Browser, loaded: &[String], now: f64) -> Option<f64> {
+        let shown = shown_tabs(b);
+        let recent = Self::recent_ids(b, FREEZE_RECENT);
+        loaded
+            .iter()
+            .filter(|id| self.freeze_eligible(b, id, &recent, &shown))
+            .filter_map(|id| {
+                self.hidden_wall_at
+                    .get(id)
+                    .map(|at| (at + FREEZE_AFTER_MS).max(now))
+            })
+            .reduce(f64::min)
     }
 
     /// Visibility from the latest track_shown pass, including splits and peeks.

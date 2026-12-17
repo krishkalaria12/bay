@@ -1102,7 +1102,7 @@ fn native_items(
     linux: bool,
     small: bool,
 ) -> Vec<MenuItem> {
-    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
     use bay_runtime::shortcuts::{Combo, combo_id};
 
@@ -1248,21 +1248,31 @@ fn native_items(
             }
         }
     }
-    fn apply(items: &mut [MenuItem], keys: &mut HashMap<String, Combo>, shown: &HashSet<String>) {
+    /// The shown items take their command's first key; then, with `extra`, the hidden copies of a shown item take
+    /// its other keys (Ctrl+PageDown shows on Next Tab, Arc's Ctrl+Alt+Down works too).
+    fn apply(
+        items: &mut [MenuItem],
+        keys: &mut HashMap<String, VecDeque<Combo>>,
+        shown: &HashSet<String>,
+        extra: bool,
+    ) {
         for item in items {
             if let Some(children) = item.children.as_mut() {
-                apply(children, keys, shown);
+                apply(children, keys, shown, extra);
                 continue;
             }
             let Some(name) = name(item).cloned() else {
                 continue;
             };
-            item.key.clear();
-            item.modifiers.clear();
-            if item.hidden && shown.contains(&name) {
+            let copy = item.hidden && shown.contains(&name);
+            if !extra {
+                item.key.clear();
+                item.modifiers.clear();
+            }
+            if copy != extra {
                 continue;
             }
-            if let Some(combo) = keys.remove(&name) {
+            if let Some(combo) = keys.get_mut(&name).and_then(VecDeque::pop_front) {
                 item.key = combo.key;
                 item.modifiers = combo.modifiers;
             }
@@ -1274,11 +1284,29 @@ fn native_items(
     scan(&items, &mut commands, &mut shown);
     let bindings = bay_runtime::desktop_shortcuts::effective(setting, &commands);
     let taken: HashSet<String> = bindings.iter().map(|b| combo_id(&b.combo)).collect();
-    let mut keys: HashMap<String, Combo> = bindings
-        .into_iter()
-        .filter(|b| !b.id.is_empty())
-        .map(|b| (b.id, b.combo))
-        .collect();
+    let mut keys: HashMap<String, VecDeque<Combo>> = HashMap::new();
+    for b in bindings.into_iter().filter(|b| !b.id.is_empty()) {
+        keys.entry(b.id).or_default().push_back(b.combo);
+    }
+    // The table names spaces by place ("switchSpace|#2" is Alt+2); the Space menu's items, in order, by id.
+    fn space_items(items: &[MenuItem], out: &mut Vec<String>) {
+        for item in items {
+            match (&item.children, &item.id) {
+                (Some(children), _) => space_items(children, out),
+                (None, Some(id)) if id.starts_with("switchSpace|") && !out.contains(id) => {
+                    out.push(id.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut space_ids = Vec::new();
+    space_items(&items, &mut space_ids);
+    for (n, id) in space_ids.into_iter().enumerate() {
+        if let Some(combos) = keys.remove(&format!("switchSpace|#{}", n + 1)) {
+            keys.entry(id).or_default().extend(combos);
+        }
+    }
     let control = &["control"][..];
     let fixed = [
         ("undo:", "z", control),
@@ -1293,9 +1321,56 @@ fn native_items(
     for (name, key, modifiers) in fixed.into_iter().chain(quit) {
         let combo = Combo::new(key, modifiers);
         if !taken.contains(&combo_id(&combo)) {
-            keys.entry(name.to_owned()).or_insert(combo);
+            keys.entry(name.to_owned())
+                .or_insert_with(|| [combo].into());
         }
     }
-    apply(&mut items, &mut keys, &shown);
+    apply(&mut items, &mut keys, &shown, false);
+    apply(&mut items, &mut keys, &shown, true);
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaves<'a>(items: &'a [MenuItem], out: &mut Vec<&'a MenuItem>) {
+        for item in items {
+            match &item.children {
+                Some(children) => leaves(children, out),
+                None => out.push(item),
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_commands_keep_every_key_the_table_gives_them() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        b.create_window(Default::default());
+        let work = b.create_space("Work", None, None, None, None);
+        let items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);
+        let mut all = Vec::new();
+        leaves(&items, &mut all);
+        let keys = |id: &str| -> Vec<(bool, String, Vec<String>)> {
+            all.iter()
+                .filter(|i| i.id.as_deref() == Some(id) && !i.key.is_empty())
+                .map(|i| (i.hidden, i.key.clone(), i.modifiers.clone()))
+                .collect()
+        };
+        let next = keys("nextTab");
+        assert_eq!(next[0], (false, "\u{F72D}".into(), vec!["control".into()]));
+        assert!(next.contains(&(
+            true,
+            "\u{F701}".into(),
+            vec!["control".into(), "option".into()]
+        )));
+        assert_eq!(
+            keys("toggleSidebar"),
+            [(false, "s".into(), vec!["control".into()])]
+        );
+        assert_eq!(
+            keys(&format!("switchSpace|{work}")),
+            [(false, "2".into(), vec!["option".into()])]
+        );
+    }
 }

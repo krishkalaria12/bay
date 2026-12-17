@@ -25,11 +25,22 @@ pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
 /// Completed browser operations. Feature implementations never pass a URL,
 /// profile name, extension ID, translated text or a native error message.
 pub enum FeatureOutcome {
-    ExtensionInstalled { unpacked: bool, success: bool },
+    SetupChoices {
+        sidebar: bool,
+        system_appearance: bool,
+        check_in: bool,
+    },
+    ExtensionInstalled {
+        unpacked: bool,
+        success: bool,
+    },
     ExtensionsLoaded(usize),
     PasskeyAccessRequested(bool),
     Translated(bool),
-    Imported { kind: &'static str, success: bool },
+    Imported {
+        kind: &'static str,
+        success: bool,
+    },
 }
 
 pub trait AppHost {

@@ -90,6 +90,8 @@ const RUNS: &[&str] = &[
     "returnToPinnedUrl",
     "toggleKeepOnTop",
     "setAppearance",
+    "setBookmarksBar",
+    "toggleBookmarksBar",
     "toggleOpenLinksInLittleBay",
     "newLittleBay",
     "undoPinnedFolderMove",
@@ -183,6 +185,8 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return crate::diagnostics::copy_last(cx);
     }
     crate::diagnostics::command(command);
+    // The harness's trace hears which command a key or menu ran (the shortcut sweep reads it).
+    crate::sidebar::dev::record(|| serde_json::json!({ "kind": "command", "id": id }));
     if command == "toolTour" {
         return crate::onboarding::start_tour(shell.store.resolve_window_id(None), cx);
     }
@@ -325,6 +329,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             if let Some(mode) = arg.filter(|a| ["auto", "light", "dark"].contains(a)) {
                 b.update_settings([("appearance".to_owned(), json!(mode))]);
                 crate::app::set_appearance(mode);
+            }
+            return;
+        }
+        "setBookmarksBar" => {
+            if let Some(mode) = arg {
+                bay_runtime::bookmarks_bar::set_mode(b, mode);
             }
             return;
         }
@@ -618,7 +628,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .flatten()
                     .find(|s| !s.is_empty())
                     .unwrap_or(&t.url);
-                let text = crate::live::menus::markdown_link(title, &t.url);
+                let text = bay_runtime::command_bar::markdown_link(title, &t.url);
                 crate::site::copy_text(&text, cx);
             }
         }
@@ -776,6 +786,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         "showHistory" => open_internal_page(b, &window_id, "history"),
         "manageBookmarks" => open_internal_page(b, &window_id, "bookmarks"),
+        "toggleBookmarksBar" => bay_runtime::bookmarks_bar::toggle(b, &window_id),
         "downloads" => {
             let open = b
                 .window_ui

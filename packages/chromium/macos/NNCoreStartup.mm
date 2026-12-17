@@ -27,10 +27,11 @@ std::string AcceptLanguages() {
 }  // namespace
 
 void PrepareStartup(NSString *userDataDir, std::vector<std::string> &switches) {
-  // Before Chrome reads them; a password manager installed while the app runs connects once the user comes back.
-  nn::nativemessaging::SyncHosts(userDataDir);
+  // Sync native messaging hosts off the startup critical path; a password manager installed while the app runs
+  // connects once the user comes back.
   static dispatch_queue_t syncQueue = dispatch_queue_create("bay.native-messaging", DISPATCH_QUEUE_SERIAL);
   NSString *dir = [userDataDir copy];
+  dispatch_async(syncQueue, ^{ nn::nativemessaging::SyncHosts(dir); });
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
                                                   object:nil
                                                    queue:nil

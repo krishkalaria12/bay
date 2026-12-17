@@ -664,6 +664,7 @@ struct MacWindowState {
     // Whether a layout-only frame for this covered window is already queued, and when the last one ran.
     hidden_frame_scheduled: bool,
     hidden_frame_at: Option<std::time::Instant>,
+    idle_park_generation: u64,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     input_latency_callback: Option<Box<dyn FnMut(InputLatencySample)>>,
     input_latency_delivery: Option<InputLatencyDelivery>,
@@ -1265,6 +1266,7 @@ impl MacWindow {
                 drawable_parking: drawable_parking::DrawableParking::from_env(),
                 hidden_frame_scheduled: false,
                 hidden_frame_at: None,
+                idle_park_generation: 0,
                 request_frame_callback: None,
                 input_latency_callback: None,
                 input_latency_delivery: None,
@@ -1577,10 +1579,7 @@ impl Drop for MacWindow {
         let effects = this.visual_effects.take();
         let backdrop = this.backdrop.take();
         let native_views = this.native_views.detach_all();
-        this.renderer.destroy();
-        key_appearance::forget(this.native_window());
-        let window = this.native_window;
-        let sheet_parent = this.sheet_parent.take();
+        this.idle_park_generation = this.idle_park_generation.wrapping_add(1);
         match &mut this.frame_source {
             FrameSource::Metal(metal_frames) => {
                 metal_frames.replace(None);
@@ -1588,19 +1587,37 @@ impl Drop for MacWindow {
             }
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
         }
+        this.park_drawables();
+        this.renderer.destroy();
+        key_appearance::forget(this.native_window());
+        let window = this.native_window;
+        let sheet_parent = this.sheet_parent.take();
         drop(this.input_latency_delivery.take());
         this.input_latency_callback = None;
-        let detached = this.host.as_mut().and_then(hosted::Host::detach);
-        if this.host.is_none() {
+        this.request_frame_callback = None;
+        this.event_callback = None;
+        this.activate_callback = None;
+        this.visibility_callback = None;
+        this.resize_callback = None;
+        this.moved_callback = None;
+        this.display_changed_callback = None;
+        this.should_close_callback = None;
+        this.close_callback = None;
+        this.appearance_changed_callback = None;
+        this.move_tab_to_new_window_callback = None;
+        this.merge_all_windows_callback = None;
+        this.select_next_tab_callback = None;
+        this.select_previous_tab_callback = None;
+        this.toggle_tab_bar_callback = None;
+        this.last_left_mouse_down_event = None;
+        let detached = this.host.take().and_then(|mut host| host.detach());
+        if detached.is_none() {
             unsafe {
                 let _: () =
                     msg_send![this.native_window, setDelegate: ptr::null_mut::<AnyObject>()];
             }
         }
         this.input_handler.take();
-        // A delivery task queued by `report_visibility` may still run after the
-        // GPUI window is gone; without a callback it has nothing to notify.
-        this.visibility_callback.take();
         if let Some(mut detached) = detached {
             let host_closed = this.closed.load(Ordering::Acquire);
             let blurred_view = this
@@ -2461,6 +2478,7 @@ impl PlatformWindow for MacWindow {
         }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
+        schedule_idle_drawable_parking(&self.0);
     }
 
     unsafe fn attach_native_view(
@@ -2542,6 +2560,7 @@ impl PlatformWindow for MacWindow {
     // GPUI calls this without waking the frame waker when a window only needs
     // a present, so a paused Metal link must resume here too.
     fn schedule_frame(&self) {
+        wake_idle_parked_window(&self.0);
         if let Some(metal_frames) = &self.2 {
             metal_frames.wake();
         }
@@ -2552,11 +2571,17 @@ impl PlatformWindow for MacWindow {
         let metal_frames = self.2.as_ref().map(Rc::downgrade);
         let window_state = Rc::downgrade(&self.0);
         Some(Rc::new(move || {
-            if let Some(metal_frames) = metal_frames.as_ref().and_then(|frames| frames.upgrade()) {
-                metal_frames.wake();
-            }
             if let Some(window_state) = window_state.upgrade() {
+                wake_idle_parked_window(&window_state);
+                if let Some(metal_frames) = metal_frames.as_ref().and_then(|frames| frames.upgrade())
+                {
+                    metal_frames.wake();
+                }
                 schedule_hidden_frame(&window_state);
+            } else if let Some(metal_frames) =
+                metal_frames.as_ref().and_then(|frames| frames.upgrade())
+            {
+                metal_frames.wake();
             }
         }))
     }
@@ -3704,6 +3729,55 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
     // The only visibility source: AppKit posts this for covering, minimizing,
     // hiding, Space switches, and display sleep alike.
     report_visibility(&window_state);
+}
+
+fn wake_idle_parked_window(window_state: &Rc<Mutex<MacWindowState>>) {
+    let Some(mut lock) = window_state.try_lock() else {
+        return;
+    };
+    lock.idle_park_generation = lock.idle_park_generation.wrapping_add(1);
+    if lock.drawable_parking.is_parked() && lock.is_occlusion_visible() {
+        lock.unpark_drawables();
+        lock.start_display_link(window_state);
+    }
+}
+
+/// Parks pooled back-buffer drawables on an idle visible window after a quiet
+/// period. The presented front buffer remains visible on screen while the idle
+/// pooled IOSurfaces (16-33 MB at Retina) are returned to the OS.
+fn schedule_idle_drawable_parking(window_state: &Rc<Mutex<MacWindowState>>) {
+    const IDLE_PARK_DELAY: Duration = Duration::from_secs(3);
+    let (generation, foreground, background) = {
+        let mut lock = window_state.lock();
+        if lock.closed.load(Ordering::Acquire) || !lock.is_occlusion_visible() {
+            return;
+        }
+        lock.idle_park_generation = lock.idle_park_generation.wrapping_add(1);
+        (
+            lock.idle_park_generation,
+            lock.foreground_executor.clone(),
+            lock.background_executor.clone(),
+        )
+    };
+    let weak = Rc::downgrade(window_state);
+    foreground
+        .spawn(async move {
+            background.timer(IDLE_PARK_DELAY).await;
+            let Some(window_state) = weak.upgrade() else {
+                return;
+            };
+            let mut lock = window_state.lock();
+            if lock.idle_park_generation != generation
+                || lock.closed.load(Ordering::Acquire)
+                || !lock.is_occlusion_visible()
+                || lock.drawable_parking.is_parked()
+            {
+                return;
+            }
+            lock.stop_display_link();
+            lock.park_drawables();
+        })
+        .detach();
 }
 
 /// A covered window gets no display link frames, yet its native views (a page among them) still need laying out

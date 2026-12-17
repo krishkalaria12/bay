@@ -23,12 +23,84 @@ pub fn offer(
     width: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let host = view
-        .shell
-        .read(cx)
-        .page_facts(tab_id)
-        .engine_offer
-        .clone()?;
+    let shell = view.shell.read(cx);
+    let facts = shell.page_facts(tab_id);
+    let left = geometry.url_left.min(width - OFFER_WIDTH - 8.).max(8.);
+    if let Some(url) = &facts.forbidden_url
+        && !facts.crashed
+        && !facts.unresponsive
+        && facts.blocked_page.is_none()
+        && !shell.store.live.get(tab_id).is_some_and(|l| l.is_loading)
+        && shell
+            .store
+            .engine_switch_for(tab_id)
+            .is_some_and(|s| s.other == WEBKIT)
+    {
+        let action = |choice: Recovery| {
+            let (shell, tab, url) = (view.shell.clone(), tab_id.to_owned(), url.clone());
+            move |cx: &mut gpui::App| {
+                shell.update(cx, |s, cx| {
+                    if s.page_facts(&tab).forbidden_url.as_ref() != Some(&url)
+                        || s.store.shown_address(&tab) != url
+                    {
+                        return;
+                    }
+                    s.page_facts_mut(&tab).forbidden_url = None;
+                    match choice {
+                        Recovery::Dismiss => {}
+                        Recovery::Retry => {
+                            crate::diagnostics::hit("http_forbidden_retries");
+                            s.tab_command(&tab, "reload");
+                        }
+                        Recovery::WebKit => {
+                            crate::diagnostics::hit("http_forbidden_engine_switches");
+                            super::reopen_in(&tab, WEBKIT);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        let body = prompt_body(
+            theme,
+            vec![icon_tile(theme, "globe").into_any_element()],
+            "The site declined this request (403)",
+            Some("You can try again or open this tab in WebKit, Safari’s browser engine."),
+            None,
+            vec![
+                prompt_button(
+                    theme,
+                    "http-dismiss",
+                    "Dismiss",
+                    false,
+                    action(Recovery::Dismiss),
+                ),
+                prompt_button(
+                    theme,
+                    "http-webkit",
+                    "Open in WebKit",
+                    false,
+                    action(Recovery::WebKit),
+                ),
+                prompt_button(
+                    theme,
+                    "http-retry",
+                    "Try Again",
+                    true,
+                    action(Recovery::Retry),
+                ),
+            ],
+        );
+        return Some(popover(
+            theme,
+            format!("http-forbidden:{tab_id}"),
+            OFFER_WIDTH,
+            Side::Left(left),
+            4.,
+            body,
+        ));
+    }
+    let host = facts.engine_offer.clone()?;
     let answer = |answer: OfferAnswer| {
         let tab = tab_id.to_owned();
         move |_: &mut gpui::App| super::answer_offer(&tab, answer)
@@ -56,7 +128,6 @@ pub fn offer(
             ),
         ],
     );
-    let left = geometry.url_left.min(width - OFFER_WIDTH - 8.).max(8.);
     let card = div()
         .pb(px(4.))
         .child(body)
@@ -76,6 +147,13 @@ pub fn offer(
         4.,
         card,
     ))
+}
+
+#[derive(Clone, Copy)]
+enum Recovery {
+    Dismiss,
+    Retry,
+    WebKit,
 }
 
 /// The engine's mark at a tab icon's bottom right, on a tab whose page runs in the engine other pages don't open in

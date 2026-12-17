@@ -17,19 +17,34 @@ thread_local! {
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
-    services::call("integration.start", &json!({}), |_| {});
+    services::call("integration.start", &json!({}), |result| {
+        if result["dockRepaired"] == true {
+            crate::diagnostics::hit("dock_pins_repaired");
+        }
+    });
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
     services::subscribe("integration", move |name, payload| {
-        if name == "integration.command" {
-            let _ = to.unbounded_send(payload);
+        if name == "integration.command" || name == "integration.dock" {
+            let _ = to.unbounded_send((name == "integration.dock", payload));
         }
     });
     let shell = shell.clone();
     cx.spawn(async move |cx| {
-        while let Some(request) = requests.next().await {
+        while let Some((dock, request)) = requests.next().await {
             cx.update(|cx| {
-                dispatch(&request, &shell, cx);
+                if dock {
+                    match request["command"].as_str() {
+                        Some(command @ ("newWindow" | "newIncognitoWindow")) => {
+                            shell.update(cx, |s, cx| crate::commands::run(s, command, cx));
+                        }
+                        Some("selected") => crate::diagnostics::hit("dock_windows_selected"),
+                        Some("showAll") => crate::diagnostics::hit("dock_show_all"),
+                        _ => {}
+                    }
+                } else {
+                    dispatch(&request, &shell, cx);
+                }
             });
         }
     })
@@ -38,7 +53,12 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 
 /// Rechecks current state at publication time, so a private or closed window never retains an older offer.
 pub fn publish(shell: &Shell) {
-    let state = json!({ "scripts": logic::script_state(&shell.store), "activities": logic::activities(&shell.store) });
+    let state = json!({
+        "scripts": logic::script_state(&shell.store),
+        "activities": logic::activities(&shell.store),
+        "dockWindows": logic::dock_windows(&shell.store),
+        "dockWindowCount": shell.store.settings.flag("dockWindowCount") == Some(true),
+    });
     let ready: Vec<_> = shell
         .store
         .window_order

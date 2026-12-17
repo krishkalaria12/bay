@@ -19,6 +19,7 @@ pub mod mobile_commands;
 pub mod quick_create;
 pub mod scope_suggest;
 pub mod search_field;
+pub mod search_history;
 pub mod site_search;
 pub mod suggest;
 pub mod url;

@@ -316,6 +316,17 @@ pub fn find_scope(
     engines: &[SearchEngine],
     hosts: impl FnOnce() -> Vec<String>,
 ) -> Option<SearchScope> {
+    find_scope_with_host(text, engines, |host| {
+        hosts().iter().any(|known| known == host)
+    })
+}
+
+/// A desktop index can answer a single host lookup without cloning the history.
+pub fn find_scope_with_host(
+    text: &str,
+    engines: &[SearchEngine],
+    known: impl FnOnce(&str) -> bool,
+) -> Option<SearchScope> {
     let t = normalize(text);
     // A search, or an address with a path (the page's own, say), names no site.
     if t.is_empty() || t.chars().any(|c| c.is_whitespace() || c == '/') {
@@ -350,7 +361,7 @@ pub fn find_scope(
             return Some(site_scope(site));
         }
     }
-    if host.contains('.') && hosts().iter().any(|known| known == &host) {
+    if host.contains('.') && known(&host) {
         return Some(SearchScope {
             kind: ScopeKind::History,
             name: host.clone(),

@@ -38,6 +38,51 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn forbidden_recovery_tracks_only_the_current_chromium_document() {
+    let mut b = browser();
+    b.set_webkit_on(true);
+    let url = "https://www.ebay.com/";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let nav = |loading| event("navigation", json!({"url":url,"isLoading":loading}));
+    let refused = |address: &str| event("httpForbidden", json!({"url":address}));
+    pages.apply(&mut b, &tab, nav(false), false);
+    assert_eq!(
+        pages.apply(&mut b, &tab, refused("https://other.test/"), false),
+        Change::Nothing
+    );
+    assert_eq!(
+        pages.apply(&mut b, &tab, refused(url), false),
+        Change::Facts
+    );
+    assert_eq!(pages.facts(&tab).forbidden_url.as_deref(), Some(url));
+    assert_eq!(b.tab_engine(&tab), "chromium");
+    assert_eq!(b.site_rule(url), None);
+
+    // Title updates don't dismiss the choice. Even a same-address reload does.
+    pages.apply(&mut b, &tab, nav(false), false);
+    assert!(pages.facts(&tab).forbidden_url.is_some());
+    pages.apply(&mut b, &tab, nav(true), false);
+    pages.apply(&mut b, &tab, nav(false), false);
+    assert!(pages.facts(&tab).forbidden_url.is_none());
+    pages.apply(&mut b, &tab, refused(url), false);
+    pages.apply(
+        &mut b,
+        &tab,
+        event("navigation", json!({"url":"https://other.test/"})),
+        false,
+    );
+    assert!(pages.facts(&tab).forbidden_url.is_none());
+
+    b.set_webkit_on(false);
+    pages.apply(&mut b, &tab, nav(false), false);
+    assert_eq!(
+        pages.apply(&mut b, &tab, refused(url), false),
+        Change::Nothing
+    );
+}
+
+#[test]
 fn favicons_follow_the_current_document_and_accept_removal_reports() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.example/");
@@ -668,4 +713,24 @@ fn explicit_peek_rejects_non_web_links_and_preserves_private_windows() {
     assert!(b.shown_peek(&w).is_none());
     assert_eq!(b.windows.len(), 2);
     assert!(b.windows.values().all(|w| w.incognito));
+}
+
+#[test]
+fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    let split = |url: &str| event("splitLink", json!({ "url": url }));
+    pages.apply(&mut b, &tab, split("https://b.example/"), false);
+    let view = b.split_of(&tab).expect("a split").clone();
+    assert_eq!(view.tab_ids.len(), 2);
+    let side = view.tab_ids.iter().find(|id| **id != tab).unwrap();
+    assert_eq!(b.tabs[side].destination(), "https://b.example/");
+
+    let (_, other) = window(&mut b, "https://c.example/");
+    b.update_settings([("optShiftClickOpensInGroup".into(), json!(false))]);
+    let windows = b.windows.len();
+    pages.apply(&mut b, &other, split("https://d.example/"), false);
+    assert!(b.split_of(&other).is_none());
+    assert_eq!(b.windows.len(), windows + 1);
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Step 1: check out CEF branch 8037 + Chromium 154.0.8037.58 (no history), no build.
+# Step 1: check out CEF branch 8127 + Chromium 158.0.8127.108 (no history), no build.
 set -euo pipefail
-source ~/chromium-build/scripts/env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 unset DEPOT_TOOLS_UPDATE   # first run must bootstrap depot_tools
 # A new checkout needs a new base for `series.py check` (steps 2 and 4 capture it).
 rm -rf "$CB/series-base"

@@ -260,6 +260,13 @@ pub(super) fn appearance(
         }),
     ));
     out.push(row_of(addresses.into_iter().collect()));
+    if bay_platform::capabilities::CURRENT.mac_integration {
+        out.push(section_header(theme, "Dock", None));
+        out.push(group(theme, vec![setting_toggle(
+            &host, theme, "dockWindowCount", "Show window count on the Dock icon",
+            Some("Counts open browser windows, including minimized windows. Little Bay windows are separate."), cx,
+        )]));
+    }
     if bay_platform::capabilities::CURRENT.app_icon {
         out.extend(super::app_icon::section(theme, cx));
     }

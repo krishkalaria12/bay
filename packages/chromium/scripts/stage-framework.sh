@@ -13,7 +13,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
-src=${NNCORE_FRAMEWORK:-$HOME/chromium-build/chromium_git/chromium/src/out/Release_GN_arm64/Chromium Framework.framework}
+chromium_src=${CHROMIUM_SRC:-${CB:-$HOME/chromium-build}/chromium_git/chromium/src}
+src=${NNCORE_FRAMEWORK:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}
 dest=${NNCORE_STAGE_DIR:-$repo/target/nncore/NNCoreFramework}
 cache=${NNCORE_STAGE_CACHE:-$repo/target/nncore/staged}
 name="Chromium Framework"

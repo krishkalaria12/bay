@@ -317,7 +317,8 @@ impl Browser {
                 .any(|g| g.pinned && g.tab_ids.iter().any(|t| t == id))
     }
 
-    /// Closing the tab closes its window: the last open tab of the space it shows.
+    /// Closing the tab closes its window: the last open tab of the space it shows,
+    /// or the last open tab owned by this window when another window already shows the space.
     pub fn closes_window(&self, id: &str) -> bool {
         let Some(tab) = self.tabs.get(id) else {
             return false;
@@ -327,6 +328,20 @@ impl Browser {
         };
         if tab.space_id != w.space_id || self.in_pinned_container(id) {
             return false;
+        }
+        let other_window_in_space = !w.is_small()
+            && !w.incognito
+            && self.windows.values().any(|other| {
+                other.id != w.id
+                    && !other.is_small()
+                    && !other.incognito
+                    && other.space_id == w.space_id
+            });
+        if other_window_in_space {
+            return self
+                .view_tab_ids(&w.id, None)
+                .iter()
+                .all(|t| t == id || self.tabs[t].window_id != w.id || self.tabs[t].is_unloaded());
         }
         self.view_tab_ids(&w.id, None)
             .iter()

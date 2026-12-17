@@ -17,6 +17,10 @@ pub fn application() -> Application {
     gpui_platform::attached_macos_application()
 }
 
+pub fn prewarm_renderer() {
+    gpui_platform::prewarm_macos_renderer();
+}
+
 pub fn window_options(chrome: &shell::ChromeWindow) -> WindowOptions {
     // SAFETY: the live window's NSWindow and embedded root view, on the main thread.
     let host = unsafe { ExternalWindowHandle::new(chrome.ns_window(), chrome.root_view()) };
