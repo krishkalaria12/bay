@@ -1,10 +1,26 @@
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 8b328a46e..464eeb754 100644
+--- a/include/cef_bay.h
++++ b/include/cef_bay.h
+@@ -102,4 +102,10 @@
+ // frame of its own drawing).
+ #define CEF_NN_TRANSLUCENT_WINDOW 1
+ 
++// Docked DevTools in client windows: CefBrowserHost::GetDockedDevTools,
++// CefDisplayHandler::OnDevToolsDockChanged (Chrome's dock-side menu, resize
++// and undock work as in Chrome; the client shows the DevTools view and moves
++// the page).
++#define CEF_NN_DOCKED_DEVTOOLS 1
++
+ #endif  // CEF_INCLUDE_CEF_BAY_H_
+diff --git a/include/cef_browser.h b/include/cef_browser.h
+index a62c9ded6..799ea3fd6 100644
 --- a/include/cef_browser.h
 +++ b/include/cef_browser.h
-@@ -1120,6 +1120,18 @@
-   ///
+@@ -1153,6 +1153,18 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
    /*--cef(added=experimental)--*/
    virtual CefWindowHandle GetContentsView() = 0;
-+
+ 
 +  ///
 +  /// Chrome style with CefBrowserSettings.client_window only: DevTools docked
 +  /// next to this browser's page (the client shows both). Returns the native
@@ -16,15 +32,19 @@
 +  /*--cef(added=experimental)--*/
 +  virtual CefWindowHandle GetDockedDevTools(const CefSize& container_size,
 +                                            CefRect& inspected_bounds) = 0;
- 
++
    ///
    /// Chrome style only: tells Chrome whether the window that hosts this
+   /// browser is the active (key) window. Chrome tracks the last active window
+diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
+index 5ba804967..f39ede1dd 100644
 --- a/include/cef_display_handler.h
 +++ b/include/cef_display_handler.h
-@@ -88,6 +88,15 @@
+@@ -87,6 +87,15 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
+   virtual void OnFullscreenModeChange(CefRefPtr<CefBrowser> browser,
                                        bool fullscreen) {}
  
-   ///
++  ///
 +  /// Chrome style with CefBrowserSettings.client_window only: DevTools docked
 +  /// next to |browser|'s page appeared, went away or changed their layout (see
 +  /// CefBrowserHost::GetDockedDevTools). Called on the UI thread, while Chrome
@@ -33,34 +53,11 @@
 +  /*--cef(added=experimental)--*/
 +  virtual void OnDevToolsDockChanged(CefRefPtr<CefBrowser> browser) {}
 +
-+  ///
+   ///
    /// Called when the browser is about to display a tooltip. |text| contains the
    /// text that will be displayed in the tooltip. To handle the display of the
-   /// tooltip yourself return true. Otherwise, you can optionally modify |text|
---- a/include/cef_bay.h
-+++ b/include/cef_bay.h
-@@ -105,4 +105,10 @@
- // frame of its own drawing).
- #define CEF_NN_TRANSLUCENT_WINDOW 1
- 
-+// Docked DevTools in client windows: CefBrowserHost::GetDockedDevTools,
-+// CefDisplayHandler::OnDevToolsDockChanged (Chrome's dock-side menu, resize
-+// and undock work as in Chrome; the client shows the DevTools view and moves
-+// the page).
-+#define CEF_NN_DOCKED_DEVTOOLS 1
-+
- #endif  // CEF_INCLUDE_CEF_BAY_H_
---- a/libcef/browser/browser_host_base.h
-+++ b/libcef/browser/browser_host_base.h
-@@ -281,6 +281,8 @@
-   cef_runtime_style_t GetRuntimeStyle() override;
-   void SetAxViewportCollapse(bool enabled) override;
-   CefWindowHandle GetContentsView() override;
-+  CefWindowHandle GetDockedDevTools(const CefSize& container_size,
-+                                    CefRect& inspected_bounds) override;
- 
-   // CefBrowser methods:
-   bool IsValid() override;
+diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
+index 3186d42b7..b92216906 100644
 --- a/libcef/browser/browser_host_base.cc
 +++ b/libcef/browser/browser_host_base.cc
 @@ -19,6 +19,8 @@
@@ -80,7 +77,7 @@
  #include "ui/shell_dialogs/select_file_policy.h"
  
  #if BUILDFLAG(IS_MAC)
-@@ -1003,6 +1006,36 @@
+@@ -1013,6 +1016,36 @@ CefWindowHandle CefBrowserHostBase::GetContentsView() {
    return view_util::GetViewHandle(web_contents->GetNativeView());
  }
  
@@ -117,9 +114,24 @@
  void CefBrowserHostBase::ReplaceMisspelling(const CefString& word) {
    if (!CEF_CURRENTLY_ON_UIT()) {
      CEF_POST_TASK(
+diff --git a/libcef/browser/browser_host_base.h b/libcef/browser/browser_host_base.h
+index 10dd9749b..0cc64f760 100644
+--- a/libcef/browser/browser_host_base.h
++++ b/libcef/browser/browser_host_base.h
+@@ -286,6 +286,8 @@ class CefBrowserHostBase : public CefBrowserHost,
+   cef_runtime_style_t GetRuntimeStyle() override;
+   void SetAxViewportCollapse(bool enabled) override;
+   CefWindowHandle GetContentsView() override;
++  CefWindowHandle GetDockedDevTools(const CefSize& container_size,
++                                    CefRect& inspected_bounds) override;
+ 
+   // CefBrowser methods:
+   bool IsValid() override;
+diff --git a/libcef/browser/chrome/browser_delegate.h b/libcef/browser/chrome/browser_delegate.h
+index e00e92e59..fbed5c9f4 100644
 --- a/libcef/browser/chrome/browser_delegate.h
 +++ b/libcef/browser/chrome/browser_delegate.h
-@@ -201,6 +201,15 @@
+@@ -201,6 +201,15 @@ class BrowserDelegate {
    // Returns true if the Browser window stays open when its last tab closes
    // (CefBrowserSettings.client_window).
    virtual bool KeepsWindowWithoutTabs() const { return false; }
@@ -135,50 +147,14 @@
  };
  
  }  // namespace cef
---- a/libcef/browser/chrome/chrome_browser_delegate.h
-+++ b/libcef/browser/chrome/chrome_browser_delegate.h
-@@ -6,11 +6,13 @@
- #define CEF_LIBCEF_BROWSER_CHROME_CHROME_BROWSER_DELEGATE_H_
- #pragma once
- 
-+#include <map>
- #include <memory>
- #include <optional>
- #include <vector>
- 
- #include "base/memory/raw_ptr.h"
-+#include "base/memory/weak_ptr.h"
- #include "cef/libcef/browser/browser_host_base.h"
- #include "cef/libcef/browser/browser_info.h"
- #include "cef/libcef/browser/chrome/browser_delegate.h"
-@@ -87,6 +89,9 @@
-   void UpdateDialogTopInset(int* dialog_top_y) override;
-   std::optional<bool> SupportsWindowFeature(int feature) const override;
-   bool KeepsWindowWithoutTabs() const override { return client_window_; }
-+  bool AllowsDockedDevTools() const override { return client_window_; }
-+  void DevToolsDockChanged(content::WebContents* inspected,
-+                           content::WebContents* devtools) override;
-   bool SupportsDraggableRegion() const override;
-   void UpdateDraggableRegions(
-       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
-@@ -189,6 +194,9 @@
-   const bool native_contents_hosting_;
-   const bool hidden_from_extensions_;
-   const bool client_window_;
-+  // Docked DevTools of the tabs (client_window_), natively hosted.
-+  std::map<const content::WebContents*, base::WeakPtr<content::WebContents>>
-+      docked_devtools_;
-   // With native_contents_hosting_, only the first tab is associated with the
-   // CefBrowserView; later tabs get a plain Chrome platform delegate.
-   bool views_tab_created_ = false;
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index c6e5101a5..383a2959c 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.cc
 +++ b/libcef/browser/chrome/chrome_browser_delegate.cc
-@@ -385,6 +385,36 @@
-   return web_contents
-              ? ChromeBrowserHostImpl::GetBrowserForContents(web_contents)
+@@ -390,6 +390,36 @@ CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserDelegate::RestoreTab(
               : nullptr;
-+}
-+
+ }
+ 
 +void ChromeBrowserDelegate::DevToolsDockChanged(
 +    content::WebContents* inspected,
 +    content::WebContents* devtools) {
@@ -207,6 +183,46 @@
 +  if (auto handler = client ? client->GetDisplayHandler() : nullptr) {
 +    handler->OnDevToolsDockChanged(host.get());
 +  }
- }
- 
++}
++
  void ChromeBrowserDelegate::MarkNativeHosted(
+     content::WebContents* web_contents) {
+   views::NativeHostedContents::Mark(web_contents);
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
+index aabe7a8ca..92bfc048a 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.h
++++ b/libcef/browser/chrome/chrome_browser_delegate.h
+@@ -6,11 +6,13 @@
+ #define CEF_LIBCEF_BROWSER_CHROME_CHROME_BROWSER_DELEGATE_H_
+ #pragma once
+ 
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <vector>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/browser_info.h"
+ #include "cef/libcef/browser/chrome/browser_delegate.h"
+@@ -87,6 +89,9 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
+   void UpdateDialogTopInset(int* dialog_top_y) override;
+   std::optional<bool> SupportsWindowFeature(int feature) const override;
+   bool KeepsWindowWithoutTabs() const override { return client_window_; }
++  bool AllowsDockedDevTools() const override { return client_window_; }
++  void DevToolsDockChanged(content::WebContents* inspected,
++                           content::WebContents* devtools) override;
+   bool SupportsDraggableRegion() const override;
+   void UpdateDraggableRegions(
+       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
+@@ -189,6 +194,9 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
+   const bool native_contents_hosting_;
+   const bool hidden_from_extensions_;
+   const bool client_window_;
++  // Docked DevTools of the tabs (client_window_), natively hosted.
++  std::map<const content::WebContents*, base::WeakPtr<content::WebContents>>
++      docked_devtools_;
+   // With native_contents_hosting_, only the first tab is associated with the
+   // CefBrowserView; later tabs get a plain Chrome platform delegate.
+   bool views_tab_created_ = false;

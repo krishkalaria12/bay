@@ -370,12 +370,6 @@ pub fn item_menu(
     });
 }
 
-/// A link as Markdown (markdownLink).
-pub fn markdown_link(title: &str, url: &str) -> String {
-    let title = title.replace('[', "\\[").replace(']', "\\]");
-    format!("[{title}]({url})")
-}
-
 /// What an item menu's choice does.
 pub fn run_item_choice(
     host: &Host,
@@ -391,7 +385,10 @@ pub fn run_item_choice(
         "open" => super::open_item(host, window_id, folder_id, item, false, cx),
         "background" => super::open_item(host, window_id, folder_id, item, true, cx),
         "copy" => bay_widgets::copy_text(&bay_core::input::clean::clean_url(&item.url), cx),
-        "copyMd" => bay_widgets::copy_text(&markdown_link(&item.title, &item.url), cx),
+        "copyMd" => bay_widgets::copy_text(
+            &bay_runtime::command_bar::markdown_link(&item.title, &item.url),
+            cx,
+        ),
         "unread" => {
             change(cx, |s| {
                 if s.is_unread(folder_id, &item.id) {

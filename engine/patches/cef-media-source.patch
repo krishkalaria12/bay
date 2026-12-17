@@ -1,4 +1,19 @@
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 464eeb754..a96a5df87 100644
+--- a/include/cef_bay.h
++++ b/include/cef_bay.h
+@@ -108,4 +108,9 @@
+ // the page).
+ #define CEF_NN_DOCKED_DEVTOOLS 1
+ 
++// CefGetMediaAccessDesktopSource (include/cef_media_capture.h).
++// CefPermissionHandler::OnRequestMediaAccessPermission goes to the requesting
++// frame's own browser, not its Chrome window's active tab.
++#define CEF_NN_MEDIA_REQUEST_SOURCE 1
++
+ #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/include/cef_media_capture.h b/include/cef_media_capture.h
+index cd4d84c70..8ea918261 100644
 --- a/include/cef_media_capture.h
 +++ b/include/cef_media_capture.h
 @@ -41,6 +41,7 @@
@@ -29,20 +44,8 @@ diff --git a/include/cef_media_capture.h b/include/cef_media_capture.h
  #endif
  
  #endif  // CEF_INCLUDE_CEF_MEDIA_CAPTURE_H_
-diff --git a/include/cef_bay.h b/include/cef_bay.h
---- a/include/cef_bay.h
-+++ b/include/cef_bay.h
-@@ -111,4 +111,9 @@
- // the page).
- #define CEF_NN_DOCKED_DEVTOOLS 1
- 
-+// CefGetMediaAccessDesktopSource (include/cef_media_capture.h).
-+// CefPermissionHandler::OnRequestMediaAccessPermission goes to the requesting
-+// frame's own browser, not its Chrome window's active tab.
-+#define CEF_NN_MEDIA_REQUEST_SOURCE 1
-+
- #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_query.cc
+index 652f8f201..1f2e5e2cf 100644
 --- a/libcef/browser/media_access_query.cc
 +++ b/libcef/browser/media_access_query.cc
 @@ -13,6 +13,7 @@
@@ -53,7 +56,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
  #include "content/public/browser/render_frame_host.h"
  #include "content/public/browser/render_process_host.h"
  #include "content/public/browser/web_contents.h"
-@@ -114,6 +115,17 @@
+@@ -114,6 +115,17 @@ class CefMediaAccessQuery {
      return requested_permissions;
    }
  
@@ -71,7 +74,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
    [[nodiscard]] CallbackType DisconnectCallback() {
      return std::move(callback_);
    }
-@@ -179,6 +191,16 @@
+@@ -179,6 +191,16 @@ class CefMediaAccessQuery {
              blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE);
    }
  
@@ -88,7 +91,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
    blink::mojom::StreamDevicesSetPtr GetRequestedMediaDevices() const {
      CEF_REQUIRE_UIT();
  
-@@ -205,15 +227,7 @@
+@@ -205,15 +227,7 @@ class CefMediaAccessQuery {
  
      content::DesktopMediaID media_id;
      if (desktop_video_requested()) {
@@ -105,7 +108,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
        if (media_id.type != content::DesktopMediaID::TYPE_NONE) {
          video_devices.emplace_back(
              request_.video_type, media_id.ToString(),
-@@ -345,6 +359,7 @@
+@@ -345,6 +359,7 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
    void Cancel() override { Continue(CEF_MEDIA_PERMISSION_NONE); }
  
    [[nodiscard]] CallbackType Disconnect() { return std::move(callback_); }
@@ -113,7 +116,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
    bool IsDisconnected() const { return callback_.is_null(); }
  
   private:
-@@ -380,6 +395,15 @@
+@@ -380,6 +395,15 @@ content::MediaResponseCallback RequestMediaAccessPermission(
      bool default_disallow) {
    CEF_REQUIRE_UIT();
  
@@ -129,7 +132,7 @@ diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_
    CefMediaAccessQuery query(browser, request, std::move(callback));
  
    if (CheckCommandLinePermission()) {
-@@ -429,6 +453,18 @@
+@@ -429,6 +453,18 @@ content::MediaResponseCallback RequestMediaAccessPermission(
  
  }  // namespace media_access_query
  

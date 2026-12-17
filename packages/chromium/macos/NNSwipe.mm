@@ -12,7 +12,7 @@ constexpr CGFloat kStartDistance = 4;
 constexpr CGFloat kStartDominance = 1.5;
 constexpr CGFloat kCancelDominance = 2;
 
-// Chromium 154 event layout: keep the ack decoder offsets in sync.
+// Chromium 158 event layout: keep the ack decoder offsets in sync.
 constexpr size_t kInputEventTypeOffset = 40;
 constexpr int kGestureScrollBegin = 11;
 constexpr int kGestureScrollUpdate = 13;

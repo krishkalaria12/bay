@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 92c540976..6f59611d7 100644
+index 4d5ed330a..119c54958 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -561,6 +561,8 @@ source_set("libcef_static") {
+@@ -594,6 +594,8 @@ source_set("libcef_static") {
      "libcef/browser/chrome/chrome_browser_context.h",
      "libcef/browser/chrome/chrome_browser_delegate.cc",
      "libcef/browser/chrome/chrome_browser_delegate.h",
@@ -11,310 +11,11 @@ index 92c540976..6f59611d7 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
      "libcef/browser/chrome/chrome_browser_host_impl.h",
      "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
-diff --git a/include/cef_media_router.h b/include/cef_media_router.h
-index 0550c2a55..9d8a59d85 100644
---- a/include/cef_media_router.h
-+++ b/include/cef_media_router.h
-@@ -195,6 +195,22 @@ class CefMediaRoute : public virtual CefBaseRefCounted {
-   ///
-   /*--cef()--*/
-   virtual void Terminate() = 0;
-+
-+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
-+  ///
-+  /// Returns true if this browser started the route, false for a route that
-+  /// another device started on the sink.
-+  ///
-+  /*--cef(added=experimental)--*/
-+  virtual bool IsLocal() = 0;
-+
-+  ///
-+  /// Returns the route's description, as Chrome's Cast dialog shows it
-+  /// ("Casting tab", the app's name...).
-+  ///
-+  /*--cef(added=experimental)--*/
-+  virtual CefString GetDescription() = 0;
-+#endif
- };
- 
- ///
-diff --git a/libcef/browser/media_router/media_route_impl.cc b/libcef/browser/media_router/media_route_impl.cc
-index 36f52c017..82ffaf09c 100644
---- a/libcef/browser/media_router/media_route_impl.cc
-+++ b/libcef/browser/media_router/media_route_impl.cc
-@@ -78,6 +78,14 @@ void CefMediaRouteImpl::Terminate() {
-       route_.media_route_id());
- }
- 
-+bool CefMediaRouteImpl::IsLocal() {
-+  return route_.is_local();
-+}
-+
-+CefString CefMediaRouteImpl::GetDescription() {
-+  return route_.description();
-+}
-+
- void CefMediaRouteImpl::SendRouteMessageInternal(std::string message) {
-   auto browser_context = GetBrowserContext(browser_context_getter_);
-   if (!browser_context) {
-diff --git a/libcef/browser/media_router/media_route_impl.h b/libcef/browser/media_router/media_route_impl.h
-index b23eace78..888cee607 100644
---- a/libcef/browser/media_router/media_route_impl.h
-+++ b/libcef/browser/media_router/media_route_impl.h
-@@ -25,6 +25,8 @@ class CefMediaRouteImpl : public CefMediaRoute {
-   CefRefPtr<CefMediaSink> GetSink() override;
-   void SendRouteMessage(const void* message, size_t message_size) override;
-   void Terminate() override;
-+  bool IsLocal() override;
-+  CefString GetDescription() override;
- 
-   const media_router::MediaRoute& route() const { return route_; }
- 
-diff --git a/libcef/browser/media_stream_registrar.cc b/libcef/browser/media_stream_registrar.cc
-index 8f81280e9..6de81130a 100644
---- a/libcef/browser/media_stream_registrar.cc
-+++ b/libcef/browser/media_stream_registrar.cc
-@@ -5,6 +5,7 @@
- #include "cef/libcef/browser/media_stream_registrar.h"
- 
- #include "cef/libcef/browser/browser_host_base.h"
-+#include "base/functional/bind.h"
- #include "cef/libcef/browser/thread_util.h"
- 
- class CefMediaStreamUI : public content::MediaStreamUI {
-@@ -12,11 +13,14 @@ class CefMediaStreamUI : public content::MediaStreamUI {
-   CefMediaStreamUI(base::WeakPtr<CefMediaStreamRegistrar> registrar,
-                    bool has_video,
-                    bool has_audio)
--      : registrar_(registrar), has_video_(has_video), has_audio_(has_audio) {}
-+      : registrar_(registrar), has_video_(has_video), has_audio_(has_audio) {
-+    static int last_id = 0;
-+    id_ = ++last_id;
-+  }
- 
-   ~CefMediaStreamUI() override {
-     if (registrar_) {
--      registrar_->UnregisterMediaStream(label_);
-+      registrar_->UnregisterMediaStream(label_, id_);
-     }
-   }
- 
-@@ -31,7 +35,10 @@ class CefMediaStreamUI : public content::MediaStreamUI {
-       StateChangeCallback state_change) override {
-     if (registrar_) {
-       label_ = label;
--      registrar_->RegisterMediaStream(label, has_video_, has_audio_);
-+      registrar_->RegisterMediaStream(label, id_, has_video_, has_audio_,
-+                                      std::move(source),
-+                                      std::move(screen_capture_ids),
-+                                      std::move(stop));
-     }
-     return 0;
-   }
-@@ -50,6 +57,7 @@ class CefMediaStreamUI : public content::MediaStreamUI {
-   const bool has_video_;
-   const bool has_audio_;
-   std::string label_;
-+  int id_;
- };
- 
- CefMediaStreamRegistrar::CefMediaStreamRegistrar(CefBrowserHostBase* browser)
-@@ -68,26 +76,107 @@ CefMediaStreamRegistrar::MaybeCreateMediaStreamUI(bool has_video,
-   return nullptr;
- }
- 
--void CefMediaStreamRegistrar::RegisterMediaStream(const std::string& label,
--                                                  bool video,
--                                                  bool audio) {
-+void CefMediaStreamRegistrar::RegisterMediaStream(
-+    const std::string& label,
-+    int ui_id,
-+    bool video,
-+    bool audio,
-+    content::MediaStreamUI::SourceCallback source,
-+    std::vector<content::DesktopMediaID> captured,
-+    base::RepeatingClosure stop) {
-   CEF_REQUIRE_UIT();
--  MediaStreamInfo info = {video, audio};
--  registered_streams_.insert(std::make_pair(label, info));
-+  // A source change starts the same stream again with a new UI.
-+  changing_.erase(label);
-+  registered_streams_[label] = {{video, audio},
-+                                ui_id,
-+                                std::move(source),
-+                                std::move(captured),
-+                                std::move(stop)};
-+  NotifyMediaStreamChange();
-+}
-+
-+void CefMediaStreamRegistrar::UnregisterMediaStream(const std::string& label,
-+                                                    int ui_id) {
-+  CEF_REQUIRE_UIT();
-+  auto it = registered_streams_.find(label);
-+  if (it == registered_streams_.end() || it->second.ui_id != ui_id) {
-+    return;
-+  }
-+  if (changing_.count(label)) {
-+    // Switching sources: the new UI registers the stream again, so keep
-+    // reporting it (no capture-ended blip) unless that never happens.
-+    it->second.ui_id = 0;
-+    CEF_POST_DELAYED_TASK(
-+        CEF_UIT,
-+        base::BindOnce(&CefMediaStreamRegistrar::DropReplacedStream,
-+                       weak_ptr_factory_.GetWeakPtr(), label),
-+        5000);
-+    return;
-+  }
-+  registered_streams_.erase(it);
-   NotifyMediaStreamChange();
- }
- 
--void CefMediaStreamRegistrar::UnregisterMediaStream(const std::string& label) {
-+void CefMediaStreamRegistrar::DropReplacedStream(const std::string& label) {
-   CEF_REQUIRE_UIT();
--  registered_streams_.erase(label);
-+  auto it = registered_streams_.find(label);
-+  if (it == registered_streams_.end() || it->second.ui_id != 0) {
-+    return;
-+  }
-+  changing_.erase(label);
-+  registered_streams_.erase(it);
-   NotifyMediaStreamChange();
- }
- 
-+bool CefMediaStreamRegistrar::ChangeSource(
-+    const content::DesktopMediaID& media_id) {
-+  CEF_REQUIRE_UIT();
-+  bool changed = false;
-+  for (auto& [label, stream] : registered_streams_) {
-+    if (!stream.source.is_null()) {
-+      changing_.insert(label);
-+      stream.source.Run(media_id, /*captured_surface_control_active=*/false);
-+      changed = true;
-+    }
-+  }
-+  return changed;
-+}
-+
-+content::DesktopMediaID CefMediaStreamRegistrar::GetChangeableSource() const {
-+  CEF_REQUIRE_UIT();
-+  for (const auto& [label, stream] : registered_streams_) {
-+    if (stream.source.is_null()) {
-+      continue;
-+    }
-+    for (const auto& id : stream.captured) {
-+      if (id.type == content::DesktopMediaID::TYPE_WEB_CONTENTS) {
-+        return id;
-+      }
-+    }
-+  }
-+  return content::DesktopMediaID();
-+}
-+
-+bool CefMediaStreamRegistrar::StopScreenCaptures() {
-+  CEF_REQUIRE_UIT();
-+  std::vector<base::RepeatingClosure> stops;
-+  for (const auto& [label, stream] : registered_streams_) {
-+    if (!stream.captured.empty() && !stream.stop.is_null()) {
-+      stops.push_back(stream.stop);
-+    }
-+  }
-+  // Stopping unregisters streams: run the closures after the loop.
-+  for (auto& stop : stops) {
-+    stop.Run();
-+  }
-+  return !stops.empty();
-+}
-+
- void CefMediaStreamRegistrar::NotifyMediaStreamChange() {
-   bool video = false;
-   bool audio = false;
-   for (const auto& [key, value] : registered_streams_) {
--    const auto& info = value;
-+    const auto& info = value.info;
-     if (!video) {
-       video = info.video;
-     }
-diff --git a/libcef/browser/media_stream_registrar.h b/libcef/browser/media_stream_registrar.h
-index 9d1e09f89..ccd7ded30 100644
---- a/libcef/browser/media_stream_registrar.h
-+++ b/libcef/browser/media_stream_registrar.h
-@@ -8,7 +8,9 @@
- 
- #include <map>
- #include <memory>
-+#include <set>
- #include <string>
-+#include <vector>
- 
- #include "base/memory/raw_ptr.h"
- #include "base/memory/weak_ptr.h"
-@@ -28,15 +30,37 @@ class CefMediaStreamRegistrar {
-       bool has_video,
-       bool has_audio);
- 
-+  // Switches the tab captures of this browser to |media_id| (a web contents
-+  // capture), like Chrome's "Share this tab instead". Returns false if no
-+  // stream supports switching (only tab captures do).
-+  bool ChangeSource(const content::DesktopMediaID& media_id);
-+
-+  // The tab a switchable capture of this browser is capturing, or a null id.
-+  content::DesktopMediaID GetChangeableSource() const;
-+
-+  // Stops this browser's screen, window and tab captures. Returns false if
-+  // there are none.
-+  bool StopScreenCaptures();
-+
-  private:
-   friend class CefMediaStreamUI;
- 
--  // Called from CefMediaStreamUI.
--  void RegisterMediaStream(const std::string& label, bool video, bool audio);
--  void UnregisterMediaStream(const std::string& label);
-+  // Called from CefMediaStreamUI. A stream's UI is replaced when its source
-+  // changes; |ui_id| identifies the registration to remove.
-+  void RegisterMediaStream(const std::string& label,
-+                           int ui_id,
-+                           bool video,
-+                           bool audio,
-+                           content::MediaStreamUI::SourceCallback source,
-+                           std::vector<content::DesktopMediaID> captured,
-+                           base::RepeatingClosure stop);
-+  void UnregisterMediaStream(const std::string& label, int ui_id);
- 
-   void NotifyMediaStreamChange();
- 
-+  // A stream whose source change didn't start it again: gone after all.
-+  void DropReplacedStream(const std::string& label);
-+
-   // Guaranteed to outlive this object.
-   const raw_ptr<CefBrowserHostBase> browser_;
- 
-@@ -45,8 +69,20 @@ class CefMediaStreamRegistrar {
-     bool audio;
-   };
- 
-+  struct RegisteredStream {
-+    MediaStreamInfo info;
-+    int ui_id;
-+    // Null unless the stream can switch sources (tab captures).
-+    content::MediaStreamUI::SourceCallback source;
-+    std::vector<content::DesktopMediaID> captured;
-+    base::RepeatingClosure stop;
-+  };
-+
-+  // Streams switching sources: their old UI goes before the new one starts.
-+  std::set<std::string> changing_;
-+
-   // Current in use media streams.
--  std::map<std::string, MediaStreamInfo> registered_streams_;
-+  std::map<std::string, RegisteredStream> registered_streams_;
- 
-   // Last notified media stream info.
-   MediaStreamInfo last_notified_info_{};
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 54bca9e10..0f6b4fe10 100644
 --- a/include/cef_bay.h
 +++ b/include/cef_bay.h
-@@ -76,4 +76,15 @@
+@@ -73,4 +73,15 @@
  #define CEF_NN_BROWSING_DATA_CACHE (1 << 2)
  #define CEF_NN_BROWSING_DATA_DOWNLOADS (1 << 3)
  
@@ -332,7 +33,7 @@ index 9d1e09f89..ccd7ded30 100644
  #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/include/cef_chrome_ui.h b/include/cef_chrome_ui.h
 new file mode 100644
-index 000000000..c5a982092
+index 000000000..65ab0eba8
 --- /dev/null
 +++ b/include/cef_chrome_ui.h
 @@ -0,0 +1,291 @@
@@ -627,78 +328,36 @@ index 000000000..c5a982092
 +#endif  // CEF_API_ADDED(CEF_EXPERIMENTAL)
 +
 +#endif  // CEF_INCLUDE_CEF_CHROME_UI_H_
-diff --git a/libcef/browser/chrome/chrome_ui_hooks.h b/libcef/browser/chrome/chrome_ui_hooks.h
-new file mode 100644
-index 000000000..69577a4bb
---- /dev/null
-+++ b/libcef/browser/chrome/chrome_ui_hooks.h
-@@ -0,0 +1,63 @@
-+// Copyright 2026 The Bay Authors. Portions copyright the Chromium
-+// Embedded Framework Authors. Use of this source code is governed by a
-+// BSD-style license that can be found in the LICENSE file.
+diff --git a/include/cef_media_router.h b/include/cef_media_router.h
+index 0550c2a55..9d8a59d85 100644
+--- a/include/cef_media_router.h
++++ b/include/cef_media_router.h
+@@ -195,6 +195,22 @@ class CefMediaRoute : public virtual CefBaseRefCounted {
+   ///
+   /*--cef()--*/
+   virtual void Terminate() = 0;
 +
-+#ifndef CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
-+#define CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
-+#pragma once
++#if CEF_API_ADDED(CEF_EXPERIMENTAL)
++  ///
++  /// Returns true if this browser started the route, false for a route that
++  /// another device started on the sink.
++  ///
++  /*--cef(added=experimental)--*/
++  virtual bool IsLocal() = 0;
 +
-+#include <memory>
-+
-+#include "base/functional/callback_forward.h"
-+#include "extensions/common/extension_id.h"
-+
-+class BrowserWindowInterface;
-+
-+namespace content {
-+class RenderFrameHost;
-+class WebContents;
-+}  // namespace content
-+
-+namespace media_router {
-+class MediaRouterUI;
-+}
-+
-+namespace permissions {
-+class ChooserController;
-+}
-+
-+namespace cef {
-+
-+// Chrome UI surfaces the client may draw itself (CefChromeUIHandler in
-+// include/cef_chrome_ui.h). Defined in chrome_ui_hooks.cc.
-+
-+// chrome::ShowDeviceChooserDialog: if the client shows its own chooser, takes
-+// |controller|, sets |close_closure| (closes the client's chooser) and returns
-+// true.
-+bool HandleDeviceChooser(
-+    content::RenderFrameHost* owner,
-+    std::unique_ptr<permissions::ChooserController>* controller,
-+    base::OnceClosure* close_closure);
-+
-+// MediaRouterDialogControllerViews: true if a client handler may take the
-+// Cast dialog for |initiator| (Presentation API requests then go through
-+// CreateMediaRouterDialog instead of the global media controls).
-+bool WantsCastDialog(content::WebContents* initiator);
-+
-+// MediaRouterDialogControllerViews::CreateMediaRouterDialog, after the
-+// MediaRouterUI exists: returns true if the client shows its own dialog for
-+// |ui| (owned by the dialog controller; HideMediaRouterDialog ends it).
-+bool HandleCastDialog(content::WebContents* initiator,
-+                      media_router::MediaRouterUI* ui);
-+
-+// extensions::side_panel_util: opening (|open|) or closing an extension's side
-+// panel. |web_contents| is the tab it's for, or null for the window's active
-+// tab. Returns true if the client shows extension side panels itself.
-+bool HandleExtensionSidePanel(BrowserWindowInterface* browser_window,
-+                              content::WebContents* web_contents,
-+                              const extensions::ExtensionId& extension_id,
-+                              bool open);
-+
-+}  // namespace cef
-+
-+#endif  // CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
++  ///
++  /// Returns the route's description, as Chrome's Cast dialog shows it
++  /// ("Casting tab", the app's name...).
++  ///
++  /*--cef(added=experimental)--*/
++  virtual CefString GetDescription() = 0;
++#endif
+ };
+ 
+ ///
 diff --git a/libcef/browser/chrome/chrome_ui_hooks.cc b/libcef/browser/chrome/chrome_ui_hooks.cc
 new file mode 100644
-index 000000000..a13696b1c
+index 000000000..281ead18a
 --- /dev/null
 +++ b/libcef/browser/chrome/chrome_ui_hooks.cc
 @@ -0,0 +1,639 @@
@@ -1341,3 +1000,346 @@ index 000000000..a13696b1c
 +  auto host = CefBrowserHostBase::FromBrowser(capturer);
 +  return host && host->GetMediaStreamRegistrar()->StopScreenCaptures();
 +}
+diff --git a/libcef/browser/chrome/chrome_ui_hooks.h b/libcef/browser/chrome/chrome_ui_hooks.h
+new file mode 100644
+index 000000000..cc2e1df05
+--- /dev/null
++++ b/libcef/browser/chrome/chrome_ui_hooks.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Bay Authors. Portions copyright the Chromium
++// Embedded Framework Authors. Use of this source code is governed by a
++// BSD-style license that can be found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
++#define CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
++#pragma once
++
++#include <memory>
++
++#include "base/functional/callback_forward.h"
++#include "extensions/common/extension_id.h"
++
++class BrowserWindowInterface;
++
++namespace content {
++class RenderFrameHost;
++class WebContents;
++}  // namespace content
++
++namespace media_router {
++class MediaRouterUI;
++}
++
++namespace permissions {
++class ChooserController;
++}
++
++namespace cef {
++
++// Chrome UI surfaces the client may draw itself (CefChromeUIHandler in
++// include/cef_chrome_ui.h). Defined in chrome_ui_hooks.cc.
++
++// chrome::ShowDeviceChooserDialog: if the client shows its own chooser, takes
++// |controller|, sets |close_closure| (closes the client's chooser) and returns
++// true.
++bool HandleDeviceChooser(
++    content::RenderFrameHost* owner,
++    std::unique_ptr<permissions::ChooserController>* controller,
++    base::OnceClosure* close_closure);
++
++// MediaRouterDialogControllerViews: true if a client handler may take the
++// Cast dialog for |initiator| (Presentation API requests then go through
++// CreateMediaRouterDialog instead of the global media controls).
++bool WantsCastDialog(content::WebContents* initiator);
++
++// MediaRouterDialogControllerViews::CreateMediaRouterDialog, after the
++// MediaRouterUI exists: returns true if the client shows its own dialog for
++// |ui| (owned by the dialog controller; HideMediaRouterDialog ends it).
++bool HandleCastDialog(content::WebContents* initiator,
++                      media_router::MediaRouterUI* ui);
++
++// extensions::side_panel_util: opening (|open|) or closing an extension's side
++// panel. |web_contents| is the tab it's for, or null for the window's active
++// tab. Returns true if the client shows extension side panels itself.
++bool HandleExtensionSidePanel(BrowserWindowInterface* browser_window,
++                              content::WebContents* web_contents,
++                              const extensions::ExtensionId& extension_id,
++                              bool open);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_CHROME_UI_HOOKS_H_
+diff --git a/libcef/browser/media_router/media_route_impl.cc b/libcef/browser/media_router/media_route_impl.cc
+index 36f52c017..82ffaf09c 100644
+--- a/libcef/browser/media_router/media_route_impl.cc
++++ b/libcef/browser/media_router/media_route_impl.cc
+@@ -78,6 +78,14 @@ void CefMediaRouteImpl::Terminate() {
+       route_.media_route_id());
+ }
+ 
++bool CefMediaRouteImpl::IsLocal() {
++  return route_.is_local();
++}
++
++CefString CefMediaRouteImpl::GetDescription() {
++  return route_.description();
++}
++
+ void CefMediaRouteImpl::SendRouteMessageInternal(std::string message) {
+   auto browser_context = GetBrowserContext(browser_context_getter_);
+   if (!browser_context) {
+diff --git a/libcef/browser/media_router/media_route_impl.h b/libcef/browser/media_router/media_route_impl.h
+index b23eace78..888cee607 100644
+--- a/libcef/browser/media_router/media_route_impl.h
++++ b/libcef/browser/media_router/media_route_impl.h
+@@ -25,6 +25,8 @@ class CefMediaRouteImpl : public CefMediaRoute {
+   CefRefPtr<CefMediaSink> GetSink() override;
+   void SendRouteMessage(const void* message, size_t message_size) override;
+   void Terminate() override;
++  bool IsLocal() override;
++  CefString GetDescription() override;
+ 
+   const media_router::MediaRoute& route() const { return route_; }
+ 
+diff --git a/libcef/browser/media_stream_registrar.cc b/libcef/browser/media_stream_registrar.cc
+index 8f81280e9..6de81130a 100644
+--- a/libcef/browser/media_stream_registrar.cc
++++ b/libcef/browser/media_stream_registrar.cc
+@@ -5,6 +5,7 @@
+ #include "cef/libcef/browser/media_stream_registrar.h"
+ 
+ #include "cef/libcef/browser/browser_host_base.h"
++#include "base/functional/bind.h"
+ #include "cef/libcef/browser/thread_util.h"
+ 
+ class CefMediaStreamUI : public content::MediaStreamUI {
+@@ -12,11 +13,14 @@ class CefMediaStreamUI : public content::MediaStreamUI {
+   CefMediaStreamUI(base::WeakPtr<CefMediaStreamRegistrar> registrar,
+                    bool has_video,
+                    bool has_audio)
+-      : registrar_(registrar), has_video_(has_video), has_audio_(has_audio) {}
++      : registrar_(registrar), has_video_(has_video), has_audio_(has_audio) {
++    static int last_id = 0;
++    id_ = ++last_id;
++  }
+ 
+   ~CefMediaStreamUI() override {
+     if (registrar_) {
+-      registrar_->UnregisterMediaStream(label_);
++      registrar_->UnregisterMediaStream(label_, id_);
+     }
+   }
+ 
+@@ -31,7 +35,10 @@ class CefMediaStreamUI : public content::MediaStreamUI {
+       StateChangeCallback state_change) override {
+     if (registrar_) {
+       label_ = label;
+-      registrar_->RegisterMediaStream(label, has_video_, has_audio_);
++      registrar_->RegisterMediaStream(label, id_, has_video_, has_audio_,
++                                      std::move(source),
++                                      std::move(screen_capture_ids),
++                                      std::move(stop));
+     }
+     return 0;
+   }
+@@ -50,6 +57,7 @@ class CefMediaStreamUI : public content::MediaStreamUI {
+   const bool has_video_;
+   const bool has_audio_;
+   std::string label_;
++  int id_;
+ };
+ 
+ CefMediaStreamRegistrar::CefMediaStreamRegistrar(CefBrowserHostBase* browser)
+@@ -68,26 +76,107 @@ CefMediaStreamRegistrar::MaybeCreateMediaStreamUI(bool has_video,
+   return nullptr;
+ }
+ 
+-void CefMediaStreamRegistrar::RegisterMediaStream(const std::string& label,
+-                                                  bool video,
+-                                                  bool audio) {
++void CefMediaStreamRegistrar::RegisterMediaStream(
++    const std::string& label,
++    int ui_id,
++    bool video,
++    bool audio,
++    content::MediaStreamUI::SourceCallback source,
++    std::vector<content::DesktopMediaID> captured,
++    base::RepeatingClosure stop) {
+   CEF_REQUIRE_UIT();
+-  MediaStreamInfo info = {video, audio};
+-  registered_streams_.insert(std::make_pair(label, info));
++  // A source change starts the same stream again with a new UI.
++  changing_.erase(label);
++  registered_streams_[label] = {{video, audio},
++                                ui_id,
++                                std::move(source),
++                                std::move(captured),
++                                std::move(stop)};
++  NotifyMediaStreamChange();
++}
++
++void CefMediaStreamRegistrar::UnregisterMediaStream(const std::string& label,
++                                                    int ui_id) {
++  CEF_REQUIRE_UIT();
++  auto it = registered_streams_.find(label);
++  if (it == registered_streams_.end() || it->second.ui_id != ui_id) {
++    return;
++  }
++  if (changing_.count(label)) {
++    // Switching sources: the new UI registers the stream again, so keep
++    // reporting it (no capture-ended blip) unless that never happens.
++    it->second.ui_id = 0;
++    CEF_POST_DELAYED_TASK(
++        CEF_UIT,
++        base::BindOnce(&CefMediaStreamRegistrar::DropReplacedStream,
++                       weak_ptr_factory_.GetWeakPtr(), label),
++        5000);
++    return;
++  }
++  registered_streams_.erase(it);
+   NotifyMediaStreamChange();
+ }
+ 
+-void CefMediaStreamRegistrar::UnregisterMediaStream(const std::string& label) {
++void CefMediaStreamRegistrar::DropReplacedStream(const std::string& label) {
+   CEF_REQUIRE_UIT();
+-  registered_streams_.erase(label);
++  auto it = registered_streams_.find(label);
++  if (it == registered_streams_.end() || it->second.ui_id != 0) {
++    return;
++  }
++  changing_.erase(label);
++  registered_streams_.erase(it);
+   NotifyMediaStreamChange();
+ }
+ 
++bool CefMediaStreamRegistrar::ChangeSource(
++    const content::DesktopMediaID& media_id) {
++  CEF_REQUIRE_UIT();
++  bool changed = false;
++  for (auto& [label, stream] : registered_streams_) {
++    if (!stream.source.is_null()) {
++      changing_.insert(label);
++      stream.source.Run(media_id, /*captured_surface_control_active=*/false);
++      changed = true;
++    }
++  }
++  return changed;
++}
++
++content::DesktopMediaID CefMediaStreamRegistrar::GetChangeableSource() const {
++  CEF_REQUIRE_UIT();
++  for (const auto& [label, stream] : registered_streams_) {
++    if (stream.source.is_null()) {
++      continue;
++    }
++    for (const auto& id : stream.captured) {
++      if (id.type == content::DesktopMediaID::TYPE_WEB_CONTENTS) {
++        return id;
++      }
++    }
++  }
++  return content::DesktopMediaID();
++}
++
++bool CefMediaStreamRegistrar::StopScreenCaptures() {
++  CEF_REQUIRE_UIT();
++  std::vector<base::RepeatingClosure> stops;
++  for (const auto& [label, stream] : registered_streams_) {
++    if (!stream.captured.empty() && !stream.stop.is_null()) {
++      stops.push_back(stream.stop);
++    }
++  }
++  // Stopping unregisters streams: run the closures after the loop.
++  for (auto& stop : stops) {
++    stop.Run();
++  }
++  return !stops.empty();
++}
++
+ void CefMediaStreamRegistrar::NotifyMediaStreamChange() {
+   bool video = false;
+   bool audio = false;
+   for (const auto& [key, value] : registered_streams_) {
+-    const auto& info = value;
++    const auto& info = value.info;
+     if (!video) {
+       video = info.video;
+     }
+diff --git a/libcef/browser/media_stream_registrar.h b/libcef/browser/media_stream_registrar.h
+index 9d1e09f89..ccd7ded30 100644
+--- a/libcef/browser/media_stream_registrar.h
++++ b/libcef/browser/media_stream_registrar.h
+@@ -8,7 +8,9 @@
+ 
+ #include <map>
+ #include <memory>
++#include <set>
+ #include <string>
++#include <vector>
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -28,15 +30,37 @@ class CefMediaStreamRegistrar {
+       bool has_video,
+       bool has_audio);
+ 
++  // Switches the tab captures of this browser to |media_id| (a web contents
++  // capture), like Chrome's "Share this tab instead". Returns false if no
++  // stream supports switching (only tab captures do).
++  bool ChangeSource(const content::DesktopMediaID& media_id);
++
++  // The tab a switchable capture of this browser is capturing, or a null id.
++  content::DesktopMediaID GetChangeableSource() const;
++
++  // Stops this browser's screen, window and tab captures. Returns false if
++  // there are none.
++  bool StopScreenCaptures();
++
+  private:
+   friend class CefMediaStreamUI;
+ 
+-  // Called from CefMediaStreamUI.
+-  void RegisterMediaStream(const std::string& label, bool video, bool audio);
+-  void UnregisterMediaStream(const std::string& label);
++  // Called from CefMediaStreamUI. A stream's UI is replaced when its source
++  // changes; |ui_id| identifies the registration to remove.
++  void RegisterMediaStream(const std::string& label,
++                           int ui_id,
++                           bool video,
++                           bool audio,
++                           content::MediaStreamUI::SourceCallback source,
++                           std::vector<content::DesktopMediaID> captured,
++                           base::RepeatingClosure stop);
++  void UnregisterMediaStream(const std::string& label, int ui_id);
+ 
+   void NotifyMediaStreamChange();
+ 
++  // A stream whose source change didn't start it again: gone after all.
++  void DropReplacedStream(const std::string& label);
++
+   // Guaranteed to outlive this object.
+   const raw_ptr<CefBrowserHostBase> browser_;
+ 
+@@ -45,8 +69,20 @@ class CefMediaStreamRegistrar {
+     bool audio;
+   };
+ 
++  struct RegisteredStream {
++    MediaStreamInfo info;
++    int ui_id;
++    // Null unless the stream can switch sources (tab captures).
++    content::MediaStreamUI::SourceCallback source;
++    std::vector<content::DesktopMediaID> captured;
++    base::RepeatingClosure stop;
++  };
++
++  // Streams switching sources: their old UI goes before the new one starts.
++  std::set<std::string> changing_;
++
+   // Current in use media streams.
+-  std::map<std::string, MediaStreamInfo> registered_streams_;
++  std::map<std::string, RegisteredStream> registered_streams_;
+ 
+   // Last notified media stream info.
+   MediaStreamInfo last_notified_info_{};

@@ -4,7 +4,7 @@
 # contents are kept in domsubcache.tar.gz so it can be reverted:
 #   python3 ungoogled/utils/domain_substitution.py revert -c domsubcache.tar.gz <src>
 set -euo pipefail
-source ~/chromium-build/scripts/env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 src="$CB/chromium_git/chromium/src"
 cache="$CB/domsubcache.tar.gz"
 if [ -e "$cache" ]; then echo "already substituted ($cache exists)"; else

@@ -1,7 +1,8 @@
-diff -ruN a/ui/views/controls/webview/BUILD.gn b/ui/views/controls/webview/BUILD.gn
---- a/ui/views/controls/webview/BUILD.gn	2026-09-25 06:33:14
-+++ b/ui/views/controls/webview/BUILD.gn	2026-09-25 06:33:14
-@@ -6,6 +6,8 @@
+diff --git a/ui/views/controls/webview/BUILD.gn b/ui/views/controls/webview/BUILD.gn
+index 56bc81e2f..7aa09aec7 100644
+--- a/ui/views/controls/webview/BUILD.gn
++++ b/ui/views/controls/webview/BUILD.gn
+@@ -9,6 +9,8 @@ assert(toolkit_views)
  
  component("webview") {
    sources = [
@@ -10,9 +11,11 @@ diff -ruN a/ui/views/controls/webview/BUILD.gn b/ui/views/controls/webview/BUILD
      "simple_web_view.h",
      "simple_web_view_dialog_delegate.h",
      "unhandled_keyboard_event_handler.cc",
-diff -ruN a/ui/views/controls/webview/native_hosted_contents.cc b/ui/views/controls/webview/native_hosted_contents.cc
---- a/ui/views/controls/webview/native_hosted_contents.cc	1970-01-01 05:30:00
-+++ b/ui/views/controls/webview/native_hosted_contents.cc	2026-09-25 06:33:14
+diff --git a/ui/views/controls/webview/native_hosted_contents.cc b/ui/views/controls/webview/native_hosted_contents.cc
+new file mode 100644
+index 000000000..35fa78e43
+--- /dev/null
++++ b/ui/views/controls/webview/native_hosted_contents.cc
 @@ -0,0 +1,28 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
@@ -42,9 +45,11 @@ diff -ruN a/ui/views/controls/webview/native_hosted_contents.cc b/ui/views/contr
 +WEB_CONTENTS_USER_DATA_KEY_IMPL(NativeHostedContents);
 +
 +}  // namespace views
-diff -ruN a/ui/views/controls/webview/native_hosted_contents.h b/ui/views/controls/webview/native_hosted_contents.h
---- a/ui/views/controls/webview/native_hosted_contents.h	1970-01-01 05:30:00
-+++ b/ui/views/controls/webview/native_hosted_contents.h	2026-09-25 06:33:14
+diff --git a/ui/views/controls/webview/native_hosted_contents.h b/ui/views/controls/webview/native_hosted_contents.h
+new file mode 100644
+index 000000000..f3ca3a4b0
+--- /dev/null
++++ b/ui/views/controls/webview/native_hosted_contents.h
 @@ -0,0 +1,41 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
@@ -87,9 +92,10 @@ diff -ruN a/ui/views/controls/webview/native_hosted_contents.h b/ui/views/contro
 +}  // namespace views
 +
 +#endif  // UI_VIEWS_CONTROLS_WEBVIEW_NATIVE_HOSTED_CONTENTS_H_
-diff -ruN a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/webview.cc
---- a/ui/views/controls/webview/webview.cc	2026-09-25 06:33:14
-+++ b/ui/views/controls/webview/webview.cc	2026-09-25 06:33:14
+diff --git a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/webview.cc
+index 46b8daf06..ec69f9e41 100644
+--- a/ui/views/controls/webview/webview.cc
++++ b/ui/views/controls/webview/webview.cc
 @@ -27,6 +27,7 @@
  #include "ui/events/event.h"
  #include "ui/views/accessibility/tree/widget_ax_manager.h"
@@ -98,7 +104,7 @@ diff -ruN a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/web
  #include "ui/views/controls/webview/web_contents_set_background_color.h"
  #include "ui/views/focus/focus_manager.h"
  #include "ui/views/views_delegate.h"
-@@ -599,6 +600,11 @@
+@@ -610,6 +611,11 @@ void WebView::AttachWebContentsNativeView() {
      return;
    }
  
@@ -110,7 +116,7 @@ diff -ruN a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/web
    gfx::NativeView view_to_attach = web_contents()->GetNativeView();
    OnBoundsChanged(bounds());
    if (holder_->native_view() == view_to_attach) {
-@@ -632,7 +638,10 @@
+@@ -643,7 +649,10 @@ void WebView::AttachWebContentsNativeView() {
  void WebView::DetachWebContentsNativeView() {
    TRACE_EVENT0("views", "WebView::DetachWebContentsNativeView");
    if (web_contents()) {

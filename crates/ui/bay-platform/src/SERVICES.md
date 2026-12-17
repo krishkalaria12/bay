@@ -61,7 +61,7 @@ routed verbs use `call`/`services::answer`.
 | accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
 | settings.watch / grouped / focusRing / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
 | pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
-| onboarding.intro / introFrame / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): native intro is skipped; GPUI reduce-motion remains active |
+| onboarding.intro / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): the intro and its sweep (bay-widgets power_up) play without music or the mute button; GPUI reduce-motion remains active |
 | calendar.shortDate, pages.dateText | none | none | unsupported: callers fall back to their Rust formatting |
 | engine.tabStrips / tabStripCommand / tabStrip | BayCEF.tabStrips [] / tabStripCommand [id, command] / onTabStrip | same | wired; subscriptions fan out alongside the engine host |
 | profiles.deleteData | BayCEF.deleteProfileData [profile] | same | wired; preserves `{remaining}` and queued retry on failure |
@@ -284,11 +284,10 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `notifications.response` | `desktop/notifications.rs:37` | BayApp.onNotificationResponse, wired event |
 | `notifications.standIn` | `desktop/notifications.rs:232` | unsupported; see capability/UI policy above |
 | `notifications.start` | `desktop/notifications.rs:34` | implicit HostSession/DesktopServices startup; legacy verb returns null |
-| `onboarding.intro` | `bay-onboarding/src/intro.rs:79` | unsupported; see capability/UI policy above |
-| `onboarding.introFrame` | `bay-onboarding/src/intro.rs:92` | unsupported; see capability/UI policy above |
-| `onboarding.introSkip` | `bay-onboarding/src/intro.rs:57` | unsupported; see capability/UI policy above |
-| `onboarding.introStop` | `bay-onboarding/src/intro.rs:44` | unsupported; see capability/UI policy above |
-| `onboarding.mute` | `bay-onboarding/src/intro.rs:194` | unsupported; see capability/UI policy above |
+| `onboarding.intro` | `bay-onboarding/src/intro.rs:104` | unsupported; see capability/UI policy above |
+| `onboarding.introSkip` | `bay-onboarding/src/intro.rs:79` | unsupported; see capability/UI policy above |
+| `onboarding.introStop` | `bay-onboarding/src/intro.rs:64` | unsupported; see capability/UI policy above |
+| `onboarding.mute` | `bay-onboarding/src/intro.rs:220` | unsupported; see capability/UI policy above |
 | `onboarding.reduceMotion` | `bay-onboarding/src/lib.rs:266` | unsupported; see capability/UI policy above |
 | `onboarding.system` | `bay-onboarding/src/steps.rs:51`, `bay-onboarding/src/steps.rs:158` | unsupported; see capability/UI policy above |
 | `pages.dateText` | `bay-library/src/library/sections.rs:28` | unsupported; see capability/UI policy above |

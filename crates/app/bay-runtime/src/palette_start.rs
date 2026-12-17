@@ -1,9 +1,10 @@
 //! What the command palette lists before anything is typed (commandBar/panelStart.ts): the window's recent tabs and
 //! the space's most visited sites, or, opened on a page with ⌘L, that page's own actions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use bay_core::input::suggest::{Suggestion, display_url};
+use bay_core::input::search_history::SearchTemplates;
+use bay_core::input::suggest::Suggestion;
 use bay_core::input::url::{host_of, parse_url};
 use bay_state::model::Tab;
 use bay_state::store::HistoryEntry;
@@ -32,7 +33,32 @@ pub enum PaletteRow {
 }
 
 const RECENT_TABS: usize = 4;
+const FALLBACK_RECENT_PAGES: usize = 3;
 const FREQUENT_SITES: usize = 3;
+
+/// Whether a tab's title already identifies its site (e.g. "YouTube", "Home / X", "Inbox - Gmail"),
+/// so showing the host beside it would just be noise. Ambiguous titles like "Feed" return false.
+pub fn title_names_site(title: &str, host: &str) -> bool {
+    if title.is_empty() || host.is_empty() {
+        return false;
+    }
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let lower_title = title.to_lowercase();
+    let mut parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.len() >= 2 {
+        parts.pop();
+    }
+    parts.into_iter().any(|label| {
+        let label = label.to_lowercase();
+        if label.len() <= 2 {
+            lower_title
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == label)
+        } else {
+            lower_title.contains(&label)
+        }
+    })
+}
 
 fn action(id: &str, title: &str, icon: &str, hint: Option<&str>) -> BarAction {
     BarAction {
@@ -47,21 +73,27 @@ fn action(id: &str, title: &str, icon: &str, hint: Option<&str>) -> BarAction {
 /// ⌘L on a page, nothing typed (currentPageActions): copy its link, as Markdown, or duplicate its tab.
 pub fn current_page_actions(url: &str, title: &str) -> Vec<PaletteSection> {
     let title = if title.is_empty() {
-        display_url(url)
+        crate::command_bar::footer_address(url)
     } else {
         title.to_owned()
     };
+    // These are the bar's own fixed Copy Link bindings, independent of menu overrides.
+    let (copy, markdown) = if cfg!(target_os = "macos") {
+        ("⇧⌘C", "⌥⇧⌘C")
+    } else {
+        ("Ctrl+Shift+C", "Ctrl+Alt+Shift+C")
+    };
     let rows = vec![
         PaletteRow::Action {
-            action: action("copyUrl", "Copy Link", "link", Some("⇧⌘C")),
-            detail: display_url(url),
+            action: action("copyUrl", "Copy Link", "link", Some(copy)),
+            detail: crate::command_bar::footer_address(url),
         },
         PaletteRow::Action {
             action: action(
                 "copyUrlAsMarkdown",
                 "Copy Markdown Link",
                 "doc.plaintext",
-                Some("⌥⇧⌘C"),
+                Some(markdown),
             ),
             detail: format!("[{title}]"),
         },
@@ -83,6 +115,29 @@ pub fn palette_start(
     tabs: &[&Tab],
     history: &[HistoryEntry],
     current_tab_id: &str,
+    title: impl Fn(&Tab) -> String,
+) -> Vec<PaletteSection> {
+    palette_start_inner(tabs, history, current_tab_id, None, title)
+}
+
+/// Start state aware of configured search engines: excludes search result pages from Frequent/Recent,
+/// skips Frequent hosts already listed in Recent Tabs, and shows Recent history pages only when
+/// fewer than two other tabs are open.
+pub fn palette_start_for(
+    tabs: &[&Tab],
+    history: &[HistoryEntry],
+    current_tab_id: &str,
+    templates: &SearchTemplates,
+    title: impl Fn(&Tab) -> String,
+) -> Vec<PaletteSection> {
+    palette_start_inner(tabs, history, current_tab_id, Some(templates), title)
+}
+
+fn palette_start_inner(
+    tabs: &[&Tab],
+    history: &[HistoryEntry],
+    current_tab_id: &str,
+    templates: Option<&SearchTemplates>,
     title: impl Fn(&Tab) -> String,
 ) -> Vec<PaletteSection> {
     // Top-K selection for RECENT_TABS without sorting all 500 tabs.
@@ -110,29 +165,73 @@ pub fn palette_start(
             top.pop();
         }
     }
+    let mut tab_hosts: HashSet<String> = HashSet::new();
     let recent: Vec<PaletteRow> = top
         .into_iter()
-        .map(|t| PaletteRow::Page {
-            suggestion: Suggestion::Page {
-                url: t.url.clone(),
-                title: title(t),
-                favicon: t.favicon.clone(),
-                tab_id: Some(t.id.clone()),
-                cleaned_id: None,
-                bookmarked: false,
-                visited: false,
-                location: None,
-            },
-            host: None,
+        .map(|t| {
+            if let Some(host) = fast_web_host(&t.url) {
+                tab_hosts.insert(host.into_owned());
+            }
+            PaletteRow::Page {
+                suggestion: Suggestion::Page {
+                    url: t.url.clone(),
+                    title: title(t),
+                    favicon: t.favicon.clone(),
+                    tab_id: Some(t.id.clone()),
+                    cleaned_id: None,
+                    bookmarked: false,
+                    visited: false,
+                    location: None,
+                },
+                host: None,
+            }
         })
         .collect();
-    let frequent = frequent_sites(history);
+    let is_search = |url: &str| templates.is_some_and(|t| t.recognize(url).is_some());
+    let fallback_recent = if templates.is_some() && recent.len() < 2 {
+        history
+            .iter()
+            .take(40)
+            .filter(|page| {
+                !page.title.is_empty()
+                    && page.title != page.url
+                    && !is_search(&page.url)
+                    && !tabs.iter().any(|tab| tab.url == page.url)
+                    && fast_web_host(&page.url).is_some()
+            })
+            .take(FALLBACK_RECENT_PAGES)
+            .map(|page| PaletteRow::Page {
+                suggestion: Suggestion::Page {
+                    url: page.url.clone(),
+                    title: page.title.clone(),
+                    favicon: page.favicon.clone(),
+                    tab_id: None,
+                    cleaned_id: None,
+                    bookmarked: false,
+                    visited: true,
+                    location: None,
+                },
+                host: None,
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let skip_hosts = templates.map(|_| &tab_hosts);
+    let frequent = frequent_sites(history, skip_hosts, is_search);
     let mut sections = Vec::new();
     if !recent.is_empty() {
         sections.push(PaletteSection {
             id: "recent",
             title: Some("Recent Tabs"),
             rows: recent,
+        });
+    }
+    if !fallback_recent.is_empty() {
+        sections.push(PaletteSection {
+            id: "recent_pages",
+            title: Some("Recent"),
+            rows: fallback_recent,
         });
     }
     if !frequent.is_empty() {
@@ -146,7 +245,7 @@ pub fn palette_start(
 }
 
 /// Fast zero-alloc host extraction matching `host_of` for standard lowercase ASCII `http://` / `https://` URLs.
-fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+pub(crate) fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
     let b = url.as_bytes();
     let rest = if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
         &url[8..]
@@ -186,7 +285,11 @@ fn fast_web_host(url: &str) -> Option<std::borrow::Cow<'_, str>> {
 }
 
 /// The sites with the most visits (ties to the latest), each opening its origin with its latest page's icon.
-fn frequent_sites(history: &[HistoryEntry]) -> Vec<PaletteRow> {
+fn frequent_sites(
+    history: &[HistoryEntry],
+    skip_hosts: Option<&HashSet<String>>,
+    is_search: impl Fn(&str) -> bool,
+) -> Vec<PaletteRow> {
     struct Site<'a> {
         visits: f64,
         last_visit: f64,
@@ -195,9 +298,15 @@ fn frequent_sites(history: &[HistoryEntry]) -> Vec<PaletteRow> {
     }
     let mut sites: HashMap<std::borrow::Cow<'_, str>, Site<'_>> = HashMap::new();
     for page in history {
+        if is_search(&page.url) {
+            continue;
+        }
         let Some(host) = fast_web_host(&page.url) else {
             continue;
         };
+        if skip_hosts.is_some_and(|hosts| hosts.contains(host.as_ref())) {
+            continue;
+        }
         if let Some(site) = sites.get_mut(&host) {
             site.visits += page.visits.0;
             if page.last_visit.0 > site.last_visit {
@@ -355,5 +464,56 @@ mod tests {
             panic!("a page");
         };
         assert_eq!((host.as_deref(), title.as_str()), (Some("x.com"), "x.com"));
+    }
+
+    #[test]
+    fn start_for_skips_searches_and_open_tab_hosts_and_falls_back_when_few_tabs() {
+        let templates = SearchTemplates::new(bay_core::input::engines::built_in_engines());
+        let tabs = [
+            tab("a", "https://github.com/", 9.),
+            tab("b", "https://www.imdb.com/title/tt1/", 8.),
+        ];
+        let refs: Vec<&Tab> = tabs.iter().collect();
+        let history = [
+            visit("https://www.google.com/search?q=rust", 50., 10.),
+            visit("https://github.com/pulls", 40., 9.),
+            visit("https://linear.app/inbox", 10., 8.),
+            visit("https://docs.rs/gpui", 5., 7.),
+        ];
+        let start = palette_start_for(&refs, &history, "", &templates, |t| t.title.clone());
+        assert_eq!(start.len(), 2);
+        assert_eq!(start[0].title, Some("Recent Tabs"));
+        assert_eq!(start[1].title, Some("Frequent"));
+        assert_eq!(urls(&start[1]), ["https://linear.app/", "https://docs.rs/"]);
+
+        let mut page = visit("https://docs.rs/gpui", 5., 7.);
+        page.title = "gpui - Rust".into();
+        let start_few = palette_start_for(
+            &refs[..1],
+            &[
+                visit("https://www.google.com/search?q=rust", 50., 10.),
+                page,
+            ],
+            "",
+            &templates,
+            |t| t.title.clone(),
+        );
+        assert_eq!(start_few.len(), 3);
+        assert_eq!(start_few[1].title, Some("Recent"));
+        assert_eq!(urls(&start_few[1]), ["https://docs.rs/gpui"]);
+    }
+
+    #[test]
+    fn title_names_site_distinguishes_ambiguous_titles() {
+        assert!(!title_names_site("Feed", "github.com"));
+        assert!(!title_names_site("Bay · Pull requests", "github.com"));
+        assert!(title_names_site("YouTube", "youtube.com"));
+        assert!(title_names_site("Home / X", "x.com"));
+        assert!(!title_names_site("Index", "x.com"));
+        assert!(title_names_site("Inbox (4,251) - Gmail", "mail.google.com"));
+        assert!(title_names_site(
+            "The Walking Dead (2010–2022) – IMDb",
+            "imdb.com"
+        ));
     }
 }

@@ -1,8 +1,9 @@
 diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+index 56ff5edad..e44b711cc 100644
 --- a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
 +++ b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
-@@ -27,6 +27,11 @@
- #include "content/public/browser/web_contents.h"
+@@ -30,6 +30,11 @@
+ #include "ui/display/types/display_constants.h"
  #include "ui/views/bubble/bubble_anchor.h"
  
 +#include "cef/libcef/features/features.h"
@@ -13,10 +14,10 @@ diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller
  using content::WebContents;
  
  namespace media_router {
-@@ -48,6 +53,14 @@
- 
- bool MediaRouterDialogControllerViews::ShowMediaRouterDialogForPresentation(
-     std::unique_ptr<StartPresentationContext> context) {
+@@ -63,6 +68,14 @@ bool MediaRouterDialogControllerViews::ShowMediaRouterDialogForPresentation(
+   if (!weak_this || !blocker) {
+     return false;
+   }
 +#if BUILDFLAG(ENABLE_CEF)
 +  // The CEF client's own Cast dialog takes Presentation API requests too
 +  // (CreateMediaRouterDialog with the start presentation context).
@@ -26,9 +27,9 @@ diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller
 +  }
 +#endif
  #if BUILDFLAG(IS_CHROMEOS)
-   ShowGlobalMediaControlsDialog(std::move(context));
- #else
-@@ -66,6 +79,12 @@
+   // On ChromeOS, presentation UI is delegated to Ash's shelf/system tray
+   // (which is outside the browser window and does not track widget lifetime
+@@ -88,6 +101,12 @@ void MediaRouterDialogControllerViews::CreateMediaRouterDialog(
        Profile::FromBrowserContext(initiator()->GetBrowserContext());
  
    InitializeMediaRouterUI();

@@ -1,15 +1,15 @@
 diff --git a/components/crash/core/app/crashpad_linux.cc b/components/crash/core/app/crashpad_linux.cc
 --- a/components/crash/core/app/crashpad_linux.cc
 +++ b/components/crash/core/app/crashpad_linux.cc
-@@ -21,6 +21,7 @@
+@@ -25,6 +25,7 @@
  #include "base/system/sys_info.h"
  #include "build/branding_buildflags.h"
  #include "build/chromeos_buildflags.h"
 +#include "cef/libcef/features/features.h"
  #include "components/crash/core/app/crash_reporter_client.h"
  #include "components/crash/core/app/crash_switches.h"
- #include "content/public/common/content_descriptors.h"
-@@ -167,10 +168,18 @@
+ #include "components/crash/core/app/shared_memory_user_stream_args.h"
+@@ -172,10 +173,18 @@
      crash_reporter_client->GetCrashDumpLocation(database_path);
      crash_reporter_client->GetCrashMetricsLocation(&metrics_path);
  
@@ -29,9 +29,9 @@ diff --git a/components/crash/core/app/crashpad_linux.cc b/components/crash/core
  
      // When --use-cros-crash-reporter is set (below), the handler passes dumps
      // to ChromeOS's /sbin/crash_reporter which in turn passes the dump to
-@@ -255,9 +264,11 @@
-     }
- #endif
+@@ -276,9 +285,11 @@
+     internal::AppendSharedMemoryUserStreamArgs(user_streams, &arguments,
+                                                &preserve_handles);
  
 +#if BUILDFLAG(ENABLE_CEF)
      // Since we're using the same main or subprocess helper exe we must specify
@@ -44,7 +44,7 @@ diff --git a/components/crash/core/app/crashpad_linux.cc b/components/crash/core
 diff --git a/components/crash/core/app/BUILD.gn b/components/crash/core/app/BUILD.gn
 --- a/components/crash/core/app/BUILD.gn
 +++ b/components/crash/core/app/BUILD.gn
-@@ -92,6 +92,7 @@
+@@ -133,6 +133,7 @@
  
    if (is_linux || is_chromeos) {
      sources += [ "crashpad_linux.cc" ]

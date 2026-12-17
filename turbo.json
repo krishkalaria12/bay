@@ -10,9 +10,6 @@
     "typecheck": {
       "dependsOn": ["^typecheck"]
     },
-    "shaders:check": {
-      "inputs": ["ios/**/*.metal"]
-    },
     "dev": {
       "cache": false,
       "persistent": true

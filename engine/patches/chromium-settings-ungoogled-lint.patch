@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
+--- a/chrome/browser/resources/settings/privacy_page/security/security_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
+@@ -62,7 +62,6 @@ export enum HttpsFirstModeSetting {
+ 
+ export interface SettingsSecurityPageElement {
+   $: {
+-    passwordsLeakToggle: SettingsToggleButtonElement,
+     safeBrowsingDisabled: SettingsCollapseRadioButtonElement,
+     safeBrowsingEnhanced: SettingsCollapseRadioButtonElement,
+     safeBrowsingRadioGroup: SettingsRadioGroupElement,

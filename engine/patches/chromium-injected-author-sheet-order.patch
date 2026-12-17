@@ -1,7 +1,8 @@
 diff --git a/third_party/blink/public/web/web_css_origin.h b/third_party/blink/public/web/web_css_origin.h
+index a6d06e621..5d9e90e61 100644
 --- a/third_party/blink/public/web/web_css_origin.h
 +++ b/third_party/blink/public/web/web_css_origin.h
-@@ -9,6 +9,11 @@
+@@ -9,6 +9,11 @@ namespace blink {
  
  enum class WebCssOrigin { kAuthor, kUser };
  
@@ -14,9 +15,10 @@ diff --git a/third_party/blink/public/web/web_css_origin.h b/third_party/blink/p
  
  #endif  // THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CSS_ORIGIN_H_
 diff --git a/third_party/blink/public/web/web_document.h b/third_party/blink/public/web/web_document.h
+index 8358cd012..3473e244d 100644
 --- a/third_party/blink/public/web/web_document.h
 +++ b/third_party/blink/public/web/web_document.h
-@@ -154,17 +154,23 @@
+@@ -148,17 +148,23 @@ class BLINK_EXPORT WebDocument : public WebNode {
    // associated to a <form> element.
    std::vector<WebFormControlElement> UnassociatedFormControls() const;
  
@@ -46,9 +48,10 @@ diff --git a/third_party/blink/public/web/web_document.h b/third_party/blink/pub
    // Arranges to call WebLocalFrameClient::didMatchCSS(frame(), ...) when one of
    // the selectors matches or stops matching an element in this document.
 diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/blink/renderer/core/css/style_engine.cc
+index 356e14e81..b85a465e8 100644
 --- a/third_party/blink/renderer/core/css/style_engine.cc
 +++ b/third_party/blink/renderer/core/css/style_engine.cc
-@@ -326,11 +326,15 @@
+@@ -326,11 +326,15 @@ const HeapVector<Member<StyleSheet>>& StyleEngine::StyleSheetsForStyleSheetList(
  
  void StyleEngine::InjectSheet(const StyleSheetKey& key,
                                StyleSheetContents* sheet,
@@ -67,7 +70,7 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/b
    injected_style_sheets.push_back(std::make_pair(
        key, MakeGarbageCollected<CSSStyleSheet>(sheet, *document_)));
    if (origin == WebCssOrigin::kUser) {
-@@ -341,11 +345,15 @@
+@@ -341,11 +345,15 @@ void StyleEngine::InjectSheet(const StyleSheetKey& key,
  }
  
  void StyleEngine::RemoveInjectedSheet(const StyleSheetKey& key,
@@ -85,8 +88,8 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/b
 +                    : injected_author_style_sheets_;
    // Remove the last sheet that matches.
    const auto& it = std::ranges::find(
-       base::Reversed(injected_style_sheets), key,
-@@ -4809,6 +4817,7 @@
+       std::views::reverse(injected_style_sheets), key,
+@@ -4909,6 +4917,7 @@ void StyleEngine::Trace(Visitor* visitor) const {
    visitor->Trace(document_);
    visitor->Trace(injected_user_style_sheets_);
    visitor->Trace(injected_author_style_sheets_);
@@ -95,9 +98,10 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/b
    visitor->Trace(keyframes_rule_map_);
    visitor->Trace(font_palette_values_rule_map_);
 diff --git a/third_party/blink/renderer/core/css/style_engine.h b/third_party/blink/renderer/core/css/style_engine.h
+index af53f1584..3ffa28c31 100644
 --- a/third_party/blink/renderer/core/css/style_engine.h
 +++ b/third_party/blink/renderer/core/css/style_engine.h
-@@ -239,6 +239,11 @@
+@@ -239,6 +239,11 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
      return injected_author_style_sheets_;
    }
  
@@ -109,7 +113,7 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.h b/third_party/bl
    const HeapVector<Member<CSSStyleSheet>>& InspectorStyleSheets() const {
      return inspector_style_sheet_list_;
    }
-@@ -300,9 +305,13 @@
+@@ -300,9 +305,13 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
  
    void InjectSheet(const StyleSheetKey&,
                     StyleSheetContents*,
@@ -125,7 +129,7 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.h b/third_party/bl
    CSSStyleSheet& CreateInspectorStyleSheet();
    RuleSet* WatchedSelectorsRuleSet() {
      DCHECK(global_rule_set_);
-@@ -1161,6 +1170,8 @@
+@@ -1179,6 +1188,8 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
        injected_user_style_sheets_;
    HeapVector<std::pair<StyleSheetKey, Member<CSSStyleSheet>>>
        injected_author_style_sheets_;
@@ -135,6 +139,7 @@ diff --git a/third_party/blink/renderer/core/css/style_engine.h b/third_party/bl
    ActiveStyleSheetVector active_user_style_sheets_;
    HeapVector<RuleSetGroup> user_rule_set_groups_;
 diff --git a/third_party/blink/renderer/core/css/style_engine_test.cc b/third_party/blink/renderer/core/css/style_engine_test.cc
+index 9d2cb4cf9..aad057588 100644
 --- a/third_party/blink/renderer/core/css/style_engine_test.cc
 +++ b/third_party/blink/renderer/core/css/style_engine_test.cc
 @@ -15,6 +15,7 @@
@@ -145,8 +150,8 @@ diff --git a/third_party/blink/renderer/core/css/style_engine_test.cc b/third_pa
  #include "third_party/blink/renderer/bindings/core/v8/v8_shadow_root_init.h"
  #include "third_party/blink/renderer/core/animation/animation_clock.h"
  #include "third_party/blink/renderer/core/animation/element_animations.h"
-@@ -219,6 +220,59 @@
-   EXPECT_TRUE(IsDocumentStyleSheetCollectionClean());
+@@ -258,6 +259,59 @@ TEST_F(StyleEngineTest, UnrelatedStyleChangePreservesMixinMapIdentity) {
+   EXPECT_NE(original_identifier, collection.Mixins().map_identifier);
  }
  
 +TEST_F(StyleEngineTest, InjectAuthorSheetAfterDocument) {
@@ -206,9 +211,10 @@ diff --git a/third_party/blink/renderer/core/css/style_engine_test.cc b/third_pa
    GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
      <style>
 diff --git a/third_party/blink/renderer/core/css/style_sheet_collection.cc b/third_party/blink/renderer/core/css/style_sheet_collection.cc
+index 9b2b4a074..a2b67bf32 100644
 --- a/third_party/blink/renderer/core/css/style_sheet_collection.cc
 +++ b/third_party/blink/renderer/core/css/style_sheet_collection.cc
-@@ -192,6 +192,11 @@
+@@ -193,6 +193,11 @@ void StyleSheetCollection::PrepareUpdateActiveStyleSheets() {
    }
  
    if (!is_shadow_tree_) {
@@ -221,9 +227,10 @@ diff --git a/third_party/blink/renderer/core/css/style_sheet_collection.cc b/thi
           GetDocument().GetStyleEngine().InspectorStyleSheets()) {
        new_active_style_sheets.push_back(std::pair(inspector_sheet, nullptr));
 diff --git a/third_party/blink/renderer/core/exported/web_document.cc b/third_party/blink/renderer/core/exported/web_document.cc
+index 87daa9dda..d1eb9cbf5 100644
 --- a/third_party/blink/renderer/core/exported/web_document.cc
 +++ b/third_party/blink/renderer/core/exported/web_document.cc
-@@ -289,7 +289,8 @@
+@@ -283,7 +283,8 @@ WebStyleSheetKey WebDocument::InsertStyleSheet(
      const WebString& source_code,
      const WebStyleSheetKey* key,
      WebCssOrigin origin,
@@ -233,7 +240,7 @@ diff --git a/third_party/blink/renderer/core/exported/web_document.cc b/third_pa
    Document* document = Unwrap<Document>();
    DCHECK(document);
    if (back_forward_cache_aware == BackForwardCacheAware::kPossiblyDisallow) {
-@@ -303,13 +304,14 @@
+@@ -297,13 +298,14 @@ WebStyleSheetKey WebDocument::InsertStyleSheet(
    const WebStyleSheetKey& injection_key =
        key && !key->IsNull() ? *key : GenerateStyleSheetKey();
    DCHECK(!injection_key.IsEmpty());

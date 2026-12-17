@@ -2,10 +2,9 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
 --- a/chrome/browser/external_protocol/external_protocol_handler.cc
 +++ b/chrome/browser/external_protocol/external_protocol_handler.cc
 @@ -56,6 +56,14 @@
- #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
- #include "chrome/browser/safe_browsing/safe_browsing_service.h"
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
  #endif
-+
+ 
 +// Bay: NNCore (engine/nncore) shows this dialog itself for the tabs it hosts.
 +bool (*g_bay_external_protocol_dialog)(
 +    const GURL& url,
@@ -13,13 +12,14 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
 +    const std::optional<url::Origin>& initiating_origin,
 +    content::WeakDocumentPtr initiator_document,
 +    const std::u16string& program_name) = nullptr;
- 
++
  namespace {
  
-@@ -139,6 +147,12 @@
+ // Anti-flood protection controls whether we accept requests for launching
+@@ -142,6 +150,12 @@
      const std::u16string& program_name,
      ExternalProtocolHandler::Delegate* delegate) {
-   DCHECK(web_contents);
+   CHECK(web_contents, base::NotFatalUntil::M161);
 +  // Bay: NNCore
 +  if (!delegate && g_bay_external_protocol_dialog &&
 +      g_bay_external_protocol_dialog(url, web_contents, initiating_origin,
@@ -32,7 +32,7 @@ diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chr
 diff --git a/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc b/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
 --- a/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
 +++ b/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
-@@ -225,10 +225,21 @@
+@@ -241,10 +241,21 @@
    std::move(callback_).Run(permissions::PermissionAction::DISMISSED);
  }
  
@@ -57,7 +57,7 @@ diff --git a/chrome/browser/ui/views/file_system_access/file_system_access_resto
 diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_service.cc b/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
 --- a/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
 +++ b/extensions/browser/api/declarative_net_request/rules_monitor_service.cc
-@@ -57,6 +57,13 @@
+@@ -58,6 +58,13 @@
  #include "extensions/common/permissions/api_permission.h"
  #include "tools/json_schema_compiler/util.h"
  
@@ -71,7 +71,7 @@ diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_servic
  namespace extensions {
  namespace declarative_net_request {
  
-@@ -599,8 +606,13 @@
+@@ -600,8 +607,13 @@
          continue;
        }
  
@@ -87,7 +87,7 @@ diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_servic
          // This might happen on prefs corruption.
          LogLoadRulesetResult(LoadRulesetResult::kErrorChecksumNotFound);
          ruleset_failed_to_load = true;
-@@ -608,7 +620,9 @@
+@@ -609,7 +621,9 @@
        }
  
        RulesetInfo static_ruleset(std::move(source));
@@ -98,7 +98,7 @@ diff --git a/extensions/browser/api/declarative_net_request/rules_monitor_servic
        load_data.rulesets.push_back(std::move(static_ruleset));
      }
  
-@@ -1102,6 +1116,13 @@
+@@ -1103,6 +1117,13 @@
        .SetReadyToExecuteApiCalls();
    update_dynamic_or_session_rules_queue_map_[load_data.extension_id]
        .SetReadyToExecuteApiCalls();

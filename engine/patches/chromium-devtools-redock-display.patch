@@ -1,6 +1,8 @@
+diff --git a/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.h b/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.h
+index aab7ea87b..8a1610862 100644
 --- a/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.h
 +++ b/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.h
-@@ -63,6 +63,9 @@
+@@ -63,6 +63,9 @@ class RenderWidgetHostNSViewBridge : public mojom::RenderWidgetHostNSView,
                     uint64_t popup_parent_ns_view_id) override;
    void SetParentWebContentsNSView(uint64_t parent_ns_view_id) override;
    void DisableDisplay() override;
@@ -10,14 +12,14 @@
    void MakeFirstResponder() override;
    void SetBounds(const gfx::Rect& rect) override;
    void SetCALayerParams(gfx::CALayerParams ca_layer_params) override;
+diff --git a/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm b/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm
+index 2eda2e79d..6bcac6e5f 100644
 --- a/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm
 +++ b/content/app_shim_remote_cocoa/render_widget_host_ns_view_bridge.mm
-@@ -118,6 +118,18 @@
-   SetBackgroundColor(SK_ColorTRANSPARENT);
-   display_ca_layer_tree_.reset();
+@@ -120,6 +120,18 @@ void RenderWidgetHostNSViewBridge::DisableDisplay() {
    display_disabled_ = true;
-+}
-+
+ }
+ 
 +void RenderWidgetHostNSViewBridge::EnableDisplay() {
 +  if (!display_disabled_)
 +    return;
@@ -28,12 +30,16 @@
 +  // The tree's (autoresizing) layer starts empty and only follows later
 +  // resizes, unlike at construction, when this view had no size yet.
 +  background_layer_.sublayers.lastObject.frame = background_layer_.bounds;
- }
- 
++}
++
  void RenderWidgetHostNSViewBridge::SetBounds(const gfx::Rect& rect) {
+   // |rect.size()| is view coordinates, |rect.origin| is screen coordinates,
+   // TODO(thakis): fix, http://crbug.com/73362
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+index 85ec17b1f..153c0a459 100644
 --- a/content/browser/renderer_host/render_widget_host_view_mac.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
-@@ -458,6 +458,14 @@
+@@ -414,6 +414,14 @@ void RenderWidgetHostViewMac::SetParentUiLayer(ui::Layer* parent_ui_layer) {
      // changes (e.g, due to MigrateNSViewBridge), see
      // https://crbug.com/1222976#c49.
      ns_view_->DisableDisplay();

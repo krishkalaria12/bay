@@ -20,7 +20,7 @@ mod screen_capture;
 use gpui_platform_apple::metal_renderer as renderer;
 
 pub mod metal_renderer {
-    pub use gpui_platform_apple::metal_renderer::SurfaceBounds;
+    pub use gpui_platform_apple::metal_renderer::{SurfaceBounds, prewarm_renderer};
 }
 
 mod platform;

@@ -352,6 +352,9 @@ impl ChromeWindow {
     pub fn simulate_mouse(&self, _steps: &str) {
         eprintln!("bay: native mouse simulation is unavailable in the Chromium host");
     }
+    pub fn simulate_keys(&self, _steps: &str) {
+        eprintln!("bay: native key simulation is unavailable in the Chromium host");
+    }
     pub fn simulate_swipe(&self, _x: f64, _y: f64, _steps: &str) {
         eprintln!("bay: native swipe simulation is unavailable in the Chromium host");
     }
@@ -988,6 +991,16 @@ pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> O
 pub fn about_panel() {
     services::call("BayApp", "showAbout", &json!([]), report);
 }
+/// Native key presses are a macOS development probe.
+pub fn simulated_keys() -> String {
+    "null".to_owned()
+}
+
+/// The Mac main menu's keys are a macOS development probe.
+pub fn menu_keys() -> String {
+    "null".to_owned()
+}
+
 pub fn info_string(key: &str) -> Option<String> {
     ask("BayApp", "infoString", json!([key]))?
         .as_str()

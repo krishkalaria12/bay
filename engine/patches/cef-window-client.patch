@@ -1,6 +1,8 @@
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 877b8f98a..415ae5bdf 100644
 --- a/include/cef_bay.h
 +++ b/include/cef_bay.h
-@@ -93,4 +93,11 @@
+@@ -90,4 +90,11 @@
  #define CEF_NN_AUTOFILL_FIELD 0
  #define CEF_NN_AUTOFILL_PASSWORDS 1
  
@@ -12,9 +14,11 @@
 +#define CEF_NN_CLIENT_WINDOW 1
 +
  #endif  // CEF_INCLUDE_CEF_BAY_H_
+diff --git a/include/internal/cef_types.h b/include/internal/cef_types.h
+index cfadfdee7..069fc0337 100644
 --- a/include/internal/cef_types.h
 +++ b/include/internal/cef_types.h
-@@ -755,6 +755,18 @@
+@@ -776,6 +776,18 @@ typedef struct _cef_browser_settings_t {
    /// WebUI pages still see it.
    ///
    cef_state_t hidden_from_extensions;
@@ -33,9 +37,11 @@
  #endif
  } cef_browser_settings_t;
  
+diff --git a/include/internal/cef_types_wrappers.h b/include/internal/cef_types_wrappers.h
+index 802a1361c..04a623ed5 100644
 --- a/include/internal/cef_types_wrappers.h
 +++ b/include/internal/cef_types_wrappers.h
-@@ -592,6 +592,9 @@
+@@ -653,6 +653,9 @@ struct CefBrowserSettingsTraits {
      if (CEF_MEMBER_EXISTS(src, hidden_from_extensions)) {
        target->hidden_from_extensions = src->hidden_from_extensions;
      }
@@ -45,9 +51,11 @@
  #endif
    }
  };
+diff --git a/include/views/cef_browser_view.h b/include/views/cef_browser_view.h
+index 497eb16a4..0628d8f47 100644
 --- a/include/views/cef_browser_view.h
 +++ b/include/views/cef_browser_view.h
-@@ -114,6 +114,22 @@
+@@ -114,6 +114,22 @@ class CefBrowserView : public CefView {
    ///
    /*--cef(default_retval=CEF_RUNTIME_STYLE_DEFAULT)--*/
    virtual cef_runtime_style_t GetRuntimeStyle() = 0;
@@ -70,9 +78,11 @@
  };
  
  #endif  // CEF_INCLUDE_VIEWS_CEF_BROWSER_VIEW_H_
+diff --git a/libcef/browser/chrome/browser_delegate.h b/libcef/browser/chrome/browser_delegate.h
+index e65325e0f..e00e92e59 100644
 --- a/libcef/browser/chrome/browser_delegate.h
 +++ b/libcef/browser/chrome/browser_delegate.h
-@@ -197,6 +197,10 @@
+@@ -197,6 +197,10 @@ class BrowserDelegate {
    // Returns true if this browser has a Views-hosted opener. Only
    // applicable for Browsers of type picture_in_picture and devtools.
    virtual bool HasViewsHostedOpener() const { return false; }
@@ -83,46 +93,19 @@
  };
  
  }  // namespace cef
---- a/libcef/browser/chrome/chrome_browser_delegate.h
-+++ b/libcef/browser/chrome/chrome_browser_delegate.h
-@@ -86,6 +86,7 @@
-   void UpdateFindBarBoundingBox(gfx::Rect* bounds) override;
-   void UpdateDialogTopInset(int* dialog_top_y) override;
-   std::optional<bool> SupportsWindowFeature(int feature) const override;
-+  bool KeepsWindowWithoutTabs() const override { return client_window_; }
-   bool SupportsDraggableRegion() const override;
-   void UpdateDraggableRegions(
-       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
-@@ -103,6 +104,10 @@
-   // show their tabs normally.
-   bool native_contents_hosting() const { return native_contents_hosting_; }
- 
-+  // CefBrowserSettings.client_window (with native_contents_hosting): the
-+  // Chrome window is the client's own window.
-+  bool client_window() const { return client_window_; }
-+
-   // CefBrowserSettings.hidden_from_extensions (see IsHiddenFromExtensions).
-   bool hidden_from_extensions() const { return hidden_from_extensions_; }
- 
-@@ -183,6 +188,7 @@
- 
-   const bool native_contents_hosting_;
-   const bool hidden_from_extensions_;
-+  const bool client_window_;
-   // With native_contents_hosting_, only the first tab is associated with the
-   // CefBrowserView; later tabs get a plain Chrome platform delegate.
-   bool views_tab_created_ = false;
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index 93216b297..c6e5101a5 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.cc
 +++ b/libcef/browser/chrome/chrome_browser_delegate.cc
-@@ -34,6 +34,7 @@
- #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+@@ -35,6 +35,7 @@
+ #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "components/zoom/zoom_controller.h"
  #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
  #include "content/public/browser/global_routing_id.h"
  #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
-@@ -100,7 +101,9 @@
+@@ -101,7 +102,9 @@ ChromeBrowserDelegate::ChromeBrowserDelegate(
            create_params.browser_view &&
            create_params.settings.native_contents_hosting == STATE_ENABLED),
        hidden_from_extensions_(
@@ -133,7 +116,7 @@
    DCHECK(browser_);
    if (native_contents_hosting_) {
      TabDiscardObserver::EnsureStarted();
-@@ -387,6 +390,13 @@
+@@ -390,6 +393,13 @@ CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserDelegate::RestoreTab(
  void ChromeBrowserDelegate::MarkNativeHosted(
      content::WebContents* web_contents) {
    views::NativeHostedContents::Mark(web_contents);
@@ -147,7 +130,7 @@
    if (!observing_tab_strip_) {
      observing_tab_strip_ = true;
      browser_->tab_strip_model()->AddObserver(this);
-@@ -640,6 +650,19 @@
+@@ -643,6 +653,19 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
  
  std::optional<bool> ChromeBrowserDelegate::SupportsWindowFeature(
      int feature) const {
@@ -167,9 +150,42 @@
    // Override the default value from
    // Browser::PictureInPictureBrowserSupportsWindowFeature.
    if (static_cast<WindowFeatureController::WindowFeature>(feature) ==
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
+index decd8aaf8..aabe7a8ca 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.h
++++ b/libcef/browser/chrome/chrome_browser_delegate.h
+@@ -86,6 +86,7 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
+   void UpdateFindBarBoundingBox(gfx::Rect* bounds) override;
+   void UpdateDialogTopInset(int* dialog_top_y) override;
+   std::optional<bool> SupportsWindowFeature(int feature) const override;
++  bool KeepsWindowWithoutTabs() const override { return client_window_; }
+   bool SupportsDraggableRegion() const override;
+   void UpdateDraggableRegions(
+       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
+@@ -103,6 +104,10 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
+   // show their tabs normally.
+   bool native_contents_hosting() const { return native_contents_hosting_; }
+ 
++  // CefBrowserSettings.client_window (with native_contents_hosting): the
++  // Chrome window is the client's own window.
++  bool client_window() const { return client_window_; }
++
+   // CefBrowserSettings.hidden_from_extensions (see IsHiddenFromExtensions).
+   bool hidden_from_extensions() const { return hidden_from_extensions_; }
+ 
+@@ -183,6 +188,7 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate,
+ 
+   const bool native_contents_hosting_;
+   const bool hidden_from_extensions_;
++  const bool client_window_;
+   // With native_contents_hosting_, only the first tab is associated with the
+   // CefBrowserView; later tabs get a plain Chrome platform delegate.
+   bool views_tab_created_ = false;
+diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
+index f60461c21..a799131f6 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
-@@ -861,6 +861,13 @@
+@@ -858,6 +858,13 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
        chrome_params.is_trusted_source = true;
      }
  
@@ -183,20 +199,8 @@
      auto view_impl =
          static_cast<CefBrowserViewImpl*>(params.browser_view.get());
  
---- a/libcef/browser/views/browser_view_impl.h
-+++ b/libcef/browser/views/browser_view_impl.h
-@@ -73,6 +73,11 @@
-   CefRefPtr<CefView> GetChromeToolbar() override;
-   void SetPreferAccelerators(bool prefer_accelerators) override;
-   cef_runtime_style_t GetRuntimeStyle() override;
-+  CefRefPtr<CefBrowser> CreateTab(CefRefPtr<CefClient> client,
-+                                  const CefString& url,
-+                                  const CefBrowserSettings& settings,
-+                                  CefRefPtr<CefDictionaryValue> extra_info,
-+                                  bool foreground) override;
- 
-   // CefView methods:
-   CefRefPtr<CefBrowserView> AsBrowserView() override { return this; }
+diff --git a/libcef/browser/views/browser_view_impl.cc b/libcef/browser/views/browser_view_impl.cc
+index 758d9fe20..1db5caecc 100644
 --- a/libcef/browser/views/browser_view_impl.cc
 +++ b/libcef/browser/views/browser_view_impl.cc
 @@ -9,13 +9,18 @@
@@ -218,7 +222,7 @@
  #include "components/input/native_web_keyboard_event.h"
  #include "ui/content_accelerators/accelerator_util.h"
  
-@@ -270,6 +275,36 @@
+@@ -268,6 +273,36 @@ cef_runtime_style_t CefBrowserViewImpl::GetRuntimeStyle() {
    return IsAlloyStyle() ? CEF_RUNTIME_STYLE_ALLOY : CEF_RUNTIME_STYLE_CHROME;
  }
  
@@ -255,3 +259,19 @@
  void CefBrowserViewImpl::RequestFocus() {
    CEF_REQUIRE_VALID_RETURN_VOID();
    // Always execute asynchronously to work around issue #3040.
+diff --git a/libcef/browser/views/browser_view_impl.h b/libcef/browser/views/browser_view_impl.h
+index ebf3e7be1..b40f0b7af 100644
+--- a/libcef/browser/views/browser_view_impl.h
++++ b/libcef/browser/views/browser_view_impl.h
+@@ -73,6 +73,11 @@ class CefBrowserViewImpl
+   CefRefPtr<CefView> GetChromeToolbar() override;
+   void SetPreferAccelerators(bool prefer_accelerators) override;
+   cef_runtime_style_t GetRuntimeStyle() override;
++  CefRefPtr<CefBrowser> CreateTab(CefRefPtr<CefClient> client,
++                                  const CefString& url,
++                                  const CefBrowserSettings& settings,
++                                  CefRefPtr<CefDictionaryValue> extra_info,
++                                  bool foreground) override;
+ 
+   // CefView methods:
+   CefRefPtr<CefBrowserView> AsBrowserView() override { return this; }

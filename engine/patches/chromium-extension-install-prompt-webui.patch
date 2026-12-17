@@ -1,9 +1,11 @@
+diff --git a/chrome/browser/extensions/extension_install_prompt.h b/chrome/browser/extensions/extension_install_prompt.h
 --- a/chrome/browser/extensions/extension_install_prompt.h
 +++ b/chrome/browser/extensions/extension_install_prompt.h
-@@ -60,6 +60,15 @@
+@@ -59,6 +59,15 @@
+   // Callback to show the default extension install dialog.
    // The implementations of this function are platform-specific.
    static ShowDialogCallback GetDefaultShowDialogCallback();
- 
++
 +  // Bay's web desktop host shows its own install prompt: the handler returns
 +  // true when it took `done_callback` and will run it with the answer.
 +  using BayPromptHandler =
@@ -12,10 +14,10 @@
 +               const extensions::InstallPromptData& prompt,
 +               DoneCallback* done_callback);
 +  static void SetBayPromptHandler(BayPromptHandler handler);
-+
+ 
    // Returns the appropriate prompt type for the given `extension`.
    // TODO(devlin): This method is yucky - callers probably only care about one
-   // prompt type. We just need to comb through and figure out what it is.
+diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
 --- a/chrome/browser/extensions/extension_install_prompt.cc
 +++ b/chrome/browser/extensions/extension_install_prompt.cc
 @@ -61,11 +61,18 @@
@@ -35,19 +37,19 @@
 +  g_bay_prompt_handler = handler;
 +}
  
- ExtensionInstallPrompt::DoneCallbackPayload::DoneCallbackPayload(Result result)
-     : DoneCallbackPayload(result, std::string()) {}
+ // static
+ InstallPromptData::PromptType
 @@ -301,6 +308,13 @@
+   if (cef::HandleExtensionInstallPrompt(
+           profile_, show_params_->GetParentWebContents(), *prompt_,
            &done_callback_)) {
-     return;
-   }
++    return;
++  }
 +#else
 +  // Bay's web desktop host may show its own install prompt.
 +  if (g_bay_prompt_handler &&
 +      g_bay_prompt_handler(profile_, show_params_->GetParentWebContents(),
 +                           *prompt_, &done_callback_)) {
-+    return;
-+  }
+     return;
+   }
  #endif
- 
-   if (show_dialog_callback_.is_null())

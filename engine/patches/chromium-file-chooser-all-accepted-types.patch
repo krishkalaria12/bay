@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/file_select_helper.cc b/chrome/browser/file_select_helper.cc
+index 0b9a7fa1c..6b52bc0d3 100644
 --- a/chrome/browser/file_select_helper.cc
 +++ b/chrome/browser/file_select_helper.cc
-@@ -762,9 +762,14 @@
+@@ -878,9 +878,14 @@ void FileSelectHelper::RunFileChooserOnUIThread(
    // file.
    base::HangWatcher::InvalidateActiveExpectations();
  

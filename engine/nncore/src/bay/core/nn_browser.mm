@@ -86,23 +86,23 @@ namespace nncore {
 
 const char* DispositionName(WindowOpenDisposition disposition) {
   switch (disposition) {
-    case WindowOpenDisposition::CURRENT_TAB:
+    case WindowOpenDisposition::kCurrentTab:
       return "current_tab";
-    case WindowOpenDisposition::SINGLETON_TAB:
+    case WindowOpenDisposition::kSingletonTab:
       return "singleton_tab";
-    case WindowOpenDisposition::NEW_FOREGROUND_TAB:
+    case WindowOpenDisposition::kNewForegroundTab:
       return "foreground_tab";
-    case WindowOpenDisposition::NEW_BACKGROUND_TAB:
+    case WindowOpenDisposition::kNewBackgroundTab:
       return "background_tab";
-    case WindowOpenDisposition::NEW_POPUP:
+    case WindowOpenDisposition::kNewPopup:
       return "popup";
-    case WindowOpenDisposition::NEW_WINDOW:
+    case WindowOpenDisposition::kNewWindow:
       return "window";
-    case WindowOpenDisposition::NEW_PICTURE_IN_PICTURE:
+    case WindowOpenDisposition::kNewPictureInPicture:
       return "picture_in_picture";
-    case WindowOpenDisposition::OFF_THE_RECORD:
+    case WindowOpenDisposition::kOffTheRecord:
       return "off_the_record";
-    case WindowOpenDisposition::NEW_SPLIT_VIEW:
+    case WindowOpenDisposition::kNewSplitView:
       return "split_view";
     default:
       return "other";
@@ -478,7 +478,7 @@ void WindowHost::ContinueClose() {
   }
   asking_ = nullptr;
   for (Browser* browser : browsers()) {
-    if (UnloadController::From(browser)->TryToCloseWindow(
+    if (UnloadController::From(browser)->RunBeforeUnloadForShutdown(
             /*skip_beforeunload=*/false,
             base::BindRepeating(&WindowHost::OnBeforeUnloadAnswered,
                                 GetWeakPtr()))) {
@@ -524,7 +524,7 @@ void WindowHost::CancelClose() {
   ++close_attempt_;
   // Browsers whose pages already agreed go back to normal (their unload handlers won't run).
   for (Browser* browser : browsers()) {
-    UnloadController::From(browser)->ResetTryToCloseWindow();
+    UnloadController::From(browser)->ResetBeforeUnloadForShutdown();
   }
   NotifyCloseCancelled();
 }
@@ -713,7 +713,7 @@ void WindowHost::OnTabStripModelChanged(
         bridge->set_open(*disposition, source);
       }
       if (!disposition && g_bay_devtools_new_window_target) {
-        disposition = WindowOpenDisposition::NEW_WINDOW;
+        disposition = WindowOpenDisposition::kNewWindow;
       }
       if (!source) {
         tabs::TabInterface* opener_tab =
@@ -724,8 +724,8 @@ void WindowHost::OnTabStripModelChanged(
           source ? TabBridge::GetOrCreate(source)->tab() : nil;
       if (!disposition) {
         disposition = tab_strip_model->active_index() == inserted.index
-                          ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                          : WindowOpenDisposition::NEW_BACKGROUND_TAB;
+                          ? WindowOpenDisposition::kNewForegroundTab
+                          : WindowOpenDisposition::kNewBackgroundTab;
       }
       if ([delegate respondsToSelector:@selector
                     (window:didInsertTab:opener:disposition:)]) {
@@ -886,7 +886,7 @@ void WindowHost::QuitCancelled() {
     asking_ = nullptr;
     ++close_attempt_;
     for (Browser* browser : browsers()) {
-      UnloadController::From(browser)->ResetTryToCloseWindow();
+      UnloadController::From(browser)->ResetBeforeUnloadForShutdown();
     }
   }
   NotifyCloseCancelled();
@@ -955,13 +955,13 @@ NNWebContentsDelegate::~NNWebContentsDelegate() = default;
 
 namespace {
 bool IsWindowDisposition(WindowOpenDisposition d) {
-  return d == WindowOpenDisposition::NEW_POPUP ||
-         d == WindowOpenDisposition::NEW_WINDOW;
+  return d == WindowOpenDisposition::kNewPopup ||
+         d == WindowOpenDisposition::kNewWindow;
 }
 bool IsNewTabDisposition(WindowOpenDisposition d) {
   return IsWindowDisposition(d) ||
-         d == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-         d == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+         d == WindowOpenDisposition::kNewForegroundTab ||
+         d == WindowOpenDisposition::kNewBackgroundTab;
 }
 }  // namespace
 
@@ -991,7 +991,7 @@ content::WebContents* NNWebContentsDelegate::OpenURLFromTab(
   base::AutoReset<WindowHost::PendingOpen> pending(&host->pending_open(),
                                                    std::move(open));
   if (IsWindowDisposition(params.disposition)) {
-    tab_params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+    tab_params.disposition = WindowOpenDisposition::kNewForegroundTab;
   }
   return BrowserWebContentsDelegate::OpenURLFromTab(
       source, tab_params, std::move(navigation_handle_callback));
@@ -1017,7 +1017,7 @@ content::WebContents* NNWebContentsDelegate::AddNewContents(
     // relationship and all). Keep them as a tab of ours.
     TabBridge* bridge = TabBridge::GetOrCreate(new_contents.get());
     bridge->set_open(disposition, source);
-    if (disposition == WindowOpenDisposition::NEW_POPUP) {
+    if (disposition == WindowOpenDisposition::kNewPopup) {
       // The host may give a popup a window of its own, sized and placed as asked.
       NSMutableDictionary* features = [NSMutableDictionary dictionary];
       const gfx::Rect& bounds = window_features.bounds;
@@ -1036,7 +1036,7 @@ content::WebContents* NNWebContentsDelegate::AddNewContents(
       bridge->set_popup_features(features);
     }
     if (IsWindowDisposition(disposition)) {
-      disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+      disposition = WindowOpenDisposition::kNewForegroundTab;
     }
   }
   return BrowserWebContentsDelegate::AddNewContents(

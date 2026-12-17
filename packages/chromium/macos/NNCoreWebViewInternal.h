@@ -21,6 +21,11 @@ NS_ASSUME_NONNULL_BEGIN
 // The window is about to close: its tabs on their way to another window (prepareTransfer) move to a hidden window
 // first, where their new views take them, instead of closing with its Browser.
 + (void)keepTransfersOfWindow:(NSWindow *)window;
+// Pre-stages a newly inserted foreground tab at alpha 0 in `referenceView`'s window so Chromium fires
+// WebContents::WasShown() and sizes the renderer to the viewport before the Rust store round-trip finishes.
++ (void)stageTab:(NNCoreTab *)tab inReferenceView:(NNCoreWebView *)referenceView;
+// Removes any temporary staging container for `tab`.
++ (void)unstageTab:(NNCoreTab *)tab;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -13,8 +13,14 @@ use super::recent;
 use crate::Host;
 use bay_host::HostExt;
 
-/// The button, 28 points square, for the sidebar's foot to place.
-pub fn library_button(host: &Host, window_id: &str, theme: &Theme, cx: &mut App) -> Stateful<Div> {
+/// The button, 28 points square, for the sidebar's foot to place; `bounce` sizes its glyph as it catches a download.
+pub fn library_button(
+    host: &Host,
+    window_id: &str,
+    theme: &Theme,
+    bounce: f32,
+    cx: &mut App,
+) -> Stateful<Div> {
     let preview = recent::preview(host, window_id, theme, cx);
     let browser = host.store(cx);
     let private = !bay_runtime::library::lists::public_window(browser, window_id);
@@ -55,10 +61,17 @@ pub fn library_button(host: &Host, window_id: &str, theme: &Theme, cx: &mut App)
             }
         })
         .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        // Squashed as it catches a download, then stretched tall as it springs back.
         .child(
-            Icon::new("books.vertical")
-                .size(15.)
-                .color(color(&theme.icon)),
+            div()
+                .when(bounce != 1., |d| {
+                    d.scale_xy(1. + (1. - bounce) * 0.7, bounce)
+                })
+                .child(
+                    Icon::new("books.vertical")
+                        .size(15.)
+                        .color(color(&theme.icon)),
+                ),
         )
         .on_click(move |_, _, cx| {
             recent::close(&click_w, cx);

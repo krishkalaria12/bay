@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.publish }}
 env:
   # Raise the number to start from a clean tree, as a changed patch needs.
-  STATE_ARTIFACT: windows-engine-state-5-gpui
+  STATE_ARTIFACT: windows-engine-state-6-gpui
   ENGINE_ARTIFACT: windows-engine-gpui
 defaults:
   run:
@@ -113,6 +113,20 @@ jobs:
             choco install zstandard --no-progress -y
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      # 16 GB of RAM and a small page file: when four compilers peak together the commit limit runs out, every
+      # allocation fails, the runner process with them, and the stage dies as "lost communication" without saving.
+      - name: Enlarge the page file
+        if: env.DONE != 'true'
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 32GB
+          disk-root: "D:"
+      - name: Show memory
+        if: env.DONE != 'true'
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List @{ n = 'RamGB'; e = { [int]($_.TotalVisibleMemorySize / 1MB) } }, @{ n = 'CommitLimitGB'; e = { [int]($_.TotalVirtualMemorySize / 1MB) } }
+          Get-CimInstance Win32_PageFileUsage | Format-Table Name, AllocatedBaseSize
       - uses: actions/checkout@v7
         if: env.DONE != 'true'
       - uses: actions/setup-python@v5

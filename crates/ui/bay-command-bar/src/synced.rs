@@ -137,6 +137,7 @@ impl CommandBar {
             )
         });
         if let Some(tab) = opened {
+            self.record_choice(row, cx);
             self.host.synced_tab_opened(
                 &tab,
                 if verb == "resume" { source.percent } else { 0 },

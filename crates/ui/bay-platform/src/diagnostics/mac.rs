@@ -4,6 +4,67 @@ use serde_json::{Value, json};
 use std::{ffi::c_void, ptr, sync::OnceLock};
 static MAIN: OnceLock<u32> = OnceLock::new();
 
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct DispatchPtr(*mut c_void);
+// SAFETY: libdispatch queues and timer sources are thread-safe handles.
+unsafe impl Send for DispatchPtr {}
+unsafe impl Sync for DispatchPtr {}
+
+static WATCHDOG_TIMER: OnceLock<DispatchPtr> = OnceLock::new();
+
+const DISPATCH_TIME_NOW: u64 = 0;
+const DISPATCH_TIME_FOREVER: u64 = u64::MAX;
+
+unsafe extern "C" {
+    static _dispatch_source_type_timer: c_void;
+    fn dispatch_queue_create(label: *const libc::c_char, attr: *const c_void) -> *mut c_void;
+    fn dispatch_source_create(
+        source_type: *const c_void,
+        handle: usize,
+        mask: usize,
+        queue: *mut c_void,
+    ) -> *mut c_void;
+    fn dispatch_source_set_event_handler_f(
+        source: *mut c_void,
+        handler: extern "C" fn(*mut c_void),
+    );
+    fn dispatch_source_set_timer(source: *mut c_void, start: u64, interval: u64, leeway: u64);
+    fn dispatch_resume(object: *mut c_void);
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+}
+
+/// Initializes a one-shot disarmable GCD timer for the main-thread freeze watchdog.
+/// Unlike a Condvar thread with `wait_timeout`, disarming on `BeforeWaiting` cancels
+/// the kernel timer so short idle run-loop turns cause zero extra wakeups.
+pub fn watchdog_init(handler: extern "C" fn(*mut c_void)) {
+    WATCHDOG_TIMER.get_or_init(|| unsafe {
+        let queue = dispatch_queue_create(c"bay.watchdog".as_ptr(), ptr::null());
+        let timer = dispatch_source_create(ptr::addr_of!(_dispatch_source_type_timer), 0, 0, queue);
+        dispatch_source_set_event_handler_f(timer, handler);
+        dispatch_source_set_timer(timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        dispatch_resume(timer);
+        DispatchPtr(timer)
+    });
+}
+
+pub fn watchdog_arm(delay_ms: u64) {
+    if let Some(timer) = WATCHDOG_TIMER.get() {
+        unsafe {
+            let start = dispatch_time(DISPATCH_TIME_NOW, (delay_ms as i64) * 1_000_000);
+            dispatch_source_set_timer(timer.0, start, DISPATCH_TIME_FOREVER, 50_000_000);
+        }
+    }
+}
+
+pub fn watchdog_disarm() {
+    if let Some(timer) = WATCHDOG_TIMER.get() {
+        unsafe {
+            dispatch_source_set_timer(timer.0, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        }
+    }
+}
+
 extern "C" fn activity(_: CFRunLoopObserverRef, activity: CFRunLoopActivity, _: *mut c_void) {
     (crate::hooks::hooks().run_loop_busy)(
         activity != kCFRunLoopBeforeWaiting && activity != kCFRunLoopExit,

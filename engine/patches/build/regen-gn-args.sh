@@ -4,8 +4,8 @@
 # patcher, which can't recognize its own patches once ungoogled-chromium and
 # domain substitution changed their context. Use after step 2 has run once.
 set -euo pipefail
-source ~/chromium-build/scripts/env.sh
-source ~/chromium-build/scripts/gn_defines.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/gn_defines.sh"
 src="$CB/chromium_git/chromium/src"
 cd "$src/cef/tools"
 python3 - "$src/out" <<'PY'

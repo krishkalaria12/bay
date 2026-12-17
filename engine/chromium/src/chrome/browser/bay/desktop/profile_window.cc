@@ -50,7 +50,7 @@ void ProfileBrowserWindow::AttachBrowser(Browser* browser) {
 void ProfileBrowserWindow::FrameShowStateChanged() {
   if (!browser_)
     return;
-  if (auto* manager = browser_->GetFeatures().exclusive_access_manager())
+  if (auto* manager = ExclusiveAccessManager::From(browser_.get()))
     manager->fullscreen_controller()->WindowFullscreenStateChanged();
 }
 
@@ -151,6 +151,12 @@ ProfileBrowserWindow::GetAutofillBubbleHandler() {
 LocationBar* ProfileBrowserWindow::GetLocationBar() const {
   return Frame() ? Frame()->GetLocationBar() : nullptr;
 }
+ui::AcceleratorProvider* ProfileBrowserWindow::GetAcceleratorProvider() {
+  return Frame() ? Frame()->GetAcceleratorProvider() : nullptr;
+}
+PinnedToolbarActions* ProfileBrowserWindow::GetPinnedToolbarActions() {
+  return Frame() ? Frame()->GetPinnedToolbarActions() : nullptr;
+}
 void ProfileBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
   if (auto* frame = Frame())
     frame->SetFocusToLocationBar(is_user_initiated);
@@ -185,7 +191,7 @@ ProfileBrowserWindow::GetDownloadBubbleUIController() {
 }
 void ProfileBrowserWindow::ConfirmBrowserCloseWithPendingDownloads(
     int download_count,
-    UnloadController::DownloadCloseType dialog_type,
+    DownloadCloseType dialog_type,
     base::OnceCallback<void(bool)> callback) {
   // The frame's close already asked; a profile's downloads outlive its window.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
