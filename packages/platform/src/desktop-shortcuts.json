@@ -276,6 +276,12 @@
     "note": "Alt+1 … Alt+9 as in Arc for Windows, arg #N names the Nth space"
   },
   {
+    "command": "splitActions",
+    "key": "Y",
+    "mod": true,
+    "shift": true
+  },
+  {
     "command": "focusNextPane",
     "key": "F6"
   },

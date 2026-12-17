@@ -77,9 +77,12 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public var profile = BaySpaceProfiles.personal {
     didSet {
       guard profile != oldValue else { return }
-      let address = startedLoading ? webView.url : nil
+      let address = webView.url?.absoluteString ?? pendingInitialURL
+      restoredState = false
+      pendingInitialURL = nil
+      startedLoading = false
       replaceWebView()
-      if let address { webView.load(URLRequest(url: address)) }
+      if let address { try? load(address) }
     }
   }
 
@@ -114,6 +117,26 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Hidden tabs that aren't playing media are hidden from WebKit too, which then throttles their timers and animations.
   public var isSuspended = false {
     didSet { webView.isHidden = isSuspended }
+  }
+
+  /// A temporary page can keep its document, but cannot continue playing or capturing behind another tab.
+  public func parkPreview() {
+    guard isLinkPreview, !isSuspended else { return }
+    cancelPageRequests()
+    isActive = false
+    isSuspended = true
+    webView.pauseAllMediaPlayback(completionHandler: nil)
+    webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+    webView.setCameraCaptureState(.none, completionHandler: nil)
+    webView.setMicrophoneCaptureState(.none, completionHandler: nil)
+    removeFromSuperview()
+  }
+
+  public func resumePreview() {
+    guard isLinkPreview else { return }
+    isSuspended = false
+    isActive = true
+    webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
   }
 
   public var pullToRefreshEnabled = true {
@@ -297,7 +320,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// Restores the tab's back/forward history, scroll position and form text saved by a previous view (B6).
   private func restoreState() {
-    guard let key = stateKey, let state = BayEngineTabStates.load(key: key), !startedLoading else { return }
+    guard let key = stateKey, let state = BayEngineTabStates.load(key: key, profile: profile), !startedLoading else { return }
     webView.interactionState = state
     restoredState = true
   }
@@ -305,7 +328,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Saves the page state for `stateKey` now (B6); private tabs leave nothing behind.
   public func saveState() {
     guard !isPrivate, let key = stateKey, let state = webView.interactionState else { return }
-    BayEngineTabStates.save(state, key: key)
+    BayEngineTabStates.save(state, key: key, profile: profile)
   }
 
   /// Runs a page script (the body of an async function) in Bay's isolated world and answers with its result as JSON
@@ -468,7 +491,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
     let configuration = WKSnapshotConfiguration()
     configuration.rect = webView.bounds
-    webView.takeSnapshot(with: configuration) { [weak self] image, error in
+    webView.takeSnapshot(with: configuration) { [weak self, weak page = webView] image, error in
       if let error { done(.failure(error)); return }
       guard let image, image.size.width > 0, image.size.height > 0, let directory = BayEngineSnapshots.directory else {
         done(.success(nil))
@@ -496,8 +519,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
         }
         // snapshotURL is only read and swapped on the main thread, so overlapping snapshots can't race.
         DispatchQueue.main.async {
-          if let previous = self?.snapshotURL { try? FileManager.default.removeItem(at: previous) }
-          self?.snapshotURL = url
+          // Encoding can finish after a Space move. Never replace the new page's picture with the old one.
+          guard let self, self.webView === page else {
+            try? FileManager.default.removeItem(at: url)
+            done(.success(nil))
+            return
+          }
+          if let previous = self.snapshotURL { try? FileManager.default.removeItem(at: previous) }
+          self.snapshotURL = url
           done(.success(url.absoluteString))
         }
       }
@@ -714,7 +743,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
       if isWebURL(url) {
         // New windows (B19): a real tab, in this view's own session, that keeps this page as its opener. Loading it
         // here replaced the opener's page, which is how popup sign-ins lost it.
-        emit(.newWindow(url: url.absoluteString, isPrivate: isPrivate))
+        emit(.newWindow(url: url.absoluteString, isPrivate: isPrivate, directLink: navigationAction.navigationType == .linkActivated))
       } else if isExternalURL(url) {
         requestExternal(url)
       }

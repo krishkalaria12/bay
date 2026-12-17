@@ -43,6 +43,15 @@ pub enum BrowserAction {
     RecentTabPicked,
     FolderPreview,
     DownloadCue,
+    TabGroupEdit,
+    TabBatchEdit,
+    PinDrop,
+    PinHome,
+    SpaceOverview,
+    SpaceMove,
+    SpaceRoute,
+    PreviewParked,
+    PreviewResumed,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]

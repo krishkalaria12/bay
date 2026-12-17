@@ -52,7 +52,7 @@ final class BrowserModel: ObservableObject {
 
   /// The sheet open over the browser.
   enum Panel: Equatable {
-    case page, spaceEdit, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
+    case page, spaceOverview, spaceEdit, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
   }
 
   /// Ad and tracker blocking on the page showing: on, paused for its site, off for this visit only, or off in Settings.
@@ -187,6 +187,9 @@ final class BrowserModel: ObservableObject {
   @Published private(set) var link: LinkPress?
   private(set) var preview: LinkPreview?
   private weak var linkOwner: EngineView?
+  // The oldest parked page is released first. Neither the page nor its URL goes into session storage.
+  private var parkedPreviews: [LinkPreview] = []
+  private var previewForeground = true
 
   private var views: [String: EngineView] = [:]
   /// The address each tab was last counted as a visit for.
@@ -243,7 +246,7 @@ final class BrowserModel: ObservableObject {
     if preview {
       showLinkMenu(LinkPress(url: address.url, title: address.host, x: nil, y: nil, image: false))
     } else {
-      openTab(address.url, privately: tab.private)
+      openPageLink(address.url, from: tab)
     }
   }
 
@@ -282,7 +285,12 @@ final class BrowserModel: ObservableObject {
   /// Keeps the tab showing loaded, with the most recently shown others, whichever space they're in: a space switched
   /// away from and back to shows its page at once, rather than loading it again.
   func refreshMounted(keeping: String? = nil) {
-    if let preview, !preview.belongs(to: activeTab) { panel = nil }
+    if let preview, !preview.belongs(to: activeTab) { parkPreview() }
+    parkedPreviews.removeAll { page in
+      guard !app.allTabs.contains(where: { page.belongs(to: $0) }) else { return false }
+      page.cancel()
+      return true
+    }
     let profiles = app.allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
     var next = hasPage ? [app.activeTabId] : []
     // A tab playing media stays loaded, so its sound doesn't stop when others open.
@@ -295,7 +303,12 @@ final class BrowserModel: ObservableObject {
       guard profile != view.profile else { continue }
       if profile == nil {
         view.onEvent = nil
-        view.saveState()
+        if let destination = profiles[id], destination != view.profile {
+          // The view was evicted during the move. It must not write its previous profile back.
+          view.stateKey = nil
+        } else {
+          view.saveState()
+        }
         view.removeFromSuperview()
         views[id] = nil
       }
@@ -321,6 +334,8 @@ final class BrowserModel: ObservableObject {
 
   /// Takes every page view off the screen and forgets what they reported, for clearing browsing data.
   func closeAllPages() {
+    parkedPreviews.forEach { $0.cancel() }
+    parkedPreviews.removeAll()
     overlay = .none
     panel = nil
     for (_, view) in views { view.removeFromSuperview() }
@@ -390,6 +405,7 @@ final class BrowserModel: ObservableObject {
   }
 
   func navigate(_ tabId: String, _ url: String) {
+    if views[tabId] == nil { Engine.discardTabState(tabId) }
     app.dispatch(.updateTab(id: tabId, update: TabUpdate(url: url, title: nil, favicon: nil, lastVisit: nil, snapshot: nil)))
     if let view = views[tabId] {
       try? view.load(url)
@@ -462,6 +478,26 @@ final class BrowserModel: ObservableObject {
     app.telemetry.browserAction(action: .remoteTabOpened, nowMs: AppModel.now())
   }
 
+  /// Only new links enter routing. Explicit tab copies, same-tab loads, restores and preview
+  /// promotions keep their own session. A different Space must create a fresh engine view.
+  func openPageLink(_ url: String, from opener: BrowserTab?, route: Bool = true, destination: String? = nil,
+                    background: Bool = false, reuseBlank: Bool = false) {
+    let privately = opener?.private == true
+    let source = opener?.spaceId ?? app.activeSpaceId
+    let rule = route && !privately ? app.store.spaceRoute(url: url, privately: false)?.spaceId : nil
+    let target = privately ? source : (destination ?? rule ?? source)
+    guard app.spaces.contains(where: { $0.id == target }) else { return }
+    if reuseBlank, let opener, opener.url.isEmpty, opener.spaceId == target, !background {
+      navigate(opener.id, url)
+      return
+    }
+    let tab = Self.blankTab(spaceId: target, url: url, privately: privately)
+    if !background { leaveCurrentTab() }
+    guard app.dispatch(.newTab(tab: tab, background: background)) else { return }
+    if background { refreshMounted() } else { didSelectTab() }
+    if !privately, target != source { app.telemetry.browserAction(action: .spaceRoute, nowMs: AppModel.now()) }
+  }
+
   func openTab(_ url: String, privately: Bool = false, background: Bool = false) {
     let tab = Self.blankTab(spaceId: app.activeSpaceId, url: url, privately: privately)
     app.dispatch(.newTab(tab: tab, background: background))
@@ -487,7 +523,7 @@ final class BrowserModel: ObservableObject {
   /// The grid keeps stable tab IDs. A restored card needs fresh gesture state even if SwiftUI cached its cell.
   @Published private(set) var restoredCards: [String: UUID] = [:]
 
-  private func closeCards(_ ids: [String], archive: Bool, text: String) {
+  func closeCards(_ ids: [String], archive: Bool, text: String) {
     let close = app.closeTabs(ids, fallback: Self.blankTab(spaceId: app.activeSpaceId), archive: archive)
     for id in ids { visited[id] = nil }
     refreshMounted()
@@ -511,12 +547,14 @@ final class BrowserModel: ObservableObject {
     editTabs(.removePin(id: site.id), strings.t("toast.unpinned"))
   }
 
-  private func editTabs(_ action: Action, _ message: String) {
-    guard let edit = app.editTabs(action) else { return }
+  @discardableResult
+  func editTabs(_ action: Action, _ message: String) -> Bool {
+    guard let edit = app.editTabs(action) else { return false }
     show(ToastMessage(text: message, actionLabel: strings.t("toast.undo"), action: { [weak self] in
       self?.app.undoTabEdit(edit)
       self?.refreshMounted()
     }, editor: panel))
+    return true
   }
 
   func reorderTab(_ id: String, beside: String, after: Bool) {
@@ -940,7 +978,8 @@ final class BrowserModel: ObservableObject {
 
   /// Bay left the foreground: private tabs lock, when the owner asked for that and there are any.
   func appLeft() {
-    if panel == .link { panel = nil }
+    previewForeground = false
+    if panel == .link { parkPreview() }
     if app.preferences.lockPrivateTabs, app.allTabs.contains(where: \.private) { locked = true }
   }
 
@@ -964,15 +1003,41 @@ final class BrowserModel: ObservableObject {
 
   /// The space's tabs the switcher's grid shows: a tab showing a pinned page is reached by its pin instead.
   var switcherTabs: [BrowserTab] {
-    let pinned = Set(app.pins.map(\.url))
-    return app.tabs.filter { $0.url.isEmpty || !pinned.contains($0.url) }
+    let pinned = Set(app.pinTabs.values)
+    return app.tabs.filter { !pinned.contains($0.id) }
   }
+
+  /// A nil selection keeps ordinary gestures active. An empty selection is still selecting.
+  @Published var tabSelection: Set<String>?
+  @Published var groupDraft: TabGroupDraft?
+  @Published var tabMove: TabMove?
+  @Published var returnPin: PinnedSite?
 
   /// Where each tab's card sits in the switcher, on screen: the page shrinks into it and grows out of it.
   var cardFrames: [String: CGRect] = [:]
+  var stackFrames: [String: CGRect] = [:]
+
+  func cardFrame(for id: String) -> CGRect? {
+    if let group = group(for: id), group.collapsed { return stackFrames[group.id] }
+    return cardFrames[id]
+  }
   /// The page shrinking into its card as the switcher opens, until it lands (`openingDone`).
   @Published private(set) var opening: BrowserTab?
   private var openingTask: Task<Void, Never>?
+
+  func showSpaceOverview() {
+    panel = .spaceOverview
+    if activeTab?.private == false { app.telemetry.browserAction(action: .spaceOverview, nowMs: AppModel.now()) }
+  }
+
+  func moveFromOverview(_ tab: BrowserTab, to space: BrowserSpace) {
+    guard !tab.private, tab.spaceId != space.id,
+          app.allTabs.contains(where: { $0.id == tab.id && !$0.private && $0.spaceId == tab.spaceId }),
+          app.spaces.contains(where: { $0.id == space.id }) else { return }
+    guard editTabs(.moveTabs(ids: [tab.id], spaceId: space.id), strings.t("tabs.movedTo", ["space": spaceName(space, strings)])) else { return }
+    refreshMounted()
+    if activeTab?.private == false { app.telemetry.browserAction(action: .spaceMove, nowMs: AppModel.now()) }
+  }
 
   /// Opens the switcher. From a page, a fresh picture is taken first, if it comes quickly, so the page that shrinks into
   /// its card is the page as it is now.
@@ -1019,9 +1084,14 @@ final class BrowserModel: ObservableObject {
     guard let view = views[tabId], !failed.contains(tabId),
           app.allTabs.first(where: { $0.id == tabId })?.private == false
     else { return nil }
-    return Task { [weak self] in
-      guard let uri = try? await view.snapshot() else { return }
-      self?.app.dispatch(
+    let profile = view.profile
+    let page = view.webView
+    return Task { [weak self, weak page] in
+      // A cross-Space move can replace the page while WebKit is still capturing its old image.
+      guard let uri = try? await view.snapshot(), let self, self.views[tabId] === view,
+            page === view.webView, view.profile == profile,
+            self.app.allTabs.contains(where: { $0.id == tabId && !$0.private && $0.spaceId == profile }) else { return }
+      self.app.dispatch(
         .updateTab(id: tabId, update: TabUpdate(url: nil, title: nil, favicon: nil, lastVisit: nil, snapshot: .some(uri))))
     }
   }
@@ -1098,8 +1168,13 @@ final class BrowserModel: ObservableObject {
     editTabs(.movePin(id: site.id, kind: kind, folderId: folderId, beside: beside, after: after), strings.t("toast.pinMoved"))
   }
 
-  /// Private moves have no Undo history.
   func moveTab(_ tab: BrowserTab, to spaceId: String) {
+    guard let space = app.spaces.first(where: { $0.id == spaceId && $0.id != tab.spaceId }) else { return }
+    tabMove = TabMove(ids: [tab.id], destination: space)
+  }
+
+  /// Private moves have no Undo history.
+  func commitMoveTab(_ tab: BrowserTab, to spaceId: String) {
     guard tab.spaceId != spaceId, let space = app.spaces.first(where: { $0.id == spaceId }) else { return }
     Haptics.press()
     let action = Action.moveTab(id: tab.id, spaceId: spaceId, folderId: nil)
@@ -1107,7 +1182,7 @@ final class BrowserModel: ObservableObject {
     if tab.private {
       if app.dispatch(action) { showTopNote(TopNote(text: text, space: space)) }
     } else {
-      editTabs(action, text)
+      editTabs(.moveTabs(ids: [tab.id], spaceId: spaceId), text)
     }
     refreshMounted()
   }
@@ -1142,7 +1217,7 @@ final class BrowserModel: ObservableObject {
   /// Sets how a tab's page is pinned from its sheet, which stays open: nil unpins it (with Undo), and a pin already
   /// there moves rather than toggling off.
   func setPin(_ tab: BrowserTab, kind: PinKind?, folderId: String?) {
-    let current = app.pins.first { $0.url == tab.url }
+    let current = pinForTab(tab)
     guard let kind else {
       if let current {
         Haptics.tick()
@@ -1155,7 +1230,7 @@ final class BrowserModel: ObservableObject {
       movePin(current, kind: kind, folderId: folderId)
     } else {
       Haptics.tick()
-      editTabs(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: kind, folderId: folderId), strings.t("toast.pinned"))
+      editTabs(.pinTabs(ids: [tab.id], pinIds: [UUID().uuidString], kind: kind, folderId: folderId, beside: nil, after: false), strings.t("toast.pinned"))
     }
   }
 
@@ -1179,13 +1254,15 @@ final class BrowserModel: ObservableObject {
 
   func openPreviewItem(_ item: FolderPreviewItem, bookmarks: Bool = false) {
     closeDrawer()
-    if let id = item.tabId, app.tabs.contains(where: { $0.id == id && !$0.private && $0.url == item.url }) {
+    if let id = item.tabId, app.tabs.contains(where: { $0.id == id && !$0.private && (!bookmarks || $0.url == item.url) }) {
       activate(id)
+    } else if !bookmarks, let pin = app.pins.first(where: { $0.url == item.url }) {
+      openPin(pin)
     } else {
       overlay = .none
       openTab(item.url)
     }
-    folderOrigin = (app.activeTabId, item.url, bookmarks)
+    folderOrigin = (app.activeTabId, activeTab?.url ?? item.url, bookmarks)
   }
 
   func forgetFolderOrigin() {
@@ -1196,17 +1273,62 @@ final class BrowserModel: ObservableObject {
 
   /// A pin's page: its tab in the space when one is open there, else a new one.
   func openPin(_ site: PinnedSite) {
-    if let open = app.allTabs.first(where: { $0.spaceId == site.spaceId && $0.url == site.url }) {
-      activate(open.id)
+    guard site.spaceId == app.activeSpaceId else { return }
+    if let open = app.pinTabs[site.id] {
+      activate(open)
       return
     }
     overlay = .none
-    openTab(site.url)
+    if let blank = activeTab, !blank.private, blank.url.isEmpty {
+      navigate(blank.id, site.url)
+      app.dispatch(.bindPin(id: site.id, tabId: blank.id))
+      return
+    }
+    let tab = Self.blankTab(spaceId: site.spaceId, url: site.url)
+    guard app.dispatch(.newTab(tab: tab, background: false)) else { return }
+    app.dispatch(.bindPin(id: site.id, tabId: tab.id))
+    refreshMounted()
   }
 
   func restore(_ id: String) {
     app.dispatch(.restoreTab(id: id, restoredId: UUID().uuidString, now: AppModel.now()))
     refreshMounted()
+  }
+
+  /// The tab button keeps the live page for this parent. Close and swipe down still discard it.
+  func showTabsFromPreview() {
+    guard panel == .link, preview != nil else { return }
+    overlay = .tabs
+    parkPreview()
+  }
+
+  private func parkPreview() {
+    if let page = preview {
+      preview = nil
+      page.view.parkPreview()
+      parkedPreviews.append(page)
+      if parkedPreviews.count > 2 { parkedPreviews.removeFirst().cancel() }
+      if !page.parent.private { app.telemetry.browserAction(action: .previewParked, nowMs: AppModel.now()) }
+    }
+    panel = nil
+  }
+
+  func returnToPreviews() {
+    previewForeground = true
+    resumePreview()
+  }
+
+  func resumePreview() {
+    guard previewForeground, panel == nil, overlay == .none, !covered, !drawerOpen, !tabChoicesLocked,
+          let index = parkedPreviews.firstIndex(where: { $0.belongs(to: activeTab) }) else { return }
+    let page = parkedPreviews.remove(at: index)
+    linkOwner = views[page.parent.id]
+    linkOwner?.presentedLink = page.original
+    link = page.link
+    preview = page
+    page.view.resumePreview()
+    panel = .link
+    if !page.parent.private { app.telemetry.browserAction(action: .previewResumed, nowMs: AppModel.now()) }
   }
 
   private func showLinkMenu(_ press: LinkPress) {
@@ -1216,7 +1338,10 @@ final class BrowserModel: ObservableObject {
     linkOwner?.presentedLink = press.url
     link = press
     if isWebUrl(value: press.url) {
-      let page = LinkPreview(parent: parent, url: press.url)
+      if let index = parkedPreviews.firstIndex(where: { $0.parent.id == parent.id }) {
+        parkedPreviews.remove(at: index).cancel()
+      }
+      let page = LinkPreview(parent: parent, link: press)
       configure(page.view, url: press.url)
       page.start(store: app.store)
       preview = page
@@ -1358,11 +1483,8 @@ final class BrowserModel: ObservableObject {
     overlay = .none
     panel = nil
     link = nil
-    if let tab = activeTab, tab.url.isEmpty {
-      navigate(tab.id, url)
-    } else {
-      openTab(url)
-    }
+    // External URLs have no private opener. Never reuse a private blank tab.
+    openPageLink(url, from: activeTab.flatMap { $0.private ? nil : $0 }, reuseBlank: true)
     return true
   }
 
@@ -1524,9 +1646,9 @@ final class BrowserModel: ObservableObject {
     case .failure(let error):
       failed.insert(tabId)
       failure = (tabId, error.url.isEmpty ? (navigation[tabId]?.url ?? "") : error.url, error.message)
-    case .newWindow(let url, let isPrivate):
-      // A new window becomes a real tab in front, in the opener's own session.
-      if isWebUrl(value: url) { openTab(url, privately: isPrivate) }
+    case .newWindow(let url, let isPrivate, let directLink):
+      guard isWebUrl(value: url), let opener = app.allTabs.first(where: { $0.id == tabId && $0.private == isPrivate }) else { return }
+      openPageLink(url, from: opener, route: directLink, background: tabId != app.activeTabId)
     case .pageMessage(let message):
       if message.hasPrefix("{\"type\":\"siteSearch\"") {
         _ = app.store.discoverSite(tabId: tabId, message: message)
@@ -1748,8 +1870,7 @@ extension BrowserModel {
 
   /// The page showing is pinned in its space, either way.
   var isPinned: Bool {
-    let url = activeTab?.url
-    return app.pins.contains { $0.url == url }
+    activeTab.flatMap(pinForTab) != nil
   }
 
   var isBookmarked: Bool {
@@ -1761,14 +1882,14 @@ extension BrowserModel {
   /// offers the ways to pin it.
   func togglePin() {
     guard let tab = activeTab, !tab.private else { return }
-    if let pin = app.pins.first(where: { $0.url == tab.url }) {
+    if let pin = pinForTab(tab) {
       Haptics.tick()
       unpin(pin)
     } else if !app.folders.isEmpty {
       showPinMenu(tab)
     } else {
       Haptics.tick()
-      editTabs(.pinSite(tabId: tab.id, pinId: UUID().uuidString, kind: .essential, folderId: nil), strings.t("toast.pinned"))
+      editTabs(.pinTabs(ids: [tab.id], pinIds: [UUID().uuidString], kind: .essential, folderId: nil, beside: nil, after: false), strings.t("toast.pinned"))
     }
   }
 

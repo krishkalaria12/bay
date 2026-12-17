@@ -1,13 +1,13 @@
 //! Arc's Peek (store/peeks.ts): a link from a pinned tab or a favourite opens over that tab's page, in a card,
 //! instead of as a tab of its own. The peek's page is a tab no list holds, marked `peek_of` its opener. Closing it
-//! throws it away; keeping it lists it after its opener; splitting it pairs it with its opener. One per window.
+//! throws it away; keeping it lists it after its opener; splitting it pairs it with its opener. One per opener.
 
 use super::{
     Browser, CreateWindow, LinkDestination, OpenPane, SplitSide, TabLive, matching_link_rule,
     normalize_external_link_rules,
 };
 
-/// A window's peek: its page's tab and the tab it peeks from, and where its link was clicked (for the card to open
+/// An opener's peek: its page's tab and the tab it peeks from, and where its link was clicked (for the card to open
 /// out of).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peek {
@@ -80,17 +80,49 @@ impl Browser {
             && peek_site_of(host) != peek_site_of(web_host(&self.tabs[from_id].url))
     }
 
-    /// The window's peek while it's on screen: its opener is the shown tab, or a pane of the shown split.
+    /// Only the focused pane owns the visible overlay. Other parents keep their exact live page.
     pub fn shown_peek(&self, window_id: &str) -> Option<&Peek> {
-        let peek = self
-            .peeks
-            .get(window_id)
-            .filter(|p| self.tabs.contains_key(&p.tab_id))?;
-        let shown = self.active_tab_id(window_id, None)?;
-        let in_split = self
-            .split_of(&shown)
-            .is_some_and(|v| v.tab_ids.contains(&peek.from_id));
-        (shown == peek.from_id || in_split).then_some(peek)
+        let parent = self.active_tab_id_ref(window_id, None)?;
+        let peek = self.peeks.get(parent)?;
+        let child = self.tabs.get(&peek.tab_id)?;
+        (child.window_id == window_id && child.peek_of.as_deref() == Some(parent)).then_some(peek)
+    }
+
+    /// A hidden preview must not keep media, permission prompts or a screen picker active.
+    pub fn parked_peek(&self, tab_id: &str) -> bool {
+        self.tabs.get(tab_id).is_some_and(|tab| {
+            tab.peek_of.is_some()
+                && (self.ui.focused_window_id.as_deref() != Some(&tab.window_id)
+                    || self
+                        .shown_peek(&tab.window_id)
+                        .is_none_or(|p| p.tab_id != tab_id))
+        })
+    }
+
+    /// Window handoffs preserve the live page. Crossing an identity boundary releases the preview.
+    pub(crate) fn follow_peek_parent(&mut self, parent: &str) {
+        let Some(peek) = self.peeks.get(parent) else {
+            return;
+        };
+        let id = peek.tab_id.clone();
+        let Some(tab) = self.tabs.get(parent) else {
+            self.remove_tabs(&[id], false);
+            return;
+        };
+        let Some(child) = self.tabs.get(&id) else {
+            self.peeks.remove(parent);
+            return;
+        };
+        if !self.windows.contains_key(&tab.window_id)
+            || self.engine_profile_ref(&child.space_id) != self.engine_profile_ref(&tab.space_id)
+        {
+            self.remove_tabs(&[id], false);
+            return;
+        }
+        let (window, space) = (tab.window_id.clone(), tab.space_id.clone());
+        let child = &mut self.tabs[&id];
+        child.window_id = window;
+        child.space_id = space;
     }
 
     fn last_closed_tab(&self, window_id: &str) -> Option<String> {
@@ -102,7 +134,7 @@ impl Browser {
     }
 
     /// Opens `url` in a peek over the tab's page (`adopt_id`: the page the engine already made for the link); its
-    /// tab. Another link replaces the window's peek.
+    /// tab. Another link from that parent replaces only its own peek.
     pub fn open_peek(
         &mut self,
         from_id: &str,
@@ -111,11 +143,11 @@ impl Browser {
         at: Option<(f64, f64)>,
     ) -> Option<String> {
         let from = self.tabs.get(from_id)?.clone();
-        if !self.windows.contains_key(&from.window_id) {
+        if from.peek_of.is_some() || !self.windows.contains_key(&from.window_id) {
             return None;
         }
         let window_id = from.window_id.clone();
-        if let Some(replaced) = self.peeks.remove(&window_id) {
+        if let Some(replaced) = self.peeks.remove(from_id) {
             self.remove_tabs(&[replaced.tab_id], false);
         }
         let mut tab = self.make_tab(&window_id, &from.space_id, url, None, false);
@@ -130,7 +162,7 @@ impl Browser {
         self.tabs.insert(id.clone(), tab);
         self.live.insert(id.clone(), TabLive::default());
         self.peeks.insert(
-            window_id,
+            from_id.to_owned(),
             Peek {
                 tab_id: id.clone(),
                 from_id: from_id.to_owned(),
@@ -141,15 +173,29 @@ impl Browser {
     }
 
     pub fn close_peek(&mut self, window_id: &str) {
-        let Some(peek) = self.peeks.get(window_id).cloned() else {
+        if let Some(peek) = self.shown_peek(window_id) {
+            self.close_peek_tab(&peek.tab_id.clone());
+        }
+    }
+
+    /// A delayed dismissal belongs to the original child, even if the user has switched parents
+    /// since the exit started. A replacement or a preview already kept as a tab is left alone.
+    pub fn close_peek_tab(&mut self, tab_id: &str) {
+        let Some(tab) = self.tabs.get(tab_id) else {
             return;
         };
-        if let Some(url) = self
-            .tabs
-            .get(&peek.tab_id)
-            .map(|t| t.url.clone())
-            .filter(|u| !u.is_empty())
-        {
+        let window_id = tab.window_id.as_str();
+        let Some(peek) = tab
+            .peek_of
+            .as_ref()
+            .and_then(|parent| self.peeks.get(parent))
+            .filter(|peek| peek.tab_id == tab_id)
+            .cloned()
+        else {
+            return;
+        };
+        if !tab.url.is_empty() {
+            let url = tab.url.clone();
             let after_tab = self.last_closed_tab(window_id);
             self.closed_peeks.insert(
                 window_id.to_owned(),
@@ -161,7 +207,6 @@ impl Browser {
             );
         }
         self.remove_tabs(&[peek.tab_id], false);
-        self.peeks.remove(window_id);
     }
 
     /// Reopen Closed Tab: the window's last closed peek, when no tab closed there since.
@@ -185,17 +230,13 @@ impl Browser {
 
     /// Puts the window's peek in its opener's list, as a link opened from it would be, and forgets the peek.
     fn list_peek(&mut self, window_id: &str, background: bool) -> Option<Peek> {
-        let peek = self
-            .peeks
-            .get(window_id)
-            .filter(|p| self.tabs.contains_key(&p.tab_id))
-            .cloned()?;
+        let peek = self.shown_peek(window_id)?.clone();
         self.tabs[&peek.tab_id].peek_of = None;
         let tab = &self.tabs[&peek.tab_id];
         let key = self.space_list_key(&tab.space_id);
         let at = self.insertion_index(self.list_ids(&key), tab, background);
         let opener = tab.opener_id.clone();
-        self.peeks.remove(window_id);
+        self.peeks.remove(&peek.from_id);
         self.insert_tab_id(key, at, peek.tab_id.clone());
         if let Some(opener) = opener {
             self.group_with_opener(&peek.tab_id, &opener, background);
@@ -214,8 +255,7 @@ impl Browser {
     /// Open as Tab: the peek becomes a tab after its opener, shown, where the link rules send its page. The window it's in.
     pub fn keep_peek(&mut self, window_id: &str) -> Option<String> {
         let tab = self
-            .peeks
-            .get(window_id)
+            .shown_peek(window_id)
             .and_then(|p| self.tabs.get(&p.tab_id))
             .cloned();
         let private = self.windows.get(window_id).is_some_and(|w| w.incognito);

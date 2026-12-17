@@ -99,7 +99,7 @@ struct BrowserScreen: View {
           .onAppear(perform: revealSwitcher)
         if let tab = browser.opening {
           TabMorph(
-            tab: tab, color: browser.pageColors[tab.id], wallpaper: app.preferences.wallpaper, card: { [browser] in browser.cardFrames[tab.id] },
+            tab: tab, color: browser.pageColors[tab.id], wallpaper: app.preferences.wallpaper, card: { [browser] in browser.cardFrame(for: tab.id) },
             shrinking: true, onDone: browser.openingDone)
         }
       } else if browser.hasPage {
@@ -144,6 +144,8 @@ struct BrowserScreen: View {
           }
           if browser.find != nil, browser.hasPage {
             FindBar(browser: browser)
+          } else if browser.overlay == .tabs, browser.tabSelection != nil {
+            TabSelectionBar(browser: browser)
           } else if !reading {
             BrowserBar(browser: browser, onSettings: onSettings, onChecks: onChecks)
               .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .center).combined(with: .opacity))
@@ -202,11 +204,13 @@ struct BrowserScreen: View {
           .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
       }
     )
-    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link ? 0.9 : 0.62) {
+    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
       Group {
         switch browser.panel {
         case .page:
           PageMenu(browser: browser, onSettings: onSettings)
+        case .spaceOverview:
+          SpaceOverview(browser: browser)
         case .spaceEdit:
           if let space = browser.activeSpace { SpaceEditPanel(browser: browser, space: space) }
         case .history:
@@ -236,6 +240,9 @@ struct BrowserScreen: View {
       .environmentObject(strings)
       .environmentObject(app)
     }
+    .onChange(of: browser.locked) { _ in browser.resumePreview() }
+    .onChange(of: browser.covered) { _ in browser.resumePreview() }
+    .onChange(of: browser.panel) { _ in browser.resumePreview() }
     .onChange(of: app.preferences) { _ in browser.preferencesChanged() }
     .onChange(of: browser.tip) { browser.tipShown($0) }
     .onAppear {
@@ -246,13 +253,18 @@ struct BrowserScreen: View {
       browser.selection = nil
       browser.resetBarScroll()
       browser.refreshMounted()
+      browser.resumePreview()
       browser.pauseMediaLeft()
     }
     .onChange(of: browser.overlay) { _ in
+      browser.resumePreview()
       browser.forgetFolderOrigin()
       browser.pauseMediaLeft()
     }
-    .onChange(of: browser.drawerOpen) { _ in browser.forgetFolderOrigin() }
+    .onChange(of: browser.drawerOpen) { _ in
+      browser.resumePreview()
+      browser.forgetFolderOrigin()
+    }
     .statusBarHidden(browser.fullscreen)
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
   }
@@ -329,12 +341,7 @@ struct BrowserScreen: View {
         .accessibilityLabel(Text(verbatim: strings.t("start.tapToSearch")))
         .accessibilityIdentifier("start-screen")
       VStack(spacing: Space.xl) {
-        StartPage(
-          onOpen: { browser.open(.url($0), privately: false) },
-          onUnpin: { site in
-            Haptics.tick()
-            browser.unpin(site)
-          })
+        StartPage(onOpen: { browser.open(.url($0), privately: false) }, browser: browser)
         // The bar's tip covers it, keeping its place.
         if browser.tip == .bar {
           searchHint.hidden()

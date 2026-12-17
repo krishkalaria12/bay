@@ -128,6 +128,8 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
         active_tab_ids: BTreeMap::from([(PERSONAL_SPACE_ID.to_owned(), tab.id.clone())]),
         active_tab_id: tab.id.clone(),
         tabs: vec![tab],
+        tab_groups: Vec::new(),
+        pin_tabs: BTreeMap::new(),
         spaces: vec![personal_space()],
         active_space_id: PERSONAL_SPACE_ID.into(),
         folders: Vec::new(),
@@ -138,6 +140,7 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
         downloads: Vec::new(),
         favicons: Default::default(),
         left_at: None,
+        link_routes: BTreeMap::new(),
         preferences,
     }
 }
@@ -581,6 +584,32 @@ pub enum Action {
         beside: String,
         after: bool,
     },
+    GroupTabs {
+        ids: Vec<String>,
+        group_id: String,
+        title: String,
+        color: SpaceColor,
+        collapsed: bool,
+    },
+    UngroupTabs {
+        ids: Vec<String>,
+    },
+    MoveTabs {
+        ids: Vec<String>,
+        space_id: String,
+    },
+    PinTabs {
+        ids: Vec<String>,
+        pin_ids: Vec<String>,
+        kind: PinKind,
+        folder_id: Option<String>,
+        beside: Option<String>,
+        after: bool,
+    },
+    BindPin {
+        id: String,
+        tab_id: String,
+    },
     MoveTab {
         id: String,
         space_id: String,
@@ -747,6 +776,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             next.tabs.push(tab.clone());
             if !background {
+                next.active_space_id.clone_from(&tab.space_id);
                 next.active_tab_id = tab.id.clone();
                 next.active_tab_ids
                     .insert(tab.space_id.clone(), tab.id.clone());
@@ -1156,6 +1186,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 return None;
             }
             next.spaces.retain(|space| &space.id != id);
+            next.link_routes.retain(|_, target| target != id);
             // The space before it in the bar takes the screen, as the desktop's does.
             let active_space_id = if &data.active_space_id == id {
                 next.spaces[index.saturating_sub(1)].id.clone()
@@ -1275,16 +1306,37 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
         }
 
+        Action::GroupTabs { .. }
+        | Action::UngroupTabs { .. }
+        | Action::MoveTabs { .. }
+        | Action::PinTabs { .. }
+        | Action::BindPin { .. } => super::grid::apply(&mut next, action)?,
+
         Action::ReorderTab { id, beside, after } => {
             let from = next
                 .tabs
                 .iter()
                 .position(|tab| &tab.id == id && !tab.private)?;
             let tab = next.tabs.remove(from);
+            // A stack is a single neighbor from outside. Keep an internal reorder inside the stack.
+            let mut anchor = beside;
+            for group in &mut next.tab_groups {
+                if group.tab_ids.contains(beside) {
+                    if !group.tab_ids.contains(id) {
+                        anchor = if *after {
+                            group.tab_ids.last()?
+                        } else {
+                            group.tab_ids.first()?
+                        };
+                    }
+                } else {
+                    group.tab_ids.retain(|member| member != id);
+                }
+            }
             let beside = next
                 .tabs
                 .iter()
-                .position(|other| &other.id == beside && other.space_id == tab.space_id)?;
+                .position(|other| &other.id == anchor && other.space_id == tab.space_id)?;
             let target = beside + usize::from(*after);
             if target == from {
                 return None;
@@ -1318,6 +1370,9 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 };
             }
             for entry in next.tabs.iter_mut().filter(|entry| &entry.id == id) {
+                if entry.space_id != *space_id {
+                    entry.snapshot = None;
+                }
                 entry.space_id = space_id.clone();
                 entry.folder_id = folder_id.clone();
             }
@@ -1338,12 +1393,13 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .tabs
                 .iter()
                 .find(|entry| &entry.id == tab_id)
-                .filter(|tab| !tab.url.is_empty())?;
+                .filter(|tab| !tab.private && !tab.url.is_empty())?;
             let folder_id = valid_pin_folder(data, *kind, folder_id.as_deref());
             let same = |site: &PinnedSite| site.space_id == tab.space_id && site.url == tab.url;
             let existing = data.pinned_sites.iter().find(|site| same(site));
             next.pinned_sites.retain(|site| !same(site));
             if existing.is_some_and(|site| site.kind == *kind && site.folder_id == folder_id) {
+                super::grid::normalize(&mut next);
                 return Some(next);
             }
             next.pinned_sites.push(PinnedSite {
@@ -1782,6 +1838,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                         && !tab.url.is_empty()
                         && (tab.last_visit as f64) < cutoff
                         && !pinned.contains(tab.url.as_str())
+                        && !data.pin_tabs.values().any(|id| *id == tab.id)
                 })
                 .cloned()
                 .collect();
@@ -1794,6 +1851,24 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             next.tabs.retain(|tab| !ids.contains(tab.id.as_str()));
             next.archive = archive_tabs(&data.archive, &stale, *now);
         }
+    }
+    if matches!(
+        action,
+        Action::CloseTab { .. }
+            | Action::DeleteSpace { .. }
+            | Action::ReorderTab { .. }
+            | Action::MoveTab { .. }
+            | Action::RemovePin { .. }
+            | Action::SyncSpacePins { .. }
+            | Action::GroupTabs { .. }
+            | Action::UngroupTabs { .. }
+            | Action::MoveTabs { .. }
+            | Action::PinTabs { .. }
+            | Action::BindPin { .. }
+    ) || next.tabs.len() < data.tabs.len()
+        || next.pinned_sites.len() < data.pinned_sites.len()
+    {
+        super::grid::normalize(&mut next);
     }
     Some(next)
 }

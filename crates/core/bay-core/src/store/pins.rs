@@ -150,7 +150,15 @@ pub(super) fn folder_preview(
             .iter()
             .filter(|p| p.space_id == space && p.folder_id.as_deref() == Some(folder))
         {
-            let tab = tabs.get(pin.url.as_str()).copied();
+            let tab = data
+                .pin_tabs
+                .get(&pin.id)
+                .and_then(|id| {
+                    data.tabs
+                        .iter()
+                        .find(|t| t.id == *id && !t.private && t.space_id == space)
+                })
+                .or_else(|| tabs.get(pin.url.as_str()).copied());
             if let Some(tab) = tab {
                 represented.insert(&tab.id);
             }

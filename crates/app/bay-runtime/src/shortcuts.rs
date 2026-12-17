@@ -644,3 +644,37 @@ fn plugin_recovery_cannot_become_a_menu_accelerator() {
         Combo::default()
     );
 }
+
+/// Match the current visual order to the active menu bindings, including the last-tab shortcut.
+pub fn tab_keys(tabs: &[String], keys: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    for (i, tab) in tabs.iter().take(8).enumerate() {
+        if let Some(key) = keys.get(&format!("selectTab|{}", i + 1)) {
+            result.insert(tab.clone(), key.clone());
+        }
+    }
+    if let (Some(tab), Some(key)) = (tabs.last(), keys.get("selectLastTab")) {
+        result.entry(tab.clone()).or_insert_with(|| key.clone());
+    }
+    result
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    #[test]
+    fn hints_follow_remaps_reordering_and_the_last_tab() {
+        let keys = BTreeMap::from([
+            ("selectTab|1".into(), "4".into()),
+            ("selectLastTab".into(), "9".into()),
+        ]);
+        let mut tabs = vec!["a".into(), "b".into(), "c".into()];
+        let hints = tab_keys(&tabs, &keys);
+        assert_eq!(hints["a"], "4");
+        assert!(!hints.contains_key("b"));
+        assert_eq!(hints["c"], "9");
+        tabs.reverse();
+        assert_eq!(tab_keys(&tabs, &keys)["c"], "4");
+        assert_eq!(tab_keys(&tabs[..1], &keys)["c"], "4");
+    }
+}

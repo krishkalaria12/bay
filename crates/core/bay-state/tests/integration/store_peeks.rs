@@ -97,7 +97,7 @@ fn open_as_tab_routes_a_peek_to_the_matching_space_and_its_existing_window() {
         )
         .unwrap();
     assert_eq!(b.keep_peek(&w).as_ref(), Some(&target));
-    assert!(!b.peeks.contains_key(&w));
+    assert!(!b.peeks.contains_key(&mail));
     assert_eq!(b.tabs[&id].space_id, work);
     assert_eq!(b.tabs[&id].window_id, target);
     assert_eq!(b.tabs[&id].peek_of, None);
@@ -156,7 +156,7 @@ fn an_explicit_peek_split_stays_beside_its_opener_while_open_as_tab_honours_litt
             .open_peek(&mail, "https://news.com/story", None, None)
             .unwrap();
         let target = b.keep_peek(&w).unwrap();
-        assert!(!b.peeks.contains_key(&w));
+        assert!(!b.peeks.contains_key(&mail));
         if kind == "mostRecentSpace" {
             assert_eq!(target, w);
             assert_eq!(b.tabs[&next].space_id, b.tabs[&mail].space_id);
@@ -256,4 +256,102 @@ fn little_bay_cannot_adopt_pinned_pages_multiple_tabs_or_another_profile() {
     assert_eq!(b.tabs[&a].space_id, "default");
     assert_eq!(b.tabs[&a].window_id, w);
     assert_ne!(b.active_tab_id(&other, None).as_ref(), Some(&a));
+}
+
+#[test]
+fn independent_parent_previews_survive_switches_and_only_the_closed_parents_child_goes() {
+    let Setup {
+        mut b, w, mail, a, ..
+    } = setup();
+    let first = b
+        .open_peek(&mail, "https://one.test", None, Some((5., 17.)))
+        .unwrap();
+    b.activate(&a, Some(&w));
+    let second = b
+        .open_peek(&a, "https://two.test", None, Some((9., 24.)))
+        .unwrap();
+    for _ in 0..2 {
+        b.activate(&mail, Some(&w));
+        assert_eq!(b.shown_peek(&w).unwrap().tab_id, first);
+        assert_eq!(b.shown_peek(&w).unwrap().at, Some((5., 17.)));
+        assert!(b.parked_peek(&second));
+        assert!(!b.parked_peek(&first));
+        b.activate(&a, Some(&w));
+        assert_eq!(b.shown_peek(&w).unwrap().tab_id, second);
+        assert_eq!(b.shown_peek(&w).unwrap().at, Some((9., 24.)));
+    }
+    b.close_tab(&mail);
+    assert!(!b.tabs.contains_key(&first) && !b.peeks.contains_key(&mail));
+    assert_eq!(b.shown_peek(&w).unwrap().tab_id, second);
+    b.record_sidebar_edit(Some(&w), |b| b.close_tab(&a));
+    assert!(b.peeks.is_empty() && !b.tabs.contains_key(&second));
+    b.undo_sidebar_edit(&w);
+    assert!(b.tabs.contains_key(&a));
+    assert!(b.peeks.is_empty() && !b.tabs.contains_key(&second));
+}
+
+#[test]
+fn a_preview_follows_its_parent_to_another_window_and_releases_on_window_close() {
+    let Setup { mut b, w, a, .. } = setup();
+    b.activate(&a, Some(&w));
+    let peek = b.open_peek(&a, "https://one.test", None, None).unwrap();
+    let target = b
+        .move_tabs_to_window(std::slice::from_ref(&a), None)
+        .unwrap();
+    assert_eq!(b.tabs[&peek].window_id, target);
+    assert_eq!(b.shown_peek(&target).unwrap().tab_id, peek);
+    assert!(b.shown_peek(&w).is_none());
+    b.close_window(&target);
+    assert!(!b.tabs.contains_key(&peek));
+    assert!(b.peeks.is_empty());
+}
+
+#[test]
+fn replacing_or_keeping_a_preview_does_not_replace_another_parents_preview() {
+    let Setup {
+        mut b, w, mail, a, ..
+    } = setup();
+    let first = b.open_peek(&mail, "https://one.test", None, None).unwrap();
+    let replaced = b.open_peek(&mail, "https://new.test", None, None).unwrap();
+    assert!(!b.tabs.contains_key(&first));
+    assert!(
+        b.open_peek(&replaced, "https://nested.test", None, None)
+            .is_none()
+    );
+    b.activate(&a, Some(&w));
+    let second = b.open_peek(&a, "https://two.test", None, None).unwrap();
+    b.keep_peek(&w);
+    assert_eq!(b.active_tab_id(&w, None).unwrap(), second);
+    b.activate(&mail, Some(&w));
+    assert_eq!(b.shown_peek(&w).unwrap().tab_id, replaced);
+    b.close_peek(&w);
+    assert!(b.tabs.contains_key(&second));
+    assert!(b.peeks.is_empty());
+}
+
+#[test]
+fn a_delayed_dismissal_only_releases_the_original_child() {
+    let Setup {
+        mut b, w, mail, a, ..
+    } = setup();
+    let first = b.open_peek(&mail, "https://one.test", None, None).unwrap();
+    b.activate(&a, Some(&w));
+    let second = b.open_peek(&a, "https://two.test", None, None).unwrap();
+    b.close_peek_tab(&first);
+    assert!(!b.tabs.contains_key(&first));
+    assert_eq!(b.shown_peek(&w).unwrap().tab_id, second);
+    b.keep_peek(&w);
+    b.close_peek_tab(&second);
+    assert!(b.tabs.contains_key(&second));
+}
+
+#[test]
+fn a_parent_moved_to_a_different_profile_releases_its_preview() {
+    let Setup { mut b, w, a, .. } = setup();
+    b.activate(&a, Some(&w));
+    let child = b.open_peek(&a, "https://one.test", None, None).unwrap();
+    let work = b.create_space("Work", None, None, None, None);
+    b.move_tab_to_space(&a, &work, None);
+    assert_eq!(b.tabs[&a].space_id, work);
+    assert!(b.peeks.is_empty() && !b.tabs.contains_key(&child));
 }

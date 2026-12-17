@@ -99,6 +99,9 @@ object Engine {
   /** Deletes saved tab states whose tab ids aren't in `keep`. */
   fun pruneTabStates(context: Context, keep: List<String>) = BayEngineTabStates.prune(context, keep)
 
+  /** A tab moved to another Space must open its URL in the new profile, even if it was asleep. */
+  fun discardTabState(context: Context, key: String) = BayEngineTabStates.discard(context, key)
+
   // Downloads, images, media and voice
 
   /** Resolve a known GET before Chromium accepts the new target. */

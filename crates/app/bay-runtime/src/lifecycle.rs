@@ -73,6 +73,9 @@ pub fn keep_alive_reason(b: &Browser, id: &str) -> Option<&'static str> {
     else {
         return Some("no page");
     };
+    if tab.peek_of.is_some() {
+        return Some("live preview");
+    }
     let live = b.live.get(id);
     if live.is_some_and(|l| l.playing_audio) {
         return Some("playing audio");

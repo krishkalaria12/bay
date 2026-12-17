@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "bay/mobile/browser/bay_tab.h"
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
@@ -125,6 +126,23 @@ void BayDownloadManagerDelegate::Shutdown() {
   weak_factory_.InvalidateWeakPtrs();
   observations_.RemoveAllObservations();
   download_manager_ = nullptr;
+}
+
+// Resolve against the originating WebContents, before Chromium chooses a target asynchronously.
+// Dismissal, eviction or promotion must not turn a preview's request into a regular download.
+void BayDownloadManagerDelegate::CheckDownloadAllowed(
+    const content::WebContents::Getter& web_contents_getter,
+    const GURL& url,
+    const std::string& request_method,
+    std::optional<url::Origin> request_initiator,
+    bool from_download_cross_origin_redirect,
+    bool content_initiated,
+    const std::string& mime_type,
+    std::optional<ui::PageTransition> page_transition,
+    content::CheckDownloadAllowedCallback callback) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto* tab = BayTab::FromWebContents(web_contents_getter.Run());
+  std::move(callback).Run(tab && tab->CanDownload());
 }
 
 bool BayDownloadManagerDelegate::DetermineDownloadTarget(download::DownloadItem* item,

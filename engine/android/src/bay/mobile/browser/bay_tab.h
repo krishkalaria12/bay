@@ -66,6 +66,7 @@ class BayTab : public web_contents_delegate_android::WebContentsDelegateAndroid,
   void CaptureSnapshot(int request_id, int max_width);
   // Downloads `url` as the page would, with its cookies (BayDownloadManagerDelegate saves it).
   void Download(const GURL& url);
+  bool CanDownload();
   // Hands the page's forms to Android's autofill service, once the Java AutofillProvider exists.
   void InitializeAutofill();
   // Desktop site (BayTab.setDesktopMode), for navigations Bay starts itself (BayHttpsUpgradeThrottle).

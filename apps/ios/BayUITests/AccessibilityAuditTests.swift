@@ -85,6 +85,25 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertFalse(app.buttons["suggestion-2"].exists)
   }
 
+  func testSiteLinkRoute() throws {
+    try openPage()
+    func tap(_ id: String) throws {
+      let button = app.buttons[id]
+      guard button.waitForExistence(timeout: 8) else { XCTFail("Missing " + id); return }
+      button.tap()
+    }
+    try tap("bar-more")
+    try tap("page-site-settings")
+    try tap("site-routes")
+    try tap("route-space-personal")
+    try tap("site-routes")
+    let remove = app.buttons["route-remove-example.com"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 5))
+    remove.tap()
+    XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["route-current"].exists)
+  }
+
   func testEditingAddressRestoresSiteControlsOnClear() throws {
     try openPage()
     app.buttons["bar-more"].tap()
@@ -149,11 +168,31 @@ final class AccessibilityAuditTests: XCTestCase {
     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     let saved = app.staticTexts["Draft kept"].firstMatch
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    // Keep two children in the same Space. The second preview has an empty form.
+    app.buttons["link-show-tabs"].tap()
+    XCTAssertTrue(app.buttons["tab-switcher-settings"].waitForExistence(timeout: 5))
+    app.buttons["bar-search"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("http://127.0.0.1:\(port.rawValue)/second\n")
+    XCTAssertTrue(link.waitForExistence(timeout: 15))
+    link.press(forDuration: 0.9)
+    XCTAssertTrue(fill.waitForExistence(timeout: 10))
+    for action in ["tab-trail-back", "tab-trail-forward", "tab-trail-back"] {
+      app.buttons["link-show-tabs"].tap()
+      XCTAssertTrue(app.buttons["recent-tabs"].waitForExistence(timeout: 5))
+      app.buttons["recent-tabs"].tap()
+      XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5))
+      app.buttons[action].tap()
+      let expected = action == "tab-trail-forward" ? fill : saved
+      XCTAssertTrue(expected.waitForExistence(timeout: 10))
+      XCTAssertTrue(expected.isHittable)
+      XCTAssertEqual(fixture.requestCount, 3)
+    }
     app.buttons["link-open-tab"].tap()
     XCTAssertTrue(app.buttons["link-close"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
     XCTAssertTrue(saved.isHittable)
-    XCTAssertEqual(fixture.requestCount, 2, "Dismissing and previewing again load once each. Promotion must not reload.")
+    XCTAssertEqual(fixture.requestCount, 3, "Returning to a preview and promoting it must not reload.")
 
     // The same origin must start clean in private, then share its private store with the preview.
     app.buttons["bar-search"].tap()
@@ -162,13 +201,13 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["private-notice"].waitForExistence(timeout: 5))
     field.typeText("http://127.0.0.1:\(port.rawValue)/private\n")
     let privateLink = app.links["Private fixture"].firstMatch
-    XCTAssertTrue(privateLink.waitForExistence(timeout: 10))
+    XCTAssertTrue(privateLink.waitForExistence(timeout: 20))
     privateLink.press(forDuration: 0.9)
     XCTAssertTrue(app.buttons["Private draft"].firstMatch.waitForExistence(timeout: 10))
     app.buttons["link-open-background"].tap()
     XCTAssertTrue(app.buttons["link-close"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(privateLink.isHittable)
-    XCTAssertEqual(fixture.requestCount, 3)
+    XCTAssertEqual(fixture.requestCount, 4)
   }
 
   func testFindWholeWords() throws {
@@ -434,5 +473,169 @@ private final class PreviewFixture: @unchecked Sendable {
         connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
       }
     }
+  }
+}
+
+extension AccessibilityAuditTests {
+  /// A fresh Space gives stable grid positions even with existing tabs, pins or groups in Personal.
+  private func openGrid(_ count: Int) throws {
+    app.launchArguments += ["-AppleLanguages", "(en)"]
+    try startPage()
+    app.buttons["bar-tabs"].tap()
+    XCTAssertTrue(app.buttons["bar-new-space"].waitForExistence(timeout: 5))
+    app.buttons["bar-new-space"].tap()
+    let field = app.textFields["address-input"]
+    for index in 0..<count {
+      app.buttons["bar-search"].tap()
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.typeText("https://example.com/?grid-\(index)\n")
+      XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 10))
+      app.buttons["bar-tabs"].tap()
+      XCTAssertTrue(app.buttons["tab-card-\(index)"].waitForExistence(timeout: 8))
+    }
+  }
+
+  func testTabSelectionGroupAndUndo() throws {
+    try openGrid(3)
+    let first = app.buttons["tab-card-0"]
+    let third = app.buttons["tab-card-2"]
+    app.buttons["tab-select"].tap()
+    first.tap()
+    app.buttons["tab-select-cancel"].tap()
+    XCTAssertTrue(third.isSelected)
+    app.buttons["tab-select"].tap()
+    third.tap()
+    first.tap()
+    XCTAssertTrue(first.isSelected && third.isSelected)
+    XCTAssertFalse(app.buttons["tab-card-1"].isSelected)
+    app.buttons["tab-select-actions"].tap()
+    let create = app.buttons["tab-selection-group"]
+    XCTAssertTrue(create.waitForExistence(timeout: 5))
+    create.tap()
+    let name = app.textFields["tab-group-name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 5))
+    name.tap()
+    name.typeText("Reading")
+    app.buttons["tab-group-color-violet"].tap()
+    app.buttons["tab-group-save"].tap()
+    let stack = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-group-menu-'")).firstMatch
+    XCTAssertTrue(stack.waitForExistence(timeout: 5))
+    XCTAssertTrue(stack.label.contains("Reading"))
+    let id = stack.identifier
+    stack.tap()
+    app.buttons["tab-selection-archive"].tap()
+    XCTAssertTrue(stack.waitForNonExistence(timeout: 4))
+    let undo = app.buttons["toast-action"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 4))
+    undo.tap()
+    XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 4))
+    let toggle = app.buttons[id.replacingOccurrences(of: "tab-group-menu-", with: "tab-group-")]
+    toggle.tap()
+    XCTAssertTrue(third.waitForExistence(timeout: 4))
+    XCTAssertTrue(first.exists)
+  }
+
+  func testTabBatchMoveAndUndo() throws {
+    try openGrid(3)
+    let heading = app.buttons["tab-switcher-icon"]
+    let source = heading.label
+    let third = app.buttons["tab-card-2"]
+    app.buttons["tab-select"].tap()
+    third.tap()
+    app.buttons["tab-card-0"].tap()
+    app.buttons["tab-select-actions"].tap()
+    app.buttons["tab-selection-move"].tap()
+    // UIKit exposes these nested menu items by their spoken labels.
+    app.buttons["Personal"].tap()
+    let warning = app.alerts.firstMatch
+    XCTAssertTrue(warning.waitForExistence(timeout: 5))
+    XCTAssertTrue(warning.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Personal'")).firstMatch.exists)
+    // UIKit mirrors the action on a nested button inside the alert.
+    warning.buttons["tab-move-confirm"].firstMatch.tap()
+    let undo = app.buttons["toast-action"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
+    XCTAssertTrue(heading.label.contains("Personal"))
+    undo.tap()
+    let back = NSPredicate(format: "label == %@", source)
+    wait(for: [expectation(for: back, evaluatedWith: heading)], timeout: 5)
+    XCTAssertTrue(third.waitForExistence(timeout: 5))
+    XCTAssertTrue(third.isSelected)
+    XCTAssertFalse(app.buttons["tab-card-0"].isSelected)
+    XCTAssertFalse(app.buttons["tab-card-1"].isSelected)
+    XCTAssertFalse(app.buttons["tab-card-3"].exists)
+  }
+
+  func testTabDropToPinsAndUndo() throws {
+    try openGrid(2)
+    let card = app.buttons["tab-card-1"]
+    let heading = app.staticTexts["tab-switcher-count"]
+    let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let target = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.7, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.2)
+    let pin = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-pinned-' AND identifier != 'tab-pinned-new-folder'")).firstMatch
+    XCTAssertTrue(pin.waitForExistence(timeout: 5))
+    XCTAssertFalse(card.exists)
+    app.buttons["toast-action"].tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    XCTAssertFalse(pin.exists)
+  }
+}
+
+extension AccessibilityAuditTests {
+  func testPinResumesDeepPageUntilHomeConfirmed() throws {
+    try openGrid(1)
+    app.buttons["tab-select"].tap()
+    app.buttons["tab-card-0"].tap()
+    app.buttons["tab-select-actions"].tap()
+    app.buttons["tab-selection-pin"].tap()
+    app.buttons["Pin at end"].tap()
+    let pin = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-pinned-' AND identifier != 'tab-pinned-new-folder'")).firstMatch
+    XCTAssertTrue(pin.waitForExistence(timeout: 5))
+    pin.tap()
+    let more = app.buttons["bar-more"]
+    XCTAssertTrue(more.waitForExistence(timeout: 5))
+    more.tap()
+    app.buttons["page-menu-url"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    app.buttons["clear-address"].tap()
+    field.typeText("https://example.org/deep\n")
+    let search = app.buttons["bar-search"]
+    let deep = NSPredicate(format: "label CONTAINS 'example.org'")
+    wait(for: [expectation(for: deep, evaluatedWith: search)], timeout: 12)
+    app.buttons["bar-tabs"].tap()
+    XCTAssertTrue(pin.waitForExistence(timeout: 5))
+    pin.tap()
+    wait(for: [expectation(for: deep, evaluatedWith: search)], timeout: 5)
+    app.buttons["bar-tabs"].tap()
+    XCTAssertTrue(pin.waitForExistence(timeout: 5))
+    pin.press(forDuration: 0.7)
+    app.buttons["Return to saved address"].firstMatch.tap()
+    let confirm = app.alerts.buttons["pin-home-confirm"].firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    confirm.tap()
+    let home = NSPredicate(format: "label CONTAINS 'example.com'")
+    wait(for: [expectation(for: home, evaluatedWith: search)], timeout: 12)
+  }
+}
+
+extension AccessibilityAuditTests {
+  func testSpaceOverviewCancelsMoveAndOpensOriginalTab() throws {
+    try openGrid(1)
+    app.buttons["space-overview-open"].tap()
+    let move = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-move-'")).firstMatch
+    XCTAssertTrue(move.waitForExistence(timeout: 8))
+    let id = move.identifier.replacingOccurrences(of: "overview-move-", with: "overview-tab-")
+    move.tap()
+    let destination = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-target-'")).firstMatch
+    XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    destination.tap()
+    let cancel = app.buttons["overview-cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+    cancel.tap()
+    app.buttons["space-overview-back"].tap()
+    XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5))
+    app.buttons[id].tap()
+    XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 5))
   }
 }

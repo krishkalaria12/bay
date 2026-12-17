@@ -160,7 +160,7 @@ impl Pages {
         self.facts.entry(tab_id.to_owned()).or_default()
     }
 
-    /// The pages the store wants, by tab: each window's tabs that want a page, and the peek it shows. Only windows that
+    /// The pages the store wants, by tab: each window's tabs that want a page, and their live preview children. Only windows that
     /// are `ready` (on screen) get pages; a tab bound for one that isn't yet waits, its page parked.
     fn wanted<'a>(
         &self,
@@ -182,9 +182,14 @@ impl Pages {
             .filter(|id| ready(id))
             .collect();
         // Every list once: a tab's window is its own, and only its window's tabs are in its lists.
-        let peeks = on_screen
-            .iter()
-            .filter_map(|id| Some((b.shown_peek(id)?.tab_id.as_str(), *id)));
+        // Keep the view mounted when the opener leaves the foreground. A second navigation
+        // could lose a POST, form state, or a scrolled position. Lifecycle controls visibility.
+        let peeks = b.peeks.values().filter_map(|peek| {
+            let window = b.tabs.get(&peek.from_id)?.window_id.as_str();
+            on_screen
+                .contains(window)
+                .then_some((peek.tab_id.as_str(), window))
+        });
         let listed = b.tab_lists.values().flatten().filter_map(|id| {
             let window = b.tabs.get(id)?.window_id.as_str();
             on_screen.contains(window).then_some((id.as_str(), window))
@@ -993,6 +998,23 @@ pub fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
     let Some(w) = b.windows.get(&from.window_id).cloned() else {
         return;
     };
+    // An explicit Space rule wins over implicit Peek. Never transfer an opener relationship or
+    // adopt a live page across Spaces. Popup login flows retain their original session.
+    if matches!(disposition.as_str(), "foreground" | "background")
+        && let Some(space_id) = crate::little_bay::new_tab_space(b, &w.id, &url)
+        && space_id != from.space_id
+    {
+        b.new_tab(
+            &w.id,
+            NewTab {
+                space_id: Some(space_id),
+                background: disposition == "background",
+                url: Some(url),
+                ..Default::default()
+            },
+        );
+        return;
+    }
     let new_tab = |background: bool| NewTab {
         url: Some(url.clone()),
         adopt_id: adopt_id.clone(),

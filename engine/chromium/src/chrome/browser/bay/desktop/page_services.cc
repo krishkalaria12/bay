@@ -36,6 +36,7 @@
 #include "base/time/time.h"
 #include "bay/core/nn_devtools_call.h"
 #include "bay/core/nn_page_picture.h"
+#include "bay/core/nn_preview_media.h"
 #include "bay/core/nn_page_security.h"
 #include "bay/core/nn_page_channel.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -690,6 +691,8 @@ bool DispatchPageMethod(content::WebContents* contents,
     }
     if (command == "exitPictureInPicture")
       session->ExitPictureInPicture();
+    else if (action == "parkPreview")
+      nncore::ParkPreview(contents);
     else if (action == "play")
       session->Resume(SuspendType::kUI);
     else if (action == "pause")

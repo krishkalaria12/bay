@@ -142,6 +142,17 @@ pub fn render(
                                 ),
                         ),
                 )
+                .when_some(view.sidebar.hints.spaces.get(id), |cell, key| {
+                    cell.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(super::hints::badge(key, theme)),
+                    )
+                })
                 .into_any_element();
             (lifted, cell)
         })

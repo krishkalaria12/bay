@@ -21,6 +21,7 @@ pub mod scope_suggest;
 pub mod search_field;
 pub mod search_history;
 pub mod site_search;
+pub mod space_routes;
 pub mod suggest;
 pub mod url;
 

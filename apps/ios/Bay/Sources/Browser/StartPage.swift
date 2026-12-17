@@ -7,7 +7,7 @@ struct StartPage: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   let onOpen: (String) -> Void
-  let onUnpin: (PinnedSite) -> Void
+  @ObservedObject var browser: BrowserModel
 
   private static let pinCount = 8
   private static let columns = 4
@@ -36,6 +36,7 @@ struct StartPage: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("start-page")
+    .modifier(PinHomeConfirmation(browser: browser))
   }
 
   /// The latest page of each site that isn't pinned, newest first.
@@ -86,13 +87,22 @@ struct StartPage: View {
           BayText(name, variant: .caption).lineLimit(1).frame(width: Self.pinTile + columnGap - Space.xs)
         }
         .contentShape(Rectangle())
-        .onTapGesture { onOpen(site.url) }
-        .onLongPressGesture { onUnpin(site) }
+        .onTapGesture { browser.openPin(site) }
+        .contextMenu {
+          if browser.canReturnHome(site) {
+            Button(strings.t("tabGroup.home")) { browser.returnPin = site }
+              .accessibilityIdentifier("pin-home-\(site.id)")
+          }
+          Button(strings.t("pin.unpin"), role: .destructive) { browser.unpin(site) }
+            .accessibilityIdentifier("start-unpin-\(index)")
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(verbatim: strings.t("start.openSite", ["name": badge?.spoken(name, strings) ?? name])))
-        .accessibilityHint(Text(verbatim: strings.t("start.longPressToUnpin")))
-        .accessibilityAction { onOpen(site.url) }
+        .accessibilityHint(Text(verbatim: strings.t("pin.holdHint")))
+        .accessibilityAction { browser.openPin(site) }
+        .accessibilityAction(named: Text(verbatim: strings.t("pin.unpin"))) { browser.unpin(site) }
+        .modifier(PinHomeAction(browser: browser, pin: site))
         .accessibilityIdentifier("start-pin-\(index)")
       }
     }

@@ -1,31 +1,28 @@
 package bay.app.browser
 
-import android.net.Uri
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,65 +33,63 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.toSize
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.zIndex
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
 import bay.app.Strings
 import bay.core.BrowserSpace
 import bay.core.BrowserTab
 import bay.core.PinKind
-import bay.core.PinnedSite
 import bay.core.SpaceColor
+import bay.core.TabGroup
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -110,6 +105,8 @@ import bay.design.overWallpaper
 import bay.design.pressFeedback
 import bay.design.style
 import kotlin.math.abs
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** A space's colour: its glyph, its dot in the bar and the wash at the top of its page. */
@@ -175,7 +172,20 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
     val tabs = browser.switcherTabs
     val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }
     val rows = app.pins.filter { it.kind == PinKind.ROW }
-    val activeUrl = browser.activeTab?.url
+    val organizer = browser.organizer
+    val selecting = organizer.selecting
+    val direction = LocalLayoutDirection.current
+    val drop = remember(app.activeSpaceId, direction) { TabDrop(browser, direction) }
+    val grouped = remember(app.tabGroups) { app.tabGroups.flatMap { group -> group.tabIds.map { it to group } }.toMap() }
+    val selectable = tabs.filter { it.organizable }.map { it.id }
+    val draggingRegular = (drop.source as? Landing.Card)?.let { source -> source.id in selectable } == true
+    DisposableEffect(drop) {
+        onDispose {
+            drop.clear()
+            organizer.cancel()
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = selecting && organizer.task == null) { organizer.cancel() }
     // A folder name being typed in the Pinned section.
     var naming by remember { mutableStateOf<FolderNaming?>(null) }
     // How far the space has been pulled sideways, following the finger; the next space comes in from that side.
@@ -208,12 +218,13 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
     val pulling = incoming?.id
     LaunchedEffect(pulling, cardPixels) {
         if (pulling == null || cardPixels == 0) return@LaunchedEffect
-        val pinned = app.store.pinnedSites(pulling).mapTo(HashSet()) { it.url }
-        app.store.spaceTabs(pulling).filter { it.url.isEmpty() || it.url !in pinned }.forEach { preloadFileImage(it.snapshot, cardPixels) }
+        val pinned = app.store.pinTabs(pulling).values.toHashSet()
+        app.store.spaceTabs(pulling).filter { !it.private && it.id !in pinned }.forEach { preloadFileImage(it.snapshot, cardPixels) }
     }
     Box(
         Modifier.fillMaxSize().testTag("tab-switcher").onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(app.spaces.size, app.activeSpaceId) {
+            .pointerInput(app.spaces.size, app.activeSpaceId, selecting) {
+            if (selecting) return@pointerInput
             detectHorizontalDragGestures(
                 onDragEnd = {
                     val at = app.spaces.indexOfFirst { it.id == app.activeSpaceId }
@@ -288,6 +299,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
             // Places from an earlier opening are stale: the cards report theirs again as they're laid out.
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
+            var window by remember { mutableStateOf(Rect.Zero) }
             val clearOfBar = with(LocalDensity.current) { (52.dp + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
             var lastGrid by remember(app.activeSpaceId) { mutableStateOf<Pair<Int, String?>?>(null) }
             LaunchedEffect(app.activeSpaceId, tabs.size) {
@@ -301,7 +313,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                 // Preserve the viewport when a middle card returns. A last row may be under the bar.
                 if (before != null && (tabs.size <= before.first || last == before.second)) return@LaunchedEffect
                 val reveal = if (before == null) app.activeTabId else last ?: return@LaunchedEffect
-                if (tabs.none { it.id == reveal }) return@LaunchedEffect
+                if (tabs.none { it.id == reveal } || grouped[reveal]?.collapsed == true) return@LaunchedEffect
                 val card = snapshotFlow { browser.cardFrames[reveal]?.takeIf { viewport.height > 0f } }.filterNotNull().first()
                 val past = card.bottom - (viewport.bottom - clearOfBar)
                 if (past <= 0f) return@LaunchedEffect
@@ -309,11 +321,19 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                 if (before == null) scroll.scrollTo(target) else scroll.animateScrollTo(target, tween(200))
             }
             Column(
-                Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot() }
+                Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot(); window = it.boundsInWindow() }
                     .verticalScroll(scroll).padding(horizontal = Space.gutter).padding(top = Space.sm, bottom = 52.dp + Space.xxl),
                 verticalArrangement = Arrangement.spacedBy(Space.lg),
             ) {
-                if (space != null) {
+                if (selecting) {
+                    val all = organizer.picked.orEmpty().containsAll(selectable)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        bay.design.PillButton(strings.t(if (all) "tabGroup.none" else "tabGroup.all"), Modifier.testTag("tab-selection-all"), compact = true) {
+                            organizer.begin(if (all) emptyList() else selectable)
+                        }
+                        BayText(strings.t("tabGroup.selected", mapOf("count" to "${organizer.selection.size}")), weight = FontWeight.SemiBold)
+                    }
+                } else if (space != null) {
                     val name = spaceName(space, strings)
                     Row(Modifier.heightIn(min = 44.dp), horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
                         Row(
@@ -324,6 +344,12 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                             SpaceGlyph(space, name, 30.dp)
                             BayText(name, Modifier.testTag("tab-switcher-space").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
                         }
+                        Box(
+                            Modifier.size(40.dp).testTag("space-overview-open").pressFeedback { browser.showSpaceOverview() }
+                                .clearAndSetSemantics { contentDescription = strings.t("spaces.overview"); role = Role.Button }
+                                .background(Theme.colors.fill, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { BayIconView(BayIcon.UNFOLD, size = IconSize.small, color = Theme.colors.muted) }
                         if (browser.recentChoices.isNotEmpty() || app.store.canJumpTab(false) || app.store.canJumpTab(true)) {
                             RecentMenu(browser, strings)
                         }
@@ -336,10 +362,10 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                         ) { BayIconView(BayIcon.SETTINGS, size = IconSize.small, color = Theme.colors.muted) }
                     }
                 }
-                if (essentials.isNotEmpty()) {
+                if (!selecting && essentials.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(GAP), verticalArrangement = Arrangement.spacedBy(GAP), maxItemsInEachRow = ESSENTIAL_COLUMNS) {
-                        essentials.forEachIndexed { index, pin ->
-                            val active = pin.url == activeUrl
+                        essentials.forEachIndexed { index, pin -> key(pin.id) {
+                            val active = app.pinTabs[pin.id] == app.activeTabId
                             val badge = app.pinBadges[pin.id]
                             val name = (badge?.title ?: pin.title).ifEmpty { displayUrl(pin.url) }
                             var menu by remember(pin.id) { mutableStateOf(false) }
@@ -351,15 +377,14 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                                         role = Role.Button
                                         onClick { browser.openPin(pin); true }
                                         selected = active
-                                        customActions = listOf(
-                                            androidx.compose.ui.semantics.CustomAccessibilityAction(badge.toggleLabel(strings)) { browser.toggleBadge(pin); true },
-                                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(pin); true },
+                                        customActions = listOfNotNull(
+                                            CustomAccessibilityAction(strings.t("tabGroup.menu")) { menu = true; true },
+                                            if (browser.awayFromHome(pin)) CustomAccessibilityAction(strings.t("tabGroup.home")) { browser.returnPinHome(pin); true } else null,
+                                            CustomAccessibilityAction(badge.toggleLabel(strings)) { browser.toggleBadge(pin); true },
+                                            CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(pin); true },
                                         )
                                     }
-                                    .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = {
-                                        Haptics.tick(view)
-                                        menu = true
-                                    }) { browser.openPin(pin) }
+                                    .carry(drop, Landing.Pin(pin.id, true), tap = { browser.openPin(pin) }, hold = { menu = true })
                                     .background(Theme.colors.fill, RoundedCornerShape(Radius.tile))
                                     .border(2.dp, if (active) Theme.colors.accent else Color.Transparent, RoundedCornerShape(Radius.tile)),
                                 contentAlignment = Alignment.Center,
@@ -368,17 +393,18 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                                 PinUnread(badge, Modifier.align(Alignment.TopEnd).padding(5.dp))
                                 if (menu) {
                                     HoldMenu(onDismiss = { menu = false }) {
-                                        MenuChoice(strings.t("pin.makeRow")) { menu = false; browser.movePin(pin, PinKind.ROW, null) }
+                                        PinHomeChoice(browser, pin, strings) { menu = false }
+                                        PinPositionChoices(browser, pin, strings) { menu = false }
                                         MenuChoice(badge.toggleLabel(strings)) { menu = false; browser.toggleBadge(pin) }
                                         MenuChoice(strings.t("pin.unpin"), destructive = true) { menu = false; browser.unpin(pin) }
                                     }
                                 }
                             }
-                        }
+                        } }
                     }
                 }
-                if (rows.isNotEmpty() || app.folders.isNotEmpty() || naming != null) {
-                    PinnedSection(browser, strings, rows, activeUrl, naming, { naming = it }) { folder ->
+                if (!selecting && (rows.isNotEmpty() || app.folders.isNotEmpty() || naming != null)) {
+                    PinnedSection(browser, strings, rows, drop, naming, { naming = it }) { folder ->
                         onPreview(FolderPreview(
                             folder.id, folder.name,
                             onRename = { naming = FolderNaming.Rename(folder.id) },
@@ -387,7 +413,15 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                         ))
                     }
                 }
-                if (tabs.isNotEmpty() || (essentials.isEmpty() && rows.isEmpty())) {
+                if (drop.source is Landing.Pin || (draggingRegular && rows.isEmpty() && app.folders.isEmpty())) {
+                    val unpin = drop.source is Landing.Pin
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(if (unpin) "tab-pin-unpin" else "tab-pin-drop")
+                            .landing(drop, if (unpin) Landing.Unpin else Landing.Pinned)
+                            .background(Theme.colors.fill, RoundedCornerShape(Radius.control)),
+                        contentAlignment = Alignment.Center,
+                    ) { BayText(strings.t(if (unpin) "tabGroup.unpin" else "tabGroup.drop"), variant = TextVariant.CALLOUT) }
+                } else if (!selecting && (tabs.isNotEmpty() || (essentials.isEmpty() && rows.isEmpty()))) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
                         BayText(
                             if (tabs.size == 1) strings.t("tabs.one") else strings.t("tabs.count", mapOf("count" to "${tabs.size}")),
@@ -397,6 +431,13 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                             color = Theme.colors.overWallpaper,
                         )
                         Box(Modifier.weight(1f).height(1.dp).background(Theme.colors.foreground.copy(alpha = 0.1f)))
+                        if (selectable.isNotEmpty()) {
+                            BayText(
+                                strings.t("tabGroup.select"),
+                                Modifier.testTag("tab-select").pressFeedback { organizer.begin() }.padding(vertical = Space.md),
+                                variant = TextVariant.CALLOUT, weight = FontWeight.SemiBold, color = Theme.colors.overWallpaper,
+                            )
+                        }
                         if (tabs.size > 1) {
                             BayText(
                                 strings.t("tabs.clear"),
@@ -405,7 +446,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                                     .pressFeedback {
                                         Haptics.tick(view)
                                         browser.archiveAll()
-                                    },
+                                    }.padding(vertical = Space.md),
                                 variant = TextVariant.FOOTNOTE,
                                 weight = FontWeight.Medium,
                                 color = Theme.colors.overWallpaper,
@@ -423,16 +464,23 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                         maxItemsInEachRow = COLUMNS,
                     ) {
                         tabs.forEachIndexed { index, tab ->
-                            androidx.compose.runtime.key(tab.id) {
+                            val group = grouped[tab.id]
+                            if (group != null && group.tabIds.first() == tab.id) {
+                                key("group", group.id) {
+                                    GroupStack(browser, strings, group, drop, Modifier.width(inner).animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }))
+                                }
+                            }
+                            if (group?.collapsed != true) key(tab.id) {
                                 TabCard(
                                     browser, strings, tab, index, tabs.size, cardWidth, tab.id == app.activeTabId,
-                                    Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }),
+                                    drop, group, Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }),
                                 )
                             }
                         }
                     }
                 }
             }
+            CardCarryOverlay(drop, scroll, window, clearOfBar, strings)
         }
     }
 }
@@ -524,7 +572,8 @@ private fun ReadingMenu(browser: BrowserModel, strings: Strings) {
  */
 @Composable
 private fun TabCard(
-    browser: BrowserModel, strings: Strings, tab: BrowserTab, index: Int, count: Int, width: Dp, active: Boolean, modifier: Modifier,
+    browser: BrowserModel, strings: Strings, tab: BrowserTab, index: Int, count: Int, width: Dp, active: Boolean,
+    drop: TabDrop, group: TabGroup?, modifier: Modifier,
 ) {
     val app = browser.app
     val view = LocalView.current
@@ -533,11 +582,10 @@ private fun TabCard(
     val swipe = remember { Animatable(0f) }
     // Where the card sits on screen, so the page can grow out of it.
     var frame by remember { mutableStateOf(Rect.Zero) }
-    // Held and moved: the card follows the finger, to a space in the bar below.
-    var carried by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
-    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    val dropping = carried != null && browser.cardDropSpace != null
-    val shrink by androidx.compose.animation.core.animateFloatAsState(if (carried == null) 1f else if (dropping) 0.6f else 0.9f, label = "carry")
+    val organizer = browser.organizer
+    val selecting = organizer.selecting
+    val marked = if (selecting) tab.id in organizer.picked.orEmpty() else active
+    val tint = if (selecting || group == null) Theme.colors.accent else spaceColor(group.color)
     val height = width * CARD_RATIO
     val percent = remember(tab, browser.readingRevision) { browser.readingPercent(tab) }
     val title = tab.title.ifEmpty { if (tab.url.isEmpty()) strings.t("tabs.newTab") else displayUrl(tab.url) }
@@ -546,6 +594,13 @@ private fun TabCard(
     val exit = remember { Animatable(0f) }
     var dismissing by remember { mutableStateOf(false) }
     var exitTravel by remember { mutableFloatStateOf(0f) }
+
+    fun choose() {
+        if (dismissing) return
+        if (!selecting) browser.pick(tab, frame)
+        else if (tab.organizable) organizer.toggle(listOf(tab.id))
+        else if (tab.private) browser.showToast(strings.t("tabGroup.private"))
+    }
 
     fun dismiss(archive: Boolean, target: Float = 0f, velocity: Float = 0f) {
         if (dismissing) return
@@ -570,11 +625,12 @@ private fun TabCard(
     }
     DisposableEffect(tab.id) { onDispose { browser.cardFrames.remove(tab.id) } }
     Column(
-        modifier.width(width).zIndex(if (carried != null || dismissing || swipe.value != 0f) 1f else 0f)
+        modifier.width(width).zIndex(if (dismissing || swipe.value != 0f) 1f else 0f)
             // Before the layer that moves the card, so the finger is followed in screen terms, not the moving card's.
             // Started on a card, a sideways drag is the card's, not the space's (TabSwitcher's own drag): thrown far
             // enough, or flicked, it goes off that side, left to the archive and right closed; short of that it comes back.
-            .pointerInput(tab.id) {
+            .pointerInput(tab.id, selecting) {
+                if (selecting) return@pointerInput
                 val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 var distance = 0f
                 detectHorizontalDragGestures(
@@ -604,13 +660,12 @@ private fun TabCard(
                 )
             }
             .graphicsLayer {
-                translationX = carried?.x ?: (swipe.value + exitTravel * exit.value)
-                translationY = carried?.y ?: 0f
-                scaleX = if (exitTravel == 0f) shrink * (1f - 0.1f * exit.value) else shrink
+                translationX = swipe.value + exitTravel * exit.value
+                scaleX = if (exitTravel == 0f) 1f - 0.1f * exit.value else 1f
                 scaleY = scaleX
                 // While the page shrinks into this card, or grows out of it, the page is the card.
                 val morphing = browser.opening?.id == tab.id || browser.zoom?.tab?.id == tab.id
-                alpha = if (morphing) 0f else 1f - exit.value
+                alpha = if (morphing) 0f else if (selecting && !tab.organizable) 0.4f else 1f - exit.value
             },
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
@@ -619,17 +674,25 @@ private fun TabCard(
                 Modifier.size(width, height)
                     .testTag("tab-card-$index")
                     .clearAndSetSemantics {
-                        contentDescription = strings.t("tabs.openLabel", mapOf("title" to title))
+                        contentDescription = if (selecting) title else strings.t("tabs.openLabel", mapOf("title" to title))
                         val position = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
                         stateDescription = if (percent > 0) position + ", " + strings.t("reading.percent", mapOf("percent" to "$percent")) else position
-                        role = Role.Button
-                        selected = active
-                        onClick { if (!dismissing) browser.pick(tab, frame); true }
+                        role = if (selecting) Role.Checkbox else Role.Button
+                        if (selecting && !tab.organizable) {
+                            disabled()
+                            return@clearAndSetSemantics
+                        }
+                        selected = marked
+                        if (selecting) toggleableState = ToggleableState(marked)
+                        onClick { choose(); true }
+                        if (selecting) return@clearAndSetSemantics
                         // TalkBack can't swipe or carry a card, so each card offers the archive and the other spaces.
-                        customActions = listOf(
-                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
+                        customActions = listOfNotNull(
+                            if (tab.organizable) CustomAccessibilityAction(strings.t("tabGroup.select")) { organizer.begin(listOf(tab.id)); true } else null,
+                            if (tab.organizable) CustomAccessibilityAction(strings.t("tabGroup.menu")) { organizer.commands(listOf(tab.id)); true } else null,
+                            CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
                         ) + app.spaces.filter { it.id != tab.spaceId }.map { space ->
-                            androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings)))) {
+                            CustomAccessibilityAction(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings)))) {
                                 browser.moveTab(tab, space.id)
                                 true
                             }
@@ -639,56 +702,14 @@ private fun TabCard(
                         frame = it.boundsInRoot()
                         // Unclipped: a card scrolled out of sight still has its place, which boundsInRoot cuts to nothing.
                         browser.cardFrames[tab.id] = Rect(it.positionInRoot(), it.size.toSize())
-                        if (carried == null) origin = it.positionInWindow()
                     }
-                    // A tap opens the tab. Held and let go where it was, the card's sheet opens (pinning it, its space);
-                    // held and moved, it follows the finger, and let go over a space in the bar below, the tab moves there.
-                    .pointerInput(tab.id) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            if (dismissing) return@awaitEachGesture
-                            var cancelled = false
-                            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                waitForUpOrCancellation().also { if (it == null) cancelled = true }
-                            }
-                            when {
-                                up != null -> {
-                                    up.consume()
-                                    browser.pick(tab, frame)
-                                }
-                                cancelled -> {}
-                                else -> {
-                                    Haptics.tick(view)
-                                    val start = origin + down.position
-                                    var moved = androidx.compose.ui.geometry.Offset.Zero
-                                    drag(down.id) { change ->
-                                        moved += change.positionChange()
-                                        change.consume()
-                                        if (carried != null || moved.getDistance() > 10.dp.toPx()) {
-                                            carried = moved
-                                            if (browser.cardDragged(start + moved)) Haptics.press(view)
-                                        }
-                                    }
-                                    val target = browser.cardDropSpace
-                                    browser.cardDragged(null)
-                                    when {
-                                        carried == null -> browser.showPinMenu(tab)
-                                        target != null -> {
-                                            carried = null
-                                            browser.moveTab(tab, target)
-                                        }
-                                        else -> carried = null
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    .carry(drop, Landing.Card(tab.id), enabled = !selecting && !dismissing, tap = ::choose, hold = { browser.showPinMenu(tab) })
                     .clip(shape)
                     .background(if (tab.private) Color(0xFF171717) else Theme.colors.surface, shape)
-                    .border(if (active) 2.5.dp else 1.dp, if (active) Theme.colors.accent else Theme.colors.hairline, shape),
+                    .border(if (marked) 2.5.dp else 1.dp, if (marked) tint else Theme.colors.hairline, shape),
                 contentAlignment = Alignment.Center,
             ) {
-                val bitmap = rememberFileImage(tab.snapshot, with(LocalDensity.current) { width.roundToPx() })
+                val bitmap = rememberFileImage(tab.snapshot.takeUnless { tab.private }, with(LocalDensity.current) { width.roundToPx() })
                 when {
                     bitmap != null -> Image(bitmap, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
                     // The picture is on its way: the card's own surface until it lands.
@@ -705,7 +726,9 @@ private fun TabCard(
                         .height(3.dp).background(Theme.colors.accent, CircleShape))
                 }
             }
-            Box(
+            if (selecting && tab.organizable) {
+                SelectionCheck(marked, Modifier.align(Alignment.TopEnd).padding(Space.sm))
+            } else if (!selecting) Box(
                 Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                     .testTag("tab-close-$index")
                     .clearAndSetSemantics { contentDescription = strings.t("tabs.closeLabel", mapOf("title" to title)); role = Role.Button }
@@ -723,8 +746,103 @@ private fun TabCard(
             }
         }
         Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (group != null) Box(Modifier.size(8.dp).background(spaceColor(group.color), CircleShape))
             if (tab.url.isNotEmpty()) SiteIcon(app, tab.url, 14.dp)
             BayText(site, Modifier.weight(1f), variant = TextVariant.CAPTION, tone = TextTone.MUTED, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SelectionCheck(checked: Boolean, modifier: Modifier = Modifier, partial: Boolean = false) {
+    val colors = Theme.colors
+    val filled = checked || partial
+    Box(
+        modifier.size(25.dp).background(if (filled) colors.accentFill else colors.surface, CircleShape)
+            .border(1.dp, if (filled) colors.accentFill else colors.muted, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (filled) BayIconView(if (partial) BayIcon.MINUS else BayIcon.CHECK, size = IconSize.inline, color = colors.accentForeground)
+    }
+}
+
+/** Draw only cached previews. A folded group doesn't mount its members or change the active tab. */
+@Composable
+private fun GroupStack(browser: BrowserModel, strings: Strings, group: TabGroup, drop: TabDrop, modifier: Modifier) {
+    val organizer = browser.organizer
+    val app = browser.app
+    val tint = spaceColor(group.color)
+    val colors = Theme.colors
+    val shape = RoundedCornerShape(Radius.tile)
+    val picked = organizer.picked.orEmpty()
+    val count = group.tabIds.size
+    val marked = group.tabIds.count { it in picked }
+    val allSelected = marked == count
+    val partial = marked > 0 && !allSelected
+    val label = strings.t(if (group.collapsed) "tabGroup.expand" else "tabGroup.collapse", mapOf("name" to group.title))
+    val total = if (count == 1) strings.t("tabs.one") else strings.t("tabs.count", mapOf("count" to "$count"))
+    val menu = strings.t("tabGroup.actions", mapOf("name" to group.title))
+    Row(
+        modifier.landing(drop, Landing.Stack(group.id)).background(colors.surface, shape)
+            .background(tint.copy(alpha = 0.10f), shape)
+            .border(if (app.activeTabId in group.tabIds || allSelected) 2.dp else 1.dp, tint.copy(alpha = 0.65f), shape)
+            .padding(horizontal = Space.sm, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 52.dp).testTag("tab-group-${group.id}")
+                .clearAndSetSemantics {
+                    contentDescription = "$label, $total"
+                    role = Role.Button
+                    onClick { organizer.fold(group); true }
+                }.pressFeedback { organizer.fold(group) },
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (group.collapsed) {
+                val preview = group.tabIds.take(3).mapNotNull { id -> app.tabs.firstOrNull { it.id == id && !it.private } }
+                Box(Modifier.size(66.dp, 72.dp), contentAlignment = Alignment.CenterStart) {
+                    preview.indices.reversed().forEach { index ->
+                        val tab = preview[index]
+                        val thumb = rememberFileImage(tab.snapshot, with(LocalDensity.current) { 46.dp.roundToPx() })
+                        val card = RoundedCornerShape(Radius.control)
+                        Box(
+                            Modifier.size(46.dp, 58.dp).graphicsLayer {
+                                rotationZ = index * 5f
+                                translationX = index * 8.dp.toPx()
+                            }.clip(card).background(colors.surface).border(1.dp, tint, card),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (thumb == null) SiteIcon(app, tab.url, 20.dp)
+                            else Image(thumb, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+                        }
+                    }
+                }
+            } else Box(Modifier.size(12.dp).background(tint, CircleShape))
+            Column(Modifier.weight(1f)) {
+                BayText(group.title, variant = TextVariant.CALLOUT, weight = FontWeight.SemiBold, maxLines = 1)
+                BayText(total, variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+            }
+            BayIconView(if (group.collapsed) BayIcon.CHEVRON else BayIcon.DOWN, size = IconSize.small, color = colors.muted)
+        }
+        if (organizer.selecting) {
+            Box(
+                Modifier.size(48.dp).testTag("tab-group-select-${group.id}").pressFeedback { organizer.toggle(group.tabIds) }
+                    .clearAndSetSemantics {
+                        contentDescription = strings.t(if (allSelected) "tabGroup.none" else "tabGroup.all") + ", " + group.title
+                        role = Role.Checkbox
+                        toggleableState = if (partial) ToggleableState.Indeterminate else ToggleableState(allSelected)
+                        stateDescription = strings.t("tabGroup.selected", mapOf("count" to "$marked"))
+                    },
+                contentAlignment = Alignment.Center,
+            ) { SelectionCheck(allSelected, partial = partial) }
+        } else {
+            Box(
+                Modifier.size(48.dp).testTag("tab-group-menu-${group.id}")
+                    .pressFeedback { organizer.commands(group.tabIds, group.id) }
+                    .clearAndSetSemantics { contentDescription = menu; role = Role.Button },
+                contentAlignment = Alignment.Center,
+            ) { BayIconView(BayIcon.MORE, size = IconSize.control) }
         }
     }
 }

@@ -471,11 +471,28 @@ impl Default for BrowserPreferences {
     }
 }
 
+/// An ordered stack of regular cards. IDs are local to the store and never enter the sync chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct TabGroup {
+    pub id: String,
+    pub space_id: String,
+    pub title: String,
+    pub color: SpaceColor,
+    pub collapsed: bool,
+    pub tab_ids: Vec<String>,
+}
+
 /// The whole browsing state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserData {
     pub tabs: Vec<BrowserTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_groups: Vec<TabGroup>,
+    /// A pin keeps its saved URL while its local page navigates elsewhere.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_tabs: BTreeMap<String, String>,
     pub spaces: Vec<BrowserSpace>,
     pub active_space_id: String,
     /// The tab last active in each space; a space reopens where it was left.
@@ -490,6 +507,9 @@ pub struct BrowserData {
     /// Newest first.
     pub downloads: Vec<DownloadItem>,
     pub preferences: BrowserPreferences,
+    /// Link destination choices on this device, keyed by canonical domain.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub link_routes: BTreeMap<String, String>,
     /// Each site's icon (host without www.), oldest first: a file:// URI.
     pub favicons: IndexMap<String, String>,
     /// When Bay last went to the background.

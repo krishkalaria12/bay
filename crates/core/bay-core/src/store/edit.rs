@@ -1,11 +1,24 @@
 //! A short-lived inverse of a tab grid edit. Keep placement and the affected pin only.
 //! Navigation, titles, snapshots and unrelated collections can change while Undo is visible.
-use super::{Action, BrowserData, PinnedSite, reduce};
+use super::{Action, BrowserData, PinnedSite, grid};
+use std::collections::{HashMap, HashSet};
 
 #[derive(uniffi::Object)]
-pub struct TabEdit(Change);
+pub struct TabEdit {
+    change: Change,
+    links: grid::Links,
+}
 
 enum Change {
+    Group {
+        // Reordering a stack touches only these slots. New pages and title updates stay intact.
+        slots: Vec<(usize, String, String)>,
+    },
+    Pins {
+        before: Vec<(usize, PinnedSite)>,
+        after: Vec<(usize, PinnedSite)>,
+    },
+    MoveMany(Box<MoveMany>),
     Space(Order),
     Folder(Order),
     Tab(Order),
@@ -23,6 +36,96 @@ enum Change {
         was_selected: bool,
         replacement: Option<String>,
     },
+}
+
+/// A batch move changes only locations and possibly the two remembered selections. The global
+/// list order already preserves the original positions, including nonadjacent cards.
+struct MoveMany {
+    source: String,
+    destination: String,
+    folders: HashMap<String, Option<String>>,
+    before: [Option<String>; 2],
+    after: [Option<String>; 2],
+}
+
+impl MoveMany {
+    fn capture(data: &BrowserData, next: &BrowserData, ids: &[String], destination: &str) -> Self {
+        let moving: HashSet<_> = ids.iter().collect();
+        let tabs = data.tabs.iter().filter(|t| moving.contains(&t.id));
+        let source = tabs
+            .clone()
+            .next()
+            .expect("move validated")
+            .space_id
+            .clone();
+        let selections = |state: &BrowserData| {
+            [source.as_str(), destination].map(|space| state.active_tab_ids.get(space).cloned())
+        };
+        Self {
+            before: selections(data),
+            after: selections(next),
+            source,
+            destination: destination.into(),
+            folders: tabs
+                .map(|tab| (tab.id.clone(), tab.folder_id.clone()))
+                .collect(),
+        }
+    }
+
+    fn restore(&self, data: &mut BrowserData) -> bool {
+        if self
+            .folders
+            .values()
+            .any(|folder| !valid_location(data, &self.source, folder.as_deref()))
+            || data
+                .tabs
+                .iter()
+                .filter(|t| {
+                    self.folders.contains_key(&t.id)
+                        && !t.private
+                        && t.space_id == self.destination
+                        && t.folder_id.is_none()
+                })
+                .count()
+                != self.folders.len()
+        {
+            return false;
+        }
+        for tab in &mut data.tabs {
+            if let Some(folder) = self.folders.get(&tab.id) {
+                tab.space_id.clone_from(&self.source);
+                tab.folder_id.clone_from(folder);
+                tab.snapshot = None;
+            }
+        }
+        // Follow the visible page only if it is itself returning. Respect new choices in either Space.
+        let follows = self.folders.contains_key(&data.active_tab_id);
+        for (i, space) in [&self.source, &self.destination].into_iter().enumerate() {
+            if *space == data.active_space_id && !follows {
+                continue;
+            }
+            let current = data.active_tab_ids.get(space);
+            if current == self.after[i].as_ref()
+                || current.is_some_and(|id| self.folders.contains_key(id))
+            {
+                data.active_tab_ids.remove(space);
+                if let Some(old) = &self.before[i]
+                    && data
+                        .tabs
+                        .iter()
+                        .any(|t| t.id == *old && t.space_id == *space)
+                {
+                    data.active_tab_ids.insert(space.clone(), old.clone());
+                }
+            }
+        }
+        if follows {
+            data.active_space_id.clone_from(&self.source);
+            data.active_tab_ids
+                .insert(self.source.clone(), data.active_tab_id.clone());
+        }
+        true
+    }
 }
 
 struct Order {
@@ -72,7 +175,7 @@ fn valid_location(data: &BrowserData, space: &str, folder: Option<&str>) -> bool
 /// A reversible move temporarily selects the moved card in the destination. Plain moves
 /// retain that Space’s remembered selection, as in the original store.
 fn reduce_edit(data: &BrowserData, action: &Action) -> Option<BrowserData> {
-    let mut next = reduce(data, action)?;
+    let mut next = grid::reduce(data, action)?;
     if let Action::MoveTab { id, space_id, .. } = action
         && (&data.active_tab_id == id || data.active_tab_ids.get(space_id) == Some(id))
     {
@@ -84,7 +187,45 @@ fn reduce_edit(data: &BrowserData, action: &Action) -> Option<BrowserData> {
 impl TabEdit {
     pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<Self> {
         let next = reduce_edit(data, action)?;
+        if next == *data {
+            return None;
+        }
         let change = match action {
+            Action::GroupTabs { .. } | Action::UngroupTabs { .. } => {
+                let slots = data
+                    .tabs
+                    .iter()
+                    .zip(&next.tabs)
+                    .enumerate()
+                    .filter(|(_, (a, b))| a.id != b.id)
+                    .map(|(i, (a, b))| (i, a.id.clone(), b.id.clone()))
+                    .collect();
+                Change::Group { slots }
+            }
+            Action::MoveTabs { ids, space_id } => {
+                Change::MoveMany(Box::new(MoveMany::capture(data, &next, ids, space_id)))
+            }
+            Action::PinTabs { ids, .. } => {
+                let affected: HashSet<_> = next
+                    .pin_tabs
+                    .iter()
+                    .filter(|(_, tab)| ids.contains(tab))
+                    .map(|(pin, _)| pin)
+                    .collect();
+                let pins = |state: &BrowserData| {
+                    state
+                        .pinned_sites
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, pin)| affected.contains(&pin.id))
+                        .map(|(i, pin)| (i, pin.clone()))
+                        .collect()
+                };
+                Change::Pins {
+                    before: pins(data),
+                    after: pins(&next),
+                }
+            }
             Action::MoveFolder { id, .. } => {
                 Change::Folder(Order::new(id, &data.folders, &next.folders, |f| &f.id)?)
             }
@@ -136,12 +277,63 @@ impl TabEdit {
             }
             _ => return None,
         };
+        let links = grid::Metadata::read(data).diff(&next);
         *data = next;
-        Some(Self(change))
+        Some(Self { change, links })
     }
 
     pub(super) fn restore(&self, data: &mut BrowserData) -> bool {
-        match &self.0 {
+        let restored = self.restore_layout(data);
+        if restored {
+            self.links.restore(data);
+        }
+        restored
+    }
+
+    fn restore_layout(&self, data: &mut BrowserData) -> bool {
+        match &self.change {
+            Change::Group { slots } => {
+                if slots
+                    .iter()
+                    .any(|(i, _, id)| data.tabs.get(*i).map(|t| &t.id) != Some(id))
+                {
+                    return false;
+                }
+                let mut by_id: HashMap<_, _> = slots
+                    .iter()
+                    .map(|(i, _, id)| (id, data.tabs[*i].clone()))
+                    .collect();
+                for (i, id, _) in slots {
+                    data.tabs[*i] = by_id
+                        .remove(id)
+                        .expect("the permutation contains every original ID");
+                }
+                true
+            }
+            Change::MoveMany(movement) => movement.restore(data),
+            Change::Pins { before, after } => {
+                let changed: HashSet<_> = after.iter().map(|(_, pin)| &pin.id).collect();
+                if after
+                    .iter()
+                    .any(|(i, pin)| data.pinned_sites.get(*i) != Some(pin))
+                    || before.iter().any(|(_, pin)| {
+                        !valid_location(data, &pin.space_id, pin.folder_id.as_deref())
+                            || data.pinned_sites.iter().any(|current| {
+                                !changed.contains(&current.id)
+                                    && current.space_id == pin.space_id
+                                    && current.url == pin.url
+                            })
+                    })
+                {
+                    return false;
+                }
+                data.pinned_sites.retain(|pin| !changed.contains(&pin.id));
+                for (i, pin) in before {
+                    data.pinned_sites
+                        .insert((*i).min(data.pinned_sites.len()), pin.clone());
+                }
+                true
+            }
             Change::Space(order) => order.restore(&mut data.spaces, |s| &s.id),
             Change::Folder(order) => order.restore(&mut data.folders, |f| &f.id),
             Change::Tab(order) => order.restore(&mut data.tabs, |t| &t.id),

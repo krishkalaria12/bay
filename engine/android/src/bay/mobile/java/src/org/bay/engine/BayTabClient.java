@@ -15,6 +15,11 @@ public interface BayTabClient {
     /** The main frame failed to load. {@code code} is Chromium's net error name, such as {@code ERR_NAME_NOT_RESOLVED}. */
     void onMainFrameError(String url, String code, String description);
 
+    /** Checked against the requesting page before Chromium creates a download. */
+    default boolean canDownload() {
+        return true;
+    }
+
     /** A navigation became a download ({@link BayDownloads} follows it). {@code blank}: the tab had no page before. */
     void onDownloadStarted(String url, boolean blank);
 

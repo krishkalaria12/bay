@@ -11,17 +11,46 @@ struct LinkMenu: View {
   @ObservedObject var browser: BrowserModel
   let link: LinkPress
   @State private var resolving = false
+  @State private var choosingSpace = false
+
+  private var routeDomain: String? {
+    guard !link.image, browser.activeTab?.private == false else { return nil }
+    return linkDomain(url: link.url)
+  }
+
+  private var destinationSpace: BrowserSpace? {
+    guard routeDomain != nil, let id = app.store.spaceRoute(url: link.url, privately: false)?.spaceId,
+          id != app.activeSpaceId else { return nil }
+    return app.spaces.first { $0.id == id }
+  }
+
   /// The answer once one came: the destination, or nil when the link couldn't be reached.
   @State private var answer: String??
 
   var body: some View {
+    if choosingSpace, let domain = routeDomain {
+      SpaceRoutes(domain: domain, back: { choosingSpace = false }, close: close, open: { id in
+        open(background: false, destination: id)
+      })
+    } else {
+      menu
+    }
+  }
+
+  private var menu: some View {
     let title = strings.t("linkMenu.title")
-    PanelSheet(
+    let routed = destinationSpace.map { spaceName($0, strings) }
+
+    return PanelSheet(
       title: title, testID: "link-menu", words: strings.sheetWords(title), onClose: close,
       header: browser.preview.map { page in
         AnyView(PreviewHeader(page: page, keep: { browser.keepPreview(background: false) }, close: close))
       },
       accessory: {
+        if browser.preview != nil {
+          SheetIconButton(.tabs, label: strings.t("linkMenu.showTabs"), action: browser.showTabsFromPreview)
+            .accessibilityIdentifier("link-show-tabs")
+        }
         SheetIconButton(.close, label: strings.t("tabSheet.close"), action: close)
           .accessibilityIdentifier("link-close")
       }
@@ -51,11 +80,19 @@ struct LinkMenu: View {
           RowDivider()
           ActionRow(strings.t("linkMenu.saveImage"), testID: "link-image-save", icon: .download, action: act { browser.saveImage(link.url) })
         } else {
-          ActionRow(strings.t("linkMenu.openTab"), testID: "link-open-tab", icon: .add, action: { open(background: false) })
+          ActionRow(
+            routed.map { strings.t("routes.open", ["name": $0]) } ?? strings.t("linkMenu.openTab"),
+            testID: "link-open-tab", icon: .add, detail: routed == nil ? nil : strings.t("routes.reload"),
+            action: { open(background: false, destination: destinationSpace?.id) })
           RowDivider()
           ActionRow(
-            strings.t("linkMenu.openBackground"), testID: "link-open-background", icon: .tabs,
-            action: { open(background: true) })
+            routed.map { strings.t("routes.background", ["name": $0]) } ?? strings.t("linkMenu.openBackground"),
+            testID: "link-open-background", icon: .tabs,
+            action: { open(background: true, destination: destinationSpace?.id) })
+          if routeDomain != nil && app.spaces.count > 1 {
+            RowDivider()
+            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, chevron: true) { choosingSpace = true }
+          }
           RowDivider()
           ActionRow(strings.t("linkMenu.copyLink"), testID: "link-copy", icon: .link, action: act { browser.copy(link.url) })
           RowDivider()
@@ -85,9 +122,12 @@ struct LinkMenu: View {
     }
   }
 
-  private func open(background: Bool) {
-    guard browser.panel == .link else { return }
-    if browser.preview != nil {
+  private func open(background: Bool, destination: String? = nil) {
+    guard browser.panel == .link, let opener = browser.activeTab else { return }
+    if let destination, destination != opener.spaceId, !opener.private {
+      close()
+      browser.openPageLink(link.url, from: opener, destination: destination, background: background)
+    } else if browser.preview != nil {
       browser.keepPreview(background: background)
     } else {
       let privately = browser.activeTab?.private ?? false
@@ -128,12 +168,13 @@ struct LinkMenu: View {
 final class LinkPreview: ObservableObject {
   let parent: BrowserTab
   let view: EngineView
-  let original: String
+  let link: LinkPress
+  var original: String { link.url }
   @Published private(set) var state: NavigationState?
 
-  init(parent: BrowserTab, url: String) {
+  init(parent: BrowserTab, link: LinkPress) {
     self.parent = parent
-    original = url
+    self.link = link
     view = EngineView(isPrivate: parent.private, profile: parent.spaceId)
   }
 
@@ -161,8 +202,8 @@ final class LinkPreview: ObservableObject {
           if previous != self.address {
             self.view.desktopMode = store.siteSetting(url: self.address).desktopMode
           }
-        case .newWindow(let url, _):
-          if isWebUrl(value: url) { try? self?.view.load(url) }
+        case .newWindow(let url, _, _):
+          if self?.view.isActive == true, isWebUrl(value: url) { try? self?.view.load(url) }
         case .pageRequest(let request):
           self?.view.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
         default: break
@@ -173,9 +214,9 @@ final class LinkPreview: ObservableObject {
   }
 
   func cancel() {
+    view.parkPreview()
     view.onEvent = nil
     view.stop()
-    view.webView.pauseAllMediaPlayback(completionHandler: nil)
     view.removeFromSuperview()
   }
 }

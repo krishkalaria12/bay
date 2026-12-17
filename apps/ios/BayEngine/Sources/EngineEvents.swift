@@ -17,7 +17,7 @@ public enum EngineEvent {
   /// A site asked something and waits: answer with `EngineView.answerPageRequest`.
   case pageRequest(PageRequest)
   /// A new window (`target=_blank`, `window.open`) that becomes a real tab, in this view's own session.
-  case newWindow(url: String, isPrivate: Bool)
+  case newWindow(url: String, isPrivate: Bool, directLink: Bool)
   /// A swipe back past the tab's first page, or forward past its last.
   case swipedPast(SwipeEnd)
   /// How many requests the blocker stopped on the page now showing.

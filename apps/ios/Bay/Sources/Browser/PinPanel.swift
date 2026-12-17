@@ -15,7 +15,7 @@ struct PinPanel: View {
 
   var body: some View {
     let title = tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title
-    let pin = app.pins.first { $0.url == tab.url }
+    let pin = browser.pinForTab(tab)
     PanelSheet(
       title: title, testID: "pin-menu", words: strings.sheetWords(title), onClose: close,
       header: AnyView(TabHeader(tab: tab, title: title))
@@ -38,11 +38,26 @@ struct PinPanel: View {
           browser.archive(tab.id)
         }
       }
+      if browser.overlay == .tabs && pin == nil {
+        RowGroup {
+          ActionRow(strings.t("tabGroup.select"), testID: "tab-select-card", icon: .check) {
+            close()
+            browser.tabSelection = [tab.id]
+          }
+          if browser.group(for: tab.id) != nil {
+            RowDivider()
+            ActionRow(strings.t("tabGroup.remove"), testID: "tab-group-remove", icon: .minus) {
+              close()
+              browser.ungroup([tab.id])
+            }
+          }
+        }
+        .padding(.top, Space.lg)
+      }
       if app.spaces.count > 1 {
         section(strings.t("pin.spaces")) {
           SpaceChips(spaces: app.spaces, chosen: tab.spaceId) { id in
             guard id != tab.spaceId else { return }
-            close()
             browser.moveTab(tab, to: id)
           }
         }
@@ -86,6 +101,7 @@ struct PinPanel: View {
         .padding(.top, Space.lg)
       }
     }
+    .modifier(TabMoveConfirmation(browser: browser, inPanel: true))
   }
 
   private func close() {

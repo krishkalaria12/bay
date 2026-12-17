@@ -14,7 +14,7 @@ use crate::app::{Shell, update_store};
 use crate::window::{BrowserWindow, layout};
 
 struct Entry {
-    tab: String,
+    visible_in: Option<String>,
     motion: PeekMotion,
     origin: Option<(f64, f64)>,
     shell: Option<gpui::WeakEntity<Shell>>,
@@ -24,8 +24,22 @@ struct Entry {
 struct Peeks(HashMap<String, Entry>);
 impl Global for Peeks {}
 
-fn tick(window_id: &str, tab_id: &str, cx: &mut App) {
-    let (window, tab) = (window_id.to_owned(), tab_id.to_owned());
+/// Each live preview keeps its own animation clock and origin across parent changes.
+pub fn follow(store: &bay_state::Browser, cx: &mut App) {
+    cx.default_global::<Peeks>().0.retain(|tab, entry| {
+        if entry.visible_in.as_deref().is_some_and(|window| {
+            store
+                .shown_peek(window)
+                .is_none_or(|peek| peek.tab_id != *tab)
+        }) {
+            entry.visible_in = None;
+        }
+        store.tabs.get(tab).is_some_and(|tab| tab.peek_of.is_some())
+    });
+}
+
+fn tick(tab_id: &str, cx: &mut App) {
+    let tab = tab_id.to_owned();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
@@ -33,27 +47,22 @@ fn tick(window_id: &str, tab_id: &str, cx: &mut App) {
                 .await;
             let moving = cx.update(|cx| {
                 let (now, reduced) = (crate::motion::now(), cx.reduce_motion());
-                let Some(entry) = cx
-                    .default_global::<Peeks>()
-                    .0
-                    .get(&window)
-                    .filter(|entry| entry.tab == tab)
-                else {
+                let Some(entry) = cx.default_global::<Peeks>().0.get(&tab) else {
                     return false;
                 };
                 let shell = entry.shell.as_ref().and_then(gpui::WeakEntity::upgrade);
                 let gone = entry.motion.gone(now, reduced);
                 let moving = entry.motion.moving(now, reduced);
                 if gone {
-                    cx.default_global::<Peeks>().0.remove(&window);
-                    let (window, tab) = (window.clone(), tab.clone());
+                    cx.default_global::<Peeks>().0.remove(&tab);
+                    let tab = tab.clone();
                     if let Some(shell) = shell {
                         let mut from = None;
                         update_store(&shell, cx, |b| {
-                            if let Some(peek) = b.shown_peek(&window).filter(|p| p.tab_id == tab) {
-                                from = Some(peek.from_id.clone());
-                                b.close_peek(&window);
+                            if !b.parked_peek(&tab) {
+                                from = b.tabs.get(&tab).and_then(|tab| tab.peek_of.clone());
                             }
+                            b.close_peek_tab(&tab);
                         });
                         if let Some(live) = from.as_deref().and_then(|tab| shell.read(cx).live(tab))
                         {
@@ -61,9 +70,7 @@ fn tick(window_id: &str, tab_id: &str, cx: &mut App) {
                         }
                     } else {
                         crate::prompts::change_store(cx, move |b| {
-                            if b.shown_peek(&window).is_some_and(|p| p.tab_id == tab) {
-                                b.close_peek(&window);
-                            }
+                            b.close_peek_tab(&tab);
                         });
                     }
                 }
@@ -84,18 +91,18 @@ pub fn dismiss(window_id: &str, tab_id: &str, cx: &mut App) {
     let entry = cx
         .default_global::<Peeks>()
         .0
-        .entry(window_id.to_owned())
+        .entry(tab_id.to_owned())
         .or_insert_with(|| Entry {
-            tab: tab_id.to_owned(),
+            visible_in: Some(window_id.to_owned()),
             motion: PeekMotion::new(now),
             origin: None,
             shell: None,
         });
-    if entry.tab != tab_id {
+    if entry.visible_in.as_deref() != Some(window_id) {
         return;
     }
     entry.motion.dismiss(now, reduced);
-    tick(window_id, tab_id, cx);
+    tick(tab_id, cx);
     cx.refresh_windows();
 }
 
@@ -113,22 +120,21 @@ pub fn layer(
         .live(&peek.tab_id)
         .map(|live| live.native.clone());
     let (now, reduced) = (crate::motion::now(), cx.reduce_motion());
-    let fresh = cx
+    let entry = cx
         .default_global::<Peeks>()
         .0
-        .get(&view.id)
-        .is_none_or(|entry| entry.tab != peek.tab_id);
-    if fresh {
-        cx.default_global::<Peeks>().0.insert(
-            view.id.clone(),
-            Entry {
-                tab: peek.tab_id.clone(),
-                motion: PeekMotion::new(now),
-                origin: None,
-                shell: Some(view.shell.downgrade()),
-            },
-        );
-        tick(&view.id, &peek.tab_id, cx);
+        .entry(peek.tab_id.clone())
+        .or_insert_with(|| Entry {
+            visible_in: None,
+            motion: PeekMotion::new(now),
+            origin: None,
+            shell: Some(view.shell.downgrade()),
+        });
+    if entry.visible_in.as_deref() != Some(&view.id) {
+        entry.visible_in = Some(view.id.clone());
+        if entry.motion.moving(now, reduced) {
+            tick(&peek.tab_id, cx);
+        }
         let (shell, id, tab) = (view.shell.clone(), view.id.clone(), peek.tab_id.clone());
         let handle = window.window_handle();
         let initial_focus = window.focused(cx);
@@ -175,7 +181,7 @@ pub fn layer(
         })
         .detach();
     }
-    let entry = &cx.default_global::<Peeks>().0[&view.id];
+    let entry = &cx.default_global::<Peeks>().0[&peek.tab_id];
     let at = peek
         .at
         .zip(entry.origin)
@@ -254,8 +260,8 @@ pub fn layer(
                     if let Some(entry) = cx
                         .default_global::<Peeks>()
                         .0
-                        .get_mut(&window_id)
-                        .filter(|entry| entry.tab == tab_id)
+                        .get_mut(&tab_id)
+                        .filter(|entry| entry.visible_in.as_deref() == Some(&window_id))
                         && entry.origin != Some(at)
                     {
                         entry.origin = Some(at);
@@ -368,8 +374,8 @@ pub fn describe(cx: &App) -> serde_json::Value {
         return serde_json::json!({});
     };
     let now = crate::motion::now();
-    state.0.iter().map(|(id,entry)| (id.clone(),serde_json::json!({
-        "tab":entry.tab,"origin":entry.origin,"progress":entry.motion.value(now,cx.reduce_motion()),
+    state.0.iter().filter_map(|(tab,entry)| Some((entry.visible_in.clone()?,serde_json::json!({
+        "tab":tab,"origin":entry.origin,"progress":entry.motion.value(now,cx.reduce_motion()),
         "moving":entry.motion.moving(now,cx.reduce_motion()),"gone":entry.motion.gone(now,cx.reduce_motion()),
-    }))).collect::<serde_json::Map<_,_>>().into()
+    })))).collect::<serde_json::Map<_,_>>().into()
 }

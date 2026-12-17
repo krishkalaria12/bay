@@ -746,6 +746,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 key(cmd("Auto-Hide Tabs", "toggleSidebar"), "f", CMD_SHIFT).hidden(),
                 key(cmd("Focus Sidebar", "focusSidebar"), ".", CMD),
                 MenuItem::separator(),
+                key(cmd("Split View Actions…", "splitActions"), "y", CTRL_SHIFT),
                 key(cmd("Open Split Pane", "openSplitPane"), "=", CTRL_SHIFT),
                 key(
                     cmd("Focus Next Split Pane", "focusNextPane"),
@@ -883,6 +884,7 @@ fn spaces(d: &Dynamic) -> Vec<MenuItem> {
         key(cmd("Next Space", "nextSpace"), RIGHT_ARROW, CMD_OPT),
         key(cmd("Previous Space", "previousSpace"), LEFT_ARROW, CMD_OPT),
         MenuItem::separator(),
+        cmd("All Spaces…", "showSpaceOverview"),
         cmd("New Space…", "newSpace"),
     ]);
     items
@@ -1328,6 +1330,59 @@ fn native_items(
     apply(&mut items, &mut keys, &shown, false);
     apply(&mut items, &mut keys, &shown, true);
     items
+}
+
+/// Resolve the same menu accelerators the host installs. Dynamic Space IDs follow the menu order.
+pub(crate) fn numbered_keys(b: &Browser, modifiers: gpui::Modifiers) -> BTreeMap<String, String> {
+    fn collect(items: &[MenuItem], held: &[&str], result: &mut BTreeMap<String, String>) {
+        for item in items {
+            if let Some(children) = &item.children {
+                collect(children, held, result);
+            }
+            let Some(id) = item.id.as_ref() else { continue };
+            if !(id.starts_with("selectTab|")
+                || id == "selectLastTab"
+                || id.starts_with("switchSpace|"))
+                || item.modifiers.len() != held.len()
+                || !item
+                    .modifiers
+                    .iter()
+                    .all(|key| held.contains(&key.as_str()))
+                || item.key.chars().count() != 1
+                || !item.key.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                continue;
+            }
+            result.insert(id.clone(), item.key.to_uppercase());
+        }
+    }
+    let held = [
+        (modifiers.control, "control"),
+        (modifiers.platform, "command"),
+        (modifiers.shift, "shift"),
+        (modifiers.alt, "option"),
+        (modifiers.function, "function"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect::<Vec<_>>();
+    let mut result = BTreeMap::new();
+    if held.is_empty() {
+        return result;
+    }
+    let dynamic = Dynamic::of(b, &mut None);
+    let items = bar(&dynamic);
+    #[cfg(target_os = "macos")]
+    let items = with_shortcuts(items, &dynamic.shortcuts);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let items = native_items(
+        items,
+        b.settings.value("shortcuts"),
+        cfg!(target_os = "linux"),
+        false,
+    );
+    collect(&items, &held, &mut result);
+    result
 }
 
 #[cfg(test)]

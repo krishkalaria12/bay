@@ -98,7 +98,7 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
                         let find = active.as_ref().and_then(|t| b.find.get(t));
                         let panel = b.window_ui.get(id).map(|ui| ui.panel.clone()).unwrap_or_default();
                         let value = json!({
-                            "peek": b.peeks.get(id).map(|p| json!({ "tab": p.tab_id, "from": p.from_id })),
+                            "peek": b.shown_peek(id).map(|p| json!({ "tab": p.tab_id, "from": p.from_id })),
                             "shownPeek": b.shown_peek(id).map(|p| p.tab_id.clone()),
                             "find": find.map(|f| json!({ "open": f.open, "query": f.query, "count": f.count, "active": f.active })),
                             "panel": json!({ "open": panel.open, "mode": panel.mode, "text": panel.initial_text }),

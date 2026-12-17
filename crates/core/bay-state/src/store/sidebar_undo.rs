@@ -390,6 +390,8 @@ impl Browser {
         }
         let mut changes = Vec::new();
         diff_map("tabs", &before_tabs, &self.tabs, tab_value, &mut changes);
+        // Dismissed temporary children have no list entry or independent lifetime to restore.
+        changes.retain(|c| !before_tabs.get(&c.id).is_some_and(|t| t.peek_of.is_some()));
         diff_map(
             "tabLists",
             &before_lists,
@@ -713,6 +715,9 @@ impl Browser {
         }
         tab_lists.retain(|_, ids| !ids.is_empty());
         self.tab_lists = tab_lists;
+        for parent in self.peeks.keys().cloned().collect::<Vec<_>>() {
+            self.follow_peek_parent(&parent);
+        }
         let tabs = &self.tabs;
         self.live.retain(|id, _| tabs.contains_key(id));
         for id in self.tabs.keys() {
