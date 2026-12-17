@@ -67,24 +67,51 @@ pub fn shown(
     cx: &mut App,
 ) -> Option<(f32, AnyView)> {
     let section = sidebar_section(window_id, cx)?;
+    let view = view(host, window_id, window, cx)?;
+    Some((width(host, section, window, cx), view.into()))
+}
+
+/// The Library sidebar as it would show, at the section it last showed, while a swipe toward it from the first space
+/// reveals it; `reveal` shows it there (none while the window's sidebar already shows it).
+pub fn preview(
+    host: &Host,
+    window_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(f32, AnyView, Section)> {
+    if sidebar_section(window_id, cx).is_some() {
+        return None;
+    }
+    start(cx);
+    let view = view(host, window_id, window, cx)?;
+    let section = view.read(cx).section;
+    Some((width(host, section, window, cx), view.into(), section))
+}
+
+fn width(host: &Host, section: Section, window: &Window, cx: &App) -> f32 {
     let spaces = public_space_ids(host.store(cx)).len();
-    let width = library_width(
+    library_width(
         section,
         spaces,
         f64::from(f32::from(window.viewport_size().width)),
-    ) as f32;
-    let existing = state(cx)?.views.get(window_id).cloned();
-    let view = match existing {
-        Some(view) => view,
-        None => {
-            let view = cx.new(|cx| LibrarySidebar::new(host.clone(), window_id, window, cx));
-            cx.global_mut::<LibraryState>()
-                .views
-                .insert(window_id.to_owned(), view.clone());
-            view
-        }
-    };
-    Some((width, view.into()))
+    ) as f32
+}
+
+/// The window's Library sidebar view, made the first time.
+fn view(
+    host: &Host,
+    window_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<LibrarySidebar>> {
+    if let Some(view) = state(cx)?.views.get(window_id).cloned() {
+        return Some(view);
+    }
+    let view = cx.new(|cx| LibrarySidebar::new(host.clone(), window_id, window, cx));
+    cx.global_mut::<LibraryState>()
+        .views
+        .insert(window_id.to_owned(), view.clone());
+    Some(view)
 }
 
 pub struct LibrarySidebar {

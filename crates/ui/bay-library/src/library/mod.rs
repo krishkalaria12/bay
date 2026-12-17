@@ -26,7 +26,10 @@ use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 
 pub use button::library_button;
 pub use page::LibraryPage;
-pub use sidebar::{LibrarySidebar, shown as shown_sidebar, sidebar_section};
+pub use sidebar::{
+    LibrarySidebar, close as close_sidebar, preview as preview_sidebar, show as show_sidebar,
+    shown as shown_sidebar, sidebar_section,
+};
 
 /// The Library's documents as the app has them, and the section each window's sidebar shows it at (sidebarState.ts):
 /// a window without one shows its tabs.

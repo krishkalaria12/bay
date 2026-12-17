@@ -13,6 +13,10 @@
 
 namespace bay {
 
+// The device's languages, most preferred first (BCP 47, comma separated). Defined in bay_engine_android.cc, beside the
+// BayEngine JNI it calls.
+std::string DefaultLocaleList();
+
 // The browser process's policy: profiles' network setup, the user agent, child processes' resources, and the page
 // questions content asks the embedder (HTTP sign-in, links to other apps), which go to the tab.
 class BayContentBrowserClient : public content::ContentBrowserClient {
@@ -37,7 +41,7 @@ class BayContentBrowserClient : public content::ContentBrowserClient {
   std::string GetProduct() override;
   std::string GetUserAgent() override;
   blink::UserAgentMetadata GetUserAgentMetadata() override;
-  void ConfigureNetworkContextParams(content::BrowserContext* context,
+  bool ConfigureNetworkContextParams(content::BrowserContext* context,
                                      bool in_memory,
                                      const base::FilePath& relative_partition_path,
                                      network::mojom::NetworkContextParams* network_context_params,
@@ -88,6 +92,7 @@ class BayContentBrowserClient : public content::ContentBrowserClient {
       const GURL& url,
       scoped_refptr<net::HttpResponseHeaders> response_headers,
       bool first_auth_attempt,
+      bool do_not_prompt_for_login,
       content::GuestPageHolder* guest_page_holder,
       content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) override;
   bool HandleExternalProtocol(const GURL& url,

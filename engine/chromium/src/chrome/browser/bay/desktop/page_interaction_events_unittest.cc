@@ -53,7 +53,7 @@ class Popup final : public blocked_content::PopupNavigationDelegate {
   NavigateResult NavigateWithGesture(
       const blink::mojom::WindowFeatures&,
       std::optional<WindowOpenDisposition> disposition) override {
-    EXPECT_EQ(disposition, WindowOpenDisposition::NEW_FOREGROUND_TAB);
+    EXPECT_EQ(disposition, WindowOpenDisposition::kNewForegroundTab);
     *opened_ = true;
     return {};
   }

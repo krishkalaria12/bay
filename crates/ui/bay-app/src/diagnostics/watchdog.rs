@@ -1,6 +1,7 @@
 //! The platform marks run-loop waits, and named spans give the innermost
 //! activity. Never count the time spent idle between UI callbacks as a stall.
 use super::*;
+#[cfg(not(target_os = "macos"))]
 use std::sync::Condvar;
 
 struct Busy {
@@ -22,14 +23,21 @@ struct Watch {
     completed: VecDeque<Stall>,
 }
 static WATCH: LazyLock<Mutex<Watch>> = LazyLock::new(|| Mutex::new(Watch::default()));
+#[cfg(not(target_os = "macos"))]
 static WAKE: Condvar = Condvar::new();
 
 pub(super) fn install() {
     #[cfg(target_os = "macos")]
-    native::observe();
-    let _ = std::thread::Builder::new()
-        .name("bay-watchdog".into())
-        .spawn(sample);
+    {
+        native::watchdog_init(on_freeze_timer);
+        native::observe();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = std::thread::Builder::new()
+            .name("bay-watchdog".into())
+            .spawn(sample);
+    }
 }
 pub(super) fn period(epoch: Option<u64>) {
     if let Ok(mut watch) = WATCH.lock() {
@@ -49,7 +57,7 @@ pub fn activity(busy: bool) {
                 epoch: watch.epoch,
                 frames: None,
             });
-            WAKE.notify_one();
+            native::watchdog_arm(perf::FREEZE_MS);
         }
     } else {
         finish(&mut watch);
@@ -59,6 +67,8 @@ fn finish(watch: &mut Watch) {
     let Some(busy) = watch.busy.take() else {
         return;
     };
+    #[cfg(target_os = "macos")]
+    native::watchdog_disarm();
     let duration = busy.since.elapsed().as_millis() as u64;
     if duration < 250 {
         return;
@@ -73,6 +83,30 @@ fn finish(watch: &mut Watch) {
         frames: busy.frames.unwrap_or_default(),
     });
 }
+#[cfg(target_os = "macos")]
+extern "C" fn on_freeze_timer(_: *mut std::ffi::c_void) {
+    let since = {
+        let Ok(watch) = WATCH.lock() else {
+            return;
+        };
+        let Some(busy) = watch.busy.as_ref().filter(|b| b.frames.is_none()) else {
+            return;
+        };
+        let remaining = Duration::from_millis(perf::FREEZE_MS).saturating_sub(busy.since.elapsed());
+        if !remaining.is_zero() {
+            native::watchdog_arm(remaining.as_millis().max(1) as u64);
+            return;
+        }
+        busy.since
+    };
+    let frames = native::main_stack();
+    if let Ok(mut watch) = WATCH.lock()
+        && let Some(busy) = watch.busy.as_mut().filter(|b| b.since == since)
+    {
+        busy.frames = Some(frames);
+    }
+}
+#[cfg(not(target_os = "macos"))]
 fn sample() {
     let Ok(mut watch) = WATCH.lock() else {
         return;
@@ -125,6 +159,9 @@ pub fn span(name: &'static str) -> Span {
                 epoch: watch.epoch,
                 frames: None,
             });
+            #[cfg(target_os = "macos")]
+            native::watchdog_arm(perf::FREEZE_MS);
+            #[cfg(not(target_os = "macos"))]
             WAKE.notify_one();
         }
     }

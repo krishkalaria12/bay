@@ -270,26 +270,93 @@ pub fn list_nudge(dy: f64, count: usize) -> f64 {
     past.signum() * ROW * (1. - 1. / (0.1 * overshoot + 1.)) * 0.5
 }
 
-/// A download's icon on its way to the downloads button (DownloadRow.tsx DownloadMagnet): where its centre is, how
-/// big, and how opaque, `p` (0…1, already eased) along the arc from `start` to `target`.
-pub fn download_flight(p: f64, start: (f64, f64), target: (f64, f64)) -> FlightFrame {
-    const STEPS: [f64; 5] = [0., 0.25, 0.5, 0.75, 1.];
-    let xs = STEPS.map(|s| start.0 + (target.0 - start.0) * s);
-    let ys = STEPS.map(|s| start.1 + (target.1 - start.1) * s - (PI * s).sin() * 90.);
-    FlightFrame {
-        x: interpolate(p, &STEPS, &xs),
-        y: interpolate(p, &STEPS, &ys),
-        scale: interpolate(p, &[0., 0.15, 1.], &[0.6, 1.1, 0.3]),
-        opacity: interpolate(p, &[0., 0.1, 0.8, 1.], &[0., 1., 1., 0.]),
+/// A download caught by the Library button, as Arc has it: the file's icon pops up over the page with a little
+/// overshoot, hangs a beat, then swoops on a curve into the button, gathering speed like a magnet's pull and shrinking
+/// to the glyph's size; the button then squashes, springs back and throws a few sparks.
+pub const DOWNLOAD_POP_SECONDS: f64 = 0.22;
+pub const DOWNLOAD_HANG_SECONDS: f64 = 0.1;
+pub const DOWNLOAD_SWOOP_SECONDS: f64 = 0.46;
+pub const DOWNLOAD_LAND_SECONDS: f64 = 0.6;
+/// When the icon reaches the button, from the download's start.
+pub const DOWNLOAD_ARRIVAL_SECONDS: f64 =
+    DOWNLOAD_POP_SECONDS + DOWNLOAD_HANG_SECONDS + DOWNLOAD_SWOOP_SECONDS;
+/// The whole run, landing included.
+pub const DOWNLOAD_FLIGHT_SECONDS: f64 = DOWNLOAD_ARRIVAL_SECONDS + DOWNLOAD_LAND_SECONDS;
+
+/// How far the icon rises as it pops up, in points.
+const DOWNLOAD_POP_RISE: f64 = 14.;
+/// How far over the straight line the swoop's curve bows, in points.
+const DOWNLOAD_SWOOP_BOW: f64 = 120.;
+
+/// The icon `elapsed` seconds after the download started, flying from `start` to `target` and ending `end_scale` of
+/// its size; none once it has arrived.
+pub fn download_flight(
+    elapsed: f64,
+    start: (f64, f64),
+    target: (f64, f64),
+    end_scale: f64,
+) -> Option<FlightFrame> {
+    if !(0. ..DOWNLOAD_ARRIVAL_SECONDS).contains(&elapsed) {
+        return None;
     }
+    let pop = Spring::response(0.32, 0.55);
+    let popped = |t: f64| 0.35 + 0.65 * pop.progress(t);
+    let lifted = (start.0, start.1 - DOWNLOAD_POP_RISE);
+    let swoop_at = DOWNLOAD_POP_SECONDS + DOWNLOAD_HANG_SECONDS;
+    if elapsed < swoop_at {
+        let rise = ease_out_cubic(elapsed / DOWNLOAD_POP_SECONDS);
+        return Some(FlightFrame {
+            x: start.0,
+            y: start.1 - DOWNLOAD_POP_RISE * rise,
+            scale: popped(elapsed),
+            opacity: (elapsed / 0.08).min(1.),
+        });
+    }
+    // Slow off the mark, fastest as it lands: the button pulls it in.
+    let u = cubic_bezier(
+        0.5,
+        0.,
+        0.9,
+        0.45,
+        (elapsed - swoop_at) / DOWNLOAD_SWOOP_SECONDS,
+    );
+    // A quadratic curve bowed up from the line between them, its top over the start's side.
+    let control = (
+        lifted.0 + (target.0 - lifted.0) * 0.25,
+        lifted.1.min(target.1) - DOWNLOAD_SWOOP_BOW,
+    );
+    let quad = |a: f64, c: f64, b: f64| {
+        let v = 1. - u;
+        v * v * a + 2. * v * u * c + u * u * b
+    };
+    let from_scale = popped(swoop_at);
+    Some(FlightFrame {
+        x: quad(lifted.0, control.0, target.0),
+        y: quad(lifted.1, control.1, target.1),
+        scale: from_scale + (end_scale - from_scale) * u,
+        opacity: interpolate(u, &[0., 0.82, 1.], &[1., 1., 0.]),
+    })
 }
 
-/// The flight's curve and length (DownloadMagnet's withTiming).
-pub fn download_flight_progress(elapsed: f64) -> f64 {
-    cubic_bezier(0.45, 0., 0.2, 1., elapsed / DOWNLOAD_FLIGHT_SECONDS)
+/// The button catching it, `since` seconds after the icon arrived; none once it has settled.
+pub fn download_landing(since: f64) -> Option<Landing> {
+    if !(0. ..DOWNLOAD_LAND_SECONDS).contains(&since) {
+        return None;
+    }
+    const SQUASH: f64 = 0.07;
+    const SQUASHED: f64 = 0.78;
+    let glyph_scale = if since < SQUASH {
+        1. - (1. - SQUASHED) * ease_out_cubic(since / SQUASH)
+    } else {
+        SpringRun::new(Spring::response(0.36, 0.38), SQUASHED, 1., 0.).value(since - SQUASH)
+    };
+    const SPARKS: f64 = 0.42;
+    Some(Landing {
+        glyph_scale,
+        sparks: (since < SPARKS).then(|| ease_out_cubic(since / SPARKS)),
+        glow: (1. - since / 0.4).max(0.).powi(2),
+    })
 }
-
-pub const DOWNLOAD_FLIGHT_SECONDS: f64 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlightFrame {
@@ -297,6 +364,17 @@ pub struct FlightFrame {
     pub y: f64,
     pub scale: f64,
     pub opacity: f64,
+}
+
+/// The Library button as it catches a download.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    /// The glyph's size against its own.
+    pub glyph_scale: f64,
+    /// How far the sparks have flown out (0…1), while they show.
+    pub sparks: Option<f64>,
+    /// The soft light behind the button (0…1).
+    pub glow: f64,
 }
 
 /// The card a dragged tab shows as (Dia's, Windows.swift DragPreview.card).
@@ -585,10 +663,11 @@ fn pager_band(value: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 struct Drag {
     start: f64,
-    lo: usize,
+    /// The first page the fingers can reach: -1 is the lead page before the first space.
+    lo: f64,
     hi: usize,
     home: usize,
-    detent: usize,
+    detent: isize,
     width: f64,
 }
 
@@ -602,6 +681,8 @@ pub struct Pager {
     drag: Option<Drag>,
     history: Vec<(f64, f64)>,
     settle: Option<(SpringRun, f64)>,
+    /// The last drag could page to the lead.
+    lead: bool,
 }
 
 impl Pager {
@@ -613,6 +694,7 @@ impl Pager {
             drag: None,
             history: Vec::new(),
             settle: None,
+            lead: false,
         }
     }
 
@@ -656,13 +738,20 @@ impl Pager {
 
     /// Fingers down to drag across `width` points: a settle is caught where it is.
     pub fn begin(&mut self, width: f64) {
+        self.begin_with_lead(width, false);
+    }
+
+    /// As `begin`, with a lead page before the first space (Arc's Library) that the fingers can page to.
+    pub fn begin_with_lead(&mut self, width: f64, lead: bool) {
         self.settle = None;
         let home = self.selected;
         let x = self.position;
         let last = self.count - 1;
         let lo = home.saturating_sub(1).min(x.floor().max(0.) as usize);
         let hi = (home + 1).max(x.ceil().max(0.) as usize).min(last);
-        let detent = (x.round().max(0.) as usize).clamp(lo, hi);
+        self.lead = lead && home == 0;
+        let lo = if self.lead { -1. } else { lo as f64 };
+        let detent = (x.round().max(lo) as isize).clamp(lo as isize, hi as isize);
         self.drag = Some(Drag {
             start: x,
             lo,
@@ -682,7 +771,7 @@ impl Pager {
         };
         let width = drag.width;
         let raw = drag.start - travel * TRACKING_SCALE / width;
-        let (lo, hi) = (drag.lo as f64, drag.hi as f64);
+        let (lo, hi) = (drag.lo, drag.hi as f64);
         let x = if raw > hi {
             hi + pager_band((raw - hi) * width) / width
         } else if raw < lo {
@@ -694,7 +783,7 @@ impl Pager {
         let time = self.history.last().map_or(now, |(t, _)| now.max(*t));
         self.history.push((time, x));
         self.history.retain(|(t, _)| time - t <= HISTORY_WINDOW);
-        let nearest = (x.round().max(0.) as usize).clamp(drag.lo, drag.hi);
+        let nearest = (x.round() as isize).clamp(drag.lo as isize, drag.hi as isize);
         if nearest != drag.detent {
             drag.detent = nearest;
             return true;
@@ -716,10 +805,11 @@ impl Pager {
     }
 
     /// The fingers lift at `now`: a flick goes on to the next space its way, else the nearest one; the space it
-    /// settles on is `selected` at once.
-    pub fn release(&mut self, now: f64, cancelled: bool) {
+    /// settles on is `selected` at once. True when they let go on the lead page: the pages are back on the first space
+    /// at once, for the lead's own view to take over from where they were.
+    pub fn release(&mut self, now: f64, cancelled: bool) -> bool {
         let Some(drag) = self.drag.take() else {
-            return;
+            return false;
         };
         let v = self.release_velocity(now);
         let mut target = drag.home as f64;
@@ -732,11 +822,27 @@ impl Pager {
             } else {
                 self.position.ceil() - 1.
             };
-            let lo = drag.home.saturating_sub(1) as f64;
+            let lo = (drag.home as f64 - 1.).max(drag.lo);
             let hi = ((drag.home + 1).min(self.count - 1)) as f64;
-            target = target.clamp(lo, hi).max(0.);
+            target = target.clamp(lo, hi);
+            if target < 0. {
+                self.history.clear();
+                self.jump(0);
+                return true;
+            }
         }
         self.settle_to(target as usize, v, now);
+        false
+    }
+
+    /// How far the pages are toward the lead page, in pages: 0 on or past the first space, or when the last drag had
+    /// no lead (the first space's rubber band).
+    pub fn lead_reveal(&self) -> f64 {
+        if self.lead {
+            (-self.position).max(0.)
+        } else {
+            0.
+        }
     }
 
     /// Settles on `index` from wherever it is (a wheel's step, a switch).
@@ -830,6 +936,66 @@ mod tests {
         assert!(p.position < 0. && p.position > -1.1);
         p.release(0.01, false);
         assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn the_lead_page_follows_the_fingers_and_opens_past_halfway() {
+        let mut p = Pager::new(0, 2);
+        p.begin_with_lead(250., true);
+        // Half speed: 400 points of travel is 0.8 of a page, past the lead's detent.
+        let mut ticks = 0;
+        for i in 1..=40 {
+            ticks += p.track(10. * i as f64, 1. + i as f64 * 0.05) as usize;
+        }
+        assert!((p.lead_reveal() - 0.8).abs() < 1e-9);
+        assert_eq!(ticks, 1);
+        assert!(p.release(5., false));
+        assert_eq!((p.selected, p.position), (0, 0.));
+        assert!(!p.moving());
+    }
+
+    #[test]
+    fn a_short_pull_toward_the_lead_settles_back() {
+        let mut p = Pager::new(0, 2);
+        p.begin_with_lead(250., true);
+        p.track(100., 0.);
+        assert!(!p.release(1., false));
+        assert_eq!(p.selected, 0);
+        while p.frame(2.) {}
+        assert_eq!(p.lead_reveal(), 0.);
+    }
+
+    #[test]
+    fn the_lead_is_only_before_the_first_space() {
+        let mut p = Pager::new(1, 3);
+        p.begin_with_lead(250., true);
+        p.track(1000., 0.);
+        assert!(p.position > -0.2);
+        assert_eq!(p.lead_reveal(), 0.);
+        assert!(!p.release(0.01, false));
+        assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn a_download_pops_swoops_and_lands() {
+        let (start, target) = ((600., 400.), (20., 780.));
+        let pop = download_flight(DOWNLOAD_POP_SECONDS, start, target, 0.36).unwrap();
+        assert_eq!(pop.x, 600.);
+        assert!(pop.y < 400. && pop.scale > 0.9 && pop.opacity == 1.);
+        let mid = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 0.2, start, target, 0.36).unwrap();
+        assert!(mid.x < 600. && mid.x > 20.);
+        let end = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 1e-4, start, target, 0.36).unwrap();
+        assert!((end.x - 20.).abs() < 3. && (end.y - 780.).abs() < 3.);
+        assert!((end.scale - 0.36).abs() < 0.01 && end.opacity < 0.01);
+        assert!(download_flight(DOWNLOAD_ARRIVAL_SECONDS, start, target, 0.36).is_none());
+        let squash = download_landing(0.07).unwrap();
+        assert!(squash.glyph_scale < 0.8 && squash.sparks.is_some());
+        let bounce = (1..60)
+            .filter_map(|i| download_landing(i as f64 / 100.))
+            .map(|l| l.glyph_scale)
+            .fold(0., f64::max);
+        assert!(bounce > 1.02, "springs past its size: {bounce}");
+        assert!(download_landing(DOWNLOAD_LAND_SECONDS).is_none());
     }
 
     #[test]

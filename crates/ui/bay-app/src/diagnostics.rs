@@ -199,6 +199,7 @@ pub fn page_event(
         PageEvent::ContentBlocked { count } if *count > 0 => hit("pages_blocked"),
         PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
+        PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
             let data = STATE.with_borrow_mut(|s| {
                 s.epoch?;

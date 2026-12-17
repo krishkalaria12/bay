@@ -1,11 +1,14 @@
 //! The command bar's actions (commandBar/commandBarActions.ts barActions, core/fuzzy.ts matchActions): the commands it
 //! offers for what's typed, each shown when the window's tab allows it, and the spaces to switch to.
 
+use std::collections::HashMap;
+
 use bay_state::Browser;
 use bay_state::model::Tab;
 
 use crate::bookmarks_page::bookmark_space_id;
 use crate::site::developer::{is_developer_url, site_key};
+use crate::{desktop_shortcuts, shortcuts};
 
 /// What an action needs of the window's tab (ActionDef.needs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +58,13 @@ const fn def(command: &'static str, title: &'static str, icon: &'static str) -> 
 }
 
 impl Def {
+    fn id(&self) -> String {
+        match self.arg {
+            Some(arg) => format!("{}|{arg}", self.command),
+            None => self.command.to_owned(),
+        }
+    }
+
     const fn hint(mut self, hint: &'static str) -> Self {
         self.hint = Some(hint);
         self
@@ -169,7 +179,9 @@ const DEFS: &[Def] = &[
         ])
         .needs(Needs::Split),
     def("duplicateTab", "Duplicate Tab", "plus.square.on.square").needs(Needs::Tab),
-    def("renameTab", "Rename Tab", "pencil").needs(Needs::Tab),
+    def("renameTab", "Rename Tab", "pencil")
+        .hint("⌃⌘R")
+        .needs(Needs::Tab),
     def("searchTabs", "Search Tabs", "magnifyingglass").hint("⇧⌘A"),
     def("cleanUpTabs", "Clean Up Tabs", "sparkles").hint("⌥⌘K"),
     def("tidyTabs", "Tidy Tabs", "rectangle.stack").keywords(&[
@@ -403,11 +415,9 @@ const DEFS: &[Def] = &[
             "sign out of site",
         ])
         .needs(Needs::Site),
-    def("clearBrowsingData", "Clear Browsing Data", "trash").keywords(&[
-        "clear history",
-        "clear cache",
-        "clear cookies",
-    ]),
+    def("clearBrowsingData", "Clear Browsing Data", "trash")
+        .hint("⇧⌘⌫")
+        .keywords(&["clear history", "clear cache", "clear cookies"]),
     def(
         "importBrowserData",
         "Import Browser Data",
@@ -444,13 +454,15 @@ const DEFS: &[Def] = &[
     )
     .arg("auto")
     .keywords(&["auto appearance", "system appearance"]),
-    def("toggleTabLayout", "", "rectangle.split.2x1").titled(|b, window_id, _| {
-        if layout_is_top(b, window_id) {
-            "Show Tabs in Sidebar".into()
-        } else {
-            "Show Tabs on Top".into()
-        }
-    }),
+    def("toggleTabLayout", "", "rectangle.split.2x1")
+        .hint("⇧⌘S")
+        .titled(|b, window_id, _| {
+            if layout_is_top(b, window_id) {
+                "Show Tabs in Sidebar".into()
+            } else {
+                "Show Tabs on Top".into()
+            }
+        }),
     def("toggleAddressBar", "", "line.3.horizontal").titled(|b, _, _| {
         if b.settings.str("addressBar") == Some("sidebar") {
             "Show Address Bar in Toolbar".into()
@@ -467,7 +479,9 @@ const DEFS: &[Def] = &[
             "split with tab",
         ])
         .needs(Needs::Tab),
-    def("openSplitPane", "Open Split Pane", "rectangle.split.2x1").needs(Needs::Tab),
+    def("openSplitPane", "Open Split Pane", "rectangle.split.2x1")
+        .hint("⌃⇧=")
+        .needs(Needs::Tab),
     def("tabBack", "Back Through Tabs", "chevron.left")
         .hint("⌥⌘[")
         .needs(Needs::TabJump { forward: false }),
@@ -480,9 +494,7 @@ const DEFS: &[Def] = &[
     def("previousTab", "Previous Tab", "chevron.left")
         .hint("⇧⌘[")
         .needs(Needs::Tab),
-    def("bookmarkAllTabs", "Bookmark All Tabs…", "bookmark")
-        .hint("⇧⌘D")
-        .needs(Needs::Tab),
+    def("bookmarkAllTabs", "Bookmark All Tabs…", "bookmark").needs(Needs::Tab),
     def(
         "manageExtensions",
         "Manage Extensions",
@@ -504,6 +516,66 @@ pub struct BarAction {
     pub keywords: Vec<String>,
 }
 
+/// Windows/Linux have their own command table (e.g. History is Ctrl+H, Downloads
+/// is Ctrl+J). As in the native menus, prefer the first binding of each action.
+fn shortcut_hints(b: &Browser, macos: bool) -> HashMap<String, String> {
+    let setting = b.settings.value("shortcuts");
+    let mut hints = HashMap::new();
+    if macos {
+        let overrides = shortcuts::overrides_of(setting);
+        for def in DEFS {
+            if let Some(hint) = def.hint {
+                hints.insert(def.command.to_owned(), hint.to_owned());
+            }
+        }
+        for id in overrides.keys() {
+            let combo = shortcuts::bar_keys(id, false, &shortcuts::Combo::default(), &overrides);
+            hints.insert(id.clone(), shortcuts::format_shortcut_for(&combo, true));
+        }
+    } else {
+        let ids = DEFS.iter().map(Def::id).collect();
+        for binding in desktop_shortcuts::effective(setting, &ids) {
+            if !binding.id.is_empty() {
+                hints
+                    .entry(binding.id)
+                    .or_insert_with(|| shortcuts::format_shortcut_for(&binding.combo, false));
+            }
+        }
+    }
+    hints.retain(|_, hint| !hint.is_empty());
+    hints
+}
+
+/// Split modifier glyphs without splitting named keys such as Tab, F12 or
+/// Backspace. A literal plus (⌘+ or Ctrl++) is a key, unlike a chord separator.
+pub fn keycap_tokens(hint: &str) -> Vec<&str> {
+    let mut keys = Vec::new();
+    let mut rest = hint.trim();
+    while let Some(modifier @ ('⌃' | '⌥' | '⇧' | '⌘' | '🌐')) = rest.chars().next() {
+        let (key, suffix) = rest.split_at(modifier.len_utf8());
+        keys.push(key);
+        rest = suffix.trim_start();
+    }
+    while !rest.is_empty() {
+        let (key, suffix) = if rest == "+" {
+            ("+", "")
+        } else {
+            rest.split_once('+').unwrap_or((rest, ""))
+        };
+        rest = suffix.trim_start();
+        keys.push(match key.trim() {
+            "" => continue,
+            "Enter" => "↵",
+            "Up" | "ArrowUp" => "↑",
+            "Down" | "ArrowDown" => "↓",
+            "Left" | "ArrowLeft" => "←",
+            "Right" | "ArrowRight" => "→",
+            name => name,
+        });
+    }
+    keys
+}
+
 /// The window's actions, of the commands `runs` says this build has, then the spaces to switch to. `boosts` says
 /// whether Boosts run here (boostsAvailable).
 pub fn bar_actions(
@@ -518,6 +590,8 @@ pub fn bar_actions(
         .and_then(|id| b.tabs.get(&id));
     let url = tab.map_or("", |t| t.url.as_str());
     let private = window.is_some_and(|w| w.incognito);
+    let macos = cfg!(target_os = "macos");
+    let mut hints = shortcut_hints(b, macos);
     let mut out: Vec<BarAction> = DEFS
         .iter()
         .filter(|d| runs(d.command))
@@ -536,18 +610,18 @@ pub fn bar_actions(
                     && bay_state::store::adaptive_dark::site_of(url).is_some()
             }
         })
-        .map(|d| BarAction {
-            id: match d.arg {
-                Some(arg) => format!("{}|{arg}", d.command),
-                None => d.command.to_owned(),
-            },
-            title: match d.title {
-                Ok(title) => title.to_owned(),
-                Err(title) => title(b, window_id, tab),
-            },
-            icon: d.icon.to_owned(),
-            hint: d.hint.map(str::to_owned),
-            keywords: d.keywords.iter().map(|k| (*k).to_owned()).collect(),
+        .map(|d| {
+            let id = d.id();
+            BarAction {
+                hint: hints.remove(&id),
+                id,
+                title: match d.title {
+                    Ok(title) => title.to_owned(),
+                    Err(title) => title(b, window_id, tab),
+                },
+                icon: d.icon.to_owned(),
+                keywords: d.keywords.iter().map(|k| (*k).to_owned()).collect(),
+            }
         })
         .collect();
     if window.is_some_and(|w| !w.incognito) && runs("switchSpace") {
@@ -561,7 +635,11 @@ pub fn bar_actions(
                 id: format!("switchSpace|{id}"),
                 title: format!("Switch to {name}"),
                 icon: "person.crop.circle".into(),
-                hint: (i < 9).then(|| format!("⌃{}", i + 1)),
+                hint: if macos {
+                    (i < 9).then(|| format!("⌃{}", i + 1))
+                } else {
+                    hints.remove(&format!("switchSpace|#{}", i + 1))
+                },
                 keywords: vec![name, "profile".into()],
             });
         }
@@ -707,6 +785,47 @@ mod tests {
             },
         );
         (b, w)
+    }
+
+    #[test]
+    fn keycaps_preserve_named_keys_and_literal_plus() {
+        assert_eq!(keycap_tokens("⇧⌘C"), ["⇧", "⌘", "C"]);
+        assert_eq!(keycap_tokens("Ctrl+Shift+C"), ["Ctrl", "Shift", "C"]);
+        assert_eq!(keycap_tokens("Alt+Enter"), ["Alt", "↵"]);
+        assert_eq!(keycap_tokens("⌘+"), ["⌘", "+"]);
+        assert_eq!(keycap_tokens("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(keycap_tokens("⌥F12"), ["⌥", "F12"]);
+        assert_eq!(
+            keycap_tokens("Ctrl+Shift+Backspace"),
+            ["Ctrl", "Shift", "Backspace"]
+        );
+        assert_eq!(keycap_tokens("Up+Down+Left+Right"), ["↑", "↓", "←", "→"]);
+        assert_eq!(keycap_tokens("⇧↩"), ["⇧", "↩"]);
+        assert_eq!(keycap_tokens("Tab"), ["Tab"]);
+        assert_eq!(keycap_tokens("Esc"), ["Esc"]);
+        assert!(keycap_tokens("").is_empty());
+    }
+
+    #[test]
+    fn action_hints_follow_native_bindings_and_overrides() {
+        let (mut b, _) = browser("https://example.com");
+        let desktop = shortcut_hints(&b, false);
+        assert_eq!(desktop["showHistory"], "Ctrl+H");
+        assert_eq!(desktop["downloads"], "Ctrl+J");
+        assert_eq!(desktop["manageBookmarks"], "Ctrl+Shift+O");
+        assert_eq!(desktop["switchSpace|#2"], "Alt+2");
+        assert_eq!(desktop["nextTab"], "Ctrl+PageDown");
+        assert!(!desktop.contains_key("togglePinRow"));
+        assert_eq!(shortcut_hints(&b, true)["showHistory"], "⌘Y");
+        b.settings.set(
+            "shortcuts",
+            serde_json::json!({"showHistory":["y","command","shift"],"downloads":[""]}),
+        );
+        for (macos, expected) in [(false, "Ctrl+Shift+Y"), (true, "⇧⌘Y")] {
+            let hints = shortcut_hints(&b, macos);
+            assert_eq!(hints["showHistory"], expected);
+            assert!(!hints.contains_key("downloads"));
+        }
     }
 
     #[test]

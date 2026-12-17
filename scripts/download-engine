@@ -17,7 +17,7 @@ if [[ -f "$src/out/Release_GN_arm64/build.ninja" ]]; then
   exit 1
 fi
 mkdir -p "$CB/scripts" "$CB/automate" "$CB/logs"
-cp "$repo/engine/patches/build/"* "$CB/scripts/"
+cp -R "$repo/engine/patches/build/". "$CB/scripts/"
 touch "$CB/.metadata_never_index"
 
 curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
@@ -26,12 +26,16 @@ curl -fL --retry 3 --connect-timeout 30 --max-time 180 \
 if [[ ! -d "$CB/depot_tools/.git" ]]; then
   git clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$CB/depot_tools"
 fi
+# CEF's automation checks out the depot_tools revision its branch names, which a shallow clone lacks.
+depot_tools_pin=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["depotToolsCommit"])' \
+  "$repo/engine/patches/build/engine-lock.json")
+git -C "$CB/depot_tools" fetch --depth=1 origin "$depot_tools_pin"
 if [[ ! -d "$CB/ungoogled/.git" ]]; then
-  git clone --depth=1 --branch 154.0.8037.57-1 \
+  git clone --depth=1 --branch 158.0.8127.107-1 \
     https://github.com/ungoogled-software/ungoogled-chromium.git "$CB/ungoogled"
 fi
 if [[ ! -d "$CB/ungoogled-macos/.git" ]]; then
-  git clone --depth=1 --branch 154.0.8037.57-1.1 \
+  git clone --depth=1 --branch 158.0.8127.88-1.1 \
     https://github.com/ungoogled-software/ungoogled-chromium-macos.git "$CB/ungoogled-macos"
 fi
 

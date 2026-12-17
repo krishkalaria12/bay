@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.cc b/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.cc
+index fde559606..e433651c5 100644
 --- a/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.cc
 +++ b/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.cc
-@@ -211,12 +211,13 @@
+@@ -214,12 +214,13 @@ infobars::InfoBar* TabSharingInfoBarDelegate::Create(
    CHECK(infobar_manager);
    CHECK(ui);
  
@@ -21,20 +22,20 @@ diff --git a/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.cc b/chr
    return old_infobar ? infobar_manager->ReplaceInfoBar(old_infobar,
                                                         std::move(new_infobar))
 diff --git a/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h b/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h
+index fa11abb1e..03bff8f36 100644
 --- a/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h
 +++ b/chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h
-@@ -119,6 +119,10 @@
-   std::u16string GetButtonTooltip(TabSharingInfoBarButton button) const;
+@@ -120,6 +120,9 @@ class TabSharingInfoBarDelegate : public infobars::InfoBarDelegate {
    int GetButtons() const;
  
+   bool IsSharedTabBlocked() const;
 +  // Bay: the capturing frame of the share this infobar is for. A tab shows
 +  // one infobar per share; "Share this tab instead" must move the right one.
 +  content::GlobalRenderFrameHostId capturer_id() const { return capturer_id_; }
-+
+ 
    void Stop();
    void ShareThisTabInstead();
-   void OnCapturedSurfaceControlActivityIndicatorPressed();
-@@ -146,6 +150,9 @@
+@@ -148,6 +151,9 @@ class TabSharingInfoBarDelegate : public infobars::InfoBarDelegate {
    // Creates and removes delegate's infobar; outlives delegate.
    const raw_ptr<TabSharingUI, AcrossTasksDanglingUntriaged> ui_;
  

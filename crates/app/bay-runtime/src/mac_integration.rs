@@ -92,6 +92,25 @@ pub fn script_state(b: &Browser) -> Value {
     })
 }
 
+/// A separate list keeps page titles and addresses from private windows out of the Dock.
+pub fn dock_windows(b: &Browser) -> Vec<Value> {
+    b.window_order
+        .iter()
+        .filter_map(|id| {
+            let window = b.windows.get(id)?;
+            if window.is_small() {
+                return None;
+            }
+            let title = if window.incognito {
+                "Incognito Window".to_owned()
+            } else {
+                b.window_title(id)
+            };
+            Some(json!({"id": id, "title": title}))
+        })
+        .collect()
+}
+
 /// Only regular windows' HTTP(S) pages may be offered to another device.
 pub fn activities(b: &Browser) -> Value {
     Value::Array(b.window_order.iter().filter_map(|id| {

@@ -1,7 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
+index e7b78ec20..8893aeb38 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -952,6 +952,7 @@
+@@ -985,6 +985,7 @@ source_set("libcef_static") {
    deps = [
      ":cef_make_headers",
      "libcef/common/mojom",

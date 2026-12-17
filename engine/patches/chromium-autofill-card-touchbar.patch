@@ -1,6 +1,8 @@
+diff --git a/chrome/browser/ui/cocoa/touchbar/web_textfield_touch_bar_controller.mm b/chrome/browser/ui/cocoa/touchbar/web_textfield_touch_bar_controller.mm
+index 49097881f..4cb19c874 100644
 --- a/chrome/browser/ui/cocoa/touchbar/web_textfield_touch_bar_controller.mm
 +++ b/chrome/browser/ui/cocoa/touchbar/web_textfield_touch_bar_controller.mm
-@@ -24,8 +24,16 @@ + (WebTextfieldTouchBarController*)controllerForWindow:(NSWindow*)window {
+@@ -24,8 +24,16 @@
      return nil;
    }
  

@@ -10,3 +10,5 @@ packages/plugin-catalog/*.json -text
 packages/plugin-catalog/publisher.pub -text
 docs/plugins/dashboard/* text eol=lf
 docs/plugins/tiling/* text eol=lf
+# The bang list is split on \n and embedded in the binary: a CRLF checkout breaks every template on Windows.
+crates/core/bay-core/data/bangs.txt text eol=lf

@@ -275,7 +275,6 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm test
    pnpm lint
    pnpm fmt:check
-   pnpm shaders:check
    ```
    Rust checks run from the repo root (one Cargo workspace): `cargo fmt --check --all`,
    `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo xtask check` (the crate layers, and C headers
@@ -328,7 +327,6 @@ packages/
   mobile-pagescripts/ Page scripts embedded by the phone apps
   chromium/           Native engine glue, page scripts, content-blocker resources and engine staging
   desktop/            Retained macOS services, including updates and on-device models
-  shaders/            Metal sources and their offline compiler checks
 packaging/
   macos/              Distribution plist, entitlements, icons and native bundle resources
 ```
@@ -370,10 +368,10 @@ Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`
 Windows and Linux build and stage the GPUI app through their native Chromium hosts (`scripts/engine.py --runtime
 gpui`). The standalone Cargo executable is the macOS launcher.
 
-Other tasks: `pnpm typecheck`, `pnpm test`, `pnpm lint` (oxlint), `pnpm fmt` / `pnpm fmt:check` (oxfmt),
-`pnpm shaders:check` (compiles the retained Metal offline). `pnpm build` runs package build tasks;
-use `scripts/gpui/build-app.sh` for a macOS app bundle. CI workflows select checks for the changed
-components. Swift tests and native macOS builds require full Xcode; set `DEVELOPER_DIR` to select it.
+Other tasks: `pnpm typecheck`, `pnpm test`, `pnpm lint` (oxlint), `pnpm fmt` / `pnpm fmt:check` (oxfmt).
+`pnpm build` runs package build tasks; use `scripts/gpui/build-app.sh` for a macOS app bundle. CI workflows select
+checks for the changed components. Swift tests and native macOS builds require full Xcode; set `DEVELOPER_DIR` to
+select it.
 
 The desktop app is the GPUI app above; the code and commands for it are listed above.
 

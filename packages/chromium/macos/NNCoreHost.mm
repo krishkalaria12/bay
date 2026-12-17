@@ -51,11 +51,9 @@ NSString *DirectoryName(NSString *name) {
   return name.length ? [@"Profile " stringByAppendingString:name] : @"Default";
 }
 
-// The installed app's Chrome user data dir, the one the CEF releases (0.2.21 and earlier) used, so an update from one
-// opens the same data in place. Nothing is copied or converted: both are Chromium 154.0.8037.58 with the same
-// profile layout ("Default", "Profile <id>") and the same Safe Storage keychain item ("Bay Safe Storage"), and
-// the app's documents stay in the folder above (ShellModule.documentURL). The release smoke test's carryover check
-// The release script's carryover opens a previous release's data this way.
+// Keep the profile layout ("Default", "Profile <id>") and Bay Safe Storage keychain item
+// used by earlier releases. Chromium upgrades profile data in place. The release carryover
+// test exercises this path on a copy of a previous release's data.
 NSString *InstalledDataDirectory() {
   NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
   NSString *bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"in.krishkalaria.bay";
@@ -65,15 +63,19 @@ NSString *InstalledDataDirectory() {
 // Signed by a team (a Developer ID release): only those use the login keychain, as the CEF releases did. The Safe
 // Storage item trusts the signed app, so an ad hoc build reading it would make macOS ask for the password.
 bool IsTeamSigned() {
-  SecCodeRef code = nullptr;
-  if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return false;
-  CFDictionaryRef info = nullptr;
-  OSStatus status = SecCodeCopySigningInformation((SecStaticCodeRef)code, kSecCSSigningInformation, &info);
-  CFRelease(code);
-  if (status != errSecSuccess || !info) return false;
-  bool team = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier) != nullptr;
-  CFRelease(info);
-  return team;
+  static bool cached = false;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    SecCodeRef code = nullptr;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return;
+    CFDictionaryRef info = nullptr;
+    OSStatus status = SecCodeCopySigningInformation((SecStaticCodeRef)code, kSecCSSigningInformation, &info);
+    CFRelease(code);
+    if (status != errSecSuccess || !info) return;
+    cached = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier) != nullptr;
+    CFRelease(info);
+  });
+  return cached;
 }
 
 }  // namespace
@@ -103,6 +105,23 @@ bool gScratchDataDir = false;
 bool gAppKitWillFinish = false;
 bool gAppKitDidFinish = false;
 NSArray<NSURL *> *gPendingLaunchURLs;
+NSString *gPreloadedPageScript;
+dispatch_group_t gPageScriptGroup;
+
+// Strip full-line comments, blank lines and leading/trailing horizontal whitespace from page_script.js
+// once on the background preload queue so every renderer receives ~25% fewer bytes to copy and parse.
+NSString *CompactPageScript(NSString *raw) {
+  if (!raw.length) return raw;
+  NSCharacterSet *ws = NSCharacterSet.whitespaceCharacterSet;
+  NSMutableString *out = [NSMutableString stringWithCapacity:raw.length];
+  [raw enumerateLinesUsingBlock:^(NSString *line, BOOL *) {
+    NSString *trimmed = [line stringByTrimmingCharactersInSet:ws];
+    if (!trimmed.length || [trimmed hasPrefix:@"//"]) return;
+    if (out.length) [out appendString:@"\n"];
+    [out appendString:trimmed];
+  }];
+  return out;
+}
 void (^gEventHandler)(NSString *, NSDictionary *);
 void (^gChromeUIHandler)(NSString *, NSDictionary *);
 void (^gExtensionsEventHandler)(NSString *, NSDictionary *);
@@ -130,20 +149,19 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   [NNCoreServices watchDownloads:@""];
 
   // The page script CEF's renderer ran (packages/cefPatches/helper/page_script.js), now NNCore's.
-  NSBundle *bundle = [NSBundle bundleForClass:NNCoreHostEngineDelegate.class];
-  NSString *path = [bundle pathForResource:@"page_script" ofType:@"js"];
-  NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+  // Preloaded on a background queue while Chromium booted so there is no blocking disk read here.
+  if (gPageScriptGroup) dispatch_group_wait(gPageScriptGroup, DISPATCH_TIME_FOREVER);
+  NSString *script = gPreloadedPageScript;
+  if (!script) {
+    NSBundle *bundle = [NSBundle bundleForClass:NNCoreHostEngineDelegate.class];
+    NSString *path = [bundle pathForResource:@"page_script" ofType:@"js"];
+    script = path ? CompactPageScript([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]) : nil;
+  }
   if (script && [engine respondsToSelector:@selector(setPageScript:)]) engine.pageScript = script;
 
-  // The app starts when the loop first goes idle: Chrome's startup burst holds the main thread right after
-  // engineDidStart, and the app's launch shouldn't queue behind it.
-  CFRunLoopObserverRef idle = CFRunLoopObserverCreateWithHandler(
-      nullptr, kCFRunLoopBeforeWaiting, false, 0, ^(CFRunLoopObserverRef observer, CFRunLoopActivity) {
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
-        [self launchApp];
-      });
-  CFRunLoopAddObserver(CFRunLoopGetMain(), idle, kCFRunLoopCommonModes);
-  CFRelease(idle);
+  // Launch the GPUI app immediately instead of waiting for kCFRunLoopBeforeWaiting (which waited for
+  // Chromium's entire post-startup task burst to drain before creating or showing the window).
+  [self launchApp];
 }
 
 // NSApp's delegate as NSApplicationMain would set it, but in Chromium's loop: the launch callbacks AppKit already
@@ -279,6 +297,12 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   nncore_host::InstallTestCrashGuard(scratch && nncore_host::Background() ? scratch.stringByStandardizingPath : nil);
   nncore_host::InstallActivationGuardsEarly();
   nncore_host::PrepareContentBlocker();
+  gPageScriptGroup = dispatch_group_create();
+  dispatch_group_async(gPageScriptGroup, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSBundle *bundle = [NSBundle bundleForClass:NNCoreHostEngineDelegate.class];
+    NSString *path = [bundle pathForResource:@"page_script" ofType:@"js"];
+    gPreloadedPageScript = path ? CompactPageScript([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]) : nil;
+  });
   // The bootstrap delegate goes in at the start of -[NSApp finishLaunching], before AppKit registers its Apple event
   // handlers there: AppKit installs its open-URL (GURL) handler only when NSApp.delegate answers
   // application:openURLs: at that moment, and never later. Set from the WillFinishLaunching notification (posted after
@@ -350,14 +374,14 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
       // held them that long (a trace was never written: endTracing didn't answer). ImprovedStartupBestEffortDelay stops
       // waiting 5 s after launch when no tab shows (Chrome's fix for the Mac's zero-window mode), and still waits for a
       // restored page to load; StartupDelayStopOnLoadingTimedOut keeps the default's end for a page that never loads.
-      "--enable-features=WebContentsDiscard,ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true",
+      // AperitifHelpers uses helper executables that link Chromium Framework directly instead of dlopen(), allowing
+      // macOS kernel page-in linking on __DATA_CONST (~12 MB saved per helper process and faster helper startup).
+      // QuickIntensiveTimerThrottlingAfterLoading lowers the background intensive wake-up throttling grace period
+      // from 5 min to 10 s after load.
+      "--enable-features=WebContentsDiscard,AperitifHelpers,QuickIntensiveTimerThrottlingAfterLoading,ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true",
       // Chrome otherwise starts in the profile last used (Local State), and Personal is the Default directory
       // (packages/cefPatches does the same, a4ffd530).
       "--profile-directory=Default",
-      // Let idle pages reclaim their JS heaps. V8 normally follows the first idle collection
-      // with another even if it reclaimed little. Limit each cycle to one to avoid that
-      // second burst of work across background tabs. Extensions keep V8's defaults.
-      "--js-flags=--memory-reducer-gc-count=1",
   };
   // Test instances (a scratch data dir) and ad hoc builds keep off the login keychain, as the CEF releases did. Never
   // anything else: the installed data's cookies and passwords are encrypted with the real key, and Chrome drops what
@@ -404,11 +428,29 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
     extra.push_back("--remote-allow-origins=*");
   }
   if (const char *switches = getenv("BAY_CHROMIUM_SWITCHES"); switches && mockKeychain) {
+    auto mergeFeatureSwitch = [&](const std::string &full, const char *prefix) -> bool {
+      const size_t len = strlen(prefix);
+      if (full.compare(0, len, prefix) != 0) return false;
+      const std::string added = full.substr(len);
+      if (added.empty()) return true;
+      for (std::string &existing : extra) {
+        if (existing.compare(0, len, prefix) == 0) {
+          if (existing.size() > len) existing += ",";
+          existing += added;
+          return true;
+        }
+      }
+      extra.push_back(full);
+      return true;
+    };
     NSString *all = [@" " stringByAppendingString:@(switches)];
     for (NSString *item in [all componentsSeparatedByString:@" --"]) {
       NSString *sw = [item stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
       std::string full = std::string("--") + sw.UTF8String;
-      if (sw.length && !autoAccepts(full.c_str())) extra.push_back(full);
+      if (!sw.length || autoAccepts(full.c_str())) continue;
+      if (mergeFeatureSwitch(full, "--enable-features=")) continue;
+      if (mergeFeatureSwitch(full, "--disable-features=")) continue;
+      extra.push_back(full);
     }
   }
   // Cocoa's argument-domain defaults ("-NSAppSleepDisabled YES", as the perf bench passes) are AppKit's, read from the

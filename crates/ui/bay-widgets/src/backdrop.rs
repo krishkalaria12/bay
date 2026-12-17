@@ -1,4 +1,4 @@
-//! The window's backdrop (packages/shaders WindowBackdropView): a solid window's colours as a top-to-bottom OKLab
+//! The window's backdrop: a solid window's colours as a top-to-bottom OKLab
 //! gradient with film grain; a glass one's (Appearance › Window › Glass) the desktop through a system material, under
 //! its space's tint and the same grain. Content draws over it.
 

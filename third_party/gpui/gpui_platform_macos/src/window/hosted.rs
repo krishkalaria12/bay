@@ -196,28 +196,36 @@ impl Detached {
     pub(super) fn finish(
         self,
         views: impl IntoIterator<Item = Retained<NSView>>,
-        host_closed: bool,
+        _host_closed: bool,
     ) {
+        let gpui_view = self.view.clone();
         let views = self.view.into_iter().chain(views).collect::<Vec<_>>();
-        if !host_closed {
-            unsafe {
-                let responder: *mut AnyObject = msg_send![&*self.window, firstResponder];
-                let is_view: bool =
-                    !responder.is_null() && msg_send![responder, isKindOfClass: class!(NSView)];
-                if is_view
-                    && views
-                        .iter()
-                        .any(|view| msg_send![responder, isDescendantOf: &**view])
-                {
-                    let _: Bool = msg_send![
-                        &*self.window,
-                        makeFirstResponder: ptr::null_mut::<AnyObject>()
-                    ];
-                }
+        unsafe {
+            let responder: *mut AnyObject = msg_send![&*self.window, firstResponder];
+            let is_view: bool =
+                !responder.is_null() && msg_send![responder, isKindOfClass: class!(NSView)];
+            if is_view
+                && views
+                    .iter()
+                    .any(|view| msg_send![responder, isDescendantOf: &**view])
+            {
+                let _: Bool = msg_send![
+                    &*self.window,
+                    makeFirstResponder: ptr::null_mut::<AnyObject>()
+                ];
             }
         }
         for view in views.iter().rev() {
             view.removeFromSuperview();
+        }
+        if let Some(view) = gpui_view {
+            unsafe {
+                let raw: *const AnyObject = Retained::as_ptr(&view).cast();
+                // Disable wantsLayer (never setLayer:nil while wantsLayer is YES, which
+                // forces AppKit to call makeBackingLayer after the renderer has dropped its layer).
+                let _: () = msg_send![raw, setWantsLayer: Bool::NO];
+                drop_window_state(&*raw);
+            }
         }
     }
 }

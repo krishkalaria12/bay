@@ -12,11 +12,12 @@ public final class BayScripting: NSObject {
 func registerIntegrationServices() {
   MacServices.on("integration.start") { _, reply in
     ShellScripting.send = { MacServices.emit("integration.command", $0) }
-    reply(true)
+    reply(["dockRepaired": !TestInstance.isOne && DockTile.update(add: false)])
   }
   MacServices.on("integration.publish") { args, reply in
     let scripts = args["scripts"] as? [String: Any] ?? [:]
     ShellScripting.setState(scripts)
+    BayDockMenu.shared.update(args)
     IntegrationStandIn.state = args
     if !TestInstance.isOne {
       for activity in args["activities"] as? [[String: Any]] ?? [] {
@@ -52,4 +53,74 @@ func registerIntegrationServices() {
 private enum IntegrationStandIn {
   static var state: [String: Any] = [:]
   static var replies: [String: Any] = [:]
+}
+
+/// Only browser windows belong here. Little Bay keeps its own Show/Hide action.
+@objc(BayDockMenu)
+public final class BayDockMenu: NSObject {
+  static let shared = BayDockMenu()
+  private var entries: [[String: String]] = []
+
+  func update(_ args: [String: Any]) {
+    entries = args["dockWindows"] as? [[String: String]] ?? []
+    guard !TestInstance.isOne else { return }
+    let count = entries.count
+    let label = args["dockWindowCount"] as? Bool == true && count > 0 ? String(count) : nil
+    if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
+  }
+
+  @objc public static func menu() -> NSMenu {
+    let menu = NSMenu()
+    for (name, command) in [("New Window", "newWindow"), ("New Incognito Window", "newIncognitoWindow")] {
+      let item = menu.addItem(withTitle: name, action: #selector(create(_:)), keyEquivalent: "")
+      item.target = shared
+      item.representedObject = command
+    }
+    let windows = WindowManager.shared.windows
+    let list = NSMenu()
+    for entry in shared.entries {
+      guard let id = entry["id"], let window = windows[id], let title = entry["title"] else { continue }
+      let item = list.addItem(withTitle: title, action: #selector(selectWindow(_:)), keyEquivalent: "")
+      item.target = shared
+      item.representedObject = id
+      if window.isMainWindow { item.state = .on }
+      if window.isMiniaturized { item.image = NSImage(systemSymbolName: "minus.square", accessibilityDescription: "Minimized") }
+    }
+    if list.numberOfItems > 0 {
+      menu.addItem(.separator())
+      menu.addItem(withTitle: "Open Windows (\(list.numberOfItems))", action: nil, keyEquivalent: "").submenu = list
+      menu.addItem(withTitle: "Show All Bay Windows", action: #selector(showAll), keyEquivalent: "").target = shared
+    }
+    return menu
+  }
+
+  @objc private func create(_ sender: NSMenuItem) {
+    guard let command = sender.representedObject as? String else { return }
+    guard !TestInstance.isOne else { return }
+    NSApp.activate()
+    MacServices.emit("integration.dock", ["command": command])
+  }
+
+  @objc private func selectWindow(_ sender: NSMenuItem) {
+    guard let id = sender.representedObject as? String, let window = WindowManager.shared.windows[id] else { return }
+    guard !TestInstance.isOne else { return }
+    NSApp.activate()
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+    MacServices.emit("integration.dock", ["command": "selected"])
+  }
+
+  @objc private func showAll() {
+    guard !TestInstance.isOne else { return }
+    NSApp.activate()
+    let windows = WindowManager.shared.windows
+    let current = NSApp.mainWindow
+    for entry in entries.reversed() {
+      guard let id = entry["id"], let window = windows[id] else { continue }
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.orderFront(nil)
+    }
+    current?.makeKeyAndOrderFront(nil)
+    MacServices.emit("integration.dock", ["command": "showAll"])
+  }
 }

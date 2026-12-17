@@ -102,6 +102,8 @@ pub struct BrowserWindow {
     pub(crate) split_drop: Option<card::split_drop::Preview>,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
+    /// Each pane's bookmarks bar: the first bookmark that doesn't fit, while one doesn't.
+    pub bookmarks_fit: std::collections::HashMap<String, usize>,
     /// The pager's and the download flight's motion.
     pub motion: crate::motion::WindowMotion,
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
@@ -195,8 +197,13 @@ impl BrowserWindow {
         })
         .detach();
         // The system turning dark or light changes what Adaptive Dark Mode darkens, and the menus' state.
-        cx.observe_window_appearance(window, |this, _, cx| {
-            this.shell.update(cx, |shell, cx| shell.changed(cx));
+        let mut last_appearance = window.appearance();
+        cx.observe_window_appearance(window, move |this, window, cx| {
+            let now = window.appearance();
+            if now != last_appearance {
+                last_appearance = now;
+                this.shell.update(cx, |shell, cx| shell.changed(cx));
+            }
         })
         .detach();
         let find_field = cx.new(|cx| TextInput::new("Find on Page", cx));
@@ -246,6 +253,7 @@ impl BrowserWindow {
             space_panel: None,
             live_icon: None,
             bookmark_dialog: None,
+            bookmarks_fit: Default::default(),
             pages: crate::pages::Pages::default(),
             pages_at: None,
             swipe: Default::default(),
@@ -455,6 +463,11 @@ impl BrowserWindow {
 
     /// Trackpad paging, or the mouse wheel's 1 pt threshold, 49 ms burst and 250 ms cooldown.
     pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        // The Library in the sidebar is the page before the first space: two fingers take it back there.
+        if crate::library::sidebar_section(&self.id, cx).is_some() {
+            self.library_scroll(event, cx);
+            return;
+        }
         if self.pager_scroll(event, cx) || event.gesture_phase != gpui::ScrollPhase::None {
             return;
         }
@@ -1180,6 +1193,25 @@ impl Render for BrowserWindow {
         if self.animating(cx) {
             window.request_animation_frame();
         }
+        // Two fingers paging toward the Library from the first space, or taking it back there (Arc's).
+        let library_open = current_library.is_some();
+        if let Some((width, _)) = &current_library {
+            self.motion.library_width = *width;
+        }
+        let reveal = self.motion.pager.lead_reveal() * f64::from(self.motion.page_width);
+        let swipe = if let Some(back) = self.library_back().filter(|_| library_open) {
+            sidebar::library_slide::Swipe::Back(back)
+        } else if reveal > 0.5 && !library_open {
+            match crate::library::preview_sidebar(&library_host, &self.id, window, cx) {
+                Some((width, view, section)) => {
+                    self.motion.library_section = Some(section);
+                    sidebar::library_slide::Swipe::Reveal(reveal as f32, (width, view))
+                }
+                None => sidebar::library_slide::Swipe::None,
+            }
+        } else {
+            sidebar::library_slide::Swipe::None
+        };
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
         let plugin_panel = bay_plugins_ui::panel::render(&self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
@@ -1217,7 +1249,7 @@ impl Render for BrowserWindow {
         let library =
             self.motion
                 .library
-                .follow(current_library, tabs_width, now, cx.reduce_motion());
+                .follow(current_library, tabs_width, swipe, now, cx.reduce_motion());
         if library.moving {
             window.request_animation_frame();
         }
@@ -1271,6 +1303,11 @@ impl Render for BrowserWindow {
         } else {
             layout::CARD_TOP
         };
+        let drag_gap = if fullscreen_page || small || caption_bar {
+            0.
+        } else {
+            layout::top_drag_gap(tab_layout_top, w_sidebar_open, address_in_sidebar)
+        };
         let (top, bottom, end) = if fullscreen_page {
             (0., 0., 0.)
         } else if small {
@@ -1286,7 +1323,7 @@ impl Render for BrowserWindow {
         } else if caption_bar {
             (caption_bar_height, layout::CARD_INSET, layout::CARD_INSET)
         } else {
-            (layout::CARD_TOP, layout::CARD_INSET, layout::CARD_INSET)
+            (drag_gap, layout::CARD_INSET, layout::CARD_INSET)
         };
         let caption_buttons = (!fullscreen_page)
             .then(|| {
@@ -1372,7 +1409,8 @@ impl Render for BrowserWindow {
         };
         let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
             let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
-            sidebar::library_slide::render(&library, tabs, tabs_width, right)
+            let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
+            self.sidebar_swipe_area(slide, library.open, cx)
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
@@ -1406,7 +1444,8 @@ impl Render for BrowserWindow {
                 crate::tab_strip::render_floating(self, &theme, width, window, cx)
             } else {
                 let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
-                sidebar::library_slide::render(&library, tabs, tabs_width, right)
+                let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
+                self.sidebar_swipe_area(slide, library.open, cx)
             }
         });
         // Sidebar layout can start a fold after the earlier motion step.
@@ -1579,53 +1618,25 @@ impl Render for BrowserWindow {
             .child(content)
             .children(strip)
             .children(little_bay_bar)
-            // No sidebar to move the window by: the gap over the page does.
-            .when(
-                !sidebar_open && !fullscreen_page && !tab_layout_top,
-                |root| {
-                    root.child(
-                        div()
-                            .id("drag-top")
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(layout::CARD_TOP))
-                            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                                if event.click_count == 2 {
-                                    window.zoom_window();
-                                } else {
-                                    window.start_window_move();
-                                }
-                            })
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                crate::platform::caption::on_titlebar_right_click,
-                            ),
-                    )
-                },
-            )
-            .when(caption_bar, |root| {
+            // Use only the space above the page, leaving the sidebar header to its own controls.
+            .when(caption_bar || drag_gap > 0., |root| {
                 root.child(
                     div()
-                        .id("caption-drag-bar")
+                        .id(if caption_bar {
+                            "caption-drag-bar"
+                        } else {
+                            "drag-top"
+                        })
                         .absolute()
                         .top_0()
-                        .h(px(caption_bar_height))
-                        .left(px(if sidebar_open && !right {
-                            sidebar_width
-                        } else {
-                            0.
-                        }))
-                        .right(px(if sidebar_open && right {
-                            sidebar_width
-                        } else {
-                            0.
-                        }))
+                        .h(px(top))
+                        .left(px(if right { 0. } else { shown_width }))
+                        .right(px(if right { shown_width } else { 0. }))
                         .on_mouse_down(MouseButton::Left, |event, window, _| {
                             if event.click_count == 2 {
                                 window.zoom_window();
                             } else {
+                                crate::diagnostics::hit("top_edge_move_requests");
                                 window.start_window_move();
                             }
                         })

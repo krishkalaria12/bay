@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 6f59611d7..20cf12eb1 100644
+index 119c54958..e7b78ec20 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -563,6 +563,8 @@ source_set("libcef_static") {
+@@ -596,6 +596,8 @@ source_set("libcef_static") {
      "libcef/browser/chrome/chrome_browser_delegate.h",
      "libcef/browser/chrome/chrome_ui_hooks.cc",
      "libcef/browser/chrome/chrome_ui_hooks.h",
@@ -11,8 +11,23 @@ index 6f59611d7..20cf12eb1 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
      "libcef/browser/chrome/chrome_browser_host_impl.h",
      "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+index 0f6b4fe10..877b8f98a 100644
+--- a/include/cef_bay.h
++++ b/include/cef_bay.h
+@@ -84,4 +84,10 @@
+ // strips (hidden windows) use the last active window as their current window.
+ #define CEF_NN_CAPTURE_STOP 1
+ 
++// CefShowAutofillSuggestions (include/cef_chrome_ui.h): Chrome's autofill
++// suggestions at the tab's focused form field, with these types.
++#define CEF_NN_AUTOFILL_TRIGGER 1
++#define CEF_NN_AUTOFILL_FIELD 0
++#define CEF_NN_AUTOFILL_PASSWORDS 1
++
+ #endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/include/cef_chrome_ui.h b/include/cef_chrome_ui.h
-index c5a982092..65fc877f6 100644
+index 65ab0eba8..918e3cd21 100644
 --- a/include/cef_chrome_ui.h
 +++ b/include/cef_chrome_ui.h
 @@ -286,6 +286,18 @@ CefString CefGetMediaCaptureTarget(CefRefPtr<CefBrowser> capturer);
@@ -34,78 +49,9 @@ index c5a982092..65fc877f6 100644
  #endif  // CEF_API_ADDED(CEF_EXPERIMENTAL)
  
  #endif  // CEF_INCLUDE_CEF_CHROME_UI_H_
-diff --git a/include/cef_bay.h b/include/cef_bay.h
-index 68edead6b..d044c4844 100644
---- a/include/cef_bay.h
-+++ b/include/cef_bay.h
-@@ -87,4 +87,10 @@
- // strips (hidden windows) use the last active window as their current window.
- #define CEF_NN_CAPTURE_STOP 1
- 
-+// CefShowAutofillSuggestions (include/cef_chrome_ui.h): Chrome's autofill
-+// suggestions at the tab's focused form field, with these types.
-+#define CEF_NN_AUTOFILL_TRIGGER 1
-+#define CEF_NN_AUTOFILL_FIELD 0
-+#define CEF_NN_AUTOFILL_PASSWORDS 1
-+
- #endif  // CEF_INCLUDE_CEF_BAY_H_
-diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
-index a41fca65f..3c2fa8f26 100644
---- a/libcef/browser/chrome/chrome_browser_delegate.cc
-+++ b/libcef/browser/chrome/chrome_browser_delegate.cc
-@@ -10,6 +10,7 @@
- #include "cef/libcef/browser/browser_host_base.h"
- #include "cef/libcef/browser/browser_info_manager.h"
- #include "cef/libcef/browser/browser_platform_delegate.h"
-+#include "cef/libcef/browser/chrome/autofill_trigger.h"
- #include "cef/libcef/browser/chrome/browser_util.h"
- #include "cef/libcef/browser/chrome/chrome_browser_context.h"
- #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
-@@ -473,6 +474,12 @@ void ChromeBrowserDelegate::OnTabStripModelChanged(
-     TabStripModel* tab_strip_model,
-     const TabStripModelChange& change,
-     const TabStripSelectionChange& selection) {
-+  // Chrome's tab helpers (its autofill client) exist once a tab is in a strip.
-+  if (change.type() == TabStripModelChange::kInserted) {
-+    for (const auto& inserted : change.GetInsert()->contents) {
-+      cef::TrackAutofillFocus(inserted.contents);
-+    }
-+  }
-   NotifyTabStripChanged();
- }
- 
-diff --git a/libcef/browser/chrome/autofill_trigger.h b/libcef/browser/chrome/autofill_trigger.h
-new file mode 100644
-index 000000000..cf80c2d27
---- /dev/null
-+++ b/libcef/browser/chrome/autofill_trigger.h
-@@ -0,0 +1,23 @@
-+// Copyright 2026 The Bay Authors. Portions copyright the Chromium
-+// Embedded Framework Authors. Use of this source code is governed by a
-+// BSD-style license that can be found in the LICENSE file.
-+
-+#ifndef CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
-+#define CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
-+#pragma once
-+
-+namespace content {
-+class WebContents;
-+}
-+
-+namespace cef {
-+
-+// Starts following which form field has focus in |web_contents|, for
-+// CefShowAutofillSuggestions (include/cef_chrome_ui.h). Does nothing until
-+// Chrome's autofill client exists (its tab helpers are attached) or when it
-+// already follows the tab. Defined in autofill_trigger.cc.
-+void TrackAutofillFocus(content::WebContents* web_contents);
-+
-+}  // namespace cef
-+
-+#endif  // CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
 diff --git a/libcef/browser/chrome/autofill_trigger.cc b/libcef/browser/chrome/autofill_trigger.cc
 new file mode 100644
-index 000000000..ff8a86c08
+index 000000000..d10d1942e
 --- /dev/null
 +++ b/libcef/browser/chrome/autofill_trigger.cc
 @@ -0,0 +1,134 @@
@@ -243,3 +189,57 @@ index 000000000..ff8a86c08
 +                 ? AutofillSuggestionTriggerSource::kManualFallbackPasswords
 +                 : AutofillSuggestionTriggerSource::kFormControlElementClicked);
 +}
+diff --git a/libcef/browser/chrome/autofill_trigger.h b/libcef/browser/chrome/autofill_trigger.h
+new file mode 100644
+index 000000000..e56e3a989
+--- /dev/null
++++ b/libcef/browser/chrome/autofill_trigger.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Bay Authors. Portions copyright the Chromium
++// Embedded Framework Authors. Use of this source code is governed by a
++// BSD-style license that can be found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
++#define CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
++#pragma once
++
++namespace content {
++class WebContents;
++}
++
++namespace cef {
++
++// Starts following which form field has focus in |web_contents|, for
++// CefShowAutofillSuggestions (include/cef_chrome_ui.h). Does nothing until
++// Chrome's autofill client exists (its tab helpers are attached) or when it
++// already follows the tab. Defined in autofill_trigger.cc.
++void TrackAutofillFocus(content::WebContents* web_contents);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_AUTOFILL_TRIGGER_H_
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index 48287c573..93216b297 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.cc
++++ b/libcef/browser/chrome/chrome_browser_delegate.cc
+@@ -10,6 +10,7 @@
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/browser_info_manager.h"
+ #include "cef/libcef/browser/browser_platform_delegate.h"
++#include "cef/libcef/browser/chrome/autofill_trigger.h"
+ #include "cef/libcef/browser/chrome/browser_util.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_context.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
+@@ -476,6 +477,12 @@ void ChromeBrowserDelegate::OnTabStripModelChanged(
+     TabStripModel* tab_strip_model,
+     const TabStripModelChange& change,
+     const TabStripSelectionChange& selection) {
++  // Chrome's tab helpers (its autofill client) exist once a tab is in a strip.
++  if (change.type() == TabStripModelChange::kInserted) {
++    for (const auto& inserted : change.GetInsert()->contents) {
++      cef::TrackAutofillFocus(inserted.contents);
++    }
++  }
+   NotifyTabStripChanged();
+ }
+ 
