@@ -31,6 +31,61 @@
     "actions": []
   },
   {
+    "name": "defaults: Arc for Windows' keys, with Chrome's beside them",
+    "overrides": {},
+    "expected": [
+      {
+        "keys": ["s", "command"],
+        "command": "toggleSidebar"
+      },
+      {
+        "keys": ["2", "option"],
+        "command": "switchSpace:#2"
+      },
+      {
+        "keys": ["", "command", "option"],
+        "command": "nextTab"
+      },
+      {
+        "keys": ["", "command"],
+        "command": "nextTab"
+      },
+      {
+        "keys": ["", "command", "option"],
+        "command": "nextSpace"
+      },
+      {
+        "keys": ["", "command", "option"],
+        "command": "previousSpace"
+      },
+      {
+        "keys": ["n", "command", "shift"],
+        "command": "newIncognitoWindow"
+      },
+      {
+        "keys": ["n", "command", "option", "shift"],
+        "command": "moveTabToWindow"
+      },
+      {
+        "keys": ["c", "command", "option", "shift"],
+        "command": "copyUrlAsMarkdown"
+      },
+      {
+        "keys": ["d", "command", "shift"],
+        "command": "togglePin"
+      },
+      {
+        "keys": ["=", "command", "shift"],
+        "command": "openSplitPane"
+      },
+      {
+        "keys": ["k", "command"],
+        "command": null
+      }
+    ],
+    "actions": []
+  },
+  {
     "name": "a chosen key runs its command and the old key runs nothing",
     "overrides": {
       "newTab": ["y", "command"]
@@ -67,19 +122,19 @@
   {
     "name": "a chosen key takes over from the default that had it",
     "overrides": {
-      "duplicateTab": ["t", "command"]
+      "viewSource": ["t", "command"]
     },
     "expected": [
       {
         "keys": ["t", "command"],
-        "command": "duplicateTab"
+        "command": "viewSource"
       },
       {
-        "keys": ["k", "command"],
+        "keys": ["u", "command"],
         "command": ""
       }
     ],
-    "actions": ["duplicateTab"]
+    "actions": ["viewSource"]
   },
   {
     "name": "the first saved choice of a chord wins, in saved order",

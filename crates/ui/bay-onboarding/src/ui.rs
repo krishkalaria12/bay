@@ -363,6 +363,8 @@ pub fn check_row(
         .border(px(1.))
         .border_color(colors.row_border)
         .role(gpui::Role::CheckBox)
+        .aria_label(text(title))
+        .aria_description(text(subtitle))
         .aria_toggled(if on {
             gpui::Toggled::True
         } else {

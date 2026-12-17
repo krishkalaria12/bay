@@ -36,7 +36,6 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/profiler/main_thread_stack_sampling_profiler.h"
-#include "components/component_updater/component_updater_paths.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/os_crypt/common/os_crypt_switches.h"
@@ -276,7 +275,7 @@ class NNBrowserMainParts : public content::BrowserMainParts {
     chrome_->PostCreateMainMessageLoop();
   }
   int PreCreateThreads() override { return chrome_->PreCreateThreads(); }
-  void PostCreateThreads() override { chrome_->PostCreateThreads(); }
+  int PostCreateThreads() override { return chrome_->PostCreateThreads(); }
   int PreMainMessageLoopRun() override {
     result_ = chrome_->PreMainMessageLoopRun();
     return result_;
@@ -436,7 +435,7 @@ class NNContentBrowserClient : public ChromeContentBrowserClient {
     }
     if (frame) {
       content::devtools_instrumentation::ApplyExtraHeadersForWebSocket(
-          frame->GetGlobalId(), std::nullopt, &extra);
+          frame->GetGlobalId(), std::nullopt, url, &extra);
     }
     std::vector<network::mojom::HttpHeaderPtr> headers;
     for (net::HttpRequestHeaders::Iterator it(extra); it.GetNext();) {
@@ -555,8 +554,8 @@ void NNMainDelegate::PreSandboxStartup() {
         chrome::DIR_USER_DATA, dir, /*is_absolute=*/true, /*create=*/false));
     base::PathService::Override(chrome::DIR_CRASH_DUMPS,
                                 dir.Append(FILE_PATH_LITERAL("Crashpad")));
-    component_updater::RegisterPathProvider(chrome::DIR_COMPONENTS,
-                                            chrome::DIR_USER_DATA);
+    // ChromeMainDelegate::PreSandboxStartup registers the component updater's paths
+    // against DIR_USER_DATA once it is set here.
   }
   if (process_type.empty()) {
     InstallAppOverrides();

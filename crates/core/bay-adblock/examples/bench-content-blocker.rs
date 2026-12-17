@@ -1,4 +1,5 @@
-//! Offline macOS C ABI benchmark. Build the release library before running this example.
+//! Offline C ABI benchmark (macOS first; Linux and Windows load their own library). Build the release library before
+//! running this example.
 //!
 //! cargo rustc --release --locked --lib --crate-type cdylib --manifest-path crates/core/bay-adblock/Cargo.toml
 //! cargo run --release --locked --manifest-path crates/core/bay-adblock/Cargo.toml --example bench-content-blocker -- [options]
@@ -7,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::error::Error;
-use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_void};
 use std::fs;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -68,13 +69,54 @@ type Body = unsafe extern "C" fn(
 ) -> *mut u8;
 type BytesFree = unsafe extern "C" fn(*mut u8, usize);
 
+#[cfg(unix)]
 #[cfg_attr(target_os = "linux", link(name = "dl"))]
 unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+    fn dlopen(path: *const c_char, mode: std::ffi::c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
-    fn dlclose(handle: *mut c_void) -> c_int;
+    fn dlclose(handle: *mut c_void) -> std::ffi::c_int;
 }
+
+/// The same four calls over kernel32's loader, so the example builds and runs on Windows too.
+#[cfg(windows)]
+mod loader {
+    use std::ffi::{c_char, c_int, c_void};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(path: *const c_char) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(module: *mut c_void) -> c_int;
+    }
+
+    pub unsafe fn dlopen(path: *const c_char, _mode: c_int) -> *mut c_void {
+        unsafe { LoadLibraryA(path) }
+    }
+
+    pub unsafe fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void {
+        unsafe { GetProcAddress(handle, symbol) }
+    }
+
+    pub unsafe fn dlerror() -> *const c_char {
+        std::ptr::null()
+    }
+
+    pub unsafe fn dlclose(handle: *mut c_void) -> c_int {
+        unsafe { FreeLibrary(handle) }
+    }
+}
+#[cfg(windows)]
+use loader::{dlclose, dlerror, dlopen, dlsym};
+
+/// Where `cargo rustc --lib --crate-type cdylib` puts the library on this system.
+const LIBRARY: &str = if cfg!(windows) {
+    "target/release/bay_adblock.dll"
+} else if cfg!(target_os = "macos") {
+    "target/release/libbay_adblock.dylib"
+} else {
+    "target/release/libbay_adblock.so"
+};
 
 struct Library(*mut c_void);
 
@@ -209,7 +251,7 @@ struct Options {
 
 fn options(crate_root: &Path) -> Result<Option<Options>> {
     let mut options = Options {
-        library: crate_root.join("target/release/libbay_adblock.dylib"),
+        library: crate_root.join(LIBRARY),
         rounds: 7,
         iterations: 1000,
         documents: false,

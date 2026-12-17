@@ -119,9 +119,10 @@
   let active = null;
   let lastPlaying = null;
   const audible = (m) => !m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2;
-  // Live collections follow DOM additions/removals without rescanning unrelated feed nodes on every media event.
-  const videos = document.getElementsByTagNameNS("*", "video");
-  const audios = document.getElementsByTagNameNS("*", "audio");
+  // Live collections follow DOM additions/removals without rescanning unrelated feed nodes on every media event,
+  // allocated lazily on first media check so non-media pages avoid DOM live-collection overhead during initial parse.
+  let videos = null;
+  let audios = null;
 
   const anyAudible = (elements) => {
     for (let i = 0; i < elements.length; i++) if (audible(elements[i])) return true;
@@ -130,6 +131,10 @@
   };
 
   const reportAudible = () => {
+    if (!videos) {
+      videos = document.getElementsByTagNameNS("*", "video");
+      audios = document.getElementsByTagNameNS("*", "audio");
+    }
     const playing = anyAudible(videos) || anyAudible(audios) || (active && audible(active)) || webAudible();
 
     if (playing === lastPlaying) return;
@@ -137,7 +142,6 @@
     send("media", { frame, playing });
   };
 
-  const session = navigator.mediaSession;
   const actions = new Map();
   let positionState = null;
   // Now playing is media the user has heard, as in Chrome's media controls: never a muted autoplay (X's feed), and
@@ -258,6 +262,7 @@
 
   const reportNowPlaying = later(() => {
     const el = pickMedia();
+    const session = navigator.mediaSession;
     const md = session && session.metadata;
     let state = null;
 
@@ -290,11 +295,21 @@
   }, 100);
 
   let blockAutoplay = false;
+  let reportPip = () => {};
+  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata", "timeupdate"];
+  let fullMediaEventsInstalled = false;
+
+  const ensureFullMediaEvents = () => {
+    if (fullMediaEventsInstalled) return;
+    fullMediaEventsInstalled = true;
+    for (let i = 2; i < mediaEvents.length; i++) document.addEventListener(mediaEvents[i], onMediaEvent, true);
+  };
 
   const onMediaEvent = (e) => {
     const m = e.target;
 
     if (!(m instanceof HTMLMediaElement)) return;
+    ensureFullMediaEvents();
 
     // Playing is when a live stream's end is seen moving.
     if (e.type === "timeupdate") {
@@ -322,25 +337,9 @@
     if (e.type !== "volumechange" || firstHeard) reportNowPlaying();
   };
 
-  document.addEventListener(
-    "enterpictureinpicture",
-    (e) => {
-      send("pip", { active: true, kind: "video" });
-      watchPip(e.target);
-    },
-    true,
-  );
-  document.addEventListener(
-    "leavepictureinpicture",
-    () => {
-      send("pip", { active: false, kind: "video" });
-      unwatchPip();
-    },
-    true,
-  );
-  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata", "timeupdate"];
-
-  for (const e of mediaEvents) document.addEventListener(e, onMediaEvent, true);
+  // Register only play/playing before first paint; the remaining media listeners attach on first playback or post-paint.
+  document.addEventListener("play", onMediaEvent, true);
+  document.addEventListener("playing", onMediaEvent, true);
   // Others that follow media the page never adds to the document (Protected video, below).
   const detachedMediaWatchers = [];
   const play = HTMLMediaElement.prototype.play;
@@ -357,9 +356,9 @@
   };
 
   const QUIET_MS = 3000;
-  const audioContexts = new Set();
-  const taps = new WeakMap();
-  const samples = new Float32Array(256);
+  let audioContexts = null;
+  let taps = null;
+  let samples = null;
   let webAudioUntil = 0;
   let audioPoll = 0;
 
@@ -370,7 +369,7 @@
   const pollWebAudio = guard(() => {
     let running = false;
 
-    for (const ctx of audioContexts) {
+    for (const ctx of audioContexts || []) {
       if (ctx.state === "closed") audioContexts.delete(ctx);
 
       if (ctx.state !== "running") continue;
@@ -393,16 +392,24 @@
 
   const pollAudio = () => audioPoll || (audioPoll = setInterval(pollWebAudio, 500));
 
-  if (window.AudioNode && window.AudioDestinationNode && window.AudioContext) {
+  if (window.AudioNode) {
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (target, output) {
       const result = connect.apply(this, arguments);
       guard(() => {
-        const ctx = target instanceof AudioDestinationNode ? target.context : null;
+        const Dest = window.AudioDestinationNode;
+        const Ctx = window.AudioContext;
+        const ctx = Dest && target instanceof Dest ? target.context : null;
 
-        if (!(ctx instanceof AudioContext)) return;
+        if (!Ctx || !(ctx instanceof Ctx)) return;
+
+        if (!taps) {
+          taps = new WeakMap();
+          audioContexts = new Set();
+        }
 
         if (!taps.has(ctx)) {
+          if (!samples) samples = new Float32Array(256);
           const tap = ctx.createAnalyser();
           tap.fftSize = samples.length;
           taps.set(ctx, tap);
@@ -418,7 +425,7 @@
     };
   }
 
-  const proto = session && Object.getPrototypeOf(session);
+  const proto = window.MediaSession && MediaSession.prototype;
 
   if (proto) {
     const wrapSetter = (name) => {
@@ -469,7 +476,7 @@
       return true;
     };
 
-    const playing = session?.playbackState === "playing" || (el && !el.paused);
+    const playing = navigator.mediaSession?.playbackState === "playing" || (el && !el.paused);
 
     switch (action) {
       case "play":
@@ -516,315 +523,340 @@
   // MARK: Picture in Picture — what the floating window's speed, subtitles and Live controls show, and the choices
   // made there (NNCorePictureInPicture.mm). Chrome's window shows only the video's frames, so the subtitles it draws
   // come from here: the chosen track's cues, or YouTube's own subtitles from its player.
-  let pipVideo = null;
-  let pipCues = null;
-  let pipTimer = 0;
-  let lastPip = "";
+  // Installed after first paint so V8 lazy-parses it off the navigation commit critical path.
+  const installPip = () => {
+    let pipVideo = null;
+    let pipCues = null;
+    let pipTimer = 0;
+    let lastPip = "";
 
-  const youTubeTracks = (player) => {
-    const listed = player.getOption("captions", "tracklist");
+    const youTubeTracks = (player) => {
+      const listed = player.getOption("captions", "tracklist");
 
-    if (isArray(listed) && listed.length) return listed.map((t) => ({ label: t.displayName || t.languageName || t.languageCode, track: t }));
-    const response = player.getPlayerResponse instanceof FN ? player.getPlayerResponse() : null;
-    const tracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+      if (isArray(listed) && listed.length) return listed.map((t) => ({ label: t.displayName || t.languageName || t.languageCode, track: t }));
+      const response = player.getPlayerResponse instanceof FN ? player.getPlayerResponse() : null;
+      const tracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
 
-    if (!isArray(tracks)) return [];
+      if (!isArray(tracks)) return [];
 
-    return tracks.map((t) => ({
-      label: t.name?.simpleText || t.name?.runs?.map((r) => r.text).join("") || t.languageCode,
-      track: { languageCode: t.languageCode, ...(t.kind ? { kind: t.kind } : undefined), ...(t.vssId ? { vss_id: t.vssId } : undefined) },
-    }));
-  };
+      return tracks.map((t) => ({
+        label: t.name?.simpleText || t.name?.runs?.map((r) => r.text).join("") || t.languageCode,
+        track: { languageCode: t.languageCode, ...(t.kind ? { kind: t.kind } : undefined), ...(t.vssId ? { vss_id: t.vssId } : undefined) },
+      }));
+    };
 
-  const sameYouTubeTrack = (a, b) =>
-    !!b?.languageCode && (a.vss_id && b.vss_id ? a.vss_id === b.vss_id : a.languageCode === b.languageCode && (a.kind || "") === (b.kind || ""));
+    const sameYouTubeTrack = (a, b) =>
+      !!b?.languageCode && (a.vss_id && b.vss_id ? a.vss_id === b.vss_id : a.languageCode === b.languageCode && (a.kind || "") === (b.kind || ""));
 
-  const textTracks = (v) => [...v.textTracks].filter((t) => t.kind === "subtitles" || t.kind === "captions");
+    const textTracks = (v) => [...v.textTracks].filter((t) => t.kind === "subtitles" || t.kind === "captions");
 
-  const subtitlesOf = (v) => {
-    const player = youTubePlayer(v);
+    const subtitlesOf = (v) => {
+      const player = youTubePlayer(v);
 
-    if (player) {
-      try {
-        const list = youTubeTracks(player);
-        const current = player.getOption("captions", "track");
+      if (player) {
+        try {
+          const list = youTubeTracks(player);
+          const current = player.getOption("captions", "track");
 
-        return { player, list, tracks: list.map((t) => t.label), selected: list.findIndex((t) => sameYouTubeTrack(t.track, current)) };
-      } catch {}
-    }
+          return { player, list, tracks: list.map((t) => t.label), selected: list.findIndex((t) => sameYouTubeTrack(t.track, current)) };
+        } catch {}
+      }
 
-    const list = textTracks(v);
+      const list = textTracks(v);
 
-    return { list, tracks: list.map((t, i) => t.label || t.language || `Track ${i + 1}`), selected: list.findIndex((t) => t.mode === "showing") };
-  };
+      return { list, tracks: list.map((t, i) => t.label || t.language || `Track ${i + 1}`), selected: list.findIndex((t) => t.mode === "showing") };
+    };
 
-  const cueText = (subtitles) => {
-    if (subtitles.selected < 0) return "";
+    const cueText = (subtitles) => {
+      if (subtitles.selected < 0) return "";
 
-    if (subtitles.player) {
-      const lines = subtitles.player.querySelectorAll(".ytp-caption-window-container .caption-visual-line");
+      if (subtitles.player) {
+        const lines = subtitles.player.querySelectorAll(".ytp-caption-window-container .caption-visual-line");
 
-      return [...lines]
-        .flatMap((line) => {
-          const text = line.textContent.trim();
+        return [...lines]
+          .flatMap((line) => {
+            const text = line.textContent.trim();
+
+            return text ? [text] : [];
+          })
+          .join("\n");
+      }
+
+      const cues = subtitles.list[subtitles.selected].activeCues;
+
+      return [...(cues || [])]
+        .flatMap((cue) => {
+          const text = (cue.getCueAsHTML instanceof FN ? cue.getCueAsHTML().textContent : cue.text || "").trim();
 
           return text ? [text] : [];
         })
         .join("\n");
-    }
-
-    const cues = subtitles.list[subtitles.selected].activeCues;
-
-    return [...(cues || [])]
-      .flatMap((cue) => {
-        const text = (cue.getCueAsHTML instanceof FN ? cue.getCueAsHTML().textContent : cue.text || "").trim();
-
-        return text ? [text] : [];
-      })
-      .join("\n");
-  };
-
-  const reportPip = later(() => {
-    const v = document.pictureInPictureElement;
-
-    if (!v || v !== pipVideo) return;
-    const subtitles = subtitlesOf(v);
-    const live = isLive(v);
-
-    const state = {
-      rate: v.playbackRate,
-      tracks: subtitles.tracks,
-      selected: subtitles.selected,
-      cue: cueText(subtitles),
-      live,
-      endless: v.duration === Infinity,
-      behind: live ? liveBehind(v) : 0,
     };
 
-    const json = serialize(state);
+    reportPip = later(() => {
+      const v = document.pictureInPictureElement;
 
-    if (json === lastPip) return;
-    lastPip = json;
-    send("pipState", state);
-  }, 50);
+      if (!v || v !== pipVideo) return;
+      const subtitles = subtitlesOf(v);
+      const live = isLive(v);
 
-  const cuesWatched = new WeakSet();
+      const state = {
+        rate: v.playbackRate,
+        tracks: subtitles.tracks,
+        selected: subtitles.selected,
+        cue: cueText(subtitles),
+        live,
+        endless: v.duration === Infinity,
+        behind: live ? liveBehind(v) : 0,
+      };
 
-  const watchTracks = () => {
-    for (const t of pipVideo ? pipVideo.textTracks : []) {
-      if (cuesWatched.has(t)) continue;
-      cuesWatched.add(t);
-      t.addEventListener("cuechange", reportPip);
-    }
+      const json = serialize(state);
 
-    reportPip();
-  };
+      if (json === lastPip) return;
+      lastPip = json;
+      send("pipState", state);
+    }, 50);
 
-  function watchPip(v) {
-    if (!(v instanceof HTMLVideoElement)) return;
-    unwatchPip();
-    pipVideo = v;
-    lastPip = "";
+    const cuesWatched = new WeakSet();
 
-    for (const type of ["addtrack", "removetrack", "change"]) v.textTracks.addEventListener(type, watchTracks);
-    watchTracks();
-    // YouTube's subtitles are its own elements, and a live stream falls further behind while paused.
-    const player = youTubePlayer(v);
+    const watchTracks = () => {
+      for (const t of pipVideo ? pipVideo.textTracks : []) {
+        if (cuesWatched.has(t)) continue;
+        cuesWatched.add(t);
+        t.addEventListener("cuechange", reportPip);
+      }
 
-    if (player) {
-      pipCues = new MutationObserver(reportPip);
-      pipCues.observe(player, { subtree: true, childList: true, characterData: true });
-    }
+      reportPip();
+    };
 
-    pipTimer = setInterval(reportPip, 1000);
-  }
+    function watchPip(v) {
+      if (!(v instanceof HTMLVideoElement)) return;
+      unwatchPip();
+      pipVideo = v;
+      lastPip = "";
 
-  function unwatchPip() {
-    if (!pipVideo) return;
-
-    for (const type of ["addtrack", "removetrack", "change"]) pipVideo.textTracks.removeEventListener(type, watchTracks);
-    pipCues?.disconnect();
-    clearInterval(pipTimer);
-    pipVideo = pipCues = null;
-  }
-
-  handlers.pip = ({ action, value }) => {
-    const v = document.pictureInPictureElement;
-
-    if (!v || v !== pipVideo) return;
-
-    if (action === "rate" && isNum(value) && value >= 0.25 && value <= 4) {
+      for (const type of ["addtrack", "removetrack", "change"]) v.textTracks.addEventListener(type, watchTracks);
+      watchTracks();
+      // YouTube's subtitles are its own elements, and a live stream falls further behind while paused.
       const player = youTubePlayer(v);
 
-      if (player && player.setPlaybackRate instanceof FN) player.setPlaybackRate(value);
-      else v.playbackRate = value;
-    } else if (action === "subtitles" && isNum(value)) {
-      const { player, list } = subtitlesOf(v);
-      const chosen = list[value];
-
-      if (!player) {
-        for (const t of list) t.mode = t === chosen ? "showing" : "disabled";
-      } else if (chosen) {
-        player.loadModule?.("captions");
-        player.setOption("captions", "track", chosen.track);
-      } else {
-        player.unloadModule?.("captions");
+      if (player) {
+        pipCues = new MutationObserver(reportPip);
+        pipCues.observe(player, { subtree: true, childList: true, characterData: true });
       }
-    } else if (action === "live") goLive(v);
-    reportPip();
+
+      pipTimer = setInterval(reportPip, 1000);
+    }
+
+    function unwatchPip() {
+      if (!pipVideo) return;
+
+      for (const type of ["addtrack", "removetrack", "change"]) pipVideo.textTracks.removeEventListener(type, watchTracks);
+      pipCues?.disconnect();
+      clearInterval(pipTimer);
+      pipVideo = pipCues = null;
+    }
+
+    handlers.pip = ({ action, value }) => {
+      const v = document.pictureInPictureElement;
+
+      if (!v || v !== pipVideo) return;
+
+      if (action === "rate" && isNum(value) && value >= 0.25 && value <= 4) {
+        const player = youTubePlayer(v);
+
+        if (player && player.setPlaybackRate instanceof FN) player.setPlaybackRate(value);
+        else v.playbackRate = value;
+      } else if (action === "subtitles" && isNum(value)) {
+        const { player, list } = subtitlesOf(v);
+        const chosen = list[value];
+
+        if (!player) {
+          for (const t of list) t.mode = t === chosen ? "showing" : "disabled";
+        } else if (chosen) {
+          player.loadModule?.("captions");
+          player.setOption("captions", "track", chosen.track);
+        } else {
+          player.unloadModule?.("captions");
+        }
+      } else if (action === "live") goLive(v);
+      reportPip();
+    };
+
+    document.addEventListener(
+      "enterpictureinpicture",
+      (e) => {
+        send("pip", { active: true, kind: "video" });
+        watchPip(e.target);
+      },
+      true,
+    );
+    document.addEventListener(
+      "leavepictureinpicture",
+      () => {
+        send("pip", { active: false, kind: "video" });
+        unwatchPip();
+      },
+      true,
+    );
   };
 
   // MARK: Password reveal — an eye button in a focused password field the user
   // Reveal only user-typed passwords; never expose saved passwords.
-  const typedByUser = new WeakSet();
-  let revealedField = null;
-  let eyeField = null;
-  let eyeHost = null;
-  let eyeButton = null;
-  const isPassword = (el) => el.type === "password" || el === revealedField;
+  // Installed after first paint so V8 lazy-parses it off the navigation commit critical path.
+  const installPasswordReveal = () => {
+    const typedByUser = new WeakSet();
+    let revealedField = null;
+    let eyeField = null;
+    let eyeHost = null;
+    let eyeButton = null;
+    const isPassword = (el) => el.type === "password" || el === revealedField;
 
-  const EYE =
-    '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2.1"/></svg>';
+    const EYE =
+      '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2.1"/></svg>';
 
-  const EYE_SLASH =
-    '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.3 4.9C2.5 6.1 1.5 8 1.5 8s2.4 4.5 6.5 4.5c1.2 0 2.3-.4 3.2-.9"/><path d="M6.6 6.6a2.1 2.1 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/></svg>';
+    const EYE_SLASH =
+      '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.3 4.9C2.5 6.1 1.5 8 1.5 8s2.4 4.5 6.5 4.5c1.2 0 2.3-.4 3.2-.9"/><path d="M6.6 6.6a2.1 2.1 0 0 0 2.8 2.8"/><path d="M2 2l12 12"/></svg>';
 
-  const hasOwnToggle = (el) => {
-    for (let n = el.parentElement, depth = 0; n && depth < 3 && n.querySelectorAll("input").length === 1; n = n.parentElement, depth++)
-      for (const c of n.querySelectorAll('button, [role="button"], [aria-label], [title], [class*="eye" i], [class*="toggle" i]'))
-        if (
-          c !== el &&
-          /show|hide|reveal|toggle|visib|eye|peek|afficher|mostrar|anzeigen/i.test(
-            (c.getAttribute("aria-label") || "") + " " + (c.getAttribute("title") || "") + " " + (c.getAttribute("class") || ""),
+    const hasOwnToggle = (el) => {
+      for (let n = el.parentElement, depth = 0; n && depth < 3 && n.querySelectorAll("input").length === 1; n = n.parentElement, depth++)
+        for (const c of n.querySelectorAll('button, [role="button"], [aria-label], [title], [class*="eye" i], [class*="toggle" i]'))
+          if (
+            c !== el &&
+            /show|hide|reveal|toggle|visib|eye|peek|afficher|mostrar|anzeigen/i.test(
+              (c.getAttribute("aria-label") || "") + " " + (c.getAttribute("title") || "") + " " + (c.getAttribute("class") || ""),
+            )
           )
-        )
-          return true;
+            return true;
 
-    return false;
-  };
+      return false;
+    };
 
-  const placeEye = () => {
-    if (!eyeHost || !eyeField) return;
-    const r = eyeField.getBoundingClientRect();
-    const cs = getComputedStyle(eyeField);
-    const size = Math.min(24, Math.max(18, r.height - 8));
-    const inset = Math.max(4, Math.min(10, parseFloat(cs.paddingRight) || 4));
-    eyeHost.style.left = r.right - (parseFloat(cs.borderRightWidth) || 0) - inset - size + "px";
-    eyeHost.style.top = r.top + (r.height - size) / 2 + "px";
-    eyeButton.style.width = eyeButton.style.height = size + "px";
-    eyeButton.style.color = cs.color;
-  };
+    const placeEye = () => {
+      if (!eyeHost || !eyeField) return;
+      const r = eyeField.getBoundingClientRect();
+      const cs = getComputedStyle(eyeField);
+      const size = Math.min(24, Math.max(18, r.height - 8));
+      const inset = Math.max(4, Math.min(10, parseFloat(cs.paddingRight) || 4));
+      eyeHost.style.left = r.right - (parseFloat(cs.borderRightWidth) || 0) - inset - size + "px";
+      eyeHost.style.top = r.top + (r.height - size) / 2 + "px";
+      eyeButton.style.width = eyeButton.style.height = size + "px";
+      eyeButton.style.color = cs.color;
+    };
 
-  const hideEye = () => {
-    if (eyeHost) eyeHost.style.display = "none";
-    eyeField = null;
-  };
+    const hideEye = () => {
+      if (eyeHost) eyeHost.style.display = "none";
+      eyeField = null;
+    };
 
-  const conceal = () => {
-    const el = revealedField;
-
-    if (!el) return;
-    revealedField = null;
-
-    if (el.type === "text") el.type = "password";
-
-    if (eyeButton) eyeButton.innerHTML = EYE;
-  };
-
-  const ensureEye = () => {
-    if (eyeHost && eyeHost.isConnected) return;
-    eyeHost = document.createElement("bay-reveal");
-    eyeHost.style.cssText = "all:initial;position:fixed;z-index:2147483647;display:none;";
-    const root = eyeHost.attachShadow({ mode: "closed" });
-    root.innerHTML =
-      "<style>button{all:initial;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border-radius:5px;cursor:default;opacity:.55;transition:opacity .12s,background-color .12s}" +
-      "button:hover{opacity:.85;background:color-mix(in srgb,currentColor 9%,transparent)}button:active{background:color-mix(in srgb,currentColor 16%,transparent)}</style>" +
-      '<button type="button" tabindex="-1"></button>';
-    eyeButton = root.querySelector("button");
-    eyeButton.innerHTML = EYE;
-    eyeButton.addEventListener("mousedown", (e) => e.preventDefault());
-    eyeButton.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const el = eyeField;
+    const conceal = () => {
+      const el = revealedField;
 
       if (!el) return;
-      const [start, end] = [el.selectionStart, el.selectionEnd];
+      revealedField = null;
 
-      if (revealedField === el) conceal();
-      else {
-        revealedField = el;
-        el.type = "text";
-        eyeButton.innerHTML = EYE_SLASH;
-      }
+      if (el.type === "text") el.type = "password";
 
-      eyeButton.title = revealedField ? "Hide password" : "Show password";
-      el.focus();
+      if (eyeButton) eyeButton.innerHTML = EYE;
+    };
 
-      try {
-        el.setSelectionRange(start, end);
-      } catch {}
+    const ensureEye = () => {
+      if (eyeHost && eyeHost.isConnected) return;
+      eyeHost = document.createElement("bay-reveal");
+      eyeHost.style.cssText = "all:initial;position:fixed;z-index:2147483647;display:none;";
+      const root = eyeHost.attachShadow({ mode: "closed" });
+      root.innerHTML =
+        "<style>button{all:initial;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border-radius:5px;cursor:default;opacity:.55;transition:opacity .12s,background-color .12s}" +
+        "button:hover{opacity:.85;background:color-mix(in srgb,currentColor 9%,transparent)}button:active{background:color-mix(in srgb,currentColor 16%,transparent)}</style>" +
+        '<button type="button" tabindex="-1"></button>';
+      eyeButton = root.querySelector("button");
+      eyeButton.innerHTML = EYE;
+      eyeButton.addEventListener("mousedown", (e) => e.preventDefault());
+      eyeButton.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const el = eyeField;
+
+        if (!el) return;
+        const [start, end] = [el.selectionStart, el.selectionEnd];
+
+        if (revealedField === el) conceal();
+        else {
+          revealedField = el;
+          el.type = "text";
+          eyeButton.innerHTML = EYE_SLASH;
+        }
+
+        eyeButton.title = revealedField ? "Hide password" : "Show password";
+        el.focus();
+
+        try {
+          el.setSelectionRange(start, end);
+        } catch {}
+      });
+      eyeButton.title = "Show password";
+      document.documentElement.appendChild(eyeHost);
+    };
+
+    const updateEye = guard(() => {
+      const el = document.activeElement;
+      const show = el instanceof HTMLInputElement && isPassword(el) && el.value && typedByUser.has(el) && el.getBoundingClientRect().width >= 80;
+
+      if (!show) return hideEye();
+
+      if (eyeField !== el && hasOwnToggle(el)) return hideEye();
+      ensureEye();
+      eyeField = el;
+      eyeHost.style.display = "block";
+      placeEye();
     });
-    eyeButton.title = "Show password";
-    document.documentElement.appendChild(eyeHost);
-  };
 
-  const updateEye = guard(() => {
-    const el = document.activeElement;
-    const show = el instanceof HTMLInputElement && isPassword(el) && el.value && typedByUser.has(el) && el.getBoundingClientRect().width >= 80;
+    document.addEventListener(
+      "input",
+      guard((e) => {
+        const el = e.target;
 
-    if (!show) return hideEye();
+        if (!(el instanceof HTMLInputElement) || !isPassword(el)) return;
 
-    if (eyeField !== el && hasOwnToggle(el)) return hideEye();
-    ensureEye();
-    eyeField = el;
-    eyeHost.style.display = "block";
-    placeEye();
-  });
-
-  document.addEventListener(
-    "input",
-    guard((e) => {
-      const el = e.target;
-
-      if (!(el instanceof HTMLInputElement) || !isPassword(el)) return;
-
-      if (!el.value) typedByUser.delete(el);
-      else if (e.isTrusted) typedByUser.add(el);
-      updateEye();
-    }),
-    true,
-  );
-  document.addEventListener("focusin", updateEye, true);
-  document.addEventListener(
-    "focusout",
-    guard((e) => {
-      setTimeout(() => {
-        if (document.activeElement === e.target) return;
-
-        if (revealedField === e.target) conceal();
+        if (!el.value) typedByUser.delete(el);
+        else if (e.isTrusted) typedByUser.add(el);
         updateEye();
-      }, 0);
-    }),
-    true,
-  );
-  document.addEventListener("submit", conceal, true);
-  document.addEventListener("keydown", (e) => e.key === "Enter" && conceal(), true);
-  document.addEventListener(
-    "click",
-    (e) => {
-      const b = e.target.closest && e.target.closest('button, input[type="submit"], [role="button"]');
+      }),
+      true,
+    );
+    document.addEventListener("focusin", updateEye, true);
+    document.addEventListener(
+      "focusout",
+      guard((e) => {
+        setTimeout(() => {
+          if (document.activeElement === e.target) return;
 
-      if (b && eyeHost && !eyeHost.contains(b)) conceal();
-    },
-    true,
-  );
-  addEventListener("scroll", () => eyeField && requestAnimationFrame(placeEye), { passive: true, capture: true });
-  addEventListener("resize", () => eyeField && requestAnimationFrame(placeEye));
-  addEventListener("pagehide", conceal);
+          if (revealedField === e.target) conceal();
+          updateEye();
+        }, 0);
+      }),
+      true,
+    );
+    document.addEventListener("submit", conceal, true);
+    document.addEventListener("keydown", (e) => e.key === "Enter" && conceal(), true);
+    document.addEventListener(
+      "click",
+      (e) => {
+        const b = e.target.closest && e.target.closest('button, input[type="submit"], [role="button"]');
+
+        if (b && eyeHost && !eyeHost.contains(b)) conceal();
+      },
+      true,
+    );
+    addEventListener("scroll", () => eyeField && requestAnimationFrame(placeEye), { passive: true, capture: true });
+    addEventListener("resize", () => eyeField && requestAnimationFrame(placeEye));
+    addEventListener("pagehide", conceal);
+  };
 
   // MARK: Notifications — shown by the app (macOS notifications that open the
   // Wait a microtask so Blink installs Notification before page scripts.
+  let installServiceWorkerNotifications = () => {};
+
   const installNotifications = () => {
     const NativeNotification = window.Notification;
 
@@ -922,16 +954,23 @@
     Object.defineProperty(PageNotification, "name", { value: "Notification" });
     Object.defineProperty(PageNotification, "__nn", { value: true });
     window.Notification = PageNotification;
-    const Registration = window.ServiceWorkerRegistration;
+    // ServiceWorkerRegistration is only reachable asynchronously (navigator.serviceWorker.ready/getRegistration),
+    // so defer touching its WebIDL constructor until after first paint.
+    installServiceWorkerNotifications = () => {
+      const Registration = window.ServiceWorkerRegistration;
 
-    if (Registration && Registration.prototype.showNotification) {
-      Registration.prototype.showNotification = function (title, options) {
-        if (NativeNotification.permission !== "granted") return Promise.reject(new TypeError("No notification permission has been granted for this origin."));
-        show(title, options);
+      if (Registration && Registration.prototype.showNotification && !Registration.prototype.showNotification.__nn) {
+        const showNotification = function (title, options) {
+          if (NativeNotification.permission !== "granted") return Promise.reject(new TypeError("No notification permission has been granted for this origin."));
+          show(title, options);
 
-        return Promise.resolve();
-      };
-    }
+          return Promise.resolve();
+        };
+
+        Object.defineProperty(showNotification, "__nn", { value: true });
+        Registration.prototype.showNotification = showNotification;
+      }
+    };
 
     handlers.notification = ({ id, action }) => {
       const n = live.get(id);
@@ -1006,6 +1045,7 @@
   // Protected video: Chromium here has no Widevine, so a player that needs a DRM system it can't have stalls. Tell the
   // app once (it moves the page to WebKit) when a refused Widevine, PlayReady
   // or FairPlay request is followed by playback that tried and didn't start, not on a capability check alone.
+  let ensureDrmWatchers = () => {};
   try {
     const NavigatorType = window.Navigator;
     const requestAccess = NavigatorType && NavigatorType.prototype.requestMediaKeySystemAccess;
@@ -1020,7 +1060,8 @@
       const MEDIA_ERR_DECODE = 3;
       let drmSent = false;
       let refused = "";
-      const attempted = new Set();
+      let attempted = null;
+      let drmWatchersInstalled = false;
 
       const needsProtectedPlayback = (keySystem) => {
         if (drmSent) return;
@@ -1029,7 +1070,7 @@
       };
 
       const progressed = (m) => m.readyState >= 2 && m.currentTime > 0;
-      const anyProgressed = () => [...attempted, ...document.querySelectorAll("video, audio")].some(progressed);
+      const anyProgressed = () => [...(attempted || []), ...document.querySelectorAll("video, audio")].some(progressed);
       const after = (ms, fn) => apply(setTimer, window, [guard(fn), ms]);
       const stalled = (m) => !m.paused && !m.ended && !progressed(m);
 
@@ -1039,6 +1080,7 @@
         });
 
       const onAttempt = (m) => {
+        if (!attempted) attempted = new Set();
         if (attempted.size >= 16) attempted.delete(attempted.values().next().value);
         attempted.add(m);
         judgeAttempt(m);
@@ -1060,18 +1102,22 @@
       };
 
       const drmMediaEvents = ["play", "encrypted", "waitingforkey", "error"];
-
-      for (const type of drmMediaEvents) document.addEventListener(type, guard(onDrmMediaEvent), true);
-      detachedMediaWatchers.push((m) => {
-        for (const type of drmMediaEvents) m.addEventListener(type, guard(onDrmMediaEvent));
-      });
+      ensureDrmWatchers = () => {
+        if (drmWatchersInstalled) return;
+        drmWatchersInstalled = true;
+        for (const type of drmMediaEvents) document.addEventListener(type, guard(onDrmMediaEvent), true);
+        detachedMediaWatchers.push((m) => {
+          for (const type of drmMediaEvents) m.addEventListener(type, guard(onDrmMediaEvent));
+        });
+      };
 
       const onRefused = (keySystem, activated) => {
         if (drmSent) return;
+        ensureDrmWatchers();
 
         if (!refused) refused = keySystem;
 
-        for (const m of attempted) if (stalled(m)) judgeAttempt(m);
+        for (const m of attempted || []) if (stalled(m)) judgeAttempt(m);
 
         if (activated)
           after(GRACE_MS, () => {
@@ -1084,6 +1130,7 @@
           const result = apply(requestAccess, this, arguments);
 
           if (!drmSent && isStr(keySystem) && apply(test, protectedSystem, [keySystem])) {
+            ensureDrmWatchers();
             const activated = !!(navigator.userActivation && navigator.userActivation.isActive);
             apply(then, result, [null, () => onRefused(keySystem, activated)]);
           }
@@ -1127,6 +1174,28 @@
       ids = [];
     };
 
+    let flushOnVisible = false;
+    const scheduleFlush = () => {
+      if (queued || (!classes.length && !ids.length)) return;
+      if (document.hidden) {
+        flushOnVisible = true;
+        return;
+      }
+      queued = true;
+      // The first names at once (the page is painting), then every 100 ms.
+      setTimeout(guard(flush), sent ? 100 : 0);
+    };
+
+    document.addEventListener(
+      "visibilitychange",
+      guard(() => {
+        if (!document.hidden && flushOnVisible) {
+          flushOnVisible = false;
+          scheduleFlush();
+        }
+      }),
+    );
+
     const note = (el) => {
       if (full()) return;
       const id = el.getAttribute("id");
@@ -1148,12 +1217,7 @@
       }
 
       if (full()) observer.disconnect();
-
-      if (!queued && (classes.length || ids.length)) {
-        queued = true;
-        // The first names at once (the page is painting), then every 100 ms.
-        setTimeout(guard(flush), sent ? 100 : 0);
-      }
+      scheduleFlush();
     };
 
     const noteTree = (node) => {
@@ -1364,13 +1428,29 @@
     if (!rules.length) return;
     proceduralOn = true;
     let queued = false;
+    let runOnVisible = false;
     const options = { childList: true, subtree: true, attributes: true, characterData: true };
 
     const observer = new MutationObserver(() => {
+      if (document.hidden) {
+        runOnVisible = true;
+        return;
+      }
       if (queued) return;
       queued = true;
       setTimeout(guard(run), 100);
     });
+
+    document.addEventListener(
+      "visibilitychange",
+      guard(() => {
+        if (!document.hidden && runOnVisible && !queued) {
+          runOnVisible = false;
+          queued = true;
+          setTimeout(guard(run), 0);
+        }
+      }),
+    );
 
     const run = () => {
       queued = false;
@@ -1386,6 +1466,10 @@
             const targets = new Set(nodes.filter((node) => node.nodeType === 1));
 
             for (const [node, previous] of rule.applied) {
+              if (!node.isConnected) {
+                rule.applied.delete(node);
+                continue;
+              }
               if (targets.has(node)) continue;
 
               for (const [name, value, priority, ownedValue, ownedPriority] of previous) {
@@ -1449,554 +1533,602 @@
 
   send("hello", { top: isTop, url });
 
+  // A server's 403 is a committed document, so Chromium won't report a load error.
+  // Read the navigation entry before page code runs. Leave verification pages in place.
+  if (isTop && performance.getEntriesByType("navigation")[0]?.responseStatus === 403) {
+    addEventListener("pageshow", (event) => {
+      if (event.isTrusted) send("httpForbidden", { url });
+    });
+  }
+
   const receive = (kind, json) => {
     const handler = handlers[kind];
 
     if (handler) guard(handler)(fromJSON(json));
   };
 
-  // MARK: Peek — handle Shift-click in every frame. Only the main frame arms the hover preview.
-  let linkPreviewTimer = null;
-  let linkPreviewTarget = null;
+  // Interactive UI helpers (Peek, Theme color, Pinch zoom, Selection, Capture, Link previews, Scroll direction)
+  // are installed after first paint so V8 lazy-parses them and no non-critical DOM/matchMedia work runs before FCP.
+  const installPostPaintUI = () => {
+    // MARK: Peek — handle Shift-click in every frame. Only the main frame arms the hover preview.
+    let linkPreviewTimer = null;
+    let linkPreviewTarget = null;
 
-  const clearLinkPreview = () => {
-    if (linkPreviewTimer) {
-      clearTimeout(linkPreviewTimer);
-      linkPreviewTimer = null;
-    }
-
-    linkPreviewTarget = null;
-  };
-
-  // An explicit Peek is independent of automatic peeks from pinned tabs. Take the
-  // click before a site's router navigates, but leave other modifiers and downloads alone.
-  addEventListener(
-    "click",
-    (e) => {
-      if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || !e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
-      const a = e.composedPath().find((node) => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
-      if (!a || a.hasAttribute("download") || a.isContentEditable) return;
-      const url = a.href;
-      if (!/^https?:\/\//i.test(url) || url.length > 8192) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      clearLinkPreview();
-      send("peekLink", { url });
-    },
-    true,
-  );
-
-  if (!isTop) return receive;
-
-  // MARK: Theme color — <meta name="theme-color">, else the colour at the top of
-  const parse = (css) => {
-    const m = css && css.match(/[\d.]+/g);
-
-    if (!m || m.length < 3) return null;
-
-    return { r: +m[0], g: +m[1], b: +m[2], a: m[3] === undefined ? 1 : +m[3] };
-  };
-
-  const hex = (c) =>
-    "#" +
-    [c.r, c.g, c.b]
-      .map((n) => Math.round(n).toString(16).padStart(2, "0"))
-      .join("")
-      .toUpperCase();
-
-  const normalize = (value) => {
-    const probe = document.createElement("span");
-    probe.style.color = value;
-
-    if (!probe.style.color) return null;
-
-    // A cached literal must normalize independently of author rules such as `span { color: ... !important }`.
-    if (staticColor(value)) probe.style.setProperty("color", value, "important");
-    document.documentElement.appendChild(probe);
-    const c = parse(getComputedStyle(probe).color);
-    probe.remove();
-
-    return c && c.a > 0 ? hex(c) : null;
-  };
-
-  // Only absolute literals are reusable. Variables, currentColor, system colours and
-  // expressions such as light-dark() must resolve against the page on every sample.
-  const namedColors = new Set(
-    (
-      "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood " +
-      "cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet " +
-      "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon " +
-      "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
-      "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen"
-    ).split(" "),
-  );
-
-  const staticColor = (value) => namedColors.has(value.toLowerCase()) || /^(?:#[\da-f]{3,8}|(?:rgba?|hsla?)\([\d\s.,%+/-]+\))$/i.test(value);
-  let normalizedMetaColors = new WeakMap();
-  const themeMedia = new Map();
-
-  const metaColor = () => {
-    const metas = document.querySelectorAll('meta[name="theme-color"]');
-    const mediaQueries = new Set(Array.from(metas, (m) => m.getAttribute("media")).filter(Boolean));
-
-    for (const [media, query] of themeMedia) {
-      if (mediaQueries.has(media)) continue;
-      query.removeEventListener("change", invalidateTheme);
-      themeMedia.delete(media);
-    }
-
-    for (const media of mediaQueries) {
-      if (themeMedia.has(media)) continue;
-      const query = matchMedia(media);
-      query.addEventListener("change", invalidateTheme);
-      themeMedia.set(media, query);
-    }
-
-    for (const m of metas) {
-      const media = m.getAttribute("media");
-
-      if (!media || themeMedia.get(media).matches) {
-        const value = (m.getAttribute("content") || "").trim();
-        const cached = normalizedMetaColors.get(m);
-        const c = cached && cached.value === value ? cached.color : normalize(value);
-
-        if ((!cached || cached.value !== value) && staticColor(value)) normalizedMetaColors.set(m, { value, color: c });
-
-        if (c) return c;
-      }
-    }
-
-    return null;
-  };
-
-  const backgroundOf = (el) => el && parse(getComputedStyle(el).backgroundColor);
-
-  const pageBackground = () => {
-    for (const el of [document.body, document.documentElement]) {
-      const c = backgroundOf(el);
-
-      if (c && c.a > 0) return c;
-    }
-
-    const dark = /dark/.test(getComputedStyle(document.documentElement).colorScheme) && matchMedia("(prefers-color-scheme: dark)").matches;
-
-    return dark ? { r: 18, g: 18, b: 18, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
-  };
-
-  const blend = (c, under) =>
-    c.a >= 1 ? c : { r: c.r * c.a + under.r * (1 - c.a), g: c.g * c.a + under.g * (1 - c.a), b: c.b * c.a + under.b * (1 - c.a), a: 1 };
-
-  const headerColor = (page) => {
-    const scrolled = window.scrollY > 4;
-
-    for (const x of [innerWidth / 2, innerWidth * 0.2, innerWidth * 0.8]) {
-      let pinned = false;
-      let color = null;
-
-      for (let el = document.elementFromPoint(x, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-        const cs = getComputedStyle(el);
-
-        if (cs.position === "fixed" || cs.position === "sticky") pinned = true;
-
-        if (!color) {
-          const c = parse(cs.backgroundColor);
-
-          if (c && c.a >= 0.5) color = c;
-        }
-
-        if (color && pinned) break;
+    const clearLinkPreview = () => {
+      if (linkPreviewTimer) {
+        clearTimeout(linkPreviewTimer);
+        linkPreviewTimer = null;
       }
 
-      if (color && (pinned || !scrolled)) return blend(color, page);
-    }
-
-    return null;
-  };
-
-  let lastTheme;
-  let lastThemeSample = -Infinity;
-
-  const reportTheme = guard(() => {
-    if (!document.documentElement) return;
-    lastThemeSample = performance.now();
-    let color = metaColor();
-    let source = color ? "meta" : null;
-
-    if (!color && document.body) {
-      const page = pageBackground();
-      const header = headerColor(page);
-      color = hex(header || page);
-      source = header ? "header" : "background";
-    }
-
-    const key = color + source;
-
-    if (key === lastTheme) return;
-    lastTheme = key;
-    send("theme", { color, source });
-  });
-
-  let themeQueued = false;
-
-  const scheduleTheme = () => {
-    if (themeQueued) return;
-    themeQueued = true;
-    requestAnimationFrame(() => {
-      themeQueued = false;
-      reportTheme();
-    });
-  };
-
-  const invalidateTheme = () => {
-    normalizedMetaColors = new WeakMap();
-    scheduleTheme();
-  };
-
-  const SCROLL_THEME_INTERVAL = 100;
-  let scrollThemeTimer;
-
-  const scheduleScrollTheme = () => {
-    if (performance.now() - lastThemeSample >= SCROLL_THEME_INTERVAL) scheduleTheme();
-    clearTimeout(scrollThemeTimer);
-    // Keep a trailing sample even when the last scroll fell inside the interval.
-    scrollThemeTimer = setTimeout(scheduleTheme, SCROLL_THEME_INTERVAL);
-  };
-
-  const startTheme = () => {
-    reportTheme();
-    const observer = new MutationObserver(invalidateTheme);
-    observer.observe(document.head || document.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["content", "media", "name", "href", "rel", "disabled"],
-    });
-
-    for (const el of [document.documentElement, document.body])
-      if (el) observer.observe(el, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
-
-    for (const ms of [300, 1000, 3000]) setTimeout(invalidateTheme, ms);
-  };
-
-  onReady(startTheme);
-
-  // The app forgets a document's colour when another one commits (NNCoreWebView tabDidCommitDocument:): a page back from
-  // the back/forward cache, or a prerendered page shown, says again what it last said.
-  const resendTheme = () => {
-    lastTheme = undefined;
-    normalizedMetaColors = new WeakMap();
-    reportTheme();
-  };
-
-  addEventListener("pageshow", (e) => e.persisted && resendTheme());
-  document.addEventListener("prerenderingchange", resendTheme);
-  addEventListener("load", invalidateTheme);
-  addEventListener("scroll", scheduleScrollTheme, { passive: true, capture: true });
-  addEventListener("resize", invalidateTheme);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", invalidateTheme);
-
-  // MARK: Pinch zoom (visual viewport scale), for the zoom indicator.
-  if (window.visualViewport) {
-    let lastScale = 1;
-    visualViewport.addEventListener("resize", () => {
-      const scale = Math.round(visualViewport.scale * 100) / 100;
-
-      if (scale === lastScale) return;
-      lastScale = scale;
-      send("pinch", { scale });
-    });
-  }
-
-  // MARK: Selected text — a mouse selection of page text (not in a text field)
-  let selectionShown = false;
-  let selecting = false;
-
-  const hideSelection = () => {
-    if (!selectionShown) return;
-    selectionShown = false;
-    send("selection", null);
-  };
-
-  const editableSelection = (sel) => {
-    const active = document.activeElement;
-
-    if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
-    const node = sel.anchorNode;
-    const el = node && (node.nodeType === 1 ? node : node.parentElement);
-
-    return !!el && el.isContentEditable;
-  };
-
-  const reportSelection = guard(() => {
-    const sel = getSelection();
-    const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : "";
-    const pinched = window.visualViewport && visualViewport.scale !== 1;
-
-    if (!text || pinched || editableSelection(sel)) return hideSelection();
-    const r = sel.getRangeAt(0).getBoundingClientRect();
-
-    if (!r.width && !r.height) return hideSelection();
-    selectionShown = true;
-    send("selection", { text: text.slice(0, 2000), rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
-  });
-
-  document.addEventListener(
-    "mousedown",
-    (e) => {
-      selecting = e.button === 0;
-      hideSelection();
-    },
-    true,
-  );
-  document.addEventListener(
-    "mouseup",
-    (e) => {
-      if (e.button !== 0 || !selecting) return;
-      selecting = false;
-      setTimeout(reportSelection, 0);
-    },
-    true,
-  );
-  document.addEventListener("selectionchange", () => selectionShown && !selecting && getSelection().isCollapsed && hideSelection());
-  document.addEventListener("keydown", (e) => primaryModifier(e) || /^(Shift|Meta|Alt|Control)$/.test(e.key) || hideSelection(), true);
-  addEventListener("scroll", hideSelection, { passive: true, capture: true });
-  addEventListener("resize", hideSelection);
-  addEventListener("pagehide", hideSelection);
-
-  // MARK: Capture — the primary modifier plus Shift and a drag starts Capture where it was pressed: the app puts its own
-  // selection in the page, which goes on with the drag (bay-runtime capture). Until then
-  // the page gets neither the press nor the click it ends in (⌘⇧-click on a link would open it).
-  if (isTop) {
-    let swallowClick = false;
-
-    const swallow = (e) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      linkPreviewTarget = null;
     };
 
+    // Shift-click is an explicit Peek, independent of automatic peeks from pinned tabs; Alt+Shift-click
+    // opens the link in a split. Take the click before a site's router navigates, but leave other
+    // modifiers and downloads alone.
     addEventListener(
-      "mousedown",
+      "click",
       (e) => {
-        swallowClick = false;
-
-        if (!e.isTrusted || e.button !== 0 || !primaryModifier(e) || !e.shiftKey || e.altKey || secondaryModifier(e)) return;
-        swallow(e);
-        swallowClick = true;
-        send("captureGesture", { x: e.clientX, y: e.clientY });
+        if (!e.isTrusted || e.defaultPrevented || e.button !== 0 || !e.shiftKey || e.metaKey || e.ctrlKey) return;
+        const a = e.composedPath().find((node) => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
+        if (!a || a.hasAttribute("download") || a.isContentEditable) return;
+        const url = a.href;
+        if (!/^https?:\/\//i.test(url) || url.length > 8192) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearLinkPreview();
+        send(e.altKey ? "splitLink" : "peekLink", { url });
       },
       true,
     );
 
-    for (const type of ["click", "auxclick"])
+    if (!isTop) return;
+
+    // MARK: Theme color — <meta name="theme-color">, else the colour at the top of
+    const parse = (css) => {
+      const m = css && css.match(/[\d.]+/g);
+
+      if (!m || m.length < 3) return null;
+
+      return { r: +m[0], g: +m[1], b: +m[2], a: m[3] === undefined ? 1 : +m[3] };
+    };
+
+    const hex = (c) =>
+      "#" +
+      [c.r, c.g, c.b]
+        .map((n) => Math.round(n).toString(16).padStart(2, "0"))
+        .join("")
+        .toUpperCase();
+
+    const normalize = (value) => {
+      const probe = document.createElement("span");
+      probe.style.color = value;
+
+      if (!probe.style.color) return null;
+
+      // A cached literal must normalize independently of author rules such as `span { color: ... !important }`.
+      if (staticColor(value)) probe.style.setProperty("color", value, "important");
+      document.documentElement.appendChild(probe);
+      const c = parse(getComputedStyle(probe).color);
+      probe.remove();
+
+      return c && c.a > 0 ? hex(c) : null;
+    };
+
+    // Only absolute literals are reusable. Variables, currentColor, system colours and
+    // expressions such as light-dark() must resolve against the page on every sample.
+    const namedColors = new Set(
+      (
+        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood " +
+        "cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet " +
+        "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon " +
+        "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
+        "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen"
+      ).split(" "),
+    );
+
+    const staticColor = (value) => namedColors.has(value.toLowerCase()) || /^(?:#[\da-f]{3,8}|(?:rgba?|hsla?)\([\d\s.,%+/-]+\))$/i.test(value);
+    let normalizedMetaColors = new WeakMap();
+    const themeMedia = new Map();
+
+    const metaColor = () => {
+      const metas = document.querySelectorAll('meta[name="theme-color"]');
+      const mediaQueries = new Set(Array.from(metas, (m) => m.getAttribute("media")).filter(Boolean));
+
+      for (const [media, query] of themeMedia) {
+        if (mediaQueries.has(media)) continue;
+        query.removeEventListener("change", invalidateTheme);
+        themeMedia.delete(media);
+      }
+
+      for (const media of mediaQueries) {
+        if (themeMedia.has(media)) continue;
+        const query = matchMedia(media);
+        query.addEventListener("change", invalidateTheme);
+        themeMedia.set(media, query);
+      }
+
+      for (const m of metas) {
+        const media = m.getAttribute("media");
+
+        if (!media || themeMedia.get(media).matches) {
+          const value = (m.getAttribute("content") || "").trim();
+          const cached = normalizedMetaColors.get(m);
+          const c = cached && cached.value === value ? cached.color : normalize(value);
+
+          if ((!cached || cached.value !== value) && staticColor(value)) normalizedMetaColors.set(m, { value, color: c });
+
+          if (c) return c;
+        }
+      }
+
+      return null;
+    };
+
+    const backgroundOf = (el) => el && parse(getComputedStyle(el).backgroundColor);
+
+    const pageBackground = () => {
+      for (const el of [document.body, document.documentElement]) {
+        const c = backgroundOf(el);
+
+        if (c && c.a > 0) return c;
+      }
+
+      const dark = /dark/.test(getComputedStyle(document.documentElement).colorScheme) && matchMedia("(prefers-color-scheme: dark)").matches;
+
+      return dark ? { r: 18, g: 18, b: 18, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+    };
+
+    const blend = (c, under) =>
+      c.a >= 1 ? c : { r: c.r * c.a + under.r * (1 - c.a), g: c.g * c.a + under.g * (1 - c.a), b: c.b * c.a + under.b * (1 - c.a), a: 1 };
+
+    const headerColor = (page) => {
+      const scrolled = window.scrollY > 4;
+
+      for (const x of [innerWidth / 2, innerWidth * 0.2, innerWidth * 0.8]) {
+        let pinned = false;
+        let color = null;
+
+        for (let el = document.elementFromPoint(x, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+          const cs = getComputedStyle(el);
+
+          if (cs.position === "fixed" || cs.position === "sticky") pinned = true;
+
+          if (!color) {
+            const c = parse(cs.backgroundColor);
+
+            if (c && c.a >= 0.5) color = c;
+          }
+
+          if (color && pinned) break;
+        }
+
+        if (color && (pinned || !scrolled)) return blend(color, page);
+      }
+
+      return null;
+    };
+
+    let lastTheme;
+    let lastThemeSample = -Infinity;
+
+    const reportTheme = guard(() => {
+      if (!document.documentElement) return;
+      lastThemeSample = performance.now();
+      let color = metaColor();
+      let source = color ? "meta" : null;
+
+      if (!color && document.body) {
+        const page = pageBackground();
+        const header = headerColor(page);
+        color = hex(header || page);
+        source = header ? "header" : "background";
+      }
+
+      const key = color + source;
+
+      if (key === lastTheme) return;
+      lastTheme = key;
+      send("theme", { color, source });
+    });
+
+    let themeQueued = false;
+
+    const scheduleTheme = () => {
+      if (themeQueued) return;
+      themeQueued = true;
+      requestAnimationFrame(() => {
+        themeQueued = false;
+        reportTheme();
+      });
+    };
+
+    const invalidateTheme = () => {
+      normalizedMetaColors = new WeakMap();
+      scheduleTheme();
+    };
+
+    const SCROLL_THEME_INTERVAL = 100;
+    let scrollThemeTimer;
+
+    const scheduleScrollTheme = () => {
+      if (performance.now() - lastThemeSample >= SCROLL_THEME_INTERVAL) scheduleTheme();
+      clearTimeout(scrollThemeTimer);
+      // Keep a trailing sample even when the last scroll fell inside the interval.
+      scrollThemeTimer = setTimeout(scheduleTheme, SCROLL_THEME_INTERVAL);
+    };
+
+    const startTheme = () => {
+      let settledTimers = false;
+      const armSettledTimers = () => {
+        if (settledTimers) return;
+        settledTimers = true;
+        for (const ms of [300, 1000, 3000]) setTimeout(invalidateTheme, ms);
+      };
+
+      const observer = new MutationObserver(() => {
+        if (!document.hidden) invalidateTheme();
+      });
+      observer.observe(document.head || document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["content", "media", "name", "href", "rel", "disabled"],
+      });
+
+      for (const el of [document.documentElement, document.body])
+        if (el) observer.observe(el, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+
+      if (!document.hidden) {
+        reportTheme();
+        armSettledTimers();
+      } else {
+        document.addEventListener(
+          "visibilitychange",
+          guard(() => {
+            if (!document.hidden) {
+              invalidateTheme();
+              armSettledTimers();
+            }
+          }),
+          { once: true },
+        );
+      }
+    };
+
+    startTheme();
+
+    // The app forgets a document's colour when another one commits (NNCoreWebView tabDidCommitDocument:): a page back from
+    // the back/forward cache, or a prerendered page shown, says again what it last said.
+    const resendTheme = () => {
+      lastTheme = undefined;
+      normalizedMetaColors = new WeakMap();
+      reportTheme();
+    };
+
+    addEventListener("pageshow", (e) => e.persisted && resendTheme());
+    document.addEventListener("prerenderingchange", resendTheme);
+    if (document.readyState !== "complete") addEventListener("load", invalidateTheme);
+    addEventListener("scroll", scheduleScrollTheme, { passive: true, capture: true });
+    addEventListener("resize", invalidateTheme);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", invalidateTheme);
+
+    // MARK: Pinch zoom (visual viewport scale), for the zoom indicator.
+    if (window.visualViewport) {
+      let lastScale = 1;
+      visualViewport.addEventListener("resize", () => {
+        const scale = Math.round(visualViewport.scale * 100) / 100;
+
+        if (scale === lastScale) return;
+        lastScale = scale;
+        send("pinch", { scale });
+      });
+    }
+
+    // MARK: Selected text — a mouse selection of page text (not in a text field)
+    let selectionShown = false;
+    let selecting = false;
+
+    const hideSelection = () => {
+      if (!selectionShown) return;
+      selectionShown = false;
+      send("selection", null);
+    };
+
+    const editableSelection = (sel) => {
+      const active = document.activeElement;
+
+      if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+      const node = sel.anchorNode;
+      const el = node && (node.nodeType === 1 ? node : node.parentElement);
+
+      return !!el && el.isContentEditable;
+    };
+
+    const reportSelection = guard(() => {
+      const sel = getSelection();
+      const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : "";
+      const pinched = window.visualViewport && visualViewport.scale !== 1;
+
+      if (!text || pinched || editableSelection(sel)) return hideSelection();
+      const r = sel.getRangeAt(0).getBoundingClientRect();
+
+      if (!r.width && !r.height) return hideSelection();
+      selectionShown = true;
+      send("selection", { text: text.slice(0, 2000), rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
+    });
+
+    document.addEventListener(
+      "mousedown",
+      (e) => {
+        selecting = e.button === 0;
+        hideSelection();
+      },
+      true,
+    );
+    document.addEventListener(
+      "mouseup",
+      (e) => {
+        if (e.button !== 0 || !selecting) return;
+        selecting = false;
+        setTimeout(reportSelection, 0);
+      },
+      true,
+    );
+    document.addEventListener("selectionchange", () => selectionShown && !selecting && getSelection().isCollapsed && hideSelection());
+    document.addEventListener("keydown", (e) => primaryModifier(e) || /^(Shift|Meta|Alt|Control)$/.test(e.key) || hideSelection(), true);
+    addEventListener("scroll", hideSelection, { passive: true, capture: true });
+    addEventListener("resize", hideSelection);
+    addEventListener("pagehide", hideSelection);
+
+    // MARK: Capture — the primary modifier plus Shift and a drag starts Capture where it was pressed: the app puts its own
+    // selection in the page, which goes on with the drag (bay-runtime capture). Until then
+    // the page gets neither the press nor the click it ends in (⌘⇧-click on a link would open it).
+    if (isTop) {
+      let swallowClick = false;
+
+      const swallow = (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+
       addEventListener(
-        type,
+        "mousedown",
         (e) => {
-          if (!swallowClick) return;
           swallowClick = false;
+
+          if (!e.isTrusted || e.button !== 0 || !primaryModifier(e) || !e.shiftKey || e.altKey || secondaryModifier(e)) return;
           swallow(e);
+          swallowClick = true;
+          send("captureGesture", { x: e.clientX, y: e.clientY });
         },
         true,
       );
-  }
 
-  // MARK: Link previews — Shift-hover a link for 5 seconds (Arc Max). Send the link after 5 s of hovering while Shift
-  // is held; the app shows a summary card with Open, Peek and Copy.
-  const armLinkPreview = (a) => {
-    // Moving across a link's own children (an icon, a span) keeps its timer, and a shown preview isn't sent again.
-    if (a === linkPreviewTarget) return;
-    clearLinkPreview();
-    const url = a && a.href;
+      for (const type of ["click", "auxclick"])
+        addEventListener(
+          type,
+          (e) => {
+            if (!swallowClick) return;
+            swallowClick = false;
+            swallow(e);
+          },
+          true,
+        );
+    }
 
-    if (!url || !/^https?:/i.test(url)) return;
-    linkPreviewTarget = a;
-    linkPreviewTimer = setTimeout(() => {
-      if (linkPreviewTarget !== a) return;
-      linkPreviewTimer = null;
-      // Where the link is now: the page may have scrolled in the 5 s.
-      const r = a.getBoundingClientRect();
-      send("linkPreview", { url, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
-    }, 5000);
-  };
+    // MARK: Link previews — Shift-hover a link for 5 seconds (Arc Max). Send the link after 5 s of hovering while Shift
+    // is held; the app shows a summary card with Open, Peek and Copy.
+    const armLinkPreview = (a) => {
+      // Moving across a link's own children (an icon, a span) keeps its timer, and a shown preview isn't sent again.
+      if (a === linkPreviewTarget) return;
+      clearLinkPreview();
+      const url = a && a.href;
 
-  const linkUnder = (node) => (node && node.closest ? node.closest("a[href]") : null);
-  document.addEventListener(
-    "mouseover",
-    (e) => {
-      if (!e.isTrusted || !e.shiftKey) return;
-      const a = linkUnder(e.target);
-
-      if (!a) return;
-      armLinkPreview(a);
-    },
-    true,
-  );
-  document.addEventListener(
-    "mouseout",
-    (e) => {
-      const a = linkUnder(e.target);
-
-      if (a && a === linkPreviewTarget && !a.contains(e.relatedTarget)) clearLinkPreview();
-    },
-    true,
-  );
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.key !== "Shift") return;
-      const a = linkUnder(document.elementFromPoint?.(lastMouseX, lastMouseY) || null);
-      // Fall back to the currently hovered element tracked by mousemove.
-      const target = a || hoveredLink;
-
-      if (target && !e.repeat) armLinkPreview(target);
-    },
-    true,
-  );
-  document.addEventListener(
-    "keyup",
-    (e) => {
-      if (e.key === "Shift") clearLinkPreview();
-    },
-    true,
-  );
-
-  let lastMouseX = 0,
-    lastMouseY = 0,
-    hoveredLink = null;
-
-  document.addEventListener(
-    "mousemove",
-    (e) => {
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
-      hoveredLink = linkUnder(e.target);
-
-      if (!e.shiftKey) clearLinkPreview();
-    },
-    true,
-  );
-
-  // MARK: Scroll direction, for the toolbar that tucks away while you read (tabs on top). From the page's real scroll
-  // (the document, or an element scroller filling most of the window), not wheel deltas, and only while the user is
-  // scrolling (wheel, keys, a press or a scrollbar drag in the last second): scroll restoration or a chat scrolling
-  // itself doesn't hide the bar. "down" once a gesture has gone DOWN px down, "up" after UP px back, "top" at the top.
-  // A page with under MIN_RANGE px to scroll never hides it (the bar's own height could make it unscrollable). Hiding
-  // or showing the bar resizes the viewport, which can move the scroll position (the clamp at the bottom, scroll
-  // anchoring): for SETTLE ms the anchor absorbs up to the viewport's change, so that move can't flip the bar back and
-  // forth while a real scroll still counts. Sent on a change, and "down" again at the start of a gesture (the app
-  // shows the bar on its own: tab switch, navigation, a click on the strip).
-  const scrollDirection = () => {
-    const DOWN = 24,
-      UP = 12,
-      MIN_RANGE = 120,
-      SETTLE = 300,
-      GESTURE = 300;
-
-    let anchor = 0,
-      last = 0,
-      lastAt = -1e9,
-      settleUntil = -1e9,
-      budget = 0,
-      height = 0,
-      sent = null,
-      gestureSent = false;
-
-    const resized = (viewport, now) => {
-      if (now >= settleUntil) budget = 0;
-
-      if (height && viewport !== height) {
-        settleUntil = now + SETTLE;
-        budget += Math.abs(viewport - height) + 2;
-      }
-
-      height = viewport;
+      if (!url || !/^https?:/i.test(url)) return;
+      linkPreviewTarget = a;
+      linkPreviewTimer = setTimeout(() => {
+        if (linkPreviewTarget !== a) return;
+        linkPreviewTimer = null;
+        // Where the link is now: the page may have scrolled in the 5 s.
+        const r = a.getBoundingClientRect();
+        send("linkPreview", { url, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
+      }, 5000);
     };
 
-    return {
-      resized,
-      rebase(y) {
-        anchor = last = y;
-      },
-      scrolled(y, range, viewport, now, user) {
-        resized(viewport, now);
+    const linkUnder = (node) => (node && node.closest ? node.closest("a[href]") : null);
+    document.addEventListener(
+      "mouseover",
+      (e) => {
+        if (!e.isTrusted || !e.shiftKey) return;
+        const a = linkUnder(e.target);
 
-        if (now - lastAt > GESTURE) {
-          gestureSent = false;
-          anchor = last;
+        if (!a) return;
+        armLinkPreview(a);
+      },
+      true,
+    );
+    document.addEventListener(
+      "mouseout",
+      (e) => {
+        const a = linkUnder(e.target);
+
+        if (a && a === linkPreviewTarget && !a.contains(e.relatedTarget)) clearLinkPreview();
+      },
+      true,
+    );
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Shift") return;
+        const a = linkUnder(document.elementFromPoint?.(lastMouseX, lastMouseY) || null);
+        // Fall back to the currently hovered element tracked by mousemove.
+        const target = a || hoveredLink;
+
+        if (target && !e.repeat) armLinkPreview(target);
+      },
+      true,
+    );
+    document.addEventListener(
+      "keyup",
+      (e) => {
+        if (e.key === "Shift") clearLinkPreview();
+      },
+      true,
+    );
+
+    let lastMouseX = 0,
+      lastMouseY = 0,
+      hoveredLink = null;
+
+    document.addEventListener(
+      "mousemove",
+      (e) => {
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        hoveredLink = linkUnder(e.target);
+
+        if (!e.shiftKey) clearLinkPreview();
+      },
+      true,
+    );
+
+    // MARK: Scroll direction, for the toolbar that tucks away while you read (tabs on top). From the page's real scroll
+    // (the document, or an element scroller filling most of the window), not wheel deltas, and only while the user is
+    // scrolling (wheel, keys, a press or a scrollbar drag in the last second): scroll restoration or a chat scrolling
+    // itself doesn't hide the bar. "down" once a gesture has gone DOWN px down, "up" after UP px back, "top" at the top.
+    // A page with under MIN_RANGE px to scroll never hides it (the bar's own height could make it unscrollable). Hiding
+    // or showing the bar resizes the viewport, which can move the scroll position (the clamp at the bottom, scroll
+    // anchoring): for SETTLE ms the anchor absorbs up to the viewport's change, so that move can't flip the bar back and
+    // forth while a real scroll still counts. Sent on a change, and "down" again at the start of a gesture (the app
+    // shows the bar on its own: tab switch, navigation, a click on the strip).
+    const scrollDirection = () => {
+      const DOWN = 24,
+        UP = 12,
+        MIN_RANGE = 120,
+        SETTLE = 300,
+        GESTURE = 300;
+
+      let anchor = 0,
+        last = 0,
+        lastAt = -1e9,
+        settleUntil = -1e9,
+        budget = 0,
+        height = 0,
+        sent = null,
+        gestureSent = false;
+
+      const resized = (viewport, now) => {
+        if (now >= settleUntil) budget = 0;
+
+        if (height && viewport !== height) {
+          settleUntil = now + SETTLE;
+          budget += Math.abs(viewport - height) + 2;
         }
 
-        lastAt = now;
-        const moved = y - last;
-        last = y;
+        height = viewport;
+      };
 
-        if (budget > 0 && moved) {
-          const absorbed = Math.min(budget, Math.abs(moved));
-          budget -= absorbed;
-          anchor += moved > 0 ? absorbed : -absorbed;
-        }
+      return {
+        resized,
+        rebase(y) {
+          anchor = last = y;
+        },
+        scrolled(y, range, viewport, now, user) {
+          resized(viewport, now);
 
-        let state = null;
+          if (now - lastAt > GESTURE) {
+            gestureSent = false;
+            anchor = last;
+          }
 
-        if (y <= 2) state = "top";
-        else if (!user) anchor = y;
-        else if (y - anchor >= DOWN) {
-          if (range >= MIN_RANGE) state = "down";
-          else anchor = y;
-        } else if (anchor - y >= UP) state = "up";
-        else if (sent === "down" ? gestureSent && y > anchor : y < anchor) anchor = y;
+          lastAt = now;
+          const moved = y - last;
+          last = y;
 
-        if (state) anchor = y;
+          if (budget > 0 && moved) {
+            const absorbed = Math.min(budget, Math.abs(moved));
+            budget -= absorbed;
+            anchor += moved > 0 ? absorbed : -absorbed;
+          }
 
-        if (!state || (state === sent && (state !== "down" || gestureSent))) return null;
-        sent = state;
+          let state = null;
 
-        if (state === "down") gestureSent = true;
+          if (y <= 2) state = "top";
+          else if (!user) anchor = y;
+          else if (y - anchor >= DOWN) {
+            if (range >= MIN_RANGE) state = "down";
+            else anchor = y;
+          } else if (anchor - y >= UP) state = "up";
+          else if (sent === "down" ? gestureSent && y > anchor : y < anchor) anchor = y;
 
-        return state;
-      },
+          if (state) anchor = y;
+
+          if (!state || (state === sent && (state !== "down" || gestureSent))) return null;
+          sent = state;
+
+          if (state === "down") gestureSent = true;
+
+          return state;
+        },
+      };
     };
+
+    const direction = scrollDirection();
+    let scroller = null;
+    let scrollTarget = null;
+    let inputAt = -1e9;
+
+    const noteInput = () => {
+      inputAt = performance.now();
+
+      // The document's position before the first scroll, so a single jump (End, Space) counts.
+      if (!scroller && document.scrollingElement) direction.rebase((scroller = document.scrollingElement).scrollTop);
+    };
+
+    for (const type of ["wheel", "keydown", "mousedown", "touchstart"]) addEventListener(type, noteInput, { passive: true, capture: true });
+    addEventListener("mousemove", (e) => e.buttons && noteInput(), { passive: true, capture: true });
+
+    const measureScroll = guard(() => {
+      const target = scrollTarget;
+      scrollTarget = null;
+      const doc = document.scrollingElement || document.documentElement;
+      const el = target === document || target === doc ? doc : target;
+
+      if (!el || !doc || (el !== doc && (el.clientHeight < innerHeight * 0.5 || el.clientWidth < innerWidth * 0.5))) return;
+
+      // Another scroller: measured from here on (its first move only tells the top).
+      if (el !== scroller) direction.rebase((scroller = el).scrollTop);
+      const now = performance.now();
+      const state = direction.scrolled(el.scrollTop, el.scrollHeight - el.clientHeight, innerHeight, now, now - inputAt < 1000);
+
+      if (state) send("scroll", { state });
+    });
+
+    addEventListener(
+      "scroll",
+      (e) => {
+        if (!scrollTarget) requestAnimationFrame(measureScroll);
+        scrollTarget = e.target;
+      },
+      { passive: true, capture: true },
+    );
+    addEventListener("resize", () => direction.resized(innerHeight, performance.now()));
   };
 
-  const direction = scrollDirection();
-  let scroller = null;
-  let scrollTarget = null;
-  let inputAt = -1e9;
-
-  const noteInput = () => {
-    inputAt = performance.now();
-
-    // The document's position before the first scroll, so a single jump (End, Space) counts.
-    if (!scroller && document.scrollingElement) direction.rebase((scroller = document.scrollingElement).scrollTop);
-  };
-
-  for (const type of ["wheel", "keydown", "mousedown", "touchstart"]) addEventListener(type, noteInput, { passive: true, capture: true });
-  addEventListener("mousemove", (e) => e.buttons && noteInput(), { passive: true, capture: true });
-
-  const measureScroll = guard(() => {
-    const target = scrollTarget;
-    scrollTarget = null;
-    const doc = document.scrollingElement || document.documentElement;
-    const el = target === document || target === doc ? doc : target;
-
-    if (!el || !doc || (el !== doc && (el.clientHeight < innerHeight * 0.5 || el.clientWidth < innerWidth * 0.5))) return;
-
-    // Another scroller: measured from here on (its first move only tells the top).
-    if (el !== scroller) direction.rebase((scroller = el).scrollTop);
-    const now = performance.now();
-    const state = direction.scrolled(el.scrollTop, el.scrollHeight - el.clientHeight, innerHeight, now, now - inputAt < 1000);
-
-    if (state) send("scroll", { state });
-  });
-
-  addEventListener(
-    "scroll",
-    (e) => {
-      if (!scrollTarget) requestAnimationFrame(measureScroll);
-      scrollTarget = e.target;
-    },
-    { passive: true, capture: true },
+  onReady(() =>
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        ensureFullMediaEvents();
+        installPip();
+        installPasswordReveal();
+        installServiceWorkerNotifications();
+        ensureDrmWatchers();
+        installPostPaintUI();
+      }, 0),
+    ),
   );
-  addEventListener("resize", () => direction.resized(innerHeight, performance.now()));
 
   return receive;
 });

@@ -18,6 +18,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/types/expected.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/bay/nn_scripts_policy.h"  // nogncheck
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
@@ -67,8 +68,8 @@
 #include "components/find_in_page/find_types.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/passwords/passwords_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -108,7 +109,6 @@
 #include "chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
-#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "base/pickle.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
@@ -199,11 +199,12 @@ class LoginsFetcher : public password_manager::PasswordStoreConsumer {
 
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override {
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override {
     NSMutableArray* logins = [NSMutableArray array];
-    if (auto* results =
-            std::get_if<password_manager::LoginsResult>(&results_or_error)) {
-      for (const auto& login : *results) {
+    if (results_or_error) {
+      for (const auto& login : *results_or_error) {
         [logins addObject:@{
           @"origin" : NS(login.signon_realm),
           @"username" : NS(login.username_value),
@@ -457,8 +458,6 @@ const char* BrowserTypeName(BrowserWindowInterface::Type type) {
       return "popup";
     case BrowserWindowInterface::TYPE_DEVTOOLS:
       return "devtools";
-    case BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE:
-      return "picture_in_picture";
     default:
       return "app";
   }
@@ -468,11 +467,10 @@ const char* BrowserTypeName(BrowserWindowInterface::Type type) {
 // command, undocked DevTools, document PiP): the host may hold it in one of its windows.
 BrowserWindow* WindowForChromeBrowser(Browser* browser) {
   nncore::NNBrowserDelegate* delegate = nncore::DelegateFor(browser);
-  // A document picture-in-picture window is always Chrome's own: Chrome reaches into its
-  // PictureInPictureBrowserFrameView (content_settings::UpdateLocationBarUiForWebContents
-  // on every commit), which a window of ours doesn't have.
+  // Chrome supplies the floating frame for both document PiP and always-on-top
+  // popups. A tab hosted by Bay cannot provide that frame or stacking order.
   if (!delegate || delegate->is_ours() ||
-      browser->GetType() == BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE ||
+      browser->GetType() == BrowserWindowInterface::TYPE_FLOATING ||
       ![g_delegate respondsToSelector:@selector
                    (engineWindowForNewBrowserOfProfile:type:)]) {
     return nullptr;
@@ -1473,8 +1471,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   }
   NavigateParams params(browser, GURL(base::SysNSStringToUTF8(url)),
                         ui::PAGE_TRANSITION_TYPED);
-  params.disposition = foreground ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                                  : WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  params.disposition = foreground ? WindowOpenDisposition::kNewForegroundTab
+                                  : WindowOpenDisposition::kNewBackgroundTab;
   params.window_action = NavigateParams::WindowAction::kNoAction;
   // Reported as the host asked: Chrome makes the first tab of a Browser a foreground one,
   // and each profile has its own Browser here, so a background tab would read as shown.
@@ -1679,8 +1677,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   base::AutoReset<nncore::WindowHost::PendingOpen> pending(
       &_host->pending_open(),
       nncore::WindowHost::PendingOpen{
-          foreground ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                     : WindowOpenDisposition::NEW_BACKGROUND_TAB,
+          foreground ? WindowOpenDisposition::kNewForegroundTab
+                     : WindowOpenDisposition::kNewBackgroundTab,
           nullptr});
   content::WebContents* contents = chrome::AddRestoredTab(
       browser, navigations, browser->GetTabStripModel()->count(), selected,
@@ -1715,8 +1713,8 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   base::AutoReset<nncore::WindowHost::PendingOpen> pending(
       &_host->pending_open(),
       nncore::WindowHost::PendingOpen{
-          foreground ? WindowOpenDisposition::NEW_FOREGROUND_TAB
-                     : WindowOpenDisposition::NEW_BACKGROUND_TAB,
+          foreground ? WindowOpenDisposition::kNewForegroundTab
+                     : WindowOpenDisposition::kNewBackgroundTab,
           contents->GetWeakPtr()});
   TabStripModel* model = browser->GetTabStripModel();
   model->InsertWebContentsAt(model->count(), std::move(copy),
@@ -2165,10 +2163,10 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
   if (host) {
     pending.emplace(&host->pending_open(),
                     nncore::WindowHost::PendingOpen{
-                        WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                        WindowOpenDisposition::kNewForegroundTab,
                         _contents->GetWeakPtr()});
   }
-  popups->ShowBlockedPopup(id_number, WindowOpenDisposition::NEW_FOREGROUND_TAB);
+  popups->ShowBlockedPopup(id_number, WindowOpenDisposition::kNewForegroundTab);
 }
 
 - (BOOL)executeChromeCommand:(int)command {
@@ -2317,7 +2315,7 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(_contents);
   ExclusiveAccessManager* manager =
-      browser ? browser->GetFeatures().exclusive_access_manager() : nullptr;
+      browser ? ExclusiveAccessManager::From(browser) : nullptr;
   if (manager) {
     manager->OnTabDeactivated(_contents);
   }

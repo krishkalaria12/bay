@@ -38,7 +38,7 @@ pub struct StepState {
     share: bool,
     is_default: bool,
     set_default: bool,
-    trial: bool,
+    check_in: bool,
     login: bool,
     login_was_on: bool,
     dock: bool,
@@ -72,7 +72,7 @@ impl StepState {
             is_default: state.step == Step::DefaultBrowser
                 && bay_platform::desktop::is_default_browser(),
             set_default: true,
-            trial: false,
+            check_in: false,
             login,
             login_was_on: login,
             dock: true,
@@ -137,11 +137,19 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             }
         }
         Step::DefaultBrowser => {
+            host.finished(
+                host.sharing_period(),
+                bay_host::FeatureOutcome::SetupChoices {
+                    sidebar: s.look.tab_layout == "sidebar",
+                    system_appearance: s.look.appearance == "auto",
+                    check_in: s.set_default && !s.is_default && s.check_in,
+                },
+            );
             // A test instance never changes the Mac's default browser.
             if s.set_default && !s.is_default && bay_import_ui::may_focus() {
-                let trial = s.trial;
+                let check_in = s.check_in;
                 bay_platform::desktop::set_default_browser(move |set| {
-                    if set && trial {
+                    if set && check_in {
                         super::save(
                             host.data_dir(),
                             serde_json::json!({"defaultBrowserTrialStartedAt": super::now()}),
@@ -162,7 +170,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             }
             logic::system_picked(
                 s.set_default,
-                s.trial,
+                s.check_in,
                 s.is_default,
                 s.dock,
                 s.in_dock,
@@ -192,7 +200,7 @@ pub fn dev(view: &mut OnboardingView, command: &Value, cx: &mut Cx) {
         "site" => toggle(&mut view.steps.sites, &value),
         "share" => view.steps.share = !view.steps.share,
         "setDefault" => view.steps.set_default = !view.steps.set_default,
-        "trial" => view.steps.trial = !view.steps.trial,
+        "trial" => view.steps.check_in = !view.steps.check_in,
         "login" => view.steps.login = !view.steps.login,
         "dock" => view.steps.dock = !view.steps.dock,
         other => eprintln!("bay: no onboarding pick called {other}"),
@@ -316,6 +324,11 @@ fn personalize(
         .flex()
         .gap(px(6.))
         .children(APPEARANCES.map(|(value, title, _)| {
+            let title = match (value, appearance.as_str(), colors.dark) {
+                ("auto", "auto", true) => "System · Dark",
+                ("auto", "auto", false) => "System · Light",
+                _ => title,
+            };
             segment(colors, value, title, appearance == value)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.host.edit(cx, |b| logic::pick_appearance(b, value));
@@ -499,6 +512,12 @@ fn layout_button(
             colors.row_border
         })
         .role(gpui::Role::RadioButton)
+        .aria_label(text(title))
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .child(picture)
         .child(
             div()
@@ -547,6 +566,12 @@ fn segment(colors: &Colors, value: &str, title: &str, selected: bool) -> gpui::S
             colors.row_border
         })
         .role(gpui::Role::RadioButton)
+        .aria_label(text(title))
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .child(
             div()
                 .text_size(px(12.))
@@ -1157,6 +1182,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
     let s = view.steps.clone();
     let default_on = s.is_default || s.set_default;
     let mut rows = vec![
+        section_label(colors, "Recommended"),
         check_row(
             colors,
             "set-default",
@@ -1178,24 +1204,6 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
         })
         .into_any_element(),
     ];
-    if !s.is_default && s.set_default {
-        rows.push(
-            check_row(
-                colors,
-                "trial",
-                Some("calendar"),
-                "Try Bay as your default for seven days",
-                "We'll check in to make sure you love it.",
-                s.trial,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.steps.trial = !this.steps.trial;
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
-    }
     if bay_platform::capabilities::CURRENT.mac_integration && !s.in_dock {
         rows.push(
             check_row(
@@ -1209,6 +1217,25 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.steps.dock = !this.steps.dock;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    rows.push(section_label(colors, "Optional"));
+    if !s.is_default && s.set_default {
+        rows.push(
+            check_row(
+                colors,
+                "trial",
+                Some("calendar"),
+                "Check in after 7 days",
+                "Show a reminder on New Tab. Your default won’t change.",
+                s.check_in,
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.steps.check_in = !this.steps.check_in;
                 cx.notify();
             }))
             .into_any_element(),
@@ -1234,7 +1261,7 @@ fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> A
         step_title(
             colors,
             "Make Bay your home",
-            Some("Bay works best as your default browser, so links from every app open here."),
+            Some("Choose how Bay opens and where to find it."),
         ),
         div()
             .flex()

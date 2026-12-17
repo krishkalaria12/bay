@@ -100,7 +100,11 @@ fn tcp_stream_is_revoked_on_cancel_and_stop() {
             let mut buf = [0; 2];
             conn.read_exact(&mut buf).unwrap();
             conn.write_all(&buf).unwrap();
-            assert_eq!(conn.read(&mut buf).unwrap(), 0);
+            // The helper is killed: Unix closes its socket (end of stream), Windows resets it.
+            match conn.read(&mut buf) {
+                Ok(n) => assert_eq!(n, 0),
+                Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+            }
         });
         net.call(
             &m,

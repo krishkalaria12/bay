@@ -81,6 +81,8 @@ pub struct PageFacts {
     pub unresponsive: bool,
     /// The content blocker stopped this page (its address): "Bay blocked this page" shows over it.
     pub blocked_page: Option<String>,
+    /// A committed HTTP 403. Only the person can choose to retry it or change engines.
+    pub forbidden_url: Option<String>,
     /// Requests the content blocker stopped on the page.
     pub blocked_count: u32,
     /// It was opened from a New Tab page: Back past its first page shows that New Tab page again (historyMenu.ts).
@@ -444,6 +446,16 @@ impl Pages {
                 return Change::Progress;
             }
             PageEvent::Status(text) => return self.set_fact(tab_id, |f| &mut f.status, text),
+            PageEvent::HttpForbidden(url) => {
+                if url != b.shown_address(tab_id)
+                    || !b
+                        .engine_switch_for(tab_id)
+                        .is_some_and(|s| s.other == bay_state::store::WEBKIT)
+                {
+                    return Change::Nothing;
+                }
+                return self.set_fact(tab_id, |f| &mut f.forbidden_url, Some(url));
+            }
             PageEvent::ContentBlocked { count } => {
                 return self.set_fact(tab_id, |f| &mut f.blocked_count, count);
             }
@@ -581,6 +593,19 @@ impl Pages {
                     b.navigate(tab_id, &url, false);
                 }
             }
+            // With Settings › Links' ⌥⇧-click option off, the click opens a new window, as Shift-click does in Chrome.
+            PageEvent::SplitLink(url) => {
+                let split = b.settings.flag("optShiftClickOpensInGroup") != Some(false);
+                open_from_page(
+                    b,
+                    tab_id,
+                    OpenRequest {
+                        url,
+                        disposition: if split { "split" } else { "window" }.into(),
+                        ..Default::default()
+                    },
+                );
+            }
             // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
             // commands).
             PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
@@ -641,8 +666,12 @@ impl Pages {
             .get(tab_id)
             .and_then(|t| t.new_tab_history.as_ref())
             .is_some_and(|kept| kept.url == url);
+        let started = n.is_loading && !b.live.get(tab_id).is_some_and(|l| l.is_loading);
         b.navigated(tab_id, &url, &n.title, live);
         let facts = self.facts_mut(tab_id);
+        if started || facts.forbidden_url.as_ref().is_some_and(|u| *u != url) {
+            facts.forbidden_url = None;
+        }
         if facts.was_new_tab && !behind_new_tab && !url.is_empty() && !is_blank(&url) {
             facts.back_to_new_tab = true;
         }
@@ -817,6 +846,7 @@ pub enum PageEvent {
     },
     OpenWindow(OpenRequest),
     WindowClose,
+    HttpForbidden(String),
     LoadError {
         url: String,
         blocked_page: bool,
@@ -845,6 +875,8 @@ pub enum PageEvent {
         url: String,
         point: Option<(f64, f64)>,
     },
+    /// An Alt+Shift-click on a web link (page_script.js): a split beside the tab.
+    SplitLink(String),
     Unresponsive(bool),
     ContentBlocked {
         count: u32,
@@ -905,6 +937,7 @@ impl PageEvent {
                 Self::OpenWindow(request)
             }
             "windowClose" => Self::WindowClose,
+            "httpForbidden" => Self::HttpForbidden(text("url")),
             "loadError" => Self::LoadError {
                 url: to_app_url(&text("url")),
                 blocked_page: flag("blockedPage"),
@@ -947,6 +980,7 @@ impl PageEvent {
                     .get("point")
                     .and_then(|p| Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))),
             },
+            "splitLink" => Self::SplitLink(to_app_url(&text("url"))),
             _ => Self::Other,
         }
     }

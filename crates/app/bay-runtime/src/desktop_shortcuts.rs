@@ -103,6 +103,16 @@ pub fn defaults() -> Vec<Binding> {
                     },
                 })
                 .collect(),
+            // The menu's space items carry space ids; it gives the Nth of them "switchSpace|#N"'s keys.
+            "switchSpace" => (1..=9)
+                .map(|n| Binding {
+                    id: format!("switchSpace|#{n}"),
+                    combo: Combo {
+                        key: n.to_string(),
+                        ..combo.clone()
+                    },
+                })
+                .collect(),
             "tabSwitcher" => {
                 let mut backward = combo.clone();
                 backward.modifiers.push("shift".into());

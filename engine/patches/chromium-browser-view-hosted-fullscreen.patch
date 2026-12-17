@@ -1,6 +1,8 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 9f00cfdb2..1f11fd55c 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
-+++ b/chrome/browser/ui/views/frame/browser_view.cc	2026-09-25 08:40:25
-@@ -311,6 +311,7 @@
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -320,6 +320,7 @@
  #include "ui/accessibility/platform/ax_mode_observer.h"
  #include "ui/accessibility/platform/ax_platform.h"
  #include "ui/base/accelerators/accelerator.h"
@@ -8,7 +10,7 @@
  #include "ui/base/dragdrop/os_exchange_data.h"
  #include "ui/base/hit_test.h"
  #include "ui/base/l10n/l10n_util.h"
-@@ -347,6 +348,7 @@
+@@ -357,6 +358,7 @@
  #include "ui/views/bubble/bubble_dialog_delegate_view.h"
  #include "ui/views/controls/button/menu_button.h"
  #include "ui/views/controls/textfield/textfield.h"
@@ -16,7 +18,7 @@
  #include "ui/views/controls/webview/webview.h"
  #include "ui/views/interaction/element_tracker_views.h"
  #include "ui/views/interaction/view_subregion_anchor.h"
-@@ -420,11 +422,22 @@
+@@ -432,12 +434,23 @@ using content::WebContents;
  using input::NativeWebKeyboardEvent;
  using web_modal::WebContentsModalDialogHost;
  
@@ -30,16 +32,17 @@
  // The visible height of the shadow above the tabs. Clicks in this area are
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
-+
+ 
 +bool HostsTabsNatively(BrowserWindowInterface* browser) {
 +  const content::WebContents* contents =
 +      browser ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
 +  return contents && views::NativeHostedContents::IsMarked(contents);
 +}
- 
++
  #if BUILDFLAG(IS_CHROMEOS)
  // UMA histograms that record animation smoothness for tab loading animation.
-@@ -2292,6 +2305,9 @@
+ constexpr char kTabLoadingSmoothnessHistogramName[] =
+@@ -2319,6 +2332,9 @@ void BrowserView::Restore() {
  }
  
  bool BrowserView::IsFullscreen() const {
@@ -49,7 +52,7 @@
    return browser_widget_->IsFullscreen();
  }
  
-@@ -5664,6 +5680,16 @@
+@@ -5745,6 +5761,16 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
  }
  
  void BrowserView::RequestFullscreen(bool fullscreen, int64_t display_id) {

@@ -18,7 +18,12 @@ pub fn paged(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let offset = view.motion.pager_offset();
+    // Toward the Library, before the first space, the whole sidebar is the page that moves (library_slide.rs).
+    let offset = if view.motion.pager.lead_reveal() > 0. {
+        0.
+    } else {
+        view.motion.pager_offset()
+    };
     if offset.abs() < 0.001 {
         return list;
     }

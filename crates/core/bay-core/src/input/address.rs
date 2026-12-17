@@ -70,29 +70,18 @@ pub fn site_name(url: &str) -> String {
 /// were searched, else just the site. `custom_url` is the custom engine's address, when that's the one chosen.
 #[uniffi::export]
 pub fn address_label(url: &str, custom_url: Option<String>) -> String {
-    let templates = built_in_engines()
+    let mut templates = built_in_engines()
         .into_iter()
         .map(|engine| engine.url)
         .chain(custom_url);
-    templates
-        .filter_map(|template| searched_words(url, &template))
-        .next()
+    url::Url::parse(url)
+        .ok()
+        .and_then(|page| {
+            templates.find_map(|template| {
+                super::search_history::searched_words(&page, &url::Url::parse(&template).ok()?)
+            })
+        })
         .unwrap_or_else(|| site_name(url))
-}
-
-/// The words a results page was searched for, when `url` is one of `template`'s (same host and path, the query in the
-/// parameter that takes `%s`).
-fn searched_words(url: &str, template: &str) -> Option<String> {
-    let page = url::Url::parse(url).ok()?;
-    let engine = url::Url::parse(template).ok()?;
-    let bare = |host: Option<&str>| host.map(|host| host.trim_start_matches("www.").to_owned());
-    if bare(page.host_str()) != bare(engine.host_str()) || page.path() != engine.path() {
-        return None;
-    }
-    let (param, _) = engine.query_pairs().find(|(_, value)| value == "%s")?;
-    let (_, words) = page.query_pairs().find(|(name, _)| *name == param)?;
-    let words = js::trim(&words).to_owned();
-    (!words.is_empty()).then_some(words)
 }
 
 /// A page's title for a list row: its own, or its site's name when it has none or the title is only an address.

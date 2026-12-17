@@ -1,9 +1,0 @@
-{
-  "name": "@bay/shaders",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Bay's decorative Metal shaders",
-  "scripts": {
-    "shaders:check": "node scripts/check-shaders.mjs"
-  }
-}

@@ -1,3 +1,5 @@
+diff --git a/chrome/browser/ui/extensions/extension_dialog_utils.h b/chrome/browser/ui/extensions/extension_dialog_utils.h
+index 94cdb3274..344dc434f 100644
 --- a/chrome/browser/ui/extensions/extension_dialog_utils.h
 +++ b/chrome/browser/ui/extensions/extension_dialog_utils.h
 @@ -9,6 +9,7 @@
@@ -8,10 +10,10 @@
  #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/extension_id.h"
  #include "ui/gfx/native_ui_types.h"
-@@ -41,6 +42,17 @@
+@@ -47,6 +48,16 @@ void ShowDialog(gfx::NativeWindow parent,
+ void ShowDialog(content::WebContents* web_contents,
                  const std::vector<extensions::ExtensionId>& extension_ids,
                  std::unique_ptr<ui::DialogModel> dialog_model);
- 
 +#if BUILDFLAG(ENABLE_CEF) && defined(TOOLKIT_VIEWS)
 +// Like ShowDialog(), for a dialog that only informs (no buttons). A window
 +// without the extensions toolbar (a CEF client window, which hides Chrome's
@@ -22,16 +24,17 @@
 +                    const extensions::ExtensionId& extension_id,
 +                    std::unique_ptr<ui::DialogModel> dialog_model);
 +#endif
-+
+ 
  // Shows a modal dialog constructed from `dialog_model` on the `parent` window.
  void ShowModalDialog(gfx::NativeWindow parent,
-                      std::unique_ptr<ui::DialogModel> dialog_model);
+diff --git a/chrome/browser/ui/extensions/extension_dialog_utils_views.cc b/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
+index 6f7b58373..ef09193e5 100644
 --- a/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
 +++ b/chrome/browser/ui/extensions/extension_dialog_utils_views.cc
-@@ -60,6 +60,36 @@
+@@ -77,6 +77,35 @@ void ShowDialog(content::WebContents* web_contents,
+                     std::move(dialog_model));
    }
  }
- 
 +#if BUILDFLAG(ENABLE_CEF)
 +void ShowInfoDialog(gfx::NativeWindow parent,
 +                    const extensions::ExtensionId& extension_id,
@@ -61,13 +64,14 @@
 +      ->Show();
 +}
 +#endif  // BUILDFLAG(ENABLE_CEF)
-+
+ 
  void ShowDialog(ExtensionsContainerViews* container,
                  const std::vector<extensions::ExtensionId>& extension_ids,
-                 std::unique_ptr<ui::DialogModel> dialog_model) {
+diff --git a/chrome/browser/ui/extensions/extension_post_install_dialog.cc b/chrome/browser/ui/extensions/extension_post_install_dialog.cc
+index 2938bf674..f7e4e941b 100644
 --- a/chrome/browser/ui/extensions/extension_post_install_dialog.cc
 +++ b/chrome/browser/ui/extensions/extension_post_install_dialog.cc
-@@ -180,8 +180,13 @@
+@@ -184,8 +184,13 @@ void ShowExtensionPostInstallDialog(
  #endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
  
    std::unique_ptr<ui::DialogModel> dialog_model = dialog_model_builder.Build();

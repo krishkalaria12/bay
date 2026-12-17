@@ -184,14 +184,17 @@ impl Network {
 impl Stream {
     fn start(path: PathBuf, open: &Open) -> Result<Self, String> {
         let mut cmd = Command::new(path);
+        cmd.arg("--internal-plugin-network").env_clear();
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
+            // Winsock loads its providers from under SystemRoot: without it every socket fails (WSAEPROVIDERFAILEDINIT).
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                cmd.env("SystemRoot", root);
+            }
         }
         let mut child = cmd
-            .arg("--internal-plugin-network")
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

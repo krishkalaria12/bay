@@ -1,8 +1,8 @@
 diff --git a/cef_paths2.gypi b/cef_paths2.gypi
-index 6de0bd818..f2ef67a03 100644
+index e445e3c99..fb0ac7516 100644
 --- a/cef_paths2.gypi
 +++ b/cef_paths2.gypi
-@@ -36,6 +36,7 @@
+@@ -38,6 +38,7 @@
        'include/base/internal/cef_thread_checker_impl.h',
        'include/cef_api_hash.h',
        'include/cef_base.h',
@@ -10,11 +10,77 @@ index 6de0bd818..f2ef67a03 100644
        'include/internal/cef_export.h',
        'include/internal/cef_ptr.h',
        'include/internal/cef_string_wrappers.h',
+diff --git a/include/cef_bay.h b/include/cef_bay.h
+new file mode 100644
+index 000000000..ffb072789
+--- /dev/null
++++ b/include/cef_bay.h
+@@ -0,0 +1,60 @@
++// Copyright (c) 2026 The Bay Authors. All rights reserved.
++//
++// Feature markers for Bay's CEF patches (see the Bay repository,
++// packages/cef/patches). Clients test for this
++// header with __has_include and for each marker with #ifdef, so they build
++// against stock CEF too. All of these APIs are CEF_API_ADDED(CEF_EXPERIMENTAL).
++
++#ifndef CEF_INCLUDE_CEF_BAY_H_
++#define CEF_INCLUDE_CEF_BAY_H_
++#pragma once
++
++// CefGetMediaCaptureSourceId (include/cef_media_capture.h); desktop audio of a
++// captured tab is that tab's audio.
++#define CEF_NN_TAB_CAPTURE 1
++
++// CefBrowserSettings.native_contents_hosting, CefBrowserHost::GetContentsView,
++// CefBrowserHost::CreateTabInBrowser, CefBrowserHost::SetWindowActive,
++// CefBrowserHost::ActivateTab, CefBrowserHost::MoveToBrowser.
++#define CEF_NN_CHROME_TABS 1
++
++// CefBrowserHost::GetTabId.
++#define CEF_NN_TAB_SESSION_ID 1
++
++// CefBrowserHost::ExecuteExtensionAction.
++#define CEF_NN_EXTENSION_ACTION 1
++
++// Tab fullscreen of natively hosted tabs leaves the (hidden) Chrome window
++// alone; the client gets CefDisplayHandler::OnFullscreenModeChange.
++#define CEF_NN_TAB_FULLSCREEN 1
++
++// CefBrowserHost::GetPasswordPrompt / ResolvePasswordPrompt.
++#define CEF_NN_PASSWORD_PROMPT 1
++
++// CefLifeSpanHandler::OnTabStripChanged, CefBrowserHost::SetTabIndex /
++// SetTabPinned.
++#define CEF_NN_TAB_STRIP 1
++
++// Popups allowed in OnBeforePopup from natively hosted tabs become background
++// tabs of the opener's Chrome window instead of new windows.
++#define CEF_NN_POPUP_TABS 1
++
++// Chrome's password bubble first offers the tab's client
++// IDC_MANAGE_PASSWORDS_FOR_PAGE (CefCommandHandler::OnChromeCommand); returning
++// true skips the bubble. ResolvePasswordPrompt closes the prompt either way.
++#define CEF_NN_PASSWORD_BUBBLE 1
++
++// CefRequestContextHandler::OnExtensionInstallPrompt replaces Chrome's
++// extension install dialog. Chrome Web Store installs work end to end (CRX
++// downloads stay out of CefDownloadHandler) and store extensions auto-update.
++#define CEF_NN_INSTALL_PROMPT 1
++
++// CefBrowserSettings.hidden_from_extensions.
++#define CEF_NN_HIDDEN_BROWSER 1
++
++// The Safe Storage key lives in its own "Bay Safe Storage" keychain
++// item; webauthn uses Bay's bundle/team id and the embedder's NSWindow
++// for iCloud Keychain passkeys.
++#define CEF_NN_SAFE_STORAGE 1
++
++#endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/include/cef_browser.h b/include/cef_browser.h
-index 1831ac202..d2239d414 100644
+index 150ffea86..e10e188a1 100644
 --- a/include/cef_browser.h
 +++ b/include/cef_browser.h
-@@ -1088,6 +1088,128 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
+@@ -1120,6 +1120,128 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
    ///
    /*--cef(added=experimental)--*/
    virtual void SetAxViewportCollapse(bool enabled) = 0;
@@ -141,8 +207,8 @@ index 1831ac202..d2239d414 100644
 +                                     const CefString& username,
 +                                     const CefString& password) = 0;
  #endif
- };
  
+ #if CEF_API_ADDED(15800)
 diff --git a/include/cef_life_span_handler.h b/include/cef_life_span_handler.h
 index 44819f49c..3cd311183 100644
 --- a/include/cef_life_span_handler.h
@@ -169,72 +235,6 @@ index 44819f49c..3cd311183 100644
  };
  
  #endif  // CEF_INCLUDE_CEF_LIFE_SPAN_HANDLER_H_
-diff --git a/include/cef_bay.h b/include/cef_bay.h
-new file mode 100644
-index 000000000..d97afa4a9
---- /dev/null
-+++ b/include/cef_bay.h
-@@ -0,0 +1,60 @@
-+// Copyright (c) 2026 The Bay Authors. All rights reserved.
-+//
-+// Feature markers for Bay's CEF patches (see the Bay repository,
-+// packages/cef/patches). Clients test for this
-+// header with __has_include and for each marker with #ifdef, so they build
-+// against stock CEF too. All of these APIs are CEF_API_ADDED(CEF_EXPERIMENTAL).
-+
-+#ifndef CEF_INCLUDE_CEF_BAY_H_
-+#define CEF_INCLUDE_CEF_BAY_H_
-+#pragma once
-+
-+// CefGetMediaCaptureSourceId (include/cef_media_capture.h); desktop audio of a
-+// captured tab is that tab's audio.
-+#define CEF_NN_TAB_CAPTURE 1
-+
-+// CefBrowserSettings.native_contents_hosting, CefBrowserHost::GetContentsView,
-+// CefBrowserHost::CreateTabInBrowser, CefBrowserHost::SetWindowActive,
-+// CefBrowserHost::ActivateTab, CefBrowserHost::MoveToBrowser.
-+#define CEF_NN_CHROME_TABS 1
-+
-+// CefBrowserHost::GetTabId.
-+#define CEF_NN_TAB_SESSION_ID 1
-+
-+// CefBrowserHost::ExecuteExtensionAction.
-+#define CEF_NN_EXTENSION_ACTION 1
-+
-+// Tab fullscreen of natively hosted tabs leaves the (hidden) Chrome window
-+// alone; the client gets CefDisplayHandler::OnFullscreenModeChange.
-+#define CEF_NN_TAB_FULLSCREEN 1
-+
-+// CefBrowserHost::GetPasswordPrompt / ResolvePasswordPrompt.
-+#define CEF_NN_PASSWORD_PROMPT 1
-+
-+// CefLifeSpanHandler::OnTabStripChanged, CefBrowserHost::SetTabIndex /
-+// SetTabPinned.
-+#define CEF_NN_TAB_STRIP 1
-+
-+// Popups allowed in OnBeforePopup from natively hosted tabs become background
-+// tabs of the opener's Chrome window instead of new windows.
-+#define CEF_NN_POPUP_TABS 1
-+
-+// Chrome's password bubble first offers the tab's client
-+// IDC_MANAGE_PASSWORDS_FOR_PAGE (CefCommandHandler::OnChromeCommand); returning
-+// true skips the bubble. ResolvePasswordPrompt closes the prompt either way.
-+#define CEF_NN_PASSWORD_BUBBLE 1
-+
-+// CefRequestContextHandler::OnExtensionInstallPrompt replaces Chrome's
-+// extension install dialog. Chrome Web Store installs work end to end (CRX
-+// downloads stay out of CefDownloadHandler) and store extensions auto-update.
-+#define CEF_NN_INSTALL_PROMPT 1
-+
-+// CefBrowserSettings.hidden_from_extensions.
-+#define CEF_NN_HIDDEN_BROWSER 1
-+
-+// The Safe Storage key lives in its own "Bay Safe Storage" keychain
-+// item; webauthn uses Bay's bundle/team id and the embedder's NSWindow
-+// for iCloud Keychain passkeys.
-+#define CEF_NN_SAFE_STORAGE 1
-+
-+#endif  // CEF_INCLUDE_CEF_BAY_H_
 diff --git a/include/cef_request_context_handler.h b/include/cef_request_context_handler.h
 index 4f0241baf..849f9b591 100644
 --- a/include/cef_request_context_handler.h
@@ -294,10 +294,10 @@ index 4f0241baf..849f9b591 100644
  
  #endif  // CEF_INCLUDE_CEF_REQUEST_CONTEXT_HANDLER_H_
 diff --git a/include/internal/cef_types.h b/include/internal/cef_types.h
-index fed23a55e..e8ea5ae60 100644
+index 83fa672ec..cfadfdee7 100644
 --- a/include/internal/cef_types.h
 +++ b/include/internal/cef_types.h
-@@ -736,6 +736,25 @@ typedef struct _cef_browser_settings_t {
+@@ -757,6 +757,25 @@ typedef struct _cef_browser_settings_t {
    /// CefBrowserHost::SetAxViewportCollapse.
    ///
    cef_state_t ax_viewport_collapse;
@@ -324,10 +324,10 @@ index fed23a55e..e8ea5ae60 100644
  } cef_browser_settings_t;
  
 diff --git a/include/internal/cef_types_wrappers.h b/include/internal/cef_types_wrappers.h
-index 9aaca31ab..78ed4118e 100644
+index 6df6c63dc..802a1361c 100644
 --- a/include/internal/cef_types_wrappers.h
 +++ b/include/internal/cef_types_wrappers.h
-@@ -586,6 +586,12 @@ struct CefBrowserSettingsTraits {
+@@ -647,6 +647,12 @@ struct CefBrowserSettingsTraits {
      if (CEF_MEMBER_EXISTS(src, ax_viewport_collapse)) {
        target->ax_viewport_collapse = src->ax_viewport_collapse;
      }
@@ -341,7 +341,7 @@ index 9aaca31ab..78ed4118e 100644
    }
  };
 diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
-index 248604ecd..c64a70ab3 100644
+index 83bbddd59..da41f7ed2 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.cc
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
 @@ -341,6 +341,49 @@ void AlloyBrowserHostImpl::ExecuteChromeCommand(
@@ -395,7 +395,7 @@ index 248604ecd..c64a70ab3 100644
    return IsWindowless();
  }
 diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
-index 9eeb0055c..2bb749c55 100644
+index 90b711d84..9423aea19 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.h
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.h
 @@ -113,6 +113,19 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
@@ -419,7 +419,7 @@ index 9eeb0055c..2bb749c55 100644
    // CefBrowserHostBase methods:
    bool IsWindowless() const override;
 diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
-index c9f84e503..d89e805b7 100644
+index b6ae75703..3186d42b7 100644
 --- a/libcef/browser/browser_host_base.cc
 +++ b/libcef/browser/browser_host_base.cc
 @@ -16,6 +16,7 @@
@@ -430,7 +430,7 @@ index c9f84e503..d89e805b7 100644
  #include "cef/libcef/common/frame_util.h"
  #include "cef/libcef/common/net/url_util.h"
  #include "chrome/browser/platform_util.h"
-@@ -990,6 +991,18 @@ void CefBrowserHostBase::SetAxViewportCollapse(bool enabled) {
+@@ -1000,6 +1001,18 @@ void CefBrowserHostBase::SetAxViewportCollapse(bool enabled) {
    }
  }
  
@@ -450,10 +450,10 @@ index c9f84e503..d89e805b7 100644
    if (!CEF_CURRENTLY_ON_UIT()) {
      CEF_POST_TASK(
 diff --git a/libcef/browser/browser_host_base.h b/libcef/browser/browser_host_base.h
-index f984a1542..6c7befd52 100644
+index 16b325a4a..10dd9749b 100644
 --- a/libcef/browser/browser_host_base.h
 +++ b/libcef/browser/browser_host_base.h
-@@ -280,6 +280,7 @@ class CefBrowserHostBase : public CefBrowserHost,
+@@ -285,6 +285,7 @@ class CefBrowserHostBase : public CefBrowserHost,
    bool IsRenderProcessUnresponsive() override;
    cef_runtime_style_t GetRuntimeStyle() override;
    void SetAxViewportCollapse(bool enabled) override;
@@ -504,7 +504,7 @@ index 1d1f4b424..5a79742e1 100644
  CefRefPtr<CefBrowser> CefBrowserHost::GetBrowserByIdentifier(int browser_id) {
    // Verify that the context is in a valid state.
 diff --git a/libcef/browser/browser_info_manager.cc b/libcef/browser/browser_info_manager.cc
-index 8b077f071..a7f8f3a5a 100644
+index 0ad39d1e5..804f33e7f 100644
 --- a/libcef/browser/browser_info_manager.cc
 +++ b/libcef/browser/browser_info_manager.cc
 @@ -26,6 +26,7 @@
@@ -530,10 +530,10 @@ index 8b077f071..a7f8f3a5a 100644
      // Potentially use Alloy style.
      create_params.popup_with_alloy_style_opener = browser->IsAlloyStyle();
 diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
-index 3c4eead6f..fc6b1c68c 100644
+index d1a4f47e0..5051001d7 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.cc
 +++ b/libcef/browser/chrome/chrome_browser_delegate.cc
-@@ -13,26 +13,43 @@
+@@ -13,27 +13,44 @@
  #include "cef/libcef/browser/chrome/browser_util.h"
  #include "cef/libcef/browser/chrome/chrome_browser_context.h"
  #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
@@ -555,6 +555,7 @@ index 3c4eead6f..fc6b1c68c 100644
  #include "chrome/browser/ui/browser.h"
  #include "chrome/browser/ui/browser_tabstrip.h"
  #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 +#include "chrome/browser/ui/tabs/tab_enums.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
@@ -578,7 +579,7 @@ index 3c4eead6f..fc6b1c68c 100644
    DCHECK(browser_);
  
    if (opener) {
-@@ -202,6 +219,20 @@ Browser* ChromeBrowserDelegate::CreateDevToolsBrowser(
+@@ -205,6 +222,20 @@ Browser* ChromeBrowserDelegate::CreateDevToolsBrowser(
  
  std::unique_ptr<content::WebContents> ChromeBrowserDelegate::AddWebContents(
      std::unique_ptr<content::WebContents> new_contents) {
@@ -599,7 +600,7 @@ index 3c4eead6f..fc6b1c68c 100644
    if (CefBrowserInfoManager::GetInstance()->AddWebContents(
            new_contents.get())) {
      // The browser host should have been created in OnPopupWebContentsCreated().
-@@ -221,8 +252,42 @@ std::unique_ptr<content::WebContents> ChromeBrowserDelegate::AddWebContents(
+@@ -224,8 +255,42 @@ std::unique_ptr<content::WebContents> ChromeBrowserDelegate::AddWebContents(
    return new_contents;
  }
  
@@ -642,7 +643,7 @@ index 3c4eead6f..fc6b1c68c 100644
    // Necessary to receive LoadingStateChanged calls during initial navigation.
    // This will be called again in Browser::SetAsDelegate, which should be
    // fine.
-@@ -253,7 +318,21 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+@@ -256,7 +321,21 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
    // CreateDevToolsBrowser should have already created the browser host.
    DCHECK(!is_devtools_popup || !opener_host_);
  
@@ -665,7 +666,7 @@ index 3c4eead6f..fc6b1c68c 100644
    CHECK(platform_delegate);
  
    // Expect runtime style to match.
-@@ -261,18 +340,51 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+@@ -264,18 +343,51 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
  
    auto browser_info = CefBrowserInfoManager::GetInstance()->CreateBrowserInfo(
        is_devtools_popup, platform_delegate->GetBrowserConfig(),
@@ -721,7 +722,7 @@ index 3c4eead6f..fc6b1c68c 100644
  bool ChromeBrowserDelegate::ShowStatusBubble(bool show_by_default) {
    if (!show_status_bubble_.has_value()) {
      show_status_bubble_ = show_by_default;
-@@ -622,8 +734,138 @@ CefWindowView* ChromeBrowserDelegate::GetCefWindowView() const {
+@@ -625,8 +737,138 @@ CefWindowView* ChromeBrowserDelegate::GetCefWindowView() const {
    return nullptr;
  }
  
@@ -941,10 +942,10 @@ index 639ecc820..cbdd28007 100644
    std::optional<SkRegion> draggable_region_;
    mutable std::optional<bool> frameless_pip_;
 diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
-index b363de851..169be79ee 100644
+index 959d90d3d..847fa3973 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
-@@ -4,24 +4,38 @@
+@@ -4,17 +4,22 @@
  
  #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
  
@@ -967,9 +968,10 @@ index b363de851..169be79ee 100644
  #include "chrome/browser/ui/browser_commands.h"
  #include "chrome/browser/ui/browser_tabstrip.h"
  #include "chrome/browser/ui/browser_window.h"
- #include "chrome/browser/ui/navigator/browser_navigator.h"
+@@ -22,7 +27,16 @@
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/views/frame/contents_web_view.h"
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 +#include "chrome/browser/extensions/extension_action_runner.h"
 +#include "chrome/browser/ui/passwords/passwords_model_delegate.h"
 +#include "chrome/app/chrome_command_ids.h"
@@ -983,7 +985,7 @@ index b363de851..169be79ee 100644
  
  // static
  CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserHostImpl::Create(
-@@ -343,6 +357,270 @@ void ChromeBrowserHostImpl::ExecuteChromeCommand(
+@@ -340,6 +354,270 @@ void ChromeBrowserHostImpl::ExecuteChromeCommand(
    }
  }
  
@@ -1254,7 +1256,7 @@ index b363de851..169be79ee 100644
  ChromeBrowserView* ChromeBrowserHostImpl::chrome_browser_view() const {
    if (browser_ && is_views_hosted_) {
      return static_cast<ChromeBrowserView*>(
-@@ -422,7 +700,10 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
+@@ -419,7 +697,10 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
    // documentation.
    ChromeBrowserView* chrome_browser_view = nullptr;
    if (params.browser_view) {
@@ -1267,10 +1269,10 @@ index b363de851..169be79ee 100644
        chrome_params.type = BrowserWindowInterface::TYPE_POPUP;
        // Don't show title bar or address.
 diff --git a/libcef/browser/chrome/chrome_browser_host_impl.h b/libcef/browser/chrome/chrome_browser_host_impl.h
-index d65742e17..b1cb596dc 100644
+index 63d3bdc1d..8998b1a0b 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.h
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.h
-@@ -108,6 +108,28 @@ class ChromeBrowserHostImpl : public CefBrowserHostBase {
+@@ -107,6 +107,28 @@ class ChromeBrowserHostImpl : public CefBrowserHostBase {
    bool CanExecuteChromeCommand(int command_id) override;
    void ExecuteChromeCommand(int command_id,
                              cef_window_open_disposition_t disposition) override;
@@ -1301,7 +1303,7 @@ index d65742e17..b1cb596dc 100644
  
 diff --git a/libcef/browser/chrome/extension_install_prompt_hook.h b/libcef/browser/chrome/extension_install_prompt_hook.h
 new file mode 100644
-index 000000000..287873b82
+index 000000000..4f54ac320
 --- /dev/null
 +++ b/libcef/browser/chrome/extension_install_prompt_hook.h
 @@ -0,0 +1,36 @@
@@ -1343,7 +1345,7 @@ index 000000000..287873b82
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSION_INSTALL_PROMPT_HOOK_H_
 diff --git a/libcef/browser/chrome/hidden_from_extensions.h b/libcef/browser/chrome/hidden_from_extensions.h
 new file mode 100644
-index 000000000..0e2b8d11b
+index 000000000..2dcb6399d
 --- /dev/null
 +++ b/libcef/browser/chrome/hidden_from_extensions.h
 @@ -0,0 +1,21 @@
@@ -1370,7 +1372,7 @@ index 000000000..0e2b8d11b
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_HIDDEN_FROM_EXTENSIONS_H_
 diff --git a/libcef/browser/chrome/password_bubble.h b/libcef/browser/chrome/password_bubble.h
 new file mode 100644
-index 000000000..92f45add2
+index 000000000..59159fb4a
 --- /dev/null
 +++ b/libcef/browser/chrome/password_bubble.h
 @@ -0,0 +1,25 @@
@@ -1431,7 +1433,7 @@ index e5363cc46..00aa5dc4c 100644
    // from either method.
    CefRefPtr<CefBrowserHostBase> browser = GetOrAssociateBrowser(item);
 diff --git a/libcef/browser/views/browser_view_impl.cc b/libcef/browser/views/browser_view_impl.cc
-index d0c486772..1be48e55d 100644
+index 720da377b..758d9fe20 100644
 --- a/libcef/browser/views/browser_view_impl.cc
 +++ b/libcef/browser/views/browser_view_impl.cc
 @@ -177,7 +177,10 @@ void CefBrowserViewImpl::WebContentsDestroyed(
@@ -1496,7 +1498,7 @@ index 4a6f4dfbc..0256e57a9 100644
      views::internal::NativeWidgetDelegate* delegate,
      CefRefPtr<CefWindow> window,
 diff --git a/tools/translator.py b/tools/translator.py
-index 54797dd7a..4decf57ac 100644
+index 54797dd7a..eff275278 100644
 --- a/tools/translator.py
 +++ b/tools/translator.py
 @@ -156,7 +156,8 @@ def translate(cef_dir,

@@ -31,6 +31,7 @@
     "HandleDragEnded": "checklist: a link, image or file dragged onto a page drops there, and a link dragged out of a page lands in the sidebar",
     "PreHandleKeyboardEvent": "checklist: tab keys from page",
     "HandleKeyboardEvent": "checklist: tab keys from page",
+    "PreHandleMouseEvent": "default: Chrome handles mouse input before forwarding it to the renderer",
     "PreHandleGestureEvent": "default: Chrome's own handling, with nothing of Bay's in the way",
     "CanDragEnter": "checklist: a link, image or file dragged onto a page drops there, and a link dragged out of a page lands in the sidebar",
     "ShowRepostFormWarningDialog": "checklist: reloading a page that a form POSTed asks before sending the form again",
@@ -51,7 +52,7 @@
     "EnumerateDirectory": "checklist: <input type=file> opens the file dialog for one file, several files and a folder, and the page gets them",
     "CreateSmsPrompt": "n/a: WebOTP's SMS prompt is Android's",
     "GetCanResize": "n/a: installed web apps only; Bay doesn't install web apps",
-    "GetIsAlwaysOnTop": "n/a: installed web apps only; Bay doesn't install web apps",
+    "GetIsAlwaysOnTopPopup": "default: Chrome reports whether the popup stays above other windows",
     "CanUseWindowingControls": "n/a: installed web apps only; Bay doesn't install web apps",
     "MinimizeFromWebAPI": "n/a: installed web apps only; Bay doesn't install web apps",
     "MaximizeFromWebAPI": "n/a: installed web apps only; Bay doesn't install web apps",
@@ -69,7 +70,6 @@
     "GetProtocolHandlerSecurityLevel": "checklist: navigator.registerProtocolHandler asks, the scheme's links then open the site, and Site Settings can remove it",
     "RegisterProtocolHandler": "checklist: navigator.registerProtocolHandler asks, the scheme's links then open the site, and Site Settings can remove it",
     "UnregisterProtocolHandler": "checklist: navigator.registerProtocolHandler asks, the scheme's links then open the site, and Site Settings can remove it",
-    "FindReply": "checklist: Find on Page highlights matches and counts them, and Next and Previous move through them",
     "FindMatchRectsReply": "n/a: Android's find-in-page match rectangles",
     "UpdatePreferredSize": "default: Chrome's own handling, with nothing of Bay's in the way",
     "ResizeDueToAutoResize": "checklist: extension popup and panel",
@@ -122,7 +122,6 @@
     "DraggableRegionsChanged": "n/a: installed web apps only; Bay doesn't install web apps",
     "ShouldUseInstancedSystemMediaControls": "checklist: now playing",
     "MaybeCopyContentAreaAsBitmap": "n/a: Android's back-forward transition animations",
-    "GetAIPageContent": "n/a: Chrome's AI features, which Bay doesn't ship",
     "MaybeCopyContentAreaAsHardwareBuffer": "n/a: Android's back-forward transition animations",
     "MaybeCopyContentAreaAsBitmapSync": "n/a: Android's back-forward transition animations",
     "GetBackForwardTransitionFallbackUXInternalPageIcon": "n/a: Android's back-forward transition animations",
@@ -132,7 +131,9 @@
     "GetResponsibleWebContents": "default: Chrome's own handling, with nothing of Bay's in the way",
     "IsPictureInPictureEnabled": "checklist: picture in picture",
     "IsImmersivePlaybackEnabled": "n/a: XR headsets' immersive playback",
-    "RequestImmersivePlaybackConfirmation": "n/a: XR headsets' immersive playback"
+    "RequestImmersivePlaybackConfirmation": "n/a: XR headsets' immersive playback",
+    "OnAttached": "default: Chromium attaches the delegate when the page changes hosts",
+    "OnDetaching": "default: Chromium detaches the delegate before the page changes hosts"
   },
   "permissions": {
     "MIDI_SYSEX": "checklist: Web MIDI lists devices without asking, and asks first for SysEx",
@@ -177,6 +178,7 @@
     "GEOLOCATION_APPROXIMATE": "checklist: permission prompt"
   },
   "extras": {
+    "FindInPage": "checklist: Find on Page highlights matches and counts them, and Next and Previous move through them",
     "chooser:usb": "checklist: device chooser",
     "chooser:hid": "checklist: device chooser",
     "chooser:serial": "checklist: device chooser",

@@ -3,7 +3,7 @@
 // packages/desktop/macos/Windows.swift does; GPUI draws in the root view embedded in each. Pages are NNCoreWebView,
 // with its events sent on as JSON.
 #import <AppKit/AppKit.h>
-#import <MetalKit/MetalKit.h>
+#import <Carbon/Carbon.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -132,8 +132,9 @@ extern "C" NSMenu *BayShellDockMenu(void) {
     any = YES;
     shown |= window.isVisible && !window.isMiniaturized;
   }
-  NSMenu *menu = [[NSMenu alloc] init];
+  NSMenu *menu = [BayDockMenu menu];
   if (any) {
+    [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:shown ? @"Hide All Little Bay Windows" : @"Show All Little Bay Windows"
                                                action:@selector(toggle:) keyEquivalent:@""];
     item.target = BayLittleDockTarget.shared;
@@ -157,6 +158,8 @@ extern "C" NSView *BayShellWindowRoot(NSWindow *window) {
 - (void)forget:(NSWindow *)window;
 @end
 
+static void CleanupWindowLights(NSWindow *window);
+
 @implementation BayWindowObserver
 
 + (instancetype)shared {
@@ -177,6 +180,7 @@ extern "C" NSView *BayShellWindowRoot(NSWindow *window) {
 
 - (void)forget:(NSWindow *)window {
   [NSNotificationCenter.defaultCenter removeObserver:self name:nil object:window];
+  CleanupWindowLights(window);
 }
 
 - (void)moved:(NSNotification *)note {
@@ -682,6 +686,22 @@ static const CGFloat kLightsStripHeight = 28;
 
 static char kLightsStripKey, kLightsModeKey, kLightsObserversKey;
 
+static void CleanupWindowLights(NSWindow *window) {
+  if (!window) return;
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  NSArray *lightsObservers = objc_getAssociatedObject(window, &kLightsObserversKey);
+  if (lightsObservers) {
+    for (id observer in lightsObservers) [center removeObserver:observer];
+    objc_setAssociatedObject(window, &kLightsObserversKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  BayLightsStrip *strip = objc_getAssociatedObject(window, &kLightsStripKey);
+  if (strip) {
+    strip.onHover = nil;
+    [strip removeFromSuperview];
+    objc_setAssociatedObject(window, &kLightsStripKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
 // Faded out, they're hidden too: a button at no opacity still takes the clicks meant for the page under it.
 static void FadeTrafficLights(NSWindow *window, BOOL hidden, BOOL animated) {
   NSMutableArray<NSButton *> *buttons = [NSMutableArray array];
@@ -950,9 +970,8 @@ extern "C" void bay_shell_window_simulate_swipe(void *pointer, double x, double 
 }
 
 // Development: mouse events sent to this window alone (never the system's queue), one per step, a frame apart:
-// `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp" | "scroll", x, y, modifiers?,
-// dy?, dx?, phase?} in
-// points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
+// `steps` is a JSON array of {type: "move" | "down" | "drag" | "up" | "middleDown" | "middleUp" | "rightDown" |
+// "rightUp" | "scroll", x, y, modifiers?, dy?, dx?, phase?} in points from the content's top-left; `modifiers` lists "shift", "command", "option" or "control", and `clicks` is the
 // click count (2 for a double click's second press).
 extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps) {
   // A window, or a view in one (a plain GPUI window's, as Settings is).
@@ -997,6 +1016,8 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
         @"up" : @(NSEventTypeLeftMouseUp),
         @"middleDown" : @(NSEventTypeOtherMouseDown),
         @"middleUp" : @(NSEventTypeOtherMouseUp),
+        @"rightDown" : @(NSEventTypeRightMouseDown),
+        @"rightUp" : @(NSEventTypeRightMouseUp),
       };
       NSEventType type = types[kind] ? (NSEventType)types[kind].unsignedIntegerValue : NSEventTypeLeftMouseDragged;
       NSEventModifierFlags flags = 0;
@@ -1009,7 +1030,8 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
       for (NSString *name in [s[@"modifiers"] isKindOfClass:NSArray.class] ? s[@"modifiers"] : @[]) {
         flags |= keys[name].unsignedIntegerValue;
       }
-      BOOL lifted = type == NSEventTypeLeftMouseUp || type == NSEventTypeOtherMouseUp || type == NSEventTypeMouseMoved;
+      BOOL lifted = type == NSEventTypeLeftMouseUp || type == NSEventTypeOtherMouseUp ||
+                    type == NSEventTypeRightMouseUp || type == NSEventTypeMouseMoved;
       NSEvent *event = [NSEvent mouseEventWithType:type
                                           location:at
                                      modifierFlags:flags
@@ -1019,10 +1041,11 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
                                        eventNumber:0
                                         clickCount:s[@"clicks"] ? [s[@"clicks"] integerValue] : 1
                                           pressure:lifted ? 0 : 1];
-      if (type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp) {
-        // The middle button: AppKit's constructor leaves other buttons' number unset.
+      BOOL right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
+      if (right || type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp) {
+        // The right and middle buttons: AppKit's constructor leaves the button's number unset.
         CGEventRef copy = CGEventCreateCopy(event.CGEvent);
-        CGEventSetIntegerValueField(copy, kCGMouseEventButtonNumber, 2);
+        CGEventSetIntegerValueField(copy, kCGMouseEventButtonNumber, right ? 1 : 2);
         event = [NSEvent eventWithCGEvent:copy];
         CFRelease(copy);
       }
@@ -1053,12 +1076,158 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
         case NSEventTypeOtherMouseUp:
           [under otherMouseUp:event];
           break;
+        case NSEventTypeRightMouseDown:
+          [under rightMouseDown:event];
+          break;
+        case NSEventTypeRightMouseUp:
+          [under rightMouseUp:event];
+          break;
         default:
           break;
       }
     });
   }
 }
+
+// Development, test instances: key presses as the keyboard sends them, a few frames apart, through AppKit's own order:
+// the window's key equivalents (GPUI's bindings and a page's), then the main menu's, then the first responder's key
+// down. `steps` is a JSON array of {key, modifiers}: key a character or "enter", "escape", "tab", "space",
+// "backspace", "delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "f1"…"f12"; modifiers
+// as the mouse's. Each press goes to the window's own objects, never through NSApp, so the app stays in the background.
+// What took each press is read back with bay_shell_simulated_keys once they've all run.
+static NSString *gSimulatedKeys;
+
+namespace {
+
+int KeyCodeForCharacter(NSString *wanted) {
+  TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+  if (!source) return 0;
+  CFDataRef data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+  int found = 0;
+  if (data) {
+    const UCKeyboardLayout *layout = reinterpret_cast<const UCKeyboardLayout *>(CFDataGetBytePtr(data));
+    for (UInt16 code = 0; code < 128; ++code) {
+      UInt32 dead = 0;
+      UniChar chars[8];
+      UniCharCount length = 0;
+      if (UCKeyTranslate(layout, code, kUCKeyActionDown, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysBit, &dead, 8,
+                         &length, chars) != noErr || !length)
+        continue;
+      if ([[[NSString alloc] initWithCharacters:chars length:length] isEqualToString:wanted.lowercaseString]) {
+        found = code;
+        break;
+      }
+    }
+  }
+  CFRelease(source);
+  return found;
+}
+
+}  // namespace
+
+extern "C" void bay_shell_window_simulate_keys(void *pointer, const char *steps) {
+  id object = (__bridge id)pointer;
+  NSWindow *window = [object isKindOfClass:NSView.class] ? ((NSView *)object).window : Object<NSWindow>(pointer);
+  NSArray<NSDictionary *> *list =
+      [NSJSONSerialization JSONObjectWithData:[Text(steps) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  gSimulatedKeys = nil;
+  if (!window || ![list isKindOfClass:NSArray.class]) {
+    gSimulatedKeys = @"[]";
+    return;
+  }
+  // (key code, function key) for the named keys.
+  NSDictionary<NSString *, NSArray *> *named = @{
+    @"enter" : @[ @36, @NO ], @"tab" : @[ @48, @NO ], @"space" : @[ @49, @NO ], @"backspace" : @[ @51, @NO ],
+    @"escape" : @[ @53, @NO ], @"delete" : @[ @117, @YES ], @"left" : @[ @123, @YES ], @"right" : @[ @124, @YES ],
+    @"down" : @[ @125, @YES ], @"up" : @[ @126, @YES ], @"home" : @[ @115, @YES ], @"end" : @[ @119, @YES ],
+    @"pageup" : @[ @116, @YES ], @"pagedown" : @[ @121, @YES ],
+  };
+  NSArray<NSNumber *> *fkeys = @[ @122, @120, @99, @118, @96, @97, @98, @100, @101, @109, @103, @111 ];
+  NSMutableArray *results = [NSMutableArray array];
+  for (NSUInteger i = 0; i < list.count; i++) {
+    NSDictionary *s = list[i];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((i + 1) * 120 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+      NSString *key = [s[@"key"] isKindOfClass:NSString.class] ? s[@"key"] : @"";
+      NSEventModifierFlags flags = 0;
+      NSDictionary<NSString *, NSNumber *> *modifierFlags = @{
+        @"shift" : @(NSEventModifierFlagShift),
+        @"command" : @(NSEventModifierFlagCommand),
+        @"option" : @(NSEventModifierFlagOption),
+        @"control" : @(NSEventModifierFlagControl),
+      };
+      for (NSString *name in [s[@"modifiers"] isKindOfClass:NSArray.class] ? s[@"modifiers"] : @[])
+        flags |= modifierFlags[name].unsignedIntegerValue;
+      int code = 0;
+      if (NSArray *n = named[key.lowercaseString]) {
+        code = [n[0] intValue];
+        if ([n[1] boolValue]) flags |= NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
+      } else if (key.length > 1 && [key.lowercaseString hasPrefix:@"f"] && [key substringFromIndex:1].intValue >= 1 &&
+                 [key substringFromIndex:1].intValue <= 12) {
+        code = fkeys[[key substringFromIndex:1].intValue - 1].intValue;
+        flags |= NSEventModifierFlagFunction;
+      } else {
+        code = KeyCodeForCharacter(key);
+      }
+      // Built from the key code, as the keyboard's events are: the system derives their characters from the layout,
+      // so menus match them the way they match a real press.
+      NSEvent *(^make)(bool) = ^(bool isDown) {
+        CGEventRef cg = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, isDown);
+        CGEventSetFlags(cg, (CGEventFlags)flags);
+        NSEvent *event = [NSEvent eventWithCGEvent:cg];
+        CFRelease(cg);
+        return event;
+      };
+      NSEvent *down = make(true);
+      NSString *took = @"keyDown";
+      if ([window performKeyEquivalent:down]) took = @"window";
+      else if ([NSApp.mainMenu performKeyEquivalent:down]) took = @"menu";
+      else [window.firstResponder keyDown:down];
+      [window.firstResponder keyUp:make(false)];
+      [results addObject:@{@"key" : key, @"modifiers" : s[@"modifiers"] ?: @[], @"took" : took}];
+      if (results.count == list.count) gSimulatedKeys = Json(results);
+    });
+  }
+}
+
+// Development: every item in the main menu with a key equivalent, as JSON {path, key, modifiers, hidden, enabled}.
+extern "C" char *bay_shell_menu_keys(void) {
+  NSMutableArray *out = [NSMutableArray array];
+  __block void (^walk)(NSMenu *, NSString *);
+  __block __weak void (^weakWalk)(NSMenu *, NSString *);
+  weakWalk = walk = ^(NSMenu *menu, NSString *path) {
+    [menu update];
+    for (NSMenuItem *item in menu.itemArray) {
+      NSString *here = path.length ? [NSString stringWithFormat:@"%@ › %@", path, item.title] : item.title;
+      if (item.submenu) weakWalk(item.submenu, here);
+      if (!item.keyEquivalent.length) continue;
+      NSMutableArray *mods = [NSMutableArray array];
+      NSEventModifierFlags m = item.keyEquivalentModifierMask;
+      if (m & NSEventModifierFlagControl) [mods addObject:@"control"];
+      if (m & NSEventModifierFlagOption) [mods addObject:@"option"];
+      if (m & NSEventModifierFlagShift) [mods addObject:@"shift"];
+      if (m & NSEventModifierFlagCommand) [mods addObject:@"command"];
+      NSString *key = item.keyEquivalent;
+      NSMutableString *spelled = [NSMutableString string];
+      for (NSUInteger i = 0; i < key.length; i++) {
+        unichar c = [key characterAtIndex:i];
+        if (c < 0x20 || c >= 0xF700) [spelled appendFormat:@"U+%04X", c];
+        else [spelled appendFormat:@"%C", c];
+      }
+      [out addObject:@{
+        @"path" : here,
+        @"key" : spelled,
+        @"modifiers" : mods,
+        @"hidden" : @(item.hidden),
+        @"enabled" : @(item.enabled),
+        @"action" : item.action ? NSStringFromSelector(item.action) : @"",
+      }];
+    }
+  };
+  walk(NSApp.mainMenu, @"");
+  return strdup(Json(out).UTF8String);
+}
+
+extern "C" char *bay_shell_simulated_keys(void) { return strdup((gSimulatedKeys ?: @"null").UTF8String); }
 
 extern "C" void bay_shell_set_page_handler(BayPageEvent handler) {
   gPageHandler = handler;

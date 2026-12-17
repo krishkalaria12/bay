@@ -639,3 +639,21 @@ fn quit_and_relaunch_after_the_window_closed_and_the_next_window_has_the_pinned_
     let n = b.create_window(CreateWindow::default());
     assert_eq!(sidebar(&b, &n), PINS);
 }
+
+#[test]
+fn closing_a_secondary_windows_last_owned_tab_closes_that_window() {
+    let mut b = browser();
+    let w1 = window(&mut b, "main.com");
+    let w2 = window(&mut b, "second.com");
+    let second_tab = b.active_tab_id(&w2, None).unwrap();
+    assert!(b.closes_window(&second_tab));
+    b.close_tab(&second_tab);
+    assert!(
+        !b.windows.contains_key(&w2),
+        "secondary window closes when its last owned tab closes"
+    );
+    assert!(
+        b.windows.contains_key(&w1),
+        "primary window in the same space remains open"
+    );
+}

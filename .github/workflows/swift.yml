@@ -1,13 +1,12 @@
-# The engine's standalone Swift and Objective-C++ checks and the Metal shaders' offline compile, on macOS (runner
-# minutes cost more there), only when they change.
-name: Swift and Metal
+# The engine's standalone Swift and Objective-C++ checks, on macOS (runner minutes cost more there), only when they
+# change.
+name: Swift
 
 on:
   push:
     branches: [main]
     paths:
       - "packages/import/fixtures/dia/**"
-      - "packages/shaders/**"
       - "packages/chromium/macos/**"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
@@ -17,7 +16,6 @@ on:
   pull_request:
     paths:
       - "packages/import/fixtures/dia/**"
-      - "packages/shaders/**"
       - "packages/chromium/macos/**"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
@@ -35,7 +33,7 @@ permissions:
 
 jobs:
   swift:
-    name: Swift tests and shaders
+    name: Swift tests
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -56,5 +54,3 @@ jobs:
         run: |
           clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/macos -I crates/platform/bay-engine/include crates/platform/bay-engine/tests/markup_preview.mm crates/platform/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
           "$RUNNER_TEMP/bay-markup-preview"
-      - name: Shaders compile
-        run: node packages/shaders/scripts/check-shaders.mjs

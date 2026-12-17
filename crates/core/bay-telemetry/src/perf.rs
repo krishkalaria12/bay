@@ -43,6 +43,7 @@ impl Counts {
             "downloads" => "downloads_opened",
             "toggleMute" => "media_toggled",
             "bookmarkPage" | "bookmarkAllTabs" | "addBookmarkToFolder" => "bookmarks_added",
+            "toggleBookmarksBar" | "setBookmarksBar" => "bookmarks_bar_toggled",
             "newGroupWithTabs" => "groups_created",
             "openSettings" => "settings_opened",
             "devTools" | "toggleDevTools" | "javaScriptConsole" => "tools_opened",

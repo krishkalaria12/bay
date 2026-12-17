@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index a20b96209..6bd8e08f4 100644
 --- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
 +++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-@@ -2008,8 +2008,8 @@
+@@ -2016,8 +2016,8 @@ void VideoOverlayWindowViews::OnNativeWidgetDestroying() {
  
  void VideoOverlayWindowViews::OnNativeWidgetDestroyed() {
    views::Widget::OnNativeWidgetDestroyed();
@@ -12,7 +13,7 @@ diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chr
  }
  
  // When the PiP window is moved to different displays on Chrome OS, we need to
-@@ -2193,12 +2193,11 @@
+@@ -2201,12 +2201,11 @@ void VideoOverlayWindowViews::Forward10Seconds() {
  }
  
  void VideoOverlayWindowViews::CloseAndPauseIfAvailable() {
