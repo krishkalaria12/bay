@@ -61,6 +61,7 @@ pub fn menu_rows<T: 'static>(
     selected: usize,
     id_prefix: &str,
     accessible: bool,
+    row_height: f32,
     keycaps: fn(&bay_theme::Theme, &str) -> AnyElement,
     list: fn(&mut T) -> Option<&mut MenuList>,
     choose: fn(&mut T, PaletteAction, &mut Window, &mut Context<T>),
@@ -84,7 +85,7 @@ pub fn menu_rows<T: 'static>(
                 .child(
                     div()
                         .id(SharedString::from(format!("{id_prefix}-{}", action.id)))
-                        .min_h(px(34.))
+                        .h(px(row_height))
                         .px(px(10.))
                         .flex()
                         .items_center()
@@ -124,7 +125,7 @@ pub fn menu_rows<T: 'static>(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .py(px(8.))
+                                .line_height(px(16.))
                                 .text_size(px(13.))
                                 .text_color(color(&theme.text_primary))
                                 .child(SharedString::from(action.title.clone())),

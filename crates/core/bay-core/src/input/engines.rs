@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::calc::calculate;
 use super::url::{host_of, search_url_for};
+use super::{Pattern, pattern};
 use crate::js;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -137,13 +139,47 @@ pub fn search_url(engine_url: &str, query: &str) -> String {
     search_url_for(engine_url, query)
 }
 
+// Be more conservative than navigation. While typing, the TLD may be incomplete,
+// a path may contain spaces, and a pasted address may be surrounded by other text.
+static ADDRESS_OR_PATH: Pattern = Pattern::new(|| {
+    pattern(
+        r"(?ix)(?:^|\s)(?:
+            [/\\] | [~\w.-]+[/\\] |
+            [a-z][a-z0-9+.-]*: | localhost\b |
+            (?:[\w-]+\.)+\p{L} | (?:[0-9]{1,3}\.){3}[0-9]{1,3}\b |
+            \[?[0-9a-f]*:[0-9a-f]*: | \S+@
+        )",
+    )
+});
+
+// Keep partial arithmetic local too, even before the calculator has an answer.
+static ARITHMETIC: Pattern =
+    Pattern::new(|| pattern(r"^[0-9.(),\s]*[+*/^%×÷−=-][0-9.(),\s+*/^%×÷−=-]*$"));
+
+/// The words safe to send to an engine or site. A forced search changes submission,
+/// never the privacy checks. The desktop also excludes exact local command matches.
+pub fn should_fetch_suggestions(query: &str) -> Option<&str> {
+    if query.chars().nth(160).is_some() {
+        return None;
+    }
+    let query = js::trim(query);
+    let words = js::trim(query.strip_prefix('?').unwrap_or(query));
+    if words.is_empty()
+        || words.starts_with(['!', ':', '?'])
+        || words.chars().any(char::is_control)
+        || ADDRESS_OR_PATH.is_match(words)
+        || ARITHMETIC.is_match(words)
+        || calculate(words).is_some()
+    {
+        return None;
+    }
+    Some(words)
+}
+
 /// Where to ask an engine for suggestions, when it has a place and there are words to ask about.
 pub fn suggest_request_url(engine: &SearchEngine, query: &str) -> Option<String> {
-    engine
-        .suggest_url
-        .as_ref()
-        .filter(|_| !js::trim(query).is_empty())
-        .map(|url| search_url_for(url, query))
+    let url = engine.suggest_url.as_ref()?;
+    Some(search_url_for(url, should_fetch_suggestions(query)?))
 }
 
 pub fn engine_host(engine_url: &str) -> String {

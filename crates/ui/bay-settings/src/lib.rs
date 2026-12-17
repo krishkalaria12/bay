@@ -1365,7 +1365,9 @@ fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::Setting
                 && (bay_platform::capabilities::CURRENT.mac_integration
                     || !matches!(
                         item.id.as_str(),
-                        "passwords.icloudPasswords" | "passwords.passwordManagerApps"
+                        "appearance.dockWindowCount"
+                            | "passwords.icloudPasswords"
+                            | "passwords.passwordManagerApps"
                     ))
         })
         .collect()

@@ -270,7 +270,7 @@ pub const THEME_COLORS: [(&str, &str, &str); 9] = [
 
 /// Appearance's choices: value, title, the postcard's line.
 pub const APPEARANCES: [(&str, &str, &str); 3] = [
-    ("auto", "Auto", "Light and dark follow your Mac"),
+    ("auto", "System", "Match system appearance"),
     ("light", "Light", "Always light"),
     ("dark", "Dark", "Always dark"),
 ];
@@ -564,7 +564,7 @@ pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Se
 /// The postcard's lines for the system choices made.
 pub fn system_picked(
     set_default: bool,
-    trial: bool,
+    check_in: bool,
     is_default: bool,
     dock: bool,
     in_dock: bool,
@@ -573,8 +573,8 @@ pub fn system_picked(
     let mut lines = Vec::new();
     if set_default && !is_default {
         lines.push(
-            if trial {
-                "A week as your default browser"
+            if check_in {
+                "Default browser with a 7-day check-in"
             } else {
                 "Bay is your default browser"
             }

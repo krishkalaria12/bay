@@ -85,6 +85,27 @@ pub struct BarMenu {
     scroll: gpui::ScrollHandle,
 }
 
+const MENU_ROW: f32 = 32.;
+const MENU_CHROME: f32 = 30. + 5. + 42.;
+
+impl BarMenu {
+    fn chrome(&self) -> f32 {
+        MENU_CHROME + if self.error.is_some() { 32. } else { 0. }
+    }
+
+    pub(super) fn natural_height(&self, cx: &App) -> f32 {
+        let shown = self.list.shown(cx);
+        let rows = shown.len().clamp(1, 7);
+        let separators = shown
+            .iter()
+            .take(rows)
+            .skip(1)
+            .filter(|a| a.separator)
+            .count();
+        self.chrome() + rows as f32 * MENU_ROW + separators as f32 * 11.
+    }
+}
+
 impl CommandBar {
     pub(super) fn dev_menu_state(&self, cx: &App) -> serde_json::Value {
         let now = bay_widgets::clock::now();
@@ -230,8 +251,7 @@ impl CommandBar {
         let menu = self.menu.as_ref()?;
         let side = menu.side;
         let width = 320f32.min(palette_width - 16.);
-        let list_height =
-            (palette_height - 16. - 84. - if menu.error.is_some() { 32. } else { 0. }).max(36.);
+        let list_height = (palette_height - 16.).min(menu.natural_height(cx)) - menu.chrome();
         let shown = menu.list.shown(cx);
         let selected = menu.list.selected.min(shown.len().saturating_sub(1));
         let rows = menu_rows(
@@ -240,6 +260,7 @@ impl CommandBar {
             selected,
             "bar-menu",
             true,
+            MENU_ROW,
             |theme, hint| keycaps(theme, hint, None),
             |this: &mut Self| this.menu.as_mut().map(|m| &mut m.list),
             |this, action, window, cx| this.choose_in_menu(&action.id, window, cx),
@@ -248,7 +269,8 @@ impl CommandBar {
         let empty = shown.is_empty().then(|| {
             div()
                 .px(px(9.))
-                .py(px(10.))
+                .h(px(MENU_ROW))
+                .pt(px(7.))
                 .text_size(px(13.))
                 .text_color(color(&theme.text_secondary))
                 .child("No matching actions")
@@ -261,8 +283,8 @@ impl CommandBar {
                 .child(
                     div()
                         .px(px(15.))
-                        .pt(px(11.))
-                        .pb(px(4.))
+                        .h(px(30.))
+                        .pt(px(10.))
                         .truncate()
                         .text_size(px(12.))
                         .text_color(color(&theme.text_secondary))
@@ -271,7 +293,7 @@ impl CommandBar {
                 .child(
                     div()
                         .id("bar-menu-rows")
-                        .max_h(px(list_height))
+                        .max_h(px(list_height.max(0.)))
                         .overflow_y_scroll()
                         .track_scroll(&menu.scroll)
                         .px(px(6.))
@@ -291,7 +313,7 @@ impl CommandBar {
                 })
                 .child(
                     div()
-                        .min_h(px(42.))
+                        .h(px(42.))
                         .px(px(15.))
                         .flex()
                         .items_center()
@@ -349,7 +371,7 @@ impl CommandBar {
                         .id("bar-menu-scrim")
                         .absolute()
                         .inset_0()
-                        .rounded(px(22.))
+                        .rounded(px(20.))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.close_menu(window, cx);
