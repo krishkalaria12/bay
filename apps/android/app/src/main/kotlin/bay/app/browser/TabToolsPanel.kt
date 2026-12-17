@@ -100,6 +100,7 @@ internal fun TabToolsPanel(browser: BrowserModel, strings: Strings) {
             }
             when (task.tool) {
                 TabTool.ACTIONS -> RowGroup {
+                    if (ids.size == 1 && group == null) TabLifeActions(browser.lifecycle, strings, ids.single())
                     if (group == null) {
                         ActionRow(strings.t("tabGroup.group"), "tab-selection-group", BayIcon.TABS, chevron = true) { show(TabTool.GROUP) }
                     } else {

@@ -63,6 +63,9 @@ void AddAppSchemeThrottle(content::NavigationThrottleRegistry& registry);
 // bay: URLs: nothing navigates to or opens them. A page of Chrome's (chrome:,
 // devtools:) asking for one, in its main frame or a new tab, is reported to the host instead
 // (tab:didRequestAppURL:userGesture:), which routes it; web pages' are dropped silently.
+// A fresh, bodyless GET is safe only for a committed web entry without
+// pending navigation or form data. Empty means the user must choose Reload.
+std::string RendererRetryURL(content::WebContents* contents);
 bool IsAppURL(const GURL& url);
 bool IsWebUIURL(const GURL& url);
 void ReportAppURLRequest(content::WebContents* contents,

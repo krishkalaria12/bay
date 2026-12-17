@@ -204,6 +204,8 @@ impl MediaState {
             Some("capturing")
         } else if self.pip_open.contains_key(tab_id) {
             Some("picture in picture")
+        } else if self.sessions.get(tab_id).is_some_and(Session::is_playing) {
+            Some("playing media")
         } else {
             None
         }

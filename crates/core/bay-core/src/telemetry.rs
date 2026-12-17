@@ -52,6 +52,13 @@ pub enum BrowserAction {
     SpaceRoute,
     PreviewParked,
     PreviewResumed,
+    TabSleep,
+    TabWake,
+    TabKeepAwake,
+    RendererRecovered,
+    RendererStopped,
+    BackgroundLoad,
+    ScrollCorrected,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]

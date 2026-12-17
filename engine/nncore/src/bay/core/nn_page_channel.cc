@@ -138,6 +138,16 @@ class AppSchemeThrottle : public content::NavigationThrottle {
 
 }  // namespace
 
+std::string RendererRetryURL(content::WebContents* contents) {
+  auto& controller = contents->GetController();
+  auto* entry = controller.GetLastCommittedEntry();
+  if (!entry || entry->IsInitialEntry() || controller.GetPendingEntry() ||
+      entry->GetHasPostData() || !entry->GetURL().SchemeIsHTTPOrHTTPS()) {
+    return {};
+  }
+  return entry->GetURL().spec();
+}
+
 bool IsAppURL(const GURL& url) {
   return url.SchemeIs("bay");
 }

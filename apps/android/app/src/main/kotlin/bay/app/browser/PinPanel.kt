@@ -96,6 +96,8 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 browser.archive(tab.id)
             }
         }
+        TabLifeActions(browser.lifecycle, strings, tab.id)
+        if (tab.private) return@PanelSheet
         if (browser.overlay == Overlay.TABS && pin == null && tab.organizable) {
             RowGroup(modifier = Modifier.padding(top = Space.md)) {
                 ActionRow(strings.t("tabGroup.select"), "tab-sheet-select", BayIcon.CHECK) {
@@ -164,6 +166,35 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 }
             }
         }
+    }
+}
+
+/** Show the live reason, including a change that arrives while the sheet is open. */
+@Composable
+internal fun TabLifeActions(lifecycle: TabLifecycle, strings: Strings, id: String) {
+    val reason = lifecycle.reason(id)
+    val kept = lifecycle.kept(id)
+    val protected = reason in listOf("draft", "transfer", "call", "media", "pip", "kept")
+    RowGroup(modifier = Modifier.padding(top = Space.md)) {
+        val status = strings.t("tabLife.$reason")
+        BayText(
+            if (protected) strings.t("tabLife.protected") + " · " + status else status,
+            Modifier.testTag("tab-life-status").padding(horizontal = Space.md, vertical = Space.xs),
+            variant = TextVariant.FOOTNOTE, weight = FontWeight.SemiBold, tone = TextTone.MUTED,
+        )
+        if (reason == "sleeping") {
+            ActionRow(strings.t("tabLife.wake"), "tab-life-wake", BayIcon.PLAY) { lifecycle.wake(id) }
+        } else if (reason == "warm") {
+            ActionRow(strings.t("tabLife.sleep"), "tab-life-sleep", BayIcon.DARK) { lifecycle.sleep(id) }
+        }
+        ActionRow(
+            strings.t(if (kept) "tabLife.allowSleep" else "tabLife.keep"),
+            if (kept) "tab-life-allow" else "tab-life-keep", BayIcon.SHIELD,
+        ) { lifecycle.keep(id, !kept) }
+        BayText(
+            strings.t("tabLife.help"), Modifier.testTag("tab-life-help").padding(horizontal = Space.md),
+            variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED,
+        )
     }
 }
 

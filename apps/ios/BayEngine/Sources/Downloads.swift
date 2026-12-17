@@ -58,6 +58,10 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
   // A new private session gets a new identifier, even if an old download still holds its store.
   private let sessions = NSMapTable<WKWebsiteDataStore, NSString>.weakToStrongObjects()
 
+  func hasTransfer(in webView: WKWebView) -> Bool {
+    entries.values.contains { $0.webView === webView }
+  }
+
   func track(_ download: WKDownload, url: URL?, profile: String, isPrivate: Bool, webView: WKWebView) {
     download.delegate = self
     let id = UUID().uuidString

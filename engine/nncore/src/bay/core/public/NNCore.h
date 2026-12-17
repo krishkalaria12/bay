@@ -522,6 +522,10 @@ NNCORE_EXPORT
 - (void)tabWillClose:(NNCoreTab*)tab;
 // The renderer went away: status is "crashed", "killed", "oom", "abnormal", "launchFailed"…
 - (void)tab:(NNCoreTab*)tab rendererGone:(NSString*)status code:(int)code;
+- (void)tab:(NNCoreTab*)tab
+    rendererGone:(NSString*)status
+            code:(int)code
+        retryURL:(NSString*)url;
 - (void)tab:(NNCoreTab*)tab didFailLoad:(NSString*)url code:(int)code description:(NSString*)text;
 - (void)tab:(NNCoreTab*)tab didChangeStatusText:(NSString*)text;  // hovered link
 // Arc's Peek: in a tab with peeksLinks, the user clicked a link to another site (or it redirected

@@ -443,7 +443,30 @@ fn pane(
                     .child(status_bubble(theme, &facts.status, rect.width as f32 / 2.)),
             );
         }
-        if facts.crashed {
+        if view.shell.read(cx).recovering(tab_id) {
+            let picture = (!bay_state::store::is_incognito_space(&tab.space_id))
+                .then(|| crate::sidebar::tab_pictures::last_picture(tab_id))
+                .flatten();
+            body = body.child(
+                overlay_page(theme)
+                    .children(picture.map(|p| {
+                        gpui::img(p.image)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .opacity(0.42)
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .rounded(px(12.))
+                            .p(px(14.))
+                            .bg(color(&theme.panel))
+                            .text_color(color(&theme.text_primary))
+                            .child("Restoring page…"),
+                    ),
+            );
+        } else if facts.crashed {
             body = body.child(sad_tab(view, theme, tab_id));
         } else if facts.unresponsive {
             body = body.child(unresponsive(view, theme, tab_id));
@@ -963,8 +986,7 @@ fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
         .child(
             prompt_button("sad-reload", "Reload", true, theme).on_click(move |_, _, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.page_facts_mut(&tab).crashed = false;
-                    shell.tab_command(&tab, "reload");
+                    shell.reload_stopped_page(&tab);
                     cx.notify();
                 })
             }),

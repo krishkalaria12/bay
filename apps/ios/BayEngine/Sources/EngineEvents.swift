@@ -1,7 +1,13 @@
 import Foundation
 
+public enum RendererStatus: Sendable {
+  case recovering, recovered, stopped, cancelled
+}
+
 /// What a page view reports, as one stream per view (`EngineView.onEvent`): one typed enum the app switches over.
 public enum EngineEvent {
+  case activityChanged
+  case renderer(RendererStatus)
   /// The address, title, progress, loading and history the view now has.
   case navigation(NavigationState)
   /// A main-frame load failed. Native certificate validation is never bypassed.

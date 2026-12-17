@@ -4,6 +4,9 @@ import ProjectDescription
 // Debug builds install as `…mobile.native` so they sit beside a Release build on a device; Release keeps the store ID.
 
 let bundleId = "in.krishkalaria.bay.mobile"
+// Lab builds have a separate app sandbox, keychain and WebKit profile.
+let lab = Environment.bayLab.getBoolean(default: false)
+let debugId = bundleId + (lab ? ".native.lab" : ".native")
 let deploymentTargets: DeploymentTargets = .iOS("15.0")
 /// Where apps/ios/scripts/build-core.sh writes the Rust core's library, C header and Swift API (git-ignored).
 let core = "BayCore"
@@ -27,7 +30,7 @@ let baseSettings: SettingsDictionary = [
 
 /// The app's bundle id per configuration (`…native` in Debug), which the extensions' ids extend.
 let bundleIdSettings: [Configuration] = [
-  .debug(name: "Debug", settings: ["BASE_BUNDLE_ID": "\(bundleId).native"]),
+  .debug(name: "Debug", settings: ["BASE_BUNDLE_ID": "\(debugId)", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": lab ? "$(inherited) DEBUG BAY_LAB" : "$(inherited) DEBUG"]),
   .release(name: "Release", settings: ["BASE_BUNDLE_ID": "\(bundleId)"]),
 ]
 
@@ -105,7 +108,7 @@ let project = Project(
           "ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS": "YES",
         ],
         configurations: [
-          .debug(name: "Debug", settings: ["PRODUCT_BUNDLE_IDENTIFIER": "\(bundleId).native"]),
+          .debug(name: "Debug", settings: ["PRODUCT_BUNDLE_IDENTIFIER": "\(debugId)"]),
           .release(name: "Release"),
         ]
       )
@@ -236,6 +239,7 @@ let project = Project(
       deploymentTargets: .iOS("17.0"),
       infoPlist: .default,
       sources: ["BayUITests/**"],
+      resources: ["../../scripts/benchmarks/foreground/fixture.html"],
       dependencies: [.target(name: "Bay")]
     ),
   ],

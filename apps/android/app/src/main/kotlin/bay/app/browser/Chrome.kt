@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.statusBarsPadding
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -133,8 +134,6 @@ fun PagesHost(
     // `visible`: the page shows (not under the switcher or Settings); `reachable`: TalkBack can reach it (no sheet over it).
     val shown = visible
     val mounted = browser.mounted
-    // Every space's: a page kept loaded from the space switched away from still gets hidden here.
-    val tabs = browser.app.allTabs
     AndroidView(
         factory = { context -> FrameLayout(context) },
         modifier = modifier,
@@ -142,7 +141,10 @@ fun PagesHost(
             container.importantForAccessibility =
                 if (reachable) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             fun sync() {
-                for ((index, id) in mounted.withIndex()) {
+                // Read live IDs here. The initial sync can be posted until after a close or retirement.
+                if (browser.mounted != mounted) return
+                val tabs = browser.app.allTabs
+                for (id in mounted) {
                     val tab = tabs.firstOrNull { it.id == id } ?: continue
                     val view = browser.view(tab)
                     if (view.parent !== container) {
@@ -153,7 +155,7 @@ fun PagesHost(
                     view.refreshBackground = header.toArgb()
                     // Hidden pages stay visible to Android, only transparent: the tab on screen takes the window's one
                     // compositor (isActive), and a page made INVISIBLE stops drawing for good.
-                    val showing = shown && index == 0
+                    val showing = shown && id == browser.app.activeTabId
                     view.alpha = if (showing) 1f else 0f
                     view.isActive = showing
                     if (showing) view.bringToFront()
@@ -931,6 +933,31 @@ private const val LOAD_CREEP_LIMIT = 0.92f
 
 /** How long a stopped load waits before finishing the line, for the load that often follows at once (a redirect). */
 private const val LOAD_SETTLE_MS = 160L
+
+/** A stopped page stays covered until Chromium reports an actual paint from the replacement. */
+@Composable
+internal fun RendererCover(browser: BrowserModel, strings: Strings, renderer: bay.engine.RendererState) {
+    val tab = browser.activeTab ?: return
+    val stopped = renderer == bay.engine.RendererState.STOPPED
+    val image = rememberFileImage(tab.snapshot.takeUnless { tab.private }, BrowserModel.TAB_PICTURE_WIDTH)
+    Box(
+        Modifier.fillMaxSize().background(Theme.colors.background).statusBarsPadding()
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (image != null) Image(
+            image, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, alpha = 0.45f,
+        )
+        Column(
+            Modifier.padding(Space.xl).background(Theme.colors.surface, RoundedCornerShape(Radius.control))
+                .padding(Space.lg).testTag(if (stopped) "tab-life-stopped" else "tab-life-recovering"),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.md),
+        ) {
+            BayText(strings.t(if (stopped) "tabLife.stopped" else "tabLife.recovering"), textAlign = TextAlign.Center)
+            if (stopped) PillButton(strings.t("tabLife.reload"), Modifier.testTag("tab-life-reload"), onClick = browser::reload)
+        }
+    }
+}
 
 /** A page that failed to load, in plain words, and a way to try again. */
 @Composable

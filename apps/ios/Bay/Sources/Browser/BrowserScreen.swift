@@ -78,7 +78,7 @@ struct BrowserScreen: View {
           .ignoresSafeArea(browser.find == nil ? .all : [], edges: .bottom)
           .offset(x: browser.spaceSlide + browser.swipeOffset)
           .opacity(shown ? 1 : 0)
-          .allowsHitTesting(shown)
+          .allowsHitTesting(shown && !browser.recovering.contains(app.activeTabId) && !browser.rendererStopped.contains(app.activeTabId))
         if shown { swipePictures }
       }
       if let tab = browser.swipeCover, browser.overlay == .none {
@@ -103,7 +103,9 @@ struct BrowserScreen: View {
             shrinking: true, onDone: browser.openingDone)
         }
       } else if browser.hasPage {
-        if let failure = browser.failure, failure.tabId == app.activeTabId {
+        if let tab = browser.activeTab, browser.recovering.contains(tab.id) || browser.rendererStopped.contains(tab.id) {
+          rendererCover(tab)
+        } else if let failure = browser.failure, failure.tabId == app.activeTabId {
           PageErrorView(message: failure.message, retry: browser.retry)
         }
       } else if browser.overlay == .none {
@@ -267,6 +269,32 @@ struct BrowserScreen: View {
     }
     .statusBarHidden(browser.fullscreen)
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
+  }
+
+  private func rendererCover(_ tab: BrowserTab) -> some View {
+    ZStack {
+      if tab.snapshot != nil {
+        TabPicture(tab: tab, color: browser.pageColors[tab.id]).id(tab.id)
+      }
+      VStack(spacing: Space.md) {
+        if tab.snapshot == nil { SiteIcon(url: tab.url, size: 44) }
+        if browser.rendererStopped.contains(tab.id) {
+          BayText(strings.t("tabLife.stopped"), variant: .headline)
+            .multilineTextAlignment(.center)
+          PillButton(strings.t("tabLife.reload")) { browser.reloadStopped(tab) }
+            .accessibilityIdentifier("renderer-reload")
+        } else {
+          ProgressView()
+          BayText(strings.t("tabLife.recovering"), variant: .callout)
+            .accessibilityIdentifier("renderer-recovering")
+        }
+      }
+      .padding(Space.xl)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+      .padding(Space.xl)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(BayColor.background)
   }
 
   /// The switcher comes up behind the page shrinking into its card; opened any other way it's simply there.

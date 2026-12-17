@@ -57,6 +57,7 @@ struct LinkMenu: View {
     ) {
       if let page = browser.preview {
         PreviewHost(view: page.view)
+          .overlay { PreviewRecovery(page: page) }
           .frame(height: min(390, UIScreen.main.bounds.height * 0.41))
           .background(BayColor.fill)
           .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -171,6 +172,7 @@ final class LinkPreview: ObservableObject {
   let link: LinkPress
   var original: String { link.url }
   @Published private(set) var state: NavigationState?
+  @Published private(set) var renderer: RendererStatus?
 
   init(parent: BrowserTab, link: LinkPress) {
     self.parent = parent
@@ -202,6 +204,11 @@ final class LinkPreview: ObservableObject {
           if previous != self.address {
             self.view.desktopMode = store.siteSetting(url: self.address).desktopMode
           }
+        case .renderer(let status):
+          switch status {
+          case .recovering, .stopped: self?.renderer = status
+          case .cancelled, .recovered: self?.renderer = nil
+          }
         case .newWindow(let url, _, _):
           if self?.view.isActive == true, isWebUrl(value: url) { try? self?.view.load(url) }
         case .pageRequest(let request):
@@ -218,6 +225,27 @@ final class LinkPreview: ObservableObject {
     view.onEvent = nil
     view.stop()
     view.removeFromSuperview()
+  }
+}
+
+private struct PreviewRecovery: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var page: LinkPreview
+
+  var body: some View {
+    if let status = page.renderer {
+      VStack(spacing: Space.md) {
+        if case .stopped = status {
+          BayText(strings.t("tabLife.stopped"), variant: .callout)
+          PillButton(strings.t("tabLife.reload")) { try? page.view.load(page.address) }
+        } else {
+          ProgressView()
+          BayText(strings.t("tabLife.recovering"), variant: .callout)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(BayColor.background)
+    }
   }
 }
 

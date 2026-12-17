@@ -72,8 +72,25 @@ final class BrowserModel: ObservableObject {
     var reportedMatch = false
   }
 
-  /// At most this many pages stay loaded; the rest reload from their saved state when shown again.
-  static let maxLive = 4
+  #if BAY_LAB
+  private var captureProbe: CaptureProbe?
+  private var simulatedLosses = UserDefaults.standard.integer(forKey: "bayRendererLosses")
+  #endif
+
+  /// Private WebKit history never enters the disk-backed tab state store.
+  private var privateHistory: [String: (profile: String, state: Any)] = [:]
+  private var scheduler = TabScheduler()
+  private var schedulerTimer: Task<Void, Never>?
+  private var retirement: Task<Void, Never>?
+  private var lastCapture: Task<Void, Never>?
+  private var refreshPending = false
+  private var pressure: PagePressure = .normal
+  private let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+  private var powerWatch: AnyCancellable?
+  @Published private var reasons: [String: String] = [:]
+  @Published private(set) var keptAwake: Set<String> = []
+  @Published private(set) var recovering: Set<String> = []
+  @Published private(set) var rendererStopped: Set<String> = []
 
   let app: AppModel
   let strings: Strings
@@ -207,6 +224,15 @@ final class BrowserModel: ObservableObject {
   init(app: AppModel, strings: Strings) {
     self.app = app
     self.strings = strings
+    pressureSource.setEventHandler { [weak self] in
+      guard let self else { return }
+      let event = self.pressureSource.data
+      self.pressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
+      self.refreshMounted()
+    }
+    pressureSource.activate()
+    powerWatch = NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+      .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshMounted() }
     app.mediaControl = { [weak self] control in self?.mediaControl(control) }
     app.downloadUpdated = { [weak self] update in self?.downloadUpdated(update) }
     Engine.checkDownload = { [weak self] address, profile, isPrivate, decide in
@@ -268,8 +294,11 @@ final class BrowserModel: ObservableObject {
   func view(for tab: BrowserTab) -> EngineView {
     if let view = views[tab.id] { return view }
     let view = EngineView(isPrivate: tab.private, profile: tab.spaceId)
-    // Private tabs keep no saved state.
-    view.stateKey = tab.private ? nil : tab.id
+    if tab.private {
+      if let history = privateHistory.removeValue(forKey: tab.id), history.profile == tab.spaceId {
+        view.restorePrivateHistory(history.state)
+      }
+    } else { view.stateKey = tab.id }
     let id = tab.id
     view.onEvent = { [weak self] event in
       // EngineView reports on the main thread.
@@ -281,55 +310,174 @@ final class BrowserModel: ObservableObject {
     return view
   }
 
-  /// Keeps the tab showing loaded, with the most recently shown others, up to `maxLive`.
-  /// Keeps the tab showing loaded, with the most recently shown others, whichever space they're in: a space switched
-  /// away from and back to shows its page at once, rather than loading it again.
-  func refreshMounted(keeping: String? = nil) {
+  /// The scheduler only admits new work. A resident page stays in the host until its
+  /// serialized retirement has finished and its protection has been checked again.
+  func refreshMounted() {
     if let preview, !preview.belongs(to: activeTab) { parkPreview() }
+    let tabs = app.allTabs
     parkedPreviews.removeAll { page in
-      guard !app.allTabs.contains(where: { page.belongs(to: $0) }) else { return false }
+      guard !tabs.contains(where: { page.belongs(to: $0) }) else { return false }
       page.cancel()
       return true
     }
-    let profiles = app.allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
-    var next = hasPage ? [app.activeTabId] : []
-    // A tab playing media stays loaded, so its sound doesn't stop when others open.
-    let playing = media.filter { $0.value.report.playing }.map(\.key).filter { profiles[$0] != nil }
-    for id in [keeping].compactMap({ $0 }) + playing + mounted where !next.contains(id) && profiles[id] != nil && next.count < Self.maxLive {
-      next.append(id)
+    // An attachment opened directly can clear its address while WKDownload
+    // still depends on this web view to resume an interrupted transfer.
+    let pages = tabs.filter { !$0.url.isEmpty || views[$0.id]?.hasTransfer == true }
+    let profiles = Dictionary(uniqueKeysWithValues: pages.map { ($0.id, $0.spaceId) })
+    if !privateHistory.isEmpty {
+      privateHistory = privateHistory.filter { profiles[$0.key] == $0.value.profile }
     }
-    for (id, view) in views {
-      let profile = next.contains(id) ? profiles[id] : nil
-      guard profile != view.profile else { continue }
-      if profile == nil {
-        view.onEvent = nil
-        if let destination = profiles[id], destination != view.profile {
-          // The view was evicted during the move. It must not write its previous profile back.
-          view.stateKey = nil
-        } else {
-          view.saveState()
+    if !keptAwake.isSubset(of: profiles.keys) { keptAwake.formIntersection(profiles.keys) }
+    for (id, view) in views where profiles[id] != view.profile {
+      if let destination = profiles[id] {
+        // Move and Undo keep the ID but replace the website data store.
+        forgetReports(id)
+        view.profile = destination
+      } else {
+        release(id, view)
+      }
+    }
+    let admitted = Set(mounted)
+    #if BAY_LAB
+    if ForegroundLab.seeded, UserDefaults.standard.bool(forKey: "bayCriticalPressure") { pressure = .critical }
+    #endif
+    let plan = scheduler.plan(
+      tabs: pages.map { activity($0, admitted: admitted.contains($0.id) || $0.id == app.activeTabId) },
+      pressure: pressure, memoryMb: Int32(clamping: ProcessInfo.processInfo.physicalMemory / 1_048_576),
+      lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, now: Int64(CACurrentMediaTime() * 1000))
+    if reasons != plan.reasons { reasons = plan.reasons }
+    let active = app.activeTabId
+    let next = (hasPage ? [active] : []) + plan.live.filter { $0 != active }
+    if next != mounted {
+      for id in next where id != active && !admitted.contains(id) && views[id] == nil {
+        recordLifecycle(.backgroundLoad, id)
+      }
+      mounted = next
+    }
+    if let id = plan.retire, retirement == nil, let view = views[id] {
+      retire(id, view, snapshot: plan.snapshot)
+    }
+    if !plan.waiting {
+      schedulerTimer?.cancel()
+      schedulerTimer = nil
+    } else if schedulerTimer == nil {
+      schedulerTimer = Task { [weak self] in
+        do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+        self?.schedulerTimer = nil
+        self?.refreshMounted()
+      }
+    }
+  }
+
+  private func activity(_ tab: BrowserTab, admitted: Bool) -> PageActivity {
+    let id = tab.id
+    let view = views[id]
+    return PageActivity(
+      id: id, visible: id == app.activeTabId, resident: view != nil || admitted,
+      loading: recovering.contains(id) || (view?.webView.isLoading ?? false) || (admitted && navigation[id] == nil && !failed.contains(id)),
+      draft: view?.hasDraft == true, transfer: view?.hasTransfer == true, call: view?.hasCall == true,
+      media: media[id]?.report.playing == true || view?.hasPlayingMedia == true, pip: view?.hasPictureInPicture == true,
+      kept: keptAwake.contains(id), recent: tab.lastVisit)
+  }
+
+  /// Never run policy from a WebKit callback inside an in-progress SwiftUI host update.
+  private func scheduleRefresh() {
+    guard !refreshPending else { return }
+    refreshPending = true
+    DispatchQueue.main.async { [weak self] in
+      self?.refreshPending = false
+      self?.refreshMounted()
+    }
+  }
+
+  private func retire(_ id: String, _ view: EngineView, snapshot: Bool) {
+    let page = view.webView
+    retirement = Task { [weak self, weak view, weak page] in
+      guard let self, !Task.isCancelled else { return }
+      defer {
+        if !Task.isCancelled {
+          self.retirement = nil
+          self.refreshMounted()
         }
-        view.removeFromSuperview()
-        views[id] = nil
       }
-      if selection?.tabId == id { selection = nil }
-      navigation[id] = nil
-      timing[id] = nil
-      colorReads.removeValue(forKey: id)?.cancel()
-      // An unloaded page no longer waits on its questions.
-      if pageRequests.contains(where: { $0.tabId == id }) {
-        pageRequests.removeAll { $0.tabId == id }
-        if pageRequests.isEmpty, panel == .request { panel = nil }
+      @MainActor func eligible() -> Bool {
+        guard !Task.isCancelled, let view, self.views[id] === view, view.webView === page,
+              let tab = self.app.allTabs.first(where: { $0.id == id }), tab.spaceId == view.profile else { return false }
+        return self.scheduler.canSleep(tab: self.activity(tab, admitted: true))
       }
-      if media[id] != nil {
-        media[id] = nil
-        updateMediaSession()
+      guard eligible() else { return }
+      if snapshot, self.pressure != .critical { await self.captureTask(id, retiring: true)?.value }
+      guard eligible(), let view else { return }
+      if view.isPrivate, let history = view.webView.interactionState {
+        self.privateHistory[id] = (view.profile, history)
       }
-      // Move and Undo keep the tab ID. The engine replaces the underlying web view
-      // and reopens the page in the destination Space's website data store.
-      if let profile { view.profile = profile }
+      self.release(id, view)
+      self.mounted.removeAll { $0 == id }
+      self.recordLifecycle(.tabSleep, id)
     }
-    if next != mounted { mounted = next }
+  }
+
+  private func release(_ id: String, _ view: EngineView) {
+    view.onEvent = nil
+    view.saveState()
+    view.stop()
+    view.removeFromSuperview()
+    views[id] = nil
+    forgetReports(id)
+  }
+
+  private func forgetReports(_ id: String) {
+    if selection?.tabId == id { selection = nil }
+    navigation[id] = nil
+    timing[id] = nil
+    colorReads.removeValue(forKey: id)?.cancel()
+    if recovering.contains(id) { recovering.remove(id) }
+    if rendererStopped.contains(id) { rendererStopped.remove(id) }
+    if pageRequests.contains(where: { $0.tabId == id }) {
+      pageRequests.removeAll { $0.tabId == id }
+      if pageRequests.isEmpty, panel == .request { panel = nil }
+    }
+    if media[id] != nil {
+      media[id] = nil
+      updateMediaSession()
+    }
+  }
+
+  private func recordLifecycle(_ action: BrowserAction, _ id: String) {
+    guard app.allTabs.first(where: { $0.id == id })?.private == false else { return }
+    app.telemetry.browserAction(action: action, nowMs: AppModel.now())
+  }
+
+  func reason(for tab: BrowserTab) -> String {
+    if rendererStopped.contains(tab.id) { return "stopped" }
+    if recovering.contains(tab.id) { return "recovering" }
+    switch reasons[tab.id] {
+    case "visible": return "active"
+    case let value?: return value
+    case nil: return "sleeping"
+    }
+  }
+
+  func sleep(_ tab: BrowserTab) {
+    guard tab.id != app.activeTabId, reason(for: tab) == "warm" else { return }
+    scheduler.sleep(id: tab.id)
+    refreshMounted()
+  }
+
+  func wake(_ tab: BrowserTab) {
+    guard reason(for: tab) == "sleeping" else { return }
+    scheduler.request(id: tab.id)
+    recordLifecycle(.tabWake, tab.id)
+    refreshMounted()
+  }
+
+  func toggleKeepAwake(_ tab: BrowserTab) {
+    if keptAwake.remove(tab.id) == nil {
+      keptAwake.insert(tab.id)
+      if !mounted.contains(tab.id) { scheduler.request(id: tab.id) }
+      recordLifecycle(.tabKeepAwake, tab.id)
+    }
+    refreshMounted()
   }
 
   /// Takes every page view off the screen and forgets what they reported, for clearing browsing data.
@@ -338,7 +486,20 @@ final class BrowserModel: ObservableObject {
     parkedPreviews.removeAll()
     overlay = .none
     panel = nil
-    for (_, view) in views { view.removeFromSuperview() }
+    retirement?.cancel()
+    retirement = nil
+    schedulerTimer?.cancel()
+    schedulerTimer = nil
+    scheduler = TabScheduler()
+    keptAwake = []
+    privateHistory = [:]
+    reasons = [:]
+    recovering = []
+    rendererStopped = []
+    for view in views.values {
+      view.onEvent = nil
+      view.removeFromSuperview()
+    }
     views = [:]
     navigation = [:]
     timing = [:]
@@ -405,7 +566,10 @@ final class BrowserModel: ObservableObject {
   }
 
   func navigate(_ tabId: String, _ url: String) {
-    if views[tabId] == nil { Engine.discardTabState(tabId) }
+    if views[tabId] == nil {
+      privateHistory[tabId] = nil
+      Engine.discardTabState(tabId)
+    }
     app.dispatch(.updateTab(id: tabId, update: TabUpdate(url: url, title: nil, favicon: nil, lastVisit: nil, snapshot: nil)))
     if let view = views[tabId] {
       try? view.load(url)
@@ -494,13 +658,17 @@ final class BrowserModel: ObservableObject {
     let tab = Self.blankTab(spaceId: target, url: url, privately: privately)
     if !background { leaveCurrentTab() }
     guard app.dispatch(.newTab(tab: tab, background: background)) else { return }
-    if background { refreshMounted() } else { didSelectTab() }
+    if background {
+      scheduler.request(id: tab.id)
+      refreshMounted()
+    } else { didSelectTab() }
     if !privately, target != source { app.telemetry.browserAction(action: .spaceRoute, nowMs: AppModel.now()) }
   }
 
   func openTab(_ url: String, privately: Bool = false, background: Bool = false) {
     let tab = Self.blankTab(spaceId: app.activeSpaceId, url: url, privately: privately)
-    app.dispatch(.newTab(tab: tab, background: background))
+    guard app.dispatch(.newTab(tab: tab, background: background)) else { return }
+    if background { scheduler.request(id: tab.id) }
     refreshMounted()
   }
 
@@ -866,6 +1034,7 @@ final class BrowserModel: ObservableObject {
     stopped.insert(tabId)
     command(tabId, .pauseMedia)
     media[tabId] = nil
+    scheduleRefresh()
     updateMediaSession()
   }
 
@@ -880,6 +1049,7 @@ final class BrowserModel: ObservableObject {
       let result = try? await view.runScript(script, args: args)
       if result == "null" {
         self?.media[tabId] = nil
+        self?.scheduleRefresh()
         self?.updateMediaSession()
       }
     }
@@ -888,6 +1058,7 @@ final class BrowserModel: ObservableObject {
   private func mediaReported(_ tabId: String, _ report: MediaReport) {
     if !report.playing, stopped.contains(tabId) { return }
     stopped.remove(tabId)
+    if media[tabId]?.report.playing != report.playing { scheduleRefresh() }
     media[tabId] = TabMedia(report: report, at: Date())
     updateMediaSession()
     if report.playing { pauseMediaLeft() }
@@ -1067,12 +1238,20 @@ final class BrowserModel: ObservableObject {
   /// Takes the tab's picture, waiting at most `waiting` nanoseconds for it; one that comes later still lands.
   private func captureNow(_ tabId: String, waiting: UInt64) async {
     guard let task = captureTask(tabId) else { return }
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { await task.value }
-      group.addTask { try? await Task.sleep(nanoseconds: waiting) }
-      await group.next()
-      group.cancelAll()
+    // Awaiting an unstructured task in a task group would still wait for it
+    // when leaving the group. The switcher cannot block behind a queued capture.
+    let completion = AsyncStream<Void> { continuation in
+      let timer = Task {
+        try? await Task.sleep(nanoseconds: waiting)
+        continuation.finish()
+      }
+      Task {
+        await task.value
+        timer.cancel()
+        continuation.finish()
+      }
     }
+    for await _ in completion {}
   }
 
   /// Takes the tab's picture for the switcher now. Private tabs and failed pages keep none.
@@ -1080,20 +1259,41 @@ final class BrowserModel: ObservableObject {
     _ = captureTask(tabId)
   }
 
-  private func captureTask(_ tabId: String) -> Task<Void, Never>? {
-    guard let view = views[tabId], !failed.contains(tabId),
+  private func captureTask(_ tabId: String, retiring: Bool = false) -> Task<Void, Never>? {
+    guard pressure != .critical, let view = views[tabId], !failed.contains(tabId),
+          !recovering.contains(tabId), !rendererStopped.contains(tabId),
           app.allTabs.first(where: { $0.id == tabId })?.private == false
     else { return nil }
     let profile = view.profile
     let page = view.webView
-    return Task { [weak self, weak page] in
+    #if BAY_LAB
+    let previous = captureProbe?.burst == true ? nil : lastCapture
+    #else
+    let previous = lastCapture
+    #endif
+    let task = Task { [weak self, weak view, weak page] in
+      await previous?.value
+      guard let self, !Task.isCancelled, self.pressure != .critical, let view, self.views[tabId] === view,
+            page === view.webView, !self.recovering.contains(tabId), !self.rendererStopped.contains(tabId),
+            let tab = self.app.allTabs.first(where: { $0.id == tabId }),
+            !retiring || self.scheduler.canSleep(tab: self.activity(tab, admitted: true)) else { return }
+      #if BAY_LAB
+      let probe = self.captureProbe
+      probe?.begin()
+      defer { probe?.running -= 1 }
+      #endif
       // A cross-Space move can replace the page while WebKit is still capturing its old image.
-      guard let uri = try? await view.snapshot(), let self, self.views[tabId] === view,
+      guard let uri = try? await view.snapshot(), self.views[tabId] === view,
             page === view.webView, view.profile == profile,
             self.app.allTabs.contains(where: { $0.id == tabId && !$0.private && $0.spaceId == profile }) else { return }
+      #if BAY_LAB
+      probe?.saved += 1
+      #endif
       self.app.dispatch(
         .updateTab(id: tabId, update: TabUpdate(url: nil, title: nil, favicon: nil, lastVisit: nil, snapshot: .some(uri))))
     }
+    lastCapture = task
+    return task
   }
 
   /// Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back.
@@ -1372,8 +1572,9 @@ final class BrowserModel: ObservableObject {
       page.cancel()
       return
     }
-    if background { refreshMounted(keeping: tab.id) } else { didSelectTab() }
+    if background { refreshMounted() } else { didSelectTab() }
     if let state = page.state, !state.url.isEmpty { navigated(tab.id, state) }
+    if let status = page.renderer { receive(tab.id, .renderer(status)) }
     if !tab.private {
       app.telemetry.browserAction(action: background ? .previewBackground : .previewPromoted, nowMs: AppModel.now())
     }
@@ -1546,6 +1747,7 @@ final class BrowserModel: ObservableObject {
   func downloadUpdated(_ update: DownloadEvent) {
     // Progress is already observed through the store. Older transfers must not steal the latest toast.
     guard update.state != .progress else { return }
+    scheduleRefresh()
     if update.state == .started { downloadCue = update.id }
     if !(locked && update.private) {
       let status: String
@@ -1575,11 +1777,16 @@ final class BrowserModel: ObservableObject {
 
   /// Opens pasted links as background tabs, or files them in the archive, and says how many came in.
   func importLinks(_ tabs: [ImportedTab], archive: Bool) {
+    let existing = Set(app.store.tabs().map(\.id))
     let count = Int(app.store.importTabs(tabs: tabs, archive: archive, now: AppModel.now()))
     panel = nil
     guard count > 0 else {
       showToast(strings.t("toast.linksAlreadyHere"))
       return
+    }
+    if !archive {
+      // The store's change notice reconciles these requests when it publishes the new tabs.
+      for tab in app.store.tabs() where !existing.contains(tab.id) { scheduler.request(id: tab.id) }
     }
     let key = archive ? (count == 1 ? "toast.archivedTab" : "toast.archivedTabs") : (count == 1 ? "toast.openedTab" : "toast.openedTabs")
     showToast(strings.t(key, ["count": "\(count)"]))
@@ -1598,6 +1805,12 @@ final class BrowserModel: ObservableObject {
     } catch {
       showToast(strings.t("downloads.status.failed"))
     }
+  }
+
+  func reloadStopped(_ tab: BrowserTab) {
+    guard rendererStopped.contains(tab.id) else { return }
+    // Reopen the address with a fresh GET, never replay a form request.
+    navigate(tab.id, tab.url)
   }
 
   func retry() {
@@ -1642,9 +1855,30 @@ final class BrowserModel: ObservableObject {
 
   private func receive(_ tabId: String, _ event: EngineEvent) {
     switch event {
+    case .activityChanged:
+      scheduleRefresh()
+    case .renderer(let status):
+      if failure?.tabId == tabId { failure = nil }
+      switch status {
+      case .recovering:
+        recovering.insert(tabId)
+      case .recovered:
+        recovering.remove(tabId)
+        recordLifecycle(.rendererRecovered, tabId)
+        capture(tabId)
+      case .stopped:
+        recovering.remove(tabId)
+        rendererStopped.insert(tabId)
+        recordLifecycle(.rendererStopped, tabId)
+      case .cancelled:
+        recovering.remove(tabId)
+        rendererStopped.remove(tabId)
+      }
+      scheduleRefresh()
     case .navigation(let state): navigated(tabId, state)
     case .failure(let error):
       failed.insert(tabId)
+      scheduleRefresh()
       failure = (tabId, error.url.isEmpty ? (navigation[tabId]?.url ?? "") : error.url, error.message)
     case .newWindow(let url, let isPrivate, let directLink):
       guard isWebUrl(value: url), let opener = app.allTabs.first(where: { $0.id == tabId && $0.private == isPrivate }) else { return }
@@ -1652,6 +1886,16 @@ final class BrowserModel: ObservableObject {
     case .pageMessage(let message):
       if message.hasPrefix("{\"type\":\"siteSearch\"") {
         _ = app.store.discoverSite(tabId: tabId, message: message)
+        return
+      }
+      if message == "{\"type\":\"readingEntry\"}" {
+        if let tab = app.allTabs.first(where: { $0.id == tabId }) { observeReading(tab) }
+        return
+      }
+      if message == "{\"type\":\"scrollCorrected\"}" {
+        if app.allTabs.contains(where: { $0.id == tabId && !$0.private }) {
+          app.telemetry.browserAction(action: .scrollCorrected, nowMs: AppModel.now())
+        }
         return
       }
       if message.hasPrefix("{\"type\":\"reading\"") {
@@ -1677,6 +1921,12 @@ final class BrowserModel: ObservableObject {
     case .scroll(let offsetY, let deltaY):
       scrolled(tabId, offsetY: offsetY, deltaY: deltaY)
     case .pageRequest(let request):
+      // A page admitted in the background must not take over a foreground
+      // sheet, present a prompt for the wrong site or use a saved sign-in.
+      guard tabId == app.activeTabId else {
+        views[tabId]?.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
+        return
+      }
       if request.kind == .auth, signInSilently(tabId, request) { break }
       pageRequests.append((tabId, request))
       panel = .request
@@ -1711,6 +1961,7 @@ final class BrowserModel: ObservableObject {
     let started = state.isLoading && !(navigation[tabId]?.isLoading ?? false)
     let finished = !state.isLoading && (navigation[tabId]?.isLoading ?? true)
     let moved = navigation[tabId]?.url != state.url
+    if started || finished || before == nil { scheduleRefresh() }
     if navigation[tabId] != state { navigation[tabId] = state }
     if (started || moved), selection?.tabId == tabId { selection = nil }
     if moved, let view = views[tabId] { configure(view, url: state.url) }
@@ -1777,6 +2028,16 @@ final class BrowserModel: ObservableObject {
           url: state.url, title: state.isLoading && state.title.isEmpty ? nil : state.title, favicon: nil, lastVisit: nil, snapshot: nil)))
     // Private pages stay out of history.
     guard let tab = app.allTabs.first(where: { $0.id == tabId }), !tab.private else { return }
+    #if BAY_LAB
+    if ForegroundLab.seeded, finished, simulatedLosses > 0, let view = views[tabId], tabId == app.activeTabId,
+       !ForegroundLab.options.bool(forKey: "bayLossAfterSubmit") || URL(string: state.url)?.path == "/submitted" {
+      simulatedLosses -= 1
+      DispatchQueue.main.async { [weak self, weak view] in
+        guard let self, let view, self.views[tabId] === view, self.app.activeTabId == tabId else { return }
+        view.webViewWebContentProcessDidTerminate(view.webView)
+      }
+    }
+    #endif
     if finished || movedWithin { observeReading(tab) }
     if finished, let view = views[tabId], app.store.canDiscoverSite(tabId: tabId) {
       Task { _ = try? await view.runScript(.discoverSite) }
@@ -2324,3 +2585,79 @@ extension BrowserModel {
     if let view = activeView { Task { _ = try? await view.runScript(.findClear) } }
   }
 }
+
+#if BAY_LAB
+/// Runs the same four thumbnail captures on matching, freshly seeded sessions.
+/// The concurrent comparison is only available to the isolated lab product.
+@MainActor
+private final class CaptureProbe {
+  let burst: Bool
+  var running = 0
+  var peak = 0
+  var saved = 0
+  var peakBytes: UInt64 = 0
+
+  init(burst: Bool) { self.burst = burst }
+
+  func begin() {
+    running += 1
+    peak = max(peak, running)
+  }
+}
+
+extension BrowserModel {
+  func measureRetirement(burst: Bool) async throws -> String {
+    let ids = app.tabs.map(\.id)
+    guard ids.count == 6, let visible = ids.last, app.activeTabId == visible else { return "incorrect seed" }
+    keptAwake = Set(ids)
+    // Mount each fixture in turn so both products start with six complete pages.
+    for id in ids {
+      app.dispatch(.activateTab(id: id, now: AppModel.now()))
+      refreshMounted()
+      for _ in 0..<200 {
+        if let page = navigation[id], !page.isLoading, page.url.hasPrefix(ForegroundLab.origin) { break }
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
+      guard navigation[id]?.isLoading == false else { return "page failed to load" }
+    }
+    try await Task.sleep(nanoseconds: 1_650_000_000)
+    await lastCapture?.value
+    let probe = CaptureProbe(burst: burst)
+    captureProbe = probe
+    defer { captureProbe = nil }
+    let start = try FrameClock.residentBytes()
+    probe.peakBytes = start
+    let sampler = Task {
+      while !Task.isCancelled {
+        probe.peakBytes = max(probe.peakBytes, try FrameClock.residentBytes())
+        try await Task.sleep(nanoseconds: 3_000_000)
+      }
+    }
+    defer { sampler.cancel() }
+    pressure = .warning
+    if burst {
+      // Simulate the previous burst with the same capture, save and tear-down work.
+      let victims = ids.prefix(4)
+      let tasks = victims.compactMap { captureTask($0) }
+      for task in tasks { await task.value }
+      for id in victims {
+        guard let view = views[id] else { return "missing victim" }
+        release(id, view)
+        mounted.removeAll { $0 == id }
+      }
+    }
+    keptAwake = []
+    refreshMounted()
+    while let next = retirement { await next.value }
+    probe.peakBytes = max(probe.peakBytes, try FrameClock.residentBytes())
+    let survivors = mounted.count
+    pressure = .critical
+    refreshMounted()
+    while let next = retirement { await next.value }
+    guard survivors == 2, mounted == [visible], probe.saved == 4, probe.peak == (burst ? 4 : 1) else {
+      return "failed survivors=\(survivors) final=\(mounted.count) saved=\(probe.saved) overlap=\(probe.peak)"
+    }
+    return "ok captures=\(probe.saved) overlap=\(probe.peak) startRSS=\(start) peakRSS=\(probe.peakBytes) delta=\(probe.peakBytes - start)"
+  }
+}
+#endif

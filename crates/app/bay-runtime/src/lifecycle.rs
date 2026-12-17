@@ -3,7 +3,7 @@
 //! recent few tabs reopen in the background, on a Mac with the memory and power for them. The page's own last check
 //! (unsaved input) and the discarding are the app's: this decides which tabs to try.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bay_state::Browser;
 
@@ -32,6 +32,21 @@ pub struct System {
     pub pressure: Pressure,
     pub low_power: bool,
     pub on_battery: bool,
+}
+
+impl System {
+    /// Leave headroom for foreground work on battery, small hosts and under pressure.
+    pub fn background_limit(self) -> usize {
+        if self.low_power
+            || self.on_battery
+            || self.pressure != Pressure::Normal
+            || self.physical_memory <= 8 * (1 << 30)
+        {
+            1
+        } else {
+            2
+        }
+    }
 }
 
 /// The policy for a Mac's memory: less memory, sooner sleep (policyFor). (idle ms, recent tabs kept awake)
@@ -83,6 +98,15 @@ pub fn keep_alive_reason(b: &Browser, id: &str) -> Option<&'static str> {
     if live.is_some_and(|l| l.is_loading) {
         return Some("loading");
     }
+    if b.downloads.iter().any(|download| {
+        download.state == "downloading" && download.tab_url.as_deref() == Some(tab.url.as_str())
+    }) {
+        return Some("downloading");
+    }
+    // WKWebView has no public discard operation that preserves session history.
+    if b.tab_engine_str(id) == bay_state::store::WEBKIT {
+        return Some("WebKit manages memory");
+    }
     if tab.new_tab_history.is_some() {
         return Some("kept for Forward");
     }
@@ -111,7 +135,7 @@ pub fn site_kept_awake(b: &Browser, url: &str) -> bool {
 
 /// Rechecks the current protections after the page answers its unsaved-input check.
 /// An explicit request may sleep kept or pinned tabs, but never a shown or busy page.
-pub fn sleep_allowed(b: &Browser, id: &str, automatic: bool, pressure: Pressure) -> bool {
+pub fn sleep_allowed(b: &Browser, id: &str, automatic: bool, _pressure: Pressure) -> bool {
     let Some(tab) = b.tabs.get(id) else {
         return false;
     };
@@ -120,7 +144,7 @@ pub fn sleep_allowed(b: &Browser, id: &str, automatic: bool, pressure: Pressure)
         && (!automatic
             || (tab.kept != Some(true)
                 && !b.in_pinned_container(id)
-                && (pressure == Pressure::Critical || !site_kept_awake(b, &tab.url))))
+                && !site_kept_awake(b, &tab.url)))
 }
 
 /// The lifecycle's clocks: the app's active time, and when each tab went out of sight on it.
@@ -134,6 +158,8 @@ pub struct Lifecycle {
     last_shown: HashSet<String>,
     /// Tabs whose page Chrome discarded (asleep), until it's ready again.
     pub discarded: HashSet<String>,
+    /// Per-tab protection lasts until close, independent of archive and pin settings.
+    pub kept_awake: HashSet<String>,
     /// Hidden tabs whose page is currently frozen (`WebContents::SetPageFrozen(true)`).
     pub frozen: HashSet<String>,
     pub system: System,
@@ -197,6 +223,7 @@ impl Lifecycle {
         self.hidden_at.retain(|id, _| b.tabs.contains_key(id));
         self.hidden_wall_at.retain(|id, _| b.tabs.contains_key(id));
         self.discarded.retain(|id| b.tabs.contains_key(id));
+        self.kept_awake.retain(|id| b.tabs.contains_key(id));
         self.frozen.retain(|id| b.tabs.contains_key(id));
         self.last_shown = shown;
     }
@@ -224,6 +251,7 @@ impl Lifecycle {
         };
         if shown.contains(id)
             || self.discarded.contains(id)
+            || self.kept_awake.contains(id)
             || self.frozen.contains(id)
             || recent.contains(id)
             || site_kept_awake(b, &t.url)
@@ -294,7 +322,6 @@ impl Lifecycle {
             .collect();
         let shown = shown_tabs(b);
         let clock = self.active_clock(now);
-        let critical = self.system.pressure == Pressure::Critical;
         let mut out: Vec<String> = loaded
             .iter()
             .filter(|id| {
@@ -308,7 +335,7 @@ impl Lifecycle {
                 {
                     return false;
                 }
-                if !critical && site_kept_awake(b, &t.url) {
+                if self.kept_awake.contains(*id) || site_kept_awake(b, &t.url) {
                     return false;
                 }
                 let idle = clock - self.hidden_at.get(*id).copied().unwrap_or(clock);
@@ -370,23 +397,88 @@ impl Lifecycle {
     }
 }
 
-/// The check a page answers before it sleeps: whether it holds input a sleep would lose (UNSAVED_INPUT_CHECK).
+/// Hold the slot through the engine's discarded event. A hung renderer or a refused
+/// discard may never answer. A unique ticket prevents late callbacks affecting the next turn.
+#[derive(Default)]
+pub struct SleepQueue {
+    waiting: VecDeque<(String, bool)>,
+    active: Option<(String, u64, f64)>,
+    ticket: u64,
+}
+
+impl SleepQueue {
+    pub fn push(&mut self, id: &str, automatic: bool) {
+        if self.active.as_ref().is_some_and(|(tab, ..)| tab == id) {
+            return;
+        }
+        if let Some((_, queued)) = self.waiting.iter_mut().find(|(tab, _)| tab == id) {
+            *queued &= automatic;
+        } else {
+            self.waiting.push_back((id.to_owned(), automatic));
+        }
+    }
+
+    pub fn next(&mut self, now: f64) -> Option<(String, bool, u64)> {
+        if self.due().is_some_and(|due| now <= due) {
+            return None;
+        }
+        self.active = None;
+        let (id, automatic) = self.waiting.pop_front()?;
+        self.ticket += 1;
+        self.active = Some((id.clone(), self.ticket, now + 5000.));
+        Some((id, automatic, self.ticket))
+    }
+
+    pub fn due(&self) -> Option<f64> {
+        self.active.as_ref().map(|(_, _, due)| *due)
+    }
+
+    pub fn current(&self, id: &str, ticket: u64) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|(tab, key, _)| tab == id && *key == ticket)
+    }
+
+    pub fn cancel(&mut self, id: &str) {
+        self.waiting.retain(|(tab, _)| tab != id);
+        if self.active.as_ref().is_some_and(|(tab, ..)| tab == id) {
+            self.active = None;
+        }
+    }
+}
+
+/// Return only a reason code. No form content crosses the page boundary.
 pub const UNSAVED_INPUT_CHECK: &str = r#"
-const notText = new Set(["hidden", "submit", "button", "reset", "image", "search", "checkbox", "radio", "range", "color"]);
-const dirty = (doc) => {
-  for (const el of doc.querySelectorAll("input, textarea")) {
-    if (el.disabled || el.readOnly) continue;
-    if (el.type === "file") {
-      if (el.files && el.files.length) return true;
-    } else if (!notText.has(el.type) && el.value && el.value !== el.defaultValue) {
-      return true;
+const protection = (win) => {
+  const doc = win.document;
+  if (typeof win.onbeforeunload === "function") return "draft";
+  const activity = win.__bayActivity?.read();
+  if (activity) {
+    if (activity.transfer) return "transfer";
+    if (activity.call || activity.pip || activity.media) return "media";
+    if (activity.draft) return "draft";
+  } else {
+    for (const field of doc.querySelectorAll("input,textarea,select,[contenteditable]")) {
+      if (field.disabled || field.readOnly) continue;
+      if (field.files?.length) return "transfer";
+      if (field.isContentEditable && field.textContent.trim()) return "draft";
+      if (field.matches("input[type=checkbox],input[type=radio]")) {
+        if (field.checked !== field.defaultChecked) return "draft";
+      } else if (field.matches("textarea,input:not([type=hidden])") && field.value !== field.defaultValue) {
+        return "draft";
+      } else if (field.matches("select") && Array.from(field.options).some(o => o.selected !== o.defaultSelected)) {
+        return "draft";
+      }
     }
   }
-  const active = doc.activeElement;
-  return !!(active && active.isContentEditable && active.textContent.trim());
+  if (doc.pictureInPictureElement || Array.from(doc.querySelectorAll("audio,video"))
+      .some(el => el.srcObject?.active || (!el.paused && !el.ended))) return "media";
+  for (let i = 0; i < win.frames.length; i++) {
+    try {
+      const reason = protection(win.frames[i]);
+      if (reason) return reason;
+    } catch (_) { /* Cross-origin frames are covered by the engine's media signals. */ }
+  }
+  return "";
 };
-let unsaved = typeof window.onbeforeunload === "function" || dirty(document);
-for (let i = 0; !unsaved && i < frames.length; i++) {
-  try { unsaved = typeof frames[i].onbeforeunload === "function" || dirty(frames[i].document); } catch (e) {}
-}
-post("result", JSON.stringify(unsaved));"#;
+post("result", JSON.stringify(protection(window) || "idle"));"#;

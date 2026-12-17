@@ -40,6 +40,12 @@ interface EngineHost {
 
 /** What a page view reports: one stream per view (`BayEngineView.onEvent`), on the main thread. */
 sealed interface EngineEvent {
+  data object WorkChanged : EngineEvent
+  data object DocumentChanged : EngineEvent
+  data class Renderer(val state: RendererState) : EngineEvent
+  data class Download(val url: String) : EngineEvent
+
+
   /** The address, title, progress, loading and history the view now has. */
   data class Navigation(val state: NavigationState) : EngineEvent
 

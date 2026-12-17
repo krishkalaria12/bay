@@ -3,6 +3,8 @@
 //! loop; the engine's and AppKit's reports are queued and handled on the next turn, so none runs inside a GPUI update.
 
 mod media_host;
+mod resources;
+use resources::SleepRequest;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -74,14 +76,13 @@ pub enum Inbound {
     Window(WindowEvent),
     TabStrip(serde_json::Value),
     Switcher(String),
-    /// A page's answer to the unsaved-input check before it sleeps (None: no answer).
     SleepChecked {
-        tab_id: String,
+        request: SleepRequest,
+        reason: Option<String>,
+    },
+    RecoveryDrawn {
         token: u64,
         epoch: u64,
-        navigation: Option<u64>,
-        automatic: bool,
-        unsaved: Option<bool>,
     },
     Engine(bay_engine::api::Event),
     Answer(crate::engine::Answer),
@@ -420,6 +421,9 @@ pub struct Live {
     token: u64,
     /// Conservatively invalidates unsaved-input checks on every navigation report.
     sleep_epoch: u64,
+    sleep_reason: Option<&'static str>,
+    observer_epoch: Option<u64>,
+    recovery: bay_runtime::renderer::Recovery,
     document: bay_runtime::pages::DocumentEpoch,
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
@@ -466,6 +470,7 @@ pub struct Shell {
     pub anchors: HashMap<String, String>,
     /// When tabs sleep (bay_runtime::lifecycle), and when the next sweep and clean-up are due.
     pub lifecycle: bay_runtime::lifecycle::Lifecycle,
+    sleep_queue: bay_runtime::lifecycle::SleepQueue,
     /// What plays, floats, is shared and is cast.
     pub media: crate::media::Media,
     /// Little Bay's shortcut, button and put-away times.
@@ -556,6 +561,7 @@ impl Shell {
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             media: Default::default(),
             little_bay: Default::default(),
+            sleep_queue: Default::default(),
             next_sweep: 0.,
             next_clean_up: 0.,
             reopening: (Vec::new(), 0.),
@@ -653,91 +659,6 @@ impl Shell {
         (&mut self.store, move |id| {
             live.contains_key(id) && !discarded.contains(id)
         })
-    }
-
-    /// A sweep (lib/tabLifecycle.ts sweep): each candidate's page is asked whether it holds unsaved input, and sleeps
-    /// only on a no.
-    fn sweep(&mut self) {
-        let now = self.store.now();
-        let loaded = self.loaded_tabs();
-        self.lifecycle.track_shown(&self.store, &loaded, now);
-        for tab_id in self.lifecycle.candidates(&self.store, &loaded, now) {
-            self.request_sleep(&tab_id, true);
-        }
-    }
-
-    fn request_sleep(&self, tab_id: &str, automatic: bool) {
-        if self.quitting
-            || self.is_asleep(tab_id)
-            || !bay_runtime::lifecycle::sleep_allowed(
-                &self.store,
-                tab_id,
-                automatic,
-                self.lifecycle.system.pressure,
-            )
-            || self.media.state.keep_alive_reason(tab_id).is_some()
-        {
-            return;
-        }
-        let Some(live) = self.live.get(tab_id) else {
-            return;
-        };
-        let (token, epoch) = (live.token, live.sleep_epoch);
-        let navigation = self
-            .store
-            .tabs
-            .get(tab_id)
-            .and_then(|t| t.navigation.as_ref().map(|n| n.seq));
-        let tab_id = tab_id.to_owned();
-        let to = self.queue();
-        live.page
-            .evaluate(bay_runtime::lifecycle::UNSAVED_INPUT_CHECK, move |answer| {
-                let unsaved = answer.and_then(|a| serde_json::from_str::<bool>(&a).ok());
-                let _ = to.unbounded_send(Inbound::SleepChecked {
-                    tab_id,
-                    token,
-                    epoch,
-                    navigation,
-                    automatic,
-                    unsaved,
-                });
-            });
-    }
-
-    /// The page answered: it sleeps if it holds nothing unsaved and is still out of sight and idle (sleepTab).
-    fn sleep_checked(
-        &mut self,
-        tab_id: &str,
-        token: u64,
-        epoch: u64,
-        navigation: Option<u64>,
-        automatic: bool,
-        unsaved: Option<bool>,
-    ) {
-        let Some(live) = self.live.get(tab_id) else {
-            return;
-        };
-        if self.quitting
-            || unsaved != Some(false)
-            || live.token != token
-            || live.sleep_epoch != epoch
-            || self
-                .store
-                .tabs
-                .get(tab_id)
-                .and_then(|t| t.navigation.as_ref().map(|n| n.seq))
-                != navigation
-            || !bay_runtime::lifecycle::sleep_allowed(
-                &self.store,
-                tab_id,
-                automatic,
-                self.lifecycle.system.pressure,
-            )
-            || self.media.state.keep_alive_reason(tab_id).is_some()
-        {
-            return;
-        }
-        live.page.discard(false);
     }
 
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
@@ -972,7 +893,8 @@ impl Shell {
 
     /// Put Tab to Sleep: its page leaves memory, its tab stays (lib/tabLifecycle.ts sleep).
     pub fn put_to_sleep(&mut self, tab_id: &str) {
-        self.request_sleep(tab_id, false);
+        self.sleep_queue.push(tab_id, false);
+        self.advance_sleep();
     }
 
     /// Where queued work goes (the app's inbound queue).
@@ -1364,6 +1286,7 @@ impl Shell {
         if !self.quitting {
             self.store.wake_shown_panes();
         }
+        self.pages.system = self.lifecycle.system;
         let ops = self.pages.plan(&self.store, self.quitting, &ready);
         for op in ops {
             self.page_op(op, cx);
@@ -1378,13 +1301,7 @@ impl Shell {
                 open.chrome.close();
             }
         }
-        let before_hidden = self.lifecycle.frozen.len();
-        self.lifecycle
-            .track_shown(&self.store, self.live.keys(), self.store.now());
-        self.show_pages(cx);
-        if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
-            kick_tick();
-        }
+        self.sync_visibility(cx);
         self.engine.follow_battery_saver(&self.store);
         crate::peek::follow(&self.store, cx);
         if self.deferred_started {
@@ -1472,19 +1389,34 @@ impl Shell {
         if !self.quitting {
             self.store.wake_shown_panes();
         }
+        self.pages.system = self.lifecycle.system;
         let ready = |id: &str| id == window_id || self.open.contains_key(id);
         let ops = self.pages.plan(&self.store, self.quitting, &ready);
         for op in ops {
             match op {
                 PageOp::Create(spec) if spec.window_id == window_id => {
+                    if self.pages.loading_in_background(&spec.tab_id) {
+                        self.tab_metric(&spec.tab_id, "background_load");
+                    }
                     self.create_page_in_window(spec, window, private_moves, cx);
                 }
                 other => self.page_op(other, cx),
             }
         }
+        self.sync_visibility(cx);
+    }
+
+    fn sync_visibility(&mut self, cx: &mut Context<Self>) {
         let before_hidden = self.lifecycle.frozen.len();
         self.lifecycle
             .track_shown(&self.store, self.live.keys(), self.store.now());
+        for (id, live) in &mut self.live {
+            if self.lifecycle.is_shown(id) && live.last_visible.get() != Some(true) {
+                self.sleep_queue.cancel(id);
+                live.sleep_reason = None;
+            }
+        }
+        self.advance_sleep();
         self.show_pages(cx);
         if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
             kick_tick();
@@ -1543,6 +1475,9 @@ impl Shell {
                         native,
                         token,
                         sleep_epoch: 0,
+                        sleep_reason: None,
+                        observer_epoch: None,
+                        recovery: Default::default(),
                         document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
@@ -1569,13 +1504,19 @@ impl Shell {
 
     fn page_op(&mut self, op: PageOp, cx: &mut Context<Self>) {
         match op {
-            PageOp::Create(spec) => self.create_page(spec, cx),
+            PageOp::Create(spec) => {
+                if self.pages.loading_in_background(&spec.tab_id) {
+                    self.tab_metric(&spec.tab_id, "background_load");
+                }
+                self.create_page(spec, cx)
+            }
             PageOp::Remove {
                 tab_id, hand_off, ..
             } => {
                 if hand_off {
                     shell::prepare_transfer(&tab_id);
                 }
+                self.sleep_queue.cancel(&tab_id);
                 self.media.page_gone(&tab_id, hand_off);
                 if let Some(live) = self.live.remove(&tab_id) {
                     self.tokens.remove(&live.token);
@@ -1588,6 +1529,8 @@ impl Shell {
             } => {
                 if let Some(live) = self.live.get_mut(&tab_id) {
                     live.sleep_epoch += 1;
+                    live.sleep_reason = None;
+                    live.recovery.navigate();
                     live.document.requested();
                     live.page.load(&url, user_initiated);
                 }
@@ -1669,6 +1612,9 @@ impl Shell {
                         native,
                         token,
                         sleep_epoch: 0,
+                        sleep_reason: None,
+                        observer_epoch: None,
+                        recovery: Default::default(),
                         document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
@@ -2080,8 +2026,24 @@ impl Shell {
                 {
                     live.sleep_epoch += 1;
                     live.document.observe(report);
+                    if live.observer_epoch != Some(live.document.epoch())
+                        && !report.is_loading
+                        && !report.url.is_empty()
+                        && report.url != "about:blank"
+                    {
+                        live.observer_epoch = Some(live.document.epoch());
+                        live.sleep_reason = None;
+                        live.page.evaluate(
+                            &format!(
+                                "{}\npost('result','true');",
+                                bay_core::reading::ACTIVITY_OBSERVER
+                            ),
+                            |_| {},
+                        );
+                    }
                 }
                 let pane = pane_report(&event);
+                self.observe_recovery(&tab_id, &event, payload["retryUrl"].as_str());
                 if self.store.parked_peek(&tab_id)
                     && (matches!(
                         event,
@@ -2107,10 +2069,13 @@ impl Shell {
                 }
                 match &event {
                     PageEvent::Discarded { .. } => {
-                        self.lifecycle.discarded.insert(tab_id.clone());
+                        self.sleep_queue.cancel(&tab_id);
+                        if self.lifecycle.discarded.insert(tab_id.clone()) {
+                            self.tab_metric(&tab_id, "tab_sleep");
+                        }
                     }
-                    PageEvent::Ready { .. } => {
-                        self.lifecycle.discarded.remove(&tab_id);
+                    PageEvent::Ready { .. } if self.lifecycle.discarded.remove(&tab_id) => {
+                        self.tab_metric(&tab_id, "tab_wake");
                     }
                     _ => {}
                 }
@@ -2335,14 +2300,19 @@ impl Shell {
                     self.changed(cx);
                 }
             }
-            Inbound::SleepChecked {
-                tab_id,
-                token,
-                epoch,
-                navigation,
-                automatic,
-                unsaved,
-            } => self.sleep_checked(&tab_id, token, epoch, navigation, automatic, unsaved),
+            Inbound::RecoveryDrawn { token, epoch } => {
+                if let Some(id) = self.tokens.get(&token)
+                    && let Some(live) = self.live.get_mut(id)
+                    && live.document.epoch() == epoch
+                    && live.recovery.drawn(self.store.now(), epoch)
+                {
+                    self.pages.facts_mut(id).crashed = false;
+                    self.tab_metric(id, "renderer_recovered");
+                }
+            }
+            Inbound::SleepChecked { request, reason } => {
+                self.sleep_checked(request, reason.as_deref())
+            }
             Inbound::App(AppEvent::Active(active)) => {
                 let now = self.store.now();
                 self.lifecycle.set_active(active, now);
@@ -2573,6 +2543,12 @@ impl Shell {
         for due in [
             saving,
             reopening,
+            self.sleep_queue.due(),
+            self.live
+                .values()
+                .filter_map(|live| live.recovery.deadline())
+                .min_by(f64::total_cmp),
+            self.pages.background_due(),
             freeze_due,
             crate::page_engines::next_due(cx),
             sweep_due,
@@ -2612,6 +2588,11 @@ impl Shell {
         }
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
+        changed |= self.expire_recoveries(now);
+        if self.pages.background_due().is_some_and(|due| now >= due) {
+            changed = true;
+        }
+        self.advance_sleep();
         if !self.quitting {
             let loaded = self.loaded_tabs();
             for tab_id in self.lifecycle.freeze_candidates(&self.store, &loaded, now) {
@@ -2627,6 +2608,10 @@ impl Shell {
             }
         }
         if now >= self.next_sweep && !self.quitting {
+            let (memory, low_power, on_battery) = host::system_state();
+            let system = &mut self.lifecycle.system;
+            (system.physical_memory, system.low_power, system.on_battery) =
+                (memory, low_power, on_battery);
             self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
             self.sweep();
         }
