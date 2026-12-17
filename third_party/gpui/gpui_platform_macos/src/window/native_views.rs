@@ -83,6 +83,9 @@ pub(super) struct NativeViews {
     /// AppKit delivers it again as a key press, which must not reach GPUI twice.
     passed_up_key_equivalent: Option<Retained<AnyObject>>,
     stacked: Vec<*const NSView>,
+    /// Last non-empty pane placement in this window, used to pre-size newly
+    /// attached views so Chromium can paint at viewport size before GPUI's next frame.
+    last_placement: Option<Placement>,
     /// The color the window was last given behind its native views.
     pub(super) background: Option<Rgba>,
     pub(super) hit_test_callback: Option<HitTestCallback>,
@@ -213,6 +216,10 @@ impl NativeViews {
     pub(super) fn detach_all(&mut self) -> Vec<Retained<NSView>> {
         self.focused = None;
         self.stacked.clear();
+        self.last_placement = None;
+        self.hit_test_callback = None;
+        self.focused_callback = None;
+        self.key_down_before_callback = None;
         self.views
             .drain(..)
             .map(|attached| attached.container)
@@ -390,8 +397,9 @@ pub(super) unsafe fn attach(
 /// producing tiles at the last viewport size in parallel with GPUI's next frame.
 /// New views need a real layout first. Leave full-screen views with their owner.
 pub(super) fn prepare_to_show(window_state: &Rc<Mutex<MacWindowState>>, id: NativeViewId) {
-    let container = {
+    let (view, container, pre_place) = {
         let mut state = window_state.lock();
+        let last_placement = state.native_views.last_placement;
         let Some(view) = state.native_views.views.iter_mut().find(|v| v.id == id) else {
             return;
         };
@@ -399,14 +407,22 @@ pub(super) fn prepare_to_show(window_state: &Rc<Mutex<MacWindowState>>, id: Nati
             return;
         }
         let size = view.view.bounds().size;
-        if size.width <= 0. || size.height <= 0. {
-            return;
-        }
+        let pre_place = if size.width <= 0. || size.height <= 0. {
+            let Some(placement) = last_placement else {
+                return;
+            };
+            Some(placement)
+        } else {
+            None
+        };
         view.preparing = true;
-        view.container.clone()
+        (view.view.clone(), view.container.clone(), pre_place)
     };
     // AppKit can call the window back while unhiding its children.
     with_disabled_actions(|| {
+        if let Some(placement) = pre_place {
+            place_view(&view, &container, &placement);
+        }
         container.setAlphaValue(0.);
         container.setHidden(false);
     });
@@ -617,6 +633,12 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
                     placement,
                     corners,
                 ));
+                if let Some(p) = placement
+                    && p.container[2] > 0.
+                    && p.container[3] > 0.
+                {
+                    lock.native_views.last_placement = Some(p);
+                }
             }
         }
         let shown = layout

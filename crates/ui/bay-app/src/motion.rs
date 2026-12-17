@@ -11,7 +11,7 @@ pub fn haptic(pattern: &str) {
     crate::platform::desktop::haptic(pattern);
 }
 
-/// What a browser window animates on its own: the spaces' pager and a download's flight to its button.
+/// What a browser window animates on its own: the spaces' pager and a download's flight to the Library button.
 pub struct WindowMotion {
     pub library: crate::sidebar::library_slide::LibrarySlide,
     pub sidebar_dock: Option<bay_runtime::sidebar_motion::Slide>,
@@ -25,9 +25,25 @@ pub struct WindowMotion {
     travel: Option<f64>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
-    /// The downloads already seen, and the newest one's flight: its file and when it set off.
+    /// The downloads already seen, and the newest one's flight.
     seen: Option<std::collections::HashSet<String>>,
-    flight: Option<(String, f64)>,
+    flight: Option<Flight>,
+    /// Two fingers taking the open Library back to the first space: their travel before it's known to go sideways,
+    /// then how far they've gone (negative: toward the first space).
+    library_pending: Option<(f64, f64)>,
+    library_travel: Option<f64>,
+    /// The fingers' last sideways step over the Library, for a flick.
+    library_flick: f64,
+    /// The Library sidebar's width, and the section the swipe toward it shows.
+    pub library_width: f32,
+    pub library_section: Option<bay_runtime::library::Section>,
+}
+
+/// A download on its way to the Library button: its file, when it set off, and whether it only lands (reduced motion).
+struct Flight {
+    path: String,
+    at: f64,
+    still: bool,
 }
 
 impl Default for WindowMotion {
@@ -43,6 +59,11 @@ impl Default for WindowMotion {
             space: None,
             seen: None,
             flight: None,
+            library_pending: None,
+            library_travel: None,
+            library_flick: 0.,
+            library_width: 300.,
+            library_section: None,
         }
     }
 }
@@ -59,6 +80,17 @@ impl WindowMotion {
         let offset = self.pager_offset();
         (offset.floor() as isize..=offset.ceil() as isize).filter(|d| *d != 0)
     }
+}
+
+/// How far back toward the first space letting go puts the Library away, as a share of its width, and the last step
+/// (points) that counts as a flick.
+const LIBRARY_BACK_THRESHOLD: f64 = 0.33;
+const LIBRARY_FLICK: f64 = 12.;
+
+/// How far fingers `travel` points sideways push the Library `width` wide back, in points: at the pager's half speed,
+/// with a rubber band past its width.
+fn library_pushed(travel: f64, width: f64) -> f64 {
+    bay_runtime::motion::rubber_band((-travel * 0.5).max(0.), width, 60., 0.55)
 }
 
 /// The window's space and the spaces in order, for its pager (none in a private window).
@@ -81,7 +113,7 @@ impl crate::window::BrowserWindow {
             .motion
             .flight
             .as_ref()
-            .is_some_and(|(_, at)| now - at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS)
+            .is_some_and(|f| now - f.at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS)
         {
             self.motion.flight = None;
         }
@@ -145,8 +177,14 @@ impl crate::window::BrowserWindow {
         let now = now();
         match event.gesture_phase {
             ScrollPhase::MayBegin | ScrollPhase::Began => {
+                // New fingers while the last swipe still holds the pages: its end never came, so they go home
+                // instead of staying where it left them.
+                if self.motion.travel.take().is_some() || self.motion.pager.tracking() {
+                    self.motion.pager.release(now, true);
+                    crate::diagnostics::hit("space_swipes_recovered");
+                    cx.notify();
+                }
                 self.motion.pending = Some((dx, dy));
-                self.motion.travel = None;
             }
             ScrollPhase::Changed | ScrollPhase::Stationary => {
                 if let Some(travel) = self.motion.travel.as_mut() {
@@ -168,13 +206,16 @@ impl crate::window::BrowserWindow {
                     return false;
                 }
                 self.motion.pending = None;
+                let lead = self.library_leads(cx);
                 let paged = space_index(&self.shell.read(cx).store, &self.id)
-                    .is_some_and(|(_, count)| count > 1);
+                    .is_some_and(|(_, count)| count > 1 || lead);
                 if px.abs() <= py.abs() || !paged {
                     return false;
                 }
                 self.sync_pager(cx);
-                self.motion.pager.begin(f64::from(self.motion.page_width));
+                self.motion
+                    .pager
+                    .begin_with_lead(f64::from(self.motion.page_width), lead);
                 self.motion.travel = Some(px);
                 if self.motion.pager.track(px, now) {
                     haptic("alignment");
@@ -187,16 +228,152 @@ impl crate::window::BrowserWindow {
                 if self.motion.travel.take().is_none() {
                     return false;
                 }
-                self.motion
+                let pushed =
+                    (self.motion.pager.lead_reveal() * f64::from(self.motion.page_width)) as f32;
+                if self
+                    .motion
                     .pager
-                    .release(now, event.gesture_phase == ScrollPhase::Cancelled);
-                self.page_to(self.motion.pager.selected, "swipe", cx);
+                    .release(now, event.gesture_phase == ScrollPhase::Cancelled)
+                {
+                    self.open_library_by_swipe(pushed, cx);
+                } else {
+                    self.page_to(self.motion.pager.selected, "swipe", cx);
+                }
                 cx.notify();
                 return true;
             }
             ScrollPhase::None => {}
         }
         self.motion.travel.is_some()
+    }
+
+    /// Whether a swipe past the first space pages to the Library, as Arc has it: where it would open in the sidebar.
+    fn library_leads(&self, cx: &gpui::App) -> bool {
+        let b = &self.shell.read(cx).store;
+        bay_runtime::library::lists::public_window(b, &self.id)
+            && bay_runtime::library::lists::fits_sidebar(b, &self.id)
+            && crate::library::sidebar_section(&self.id, cx).is_none()
+    }
+
+    /// The fingers let go on the Library's page: it opens at the section it last showed, carried on from where they
+    /// left it.
+    fn open_library_by_swipe(&mut self, pushed: f32, cx: &mut gpui::Context<Self>) {
+        let section = crate::library::sidebar_section(&self.id, cx)
+            .or(self.motion.library_section)
+            .unwrap_or(bay_runtime::library::Section::Media);
+        haptic("levelChange");
+        self.motion.library.swiped(pushed);
+        crate::library::show_sidebar(&self.id, section, cx);
+        crate::diagnostics::hit("library_swiped");
+        cx.notify();
+    }
+
+    /// Two fingers over the open Library (Arc's): once they go sideways toward the first space it follows them, and
+    /// letting go past a third of the way, or with a flick, puts it away for the tabs. True when the event was theirs.
+    pub fn library_scroll(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        use gpui::ScrollPhase;
+        if event.momentum_phase != ScrollPhase::None {
+            return self.motion.library_travel.is_some();
+        }
+        let delta = event.delta.pixel_delta(gpui::px(20.));
+        let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
+        match event.gesture_phase {
+            ScrollPhase::MayBegin | ScrollPhase::Began => {
+                self.motion.library_pending = Some((dx, dy));
+                self.motion.library_travel = None;
+                false
+            }
+            ScrollPhase::Changed | ScrollPhase::Stationary => {
+                let width = f64::from(self.motion.library_width);
+                if let Some(travel) = self.motion.library_travel.as_mut() {
+                    let before = library_pushed(*travel, width);
+                    *travel += dx;
+                    let after = library_pushed(*travel, width);
+                    let past = |p: f64| p >= LIBRARY_BACK_THRESHOLD * width;
+                    if past(before) != past(after) {
+                        haptic("alignment");
+                    }
+                    self.motion.library_flick = dx;
+                    cx.notify();
+                    return true;
+                }
+                let Some((px, py)) = self.motion.library_pending.as_mut() else {
+                    return false;
+                };
+                *px += dx;
+                *py += dy;
+                let (px, py) = (*px, *py);
+                if px.abs() + py.abs() < 4. {
+                    return false;
+                }
+                self.motion.library_pending = None;
+                // Only toward the first space: the other way there's nothing to page to.
+                if px.abs() <= py.abs() || px >= 0. {
+                    return false;
+                }
+                self.motion.library_travel = Some(px);
+                cx.notify();
+                true
+            }
+            ScrollPhase::Ended | ScrollPhase::Cancelled => {
+                self.motion.library_pending = None;
+                let Some(travel) = self.motion.library_travel.take() else {
+                    return false;
+                };
+                let flick = std::mem::take(&mut self.motion.library_flick);
+                let width = f64::from(self.motion.library_width);
+                let pushed = library_pushed(travel, width);
+                let away = event.gesture_phase == ScrollPhase::Ended
+                    && (pushed >= LIBRARY_BACK_THRESHOLD * width || flick < -LIBRARY_FLICK);
+                if away {
+                    self.motion.library.swiped((width - pushed).max(0.) as f32);
+                    haptic("levelChange");
+                    crate::library::close_sidebar(&self.id, cx);
+                }
+                cx.notify();
+                true
+            }
+            ScrollPhase::None => false,
+        }
+    }
+
+    /// The sidebar's slot, taking two fingers between spaces and to and from the Library. It holds still while the
+    /// pages move: a swipe toward the Library slides the tabs out from under the pointer, and a listener on them
+    /// stopped hearing the fingers there, leaving the pages stuck halfway.
+    pub fn sidebar_swipe_area(
+        &self,
+        slide: gpui::AnyElement,
+        open: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::AnyElement {
+        use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div};
+        let library = open || self.motion.library_travel.is_some();
+        div()
+            .id("sidebar-swipe")
+            .size_full()
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                if !library {
+                    this.swipe(event, cx);
+                    return;
+                }
+                if this.library_scroll(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(slide)
+            .into_any_element()
+    }
+
+    /// How far fingers are pushing the open Library back toward the first space, in points.
+    pub fn library_back(&self) -> Option<f32> {
+        let width = f64::from(self.motion.library_width);
+        self.motion
+            .library_travel
+            .map(|t| library_pushed(t, width) as f32)
     }
 
     /// Selects a footer icon with the same pager spring used by the trackpad.
@@ -235,8 +412,8 @@ impl crate::window::BrowserWindow {
 }
 
 impl crate::window::BrowserWindow {
-    /// A download that has just started in the focused window flies to the downloads button (DownloadMagnet); a
-    /// second within the flight starts it again.
+    /// A download that has just started in the focused window flies to the Library button (Arc's catch); a second
+    /// within the flight starts it again. Not while the Library itself fills the sidebar: the button isn't there.
     fn watch_downloads(&mut self, cx: &gpui::App) {
         let b = &self.shell.read(cx).store;
         let seen = self
@@ -249,18 +426,46 @@ impl crate::window::BrowserWindow {
             return;
         };
         let focused = b.ui.focused_window_id.as_deref() == Some(self.id.as_str());
-        if focused && bay_state::store::download_visible_in(&d, b.windows.get(&self.id)) {
-            let path = if d.path.is_empty() {
-                d.filename
-            } else {
-                d.path
-            };
-            self.motion.flight = Some((path, now()));
+        if !focused
+            || !bay_state::store::download_visible_in(&d, b.windows.get(&self.id))
+            || crate::library::sidebar_section(&self.id, cx).is_some()
+        {
+            return;
         }
+        let path = if d.path.is_empty() {
+            d.filename
+        } else {
+            d.path
+        };
+        // With reduced motion the icon doesn't fly: only the landing plays.
+        let still = cx.reduce_motion();
+        let skipped = if still {
+            bay_runtime::motion::DOWNLOAD_ARRIVAL_SECONDS
+        } else {
+            0.
+        };
+        let at = now() - skipped;
+        self.motion.flight = Some(Flight { path, at, still });
+        crate::diagnostics::hit("download_flights");
     }
 
-    /// The download's icon on its way: from the page's middle, up in an arc, to the sidebar's downloads button (the
-    /// strip's with top tabs, the window's corner with the sidebar hidden). `sidebar` is its width shown, 0 hidden.
+    /// How big the Library button's glyph is as it catches the download (1 when it isn't).
+    pub fn library_bounce(&self) -> f32 {
+        self.motion
+            .flight
+            .as_ref()
+            .filter(|f| !f.still)
+            .and_then(|f| {
+                bay_runtime::motion::download_landing(
+                    now() - f.at - bay_runtime::motion::DOWNLOAD_ARRIVAL_SECONDS,
+                )
+            })
+            .map_or(1., |l| l.glyph_scale as f32)
+    }
+
+    /// The download on its way: the file's icon pops up over the page and swoops into the sidebar's Library button
+    /// (the strip's downloads button with top tabs, the window's corner with the sidebar hidden), which then glows and
+    /// throws sparks. `sidebar` is its width shown, 0 hidden.
     pub fn download_flight(
         &self,
         size: gpui::Size<gpui::Pixels>,
@@ -269,35 +474,41 @@ impl crate::window::BrowserWindow {
         top_strip: bool,
         theme: &bay_theme::Theme,
     ) -> Option<gpui::AnyElement> {
+        use bay_runtime::motion::{DOWNLOAD_ARRIVAL_SECONDS, download_flight, download_landing};
         use gpui::{IntoElement, ParentElement, Styled, div, px};
         const ICON: f64 = 44.;
+        const GLYPH: f64 = 16.;
         const FOOTER_BUTTON: f64 = 28.;
         const FOOTER_BOTTOM: f64 = 3. + (41. - 3. - 28.) / 2.;
-        let (path, at) = self.motion.flight.as_ref()?;
+        let flight = self.motion.flight.as_ref()?;
         let (w, h) = (
             f64::from(f32::from(size.width)),
             f64::from(f32::from(size.height)),
         );
         let sidebar = f64::from(sidebar);
         let sidebar_left = if right { w - sidebar } else { 0. };
-        let target = if top_strip {
-            (w - 25., 21.)
+        let (target, catches) = if top_strip {
+            ((w - 25., 21.), true)
         } else if sidebar > 0. {
             (
-                sidebar_left + f64::from(crate::window::layout::SIDEBAR_INSET) + FOOTER_BUTTON / 2.,
-                h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
+                (
+                    sidebar_left
+                        + f64::from(crate::window::layout::SIDEBAR_INSET)
+                        + FOOTER_BUTTON / 2.,
+                    h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
+                ),
+                true,
             )
         } else {
-            (24., 24.)
+            ((24., 24.), false)
         };
         let start = (
             if right { 0. } else { sidebar } + (w - sidebar) / 2.,
             h * 0.45,
         );
-        let p = bay_runtime::motion::download_flight_progress(now() - at);
-        let f = bay_runtime::motion::download_flight(p, start, target);
-        let side = (ICON * f.scale) as f32;
-        Some(
+        let elapsed = now() - flight.at;
+        let icon = download_flight(elapsed, start, target, GLYPH / ICON).map(|f| {
+            let side = (ICON * f.scale) as f32;
             div()
                 .absolute()
                 .left(px(f.x as f32 - side / 2.))
@@ -305,9 +516,106 @@ impl crate::window::BrowserWindow {
                 .size(px(side))
                 .opacity(f.opacity as f32)
                 .child(crate::pages::downloads::file_icon_element(
-                    path, side, theme,
+                    &flight.path,
+                    side,
+                    theme,
                 ))
+                .into_any_element()
+        });
+        let burst = catches
+            .then(|| download_landing(elapsed - DOWNLOAD_ARRIVAL_SECONDS))
+            .flatten()
+            .map(|l| landing_burst(l, target, flight.still, theme));
+        if icon.is_none() && burst.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .pointer_events_none()
+                .children(burst)
+                .children(icon)
                 .into_any_element(),
         )
     }
+}
+
+/// The Library button catching a download at `center`: a soft glow behind it, and sparks thrown up and out in a fan
+/// (only the glow with reduced motion).
+fn landing_burst(
+    landing: bay_runtime::motion::Landing,
+    center: (f64, f64),
+    still: bool,
+    theme: &bay_theme::Theme,
+) -> gpui::AnyElement {
+    use gpui::{
+        IntoElement, LineCap, ParentElement, PathBuilder, PathStyle, StrokeOptions, Styled, canvas,
+        div, point, px,
+    };
+    const BOX: f32 = 64.;
+    let accent = bay_widgets::color(&theme.accent);
+    let (cx, cy) = (center.0 as f32, center.1 as f32);
+    let glow = landing.glow as f32;
+    let sparks = if still { None } else { landing.sparks };
+    div()
+        .absolute()
+        .left(px(cx - BOX / 2.))
+        .top(px(cy - BOX / 2.))
+        .size(px(BOX))
+        .child(
+            div()
+                .absolute()
+                .left(px(BOX / 2. - 17.))
+                .top(px(BOX / 2. - 17.))
+                .size(px(34.))
+                .rounded_full()
+                .bg(gpui::Rgba {
+                    a: accent.a * 0.28 * glow,
+                    ..accent
+                }),
+        )
+        .children(sparks.map(|e| {
+            let e = e as f32;
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    // Seven rays fanned over the button's top, alternately long and short.
+                    let origin = bounds.center();
+                    let fade = (1. - e * e).clamp(0., 1.);
+                    for i in 0..7 {
+                        let angle = (-160. + 140. / 6. * i as f32).to_radians();
+                        let long = i % 2 == 0;
+                        let inner = 11. + 13. * e;
+                        let length = (if long { 7. } else { 4.5 }) * (1. - e) + 0.8;
+                        let (dx, dy) = (angle.cos(), angle.sin());
+                        let from = origin + point(px(dx * inner), px(dy * inner));
+                        let to =
+                            origin + point(px(dx * (inner + length)), px(dy * (inner + length)));
+                        let width = if long { 1.8 } else { 1.4 };
+                        let mut path = PathBuilder::stroke(px(width)).with_style(
+                            PathStyle::Stroke(StrokeOptions {
+                                line_width: width,
+                                line_cap: LineCap::Round,
+                                ..Default::default()
+                            }),
+                        );
+                        path.move_to(from);
+                        path.line_to(to);
+                        if let Ok(path) = path.build() {
+                            window.paint_path(
+                                path,
+                                gpui::Rgba {
+                                    a: accent.a * fade,
+                                    ..accent
+                                },
+                            );
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        }))
+        .into_any_element()
 }

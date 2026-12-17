@@ -381,6 +381,8 @@ fn pane(
             .value("hideToolbarWhileScrolling")
             .and_then(serde_json::Value::as_bool)
             == Some(true);
+    let bookmarks_shown =
+        !elsewhere && !fullscreen && !card.small && bay_runtime::bookmarks_bar::shown(b, tab_id);
     let needs_bar = b.window_ui.get(&view.id).is_some_and(|ui| ui.panel.open)
         || b.find.get(tab_id).is_some_and(|find| find.open)
         || crate::site::tab(tab_id, cx).popover.is_some();
@@ -388,13 +390,20 @@ fn pane(
     let share_bar = (!elsewhere && !blank && internal.is_none() && !fullscreen)
         .then(|| crate::media::share_bar(view, theme, tab_id, cx))
         .flatten();
-    let auto_layout = auto_hide && share_bar.is_none();
+    // The bookmarks bar under the toolbar keeps it still: the pair doesn't hide while scrolling.
+    let bookmarks_bar = bookmarks_shown.then(|| crate::bookmarks_bar::bar(view, theme, tab_id, cx));
+    let auto_layout = auto_hide && share_bar.is_none() && bookmarks_bar.is_none();
     let toolbar_frame = crate::site::toolbar::frame(tab_id, &tab.url, auto_layout, needs_bar, cx);
     let page_height = rect.height
         - if auto_layout && toolbar_frame.tall {
             f64::from(crate::site::toolbar::STRIP_HEIGHT)
         } else if toolbar {
             f64::from(TOOLBAR_HEIGHT)
+        } else {
+            0.
+        }
+        - if bookmarks_bar.is_some() {
+            f64::from(crate::bookmarks_bar::HEIGHT)
         } else {
             0.
         };
@@ -433,7 +442,7 @@ fn pane(
         body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {
         let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
-        let top = if toolbar || developer || share_bar.is_some() {
+        let top = if toolbar || developer || share_bar.is_some() || bookmarks_bar.is_some() {
             0.
         } else {
             radius
@@ -557,6 +566,7 @@ fn pane(
         .when(developer && !toolbar, |p| {
             p.child(crate::site::developer::bar(view, theme, tab_id, cx))
         })
+        .children(bookmarks_bar)
         .children(share_bar)
         .child(body)
         .when(auto_layout, |p| {

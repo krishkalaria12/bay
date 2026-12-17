@@ -1,6 +1,8 @@
+diff --git a/chrome/browser/devtools/devtools_ui_bindings.cc b/chrome/browser/devtools/devtools_ui_bindings.cc
+index fb182ba9a..ff4862166 100644
 --- a/chrome/browser/devtools/devtools_ui_bindings.cc
 +++ b/chrome/browser/devtools/devtools_ui_bindings.cc
-@@ -160,7 +160,8 @@
+@@ -168,7 +168,8 @@ namespace {
  const char kFrontendHostId[] = "id";
  const char kFrontendHostMethod[] = "method";
  const char kFrontendHostParams[] = "params";

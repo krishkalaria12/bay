@@ -151,7 +151,7 @@ dispatch_queue_t Work() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     queue = dispatch_queue_create("bay.content-blocker", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
-                                                                                                QOS_CLASS_USER_INITIATED, 0));
+                                                                                                QOS_CLASS_BACKGROUND, 0));
   });
   return queue;
 }
@@ -332,8 +332,6 @@ namespace nncore_host {
 void PrepareContentBlocker() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    Lists();
-    PublishLive();
     if ([NNCoreEngine respondsToSelector:@selector(setRequestFilter:)]) [NNCoreEngine setRequestFilter:Filter];
     else NSLog(@"[blocker] this engine has no request filter: nothing is blocked");
     if ([NNCoreEngine respondsToSelector:@selector(setContentSecurityPolicySource:)])
@@ -342,12 +340,18 @@ void PrepareContentBlocker() {
       [NNCoreEngine setScriptletSource:Scriptlets];
       gEngineRunsScriptlets = YES;
     }
-    Rebuild(YES, nil);
-    ScheduleUpdates(bay_lists_first_update_seconds());
-    // Copies of uBlock Origin, the blocker before this one, from before 0.1.1.
+    // Load the filter list catalogue and rebuild/mmap the compiled engine off the startup critical path so
+    // cold launch doesn't block before ChromeMain or starve first paint for CPU/disk.
     NSString *oldCopies = [[NNCoreHost.dataDirectory stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"Built-in Extensions"];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-      if ([NSFileManager.defaultManager fileExistsAtPath:oldCopies]) [NSFileManager.defaultManager removeItemAtPath:oldCopies error:nil];
+    dispatch_async(Work(), ^{
+      Lists();
+      dispatch_async(dispatch_get_main_queue(), ^{
+        PublishLive();
+        Rebuild(YES, nil);
+        ScheduleUpdates(bay_lists_first_update_seconds());
+      });
+      if ([NSFileManager.defaultManager fileExistsAtPath:oldCopies])
+        [NSFileManager.defaultManager removeItemAtPath:oldCopies error:nil];
     });
   });
 }

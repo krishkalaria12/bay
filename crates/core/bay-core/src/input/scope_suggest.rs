@@ -44,10 +44,7 @@ fn wikipedia_host(scope: &SearchScope) -> String {
 /// Where to ask the site for results for `query`, when Bay knows how to read its answer.
 #[uniffi::export]
 pub fn scope_suggest_request(scope: SearchScope, query: String) -> Option<String> {
-    let query = js::trim(&query);
-    if query.is_empty() {
-        return None;
-    }
+    let query = super::engines::should_fetch_suggestions(&query)?;
     let q = js::encode_uri_component(query);
     Some(match source_of(&scope)? {
         Source::Imdb => format!(
@@ -193,6 +190,67 @@ mod tests {
         );
         assert_eq!(scope_suggest_request(scope("gh"), "bay".into()), None);
         assert_eq!(scope_suggest_request(scope("imdb"), "  ".into()), None);
+    }
+
+    #[test]
+    fn engine_and_site_requests_share_the_privacy_boundary() {
+        use crate::input::engines::suggest_request_url;
+        let engine = &built_in_engines()[0];
+        let youtube = scope("yt");
+        for input in [
+            "",
+            "?",
+            "https://example.com/token",
+            "intranet.local:8080",
+            "example.co/path",
+            "localhost",
+            "LOCALHOST:3000",
+            "127.0.0.1",
+            "[::1]:8080",
+            "fe80::1",
+            "/Users/me/a file",
+            "~/private",
+            "./secret",
+            "../docs",
+            "docs/file",
+            r"C:\Users\me",
+            r"\\server\share",
+            "user:pass@",
+            "name@example.com",
+            "bay://settings",
+            "about:blank",
+            "file:///secret",
+            "chrome:history",
+            "data:text/plain,private",
+            "2 + 2",
+            "2 +",
+            "1/0",
+            "sqrt(49)",
+            "12 km to miles",
+            ":smile",
+            "!provider only",
+            "? !provider only",
+            "? localhost",
+            "open https://example.com",
+            "multi\nline",
+            &"é".repeat(161),
+        ] {
+            assert_eq!(suggest_request_url(engine, input), None, "{input}");
+            assert_eq!(
+                scope_suggest_request(youtube.clone(), input.into()),
+                None,
+                "{input}"
+            );
+        }
+        for input in ["git", "walking dea", "café", "C++", &"é".repeat(160)] {
+            assert!(suggest_request_url(engine, input).is_some(), "{input}");
+        }
+        for url in [
+            suggest_request_url(engine, " ?  walking dea "),
+            scope_suggest_request(youtube, " ?  walking dea ".into()),
+        ] {
+            assert!(url.unwrap().ends_with("q=walking%20dea"));
+        }
     }
 
     #[test]

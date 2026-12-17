@@ -9,7 +9,7 @@ diff --git a/ui/gtk/BUILD.gn b/ui/gtk/BUILD.gn
    visibility = [
      ":gtk_unittests",
      "//ui/linux:linux_ui_factory",
-@@ -132,6 +133,7 @@
+@@ -135,6 +136,7 @@
    deps = [
      ":gtk_stubs",
      "//base",
@@ -17,7 +17,7 @@ diff --git a/ui/gtk/BUILD.gn b/ui/gtk/BUILD.gn
      "//cc/paint",
      "//printing/buildflags",
      "//services/data_decoder/public/cpp",
-@@ -165,6 +167,17 @@
+@@ -168,6 +170,17 @@
      "//url",
    ]
  
@@ -35,9 +35,9 @@ diff --git a/ui/gtk/BUILD.gn b/ui/gtk/BUILD.gn
    if (enable_printing) {
      deps += [ "//printing" ]
    }
-@@ -221,6 +234,14 @@
-       "//ui/base/glib",
-       "//ui/linux:linux_ui",
+@@ -236,6 +249,14 @@
+       "//ui/native_theme",
+       "//ui/shell_dialogs",
      ]
 +    if (is_linux && use_dbus) {
 +      sources += [ "window_button_layout_portal_unittest.cc" ]
@@ -192,7 +192,7 @@ diff --git a/ui/gtk/window_button_layout_portal.cc b/ui/gtk/window_button_layout
 new file mode 100644
 --- /dev/null
 +++ b/ui/gtk/window_button_layout_portal.cc
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,141 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -235,8 +235,9 @@ new file mode 100644
 +                          weak_factory_.GetWeakPtr()),
 +      base::DoNothing());
 +  dbus_xdg::RequestXdgDesktopPortal(
-+      bus_.get(), base::BindOnce(&WindowButtonLayoutPortal::OnPortalReady,
-+                                 weak_factory_.GetWeakPtr()));
++      bus_.get(), kInterface,
++      base::BindOnce(&WindowButtonLayoutPortal::OnPortalReady,
++                     weak_factory_.GetWeakPtr()));
 +}
 +WindowButtonLayoutPortal::~WindowButtonLayoutPortal() = default;
 +

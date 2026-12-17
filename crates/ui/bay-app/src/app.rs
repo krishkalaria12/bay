@@ -194,6 +194,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     crate::diagnostics::start_clock();
     use_dev_data_dir();
     crate::host_hooks::install_hooks();
+    let _ = std::thread::Builder::new()
+        .name("bay-metal-prewarm".into())
+        .spawn(host::prewarm_renderer);
     host::run(args, launch)
 }
 
@@ -262,23 +265,41 @@ pub(crate) fn launch() {
         }
         listen(&sender);
         shell.update(cx, |shell, cx| shell.start(cx));
-        crate::library::start(cx);
         crate::new_tab::start(cx);
-        crate::live::start(&crate::live_host::host(&shell), cx);
-        crate::extensions::start(std::rc::Rc::new(crate::host::ShellHost(shell.clone())), cx);
-        crate::site::start(&shell, cx);
-        crate::sharing::folders::start(&crate::library_host::host(&shell), cx);
-        crate::prompts::start(&shell, cx);
         crate::chrome_tabs::start(&shell, cx);
-        crate::window::start_switcher_capture(&shell, cx);
-        crate::cli::start(&shell, cx);
-        crate::desktop::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
-        crate::kill_switches::start(&shell, cx);
-        crate::plugin_host::start(&shell, crate::live::refresh_source, cx);
-        crate::tidy::start(&shell);
-        crate::sync::start(&shell, cx);
-        crate::updates::start(&shell, cx);
+        // Defer non-critical subsystems (disk reads, Swift service registration, Sparkle,
+        // extensions, plugins, IOKit power query, menu bar build) until just after the first
+        // window is on screen and the restored tab has started painting.
+        cx.spawn({
+            let shell = shell.clone();
+            async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(60))
+                    .await;
+                cx.update(|cx| {
+                    shell.update(cx, |shell, cx| shell.finish_deferred_start(cx));
+                    crate::library::start(cx);
+                    crate::live::start(&crate::live_host::host(&shell), cx);
+                    crate::extensions::start(
+                        std::rc::Rc::new(crate::host::ShellHost(shell.clone())),
+                        cx,
+                    );
+                    crate::site::start(&shell, cx);
+                    crate::sharing::folders::start(&crate::library_host::host(&shell), cx);
+                    crate::prompts::start(&shell, cx);
+                    crate::window::start_switcher_capture(&shell, cx);
+                    crate::cli::start(&shell, cx);
+                    crate::desktop::start(&shell, cx);
+                    crate::kill_switches::start(&shell, cx);
+                    crate::plugin_host::start(&shell, crate::live::refresh_source, cx);
+                    crate::tidy::start(&shell);
+                    crate::sync::start(&shell, cx);
+                    crate::updates::start(&shell, cx);
+                });
+            }
+        })
+        .detach();
         cx.spawn({
             let shell = shell.clone();
             async move |cx| {
@@ -478,6 +499,9 @@ pub struct Shell {
     /// The app is quitting: the session is saved, and what closes now stays in it.
     quitting: bool,
     sync_due: bool,
+    menu_installed: bool,
+    menu_dirty: bool,
+    deferred_started: bool,
     /// Counts the store's changes: caches of what's drawn from the store are kept while it stays the same.
     revision: u64,
 }
@@ -539,17 +563,42 @@ impl Shell {
             menu: MenuBar::new(sender),
             quitting: false,
             sync_due: false,
+            menu_installed: false,
+            menu_dirty: false,
+            deferred_started: false,
             revision: 0,
         }
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        crate::telemetry::start();
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
-        set_appearance(self.store.settings.str("appearance").unwrap_or("auto"));
+        let appearance = self.store.settings.str("appearance").unwrap_or("auto");
+        set_appearance(appearance);
+        appearance.clone_into(&mut self.appearance);
+        crate::onboarding::at_launch(self.store.resolve_window_id(None), cx);
+        let now = self.store.now();
+        self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
+        self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
+        self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
+        let recent = self.lifecycle.recent_to_reload(&self.store, now);
+        self.reopening = (recent, now + 3000.);
+        self.sync(cx);
+    }
+
+    fn finish_deferred_start(&mut self, cx: &mut Context<Self>) {
+        if self.deferred_started || self.quitting {
+            return;
+        }
+        self.deferred_started = true;
+        crate::telemetry::start();
         crate::settings::restore_app_icon();
+        let (memory, low_power, on_battery) = host::system_state();
+        self.lifecycle.system.physical_memory = memory;
+        self.lifecycle.system.low_power = low_power;
+        self.lifecycle.system.on_battery = on_battery;
+        crate::diagnostics::context(&self.store, self.lifecycle.system);
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
@@ -559,20 +608,19 @@ impl Shell {
         self.menu.install(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
         });
-        crate::onboarding::at_launch(self.store.resolve_window_id(None), cx);
-        // The lifecycle starts with what the Mac has; the recent tabs reopen once it's said, 3 s in and 2 s apart.
-        let now = self.store.now();
-        let (memory, low_power, on_battery) = host::system_state();
-        self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
-        self.lifecycle.system.physical_memory = memory;
-        self.lifecycle.system.low_power = low_power;
-        self.lifecycle.system.on_battery = on_battery;
-        crate::diagnostics::context(&self.store, self.lifecycle.system);
-        self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
-        self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
-        let recent = self.lifecycle.recent_to_reload(&self.store, now);
-        self.reopening = (recent, now + 3000.);
-        self.sync(cx);
+        self.menu_installed = true;
+        self.menu_dirty = false;
+        if self.engine.follow_bookmarks(&mut self.store) {
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = shell.update(cx, |shell, _| {
+                    shell.engine.write_bookmark_cache(&shell.store)
+                });
+            })
+            .detach();
+        }
     }
 
     /// The tabs with a page in memory.
@@ -1182,38 +1230,11 @@ impl Shell {
         let _sync = crate::diagnostics::span("sync");
         crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
-        self.engine.follow_battery_saver(&self.store);
-        // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
-        crate::calendar::follow(&mut self.store, cx);
-        crate::sidebar::tab_pictures::follow(self, cx);
-        self.little_bay.follow(&self.store);
-        crate::capture::follow(self, cx);
-        crate::extensions::follow(
-            &self.store,
-            |tab| {
-                self.live(tab).map(|live| bay_media::Page {
-                    view: live.page(),
-                    document: live.document_stamp(),
-                })
-            },
-            cx,
-        );
-        self.with_media(crate::media::follow);
-        crate::translate::follow(&self.store, cx);
-        crate::prompts::follow(self, cx);
-        crate::desktop::follow(self, cx);
-        crate::profile_cleanup::follow(self, cx);
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {
             set_appearance(appearance);
             appearance.clone_into(&mut self.appearance);
-        }
-        crate::adaptive_dark::follow(self, cx);
-        // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
-        if let Some(pane) = self.settings_request.take() {
-            let shell = cx.entity();
-            cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
         }
         // A tab gone to one of the app's pages takes its address and title (InternalPage's syncInternalPage).
         let internal: Vec<String> = self
@@ -1243,17 +1264,6 @@ impl Shell {
         }
         self.engine.follow_profiles(&self.store);
         crate::page_engines::follow(self, cx);
-        if self.engine.follow_bookmarks(&mut self.store) {
-            cx.spawn(async move |shell, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(2))
-                    .await;
-                let _ = shell.update(cx, |shell, _| {
-                    shell.engine.write_bookmark_cache(&shell.store)
-                });
-            })
-            .detach();
-        }
         let mut closes = Vec::new();
         let mut opens: Vec<Pending> = Vec::new();
         for op in self.windows.plan(&self.store) {
@@ -1339,6 +1349,8 @@ impl Shell {
             });
         }
         // Pages leaving a closing window are handed off before it goes.
+        // Prioritize page creation and visibility before secondary feature followers so tab switches
+        // and new tabs reach Chromium's WebContents::WasShown() on the earliest possible frame.
         let ready = |id: &str| self.open.contains_key(id);
         if !self.quitting {
             self.store.wake_shown_panes();
@@ -1357,18 +1369,74 @@ impl Shell {
                 open.chrome.close();
             }
         }
+        let before_hidden = self.lifecycle.frozen.len();
         self.lifecycle
             .track_shown(&self.store, self.live.keys(), self.store.now());
         self.show_pages(cx);
-        let (pages, open) = (&self.pages, &self.open);
-        let app = crate::commands::AppFacts {
-            back_to_new_tab: &|id| pages.facts(id).leads_back(),
-            on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
-            app_dark: crate::adaptive_dark::app_dark(&self.store, cx),
-        };
-        self.menu.refresh(&self.store, &app, &|id| {
-            open.get(id).map(|o| o.handle.into())
-        });
+        if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
+            kick_tick();
+        }
+        self.engine.follow_battery_saver(&self.store);
+        if self.deferred_started {
+            // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
+            crate::calendar::follow(&mut self.store, cx);
+            crate::sidebar::tab_pictures::follow(self, cx);
+            self.little_bay.follow(&self.store);
+            crate::capture::follow(self, cx);
+            crate::extensions::follow(
+                &self.store,
+                |tab| {
+                    self.live(tab).map(|live| bay_media::Page {
+                        view: live.page(),
+                        document: live.document_stamp(),
+                    })
+                },
+                cx,
+            );
+            self.with_media(crate::media::follow);
+            crate::translate::follow(&self.store, cx);
+            crate::prompts::follow(self, cx);
+            crate::desktop::follow(self, cx);
+            crate::profile_cleanup::follow(self, cx);
+            if self.engine.follow_bookmarks(&mut self.store) {
+                cx.spawn(async move |shell, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(2))
+                        .await;
+                    let _ = shell.update(cx, |shell, _| {
+                        shell.engine.write_bookmark_cache(&shell.store)
+                    });
+                })
+                .detach();
+            }
+        }
+        crate::adaptive_dark::follow(self, cx);
+        // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.
+        if let Some(pane) = self.settings_request.take() {
+            let shell = cx.entity();
+            cx.defer(move |cx| crate::settings_host::open(&shell, pane.as_deref(), None, cx));
+        }
+        if self.menu_installed && !self.menu_dirty {
+            self.menu_dirty = true;
+            let shell = cx.entity();
+            cx.defer(move |cx| {
+                shell.update(cx, |shell, cx| {
+                    if !shell.menu_dirty || !shell.menu_installed {
+                        return;
+                    }
+                    shell.menu_dirty = false;
+                    let (pages, open) = (&shell.pages, &shell.open);
+                    let app = crate::commands::AppFacts {
+                        back_to_new_tab: &|id| pages.facts(id).leads_back(),
+                        on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
+                        app_dark: crate::adaptive_dark::app_dark(&shell.store, cx),
+                    };
+                    shell.menu.refresh(&shell.store, &app, &|id| {
+                        open.get(id).map(|o| o.handle.into())
+                    });
+                });
+            });
+        }
         if !self.quitting
             && let Some(saver) = &mut self.saver
         {
@@ -1379,6 +1447,113 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// Mounts the initial page(s) of a newly opened window inside `open_window_sync`'s
+    /// `build_root_view`, before GPUI's synchronous first `window.draw(cx)` runs. That
+    /// eliminates the wasted empty first frame and lets Chromium start painting on Frame #1.
+    fn mount_initial_pages(
+        &mut self,
+        window_id: &str,
+        window: &mut gpui::Window,
+        private_moves: &[host::adoption::PrivateMove],
+        cx: &mut Context<Self>,
+    ) {
+        if !self.quitting {
+            self.store.wake_shown_panes();
+        }
+        let ready = |id: &str| id == window_id || self.open.contains_key(id);
+        let ops = self.pages.plan(&self.store, self.quitting, &ready);
+        for op in ops {
+            match op {
+                PageOp::Create(spec) if spec.window_id == window_id => {
+                    self.create_page_in_window(spec, window, private_moves, cx);
+                }
+                other => self.page_op(other, cx),
+            }
+        }
+        let before_hidden = self.lifecycle.frozen.len();
+        self.lifecycle
+            .track_shown(&self.store, self.live.keys(), self.store.now());
+        self.show_pages(cx);
+        if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
+            kick_tick();
+        }
+    }
+
+    fn create_page_in_window(
+        &mut self,
+        spec: PageSpec,
+        window: &mut gpui::Window,
+        private_moves: &[host::adoption::PrivateMove],
+        cx: &mut Context<Self>,
+    ) {
+        let token = self.next_token;
+        self.next_token += 1;
+        if host::capabilities::CURRENT.webkit_pages {
+            self.store.keep_engine(&spec.tab_id, &spec.engine);
+        }
+        let page = PageView::new(
+            token,
+            host::capabilities::CURRENT.webkit_pages && spec.engine == bay_state::store::WEBKIT,
+            &spec.profile,
+            spec.url.as_deref(),
+            spec.adopt_id.as_deref(),
+            &spec.tab_id,
+            spec.peek_links,
+        );
+        let Some(page) = page else {
+            eprintln!("bay: the engine made no page for {}", spec.tab_id);
+            let tab = spec.tab_id;
+            let shell = cx.entity();
+            cx.defer(move |cx| {
+                shell.update(cx, |s, cx| {
+                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
+                        host::release_page_offer(&offer);
+                        s.changed(cx);
+                    }
+                });
+            });
+            return;
+        };
+        host::recover_failed_page_mount(
+            &page,
+            private_moves.iter().any(|m| m.tab == spec.tab_id)
+                || self.pending_offers.contains(&spec.tab_id),
+        );
+        match host::attach_page(&page, window, cx) {
+            Ok(native) => {
+                native.set_background(rgb(0xffffff), cx);
+                page.set_warm(spec.warm);
+                self.tokens.insert(token, spec.tab_id.clone());
+                self.live.insert(
+                    spec.tab_id,
+                    Live {
+                        page,
+                        native,
+                        token,
+                        sleep_epoch: 0,
+                        document: Default::default(),
+                        warm: spec.warm,
+                        last_visible: std::cell::Cell::new(None),
+                        last_swipe: std::cell::Cell::new(None),
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("bay: the page view can't be shown: {error:#}");
+                let tab = spec.tab_id;
+                let shell = cx.entity();
+                cx.defer(move |cx| {
+                    shell.update(cx, |s, cx| {
+                        if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
+                            host::release_page_offer(&offer);
+                            s.changed(cx);
+                        }
+                    });
+                });
+            }
+        }
     }
 
     fn page_op(&mut self, op: PageOp, cx: &mut Context<Self>) {
@@ -1560,32 +1735,43 @@ impl Shell {
     fn show_pages(&self, cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
+        // Two passes: hide leaving pages first, then unfreeze/prepare/show entering pages so
+        // synchronous showing never competes with a still-visible leaving view.
         for (tab_id, live) in &self.live {
-            let visible = self.lifecycle.is_shown(tab_id);
-            if live.last_visible.get() != Some(visible) {
+            if self.lifecycle.is_shown(tab_id) {
+                continue;
+            }
+            if live.last_visible.get() != Some(false) {
+                live.page.set_visible(false);
+                live.last_visible.set(Some(false));
+            }
+            if live.last_swipe.get() != Some((false, false, false)) {
+                live.page.set_swipe(false, false, false);
+                live.last_swipe.set(Some((false, false, false)));
+            }
+        }
+        for (tab_id, live) in &self.live {
+            if !self.lifecycle.is_shown(tab_id) {
+                continue;
+            }
+            if live.last_visible.get() != Some(true) {
+                live.page.set_frozen(false);
                 #[cfg(target_os = "macos")]
-                if visible
-                    && live.last_visible.get() == Some(false)
-                    && self.store.tabs.get(tab_id).is_some_and(|tab| {
-                        !tab.url.is_empty()
-                            && bay_state::model::internal_page_of(tab.destination()).is_none()
-                    })
-                {
+                if self.store.tabs.get(tab_id).is_some_and(|tab| {
+                    !tab.url.is_empty()
+                        && bay_state::model::internal_page_of(tab.destination()).is_none()
+                }) {
                     live.native.prepare_to_show(cx);
                 }
-                live.page.set_visible(visible);
-                live.last_visible.set(Some(visible));
+                live.page.set_visible(true);
+                live.last_visible.set(Some(true));
             }
-            let swipe = if visible {
-                let (back, forward) = self.history_state(tab_id);
-                let vertical = self
-                    .nav_swipes
-                    .get(tab_id)
-                    .is_some_and(|s| s.list.is_some() && !s.capsule.dismissed());
-                (back, forward, vertical)
-            } else {
-                (false, false, false)
-            };
+            let (back, forward) = self.history_state(tab_id);
+            let vertical = self
+                .nav_swipes
+                .get(tab_id)
+                .is_some_and(|s| s.list.is_some() && !s.capsule.dismissed());
+            let swipe = (back, forward, vertical);
             if live.last_swipe.get() != Some(swipe) {
                 live.page.set_swipe(swipe.0, swipe.1, swipe.2);
                 live.last_swipe.set(Some(swipe));
@@ -2299,12 +2485,12 @@ impl Shell {
     /// Keep polling for active harness clients and when file watching is unavailable.
     /// Otherwise wake for the next deadline, with a periodic fallback for missed events.
     fn tick_wait(&self, cx: &App, watching: bool) -> Duration {
-        const SLOW_MS: f64 = 10_000.;
+        let slow_ms: f64 = if watching { 60_000. } else { 10_000. };
         let mut wait = match (&self.harness, self.harness_at) {
             (Some(_), Some(at)) if at.elapsed() < Duration::from_secs(5) => 50.,
             (Some(_), _) if !watching => 250.,
             _ if crate::desktop::notifications::tracking_meeting() => 1000.,
-            _ => SLOW_MS,
+            _ => slow_ms,
         };
         if self.engine.wants_icons() {
             wait = 0.;
@@ -2316,11 +2502,18 @@ impl Shell {
             .filter(|_| !self.quitting)
             .and_then(Saver::due_at);
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
+        let loaded = self.loaded_tabs();
+        let freeze_due = (!self.quitting)
+            .then(|| self.lifecycle.next_freeze_due(&self.store, &loaded, now))
+            .flatten();
+        let sweep_due = (!self.quitting && loaded.len() > 1).then_some(self.next_sweep);
         for due in [
             saving,
             reopening,
+            freeze_due,
             crate::page_engines::next_due(cx),
-            (!self.quitting).then_some(self.next_sweep.min(self.next_clean_up)),
+            sweep_due,
+            (!self.quitting).then_some(self.next_clean_up),
             (!self.quitting).then(crate::calendar::next_due).flatten(),
             (!self.quitting)
                 .then(|| self.little_bay.next_due(&self.store))
@@ -2331,7 +2524,7 @@ impl Shell {
         {
             wait = wait.min(due - now);
         }
-        Duration::from_secs_f64(wait.clamp(2., SLOW_MS) / 1000.)
+        Duration::from_secs_f64(wait.clamp(2., slow_ms) / 1000.)
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -2356,6 +2549,20 @@ impl Shell {
         }
         crate::page_engines::tick(self, cx);
         let now = self.store.now();
+        if !self.quitting {
+            let loaded = self.loaded_tabs();
+            for tab_id in self.lifecycle.freeze_candidates(&self.store, &loaded, now) {
+                if self.media.state.keep_alive_reason(&tab_id).is_some() {
+                    continue;
+                }
+                if let Some(live) = self.live.get(&tab_id)
+                    && !live.warm
+                {
+                    live.page.set_frozen(true);
+                    self.lifecycle.frozen.insert(tab_id);
+                }
+            }
+        }
         if now >= self.next_sweep && !self.quitting {
             self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
             self.sweep();
@@ -2390,6 +2597,7 @@ impl Shell {
         let mut hover: Option<String> = None;
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
+        let mut native_keys: Option<String> = None;
         let mut mouse_in_settings = false;
         let mut mouse_window = None;
         let mut keys_in_settings = false;
@@ -2505,6 +2713,26 @@ impl Shell {
                     }
                     // Mouse events sent to the focused window alone: `{"app": "mouse", "steps": [{"type": "down",
                     // "x": 100, "y": 200}, …]}` (points from its content's top-left).
+                    // Key presses as the Mac's keyboard sends them, through its menus and native views too (unlike
+                    // "keys", which goes straight to GPUI): `{"app": "nativeKeys", "keys": ["cmd-k", "escape"]}` sends
+                    // them to the focused window; without keys, what took each of the last ones.
+                    "nativeKeys" => {
+                        let presses: Vec<serde_json::Value> = command
+                            .get("keys")
+                            .and_then(|k| k.as_array())
+                            .map(|k| k.iter().filter_map(|v| v.as_str()).map(native_press).collect())
+                            .unwrap_or_default();
+                        if command["menu"] == true {
+                            let keys = shell::menu_keys();
+                            return Some(Ok(serde_json::from_str(&keys).unwrap_or_default()));
+                        }
+                        if presses.is_empty() {
+                            let taken = shell::simulated_keys();
+                            return Some(Ok(serde_json::from_str(&taken).unwrap_or_default()));
+                        }
+                        native_keys = Some(serde_json::Value::Array(presses).to_string());
+                        Some(Ok(serde_json::Value::Null))
+                    }
                     "mouse" => {
                         mouse_in_settings =
                             command.get("window").and_then(|v| v.as_str()) == Some("settings");
@@ -2836,6 +3064,16 @@ impl Shell {
             });
             mouse = None;
         }
+        if let Some(steps) = native_keys
+            && let Some(open) = self
+                .store
+                .ui
+                .focused_window_id
+                .as_ref()
+                .and_then(|id| self.open.get(id))
+        {
+            open.chrome.simulate_keys(&steps);
+        }
         if let Some(steps) = mouse
             && let Some(open) = mouse_window
                 .as_ref()
@@ -2954,6 +3192,7 @@ fn pane_report(event: &PageEvent) -> bool {
     match event {
         PageEvent::Progress(_)
         | PageEvent::Status(_)
+        | PageEvent::HttpForbidden(_)
         | PageEvent::ContentBlocked { .. }
         | PageEvent::Fullscreen(_)
         | PageEvent::Unresponsive(_) => true,
@@ -3037,8 +3276,13 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     let options = host::window_options(&chrome);
     let id = spec.id.clone();
     let view_shell = shell.clone();
+    let mount_moves = private_moves.clone();
     let handle = host::open_window(cx, &chrome, options, move |window, cx| {
-        cx.new(|cx| BrowserWindow::new(view_shell, id, window, cx))
+        let view = cx.new(|cx| BrowserWindow::new(view_shell.clone(), id.clone(), window, cx));
+        view_shell.update(cx, |shell, cx| {
+            shell.mount_initial_pages(&id, window, &mount_moves, cx);
+        });
+        view
     });
     if shell.read(cx).quitting || !shell.read(cx).store.windows.contains_key(&spec.id) {
         if let Ok(handle) = handle {
@@ -3059,12 +3303,14 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
     if !host::route_window(&chrome) {
         eprintln!("bay: the window's input couldn't be routed to GPUI");
     }
-    // A window opened beside others shows once its content has drawn (Windows.swift holdUntilContent), else it shows
-    // empty, then its sidebar, then its page, for frames. The first windows at launch show at once.
-    let hold = !shell.read(cx).open.is_empty();
+    // Initial pages are already mounted and laid out on Frame #1 synchronously inside
+    // open_window_sync, so ordinary windows can show immediately with no blank flash.
+    // Only windows growing from a dragged tab need to stay hidden at alpha 0 until the
+    // grow-panel animation runs on the next frame.
     let grow = std::rc::Rc::new(std::cell::Cell::new(
         shell.update(cx, |shell, _| shell.grow_from.remove(&spec.id)),
     ));
+    let hold = grow.get().is_some();
     if hold {
         chrome.set_alpha(0.);
         let reveal = {
@@ -3083,8 +3329,7 @@ fn open_window(shell: &Entity<Shell>, pending: Pending, cx: &mut App) {
         };
         let again = reveal.clone();
         let _ = handle.update(cx, |_, window, _| {
-            // The frame after the first: the first lays the window out, the next has its pages placed.
-            window.on_next_frame(move |window, _| window.on_next_frame(move |_, cx| reveal(cx)));
+            window.on_next_frame(move |_, cx| reveal(cx));
         });
         // Content that doesn't come within the timeout shows the window anyway.
         cx.spawn(async move |cx| {
@@ -3149,4 +3394,23 @@ pub(crate) fn stop() {
     drop(app);
     REFRESH.with_borrow_mut(|slot| *slot = None);
     KICK.with_borrow_mut(|slot| *slot = None);
+}
+
+/// A GPUI-style key ("cmd-shift-k", "alt-left", "cmd--") as the native key simulator takes it: {key, modifiers}.
+fn native_press(spec: &str) -> serde_json::Value {
+    let (mods, key) = match spec.strip_suffix("--") {
+        Some(rest) => (rest, "-"),
+        None => spec.rsplit_once('-').unwrap_or(("", spec)),
+    };
+    let modifiers: Vec<&str> = mods
+        .split('-')
+        .filter_map(|m| match m {
+            "cmd" => Some("command"),
+            "shift" => Some("shift"),
+            "alt" | "opt" => Some("option"),
+            "ctrl" => Some("control"),
+            _ => None,
+        })
+        .collect();
+    serde_json::json!({ "key": key, "modifiers": modifiers })
 }

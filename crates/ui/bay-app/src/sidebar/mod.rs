@@ -265,7 +265,7 @@ pub fn render(
         .on_action(cx.listener(BrowserWindow::sidebar_space))
         .on_action(cx.listener(BrowserWindow::sidebar_close))
         .on_action(cx.listener(BrowserWindow::sidebar_escape))
-        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| this.swipe(event, cx)))
+        // Two fingers page between spaces in the slot around it (sidebar_swipe_area), which stays under the pointer.
         // A mouse's side buttons page between spaces here (Arc's, for mice without a trackpad).
         .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), {
             let shell = view.shell.clone();
@@ -772,10 +772,12 @@ fn footer(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     // The Library button (LibraryButton.tsx) where the Downloads button was.
+    let bounce = view.library_bounce();
     let downloads = crate::library::library_button(
         &crate::library_host::host(&view.shell),
         &view.id,
         theme,
+        bounce,
         cx,
     )
     .absolute()

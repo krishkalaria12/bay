@@ -12,7 +12,6 @@
     "test:browser-bench": "node --test scripts/benchmarks/benchmark.test.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "shaders:check": "turbo run shaders:check",
     "test": "turbo run test",
     "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",

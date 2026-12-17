@@ -20,7 +20,8 @@ if [ ! -f "$archive" ]; then
   curl -fsSL --retry 3 --max-time 120 -o "$archive" "https://github.com/gorhill/uBlock/releases/download/$version/uBlock0_$version.chromium.zip"
 fi
 echo "$sha  $archive" | sha256 -c - >&2
-unzip -q "$archive" -d "$tmp"
+# Git Bash on Windows has no unzip; scripts/windows/web-artifacts.py passes its Python as PYTHON.
+if command -v unzip >/dev/null 2>&1; then unzip -q "$archive" -d "$tmp"; else "${PYTHON:-python3}" -m zipfile -e "$archive" "$tmp"; fi
 source="$tmp/uBlock0.chromium"
 # Keep these build-time ES modules independent of the repository's package type.
 printf '{"type":"module"}\n' > "$source/package.json"

@@ -113,21 +113,21 @@ class TabBroker::Entry final : public content::WebContentsObserver {
     if (const auto& open = TabBroker::Get().page_runtime_.open_page) {
       const char* intent = nullptr;
       switch (disposition) {
-        case WindowOpenDisposition::NEW_BACKGROUND_TAB:
+        case WindowOpenDisposition::kNewBackgroundTab:
           intent = "background";
           break;
-        case WindowOpenDisposition::NEW_WINDOW:
+        case WindowOpenDisposition::kNewWindow:
           intent = "window";
           break;
-        case WindowOpenDisposition::NEW_POPUP:
+        case WindowOpenDisposition::kNewPopup:
           intent = "popup";
           break;
-        case WindowOpenDisposition::OFF_THE_RECORD:
+        case WindowOpenDisposition::kOffTheRecord:
           intent = "incognito";
           break;
-        case WindowOpenDisposition::NEW_FOREGROUND_TAB:
-        case WindowOpenDisposition::SINGLETON_TAB:
-        case WindowOpenDisposition::SWITCH_TO_TAB:
+        case WindowOpenDisposition::kNewForegroundTab:
+        case WindowOpenDisposition::kSingletonTab:
+        case WindowOpenDisposition::kSwitchToTab:
           intent = "foreground";
           break;
         default:

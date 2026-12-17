@@ -200,3 +200,23 @@ fn script_close_mutates_before_reply_without_interactive_confirmations() {
     .unwrap();
     assert!(!b.windows.contains_key(&second));
 }
+
+#[test]
+fn dock_lists_main_windows_without_private_page_details() {
+    let mut b = browser();
+    let normal = b.create_window(CreateWindow::default());
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://secret.example/".into()),
+        ..Default::default()
+    });
+    b.create_window(CreateWindow {
+        small: true,
+        ..Default::default()
+    });
+    let windows = mac::dock_windows(&b);
+    assert_eq!(windows.len(), 2);
+    assert!(windows.contains(&json!({"id":normal,"title":b.window_title(&normal)})));
+    assert!(windows.contains(&json!({"id":private,"title":"Incognito Window"})));
+    assert_eq!(b.settings.flag("dockWindowCount"), Some(false));
+}

@@ -392,7 +392,7 @@ NN_ENGINE_CALL(nn_passwords_reveal) {
                       }
                       base::DictValue result;
                       if (credential) {
-                        result.Set("password", credential->password);
+                        result.Set("password", credential->password.value());
                       } else {
                         result.Set("password", base::Value());
                       }

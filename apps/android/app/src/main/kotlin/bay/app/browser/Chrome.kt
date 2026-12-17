@@ -237,7 +237,7 @@ fun Wallpaper(id: WallpaperId, modifier: Modifier = Modifier) {
 }
 
 /**
- * Film grain over a wallpaper, as desktop Bay draws it (packages/shaders/src/webgl/grain.ts): a fixed seed, one dp a
+ * Film grain over a wallpaper, as desktop Bay draws it (bay-widgets backdrop.rs): a fixed seed, one dp a
  * cell, never moving. Each cell is white above the middle and black below, more opaque the further from it, so it shows
  * on light and dark.
  */

@@ -1,3 +1,30 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index e280fcb86..b6acbda0a 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -861,6 +861,10 @@ using plugins::ChromeContentBrowserClientPluginsPart;
+ using web_app::ChromeContentBrowserClientIsolatedWebAppsPart;
+ #endif
+ 
++namespace bay {
++void AddScriptsPagesThrottle(content::NavigationThrottleRegistry& registry);
++}
++
+ namespace {
+ 
+ const char kAIManagerUserDataKey[] = "ai_manager";
+@@ -5799,6 +5803,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+ 
+ void ChromeContentBrowserClient::CreateThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++  bay::AddScriptsPagesThrottle(registry);
++#endif
+   CreateAndAddChromeThrottlesForNavigation(registry);
+ }
+ 
+diff --git a/chrome/browser/extensions/chrome_extension_system.cc b/chrome/browser/extensions/chrome_extension_system.cc
+index 53e2ad0e8..5361dd7c6 100644
 --- a/chrome/browser/extensions/chrome_extension_system.cc
 +++ b/chrome/browser/extensions/chrome_extension_system.cc
 @@ -92,6 +92,11 @@
@@ -12,7 +39,7 @@
  namespace extensions {
  
  namespace {
-@@ -191,6 +196,8 @@
+@@ -191,6 +196,8 @@ void ChromeExtensionSystem::Shared::RegisterManagementPolicyProviders() {
          policy::features::kEnableExtensionInstallPolicyFetching));
      management_policy_->RegisterProvider(extension_install_policy_service);
    }
@@ -21,10 +48,11 @@
  }
  
  void ChromeExtensionSystem::Shared::InitInstallGates() {
-
+diff --git a/extensions/browser/unpacked_installer.cc b/extensions/browser/unpacked_installer.cc
+index 642115f8e..277e0dd72 100644
 --- a/extensions/browser/unpacked_installer.cc
 +++ b/extensions/browser/unpacked_installer.cc
-@@ -61,6 +61,10 @@
+@@ -60,6 +60,10 @@ using content::BrowserThread;
  using extensions::Extension;
  using extensions::SharedModuleInfo;
  
@@ -35,21 +63,21 @@
  namespace extensions {
  
  namespace {
-@@ -164,6 +168,13 @@
+@@ -166,6 +170,13 @@ bool UnpackedInstaller::LoadFromCommandLine(const base::FilePath& path_in,
+     return false;
+   }
  
-   if (!IsLoadingUnpackedAllowed()) {
-     ReportExtensionLoadError(kUnpackedExtensionsBlocklistedError);
-+    return false;
-+  }
-+
 +  if (std::u16string bay_error;
 +      g_bay_unpacked_path_allowed &&
 +      !g_bay_unpacked_path_allowed(path_in, extension_path_, &bay_error)) {
 +    ReportExtensionLoadError(bay_error);
-     return false;
-   }
- 
-@@ -379,6 +390,17 @@
++    return false;
++  }
++
+   std::u16string error;
+   if (!LoadExtension(mojom::ManifestLocation::kCommandLine, GetFlags(),
+                      &error)) {
+@@ -372,6 +383,17 @@ void UnpackedInstaller::GetAbsolutePathOnFileThread() {
      return;
    }
  
@@ -67,26 +95,3 @@
    extension_path_ = resolved_absolute_path;
    // Set priority explicitly to avoid unwanted task priority inheritance.
    content::GetUIThreadTaskRunner({base::TaskPriority::USER_BLOCKING})
-
---- a/chrome/browser/chrome_content_browser_client.cc
-+++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -836,6 +836,10 @@
- using web_app::ChromeContentBrowserClientIsolatedWebAppsPart;
- #endif
-
-+namespace bay {
-+void AddScriptsPagesThrottle(content::NavigationThrottleRegistry& registry);
-+}
-+
- namespace {
-
- const char kAIManagerUserDataKey[] = "ai_manager";
-@@ -5527,5 +5531,8 @@
-
- void ChromeContentBrowserClient::CreateThrottlesForNavigation(
-     content::NavigationThrottleRegistry& registry) {
-+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-+  bay::AddScriptsPagesThrottle(registry);
-+#endif
-   CreateAndAddChromeThrottlesForNavigation(registry);
- }

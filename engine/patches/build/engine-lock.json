@@ -1,10 +1,10 @@
 {
-  "chromium": "154.0.8037.58",
-  "cefBranch": "8037",
-  "cefCommit": "564dd6c4aafff558154bd3176eb5d13551db6734",
-  "depotToolsCommit": "ccecefb58648ac0a416756b0a4591ec8905a7f55",
-  "ungoogledCommit": "800d0bb5078472e4442c1fd73373172754a60939",
-  "ungoogledVersion": "154.0.8037.57-1",
+  "chromium": "158.0.8127.108",
+  "cefBranch": "8127",
+  "cefCommit": "89004482e7003e635a6178275ac8c294c1512103",
+  "depotToolsCommit": "132599ebbd8d22d1b1bd5ea703a6d3bc493edd71",
+  "ungoogledCommit": "643d2e496b5d3ba60edac287e2fd9a04c8d08dbf",
+  "ungoogledVersion": "158.0.8127.107-1",
   "platforms": {
     "win": {
       "platform": "windows",
@@ -20,9 +20,9 @@
       "runtime": "chrome-webui",
       "sysroot": {
         "useSysroot": true,
-        "revision": "52d61d4446ffebfaa3dda2cd02da4ab4876ff237853f46d273e7f9b666652e1d",
+        "revision": "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
         "revisionType": "sha256",
-        "chromiumCommit": "a654841425914cbb703a2931e07b70a83aedbafd",
+        "chromiumCommit": "5ff9b21a37fbc784561076fb23670ae4694bb605",
         "metadataFile": "build/linux/sysroot_scripts/sysroots.json",
         "metadataKey": "bullseye_amd64",
         "directory": "debian_bullseye_amd64-sysroot",

@@ -237,7 +237,7 @@ class NNDesktopContentBrowserClient : public ChromeContentBrowserClient {
       extra.SetHeader(net::HttpRequestHeaders::kUserAgent, *user_agent);
     if (frame) {
       content::devtools_instrumentation::ApplyExtraHeadersForWebSocket(
-          frame->GetGlobalId(), std::nullopt, &extra);
+          frame->GetGlobalId(), std::nullopt, url, &extra);
     }
     std::vector<network::mojom::HttpHeaderPtr> headers;
     for (net::HttpRequestHeaders::Iterator it(extra); it.GetNext();)

@@ -1252,7 +1252,10 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
                 .clone()
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| tab.title.clone());
-            copy_text(&crate::live::menus::markdown_link(&title, &tab.url), cx);
+            copy_text(
+                &bay_runtime::command_bar::markdown_link(&title, &tab.url),
+                cx,
+            );
             show(
                 cx,
                 &tab.window_id,

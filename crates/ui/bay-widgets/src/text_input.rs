@@ -56,6 +56,9 @@ actions!(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextChanged;
 
+/// An IME committed its marked text without replacing the field contents.
+pub struct CompositionCommitted;
+
 /// A multi-line field's ⌘↩ (its owner saves, as a sheet's default button).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextSubmitted;
@@ -330,6 +333,15 @@ impl TextInput {
         self.marked_range = None;
         self.reveal_cursor = true;
         cx.notify();
+    }
+
+    /// Keep the typed prefix in view even when the selected suffix is wider than the field.
+    pub fn set_completion(&mut self, typed: &str, suffix: &str, cx: &mut Context<Self>) {
+        let shown = format!("{typed}{suffix}");
+        let selected = typed.len()..shown.len();
+        self.set_text_selected(shown, selected, cx);
+        self.selection_reversed = true;
+        self.scroll_x = px(0.);
     }
 
     /// Replaces the text, all of it selected (a field that opens holding an address).
@@ -899,7 +911,9 @@ impl EntityInputHandler for TextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.marked_range = None;
+        if self.marked_range.take().is_some() {
+            cx.emit(CompositionCommitted);
+        }
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -1025,6 +1039,7 @@ impl EntityInputHandler for TextInput {
 }
 
 impl gpui::EventEmitter<TextChanged> for TextInput {}
+impl gpui::EventEmitter<CompositionCommitted> for TextInput {}
 impl gpui::EventEmitter<TextSubmitted> for TextInput {}
 
 impl Render for TextInput {

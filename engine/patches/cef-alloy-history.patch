@@ -1,14 +1,22 @@
-diff --git a/libcef/browser/alloy/browser_platform_delegate_alloy.cc b/libcef/browser/alloy/browser_platform_delegate_alloy.cc
---- a/libcef/browser/alloy/browser_platform_delegate_alloy.cc
-+++ b/libcef/browser/alloy/browser_platform_delegate_alloy.cc
-@@ -208,12 +208,7 @@ void CefBrowserPlatformDelegateAlloy::AttachHelpers(
-   // Make the tab show up in the task manager.
-   task_manager::WebContentsTags::CreateForTabContents(web_contents);
+diff --git a/libcef/browser/alloy/alloy_tab_interface.cc b/libcef/browser/alloy/alloy_tab_interface.cc
+index 5e1f5e1e9..cc29b2f60 100644
+--- a/libcef/browser/alloy/alloy_tab_interface.cc
++++ b/libcef/browser/alloy/alloy_tab_interface.cc
+@@ -6,7 +6,6 @@
+ 
+ #include "base/notreached.h"
+ #include "cef/libcef/browser/alloy/alloy_browser_host_impl.h"
+-#include "chrome/browser/history/history_tab_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/session_tab_helper_factory.h"
+ #include "chrome/browser/ui/tabs/public/tab_features.h"
+@@ -24,13 +23,9 @@ AlloyTabInterface::AlloyTabInterface(content::WebContents* contents)
+   SetSessionId(sessions::SessionTabHelper::IdForTab(contents).id());
+   tab_features_->Init(*this, GetProfile());
  
 -  // Support visited links. The HistoryTabHelper object is created in
--  // TabHelpers::AttachTabHelpers.
--  if (auto* history_tab_helper =
--          HistoryTabHelper::FromWebContents(web_contents)) {
+-  // TabFeatures::Init.
+-  if (auto* history_tab_helper = HistoryTabHelper::FromWebContents(contents)) {
 -    // Bypass the Chrome-specific check in
 -    // HistoryTabHelper::DidFinishNavigation.
 -    history_tab_helper->SetForceEligibleTabForTesting(true);
@@ -17,3 +25,5 @@ diff --git a/libcef/browser/alloy/browser_platform_delegate_alloy.cc b/libcef/br
 +  // side panels, Picture in Picture), so, as in Chrome, their navigations
 +  // aren't history. Visited links still read the profile's history.
  }
+ 
+ AlloyTabInterface::~AlloyTabInterface() = default;

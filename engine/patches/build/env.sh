@@ -1,10 +1,12 @@
 # Shared environment for the Bay CEF source build (source this file).
-export CB=~/chromium-build
+export CB="${CB:-$HOME/chromium-build}"
 export NN_REPO="${NN_REPO:-$HOME/Documents/bay}"
 export DEPOT_TOOLS_UPDATE=0
+export CHROMIUM_SRC="${CHROMIUM_SRC:-$CB/chromium_git/chromium/src}"
+export NN_SERIES_BASE="${NN_SERIES_BASE:-$CB/series-base}"
 export PATH="$CB/depot_tools:$PATH"
-export CEF_BRANCH=8037
-export CEF_CHECKOUT=564dd6c4aafff558154bd3176eb5d13551db6734
+export CEF_BRANCH=8127
+export CEF_CHECKOUT=89004482e7003e635a6178275ac8c294c1512103
 export CEF_USE_GN=1
 export CEF_ENABLE_ARM64=1
 export GN_OUT_CONFIGS=Release_GN_arm64

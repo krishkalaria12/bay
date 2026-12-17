@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -66,8 +67,10 @@ def git_bash():
 def fetch_content_blocker(repository):
     """The default filter lists and the pinned scriptlet resources, as scripts/gpui/build-app.sh gets them on macOS."""
     scripts = repository / "packages/chromium/scripts"
+    # Git Bash has no unzip; blocker-resources.sh extracts with this Python instead.
+    env = {**os.environ, "PYTHON": pathlib.Path(sys.executable).as_posix()}
     for script in ("filter-lists.sh", "blocker-resources.sh"):
-        subprocess.run([git_bash(), (scripts / script).as_posix()], cwd=repository, check=True)
+        subprocess.run([git_bash(), (scripts / script).as_posix()], cwd=repository, check=True, env=env)
 
 
 def stage_content_blocker(repository, destination):

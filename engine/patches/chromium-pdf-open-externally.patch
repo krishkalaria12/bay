@@ -1,41 +1,5 @@
---- a/chrome/common/extensions/api/pdf_viewer_private.idl
-+++ b/chrome/common/extensions/api/pdf_viewer_private.idl
-@@ -185,6 +185,14 @@ namespace pdfViewerPrivate {
- 
-     // Notifies the browser to summarize the PDF via Glic.
-     static void glicSummarize();
-+
-+    // Bay: writes `data`, the document as it is now, to a temporary file
-+    // named `fileName` and opens it in the system's PDF app (Preview on
-+    // macOS).
-+    static void openExternally(
-+        DOMString fileName,
-+        ArrayBuffer data,
-+        optional VoidCallback callback);
-   };
- 
-   interface Events {
---- a/extensions/browser/extension_function_histogram_value.h
-+++ b/extensions/browser/extension_function_histogram_value.h
-@@ -2046,6 +2046,7 @@ enum HistogramValue {
-   AUTOFILLPRIVATE_FETCHUSERDATAPROCESSINGCONSENT = 1981,
-   DEVELOPERPRIVATE_OPENREVIEWPAGE = 1982,
-   TABS_CREATESPLIT = 1983,
-+  PDFVIEWERPRIVATE_OPENEXTERNALLY = 1984,
-   // Last entry: Add new entries above, then run:
-   // tools/metrics/histograms/update_extension_histograms.py
-   ENUM_BOUNDARY
---- a/tools/typescript/definitions/pdf_viewer_private.d.ts
-+++ b/tools/typescript/definitions/pdf_viewer_private.d.ts
-@@ -113,6 +113,8 @@ declare global {
-       export function setPdfPluginAttributes(attributes: PdfPluginAttributes):
-           void;
-       export function glicSummarize(): void;
-+      export function openExternally(fileName: string, data: ArrayBuffer):
-+          Promise<void>;
-       export const onSave: ChromeEvent<(url: string) => void>;
-       // <if expr="enable_pdf_save_to_drive">
-       export const onSaveToDriveProgress:
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
+index 8d0475c1f..babdb665f 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
 +++ b/chrome/browser/extensions/api/pdf_viewer_private/BUILD.gn
 @@ -18,6 +18,7 @@ source_set("pdf_viewer_private") {
@@ -46,37 +10,8 @@
      "//chrome/browser/extensions",
      "//chrome/browser/glic",
      "//chrome/browser/pdf",
---- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
-+++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
-@@ -129,6 +129,28 @@ class PdfViewerPrivateGlicSummarizeFunction : public ExtensionFunction {
-   ResponseAction Run() override;
- };
- 
-+// Bay: opens the viewer's document in the system's PDF app.
-+class PdfViewerPrivateOpenExternallyFunction : public ExtensionFunction {
-+ public:
-+  DECLARE_EXTENSION_FUNCTION("pdfViewerPrivate.openExternally",
-+                             PDFVIEWERPRIVATE_OPENEXTERNALLY)
-+
-+  PdfViewerPrivateOpenExternallyFunction();
-+  PdfViewerPrivateOpenExternallyFunction(
-+      const PdfViewerPrivateOpenExternallyFunction&) = delete;
-+  PdfViewerPrivateOpenExternallyFunction& operator=(
-+      const PdfViewerPrivateOpenExternallyFunction&) = delete;
-+
-+ protected:
-+  ~PdfViewerPrivateOpenExternallyFunction() override;
-+
-+  // Override from ExtensionFunction:
-+  ResponseAction Run() override;
-+
-+ private:
-+  void OnOpened(bool opened);
-+};
-+
- }  // namespace extensions
- 
- #endif  // CHROME_BROWSER_EXTENSIONS_API_PDF_VIEWER_PRIVATE_PDF_VIEWER_PRIVATE_API_H_
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
+index e8db1bc26..68f867dfb 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
 +++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
 @@ -7,15 +7,23 @@
@@ -103,7 +38,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
  #include "chrome/common/chrome_features.h"
-@@ -61,6 +69,7 @@ namespace SetPdfPluginAttributes =
+@@ -64,6 +72,7 @@ namespace SetPdfPluginAttributes =
      api::pdf_viewer_private::SetPdfPluginAttributes;
  
  namespace SetPdfDocumentTitle = api::pdf_viewer_private::SetPdfDocumentTitle;
@@ -111,7 +46,7 @@
  
  // Check if the current URL is allowed based on a list of allowlisted domains.
  bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
-@@ -386,4 +395,97 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
+@@ -389,4 +398,97 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
    return RespondNow(NoArguments());
  }
  
@@ -209,9 +144,44 @@
 +}
 +
  }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
+index d7783ba7f..aadd770cf 100644
+--- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
++++ b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.h
+@@ -129,6 +129,28 @@ class PdfViewerPrivateGlicSummarizeFunction : public ExtensionFunction {
+   ResponseAction Run() override;
+ };
+ 
++// Bay: opens the viewer's document in the system's PDF app.
++class PdfViewerPrivateOpenExternallyFunction : public ExtensionFunction {
++ public:
++  DECLARE_EXTENSION_FUNCTION("pdfViewerPrivate.openExternally",
++                             PDFVIEWERPRIVATE_OPENEXTERNALLY)
++
++  PdfViewerPrivateOpenExternallyFunction();
++  PdfViewerPrivateOpenExternallyFunction(
++      const PdfViewerPrivateOpenExternallyFunction&) = delete;
++  PdfViewerPrivateOpenExternallyFunction& operator=(
++      const PdfViewerPrivateOpenExternallyFunction&) = delete;
++
++ protected:
++  ~PdfViewerPrivateOpenExternallyFunction() override;
++
++  // Override from ExtensionFunction:
++  ResponseAction Run() override;
++
++ private:
++  void OnOpened(bool opened);
++};
++
+ }  // namespace extensions
+ 
+ #endif  // CHROME_BROWSER_EXTENSIONS_API_PDF_VIEWER_PRIVATE_PDF_VIEWER_PRIVATE_API_H_
+diff --git a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
+index d4348155e..1250af5cc 100644
 --- a/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
 +++ b/chrome/browser/resources/pdf/pdf_viewer_private_proxy.ts
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,7 @@ export interface PdfViewerPrivateProxy {
    saveToDrive(saveRequestType?: SaveRequestType): void;
    // </if>
    glicSummarize(): void;
@@ -219,7 +189,7 @@
    setPdfDocumentTitle(title: string): void;
  }
  
-@@ -54,6 +55,10 @@
+@@ -54,6 +55,10 @@ export class PdfViewerPrivateProxyImpl implements PdfViewerPrivateProxy {
      chrome.pdfViewerPrivate.glicSummarize();
    }
  
@@ -230,3 +200,47 @@
    setPdfDocumentTitle(title: string): void {
      chrome.pdfViewerPrivate.setPdfDocumentTitle(title);
    }
+diff --git a/chrome/common/extensions/api/pdf_viewer_private.idl b/chrome/common/extensions/api/pdf_viewer_private.idl
+index 863815ce0..f105dea0f 100644
+--- a/chrome/common/extensions/api/pdf_viewer_private.idl
++++ b/chrome/common/extensions/api/pdf_viewer_private.idl
+@@ -185,6 +185,14 @@ namespace pdfViewerPrivate {
+ 
+     // Notifies the browser to summarize the PDF via Glic.
+     static void glicSummarize();
++
++    // Bay: writes `data`, the document as it is now, to a temporary file
++    // named `fileName` and opens it in the system's PDF app (Preview on
++    // macOS).
++    static void openExternally(
++        DOMString fileName,
++        ArrayBuffer data,
++        optional VoidCallback callback);
+   };
+ 
+   interface Events {
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index f90a2d435..d24ce9c39 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2056,6 +2056,7 @@ enum HistogramValue {
+   AUTOFILLPRIVATE_PRELOADDETAILSFORUPSERTPASS = 1991,
+   EXPERIMENTALAIDATA_GETAPCSNAPSHOT = 1992,
+   EXPERIMENTALAIDATA_GETTEXTSURROUNDINGSELECTION = 1993,
++  PDFVIEWERPRIVATE_OPENEXTERNALLY = 1994,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/tools/typescript/definitions/pdf_viewer_private.d.ts b/tools/typescript/definitions/pdf_viewer_private.d.ts
+index eaf839518..65ad94a6b 100644
+--- a/tools/typescript/definitions/pdf_viewer_private.d.ts
++++ b/tools/typescript/definitions/pdf_viewer_private.d.ts
+@@ -113,6 +113,8 @@ declare global {
+       export function setPdfPluginAttributes(attributes: PdfPluginAttributes):
+           void;
+       export function glicSummarize(): void;
++      export function openExternally(fileName: string, data: ArrayBuffer):
++          Promise<void>;
+       export const onSave: ChromeEvent<(url: string) => void>;
+       // <if expr="enable_pdf_save_to_drive">
+       export const onSaveToDriveProgress:

@@ -64,3 +64,32 @@ fn pinning_skips_whats_pinned_and_keeps_the_shown_tab() {
     assert!(pinned.contains(&"https://github.com/"));
     assert_eq!(b.active_tab_id(&w, None), shown);
 }
+
+#[test]
+fn fresh_setup_uses_sidebar_and_system_appearance_and_preserves_existing_choices() {
+    let (mut b, w) = browser();
+    let look = look_of(&b, &w);
+    assert_eq!(look.tab_layout, "sidebar");
+    assert_eq!(look.appearance, "auto");
+    assert_eq!(b.settings.str("addressBar"), Some("sidebar"));
+    assert!(b.windows[&w].sidebar_open);
+    pick_layout(&mut b, &w, "top");
+    pick_appearance(&mut b, "light");
+    let existing = look_of(&b, &w);
+    assert_eq!(existing.tab_layout, "top");
+    assert_eq!(existing.appearance, "light");
+}
+
+#[test]
+fn check_in_only_applies_when_requesting_a_new_default() {
+    assert_eq!(
+        system_picked(true, false, false, true, false, false),
+        ["Bay is your default browser", "In your Dock"]
+    );
+    assert_eq!(
+        system_picked(true, true, false, false, false, false),
+        ["Default browser with a 7-day check-in"]
+    );
+    assert!(system_picked(false, true, false, false, false, false).is_empty());
+    assert!(system_picked(true, true, true, true, true, false).is_empty());
+}
