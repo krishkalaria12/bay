@@ -13,7 +13,7 @@ pub struct SleepRequest {
 }
 
 impl Shell {
-    pub(super) fn tab_metric(&self, id: &str, action: &'static str) {
+    pub(crate) fn tab_metric(&self, id: &str, action: &'static str) {
         if self.nonprivate_tab(id).is_some() {
             crate::telemetry::record("browser_action", serde_json::json!({"action": action}));
         }

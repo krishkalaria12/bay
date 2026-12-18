@@ -1,6 +1,6 @@
 import ProjectDescription
 
-// Bay for iPhone. `tuist generate` writes Bay.xcworkspace from this file; the workspace isn't checked in.
+// Bay for iPhone and iPad. `tuist generate` writes Bay.xcworkspace from this file; the workspace isn't checked in.
 // Debug builds install as `…mobile.native` so they sit beside a Release build on a device; Release keeps the store ID.
 
 let bundleId = "in.krishkalaria.bay.mobile"
@@ -20,7 +20,7 @@ let baseSettings: SettingsDictionary = [
   "SWIFT_VERSION": "6.0",
   "SWIFT_STRICT_CONCURRENCY": "complete",
   "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
-  "TARGETED_DEVICE_FAMILY": "1",
+  "TARGETED_DEVICE_FAMILY": "1,2",
   // The core is built for Apple silicon simulators only.
   "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "x86_64",
   // UniFFI's C module, which BayCore imports and every target importing BayCore must see, and the content blocker's
@@ -49,7 +49,7 @@ let project = Project(
   targets: [
     .target(
       name: "Bay",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .app,
       bundleId: bundleId,
       deploymentTargets: deploymentTargets,
@@ -59,6 +59,10 @@ let project = Project(
         "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
         "UILaunchScreen": ["UIColorName": "", "UIImageRespectsSafeAreaInsets": true],
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight",
+        ],
         "ITSAppUsesNonExemptEncryption": false,
         // Pages: plain http in web content only (the app's own requests keep ATS), media that keeps playing in the
         // background, and what pages and the engine may ask for.
@@ -116,7 +120,7 @@ let project = Project(
     // Share to Bay: a page shared from another app opens in Bay as `bay://share?url=…`.
     .target(
       name: "BayShare",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .appExtension,
       bundleId: "$(BASE_BUNDLE_ID).share",
       deploymentTargets: deploymentTargets,
@@ -143,7 +147,7 @@ let project = Project(
     // phones keep Bay without the widget.
     .target(
       name: "BayWidgets",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .appExtension,
       bundleId: "$(BASE_BUNDLE_ID).widgets",
       deploymentTargets: .iOS("18.0"),
@@ -161,7 +165,7 @@ let project = Project(
     // every screen is built from (text, icons, glass surfaces, buttons, switches, press feedback, haptics).
     .target(
       name: "BayDesign",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .framework,
       bundleId: "\(bundleId).design",
       deploymentTargets: deploymentTargets,
@@ -172,7 +176,7 @@ let project = Project(
     // mode until it is moved to strict concurrency.
     .target(
       name: "BayEngine",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .framework,
       bundleId: "\(bundleId).engine",
       deploymentTargets: deploymentTargets,
@@ -203,7 +207,7 @@ let project = Project(
     // before the target compiles; with nothing changed in Rust it finishes in about a second.
     .target(
       name: "BayCore",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .framework,
       bundleId: "\(bundleId).core",
       deploymentTargets: deploymentTargets,
@@ -233,7 +237,7 @@ let project = Project(
     // scheme's test action on a simulator.
     .target(
       name: "BayUITests",
-      destinations: [.iPhone],
+      destinations: [.iPhone, .iPad],
       product: .uiTests,
       bundleId: "\(bundleId).uitests",
       deploymentTargets: .iOS("17.0"),

@@ -2,7 +2,9 @@
 //! windows and NNCoreWebView pages), and what they report back. Everything runs on the main thread inside Chromium's
 //! loop; the engine's and AppKit's reports are queued and handled on the next turn, so none runs inside a GPUI update.
 
+pub(crate) mod markdown;
 mod media_host;
+mod portal;
 mod resources;
 use resources::SleepRequest;
 
@@ -76,6 +78,7 @@ pub enum Inbound {
     Window(WindowEvent),
     TabStrip(serde_json::Value),
     Switcher(String),
+    Markdown(markdown::Event),
     SleepChecked {
         request: SleepRequest,
         reason: Option<String>,
@@ -423,6 +426,7 @@ pub struct Live {
     sleep_epoch: u64,
     sleep_reason: Option<&'static str>,
     observer_epoch: Option<u64>,
+    markdown_epoch: Option<u64>,
     recovery: bay_runtime::renderer::Recovery,
     document: bay_runtime::pages::DocumentEpoch,
     /// A neighbouring space's shown tab, painting while hidden.
@@ -615,6 +619,7 @@ impl Shell {
         crate::diagnostics::context(&self.store, self.lifecycle.system);
         let (pages, open) = (&self.pages, &self.open);
         let app = crate::commands::AppFacts {
+            markdown: &|id| self.live.get(id).is_some_and(Live::has_markdown),
             back_to_new_tab: &|id| pages.facts(id).leads_back(),
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
             app_dark: crate::adaptive_dark::app_dark(&self.store, cx),
@@ -1354,6 +1359,7 @@ impl Shell {
                     shell.menu_dirty = false;
                     let (pages, open) = (&shell.pages, &shell.open);
                     let app = crate::commands::AppFacts {
+                        markdown: &|id| shell.live.get(id).is_some_and(Live::has_markdown),
                         back_to_new_tab: &|id| pages.facts(id).leads_back(),
                         on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
                         app_dark: crate::adaptive_dark::app_dark(&shell.store, cx),
@@ -1477,6 +1483,7 @@ impl Shell {
                         sleep_epoch: 0,
                         sleep_reason: None,
                         observer_epoch: None,
+                        markdown_epoch: None,
                         recovery: Default::default(),
                         document: Default::default(),
                         warm: spec.warm,
@@ -1614,6 +1621,7 @@ impl Shell {
                         sleep_epoch: 0,
                         sleep_reason: None,
                         observer_epoch: None,
+                        markdown_epoch: None,
                         recovery: Default::default(),
                         document: Default::default(),
                         warm: spec.warm,
@@ -1962,6 +1970,7 @@ impl Shell {
         match event {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             Inbound::HostChanged => cx.refresh_windows(),
+            Inbound::Markdown(event) => self.markdown_event(event, cx),
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => {
                 use bay_runtime::chrome_tabs::Update;
@@ -2033,13 +2042,7 @@ impl Shell {
                     {
                         live.observer_epoch = Some(live.document.epoch());
                         live.sleep_reason = None;
-                        live.page.evaluate(
-                            &format!(
-                                "{}\npost('result','true');",
-                                bay_core::reading::ACTIVITY_OBSERVER
-                            ),
-                            |_| {},
-                        );
+                        live.observe_document(self.menu.sender());
                     }
                 }
                 let pane = pane_report(&event);
@@ -2115,6 +2118,14 @@ impl Shell {
                 crate::desktop::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
                 crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
+                if let PageEvent::LoadError {
+                    url,
+                    network_failure: true,
+                    ..
+                } = &event
+                {
+                    self.check_network_sign_in(&tab_id, url, cx);
+                }
                 let swipe = matches!(event, PageEvent::Swipe { .. });
                 if let PageEvent::Swipe {
                     phase,
@@ -2500,6 +2511,10 @@ impl Shell {
 
     /// Saves the session, then lets the quit go on: windows and pages that close from now on stay in it.
     fn quit(&mut self, cx: &mut Context<Self>) {
+        if markdown::warn_before_quit(cx) {
+            host::reply_terminate(false);
+            return;
+        }
         self.quitting = true;
         crate::easel::flush(cx);
         crate::live::flush();

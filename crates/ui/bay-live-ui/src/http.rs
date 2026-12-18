@@ -97,12 +97,17 @@ impl Http for EngineHttp {
         if !current {
             return async { Err(()) }.boxed_local();
         }
-        let spec = json!({
+        let mut spec = json!({
             "url": request.url,
             "method": request.method,
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "body": request.body,
         });
+        if self.source == "feed" {
+            spec["anonymous"] = json!(true);
+            spec["redirects"] = json!(false);
+            spec["maxResponseBytes"] = json!(bay_live::feed::MAX_BYTES);
+        }
         let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
         let token = request_cancellable(&spec.to_string(), move |answer| {
             let _ = tx.send(answer);

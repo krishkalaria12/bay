@@ -110,6 +110,8 @@ class AppModel(context: Context, barTitle: String) {
     /** Pinned homes and their current pages can differ. A duplicate address is still its own card. */
     var pinTabs by mutableStateOf(emptyMap<String, String>())
         private set
+    var tabPairs by mutableStateOf(emptyList<bay.core.TabPair>())
+        private set
     var tabGroups by mutableStateOf(emptyList<bay.core.TabGroup>())
         private set
 
@@ -339,6 +341,7 @@ class AppModel(context: Context, barTitle: String) {
         downloads = store.downloads()
         pins = store.pinnedSites(activeSpaceId)
         pinTabs = if (pins.isEmpty()) emptyMap() else store.pinTabs(activeSpaceId)
+        tabPairs = store.tabPairs(activeSpaceId)
         tabGroups = store.tabGroups(activeSpaceId)
         pinBadges = if (pins.isEmpty()) emptyMap() else store.pinBadges(activeSpaceId)
         folders = store.folders(activeSpaceId)

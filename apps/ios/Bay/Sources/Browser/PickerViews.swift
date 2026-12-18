@@ -7,9 +7,12 @@ struct PickerCard: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let mode: BrowserModel.PickMode
+  @State private var axis = 0
+  private let axes = ["x", "y", "width", "height"]
 
   var body: some View {
     let picked = browser.picked
+    let review = browser.previewRule
     let hint = mode == .hide ? strings.t("picker.hideHint") : strings.t("picker.inspectHint")
     VStack(alignment: .leading, spacing: Space.md) {
       HStack(spacing: Space.md) {
@@ -17,25 +20,56 @@ struct PickerCard: View {
           .frame(width: 40, height: 40)
           .background(BayColor.accent.opacity(0.15), in: Circle())
         VStack(alignment: .leading, spacing: 1) {
-          BayText(picked?.label ?? hint, variant: .callout, weight: .medium).lineLimit(1)
+          BayText(review.map { elementRuleLabel(rule: $0) } ?? picked?.label ?? hint, variant: .callout, weight: .medium).lineLimit(1)
             .accessibilityIdentifier(mode == .hide ? "hide-instructions" : "inspect-instructions")
-          BayText(picked.map { "\($0.tag) · \($0.width) × \($0.height)" } ?? strings.t("picker.linksClosed"), variant: .footnote, tone: .muted)
+          let info = picked.map { "\($0.tag) · \($0.width) × \($0.height)" } ?? strings.t("picker.linksClosed")
+          let status = review != nil ? strings.t(browser.previewPaused ? "picker.paused" : "picker.preview") : info
+          BayText(browser.editingLayout ? strings.t("picker.drag") : status, variant: .footnote, tone: .muted)
             .lineLimit(1)
         }
         Spacer(minLength: 0)
       }
-      HStack(spacing: Space.sm) {
-        if mode == .hide {
-          if picked != nil {
-            ToolButton(id: "hide-parent", label: strings.t("picker.parent"), icon: .up, action: browser.pickParent)
-            ToolButton(id: "hide-zap", label: strings.t("picker.hide"), primary: true, action: browser.hidePicked)
-          } else {
-            let none = browser.activeHidden.isEmpty
-            ToolButton(id: "hide-undo", label: strings.t("picker.undo"), disabled: none, action: browser.undoHide)
-            ToolButton(id: "hide-reset", label: strings.t("picker.resetSite"), disabled: none, action: browser.showHidden)
+      if mode == .hide {
+        if browser.editingLayout {
+          HStack(spacing: Space.sm) {
+            ToolButton(id: "layout-axis", label: strings.t("picker." + axes[axis])) { axis = (axis + 1) % axes.count }
+            ToolButton(id: "layout-minus", label: "−1 px") { browser.editElement(axes[axis], delta: -1) }
+            ToolButton(id: "layout-plus", label: "+1 px") { browser.editElement(axes[axis], delta: 1) }
           }
-          ToolButton(id: "hide-done", label: strings.t("picker.done"), action: browser.endPicking)
+          HStack(spacing: Space.sm) {
+            ToolButton(id: "layout-cancel", label: strings.t("save.cancel")) { browser.editElement("clear") }
+            ToolButton(id: "layout-save", label: strings.t("pageMenu.save"), primary: true) { browser.editElement("save") }
+          }
+        } else if review != nil {
+          HStack(spacing: Space.sm) {
+            ToolButton(id: "hide-back", label: strings.t("save.cancel")) { browser.editElement("clear") }
+            if browser.activeHidden.count > 1 {
+              ToolButton(id: "hide-next", label: strings.t("picker.next"), action: browser.previewNextRule)
+            }
+            ToolButton(id: "hide-restore", label: strings.t(browser.previewPaused ? "picker.remove" : "picker.restore"), primary: true, action: browser.restoreRule)
+          }
         } else {
+          let none = browser.activeHidden.isEmpty
+          HStack(spacing: Space.sm) {
+            if picked != nil {
+              ToolButton(id: "hide-parent", label: strings.t("picker.parent"), icon: .up, action: browser.pickParent)
+              ToolButton(id: "hide-zap", label: strings.t("picker.hide"), primary: true, action: browser.hidePicked)
+            } else {
+              ToolButton(id: "hide-undo", label: strings.t("picker.undo"), disabled: none && browser.elementUndo.isEmpty, action: browser.undoHide)
+              ToolButton(id: "hide-reset", label: strings.t("picker.resetSite"), disabled: none, action: browser.showHidden)
+            }
+          }
+          HStack(spacing: Space.sm) {
+            if picked != nil {
+              ToolButton(id: "layout-start", label: strings.t("picker.layout")) { axis = 0; browser.editElement("begin") }
+            } else if !none {
+              ToolButton(id: "hide-review", label: strings.t("picker.review"), action: browser.previewNextRule)
+            }
+            ToolButton(id: "hide-done", label: strings.t("picker.done"), action: browser.endPicking)
+          }
+        }
+      } else {
+        HStack(spacing: Space.sm) {
           if picked != nil {
             ToolButton(id: "inspect-parent-pick", label: strings.t("picker.parent"), icon: .up, action: browser.pickParent)
             ToolButton(id: "inspect-open", label: strings.t("picker.details"), primary: true, action: browser.inspectPicked)

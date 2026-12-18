@@ -47,6 +47,7 @@ import bay.design.Theme
 import kotlin.math.abs
 
 internal sealed interface Landing {
+    data class Edge(val right: Boolean, val beside: String) : Landing
     data class Card(val id: String) : Landing
     data class Stack(val id: String) : Landing
     data class Pin(val id: String, val essential: Boolean) : Landing
@@ -76,8 +77,16 @@ internal class TabDrop(val browser: BrowserModel, val direction: LayoutDirection
     fun update() {
         val from = source ?: return
         if (from is Landing.Card) browser.cardDragged(pointer)
-        slot = if (browser.cardDropSpace != null) null else frames.firstNotNullOfOrNull { (key, coordinates) ->
-            if (key == from || !coordinates.isAttached) return@firstNotNullOfOrNull null
+        // The temporary edge targets cover part of the grid. They win over cards and pins below.
+        val edge = if (from is Landing.Card) frames.entries.firstOrNull { (key, coords) ->
+            key is Landing.Edge && coords.isAttached && coords.boundsInWindow().contains(pointer)
+        }?.key else null
+        if (browser.cardDropSpace != null || edge != null) {
+            slot = if (browser.cardDropSpace == null && edge != null) Slot(edge) else null
+            return
+        }
+        slot = frames.firstNotNullOfOrNull { (key, coordinates) ->
+            if (key is Landing.Edge || key == from || !coordinates.isAttached) return@firstNotNullOfOrNull null
             val rect = coordinates.boundsInWindow()
             if (rect.isEmpty || !rect.contains(pointer)) return@firstNotNullOfOrNull null
             when {
@@ -138,6 +147,10 @@ internal class TabDrop(val browser: BrowserModel, val direction: LayoutDirection
             return false
         }
         val target = where?.target ?: return false
+        if (target is Landing.Edge) {
+            if (card == null || target.beside != app.activeTabId || frames[target]?.isAttached != true) return false
+            return if (target.right) browser.pairTabs(target.beside, card.id) else browser.pairTabs(card.id, target.beside)
+        }
         if (target == Landing.Unpin && pin != null) {
             return browser.unpin(pin)
         }
@@ -265,6 +278,7 @@ internal fun CardCarryOverlay(drop: TabDrop, scroll: ScrollState, viewport: Rect
     val pin = (source as? Landing.Pin)?.let { key -> app.pins.firstOrNull { it.id == key.id } }
     val url = card?.url ?: pin?.url.orEmpty()
     val title = when {
+        drop.slot?.target is Landing.Edge -> strings.t("tabPair.create")
         drop.slot?.target == Landing.Unpin -> strings.t("tabGroup.unpin")
         drop.slot?.target is Landing.Pin || drop.slot?.target is Landing.Folder || drop.slot?.target == Landing.Pinned -> strings.t("tabGroup.drop")
         drop.slot != null -> strings.t("tabGroup.group")

@@ -128,6 +128,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   private var started = false
   private var closed = false
   private var navigationQueued = false
+  private var networkAuthenticationURL: URL?
   // The app asks for the tab's page again once its view mounts (ContentCard's navigation effect): the page this view
   // was created with, or the one a transfer brought, isn't loaded twice (as NNCoreWebView loadURL:).
   private var transferredURL: String?
@@ -423,6 +424,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       "canGoBack": view.canGoBack,
       "canGoForward": view.canGoForward,
       "isLoading": view.isLoading,
+      "networkAuthentication": networkAuthenticationURL != nil && networkAuthenticationURL == view.url && !showingError,
       "themeColor": theme ?? NSNull(),
       "themeColorSource": theme == nil ? NSNull() : "meta",
     ])
@@ -804,6 +806,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     }
     // The page's ad blocking rules follow its main frame's site (paused sites get none).
     if action.targetFrame?.isMainFrame == true {
+      networkAuthenticationURL = nil
       pendingGet = action.request.httpMethod == "GET" && !action.shouldPerformDownload ? url : nil
       committedGet = nil
       WebKitContentRules.shared.apply(to: webView.configuration.userContentController, url: url)
@@ -812,6 +815,10 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+       http.statusCode == 511, http.url?.scheme == "http", pendingGet == http.url {
+      networkAuthenticationURL = http.url
+    }
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
     let attachment = disposition.hasPrefix("attachment")
     decisionHandler(!response.canShowMIMEType || (attachment && response.isForMainFrame) ? .download : .allow)

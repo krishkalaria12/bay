@@ -7,6 +7,7 @@ pub mod accounts;
 mod avatars;
 pub mod block;
 pub mod card;
+mod feeds;
 mod host;
 mod http;
 pub mod keyboard;
@@ -560,6 +561,13 @@ fn cancel_source_refreshes(source: &str) {
 /// Refreshes a folder (refreshFolder): the sources are asked, and the answers land in the state. One already
 /// refreshing is left to finish.
 pub fn refresh_folder(folder_id: &str, cx: &mut App) {
+    if read(|s| {
+        s.folders
+            .get(folder_id)
+            .is_some_and(|f| f.kind == FolderKind::Feed)
+    }) {
+        return feeds::refresh(folder_id, false, cx);
+    }
     let id = folder_id.to_owned();
     let begun = with(|m| {
         if !m.state.folders.contains_key(&id) || !m.running.insert(id.clone()) {
@@ -754,7 +762,7 @@ pub fn delete_folder(host: &Host, folder_id: &str, cx: &mut App) {
         let tabs: Vec<String> = b
             .tabs
             .values()
-            .filter(|t| t.live_item.as_ref().is_some_and(|l| l.folder_id == id))
+            .filter(|t| !t.pinned_page() && t.live_item.as_ref().is_some_and(|l| l.folder_id == id))
             .map(|t| t.id.clone())
             .collect();
         if !tabs.is_empty() {

@@ -3,6 +3,7 @@
 //! what sits on the page (Find, the link under the pointer, a crashed or blocked page, the load glow); and a link's peek
 //! over the pane it came from (linkOverlay/PeekLayer.tsx).
 
+mod portal;
 pub(crate) mod split_controls;
 pub(crate) mod split_drop;
 
@@ -473,6 +474,12 @@ fn pane(
         }
         if let Some(blocked) = &facts.blocked_page {
             body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
+        } else if facts.network_sign_in == bay_runtime::pages::NetworkSignIn::Required
+            && !facts.crashed
+            && !facts.unresponsive
+            && !loading
+        {
+            body = body.child(portal::sign_in(view, theme, tab_id));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
@@ -1498,6 +1505,18 @@ fn find_bar(
                                 // The shared field pads its text by 4 pt, AppKit's by 1.
                                 .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
                                 .child(count)
+                                .when(view.has_outline(tab_id, cx), |row| {
+                                    let browser = cx.entity();
+                                    row.child(
+                                        small("find-outline", "text.alignleft", true)
+                                            .aria_label("Page outline")
+                                            .on_click(move |_, window, cx| {
+                                                browser.update(cx, |view, cx| {
+                                                    view.show_outline(window, cx)
+                                                })
+                                            }),
+                                    )
+                                })
                                 .child(small("find-up", "chevron.up", has_matches).on_click(
                                     move |_, _, cx| {
                                         if has_matches {

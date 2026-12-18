@@ -28,7 +28,7 @@ pub struct ImportCounts {
 }
 
 /// A random id in the shape of a UUID, as the apps' own are.
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has randomness");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

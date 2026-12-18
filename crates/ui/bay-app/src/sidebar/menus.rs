@@ -960,6 +960,8 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
         item("icon", "Change Icon…", "face.smiling"),
         item("look", "Edit Theme…", "paintpalette"),
         item("overview", "All Spaces…", "square.grid.2x2"),
+        item("space-export", "Export Space…", "square.and.arrow.up"),
+        item("space-import", "Import Space…", "square.and.arrow.down"),
         MenuItem::separator(),
         item("newFolder", "New Folder", "folder.badge.plus"),
         crate::live::menus::new_folder_item(),
@@ -985,6 +987,14 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             let space_id = space.as_str();
             if !shell.read(cx).store.spaces.contains_key(space_id) {
                 return;
+            }
+            if matches!(choice.as_str(), "space-export" | "space-import") {
+                return super::portable::open(
+                    shell,
+                    window_id,
+                    (choice == "space-export").then_some(space_id),
+                    cx,
+                );
             }
             if choice == "overview" {
                 return shell.update(cx, |shell, cx| {

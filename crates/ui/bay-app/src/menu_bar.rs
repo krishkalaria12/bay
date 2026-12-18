@@ -586,6 +586,8 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 key(cmd("Reopen Closed Tab", "reopenClosedTab"), "t", CMD_SHIFT),
                 cmd("Reopen Closed Window", "reopenClosedWindow"),
                 key(cmd("Open File…", "openFile"), "o", CMD),
+                cmd("Edit Markdown File…", "editMarkdownFile"),
+                cmd("Export Markdown to Easel", "markdownToEasel"),
                 key(cmd("Join Meeting", "joinMeeting"), "j", CMD_CTRL),
                 MenuItem::separator(),
                 key(cmd("Open Command Bar", "focusCommandBar"), "l", CMD),

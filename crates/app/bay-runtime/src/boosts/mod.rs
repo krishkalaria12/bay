@@ -2,6 +2,7 @@
 
 mod css;
 pub mod editor;
+pub mod elements;
 mod import;
 pub mod picker;
 

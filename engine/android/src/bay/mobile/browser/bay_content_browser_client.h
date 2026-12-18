@@ -41,7 +41,7 @@ class BayContentBrowserClient : public content::ContentBrowserClient {
   std::string GetProduct() override;
   std::string GetUserAgent() override;
   blink::UserAgentMetadata GetUserAgentMetadata() override;
-  bool ConfigureNetworkContextParams(content::BrowserContext* context,
+  void ConfigureNetworkContextParams(content::BrowserContext* context,
                                      bool in_memory,
                                      const base::FilePath& relative_partition_path,
                                      network::mojom::NetworkContextParams* network_context_params,

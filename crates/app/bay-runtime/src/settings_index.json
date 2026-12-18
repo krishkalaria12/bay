@@ -78,6 +78,12 @@
     "words": "spelling spell check dictionary languages typos"
   },
   {
+    "id": "general.preferences",
+    "pane": "general",
+    "title": "Transfer preferences",
+    "words": "export import settings shortcuts appearance search privacy blocking"
+  },
+  {
     "id": "general.importBrowser",
     "pane": "general",
     "title": "Import from another browser",

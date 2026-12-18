@@ -8,6 +8,7 @@ mod install;
 mod menus;
 pub mod overlays;
 mod pages;
+pub mod search;
 pub mod side_panel;
 pub mod toolbar;
 
@@ -160,6 +161,7 @@ struct ExtensionsState {
     host: Host,
     sender: UnboundedSender<Msg>,
     pub lists: Lists,
+    action_revision: u64,
     /// The action states by tab page (browser id), and what each window's buttons last showed.
     pub actions: HashMap<i64, HashMap<String, ActionState>>,
     pub held: HashMap<(String, String), ActionState>,
@@ -299,6 +301,7 @@ pub fn start(host: Host, cx: &mut App) {
         host: host.clone(),
         sender,
         lists: Lists::new(),
+        action_revision: 0,
         actions: HashMap::new(),
         held: HashMap::new(),
         popup: None,
@@ -378,7 +381,7 @@ fn polling(s: &ExtensionsState, b: &Browser) -> bool {
             .as_ref()
             .filter(|p| p.window_id == *w)
             .map(|p| p.extension_id.as_str());
-        !model::action_ids(&model::window_extensions(&s.lists, b, w), open).is_empty()
+        !polled_actions(b, w, &model::window_extensions(&s.lists, b, w), open).is_empty()
     })
 }
 
@@ -701,6 +704,9 @@ fn listed(profile: &str, changed: bool, answer: Option<String>, period: Option<u
         s.service
             .listed(profile, previous.as_deref(), &list, changed, now);
         let differs = previous.as_ref() != Some(&list);
+        if differs {
+            s.action_revision += 1;
+        }
         MENU_LISTS.with_borrow_mut(|l| l.insert(profile.to_owned(), list.clone()));
         s.lists.insert(profile.to_owned(), list);
         differs
@@ -754,6 +760,7 @@ fn patch(cx: &mut App, profile: &str, id: &str, change: impl FnOnce(&mut Extensi
             .and_then(|l| l.iter_mut().find(|x| x.id == id))
         {
             change(x);
+            s.action_revision += 1;
         }
     });
     cx.refresh_windows();
@@ -814,6 +821,7 @@ pub fn remove(profile: &str, ext: &Extension, confirmed: bool, cx: &mut App) {
         }
         s.panels.close_of(&ext.id);
     });
+    patch(cx, profile, &ext.id, |x| x.enabled = false);
     send_change("uninstall", profile, json!({ "id": ext.id }), cx);
     cx.refresh_windows();
 }
@@ -865,6 +873,27 @@ fn engines(profile: &str, answer: Option<String>, cx: &mut App) {
 
 // MARK: Action states (actions.ts)
 
+// Include unpinned actions in the existing poll only while the palette can display them.
+fn polled_actions(
+    b: &Browser,
+    window: &str,
+    shown: &[&Extension],
+    popup: Option<&str>,
+) -> Vec<String> {
+    if b.window_ui
+        .get(window)
+        .is_some_and(|ui| ui.panel.open && ui.panel.mode.as_deref() != Some("searchTabs"))
+    {
+        shown
+            .iter()
+            .filter(|ext| ext.has_action != Some(false))
+            .map(|ext| ext.id.clone())
+            .collect()
+    } else {
+        model::action_ids(shown, popup)
+    }
+}
+
 /// The toolbar's action states for each window's active tab, asked of the engine at once (it answers in the call).
 pub fn refresh_actions(cx: &mut App) {
     let Some(s) = state(cx) else {
@@ -883,7 +912,7 @@ pub fn refresh_actions(cx: &mut App) {
             .as_ref()
             .filter(|(w, _)| w == window_id)
             .map(|(_, e)| e.as_str());
-        let ids = model::action_ids(&shown, open);
+        let ids = polled_actions(b, window_id, &shown, open);
         let browser_id = b
             .active_tab_id(window_id, None)
             .map_or(0, |t| host.browser_id(&t, cx));
@@ -893,11 +922,7 @@ pub fn refresh_actions(cx: &mut App) {
     }
     let answers: Vec<(i64, HashMap<String, ActionState>)> = asked
         .into_iter()
-        .filter_map(|(browser_id, ids)| {
-            let answer: Value =
-                serde_json::from_str(&engine::action_states(browser_id, &ids)?).ok()?;
-            Some((browser_id, model::parse_action_states(&answer)))
-        })
+        .filter_map(|(browser_id, ids)| Some((browser_id, search::states(browser_id, &ids)?)))
         .collect();
     let pages: HashSet<i64> = b.tabs.keys().map(|id| host.browser_id(id, cx)).collect();
     let changed = with(cx, |s| {
@@ -906,6 +931,7 @@ pub fn refresh_actions(cx: &mut App) {
         for (browser_id, states) in answers {
             if s.actions.get(&browser_id) != Some(&states) {
                 s.actions.insert(browser_id, states);
+                s.action_revision += 1;
                 changed = true;
             }
         }

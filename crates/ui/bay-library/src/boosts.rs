@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::BoostPages;
 use crate::Host;
 
+mod elements;
 mod view;
 
 #[derive(Default)]
@@ -34,6 +35,8 @@ struct Editor {
     dirty_script: bool,
     picking: Option<String>,
     picker_id: String,
+    review: Option<(String, Option<bool>)>,
+    element_undo: Vec<elements::Batch>,
     wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
@@ -195,6 +198,7 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
                 && m.get(&token) != Some(&fingerprint)
             {
                 host.apply_style(tab, &style);
+                elements::apply(host, tab, host.browser().shown_address(tab), cx);
                 m.insert(token, fingerprint);
             }
         }
@@ -238,13 +242,16 @@ pub fn page_event(host: &dyn BoostPages, tab: &str, name: &str, payload: &Value,
     if name != "navigation" {
         return;
     }
+    let url = payload["url"]
+        .as_str()
+        .unwrap_or_else(|| host.browser().shown_address(tab));
+    if payload["isLoading"] == false {
+        elements::apply(host, tab, url, cx);
+    }
     let Some(editor) = editor_on(tab, cx) else {
         return;
     };
     let e = editor.read(cx);
-    let url = payload["url"]
-        .as_str()
-        .unwrap_or_else(|| host.browser().shown_address(tab));
     let valid =
         crate::library::state(cx).is_some_and(|s| model::editor_matches(&s.boosts.0, &e.id, url));
     let window = e.window.clone();
@@ -253,6 +260,7 @@ pub fn page_event(host: &dyn BoostPages, tab: &str, name: &str, payload: &Value,
     } else if payload["isLoading"] == true {
         editor.update(cx, |e, cx| {
             e.picking = None;
+            e.review = None;
             e.picker_id = crate::easel::fresh_id();
             cx.notify();
         });
@@ -291,13 +299,8 @@ pub fn page_message(host: &dyn BoostPages, tab: &str, payload: &Value, cx: &mut 
             };
             let Some(b) = boost(&e.id, cx) else { return };
             match e.picking.as_deref() {
-                Some("zap") => {
-                    let mut zaps = b.zaps;
-                    if !zaps.contains(&selector) {
-                        zaps.push(selector);
-                    }
-                    patch(&e.id, json!({"zaps":zaps}), cx);
-                }
+                Some("zap") => e.picked_elements(host, &b, &data, false, cx),
+                Some("layout") => e.picked_elements(host, &b, &data, true, cx),
                 Some("focus") => {
                     patch(&e.id, json!({"focus":[selector]}), cx);
                     e.picking = None;
@@ -307,6 +310,10 @@ pub fn page_message(host: &dyn BoostPages, tab: &str, payload: &Value, cx: &mut 
                     e.picking = None;
                 }
                 _ => {}
+            }
+        } else if data["type"] == "preview" {
+            if let Some((_, shown)) = &mut e.review {
+                *shown = data["shown"].as_bool();
             }
         } else if data["type"] == "done" || data["type"] == "cancel" {
             e.picking = None;
@@ -505,6 +512,8 @@ impl Editor {
             dirty_script: false,
             picking: None,
             picker_id: String::new(),
+            review: None,
+            element_undo: Vec::new(),
             wheel_bounds: Rc::new(Cell::new(None)),
         }
     }
@@ -513,6 +522,7 @@ impl Editor {
         if !self.valid(cx) {
             return;
         }
+        self.review = None;
         self.picking = if self.picking.as_deref() == Some(mode) {
             None
         } else {

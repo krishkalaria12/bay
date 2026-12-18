@@ -927,6 +927,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bay-adblock",
+ "bay-live",
  "bay-sync",
  "bay-sync-protocol",
  "bay-telemetry",
@@ -1114,8 +1115,12 @@ dependencies = [
  "chrono",
  "futures",
  "getrandom 0.4.3",
+ "hex",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "url",
 ]
 
 [[package]]
@@ -1229,6 +1234,8 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "sysinfo",
+ "windows 0.62.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

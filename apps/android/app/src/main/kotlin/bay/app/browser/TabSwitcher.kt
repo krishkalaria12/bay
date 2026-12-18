@@ -186,6 +186,12 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
     val drop = remember(app.activeSpaceId, direction) { TabDrop(browser, direction) }
     val grouped = remember(app.tabGroups) { app.tabGroups.flatMap { group -> group.tabIds.map { it to group } }.toMap() }
     val selectable = tabs.filter { it.organizable }.map { it.id }
+    // Stacks keep their own cards and selection mode exposes both members for individual edits.
+    val pairs = remember(app.tabPairs, grouped, selectable, selecting) {
+        if (selecting) emptyMap() else app.tabPairs.filter { pair ->
+            pair.leftId in selectable && pair.rightId in selectable && pair.leftId !in grouped && pair.rightId !in grouped
+        }.flatMap { listOf(it.leftId to it, it.rightId to it) }.toMap()
+    }
     val draggingRegular = (drop.source as? Landing.Card)?.let { source -> source.id in selectable } == true
     DisposableEffect(drop) {
         onDispose {
@@ -421,6 +427,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                         ))
                     }
                 }
+                if (!selecting && browser.activeTab?.private == false) FeedFolders(browser, strings)
                 if (drop.source is Landing.Pin || (draggingRegular && rows.isEmpty() && app.folders.isEmpty())) {
                     val unpin = drop.source is Landing.Pin
                     Box(
@@ -472,6 +479,14 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                         maxItemsInEachRow = COLUMNS,
                     ) {
                         tabs.forEachIndexed { index, tab ->
+                            val pair = pairs[tab.id]
+                            if (pair != null) {
+                                if (tab.id == pair.leftId) key("pair", pair.leftId) {
+                                    PairCard(browser, strings, pair, cardWidth, cardWidth * CARD_RATIO,
+                                        Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }))
+                                }
+                                return@forEachIndexed
+                            }
                             val group = grouped[tab.id]
                             if (group != null && group.tabIds.first() == tab.id) {
                                 key("group", group.id) {
@@ -492,6 +507,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                     }
                 }
             }
+            PairDropEdges(drop, strings)
             CardCarryOverlay(drop, scroll, window, clearOfBar, strings)
         }
     }

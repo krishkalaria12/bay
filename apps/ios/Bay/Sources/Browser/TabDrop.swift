@@ -3,6 +3,7 @@ import BayDesign
 import SwiftUI
 
 enum TabTarget: Hashable {
+  case pair(right: Bool, beside: String)
   case top, folder(String), pin(String), group(String), card(String)
 }
 
@@ -90,7 +91,11 @@ final class TabDrop: ObservableObject {
 
   private func updateTarget() {
     guard let source, let finger else { return }
-    let entry = frames.first { key, rect in
+    let edge = frames.first { key, rect in
+      if case .pair = key { return rect.contains(finger) }
+      return false
+    }
+    let entry = edge ?? frames.first { key, rect in
       key != .card(source) && rect.contains(finger)
     }
     let below = entry.map { finger.y >= $0.value.midY } ?? false
@@ -116,6 +121,9 @@ final class TabDrop: ObservableObject {
     guard source == tab.id, let target else { return }
     let app = browser.app
     switch target {
+    case .pair(let right, let beside):
+      guard app.activeTabId == beside else { return }
+      browser.pairTabs(right ? beside : tab.id, right ? tab.id : beside)
     case .top:
       let first = app.pins.first { $0.kind == .row && $0.folderId == nil }
       browser.pinCards([tab.id], beside: first?.id, dropped: true)
@@ -141,14 +149,23 @@ final class TabDrop: ObservableObject {
 
 struct TabGridItem: Identifiable {
   let id: String
+  var pair: TabPair?
   var group: TabGroup?
   var tab: BrowserTab?
   var index = 0
 
-  static func items(_ tabs: [BrowserTab], groups: [TabGroup]) -> [TabGridItem] {
+  static func items(_ tabs: [BrowserTab], groups: [TabGroup], pairs: [TabPair]) -> [TabGridItem] {
     let stacks = Dictionary(uniqueKeysWithValues: groups.flatMap { group in group.tabIds.map { ($0, group) } })
+    let ids = Set(tabs.map(\.id))
+    let joined = pairs.filter { pair in
+      [pair.leftId, pair.rightId].allSatisfy { ids.contains($0) && stacks[$0] == nil }
+    }
     var result: [TabGridItem] = []
     for (index, tab) in tabs.enumerated() {
+      if let pair = joined.first(where: { $0.contains(tab.id) }) {
+        if tab.id == pair.leftId { result.append(TabGridItem(id: "pair-" + pair.leftId, pair: pair)) }
+        continue
+      }
       let group = stacks[tab.id]
       if let group {
         if tab.id == group.tabIds.first { result.append(TabGridItem(id: "stack-" + group.id, group: group)) }

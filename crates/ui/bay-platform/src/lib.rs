@@ -47,6 +47,7 @@ pub mod menu_bar;
 pub mod menus;
 pub mod net;
 pub mod notifications;
+pub mod portal;
 pub mod privacy;
 pub mod prompts;
 pub mod services;
@@ -163,6 +164,7 @@ pub fn recover_failed_page_mount(page: &shell::PageView, recover: bool) {
 /// Auxiliary windows share the hosted native backend without entering browser session state.
 #[derive(Clone, Copy)]
 pub enum AuxiliaryWindowKind {
+    Document,
     Settings,
     Import,
 }

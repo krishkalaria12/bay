@@ -45,6 +45,7 @@ final class AppModel: ObservableObject {
   /// The space's pinned pages: Essentials and rows.
   @Published private(set) var pinBadges: [String: PinBadge] = [:]
   @Published private(set) var pins: [PinnedSite] = []
+  private(set) var tabPairs: [TabPair] = []
   private(set) var tabGroups: [TabGroup] = []
   private(set) var pinTabs: [String: String] = [:]
   /// The space's folders of pinned rows.
@@ -279,6 +280,7 @@ final class AppModel: ObservableObject {
     blocker?.follow(preferences)
     downloads = store.downloads()
     pins = store.pinnedSites(spaceId: activeSpaceId)
+    tabPairs = store.tabPairs(spaceId: activeSpaceId)
     tabGroups = store.tabGroups(spaceId: activeSpaceId)
     pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
     pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)

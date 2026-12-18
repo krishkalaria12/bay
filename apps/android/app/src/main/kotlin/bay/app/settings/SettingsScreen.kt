@@ -253,6 +253,9 @@ private fun PageView(settings: SettingsModel, view: SettingsPageView) {
             view.blurb?.let { BayText(it, Modifier.padding(horizontal = Space.xl), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, textAlign = TextAlign.Center) }
         }
         view.sections.forEach { section -> SettingsSectionView(section, settings.focus, position) { row -> tap(settings, row) } }
+        if (view.page == bay.core.SettingsPage.GENERAL) {
+            Box(position.row("preferences")) { PreferenceTransfer(settings) }
+        }
         if (view.drawn) DrawnBody(settings, view.page)
     }
 }

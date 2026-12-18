@@ -1,6 +1,11 @@
 package bay.app
 
 import android.content.ComponentCallbacks2
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.isDisplayed
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -10,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import bay.app.browser.BrowserModel
 import bay.app.browser.Overlay
+import bay.app.browser.pairTabs
 import bay.engine.BayEngineView
 import bay.engine.RendererState
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +56,70 @@ class TabLifecycleTest {
 
     private fun script(view: BayEngineView, source: String) = runBlocking {
         withTimeout(5_000) { withContext(Dispatchers.Main) { view.evaluate(source) } }
+    }
+
+    @Test fun outlineNavigatesRepeatedNestedHeadings() = fixture { browser, _ ->
+        val view = rule.runOnUiThread { browser.view(checkNotNull(browser.activeTab)) }
+        script(view, """
+            document.body.insertAdjacentHTML('beforeend', '<h2>Topic</h2><p style="height:160vh">Before</p>' +
+                '<h3>Topic</h3><p style="height:120vh">After</p>');
+            return true;
+        """.trimIndent())
+        val visible = "const r = document.querySelector('h3').getBoundingClientRect(); return r.top >= -1 && r.bottom < innerHeight;"
+        assertEquals("false", script(view, visible))
+        rule.onNodeWithTag("bar-more").performClick()
+        rule.waitUntil(10_000) { rule.onNodeWithTag("page-outline").isDisplayed() }
+        rule.onNodeWithTag("page-outline").performScrollTo().performClick()
+        rule.onNodeWithTag("outline-2").assertTextEquals("Topic (2)").performClick()
+        rule.waitUntil(10_000) { script(view, visible) == "true" }
+    }
+
+    @Test fun pairHandsOffOneSurfaceAndUndoPreservesTheOtherPage() = fixture { browser, origin ->
+        val config = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration
+        assumeTrue(config.smallestScreenWidthDp >= 600 && config.screenWidthDp >= 640)
+        fun surfaces(view: View): Int = when (view) {
+            is SurfaceView -> if (view.isShown && view.holder.surface.isValid) 1 else 0
+            is ViewGroup -> (0 until view.childCount).sumOf { surfaces(view.getChildAt(it)) }
+            else -> 0
+        }
+        fun focused(id: String) {
+            await {
+                val live = browser.view(checkNotNull(browser.activeTab))
+                browser.app.activeTabId == id && !browser.activeNavigation.isLoading &&
+                    live.isActive && surfaces(live) == 1 && surfaces(live.rootView) == 1
+            }
+            val live = rule.runOnUiThread { browser.view(checkNotNull(browser.activeTab)) }
+            // A connected SurfaceView can still be blank. The bottom of the fixture must draw coral.
+            rule.waitUntil(10_000) {
+                runBlocking {
+                    withTimeout(5_000) {
+                        withContext(Dispatchers.Main) {
+                            live.edgeColors()?.second?.let { (r, g, b) -> r > 220 && g in 100.0..160.0 && b < 110 } == true
+                        }
+                    }
+                }
+            }
+        }
+        rule.runOnUiThread { assertTrue(browser.pairTabs("bay-1", "bay-4")) }
+        focused("bay-4")
+        rule.onNodeWithTag("tab-pair-preview").performClick()
+        focused("bay-1")
+        val survivor = rule.runOnUiThread { browser.view(checkNotNull(browser.activeTab)) }
+        await { browser.activeNavigation.url == "$origin/1" && !browser.activeNavigation.isLoading }
+        script(survivor, "window.kept = true; return true")
+        rule.onNodeWithTag("tab-pair-focus-bay-4").performClick()
+        focused("bay-4")
+        rule.runOnUiThread { browser.navigate(browser.app.activeTabId, "$origin/right") }
+        await { browser.activeNavigation.canGoBack && !browser.activeNavigation.isLoading }
+        rule.runOnUiThread { browser.goBack() }
+        await { browser.activeNavigation.url == "$origin/4" }
+        rule.onNodeWithTag("tab-pair-close-bay-4").performClick()
+        focused("bay-1")
+        rule.onNodeWithTag("toast-action").performClick()
+        focused("bay-4")
+        rule.onNodeWithTag("tab-pair-preview").performClick()
+        focused("bay-1")
+        assertEquals("true", script(survivor, "return window.kept === true && location.pathname === '/1'"))
     }
 
     @Suppress("DEPRECATION")

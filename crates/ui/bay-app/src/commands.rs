@@ -106,6 +106,8 @@ const RUNS: &[&str] = &[
     "showSpaceOverview",
     "changeTabIcon",
     "openFile",
+    "editMarkdownFile",
+    "markdownToEasel",
     "showHistory",
     "manageBookmarks",
     "bookmarkPage",
@@ -179,6 +181,12 @@ pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::
 fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) {
     let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
     let (command, arg) = split(id);
+    if matches!(command, "closeTab" | "closeWindow")
+        && owner.is_none()
+        && crate::app::markdown::close_active_editor(cx)
+    {
+        return;
+    }
     if !crate::platform::capabilities::command(command) {
         return;
     }
@@ -767,6 +775,8 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 icon_menu(shell, &window_id, &t.id);
             }
         }
+        "editMarkdownFile" => crate::app::markdown::edit_file(shell, &window_id, cx),
+        "markdownToEasel" => shell.export_markdown(&window_id),
         "openFile" => {
             let space = tab.as_ref().map(|t| t.space_id.clone());
             let parent = crate::platform::services::ServiceParent::capture(cx, Some(&window_id));
@@ -858,6 +868,7 @@ fn space_after(b: &Browser, window_id: &str, delta: isize) -> Option<String> {
 /// Every bar command's state: the ones this build doesn't run are off, the rest follow the window and its tab.
 /// What the bar's states need from the app beyond the store.
 pub struct AppFacts<'a> {
+    pub markdown: &'a dyn Fn(&str) -> bool,
     /// Whether a tab's page was opened from a New Tab page, so Back can show it again.
     pub back_to_new_tab: &'a dyn Fn(&str) -> bool,
     /// Whether a window floats above the others (Keep Window on Top).
@@ -916,6 +927,8 @@ fn states_in(
         let enabled = runs(command)
             && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
             && match command {
+                "markdownToEasel" => main && tab.is_some_and(|t| (app.markdown)(&t.id)),
+                "editMarkdownFile" => window.is_some(),
                 "splitActions" => tab.is_some() && !small,
                 "focusNextPane" | "focusPreviousPane" | "removeFromSplit" => {
                     tab.is_some_and(|t| b.split_of(&t.id).is_some())

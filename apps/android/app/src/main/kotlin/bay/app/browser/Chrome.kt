@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -961,9 +962,11 @@ internal fun RendererCover(browser: BrowserModel, strings: Strings, renderer: ba
 
 /** A page that failed to load, in plain words, and a way to try again. */
 @Composable
-fun PageError(message: String, strings: Strings, retry: () -> Unit, modifier: Modifier = Modifier) {
+fun PageError(failure: PageFailure, strings: Strings, retry: () -> Unit, modifier: Modifier, signIn: () -> Unit) {
+    val message = failure.message
+    val portal = needsNetworkSignIn(failure)
     val id = pageErrorId(message)
-    val key = when (id) {
+    val key = if (portal) "portal" else when (id) {
         PageErrorId.OFFLINE -> "offline"
         PageErrorId.NOT_FOUND -> "notFound"
         PageErrorId.TIMEOUT -> "timeout"
@@ -972,13 +975,15 @@ fun PageError(message: String, strings: Strings, retry: () -> Unit, modifier: Mo
         PageErrorId.UNKNOWN -> "unknown"
     }
     Column(
-        modifier.fillMaxSize().background(Theme.colors.background).padding(Space.xl).testTag("page-error"),
+        modifier.fillMaxSize().background(Theme.colors.background).testTag("page-error")
+            .verticalScroll(rememberScrollState()).padding(Space.xl),
         verticalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BayIconView(if (describePageError(message).kind == PageErrorKind.OFFLINE) BayIcon.OFFLINE else BayIcon.ERROR, size = 40.dp, color = Theme.colors.muted)
         BayText(strings.t("pageError.$key.title"), variant = TextVariant.HEADLINE, textAlign = TextAlign.Center)
-        BayText(if (id == PageErrorId.UNKNOWN) message else strings.t("pageError.$key.detail"), variant = TextVariant.CALLOUT, tone = TextTone.MUTED, textAlign = TextAlign.Center)
+        BayText(if (!portal && id == PageErrorId.UNKNOWN) message else strings.t("pageError.$key.detail"), variant = TextVariant.CALLOUT, tone = TextTone.MUTED, textAlign = TextAlign.Center)
+        if (portal) PillButton(strings.t("pageError.portal.settings"), Modifier.testTag("page-error-sign-in"), onClick = signIn)
         PillButton(strings.t("pageError.tryAgain"), Modifier.testTag("page-error-retry"), onClick = retry)
     }
 }

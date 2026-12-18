@@ -17,6 +17,7 @@ pub mod js;
 pub mod lifecycle;
 pub mod logins;
 pub mod onboarding;
+pub mod portable_space;
 pub mod reading;
 pub mod settings;
 pub mod shared_collection;

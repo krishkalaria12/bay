@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +80,27 @@ private const val ZOOM_MAX = 200
  * and the page's zoom; Bookmarks, History, Downloads and Settings.
  */
 @Composable
+private fun rememberPageOutline(browser: BrowserModel, visible: Boolean): BrowserModel.Outline? {
+    if (!visible) return null
+    var outline by remember(browser.activeTab?.id, browser.activeUrl, browser.readerTab, browser.activeNavigation.isLoading) {
+        mutableStateOf<BrowserModel.Outline?>(null)
+    }
+    LaunchedEffect(browser.activeTab?.id, browser.activeUrl, browser.readerTab, browser.activeNavigation.isLoading) {
+        outline = browser.pageOutline()
+    }
+    return outline
+}
+
+@Composable
+private fun HeadingRows(browser: BrowserModel, outline: BrowserModel.Outline) {
+    outline.rows.forEachIndexed { index, row ->
+        ActionRow(row.label, "outline-$index", inset = Space.lg + Space.md * row.depth) {
+            browser.jumpToHeading(outline, index)
+        }
+    }
+}
+
+@Composable
 fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettings: () -> Unit) {
     var tools by remember { mutableStateOf(false) }
     LaunchedEffect(visible) { if (visible) tools = false }
@@ -86,6 +109,15 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
     fun act(action: () -> Unit): () -> Unit = {
         close()
         action()
+    }
+    val outline = rememberPageOutline(browser, visible)
+    var showingOutline by remember(visible) { mutableStateOf(false) }
+    if (showingOutline && outline != null) {
+        val title = strings.t("pageMenu.outline")
+        PanelSheet(visible, title, "outline-sheet", strings.sheetWords(title), onClose = close, onBack = { showingOutline = false }, maxFraction = MENU_FRACTION) {
+            RowGroup { HeadingRows(browser, outline) }
+        }
+        return
     }
     if (tools) {
         val title = strings.t("pageMenu.tools")
@@ -135,9 +167,14 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
                 RowDivider()
                 val languages = bay.core.locales().let { all -> all.filter { it.id == strings.locale } + all.filter { it.id != strings.locale } }
                 ListRow(
-                    strings.t("pageMenu.translatePage"), "page-translate", BayIcon.TRANSLATE, act(browser::translate),
+                    strings.t(if (browser.translations[app.activeTabId]?.running == true) "translation.original" else "pageMenu.translatePage"),
+                    "page-translate", BayIcon.TRANSLATE, act(browser::translate),
                     languages.map { language -> Choice(language.name, onPick = act { browser.translate(language.id) }) },
                 )
+                if (outline != null) {
+                    RowDivider()
+                    ActionRow(strings.t("pageMenu.outline"), "page-outline", icon = BayIcon.FILE, chevron = true) { showingOutline = true }
+                }
                 RowDivider()
                 ZoomRow(strings, browser.pageZoom, browser::setZoom)
                 if (browser.activeTab?.private != true) {
@@ -484,14 +521,22 @@ private fun FindOptions(browser: BrowserModel, find: FindState, strings: Strings
             contentAlignment = Alignment.Center,
         ) { BayIconView(BayIcon.TUNE, size = 22.dp, color = if (active) Theme.colors.accent else Theme.colors.muted) }
         if (open) {
-            val lift = with(androidx.compose.ui.platform.LocalDensity.current) { 112.dp.roundToPx() }
+            val outline = rememberPageOutline(browser, true)
+            var sections by remember { mutableStateOf(false) }
+            val height = if (sections) 300.dp else if (outline != null) 160.dp else 112.dp
+            val lift = with(androidx.compose.ui.platform.LocalDensity.current) { height.roundToPx() }
             androidx.compose.ui.window.Popup(
                 alignment = Alignment.TopStart,
                 offset = androidx.compose.ui.unit.IntOffset(0, -lift),
                 onDismissRequest = { open = false },
                 properties = androidx.compose.ui.window.PopupProperties(focusable = true),
             ) {
-                Column(Modifier.width(220.dp).baySurface(Radius.card).padding(vertical = Space.xs)) {
+                Column(Modifier.width(if (sections) 300.dp else 220.dp).heightIn(max = 300.dp).baySurface(Radius.card)
+                    .verticalScroll(rememberScrollState()).padding(vertical = Space.xs)) {
+                    if (sections && outline != null) {
+                        HeadingRows(browser, outline)
+                        return@Column
+                    }
                     FindOption("find-match-case", strings.t("find.matchCase"), find.matchCase) {
                         open = false
                         browser.findOptions(!find.matchCase, find.wholeWords)
@@ -499,6 +544,9 @@ private fun FindOptions(browser: BrowserModel, find: FindState, strings: Strings
                     FindOption("find-whole-words", strings.t("find.wholeWords"), find.wholeWords) {
                         open = false
                         browser.findOptions(find.matchCase, !find.wholeWords)
+                    }
+                    if (outline != null) {
+                        FindOption("find-outline", strings.t("pageMenu.outline"), false) { sections = true }
                     }
                 }
             }

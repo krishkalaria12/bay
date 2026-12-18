@@ -100,6 +100,11 @@ internal fun TabToolsPanel(browser: BrowserModel, strings: Strings) {
             }
             when (task.tool) {
                 TabTool.ACTIONS -> RowGroup {
+                    if (ids.size == 2 && widePairs() && browser.canPair(ids[0], ids[1])) {
+                        ActionRow(strings.t("tabPair.create"), "tab-pair-create", BayIcon.UNFOLD) {
+                            browser.pairTabs(ids[0], ids[1])
+                        }
+                    }
                     if (ids.size == 1 && group == null) TabLifeActions(browser.lifecycle, strings, ids.single())
                     if (group == null) {
                         ActionRow(strings.t("tabGroup.group"), "tab-selection-group", BayIcon.TABS, chevron = true) { show(TabTool.GROUP) }

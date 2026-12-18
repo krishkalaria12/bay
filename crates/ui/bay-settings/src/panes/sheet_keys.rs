@@ -36,7 +36,10 @@ pub fn on_key(
             .any(|f| focused(f, window, cx))
     });
     let privacy = privacy::keyboard_field(view, window, cx);
-    let handled = if engine {
+    let handled = if escape && matches!(view.data.sheet, Some(Sheet::Preferences(_))) {
+        view.data.sheet = None;
+        true
+    } else if engine {
         if enter {
             view.save_engine(cx);
         } else {

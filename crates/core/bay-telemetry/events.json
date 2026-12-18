@@ -34,7 +34,7 @@
     },
     "browser_action": {
       "group": "Usage",
-      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections.",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, and imports and exports of Spaces and preferences.",
       "fields": {
         "action": [
           "find_case",
@@ -42,6 +42,7 @@
           "find_both",
           "find_default",
           "reading_resumed",
+          "outline_jump",
           "repair_reload",
           "repair_blocker",
           "repair_boost",
@@ -84,13 +85,26 @@
           "renderer_recovered",
           "renderer_stopped",
           "background_load",
-          "scroll_corrected"
+          "scroll_corrected",
+          "tab_paired",
+          "network_sign_in",
+          "translation_applied",
+          "translation_web",
+          "markdown_opened",
+          "addon_search_invoked",
+          "pr_status_selected",
+          "preferences_imported",
+          "preferences_exported",
+          "element_hidden",
+          "element_layout",
+          "space_export",
+          "space_import"
         ]
       }
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -165,6 +179,7 @@
         "engine_process_gone": "number",
         "folders_created": "number",
         "live_folders_opened": "number",
+        "feeds_subscribed": "number",
         "boosts_opened": "number",
         "extension_install_failed": "number",
         "translations_failed": "number",

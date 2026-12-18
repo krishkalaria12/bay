@@ -228,8 +228,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             LaunchedEffect(slide) {
                 slide.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 380f))
             }
-            PagesHost(
-                browser, shown && !behind && browser.lifecycle.renderer == null,
+            PairPages(
+                browser, strings, shown && !behind && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
                 Modifier.fillMaxSize()
                     .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = FIND_BAR_HEIGHT + Space.xs) else Modifier)
                     .graphicsLayer { translationX = slide.value + browser.tabSwipe.offset.value },
@@ -293,12 +293,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             }
             opening?.let { TabMorph(browser, it, browser.cardFrames[it.id], 1f - reveal.value) }
         } else if (browser.hasPage) {
-            val failure = browser.failure
-            val renderer = browser.lifecycle.renderer
-            if (renderer != null && browser.preview == null) {
-                RendererCover(browser, strings, renderer)
-            } else if (failure != null && failure.tabId == app.activeTabId) {
-                PageError(failure.message, strings, browser::retry, Modifier.statusBarsPadding())
+            if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
+                PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
         } else if (browser.overlay == Overlay.NONE) {
             bay.design.BayTheme(dark = wallpaperDark) { StartScreen(browser, strings) }
@@ -336,6 +332,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         }
         }
         SpaceEditPanel(browser, strings, browser.activeSpace, browser.panel == Panel.SPACE_EDIT)
+        browser.translations[app.activeTabId]?.let { TranslationPanel(browser, strings, it) }
         PageMenu(browser, strings, browser.panel == Panel.PAGE, onSettings)
         SiteSettingsPanel(browser, strings, browser.panel == Panel.SITE_SETTINGS, onSettings)
         LinkMenu(browser, strings, browser.panel == Panel.LINK)
@@ -402,5 +399,18 @@ private fun SystemBarIcons(lightTop: Boolean, lightBottom: Boolean) {
             isAppearanceLightStatusBars = lightTop
             isAppearanceLightNavigationBars = lightBottom
         }
+    }
+}
+
+/** Render failures inside the active pane so the companion and pair controls remain accessible. */
+@Composable
+internal fun PageRecovery(browser: BrowserModel, strings: Strings, modifier: Modifier) {
+    val failure = browser.failure
+    val renderer = browser.lifecycle.renderer
+    if (renderer != null && browser.preview == null) {
+        RendererCover(browser, strings, renderer)
+    } else if (failure != null) {
+        val context = LocalContext.current
+        PageError(failure, strings, browser::retry, modifier) { browser.openNetworkSettings(context, strings) }
     }
 }
