@@ -65,7 +65,8 @@ chromium mac chromium-icloud-keychain-window.patch
 chromium mac chromium-apple-passwords.patch
 # Load-bearing for every user's data: the Safe Storage item holds the key to their saved passwords and cookies.
 # macOS: Keychain "Bay Safe Storage" / "Bay". Linux: Secret Service "Bay Safe Storage" (application "bay"), KWallet "Bay Keys".
-# Both must survive any re-sync (plain Chromium for NNCore, a version bump), unchanged.
+# macOS also keeps the key for Bay's own data folder (Chromium 158 gives it only to Chromium's default folder).
+# All must survive any re-sync (plain Chromium for NNCore, a version bump), unchanged.
 chromium mac chromium-safe-storage-name.patch
 chromium linux chromium-safe-storage-name-linux.patch
 chromium linux chromium-bay-xdg-settings-linux.patch
