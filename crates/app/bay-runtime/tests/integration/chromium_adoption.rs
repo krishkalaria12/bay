@@ -24,7 +24,65 @@ fn offer(id: &str) -> Offer<'_> {
         disposition: "window",
         frame: None,
         size: None,
+        launch: false,
     }
+}
+#[test]
+fn chromes_startup_new_tab_page_never_joins_the_session() {
+    let mut b = browser();
+    b.create_window(CreateWindow::default());
+    for url in [
+        "chrome://newtab/",
+        "bay://newtab/",
+        "chrome://new-tab-page/",
+    ] {
+        let startup = Offer {
+            url,
+            launch: true,
+            ..offer("bay-tab:startup")
+        };
+        assert!(!adoption::accept(&mut b, startup), "{url}");
+    }
+    assert_eq!((b.windows.len(), b.tabs.len()), (1, 1));
+}
+#[test]
+fn starting_bay_again_opens_its_own_empty_window() {
+    let mut b = browser();
+    let first = b.create_window(CreateWindow::default());
+    let again = Offer {
+        url: "bay://newtab/",
+        ..offer("bay-tab:again")
+    };
+    assert!(
+        !adoption::accept(&mut b, again),
+        "chrome's page is released"
+    );
+    assert_eq!(b.windows.len(), 2);
+    let opened = b.windows.keys().find(|id| **id != first).unwrap().clone();
+    let tab = &b.tabs[&b.active_tab_id(&opened, None).unwrap()];
+    assert_eq!((tab.url.as_str(), tab.adopt_id.as_deref()), ("", None));
+}
+#[test]
+fn launch_keeps_an_address_and_a_private_window() {
+    let mut b = browser();
+    let page = Offer {
+        launch: true,
+        ..offer("bay-tab:page")
+    };
+    assert!(adoption::accept(&mut b, page));
+    let private = Offer {
+        url: "chrome://newtab/",
+        private: true,
+        launch: true,
+        ..offer("bay-tab:private")
+    };
+    assert!(!adoption::accept(&mut b, private));
+    assert!(b.windows.values().any(|w| w.incognito));
+    assert!(
+        b.tabs
+            .values()
+            .any(|t| t.url == "https://example.test/form")
+    );
 }
 #[test]
 fn external_private_launch_retains_offer_in_a_private_window() {

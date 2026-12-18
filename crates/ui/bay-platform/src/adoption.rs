@@ -17,9 +17,19 @@ pub struct Offer<'a> {
     pub disposition: &'a str,
     pub frame: Option<[f64; 4]>,
     pub size: Option<[f64; 2]>,
+    /// A page of the window Chrome opens by itself as Bay starts.
+    pub launch: bool,
 }
 
-/// Accepts the token into the exact source context, or a new matching window.
+/// Chrome's own new tab page. Bay draws its own for a tab with no address.
+fn is_new_tab_page(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(scheme, rest)| {
+        matches!(scheme, "chrome" | "bay")
+            && matches!(rest.trim_end_matches('/'), "newtab" | "new-tab-page")
+    })
+}
+
+/// Accepts the token into the exact source context, or a new matching window. False: the page isn't wanted.
 pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
     if b.tabs
         .values()
@@ -98,6 +108,13 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
         .size
         .filter(|s| s.iter().all(|v| v.is_finite()) && s[0] > 0. && s[1] > 0.)
         .map(|s| s.map(JsNumber));
+    // Started without an address, Chrome opens a window with its new tab page. As Bay starts, Bay has opened its own
+    // windows already; saved as a tab, the page would come back at each launch beside another. Started again while
+    // running, Bay opens a window of its own.
+    let blank = offer.disposition == "window" && is_new_tab_page(offer.url);
+    if blank && offer.launch && !offer.private {
+        return false;
+    }
     b.create_window(CreateWindow {
         space_id: space,
         incognito: offer.private,
@@ -105,14 +122,14 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
             .as_ref()
             .filter(|_| offer.private)
             .map(|w| w.space_id.clone()),
-        url: Some(offer.url.into()),
-        adopt_id: Some(offer.id.into()),
+        url: (!blank).then(|| offer.url.into()),
+        adopt_id: (!blank).then(|| offer.id.into()),
         frame,
         size,
         background: offer.disposition == "background",
         ..Default::default()
     });
-    true
+    !blank
 }
 
 /// A private tab whose live page still belongs to its previous window.

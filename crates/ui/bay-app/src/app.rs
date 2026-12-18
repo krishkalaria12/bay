@@ -2312,6 +2312,7 @@ impl Shell {
                         disposition: &offer.disposition,
                         frame: offer.frame,
                         size: offer.size,
+                        launch: offer.launch,
                     },
                 ) {
                     host::release_page_offer(&offer.adopt_id);
