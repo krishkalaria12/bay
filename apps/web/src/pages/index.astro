@@ -6,6 +6,8 @@ import Footer from "../components/Footer.astro";
 import Feature from "../components/Feature.astro";
 import Shot from "../components/Shot.astro";
 import Sticky from "../components/Sticky.astro";
+import Speed from "../components/Speed.astro";
+import Cli from "../components/Cli.astro";
 import appIcon from "../assets/app-icon.svg?url";
 import heroShot from "../assets/shots/bay-browser-for-mac.webp";
 import spaceStudio from "../assets/shots/bay-spaces-studio.webp";
@@ -352,6 +354,10 @@ const schema = [
         />
       </Fragment>
     </Feature>
+
+    <Speed />
+
+    <Cli />
 
     <!-- Import -->
     <Feature id="import" eyebrow="Moving in" title={`Bring it all <span class="marker">with you</span>.`} flip>

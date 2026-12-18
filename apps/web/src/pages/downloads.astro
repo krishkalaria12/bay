@@ -284,20 +284,5 @@ const link = "font-medium text-ink underline decoration-line underline-offset-4 
     pick(guess.dataset.distroTab);
 
     for (const tab of distroTabs) tab.addEventListener("click", () => pick(tab.dataset.distroTab));
-
-    for (const button of root.querySelectorAll("[data-copy]")) {
-      button.addEventListener("click", async () => {
-        const label = button.querySelector("[data-copy-label]");
-
-        try {
-          await navigator.clipboard.writeText(button.dataset.copy);
-          label.textContent = "Copied";
-        } catch {
-          label.textContent = "Select to copy";
-        }
-
-        setTimeout(() => (label.textContent = "Copy"), 1600);
-      });
-    }
   })();
 </script>
