@@ -109,7 +109,7 @@ blink::UserAgentMetadata BayContentBrowserClient::GetUserAgentMetadata() {
   return embedder_support::GetUserAgentMetadata();
 }
 
-bool BayContentBrowserClient::ConfigureNetworkContextParams(
+void BayContentBrowserClient::ConfigureNetworkContextParams(
     content::BrowserContext* context,
     bool in_memory,
     const base::FilePath& relative_partition_path,
@@ -121,7 +121,7 @@ bool BayContentBrowserClient::ConfigureNetworkContextParams(
   if (in_memory) {
     // A private profile: cookies, cache and everything else stay in memory.
     network_context_params->http_cache_enabled = true;
-    return true;
+    return;
   }
   // The normal profile keeps signed-in sites across restarts, session cookies included, as the system WebView did.
   // The app's private data directory is the protection; Android keeps no OS keychain for cookies.
@@ -135,7 +135,6 @@ bool BayContentBrowserClient::ConfigureNetworkContextParams(
   network_context_params->persist_session_cookies = true;
   network_context_params->restore_old_session_cookies = true;
   network_context_params->http_cache_enabled = true;
-  return true;
 }
 
 std::vector<base::FilePath> BayContentBrowserClient::GetNetworkContextsParentDirectory() {
