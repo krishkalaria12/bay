@@ -17,8 +17,9 @@
   --color-note-green: #b8e6a0;
   --color-note-blue: #a8d5fb;
 
-  /* The handwriting's ink. */
+  /* The handwriting's ink; in a chart, Bay's bar, with every other browser's in gray. */
   --color-pen: #1f5fe0;
+  --color-bar: #b4b9c4;
 
   --animate-rise: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-marquee: marquee 38s linear infinite;

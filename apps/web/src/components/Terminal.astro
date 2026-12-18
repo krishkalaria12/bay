@@ -42,3 +42,22 @@ const copy = commands.filter((line) => !line.startsWith("#")).join("\n");
     )
   }</code></pre>
 </figure>
+
+<!-- One listener on the document, which the client router keeps as it swaps pages. -->
+<script>
+  document.addEventListener("click", async (event) => {
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-copy]") : null;
+    const label = button?.querySelector("[data-copy-label]");
+
+    if (!button || !label) return;
+
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy ?? "");
+      label.textContent = "Copied";
+    } catch {
+      label.textContent = "Select to copy";
+    }
+
+    setTimeout(() => (label.textContent = "Copy"), 1600);
+  });
+</script>

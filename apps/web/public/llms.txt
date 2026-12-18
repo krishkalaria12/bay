@@ -27,3 +27,16 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 - Chrome extensions from the Chrome Web Store.
 - End-to-end encrypted sync through a folder you choose, such as one in iCloud Drive.
 - Importing from Arc, Chrome, Safari, Firefox and Dia.
+
+## The bay command
+
+On Macs with Apple silicon, Bay can be driven from the terminal.
+
+1. In Bay, open Settings › Advanced › Terminal and click Install beside "Install the bay command".
+2. Turn on "Let the bay command control Bay" in the same place.
+3. In a new terminal window, run `bay exec 'await tab.title()'`: it prints the title of the page in front of you.
+4. To let a coding agent use Bay, run `bay mcp install --agent claude-code` (or codex, cursor, vscode). Bay asks the first time the agent connects, and which spaces it may use. Private windows are never reachable.
+
+## Speed
+
+- [Bay measured against Chrome, Dia, Helium and Ardia](https://baybrowser.in/#speed): launch, tabs, memory, idle CPU and wakeups on one MacBook Air (M5), with the method.
