@@ -381,6 +381,7 @@ class TabBridge : public content::WebContentsObserver,
 
   // blocked_content::UrlListManager::Observer:
   void BlockedUrlAdded(int32_t popup_id, const GURL& url) override;
+  void OnUrlListManagerDestroying(blocked_content::UrlListManager* manager) override;
   float pinch_scale() const { return pinch_scale_; }
 
   // An extension's declarativeNetRequest rule applied to one of this tab's requests (from
