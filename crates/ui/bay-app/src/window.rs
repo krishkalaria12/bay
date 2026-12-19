@@ -1421,8 +1421,8 @@ impl Render for BrowserWindow {
         }
         let strip = (tab_layout_top && w_sidebar_open && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
-        let little_bay_bar =
-            (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
+        let little_bay_bar = (small && !fullscreen_page)
+            .then(|| crate::little_bay::bar(self, &theme, viewport_width, cx));
         if crate::little_bay::moving(&self.id) {
             window.request_animation_frame();
         }
@@ -1772,7 +1772,9 @@ impl Render for BrowserWindow {
             .children(sidebar::drag_motion::landing(self))
             .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(
-                panel_open || self.command_bar.read(cx).visible(cx),
+                // The deferred palette would cover a Space change confirmation.
+                !(small && crate::prompts::is_asking(&self.id, cx))
+                    && (panel_open || self.command_bar.read(cx).visible(cx)),
                 |root| {
                     self.command_bar
                         .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

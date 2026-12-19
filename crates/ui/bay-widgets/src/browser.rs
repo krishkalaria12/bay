@@ -8,6 +8,7 @@ use crate::Icon;
 /// The window's metrics.
 pub mod layout {
     pub const TOOLBAR_HEIGHT: f32 = 41.;
+    pub const LITTLE_BAY_BAR_HEIGHT: f32 = 38.;
     pub const SIDEBAR_WIDTH: f32 = 228.;
     pub const SIDEBAR_HEADER: f32 = 46.;
     pub const SIDEBAR_INSET: f32 = 6.;
