@@ -1182,25 +1182,6 @@ impl Render for BrowserWindow {
         if self.animating(cx) {
             window.request_animation_frame();
         }
-        // Two fingers paging toward the Library from the first space, or taking it back there (Arc's).
-        let library_open = current_library.is_some();
-        if let Some((width, _)) = &current_library {
-            self.motion.library_width = *width;
-        }
-        let reveal = self.motion.pager.lead_reveal() * f64::from(self.motion.page_width);
-        let swipe = if let Some(back) = self.library_back().filter(|_| library_open) {
-            sidebar::library_slide::Swipe::Back(back)
-        } else if reveal > 0.5 && !library_open {
-            match crate::library::preview_sidebar(&library_host, &self.id, window, cx) {
-                Some((width, view, section)) => {
-                    self.motion.library_section = Some(section);
-                    sidebar::library_slide::Swipe::Reveal(reveal as f32, (width, view))
-                }
-                None => sidebar::library_slide::Swipe::None,
-            }
-        } else {
-            sidebar::library_slide::Swipe::None
-        };
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
         let plugin_panel = bay_plugins_ui::panel::render(&self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
@@ -1238,7 +1219,7 @@ impl Render for BrowserWindow {
         let library =
             self.motion
                 .library
-                .follow(current_library, tabs_width, swipe, now, cx.reduce_motion());
+                .follow(current_library, tabs_width, now, cx.reduce_motion());
         if library.moving {
             window.request_animation_frame();
         }

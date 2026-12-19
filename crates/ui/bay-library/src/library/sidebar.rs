@@ -71,23 +71,6 @@ pub fn shown(
     Some((width(host, section, window, cx), view.into()))
 }
 
-/// The Library sidebar as it would show, at the section it last showed, while a swipe toward it from the first space
-/// reveals it; `reveal` shows it there (none while the window's sidebar already shows it).
-pub fn preview(
-    host: &Host,
-    window_id: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<(f32, AnyView, Section)> {
-    if sidebar_section(window_id, cx).is_some() {
-        return None;
-    }
-    start(cx);
-    let view = view(host, window_id, window, cx)?;
-    let section = view.read(cx).section;
-    Some((width(host, section, window, cx), view.into(), section))
-}
-
 fn width(host: &Host, section: Section, window: &Window, cx: &App) -> f32 {
     let spaces = public_space_ids(host.store(cx)).len();
     library_width(

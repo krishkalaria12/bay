@@ -23,16 +23,9 @@ pub struct WindowMotion {
     /// The width a space's page takes (the sidebar's).
     pub page_width: f32,
     swipe: Swipe,
-    /// Which page owned the gesture when the fingers went down.
-    swiping_library: bool,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
     flight: Option<Flight>,
-    /// The fingers' last sideways step over the Library, for a flick.
-    library_flick: f64,
-    /// The Library sidebar's width, and the section the swipe toward it shows.
-    pub library_width: f32,
-    pub library_section: Option<bay_runtime::library::Section>,
 }
 
 /// A download on its way to the Library button: its file, when it set off, and whether it only lands (reduced motion).
@@ -51,12 +44,8 @@ impl Default for WindowMotion {
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,
-            swiping_library: false,
             space: None,
             flight: None,
-            library_flick: 0.,
-            library_width: 300.,
-            library_section: None,
         }
     }
 }
@@ -78,17 +67,6 @@ impl WindowMotion {
 fn scroll_delta(event: &gpui::ScrollEvent) -> (f64, f64) {
     let delta = event.delta.pixel_delta(gpui::px(20.));
     (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)))
-}
-
-/// How far back toward the first space letting go puts the Library away, as a share of its width, and the last step
-/// (points) that counts as a flick.
-const LIBRARY_BACK_THRESHOLD: f64 = 0.33;
-const LIBRARY_FLICK: f64 = 12.;
-
-/// How far fingers `travel` points sideways push the Library `width` wide back, in points: at the pager's half speed,
-/// with a rubber band past its width.
-fn library_pushed(travel: f64, width: f64) -> f64 {
-    bay_runtime::motion::rubber_band((-travel * 0.5).max(0.), width, 60., 0.55)
 }
 
 /// The window's space and the spaces in order, for its pager (none in a private window).
@@ -155,9 +133,12 @@ impl crate::window::BrowserWindow {
     /// Only the start is hit-tested. The window captures the rest so moving
     /// pages, overlays or a pointer crossing the sidebar edge cannot lose the lift.
     pub fn begin_swipe(&mut self, event: &gpui::ScrollEvent, cx: &gpui::App) {
+        if crate::library::sidebar_section(&self.id, cx).is_some()
+            || !matches!(space_index(&self.shell.read(cx).store, &self.id), Some((_, count)) if count > 1)
+        {
+            return;
+        }
         let (dx, dy) = scroll_delta(event);
-        self.motion.swiping_library = crate::library::sidebar_section(&self.id, cx).is_some();
-        self.motion.library_flick = 0.;
         self.motion.swipe.begin(dx, dy);
     }
 
@@ -196,65 +177,27 @@ impl crate::window::BrowserWindow {
         match phase {
             ScrollPhase::Changed | ScrollPhase::Stationary => {
                 let (dx, dy) = scroll_delta(event);
-                let previous = self.motion.swipe.travel();
+                let starting = self.motion.swipe.travel().is_none();
                 let Some(travel) = self.motion.swipe.push(dx, dy) else {
                     return;
                 };
-                if self.motion.swiping_library {
-                    if previous.is_none() && travel >= 0. {
-                        self.motion.swipe = Swipe::Idle;
-                        return;
-                    }
-                    let width = f64::from(self.motion.library_width);
-                    let past = |x| library_pushed(x, width) >= LIBRARY_BACK_THRESHOLD * width;
-                    if past(previous.unwrap_or(0.)) != past(travel) {
-                        haptic("alignment");
-                    }
-                    self.motion.library_flick = dx;
-                } else {
-                    if previous.is_none() {
-                        let lead = self.library_leads(cx);
-                        if !space_index(&self.shell.read(cx).store, &self.id)
-                            .is_some_and(|(_, count)| count > 1 || lead)
-                        {
-                            self.motion.swipe = Swipe::Idle;
-                            return;
-                        }
-                        self.sync_pager(cx);
-                        self.motion
-                            .pager
-                            .begin_with_lead(f64::from(self.motion.page_width), lead);
-                    }
-                    if self.motion.pager.track(travel, sample) {
-                        haptic("alignment");
-                    }
+                if starting {
+                    self.sync_pager(cx);
+                    self.motion.pager.begin(f64::from(self.motion.page_width));
+                }
+                if self.motion.pager.track(travel, sample) {
+                    haptic("alignment");
                 }
             }
             ScrollPhase::Ended | ScrollPhase::Cancelled => {
                 let cancelled = phase == ScrollPhase::Cancelled;
-                let Some(travel) = self.motion.swipe.finish(cancelled) else {
+                if self.motion.swipe.finish(cancelled).is_none() {
                     return;
-                };
-                if self.motion.swiping_library {
-                    let width = f64::from(self.motion.library_width);
-                    let pushed = library_pushed(travel, width);
-                    if !cancelled
-                        && (pushed >= LIBRARY_BACK_THRESHOLD * width
-                            || self.motion.library_flick < -LIBRARY_FLICK)
-                    {
-                        self.motion.library.swiped((width - pushed).max(0.) as f32);
-                        haptic("levelChange");
-                        crate::library::close_sidebar(&self.id, cx);
-                    }
-                } else {
-                    let pushed = (self.motion.pager.lead_reveal()
-                        * f64::from(self.motion.page_width))
-                        as f32;
-                    if self.motion.pager.release_at(sample, now, cancelled) {
-                        self.open_library_by_swipe(pushed, cx);
-                    } else if !cancelled {
-                        self.page_to(self.motion.pager.selected, "swipe", cx);
-                    }
+                }
+                let previous = self.motion.pager.selected;
+                self.motion.pager.release_at(sample, now, cancelled);
+                if !cancelled && previous != self.motion.pager.selected {
+                    self.page_to(self.motion.pager.selected, "swipe", cx);
                 }
             }
             _ => return,
@@ -263,30 +206,7 @@ impl crate::window::BrowserWindow {
         cx.notify();
     }
 
-    /// Whether a swipe past the first space pages to the Library, as Arc has it: where it would open in the sidebar.
-    fn library_leads(&self, cx: &gpui::App) -> bool {
-        let b = &self.shell.read(cx).store;
-        bay_runtime::library::lists::public_window(b, &self.id)
-            && bay_runtime::library::lists::fits_sidebar(b, &self.id)
-            && crate::library::sidebar_section(&self.id, cx).is_none()
-    }
-
-    /// The fingers let go on the Library's page: it opens at the section it last showed, carried on from where they
-    /// left it.
-    fn open_library_by_swipe(&mut self, pushed: f32, cx: &mut gpui::Context<Self>) {
-        let section = crate::library::sidebar_section(&self.id, cx)
-            .or(self.motion.library_section)
-            .unwrap_or(bay_runtime::library::Section::Media);
-        haptic("levelChange");
-        self.motion.library.swiped(pushed);
-        crate::library::show_sidebar(&self.id, section, cx);
-        crate::diagnostics::hit("library_swiped");
-        cx.notify();
-    }
-
-    /// The sidebar's slot, taking two fingers between spaces and to and from the Library. It holds still while the
-    /// pages move: a swipe toward the Library slides the tabs out from under the pointer, and a listener on them
-    /// stopped hearing the fingers there, leaving the pages stuck halfway.
+    /// Keep the gesture target still while the space pages move underneath it.
     pub fn sidebar_swipe_area(
         &self,
         slide: gpui::AnyElement,
@@ -299,18 +219,6 @@ impl crate::window::BrowserWindow {
             .on_scroll(cx.listener(|this, event, _, cx| this.swipe(event, cx)))
             .child(slide)
             .into_any_element()
-    }
-
-    /// How far fingers are pushing the open Library back toward the first space, in points.
-    pub fn library_back(&self) -> Option<f32> {
-        let width = f64::from(self.motion.library_width);
-        if !self.motion.swiping_library {
-            return None;
-        }
-        self.motion
-            .swipe
-            .travel()
-            .map(|t| library_pushed(t, width) as f32)
     }
 
     /// Selects a footer icon with the same pager spring used by the trackpad.
