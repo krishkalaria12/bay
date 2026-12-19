@@ -330,6 +330,7 @@ impl SettingsWindow {
                 // The person may have changed access in System Settings or installed an extension.
                 view.pane_state.asked_passkeys = false;
                 view.data.password_autofill.reset();
+                bay_platform::desktop::forget_status();
                 cx.notify();
             }
         })
@@ -1097,6 +1098,7 @@ impl Render for SettingsWindow {
         if self.rendered_pane != pane_key {
             self.space_reorder.cancel_on_exit(bay_widgets::clock::now());
             self.rendered_pane = pane_key;
+            bay_platform::desktop::forget_status();
             self.scroll.set_offset(point(px(0.), px(0.)));
             self.scroll_animation = None;
             self.pane_state.recording = None;
