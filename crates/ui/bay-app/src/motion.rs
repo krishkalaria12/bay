@@ -23,6 +23,7 @@ pub struct WindowMotion {
     /// The width a space's page takes (the sidebar's).
     pub page_width: f32,
     swipe: Swipe,
+    swipe_timeout: Option<gpui::Task<()>>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
     flight: Option<Flight>,
@@ -44,6 +45,7 @@ impl Default for WindowMotion {
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,
+            swipe_timeout: None,
             space: None,
             flight: None,
         }
@@ -151,7 +153,7 @@ impl crate::window::BrowserWindow {
         }
     }
 
-    fn track_swipe(&mut self, event: &gpui::ScrollEvent, cx: &gpui::App) -> bool {
+    fn track_swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut gpui::Context<Self>) -> bool {
         let (dx, dy) = scroll_delta(event);
         let starting = self.motion.swipe.travel().is_none();
         let Some(travel) = self.motion.swipe.push(dx, dy) else {
@@ -161,15 +163,44 @@ impl crate::window::BrowserWindow {
             self.sync_pager(cx);
             self.motion.pager.begin(f64::from(self.motion.page_width));
         }
-        if self.motion.pager.track(travel, sample_time(event)) {
-            haptic("alignment");
+        if !starting && dx == 0. {
+            return true;
+        }
+        let sample = sample_time(event);
+        self.motion.pager.track(travel, sample);
+
+        // AppKit can stop delivering a gesture without an end or momentum.
+        // Only movement extends the deadline. Dropping the previous task
+        // cancels it, including on a normal lift or a new gesture.
+        self.motion.swipe_timeout = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if this.finish_swipe(sample, false, cx) {
+                    crate::diagnostics::hit("space_swipes_recovered");
+                    cx.notify();
+                }
+            });
+        }));
+        true
+    }
+
+    fn finish_swipe(&mut self, sample: f64, cancelled: bool, cx: &mut gpui::Context<Self>) -> bool {
+        self.motion.swipe_timeout = None;
+        if self.motion.swipe.finish(cancelled).is_none() {
+            return false;
+        }
+        let previous = self.motion.pager.selected;
+        self.motion.pager.release_at(sample, now(), cancelled);
+        if !cancelled && previous != self.motion.pager.selected {
+            self.page_to(self.motion.pager.selected, "swipe", cx);
         }
         true
     }
 
     pub fn cancel_swipe(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.motion.swipe.finish(true).is_some() {
-            self.motion.pager.release(now(), true);
+        if self.finish_swipe(now(), true, cx) {
             crate::diagnostics::hit("space_swipes_recovered");
             cx.notify();
         }
@@ -205,15 +236,8 @@ impl crate::window::BrowserWindow {
             }
             ScrollPhase::Ended | ScrollPhase::Cancelled => {
                 let cancelled = phase == ScrollPhase::Cancelled;
-                if self.motion.swipe.finish(cancelled).is_none() {
+                if !self.finish_swipe(sample_time(event), cancelled, cx) {
                     return;
-                }
-                let previous = self.motion.pager.selected;
-                self.motion
-                    .pager
-                    .release_at(sample_time(event), now(), cancelled);
-                if !cancelled && previous != self.motion.pager.selected {
-                    self.page_to(self.motion.pager.selected, "swipe", cx);
                 }
             }
             _ => return,
