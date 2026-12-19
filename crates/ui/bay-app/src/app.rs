@@ -14,7 +14,7 @@ use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{App, AppContext, ApplicationHandle, Context, Entity, NativeView, WindowHandle, rgb};
+use gpui::{App, AppContext, ApplicationHandle, Context, Entity, NativeView, WindowHandle};
 
 use crate::menu_bar::MenuBar;
 use crate::platform as host;
@@ -1517,7 +1517,6 @@ impl Shell {
         );
         match host::attach_page(&page, window, cx) {
             Ok(native) => {
-                native.set_background(rgb(0xffffff), cx);
                 page.set_warm(spec.warm);
                 self.tokens.insert(token, spec.tab_id.clone());
                 self.live.insert(
@@ -1641,8 +1640,6 @@ impl Shell {
             .update(cx, |_, window, cx| host::attach_page(&page, window, cx));
         let attached = match native {
             Ok(Ok(native)) => {
-                // Sites without a background of their own expect white (TabPageCard keeps the engine's canvas).
-                native.set_background(rgb(0xffffff), cx);
                 page.set_warm(spec.warm);
                 self.tokens.insert(token, spec.tab_id.clone());
                 self.live.insert(
