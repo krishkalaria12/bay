@@ -1,5 +1,5 @@
 //! Browser commands, plugins and engine state used by the palette.
-use crate::{app::Inbound, host::ShellHost};
+use crate::host::ShellHost;
 use bay_command_bar::{CommandBarHost, RowKind};
 use bay_runtime::bar_actions::BarAction;
 use gpui::App;
@@ -95,13 +95,5 @@ impl CommandBarHost for ShellHost {
             crate::commands::run(shell, id, cx);
             shell.changed(cx);
         });
-    }
-
-    fn dispatch_menu(&self, command: &str, cx: &App) {
-        let _ = self
-            .0
-            .read(cx)
-            .queue()
-            .unbounded_send(Inbound::Menu(command.to_owned()));
     }
 }
