@@ -79,7 +79,6 @@
         "little_windows_opened": "number",
         "easels_created": "number",
         "library_opened": "number",
-        "library_swiped": "number",
         "space_swipes_recovered": "number",
         "import_opened": "number",
         "extensions_opened": "number",
