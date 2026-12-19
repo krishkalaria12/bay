@@ -9,14 +9,13 @@ use bay_core::input::scope_suggest::scope_suggest_request;
 use bay_core::input::site_search::{SearchScope, find_scope_with_host, scoped_search_url};
 use bay_core::input::suggest::{SuggestEngine, SuggestOptions, Suggestion};
 use bay_core::input::url::resolve_input;
-use bay_platform::{about, desktop, dialogs, net};
+use bay_platform::net;
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
     ACTION, CommandBarSource, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row, fill_text,
     forgettable, page_address, row_markdown_link, row_url, same_destination, scoped_rows,
     strip_scheme, suggestion_source, title_of, top_result_url,
 };
-use bay_runtime::palette_menu::PaletteAction;
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::text_input::{CompositionCommitted, TextChanged, TextInput};
 use bay_widgets::{Icon, color};
@@ -66,20 +65,16 @@ pub trait CommandBarHost: AppHost {
     ) -> gpui::Task<Vec<Suggestion>>;
     fn plugin_actions(&self, has_page: bool) -> Vec<BarAction>;
     fn run_action(&self, window: &str, id: &str, cx: &mut App);
-    fn dispatch_menu(&self, command: &str, cx: &App);
 }
 
-mod menu;
 mod network;
 mod view;
 
 use bay_core::input::url::host_of;
 use bay_runtime::command_bar::presentation::{BarHeight, age};
-use bay_widgets::palette::footer_group;
 pub use view::tab_icon;
 
-use menu::Side;
-use view::{PaletteSurface, footer_button, keycaps, section_title, site_icon};
+use view::{PaletteSurface, keycaps, section_title, site_icon};
 
 actions!(
     command_bar,
@@ -96,8 +91,6 @@ actions!(
         Previous,
         TabKey,
         LeaveScope,
-        RowMenu,
-        AppMenu,
         Forget,
         CopyLink,
         CopyMarkdownLink,
@@ -105,7 +98,6 @@ actions!(
 );
 
 const PALETTE_FIELD_HEIGHT: f32 = 56.;
-const PALETTE_FOOTER_HEIGHT: f32 = 46.;
 const PALETTE_ROW_HEIGHT: f32 = 40.;
 const CALCULATION_ROW_HEIGHT: f32 = 72.;
 const PALETTE_VISIBLE_ROWS: f32 = 8.;
@@ -114,7 +106,6 @@ const PALETTE_MAX_WIDTH: f32 = 680.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings(cfg!(target_os = "macos")));
-    menu::bind_keys(cx);
 }
 
 fn key_bindings(macos: bool) -> Vec<KeyBinding> {
@@ -139,8 +130,6 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
             KeyBinding::new("cmd-enter", OpenNewTab, c),
             KeyBinding::new("cmd-shift-enter", ForceSearch, c),
             KeyBinding::new("ctrl-shift-enter", OpenDotComWindow, c),
-            KeyBinding::new("cmd-k", RowMenu, c),
-            KeyBinding::new("cmd-/", AppMenu, c),
             KeyBinding::new("shift-cmd-c", CopyLink, c),
             KeyBinding::new("alt-shift-cmd-c", CopyMarkdownLink, c),
         ]);
@@ -148,8 +137,6 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         keys.extend([
             KeyBinding::new("ctrl-enter", OpenNewTab, c),
             KeyBinding::new("ctrl-shift-enter", ForceSearch, c),
-            KeyBinding::new("ctrl-k", RowMenu, c),
-            KeyBinding::new("ctrl-/", AppMenu, c),
             KeyBinding::new("shift-ctrl-c", CopyLink, c),
             KeyBinding::new("alt-shift-ctrl-c", CopyMarkdownLink, c),
         ]);
@@ -199,17 +186,12 @@ pub struct CommandBar {
     sidebar_width: f32,
     /// The rows' sections: each one's title and how many rows it holds.
     sections: Vec<(Option<&'static str>, usize)>,
-    /// What a row shows beside its title when it says so itself (a page action's link).
-    details: Vec<Option<String>>,
     /// A frequent site's host, by row: forgetting it forgets the whole site.
     hosts: Vec<Option<String>>,
     /// ⌘L on a page, nothing typed: the rows are that page's actions.
     page_context: bool,
-    menu: Option<menu::BarMenu>,
-    theme_placeholder: String,
     scroll: gpui::ScrollHandle,
     presence: bay_runtime::overlay_motion::Presence,
-    menu_presence: bay_runtime::overlay_motion::Presence,
     /// The tabs, history and bookmarks suggestions are drawn from, and the store revision they were read at.
     source: Option<(u64, Rc<CommandBarSource>)>,
 }
@@ -224,7 +206,6 @@ impl CommandBar {
             "pageContext": self.page_context, "newTab": self.new_tab,
             "open": self.presence.target(), "progress": self.presence.value(now, cx.reduce_motion()),
             "moving": self.presence.moving(now, cx.reduce_motion()),
-            "menu": self.dev_menu_state(cx),
         })
     }
 
@@ -272,14 +253,10 @@ impl CommandBar {
             scope_from: String::new(),
             sidebar_width: 0.,
             sections: Vec::new(),
-            details: Vec::new(),
             hosts: Vec::new(),
             page_context: false,
-            menu: None,
-            theme_placeholder: String::new(),
             scroll: gpui::ScrollHandle::new(),
             presence: Default::default(),
-            menu_presence: Default::default(),
             source: None,
         }
     }
@@ -347,8 +324,6 @@ impl CommandBar {
         self.edited = false;
         self.suppress_completion = false;
         self.scope = None;
-        self.menu = None;
-        self.menu_presence = Default::default();
         self.items.clear();
         self.completion.clear();
         self.hovered = None;
@@ -423,7 +398,6 @@ impl CommandBar {
             }
         };
         self.items.clear();
-        self.details.clear();
         self.hosts.clear();
         self.actions.clear();
         self.sections = sections
@@ -434,12 +408,10 @@ impl CommandBar {
                     match row {
                         PaletteRow::Page { suggestion, host } => {
                             self.items.push(suggestion);
-                            self.details.push(None);
                             self.hosts.push(host);
                         }
-                        PaletteRow::Action { action, detail } => {
+                        PaletteRow::Action { action, .. } => {
                             self.items.push(action_row(&action));
-                            self.details.push((!detail.is_empty()).then_some(detail));
                             self.hosts.push(None);
                             self.actions.push(action);
                         }
@@ -455,7 +427,6 @@ impl CommandBar {
     /// The rows as one untitled section, nothing beside them but their own.
     fn one_section(&mut self) {
         self.sections = vec![(None, self.items.len())];
-        self.details = vec![None; self.items.len()];
         self.hosts = vec![None; self.items.len()];
         self.page_context = false;
     }
@@ -762,182 +733,6 @@ impl CommandBar {
             .collect()
     }
 
-    // MARK: Menus
-
-    /// The row's actions (⌘K, rowActions.ts rowMenuActions), in the palette's menu over Actions: open it as ↩ does,
-    /// in a new tab, behind, copy its link, and close its tab or forget the page.
-    /// With no row selected (the field holding the page's own address) it's the top row's, as the palette's selection
-    /// starts there (CommandBar.tsx `items[selectedIndex]`).
-    fn row_menu(&mut self, _: &RowMenu, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.current_row().or_else(|| self.items.first().cloned()) else {
-            return;
-        };
-        self.row_menu_for(row, window, cx);
-    }
-
-    fn row_menu_for(&mut self, row: Suggestion, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self
-            .items
-            .iter()
-            .position(|r| r == &row)
-            .and_then(|i| self.hosts.get(i)?.as_ref());
-        let primary = self.submit_label(
-            Some(&row),
-            if self.new_tab {
-                "Open in New Tab"
-            } else {
-                "Open"
-            },
-        );
-        let icon = match (&row, self.action_of(&row)) {
-            (_, Some(action)) => action.icon.clone(),
-            (Suggestion::Emoji { .. }, _) => "doc.on.doc".to_owned(),
-            _ => "arrow.up.right".to_owned(),
-        };
-        let mut actions = vec![PaletteAction::new("open", primary, &icon).hint("↩")];
-        if let Some(_url) = row_url(&row) {
-            if !self.new_tab {
-                actions.push(
-                    PaletteAction::new("newTab", "Open in New Tab", "plus.square.on.square")
-                        .hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter")),
-                );
-            }
-            let mut background = PaletteAction::new("background", "Open in Background Tab", "plus");
-            if self.new_tab {
-                background = background.hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"));
-            }
-            actions.push(background);
-            actions.push(
-                PaletteAction::new("copy", "Copy Link", "link")
-                    .hint(bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C")),
-            );
-            if matches!(
-                &row,
-                Suggestion::Page {
-                    tab_id: Some(_),
-                    ..
-                }
-            ) {
-                actions.push(PaletteAction::new("close", "Close Tab", "xmark").separator(true));
-            } else if host.is_some() || forgettable(&row) {
-                let title = if host.is_some() {
-                    "Forget This Site"
-                } else if self.history_search(&row).is_some() {
-                    "Forget This Search"
-                } else {
-                    "Forget This Page"
-                };
-                actions.push(
-                    PaletteAction::new("forget", title, "trash")
-                        .hint(bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"))
-                        .separator(true),
-                );
-            }
-        }
-        // An emoji's menu is titled with the emoji itself (CommandBar.tsx openRowMenu).
-        let title = match &row {
-            Suggestion::Emoji { value, .. } => value.clone(),
-            _ => title_of(&row),
-        };
-        self.open_menu(Side::Right, title, actions, Some(row), window, cx);
-    }
-
-    /// The Bay menu (⌘/, appActions.ts appPaletteActions), in the palette's menu over the round button: feedback, the
-    /// changelog, shortcuts, the default browser, setup, About and Settings.
-    fn app_menu(&mut self, _: &AppMenu, window: &mut Window, cx: &mut Context<Self>) {
-        let has_changelog = changelog_url().is_some();
-        let is_default = desktop::is_default_browser();
-        let mut actions = vec![PaletteAction::new(
-            "sendFeedback",
-            "Report a Problem",
-            "text.bubble",
-        )];
-        if has_changelog {
-            actions.push(PaletteAction::new("changelog", "Changelog", "doc.text"));
-        }
-        actions.push(PaletteAction::new(
-            "keyboardShortcuts",
-            "Keyboard Shortcuts",
-            "command",
-        ));
-        if !is_default {
-            actions.push(
-                PaletteAction::new("defaultBrowser", "Make Bay the Default Browser", "globe")
-                    .separator(true),
-            );
-        }
-        actions.extend([
-            PaletteAction::new("showOnboarding", "Set up Bay", "checklist").separator(is_default),
-            PaletteAction::new("about", "About Bay", "info.circle").separator(true),
-            PaletteAction::new("openSettings", "Settings", "gearshape")
-                .hint(bay_widgets::tokens::hint("⌘,", "Ctrl+,")),
-        ]);
-        self.open_menu(Side::Left, "Bay".to_owned(), actions, None, window, cx);
-    }
-
-    /// Runs a menu's action; Err keeps the menu open, saying what went wrong.
-    fn run_menu_action(
-        &mut self,
-        side: Side,
-        id: &str,
-        target: Option<Suggestion>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if side == Side::Left {
-            self.close_panel(cx);
-            match id {
-                "changelog" => {
-                    if let Some(url) = changelog_url() {
-                        self.go(&url, Disposition::NewTab, false, cx);
-                    }
-                }
-                "about" => {
-                    if bay_platform::capabilities::CURRENT.mac_integration {
-                        dialogs::about_panel();
-                    } else {
-                        self.host.open_settings(Some("general"), None, cx);
-                    }
-                }
-                "defaultBrowser" => desktop::set_default_browser(|_| {}),
-                other => self.host.dispatch_menu(other, cx),
-            }
-            return Ok(());
-        }
-        let Some(row) = target else {
-            return Ok(());
-        };
-        let url = row_url(&row);
-        match id {
-            "open" => self.choose(Some(row), Disposition::Current, false, window, cx),
-            "newTab" => self.choose(Some(row), Disposition::NewTab, false, window, cx),
-            "background" => {
-                if let Some(url) = url {
-                    self.record_choice(&row, cx);
-                    self.go(&url, Disposition::NewTab, true, cx);
-                }
-            }
-            "copy" => {
-                if let Some(url) = url {
-                    bay_widgets::copy_text(&url, cx);
-                }
-            }
-            "close" => {
-                if let Suggestion::Page {
-                    tab_id: Some(tab), ..
-                } = &row
-                {
-                    let tab = tab.clone();
-                    self.host.edit(cx, |b| b.close_tab(&tab));
-                    self.refresh(cx);
-                }
-            }
-            "forget" => self.forget(&row, cx),
-            _ => {}
-        }
-        Ok(())
-    }
-
     fn on_forget(&mut self, _: &Forget, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.selected_host();
         let can = !self.edited
@@ -1046,9 +841,6 @@ impl CommandBar {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu_presence.target() {
-            return self.close_menu(window, cx);
-        }
         if self.scope.is_some() {
             return self.leave_scope(false, cx);
         }
@@ -1280,7 +1072,7 @@ impl CommandBar {
         if !self.regular_window(cx) {
             return;
         }
-        // Clicks and context-menu actions need not target the keyboard selection.
+        // Clicks need not target the keyboard selection.
         let Some(rank) = self.items.iter().position(|item| item == row) else {
             return;
         };
@@ -1549,44 +1341,6 @@ impl CommandBar {
         Some(b.spaces.get(space)?.name.clone())
     }
 
-    fn footer_detail(&self, theme: &bay_theme::Theme, cx: &App) -> Option<gpui::StyledText> {
-        let index = self.selected?;
-        let row = self.items.get(index)?;
-        let detail = match row {
-            Suggestion::Search { engine, .. } => format!("Search {engine}"),
-            Suggestion::Page { url, tab_id, .. } => {
-                if let Some(space) = tab_id.as_deref().and_then(|id| self.other_space(id, cx)) {
-                    format!("Open in {space} · {}", host_of(url))
-                } else if let Some(group) = self.history_search(row) {
-                    let mut detail = format!("Searched {}", group.engine);
-                    if let Some(at) = self.visit(url, cx) {
-                        detail.push_str(" · ");
-                        detail.push_str(&bay_runtime::site_previews::ago(
-                            at,
-                            self.host.store(cx).now(),
-                        ));
-                    }
-                    detail
-                } else {
-                    let address = bay_runtime::command_bar::footer_address(url);
-                    let end = address.find(['/', '?', '#']).unwrap_or(address.len());
-                    let path = end..address.len();
-                    return Some(gpui::StyledText::new(address).with_highlights([(
-                        path,
-                        gpui::HighlightStyle {
-                            color: Some(color(&theme.text_tertiary).into()),
-                            ..Default::default()
-                        },
-                    )]));
-                }
-            }
-            Suggestion::Result { detail, .. } => detail.clone(),
-            Suggestion::Calc { expression, .. } => expression.clone(),
-            _ => self.details.get(index)?.clone()?,
-        };
-        Some(gpui::StyledText::new(detail))
-    }
-
     /// The selected row's colours in a site's search: its accent, with black or white text.
     fn scope_colors(&self) -> Option<(gpui::Rgba, gpui::Rgba)> {
         let accent = self.scope.as_ref()?.color.as_ref()?;
@@ -1751,7 +1505,7 @@ impl CommandBar {
             .when(archived, |d| d.opacity(0.6))
             .child(icon);
         let hint = action.and_then(|a| a.hint.as_deref());
-        let label = self.submit_label(Some(s), "");
+        let label = self.submit_label(s);
         let trailing = div()
             .flex()
             .items_center()
@@ -1801,7 +1555,7 @@ impl CommandBar {
             format!("{title}, {label}")
         };
         let bar = cx.entity();
-        let (hover, menu_bar) = (bar.clone(), bar.clone());
+        let hover = bar.clone();
         let row = s.clone();
         let height = if matches!(s, Suggestion::Calc { .. }) {
             CALCULATION_ROW_HEIGHT
@@ -1828,16 +1582,9 @@ impl CommandBar {
             .aria_label(SharedString::from(label))
             .on_hover(move |hovered, _, cx| {
                 hover.update(cx, |bar, cx| {
-                    if bar.menu.is_none() && (*hovered || bar.hovered == Some(i)) {
+                    if *hovered || bar.hovered == Some(i) {
                         bar.hovered = hovered.then_some(i);
                         cx.notify();
-                    }
-                });
-            })
-            .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                menu_bar.update(cx, |bar, cx| {
-                    if let Some(row) = bar.items.get(i).cloned() {
-                        bar.row_menu_for(row, window, cx);
                     }
                 });
             })
@@ -1979,34 +1726,21 @@ impl CommandBar {
             .into_any_element()
     }
 
-    /// What ↩ does to a row, shown on the selection and atop the row menu.
-    fn submit_label(&self, row: Option<&Suggestion>, open: &str) -> String {
+    /// What ↩ does to a row, shown on the selection.
+    fn submit_label(&self, row: &Suggestion) -> String {
         match row {
-            Some(Suggestion::Page {
+            Suggestion::Page {
                 tab_id: Some(_), ..
-            }) if !self.new_tab => "Switch to Tab".to_owned(),
-            Some(Suggestion::Page {
+            } if !self.new_tab => "Switch to Tab".to_owned(),
+            Suggestion::Page {
                 cleaned_id: Some(_),
                 ..
-            }) => "Restore Tab".to_owned(),
-            Some(Suggestion::Calc { .. }) => "Copy Answer".to_owned(),
-            Some(Suggestion::Emoji { .. }) => "Copy Emoji".to_owned(),
-            Some(row) => self
+            } => "Restore Tab".to_owned(),
+            Suggestion::Calc { .. } => "Copy Answer".to_owned(),
+            Suggestion::Emoji { .. } => "Copy Emoji".to_owned(),
+            _ => self
                 .action_of(row)
-                .map_or_else(|| open.to_owned(), |a| a.title.clone()),
-            None => open.to_owned(),
-        }
-    }
-
-    /// A search row's top result through DuckDuckGo (bangs.ts topResultUrl), as ⇧↩ opens it.
-    fn top_result(&self) -> Option<String> {
-        match self.current_row() {
-            Some(Suggestion::Search { query, .. })
-                if self.scope.is_none() && !query.trim().is_empty() =>
-            {
-                Some(top_result_url(&query))
-            }
-            _ => None,
+                .map_or_else(String::new, |a| a.title.clone()),
         }
     }
 
@@ -2034,7 +1768,6 @@ impl Render for CommandBar {
         if !cfg!(target_os = "macos") || !theme.glass {
             view::opaque_theme(&mut theme);
         }
-        self.theme_placeholder.clone_from(&theme.placeholder);
         let placeholder = color(&theme.placeholder);
         let scope_name = self.scope.as_ref().map(|s| s.name.clone());
         let ink = (
@@ -2066,20 +1799,10 @@ impl Render for CommandBar {
         let hairline = 1. / window.scale_factor();
         let max_height = (vh - 56.).clamp(160., 620.);
         let base_height = PALETTE_FIELD_HEIGHT
-            + PALETTE_FOOTER_HEIGHT
             + PALETTE_LIST_TOP * 2.
             + PALETTE_ROW_HEIGHT * PALETTE_VISIBLE_ROWS
-            + hairline * 2.;
-        let mut target_height = base_height.min(max_height);
-        if let Some(menu) = self
-            .menu
-            .as_ref()
-            .filter(|_| self.menu_presence.visible(now, reduced))
-        {
-            target_height = target_height
-                .max(PALETTE_FIELD_HEIGHT + menu.natural_height(cx) + 16.)
-                .min(max_height);
-        }
+            + hairline;
+        let target_height = base_height.min(max_height);
         let (height, moving) = self.height.frame(target_height, false, now, reduced);
         let height = height.min(max_height);
         let left = (vw - width) / 2.;
@@ -2168,83 +1891,7 @@ impl Render for CommandBar {
                         .child(keycaps(&theme, "Tab", None)),
                 )
             });
-        let right_menu_fade = if self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.side == Side::Right)
-        {
-            1. - self.menu_presence.value(now, reduced)
-        } else {
-            1.
-        };
-        let show_top_result = self.top_result().is_some();
-        let footer = div()
-            .h(px(PALETTE_FOOTER_HEIGHT))
-            .flex_none()
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                footer_button(
-                    "command-bar-menu",
-                    &theme,
-                    "Bay menu",
-                    Some("line.3.horizontal"),
-                    None,
-                )
-                .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
-                    "Bay Menu  ⌘/",
-                    "Bay Menu  Ctrl+/",
-                )))
-                .on_click(cx.listener(|this, _, window, cx| this.app_menu(&AppMenu, window, cx))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .children(self.footer_detail(&theme, cx)),
-            )
-            .when(!self.page_context && (show_top_result || has_rows), |d| {
-                d.child(
-                    footer_group(&theme)
-                        .opacity(right_menu_fade)
-                        .gap(px(4.))
-                        .when(show_top_result, |g| {
-                            g.child(
-                                footer_button(
-                                    "command-bar-top-result",
-                                    &theme,
-                                    "Top Result",
-                                    None,
-                                    Some(bay_widgets::tokens::hint("⇧↩", "Shift+Enter")),
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| this.open_shift(&OpenShift, window, cx),
-                                )),
-                            )
-                        })
-                        .when(has_rows, |g| {
-                            g.child(
-                                footer_button(
-                                    "command-bar-actions",
-                                    &theme,
-                                    "Actions",
-                                    None,
-                                    Some(bay_widgets::tokens::hint("⌘K", "Ctrl+K")),
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| this.row_menu(&RowMenu, window, cx),
-                                )),
-                            )
-                        }),
-                )
-            });
         let rule = || div().h(px(hairline)).flex_none().bg(color(&theme.divider));
-        let menu = self.render_menu(&theme, width, height, window, cx);
         let progress = self.presence.value(now, cx.reduce_motion());
         let closing = !self.presence.target();
         if self.presence.moving(now, cx.reduce_motion()) {
@@ -2279,8 +1926,6 @@ impl Render for CommandBar {
             .on_action(cx.listener(Self::previous))
             .on_action(cx.listener(Self::tab_key))
             .on_action(cx.listener(Self::on_leave_scope))
-            .on_action(cx.listener(Self::row_menu))
-            .on_action(cx.listener(Self::app_menu))
             .on_action(cx.listener(Self::on_forget))
             .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link("copyUrl", cx)))
             .on_action(cx.listener(|this, _: &CopyMarkdownLink, _, cx| {
@@ -2295,7 +1940,7 @@ impl Render for CommandBar {
                 "Command bar"
             })
             .child(
-                PaletteSurface::new(&theme, 20., false).child(
+                PaletteSurface::new(&theme, 20.).child(
                     div()
                         .h(px(height))
                         .flex()
@@ -2317,12 +1962,9 @@ impl Render for CommandBar {
                                 .role(Role::ListBox)
                                 .children(list)
                                 .children(empty),
-                        )
-                        .child(rule())
-                        .child(footer),
+                        ),
                 ),
             )
-            .children(menu)
             .opacity(progress)
             .mt(px((1. - progress) * 6.));
         deferred(
@@ -2353,14 +1995,4 @@ impl Render for CommandBar {
         )
         .with_priority(1)
     }
-}
-
-/// The release notes page for this version, when the build names one (releaseNotesUrl).
-fn changelog_url() -> Option<String> {
-    let page = about::release_notes_url()
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
-    Some(match about::version() {
-        Some(version) => format!("{page}#{version}"),
-        None => page,
-    })
 }
