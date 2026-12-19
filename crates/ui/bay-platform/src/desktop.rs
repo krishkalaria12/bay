@@ -2,10 +2,7 @@
 //! key codes and Little Bay's global shortcut and status-area button.
 
 #[cfg(target_os = "macos")]
-pub use bay_engine::macos::shell::{
-    LoginItem, haptic, is_default_browser, login_item, set_appearance, set_default_browser,
-    set_login_item,
-};
+pub use bay_engine::macos::shell::{LoginItem, haptic, set_appearance};
 #[cfg(target_os = "macos")]
 pub use bay_engine::macos::system::{default_string, key_code, set_app_icon, set_default_string};
 #[cfg(target_os = "macos")]
@@ -14,6 +11,58 @@ pub use bay_engine::macos::{HotKeyStatus, set_little_bay_hot_key, set_little_bay
 #[cfg(target_os = "macos")]
 pub fn open_url(address: &str, done: impl FnOnce(bool) + 'static) {
     done(bay_engine::macos::system::open_url(address));
+}
+
+#[cfg(target_os = "macos")]
+pub use macos::*;
+
+/// macOS answers these over a blocking call to another process, too slow for each frame Settings draws. Status reads
+/// keep the last answer until `forget_status` or a change made here.
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::cell::Cell;
+
+    use bay_engine::macos::shell::{self, LoginItem};
+
+    thread_local! {
+        static DEFAULT_BROWSER: Cell<Option<bool>> = const { Cell::new(None) };
+        static LOGIN_ITEM: Cell<Option<LoginItem>> = const { Cell::new(None) };
+    }
+
+    fn kept<T: Copy>(cell: &Cell<Option<T>>, read: impl FnOnce() -> T) -> T {
+        cell.get().unwrap_or_else(|| {
+            let value = read();
+            cell.set(Some(value));
+            value
+        })
+    }
+
+    /// The next reads ask macOS again: the person may have changed either in System Settings.
+    pub fn forget_status() {
+        DEFAULT_BROWSER.set(None);
+        LOGIN_ITEM.set(None);
+    }
+
+    pub fn is_default_browser() -> bool {
+        DEFAULT_BROWSER.with(|cell| kept(cell, shell::is_default_browser))
+    }
+
+    pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
+        shell::set_default_browser(move |now| {
+            DEFAULT_BROWSER.set(None);
+            done(now);
+        });
+    }
+
+    pub fn login_item() -> LoginItem {
+        LOGIN_ITEM.with(|cell| kept(cell, shell::login_item))
+    }
+
+    pub fn set_login_item(enabled: bool) -> bool {
+        let worked = shell::set_login_item(enabled);
+        LOGIN_ITEM.set(None);
+        worked
+    }
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -63,6 +112,9 @@ mod chromium {
             }
         });
     }
+
+    /// Nothing to forget: each read asks the host again.
+    pub fn forget_status() {}
 
     /// The last answer; asks the host again.
     pub fn is_default_browser() -> bool {
