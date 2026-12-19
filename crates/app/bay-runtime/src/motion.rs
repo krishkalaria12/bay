@@ -808,15 +808,24 @@ impl Pager {
     /// settles on is `selected` at once. True when they let go on the lead page: the pages are back on the first space
     /// at once, for the lead's own view to take over from where they were.
     pub fn release(&mut self, now: f64, cancelled: bool) -> bool {
+        self.release_at(now, now, cancelled)
+    }
+
+    /// Use the device clock for velocity, even when several queued events arrive
+    /// together. The settle runs on the animation clock starting at dispatch.
+    pub fn release_at(&mut self, sample: f64, now: f64, cancelled: bool) -> bool {
         let Some(drag) = self.drag.take() else {
             return false;
         };
-        let v = self.release_velocity(now);
+        let v = self.release_velocity(sample);
         let mut target = drag.home as f64;
         if !cancelled {
             let flick = (v * drag.width).abs() >= FLICK_VELOCITY;
             target = if !flick {
                 self.position.round()
+            } else if (self.position - drag.start) * v > 0. {
+                // A second flick can start before the first spring reaches home.
+                drag.home as f64 + v.signum()
             } else if v > 0. {
                 self.position.floor() + 1.
             } else {
@@ -859,7 +868,8 @@ impl Pager {
         self.selected = target;
         let d = target as f64 - self.position;
         let toward = if d != 0. && v != 0. && (d > 0.) == (v > 0.) {
-            v
+            // A critically damped spring overshoots when v exceeds ω times the distance.
+            v.signum() * v.abs().min(2. * PI / SETTLE_RESPONSE * d.abs())
         } else {
             0.
         };
@@ -926,6 +936,34 @@ mod tests {
             assert!(p.position <= 2.0001);
         }
         assert_eq!(p.position, 2.);
+    }
+
+    #[test]
+    fn repeated_flicks_advance_even_before_the_previous_spring_lands() {
+        for (start, direction, end) in [(0, -1., 2), (2, 1., 0)] {
+            let mut p = Pager::new(start, 3);
+            p.step_to(1, 0.);
+            p.frame(0.05);
+            p.begin(250.);
+            p.track(10. * direction, 100.);
+            p.track(35. * direction, 100.01);
+            p.release_at(100.02, 0.08, false);
+            assert_eq!(p.selected, end);
+            assert!(p.frame(0.09));
+            assert!(!p.frame(1.));
+            assert_eq!(p.position, end as f64);
+        }
+    }
+
+    #[test]
+    fn a_burst_of_events_cannot_throw_the_page_past_its_target() {
+        let mut p = Pager::new(0, 3);
+        p.begin(250.);
+        p.track(-100., 1.);
+        p.track(-480., 1.001);
+        p.release(1.002, false);
+        p.frame(1.04);
+        assert!((0.96..=1.).contains(&p.position));
     }
 
     #[test]
