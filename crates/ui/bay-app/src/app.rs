@@ -27,6 +27,7 @@ use crate::window::BrowserWindow;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lights {
     pub mode: shell::LightsMode,
+    pub opacity: f32,
     pub center: Option<(f64, f64)>,
     pub color: [f32; 4],
 }
@@ -1727,7 +1728,8 @@ impl Shell {
         if before.map(|b| b.center) != Some(lights.center) {
             open.chrome.set_lights_center(lights.center);
         }
-        open.chrome.set_lights_mode(lights.mode, lights.color);
+        open.chrome
+            .set_lights_mode(lights.mode, lights.color, lights.opacity);
         self.lights.insert(window_id.to_owned(), lights);
     }
 
