@@ -3,7 +3,6 @@
 import BenchBars from "./BenchBars.astro";
 import BenchTable from "./BenchTable.astro";
 import { below, format, rows, type Row } from "../benchmarks";
-import { downloadLink, site } from "../site";
 
 const tabs = (one: Row, twenty: Row, oneSettled: Row, twentySettled: Row) =>
   [
@@ -14,8 +13,6 @@ const tabs = (one: Row, twenty: Row, oneSettled: Row, twentySettled: Row) =>
   ] as const;
 
 const settled = "Median of 5 runs. Lower is better. Settled is two minutes after the last page loads.";
-
-const link = "font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink";
 ---
 
 <section id="speed" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-16 sm:py-24" aria-labelledby="speed-title">
@@ -28,8 +25,8 @@ const link = "font-medium text-ink underline decoration-line underline-offset-4 
     Mac the least of the five, with one tab open or twenty.
   </p>
   <p class="mt-3 max-w-2xl text-[15px] leading-relaxed text-pretty text-muted">
-    These are the results for the build in{" "}<a href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="speed-nightly" class={link}>Bay Nightly</a>.
-    Bay 1.7.2 doesn’t have this work yet.
+    Bay’s numbers come from a test build made just before Bay 1.8. Bay 1.8 has the same speed work on a newer Chromium,
+    which we haven’t measured yet.
   </p>
 
   <div class="mt-12 grid grid-flow-dense gap-4 sm:grid-cols-2 lg:grid-cols-12">
