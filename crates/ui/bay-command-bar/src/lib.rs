@@ -372,6 +372,11 @@ impl CommandBar {
             .is_some_and(|ui| ui.panel.open)
     }
 
+    /// Keep typing in the existing search after using a title bar control.
+    pub fn input_focus_if_open(&self, cx: &App) -> Option<FocusHandle> {
+        self.is_open(cx).then(|| self.field.focus_handle(cx))
+    }
+
     /// The closing palette remains mounted until its page-switch fade ends.
     pub fn visible(&self, cx: &App) -> bool {
         self.is_open(cx)
@@ -2064,7 +2069,18 @@ impl Render for CommandBar {
             && !self.page_context
             && (!self.edited || self.typed.trim().is_empty());
         let hairline = 1. / window.scale_factor();
-        let max_height = (vh - 56.).clamp(160., 620.);
+        let little = self
+            .host
+            .store(cx)
+            .windows
+            .get(&self.window_id)
+            .is_some_and(|w| w.is_small());
+        let bar_height = if little {
+            bay_widgets::layout::LITTLE_BAY_BAR_HEIGHT
+        } else {
+            0.
+        };
+        let max_height = (vh - bar_height - 56.).clamp(160., 620.);
         let base_height = PALETTE_FIELD_HEIGHT
             + PALETTE_FOOTER_HEIGHT
             + PALETTE_LIST_TOP * 2.
@@ -2083,13 +2099,15 @@ impl Render for CommandBar {
         let (height, moving) = self.height.frame(target_height, false, now, reduced);
         let height = height.min(max_height);
         let left = (vw - width) / 2.;
-        let top = ((vh - height) / 2.).max(16.);
+        let top = bar_height + ((vh - bar_height - height) / 2.).max(16.);
         if moving || (!reduced && !self.fading_rows.is_empty() && now - self.height.changed < 0.09)
         {
             window.request_animation_frame();
         }
         // The sidebar (or the top strip) keeps its clicks: activating a tab also closes the palette.
-        let (inset_left, inset_right, inset_top) = {
+        let (inset_left, inset_right, inset_top) = if little {
+            (0., 0., bar_height)
+        } else {
             let b = self.host.store(cx);
             let top_layout = b
                 .windows

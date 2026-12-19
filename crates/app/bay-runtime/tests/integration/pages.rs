@@ -38,6 +38,50 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn little_bay_only_hands_off_the_live_page_within_a_profile() {
+    let mut b = browser();
+    let small = b.create_window(CreateWindow {
+        small: true,
+        url: Some("https://example.com/".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&small, None).unwrap();
+    let original = b.windows[&small].space_id.clone();
+    let shared = b.create_space("Shared", None, None, None, Some(&original));
+    let work = b.create_space("Work", None, None, None, None);
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    b.live.get_mut(&tab).unwrap().playing_audio = true;
+
+    assert!(b.switch_little_bay_space(&small, &shared));
+    let ops = pages.plan(&b, false, &|_| true);
+    let [PageOp::Remove { hand_off: true, .. }, PageOp::Create(spec)] = ops.as_slice() else {
+        panic!("expected a live handoff, got {ops:?}");
+    };
+    assert_eq!(spec.profile, b.engine_profile(&original));
+    assert!(b.live[&tab].playing_audio);
+
+    assert!(b.switch_little_bay_space(&small, &work));
+    let ops = pages.plan(&b, false, &|_| true);
+    let [
+        PageOp::Remove {
+            hand_off: false, ..
+        },
+        PageOp::Create(spec),
+        PageOp::Release { tab_id },
+    ] = ops.as_slice()
+    else {
+        panic!("expected to release the old profile’s page, got {ops:?}");
+    };
+    assert_eq!(tab_id, &tab);
+    assert_eq!(spec.window_id, small);
+    assert_eq!(spec.profile, b.engine_profile(&work));
+    assert_eq!(spec.url.as_deref(), Some("https://example.com/"));
+    assert!(spec.adopt_id.is_none());
+    assert!(!b.live[&tab].playing_audio);
+}
+
+#[test]
 fn forbidden_recovery_tracks_only_the_current_chromium_document() {
     let mut b = browser();
     b.set_webkit_on(true);

@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use crate::platform::desktop::{self as engine, HotKeyStatus};
 use bay_state::store::Browser;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_widgets::{Icon, MenuItem, color, space_glyph};
 use gpui::{
     AnyElement, App, Context, MouseButton, Role, SharedString, Window, div, img, prelude::*, px,
 };
 use serde_json::Value;
 
-use crate::app::update_store;
+use crate::app::{Shell, update_store};
+use crate::sidebar::KeyboardControl;
 use crate::window::BrowserWindow;
 
 thread_local! {
@@ -132,7 +133,7 @@ impl LittleBay {
 // MARK: The window's bar
 
 /// The bar's height over the one page card, and the inset around it (constants.ts).
-pub const BAR_HEIGHT: f32 = 38.;
+pub use bay_widgets::layout::LITTLE_BAY_BAR_HEIGHT as BAR_HEIGHT;
 pub const INSET: f32 = 6.;
 /// Where the window's buttons sit, centred in the bar.
 pub const LIGHTS_CENTER: (f64, f64) = (20., 19.);
@@ -153,9 +154,176 @@ pub fn moving(window: &str) -> bool {
     })
 }
 
+fn space_menu(shell: &gpui::Entity<Shell>, window: &str, cx: &mut App) {
+    let b = &shell.read(cx).store;
+    let Some(tab) = b
+        .active_tab_id_ref(window, None)
+        .and_then(|id| b.tabs.get(id))
+    else {
+        return;
+    };
+    let rows = |open: bool| {
+        b.space_order
+            .iter()
+            .filter_map(|id| b.spaces.get(id))
+            .map(|space| {
+                let current = space.id == tab.space_id;
+                let swatch = space
+                    .theme
+                    .as_ref()
+                    .and_then(Option::as_ref)
+                    .and_then(|theme| theme.colors.first())
+                    .map_or(bay_theme::space_color(&space.color).swatch, String::as_str);
+                let action = if open { "open" } else { "switch" };
+                MenuItem::action(format!("{action}:{}", space.id), &space.name)
+                    .swatch(swatch)
+                    .checked(current && !open)
+                    .enabled(open || !current)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut items = rows(false);
+    if !tab.url.is_empty() {
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::submenu("Open in Bay", rows(true))
+                .symbol("arrow.up.left.and.arrow.down.right"),
+        );
+    }
+    let tab_id = tab.id.clone();
+    crate::sidebar::menus::open_popup(
+        shell,
+        window,
+        items,
+        cx,
+        move |shell, window, choice, cx| {
+            let Some((action, space)) = choice.split_once(':') else {
+                return;
+            };
+            choose_space(shell, window, tab_id, space, action == "open", cx);
+        },
+    );
+}
+
+fn choose_space(
+    shell: &gpui::Entity<Shell>,
+    window: &str,
+    tab_id: String,
+    space: &str,
+    open: bool,
+    cx: &mut App,
+) {
+    let b = &shell.read(cx).store;
+    let Some(destination) = b.spaces.get(space) else {
+        return;
+    };
+    if b.active_tab_id_ref(window, None) != Some(&tab_id) {
+        return;
+    }
+    let tab = &b.tabs[&tab_id];
+    let reload =
+        !tab.url.is_empty() && b.engine_profile_ref(&tab.space_id) != b.engine_profile_ref(space);
+    let (window, space, from) = (window.to_owned(), space.to_owned(), tab.space_id.clone());
+    let apply = move |b: &mut Browser| {
+        // A confirmation can outlive the tab or the Space it was shown for.
+        if b.active_tab_id_ref(&window, None) != Some(&tab_id) || b.tabs[&tab_id].space_id != from {
+            return;
+        }
+        if from != space {
+            if !b.switch_little_bay_space(&window, &space) {
+                return;
+            }
+            crate::feature_metrics::space_switched("little_bay");
+        }
+        if open {
+            bay_runtime::little_bay::open_in_main_window(b, &window);
+        }
+    };
+    if reload && crate::prompts::warn_before_space_move(b) {
+        let (verb, action) = if open {
+            ("Open", "Open in Bay")
+        } else {
+            ("Reload", "Switch Space")
+        };
+        let name = bay_runtime::extensions::middle_ellipsis(&destination.name, 48);
+        let options = crate::prompts::ConfirmOptions::new(
+            &format!("{verb} in {name}?"),
+            "The page will reload with this Space’s logins and site data. Unsaved changes may be lost.",
+            action,
+        ).within(&tab.window_id);
+        crate::prompts::when_confirmed(options, cx, move |cx| {
+            crate::prompts::change_store(cx, apply)
+        });
+    } else {
+        update_store(shell, cx, apply);
+    }
+}
+
+fn space_picker(view: &BrowserWindow, theme: &Theme, wide: bool, cx: &App) -> Option<AnyElement> {
+    let b = &view.shell.read(cx).store;
+    if b.space_order.len() < 2 {
+        return None;
+    }
+    let space = b.spaces.get(&b.windows.get(&view.id)?.space_id)?;
+    let label = format!("Switch Space ({})", space.name);
+    let shell = view.shell.clone();
+    let id = view.id.clone();
+    let bar = view.command_bar.clone();
+    Some(
+        div()
+            // A stationary pointer must not keep the previous Space’s tooltip.
+            .id(SharedString::from(format!("little-bay-space:{}", space.id)))
+            .role(Role::Button)
+            .aria_label(SharedString::from(label.clone()))
+            .keyboard_control(theme.dark)
+            .tooltip(bay_widgets::tooltip(label))
+            .h(px(BUTTON))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .rounded(px(8.))
+            .bg(color(&theme.toolbar_hover))
+            .hover(|d| d.bg(color(&theme.toolbar_pressed)))
+            .active(|d| d.opacity(0.75))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                if let Some(input) = bar.read(cx).input_focus_if_open(cx) {
+                    window.focus(&input, cx);
+                }
+                space_menu(&shell, &id, cx);
+            })
+            .child(space_glyph(space.icon.as_deref(), &space.name, 15., theme))
+            .when(wide, |d| {
+                d.child(
+                    div()
+                        .max_w(px(96.))
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(color(&theme.text_primary))
+                        .child(SharedString::from(space.name.clone())),
+                )
+            })
+            .child(
+                Icon::new("chevron.down")
+                    .size(9.)
+                    .weight(600)
+                    .color(color(&theme.text_secondary)),
+            )
+            .into_any_element(),
+    )
+}
+
 /// Little Bay's bar (LittleBayBar): the window's buttons, the page's favicon, host and title (a click opens the field
-/// on its address), Copy Link and Open in Bay, in the space's colour, dragging the window.
-pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>) -> AnyElement {
+/// on its address), Copy Link, the Space picker and Open in Bay. The remaining bar drags the window.
+pub fn bar(
+    view: &BrowserWindow,
+    theme: &Theme,
+    width: f32,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
     let shell = view.shell.clone();
     let id = view.id.clone();
     let (tab, live, profile, panel_open) = {
@@ -277,7 +445,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
         .rounded(px(8.))
         .role(Role::Button)
         .aria_label("Search or enter address")
-        .when(panel_open, |d| d.opacity(0.))
+        .when(panel_open, |d| d.opacity(0.).pointer_events_none())
         .hover(|d| d.bg(color(&theme.toolbar_hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click({
@@ -395,7 +563,7 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
     } else {
         INSET
     };
-    let trailing_room = room.right;
+    let picker = space_picker(view, theme, width - field_left - room.right >= 390., cx);
     div()
         .absolute()
         .top_0()
@@ -417,19 +585,22 @@ pub fn bar(view: &BrowserWindow, theme: &Theme, cx: &mut Context<BrowserWindow>)
             div()
                 .absolute()
                 .left(px(field_left))
-                .right(px(INSET + trailing_room + 2. * BUTTON + 8.))
+                .right(px(INSET + room.right))
                 .top(px((BAR_HEIGHT - FIELD_HEIGHT) / 2.))
                 .h(px(FIELD_HEIGHT))
-                .when(tab.is_some(), |d| d.child(field)),
-        )
-        .child(
-            div()
-                .absolute()
-                .right(px(INSET + trailing_room))
-                .top(px((BAR_HEIGHT - BUTTON) / 2.))
                 .flex()
+                .items_center()
                 .gap(px(2.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .mr(px(4.))
+                        .when(tab.is_some(), |d| d.child(field)),
+                )
                 .child(copy)
+                .children(picker)
                 .child(open),
         )
         .into_any_element()
