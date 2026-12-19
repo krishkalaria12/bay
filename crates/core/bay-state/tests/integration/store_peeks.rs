@@ -75,6 +75,21 @@ fn a_peek_shows_only_while_its_opener_does_and_comes_back_with_it() {
 }
 
 #[test]
+fn activating_a_peeks_page_shows_its_opener_with_the_peek_over_it() {
+    let Setup {
+        mut b, w, mail, a, ..
+    } = setup();
+    let id = b.open_peek(&mail, "https://news.com", None, None).unwrap();
+    b.activate(&id, None);
+    assert_eq!(b.active_tab_id(&w, None).as_ref(), Some(&mail));
+    assert_eq!(b.shown_peek(&w).map(|p| &p.tab_id), Some(&id));
+    b.activate(&a, Some(&w));
+    b.activate(&id, None);
+    assert_eq!(b.active_tab_id(&w, None).as_ref(), Some(&mail));
+    assert_eq!(b.shown_peek(&w).map(|p| &p.tab_id), Some(&id));
+}
+
+#[test]
 fn open_as_tab_routes_a_peek_to_the_matching_space_and_its_existing_window() {
     let Setup { mut b, w, mail, .. } = setup();
     let work = b.create_space("Work", None, None, None, None);
