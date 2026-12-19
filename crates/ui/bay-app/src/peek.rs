@@ -279,6 +279,8 @@ pub fn layer(
                 .id("peek-dim")
                 .absolute()
                 .inset_0()
+                // Else the opener's page under it takes the release, and no click on the dim or the buttons completes.
+                .occlude()
                 .rounded(px(layout::CARD_RADIUS))
                 .bg(color(if theme.dark {
                     "rgba(22,22,24,0.84)"
