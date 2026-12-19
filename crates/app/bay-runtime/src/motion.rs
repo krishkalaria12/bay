@@ -647,13 +647,11 @@ impl Capsule {
 
 // MARK: The space pager
 
-/// Dia's pager (SwipeModule.swift): fingers move the spaces at half speed, a 255-point rubber band at the ends, a
-/// flick of 5 points a second, and a quarter-second critically damped settle.
-const TRACKING_SCALE: f64 = 0.5;
+// Match the trackpad's travel between spaces. Only pulling past an outer edge resists.
 const RUBBER_DIMENSION: f64 = 255.;
 const RUBBER_COEFFICIENT: f64 = 0.15;
 const FLICK_VELOCITY: f64 = 5.;
-const SETTLE_RESPONSE: f64 = 0.25;
+const SETTLE_RESPONSE: f64 = 0.16;
 const HISTORY_WINDOW: f64 = 0.1;
 
 fn pager_band(value: f64) -> f64 {
@@ -759,9 +757,13 @@ impl Pager {
             return false;
         };
         let width = drag.width;
-        let raw = drag.start - travel * TRACKING_SCALE / width;
+        let raw = drag.start - travel / width;
         let (lo, hi) = (drag.lo as f64, drag.hi as f64);
-        let x = if raw > hi {
+        let x = if raw > hi && drag.home < drag.hi {
+            hi
+        } else if raw < lo && drag.home > drag.lo {
+            lo
+        } else if raw > hi {
             hi + pager_band((raw - hi) * width) / width
         } else if raw < lo {
             lo - pager_band((lo - raw) * width) / width
@@ -782,13 +784,12 @@ impl Pager {
 
     /// Spaces a second over the last tenth of a second.
     fn release_velocity(&self, now: f64) -> f64 {
-        let recent: Vec<_> = self
+        let mut recent = self
             .history
             .iter()
-            .filter(|(t, _)| now - t <= HISTORY_WINDOW)
-            .collect();
-        match (recent.first(), recent.last()) {
-            (Some(a), Some(b)) if recent.len() >= 2 && b.0 > a.0 => (b.1 - a.1) / (b.0 - a.0),
+            .filter(|(t, _)| now - t <= HISTORY_WINDOW);
+        match (recent.next(), recent.next_back()) {
+            (Some(a), Some(b)) if b.0 > a.0 => (b.1 - a.1) / (b.0 - a.0),
             _ => 0.,
         }
     }
@@ -908,6 +909,20 @@ mod tests {
             assert!(p.position <= 2.0001);
         }
         assert_eq!(p.position, 2.);
+    }
+
+    #[test]
+    fn one_trackpad_sample_moves_the_full_distance_and_settles_promptly() {
+        for (start, direction, end) in [(0, -1., 1), (1, 1., 0)] {
+            let mut p = Pager::new(start, 2);
+            p.begin(228.);
+            p.track(120. * direction, 0.);
+            assert!(((p.position - start as f64) * 228. + 120. * direction).abs() < 0.001);
+            p.release(0.016, false);
+            assert_eq!(p.selected, end);
+            assert!(!p.frame(0.23));
+            assert_eq!(p.position, end as f64);
+        }
     }
 
     #[test]

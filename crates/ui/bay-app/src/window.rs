@@ -1101,6 +1101,8 @@ impl Render for BrowserWindow {
             crate::diagnostics::replaced_frame();
         }
         self.sync_pager(cx);
+        // Sample once before deriving the backdrop, rows and footer for this frame.
+        self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);

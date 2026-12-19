@@ -69,6 +69,14 @@ fn scroll_delta(event: &gpui::ScrollEvent) -> (f64, f64) {
     (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)))
 }
 
+// Synthesized scroll events can carry a zero timestamp for every sample.
+fn sample_time(event: &gpui::ScrollEvent) -> f64 {
+    event
+        .timestamp
+        .filter(|t| !t.is_zero())
+        .map_or_else(now, |t| t.as_secs_f64())
+}
+
 /// The window's space and the spaces in order, for its pager (none in a private window).
 fn space_index(b: &bay_state::Browser, window_id: &str) -> Option<(usize, usize)> {
     let w = b.windows.get(window_id).filter(|w| !w.incognito)?;
@@ -81,9 +89,6 @@ impl crate::window::BrowserWindow {
     pub fn animating(&mut self, cx: &mut gpui::App) -> bool {
         crate::live::motion::reduce_motion(cx.reduce_motion());
         let now = now();
-        if self.motion.pager.moving() && !self.motion.pager.tracking() {
-            self.motion.pager.frame(now);
-        }
         if self
             .motion
             .flight
@@ -132,14 +137,34 @@ impl crate::window::BrowserWindow {
 
     /// Only the start is hit-tested. The window captures the rest so moving
     /// pages, overlays or a pointer crossing the sidebar edge cannot lose the lift.
-    pub fn begin_swipe(&mut self, event: &gpui::ScrollEvent, cx: &gpui::App) {
+    pub fn begin_swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut gpui::Context<Self>) {
         if crate::library::sidebar_section(&self.id, cx).is_some()
             || !matches!(space_index(&self.shell.read(cx).store, &self.id), Some((_, count)) if count > 1)
         {
             return;
         }
+        // A short flick can deliver all its travel in Began and go straight to Ended.
+        self.motion.swipe.begin(0., 0.);
+        if self.track_swipe(event, cx) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    fn track_swipe(&mut self, event: &gpui::ScrollEvent, cx: &gpui::App) -> bool {
         let (dx, dy) = scroll_delta(event);
-        self.motion.swipe.begin(dx, dy);
+        let starting = self.motion.swipe.travel().is_none();
+        let Some(travel) = self.motion.swipe.push(dx, dy) else {
+            return false;
+        };
+        if starting {
+            self.sync_pager(cx);
+            self.motion.pager.begin(f64::from(self.motion.page_width));
+        }
+        if self.motion.pager.track(travel, sample_time(event)) {
+            haptic("alignment");
+        }
+        true
     }
 
     pub fn cancel_swipe(&mut self, cx: &mut gpui::Context<Self>) {
@@ -165,8 +190,6 @@ impl crate::window::BrowserWindow {
             }
             return;
         }
-        let now = now();
-        let sample = event.timestamp.map_or(now, |t| t.as_secs_f64());
         let phase = match event.gesture_phase {
             ScrollPhase::MayBegin | ScrollPhase::Began => return self.cancel_swipe(cx),
             // Momentum must not add distance. Its arrival also implies fingers
@@ -176,17 +199,8 @@ impl crate::window::BrowserWindow {
         };
         match phase {
             ScrollPhase::Changed | ScrollPhase::Stationary => {
-                let (dx, dy) = scroll_delta(event);
-                let starting = self.motion.swipe.travel().is_none();
-                let Some(travel) = self.motion.swipe.push(dx, dy) else {
+                if !self.track_swipe(event, cx) {
                     return;
-                };
-                if starting {
-                    self.sync_pager(cx);
-                    self.motion.pager.begin(f64::from(self.motion.page_width));
-                }
-                if self.motion.pager.track(travel, sample) {
-                    haptic("alignment");
                 }
             }
             ScrollPhase::Ended | ScrollPhase::Cancelled => {
@@ -195,7 +209,9 @@ impl crate::window::BrowserWindow {
                     return;
                 }
                 let previous = self.motion.pager.selected;
-                self.motion.pager.release_at(sample, now, cancelled);
+                self.motion
+                    .pager
+                    .release_at(sample_time(event), now(), cancelled);
                 if !cancelled && previous != self.motion.pager.selected {
                     self.page_to(self.motion.pager.selected, "swipe", cx);
                 }
