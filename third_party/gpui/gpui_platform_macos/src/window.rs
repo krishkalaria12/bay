@@ -3240,7 +3240,7 @@ extern "C" fn handle_key_equivalent(
     _: Sel,
     native_event: *mut AnyObject,
 ) -> Bool {
-    if native_views::is_routing_key_equivalent(&unsafe { get_window_state(this) }) {
+    if native_views::is_routing_key_to_native_view(&unsafe { get_window_state(this) }) {
         return Bool::NO;
     }
     handle_key_event(this, native_event, true)
