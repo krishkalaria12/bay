@@ -661,6 +661,7 @@ fn pager_band(value: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 struct Drag {
     start: f64,
+    travel: f64,
     lo: usize,
     hi: usize,
     home: usize,
@@ -741,6 +742,7 @@ impl Pager {
         let detent = (x.round() as usize).clamp(lo, hi);
         self.drag = Some(Drag {
             start: x,
+            travel: 0.,
             lo,
             hi,
             home,
@@ -757,6 +759,7 @@ impl Pager {
             return false;
         };
         let width = drag.width;
+        drag.travel = travel;
         let raw = drag.start - travel / width;
         let (lo, hi) = (drag.lo as f64, drag.hi as f64);
         let x = if raw > hi && drag.home < drag.hi {
@@ -811,7 +814,9 @@ impl Pager {
         if !cancelled {
             let flick = (v * drag.width).abs() >= FLICK_VELOCITY;
             target = if !flick {
-                self.position.round()
+                // A new gesture can catch a spring between pages. Measure from
+                // the selected space, independent of any unfinished animation.
+                drag.home as f64 - (drag.travel / drag.width).round()
             } else if (self.position - drag.start) * v > 0. {
                 // A second flick can start before the first spring reaches home.
                 drag.home as f64 + v.signum()
@@ -921,6 +926,24 @@ mod tests {
             p.release(0.016, false);
             assert_eq!(p.selected, end);
             assert!(!p.frame(0.23));
+            assert_eq!(p.position, end as f64);
+        }
+    }
+
+    #[test]
+    fn consecutive_single_sample_swipes_do_not_inherit_the_previous_spring() {
+        for (start, direction, end) in [(0, -1., 2), (2, 1., 0)] {
+            let mut p = Pager::new(start, 3);
+            p.begin(228.);
+            p.track(direction * 120., 0.);
+            p.release(0.016, false);
+            assert_eq!(p.selected, 1);
+            assert!(p.frame(0.08));
+            p.begin(228.);
+            p.track(direction * 120., 0.08);
+            p.release(0.096, false);
+            assert_eq!(p.selected, end);
+            assert!(!p.frame(0.4));
             assert_eq!(p.position, end as f64);
         }
     }
