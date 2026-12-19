@@ -57,6 +57,20 @@ pub fn parse_engine_download(
     Some(download)
 }
 
+/// Only live reports pass through here. A profile's initial list can arrive long
+/// after the first frame and includes history as well as resumed transfers.
+pub fn flight_target<'a>(b: &'a Browser, d: &Download, launch_ms: f64) -> Option<&'a str> {
+    let window = b.ui.focused_window_id.as_deref()?;
+    // Chromium can report a resumed transfer before the list. WebKit's
+    // live events have no startTime and use session-local IDs.
+    let started = d.extra.get("startTime").and_then(Value::as_f64);
+    (d.state == "downloading"
+        && started.is_none_or(|ms| ms >= launch_ms)
+        && bay_state::store::download_visible_in(d, b.windows.get(window))
+        && !b.downloads.iter().any(|known| known.id == d.id))
+    .then_some(window)
+}
+
 /// "1.5 MB" (formatBytes): decimal units, one decimal place under ten.
 pub fn format_bytes(n: f64) -> String {
     if n < 0. {

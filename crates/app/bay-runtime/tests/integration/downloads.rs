@@ -6,6 +6,34 @@ use bay_runtime::downloads::{
 use serde_json::json;
 
 #[test]
+fn only_the_first_live_report_of_a_new_download_flies() {
+    use bay_runtime::downloads::flight_target;
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, resolve_typed},
+    };
+
+    let mut b = Browser::new(resolve_typed);
+    let window = b.create_window(CreateWindow::default());
+    b.ui.focused_window_id = Some(window.clone());
+    let report =
+        |id: &str, state: &str| parse_download(&json!({"id": id, "state": state}), "work").unwrap();
+    let mut resumed = report("resumed", "downloading");
+    resumed.extra.insert("startTime".into(), json!(99.));
+    assert_eq!(flight_target(&b, &resumed, 100.), None);
+    b.upsert_download(report("restored", "downloading"));
+    assert_eq!(
+        flight_target(&b, &report("restored", "downloading"), 100.),
+        None
+    );
+    assert_eq!(flight_target(&b, &report("old", "complete"), 100.), None);
+    let live = report("new", "downloading");
+    assert_eq!(flight_target(&b, &live, 100.), Some(window.as_str()));
+    b.upsert_download(live);
+    assert_eq!(flight_target(&b, &report("new", "downloading"), 100.), None);
+}
+
+#[test]
 fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_manager() {
     use bay_runtime::{PageEvent, Pages};
     use bay_state::{

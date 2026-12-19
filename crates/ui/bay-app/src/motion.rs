@@ -25,8 +25,6 @@ pub struct WindowMotion {
     travel: Option<f64>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
-    /// The downloads already seen, and the newest one's flight.
-    seen: Option<std::collections::HashSet<String>>,
     flight: Option<Flight>,
     /// Two fingers taking the open Library back to the first space: their travel before it's known to go sideways,
     /// then how far they've gone (negative: toward the first space).
@@ -57,7 +55,6 @@ impl Default for WindowMotion {
             pending: None,
             travel: None,
             space: None,
-            seen: None,
             flight: None,
             library_pending: None,
             library_travel: None,
@@ -108,7 +105,6 @@ impl crate::window::BrowserWindow {
         if self.motion.pager.moving() && !self.motion.pager.tracking() {
             self.motion.pager.frame(now);
         }
-        self.watch_downloads(cx);
         if self
             .motion
             .flight
@@ -414,29 +410,7 @@ impl crate::window::BrowserWindow {
 impl crate::window::BrowserWindow {
     /// A download that has just started in the focused window flies to the Library button (Arc's catch); a second
     /// within the flight starts it again. Not while the Library itself fills the sidebar: the button isn't there.
-    fn watch_downloads(&mut self, cx: &gpui::App) {
-        let b = &self.shell.read(cx).store;
-        let seen = self
-            .motion
-            .seen
-            .get_or_insert_with(|| b.downloads.iter().map(|d| d.id.clone()).collect());
-        let fresh = b.downloads.iter().find(|d| !seen.contains(&d.id)).cloned();
-        seen.extend(b.downloads.iter().map(|d| d.id.clone()));
-        let Some(d) = fresh else {
-            return;
-        };
-        let focused = b.ui.focused_window_id.as_deref() == Some(self.id.as_str());
-        if !focused
-            || !bay_state::store::download_visible_in(&d, b.windows.get(&self.id))
-            || crate::library::sidebar_section(&self.id, cx).is_some()
-        {
-            return;
-        }
-        let path = if d.path.is_empty() {
-            d.filename
-        } else {
-            d.path
-        };
+    pub fn start_download_flight(&mut self, path: String, cx: &mut gpui::Context<Self>) {
         // With reduced motion the icon doesn't fly: only the landing plays.
         let still = cx.reduce_motion();
         let skipped = if still {
@@ -447,6 +421,7 @@ impl crate::window::BrowserWindow {
         let at = now() - skipped;
         self.motion.flight = Some(Flight { path, at, still });
         crate::diagnostics::hit("download_flights");
+        cx.notify();
     }
 
     /// How big the Library button's glyph is as it catches the download (1 when it isn't).

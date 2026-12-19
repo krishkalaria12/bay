@@ -1224,6 +1224,12 @@ impl Shell {
         let _sync = crate::diagnostics::span("sync");
         crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
+        if let Some((id, path)) = self.engine.pending_flight.take()
+            && let Some((_, view)) = self.window_view(&id, cx)
+            && crate::library::sidebar_section(&id, cx).is_none()
+        {
+            let _ = view.update(cx, |view, cx| view.start_download_flight(path, cx));
+        }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {
