@@ -3,6 +3,7 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
+pub(crate) mod clear;
 pub(crate) mod dev;
 pub(crate) mod drag_motion;
 pub(crate) mod hover;
@@ -107,6 +108,8 @@ pub struct SidebarState {
     /// Last store revision `tiles::follow` scanned.
     pub badges_rev: Option<u64>,
     pub drag: drag_motion::State,
+    /// The rows Clear just put away, breaking into pixels.
+    pub clear: Option<bay_runtime::clear_specks::Burst>,
     pub spaces: bay_runtime::space_switcher::Switcher,
     pub badges: bay_runtime::sidebar_tiles::Badges,
     pub hovered_tile: Option<String>,

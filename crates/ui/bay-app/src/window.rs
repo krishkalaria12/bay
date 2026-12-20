@@ -1786,6 +1786,7 @@ impl Render for BrowserWindow {
             .child(self.downloads_panel.clone())
             .children(media_tabs)
             .children(sidebar::drag_motion::landing(self))
+            .children(sidebar::clear::render(self))
             .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(
                 panel_open || self.command_bar.read(cx).visible(cx),
