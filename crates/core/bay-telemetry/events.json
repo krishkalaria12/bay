@@ -34,7 +34,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -80,6 +80,7 @@
         "easels_created": "number",
         "library_opened": "number",
         "library_swiped": "number",
+        "space_swipes_recovered": "number",
         "import_opened": "number",
         "extensions_opened": "number",
         "downloads_opened": "number",

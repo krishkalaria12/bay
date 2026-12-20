@@ -179,6 +179,12 @@ impl BrowserWindow {
             }
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.cancel_swipe(cx);
+            }
+        })
+        .detach();
         cx.observe_in(&shell, window, |this, _, window, cx| {
             this.follow(window, cx);
             cx.notify();
@@ -440,12 +446,18 @@ impl BrowserWindow {
 
     /// Trackpad paging, or the mouse wheel's 1 pt threshold, 49 ms burst and 250 ms cooldown.
     pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
-        // The Library in the sidebar is the page before the first space: two fingers take it back there.
-        if crate::library::sidebar_section(&self.id, cx).is_some() {
-            self.library_scroll(event, cx);
+        use gpui::ScrollPhase;
+        if matches!(
+            event.gesture_phase,
+            ScrollPhase::MayBegin | ScrollPhase::Began
+        ) {
+            self.begin_swipe(event, cx);
             return;
         }
-        if self.pager_scroll(event, cx) || event.gesture_phase != gpui::ScrollPhase::None {
+        if event.gesture_phase != ScrollPhase::None
+            || event.momentum_phase != ScrollPhase::None
+            || crate::library::sidebar_section(&self.id, cx).is_some()
+        {
             return;
         }
         let delta = event.delta.pixel_delta(px(1.));
@@ -1089,6 +1101,8 @@ impl Render for BrowserWindow {
             crate::diagnostics::replaced_frame();
         }
         self.sync_pager(cx);
+        // Sample once before deriving the backdrop, rows and footer for this frame.
+        self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
@@ -1170,25 +1184,6 @@ impl Render for BrowserWindow {
         if self.animating(cx) {
             window.request_animation_frame();
         }
-        // Two fingers paging toward the Library from the first space, or taking it back there (Arc's).
-        let library_open = current_library.is_some();
-        if let Some((width, _)) = &current_library {
-            self.motion.library_width = *width;
-        }
-        let reveal = self.motion.pager.lead_reveal() * f64::from(self.motion.page_width);
-        let swipe = if let Some(back) = self.library_back().filter(|_| library_open) {
-            sidebar::library_slide::Swipe::Back(back)
-        } else if reveal > 0.5 && !library_open {
-            match crate::library::preview_sidebar(&library_host, &self.id, window, cx) {
-                Some((width, view, section)) => {
-                    self.motion.library_section = Some(section);
-                    sidebar::library_slide::Swipe::Reveal(reveal as f32, (width, view))
-                }
-                None => sidebar::library_slide::Swipe::None,
-            }
-        } else {
-            sidebar::library_slide::Swipe::None
-        };
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
         let plugin_panel = bay_plugins_ui::panel::render(&self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
@@ -1226,7 +1221,7 @@ impl Render for BrowserWindow {
         let library =
             self.motion
                 .library
-                .follow(current_library, tabs_width, swipe, now, cx.reduce_motion());
+                .follow(current_library, tabs_width, now, cx.reduce_motion());
         if library.moving {
             window.request_animation_frame();
         }
@@ -1383,7 +1378,7 @@ impl Render for BrowserWindow {
         let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
             let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
             let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-            self.library_swipe_area(slide, library.open, cx)
+            self.sidebar_swipe_area(slide, cx)
         });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
@@ -1418,7 +1413,7 @@ impl Render for BrowserWindow {
             } else {
                 let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-                self.library_swipe_area(slide, library.open, cx)
+                self.sidebar_swipe_area(slide, cx)
             }
         });
         // Sidebar layout can start a fold after the earlier motion step.
