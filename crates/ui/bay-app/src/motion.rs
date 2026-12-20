@@ -23,6 +23,9 @@ pub struct WindowMotion {
     /// The width a space's page takes (the sidebar's).
     pub page_width: f32,
     swipe: Swipe,
+    // A missing lift can also be a long pause. Remember the original page
+    // until a real lift, momentum or the next gesture resolves the ambiguity.
+    paused_from: Option<usize>,
     swipe_timeout: Option<gpui::Task<()>>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
@@ -47,6 +50,7 @@ impl Default for WindowMotion {
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,
+            paused_from: None,
             swipe_timeout: None,
             space: None,
             seen: None,
@@ -154,6 +158,7 @@ impl crate::window::BrowserWindow {
             return;
         }
         // A short flick can deliver all its travel in Began and go straight to Ended.
+        self.motion.paused_from = None;
         self.motion.swipe.begin(0., 0.);
         if self.track_swipe(event, cx) {
             cx.stop_propagation();
@@ -169,7 +174,11 @@ impl crate::window::BrowserWindow {
         };
         if starting {
             self.sync_pager(cx);
-            self.motion.pager.begin(f64::from(self.motion.page_width));
+            let width = f64::from(self.motion.page_width);
+            match self.motion.paused_from {
+                Some(origin) => self.motion.pager.resume(width, origin),
+                None => self.motion.pager.begin(width),
+            }
         }
         if !starting && dx == 0. {
             return true;
@@ -177,15 +186,19 @@ impl crate::window::BrowserWindow {
         let sample = sample_time(event);
         self.motion.pager.track(travel, sample);
 
-        // AppKit can stop delivering a gesture without an end or momentum.
-        // Only movement extends the deadline. Dropping the previous task
-        // cancels it, including on a normal lift or a new gesture.
+        // A brief hold with fingers down can be silent for several hundred
+        // milliseconds. Keep tracking through it. A lift or momentum settles
+        // immediately, and this fallback handles a missing end event.
+        const LOST_SWIPE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(350);
         self.motion.swipe_timeout = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(120))
-                .await;
+            cx.background_executor().timer(LOST_SWIPE_TIMEOUT).await;
             let _ = view.update(cx, |this, cx| {
+                let origin = this
+                    .motion
+                    .paused_from
+                    .unwrap_or(this.motion.pager.selected);
                 if this.finish_swipe(sample, false, cx) {
+                    this.motion.paused_from = Some(origin);
                     crate::diagnostics::hit("space_swipes_recovered");
                     cx.notify();
                 }
@@ -196,6 +209,7 @@ impl crate::window::BrowserWindow {
 
     fn finish_swipe(&mut self, sample: f64, cancelled: bool, cx: &mut gpui::Context<Self>) -> bool {
         self.motion.swipe_timeout = None;
+        self.motion.paused_from = None;
         if self.motion.swipe.finish(cancelled).is_none() {
             return false;
         }
@@ -219,7 +233,17 @@ impl crate::window::BrowserWindow {
         if matches!(self.motion.swipe, Swipe::Idle) {
             return;
         }
+        if matches!(self.motion.swipe, Swipe::Coasting)
+            && self.motion.paused_from.is_some()
+            && event.gesture_phase == ScrollPhase::Changed
+        {
+            self.motion.swipe.begin(0., 0.);
+        }
         if matches!(self.motion.swipe, Swipe::Coasting) {
+            if event.gesture_phase == ScrollPhase::Stationary {
+                return;
+            }
+            self.motion.paused_from = None;
             if event.gesture_phase == ScrollPhase::None && event.momentum_phase != ScrollPhase::None
             {
                 cx.stop_propagation();

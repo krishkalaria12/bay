@@ -161,6 +161,7 @@ pub struct Performance {
     dropped: u64,
     input: Histogram,
     scrolls: u64,
+    scroll_stalls: u64,
     pinches: u64,
     pending: BTreeMap<Journey, u64>,
     journeys: BTreeMap<Journey, Histogram>,
@@ -195,6 +196,7 @@ impl Performance {
             self.pinches += 1;
         } else {
             self.scrolls += 1;
+            self.scroll_stalls += u64::from(stall_bucket(ms).is_some());
         }
     }
     pub fn stall(&mut self, ms: u64) {
@@ -229,6 +231,7 @@ impl Performance {
             ("frame_late", &mut self.late),
             ("frame_dropped", &mut self.dropped),
             ("frame_scrolls", &mut self.scrolls),
+            ("frame_scroll_stalls", &mut self.scroll_stalls),
             ("frame_pinches", &mut self.pinches),
         ] {
             if *count > 0 {
@@ -261,6 +264,18 @@ mod tests {
         assert_eq!(summary["frame_input_under_100"], 1);
         assert_eq!(summary["frame_pinches"], 1);
         assert_eq!(summary["frame_n"], 2);
+        assert_eq!(p.take(), json!({}));
+    }
+    #[test]
+    fn slow_scroll_frames_exclude_pinches_and_reset() {
+        let mut p = Performance::default();
+        p.input(249, false);
+        p.input(250, false);
+        p.input(1050, false);
+        p.input(1050, true);
+        let summary = p.take();
+        assert_eq!(summary["frame_scrolls"], 3);
+        assert_eq!(summary["frame_scroll_stalls"], 2);
         assert_eq!(p.take(), json!({}));
     }
     #[test]
