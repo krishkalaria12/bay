@@ -366,6 +366,10 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
       "--user-data-dir=" + std::string(gDataDirectory.UTF8String),
       "--enable-smooth-scrolling",
       "--disable-stack-profiler",
+      // With is_official_build=false Chromium replaces the Rust runtime's SIGSEGV handler with a crash printer that
+      // raises the signal again, so a single stray one kills the app. Rust's handler survives the first, and real
+      // faults still crash. WebAssembly's bounds checks use V8's own handler.
+      "--disable-in-process-stack-traces",
       // AutofillAiWalletPrivatePasses (Google Wallet passes in Autofill AI, on outside a few countries) makes every
       // tab's ChromeAutofillClient ask LocalAuthentication, synchronously over XPC, whether Touch ID can
       // re-authenticate: most of the time between a new tab and its navigation starting. Bay has no Google account,
