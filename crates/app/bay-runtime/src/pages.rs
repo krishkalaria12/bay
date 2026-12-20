@@ -603,7 +603,10 @@ impl Pages {
             }
             // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
             // commands).
-            PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
+            PageEvent::FullscreenReturn(_)
+            | PageEvent::Command { .. }
+            | PageEvent::Swipe { .. }
+            | PageEvent::Other => {
                 return Change::Nothing;
             }
         }
@@ -859,6 +862,8 @@ pub enum PageEvent {
     },
     Status(String),
     Fullscreen(bool),
+    /// The user came back to a page Picture in Picture took out of full screen: whether it went back in.
+    FullscreenReturn(bool),
     Crashed,
     /// A click into the page.
     Focus,
@@ -950,6 +955,7 @@ impl PageEvent {
             },
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),
+            "fullscreenReturn" => Self::FullscreenReturn(flag("restored")),
             "crashed" => Self::Crashed,
             "unresponsive" => Self::Unresponsive(true),
             "responsive" => Self::Unresponsive(false),

@@ -595,6 +595,10 @@ fn a_report_says_how_far_it_reached() {
         apply(&mut b, "fullscreen", json!({ "fullscreen": false })),
         Change::Nothing
     );
+    assert_eq!(
+        apply(&mut b, "fullscreenReturn", json!({ "restored": true })),
+        Change::Nothing
+    );
     assert_eq!(apply(&mut b, "unresponsive", json!({})), Change::Facts);
     assert_eq!(
         apply(&mut b, "progress", json!({ "progress": 0.5 })),

@@ -404,7 +404,10 @@ const char kPageReportsKey = 0;
   NSMutableDictionary<NSString *, NSString *> *_notificationFrames;
   NSMutableDictionary<NSString *, NSDictionary *> *_displayRequests;
   double _pinchScale;
+  // The user left a playing video, and the page hasn't had it back since.
   BOOL _autoPictureInPictureActive;
+  // Waits for the window to be key (-exitAutoPictureInPicture).
+  id _keyObserver;
   // The page reported a Picture in Picture window open (a video's or its document's), however it opened.
   BOOL _inPictureInPicture;
   // Whether the user saw this page when last asked (-userSightChanged), and the observer of its window's changes.
@@ -505,6 +508,7 @@ const char kPageReportsKey = 0;
 
 - (void)dealloc {
   if (_sightObserver) [NSNotificationCenter.defaultCenter removeObserver:_sightObserver];
+  [self stopAwaitingKey];
   [self closeBrowser];
 }
 
@@ -531,6 +535,7 @@ const char kPageReportsKey = 0;
   if (TraceVisibility()) NSLog(@"[nncore-vis] %@ window=%ld tab=%d", _transferKey, (long)self.window.windowNumber, _tab ? (int)_tab.tabId : -1);
   if (_sightObserver) [NSNotificationCenter.defaultCenter removeObserver:_sightObserver];
   _sightObserver = nil;
+  [self stopAwaitingKey];
   if (!self.window) return;
   __weak NNCoreWebView *weakSelf = self;
   _sightObserver = [NSNotificationCenter.defaultCenter addObserverForName:NNCoreWindowSeenDidChange object:self.window queue:nil
@@ -1989,20 +1994,27 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
 }
 
 - (void)requestPictureInPicture:(void (^)(BOOL))completion {
-  [self requestPictureInPicture:NO completion:completion];
+  [self requestPictureInPictureKeeping:@"" completion:completion];
 }
 
-// `fromFullScreen`: the page's full-screen element is kept for -exitAutoPictureInPicture, since Picture in Picture
-// takes the page out of full screen (Chrome's VideoPictureInPictureWindowControllerImpl).
-- (void)requestPictureInPicture:(BOOL)fromFullScreen completion:(void (^)(BOOL))completion {
+// Keeps the page's full-screen element for -exitAutoPictureInPicture, since Picture in Picture takes the page out of
+// full screen (Blink's PictureInPictureControllerImpl). `waiting`: the user left again before the page was back in full
+// screen, so the element kept then still counts; otherwise it's an old one.
+static NSString *KeepFullScreenElement(BOOL waiting) {
+  return [NSString stringWithFormat:@"{ const key = Symbol.for('bay.pipFullscreen');"
+                                     "  if (document.fullscreenElement) document[key] = document.fullscreenElement; else if (!%@) delete document[key]; }",
+                                    waiting ? @"true" : @"false"];
+}
+
+- (void)requestPictureInPictureKeeping:(NSString *)keep completion:(void (^)(BOOL))completion {
   if (![_tab respondsToSelector:@selector(evaluate:completion:)]) return completion(NO);
-  NSString *keep = fromFullScreen ? @"  if (document.fullscreenElement) document[Symbol.for('bay.pipFullscreen')] = document.fullscreenElement;" : @"";
   NSString *script = [NSString stringWithFormat:@"(async () => {%@"
                   "  const videos = [...document.querySelectorAll('video')].filter(v => v.readyState > 0 && !v.disablePictureInPicture);"
                   "  videos.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);"
                   "  if (!videos.length) return post('result', 'false');"
                   "  if (document.pictureInPictureElement === videos[0]) return post('result', 'true');"
-                  "  try { await videos[0].requestPictureInPicture(); post('result', 'true'); } catch (e) { post('result', 'false'); }"
+                  "  try { await videos[0].requestPictureInPicture(); post('result', 'true'); }"
+                  "  catch (e) { delete document[Symbol.for('bay.pipFullscreen')]; post('result', 'false'); }"
                   "})()", keep];
   [self evaluateWithGesture:script
       completion:^(NSString *json) { completion([json isEqualToString:@"true"]); }];
@@ -2024,6 +2036,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   // document Picture in Picture, as on CEF (WantsDocumentPictureInPicture).
   const BOOL handles = [np[@"actions"] isKindOfClass:NSArray.class] && [np[@"actions"] containsObject:@"enterpictureinpicture"];
   const BOOL wantsDocument = handles && (_capturing || [np[@"playbackState"] isEqual:@"playing"]);
+  NSString *keep = KeepFullScreenElement(_autoPictureInPictureActive);
   if (!_seenByUser && _autoPictureInPicture && wantsDocument) {
     // Chrome's own automatic PiP calls the page's handler on a tab switch too (a call: the camera or microphone in use,
     // https, the setting on), as in Chrome and Dia: the handler runs once, or its second requestWindow closes the first
@@ -2039,8 +2052,8 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
       }
       [view traceAutoPictureInPicture:@"app: auto PiP by the app (the page's handler)"];
       view->_autoPictureInPictureActive = YES;
-      // The page's handler needs a user activation: an empty gesture first, then the action.
-      [view evaluateWithGesture:@"post('result', '0')" completion:^(NSString *) {
+      // The page's handler needs a user activation: a gesture first, then the action.
+      [view evaluateWithGesture:[keep stringByAppendingString:@" post('result', '0')"] completion:^(NSString *) {
         NNCoreWebView *now = weakSelf;
         if (now && !now->_seenByUser && now->_autoPictureInPictureActive) [now mediaCommand:@"enterpictureinpicture" seconds:0];
       }];
@@ -2050,29 +2063,61 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
     _autoPictureInPictureActive = YES;
     // The user may be back before the window opens: it closes again then.
     __weak NNCoreWebView *weakSelf = self;
-    [self requestPictureInPicture:YES completion:^(BOOL ok) {
+    [self requestPictureInPictureKeeping:keep completion:^(BOOL ok) {
       NNCoreWebView *view = weakSelf;
       if (ok && view && view->_seenByUser) [view exitAutoPictureInPicture];
     }];
   } else if (_seenByUser && (_autoPictureInPictureActive || _inPictureInPicture)) {
-    _autoPictureInPictureActive = NO;
     [self exitAutoPictureInPicture];
   }
 }
 
 // The user is back: the video leaves Picture in Picture, and a page that was in full screen when it went (the user
 // left a full-screen video's Space) goes back into full screen, its window kept in full screen meanwhile
-// (NNWindowFullScreen -sync). Full screen needs the user activation a click would give.
+// (NNWindowFullScreen -sync). Full screen needs the user activation a click would give, and Chrome refuses it to a page
+// without the keyboard focus: a swipe back to the Space shows the window before macOS makes it key, so the video comes
+// back at once and full screen follows with the key window.
 - (void)exitAutoPictureInPicture {
-  [self evaluateWithGesture:@"(async () => {"
-                  "  const key = Symbol.for('bay.pipFullscreen'), element = document[key];"
-                  "  delete document[key];"
+  const BOOL key = self.window.isKeyWindow;
+  if (key) {
+    _autoPictureInPictureActive = NO;
+    [self stopAwaitingKey];
+  } else if (_autoPictureInPictureActive) {
+    [self awaitKey];
+  }
+  __weak NNCoreWebView *weakSelf = self;
+  [self evaluateWithGesture:[NSString stringWithFormat:@"(async () => {"
                   "  if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});"
                   "  window.documentPictureInPicture && documentPictureInPicture.window && documentPictureInPicture.window.close();"
-                  "  if (element && element.isConnected && !document.fullscreenElement) await element.requestFullscreen().catch(() => {});"
-                  "  post('result', '0');"
-                  "})()"
-      completion:^(NSString *) {}];
+                  "  const key = Symbol.for('bay.pipFullscreen'), element = document[key];"
+                  // Still in full screen: Picture in Picture is only opening, and its completion comes back here.
+                  "  if (!%@ || !element || document.fullscreenElement) return post('result', 'null');"
+                  "  delete document[key];"
+                  "  if (!element.isConnected) return post('result', 'false');"
+                  "  await element.requestFullscreen().then(() => post('result', 'true'), () => post('result', 'false'));"
+                  "})()", key ? @"true" : @"false"]
+      completion:^(NSString *json) {
+        if ([json isEqualToString:@"true"] || [json isEqualToString:@"false"])
+          [weakSelf emit:@"fullscreenReturn" payload:@{@"restored" : @([json isEqualToString:@"true"])}];
+      }];
+}
+
+- (void)awaitKey {
+  if (_keyObserver || !self.window) return;
+  __weak NNCoreWebView *weakSelf = self;
+  _keyObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:self.window queue:nil
+                                                             usingBlock:^(NSNotification *) {
+    // After Chrome has heard of it and given the page the focus.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NNCoreWebView *view = weakSelf;
+      if (view && view->_seenByUser && view->_autoPictureInPictureActive) [view exitAutoPictureInPicture];
+    });
+  }];
+}
+
+- (void)stopAwaitingKey {
+  if (_keyObserver) [NSNotificationCenter.defaultCenter removeObserver:_keyObserver];
+  _keyObserver = nil;
 }
 
 // Back to Tab from our PiP menu: the video's own frame leaves Picture in Picture (CEF kept the CefFrame).
