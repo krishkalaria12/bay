@@ -99,10 +99,14 @@ impl crate::window::BrowserWindow {
         {
             self.motion.flight = None;
         }
+        if self.sidebar.clear.as_ref().is_some_and(|c| !c.moving(now)) {
+            self.sidebar.clear = None;
+        }
         let shell = self.shell.read(cx);
         crate::tab_strip::moving(&self.id)
             || self.sidebar.rows.moving(now)
             || self.sidebar.badges.moving(now)
+            || self.sidebar.clear.is_some()
             || self.sidebar.spaces.moving(now)
             || crate::little_bay::moving(&self.id)
             || (self.motion.pager.moving() && !self.motion.pager.tracking())
