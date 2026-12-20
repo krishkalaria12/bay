@@ -377,6 +377,7 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   BOOL _settling;          // A transition started and macOS hasn't reported the window visible since it ended.
   BOOL _seen;
   BOOL _closed;
+  BOOL _arriving;          // Seen again and not key yet: a swipe between Spaces shows the window before it ends.
   NSUInteger _returns;     // Each time the user comes back to the window; a late check of an older one does nothing.
   NSArray *_observers;
 }
@@ -401,7 +402,8 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     NSMutableArray *observers = [NSMutableArray array];
     for (NSNotificationName name in @[
            NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification, NSWindowDidEnterFullScreenNotification,
-           NSWindowDidExitFullScreenNotification, NSWindowDidChangeOcclusionStateNotification, NSWindowWillCloseNotification
+           NSWindowDidExitFullScreenNotification, NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
+           NSWindowWillCloseNotification
          ]) {
       [observers addObject:[center addObserverForName:name
                                                object:coreWindow.window
@@ -436,6 +438,7 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     _closed = YES;
     return;
   }
+  if ([name isEqualToString:NSWindowDidBecomeKeyNotification]) return [self arrived];
   const BOOL will = [name isEqualToString:NSWindowWillEnterFullScreenNotification] || [name isEqualToString:NSWindowWillExitFullScreenNotification];
   const BOOL did = [name isEqualToString:NSWindowDidEnterFullScreenNotification] || [name isEqualToString:NSWindowDidExitFullScreenNotification];
   const BOOL entering = [name isEqualToString:NSWindowWillEnterFullScreenNotification] || [name isEqualToString:NSWindowDidEnterFullScreenNotification];
@@ -463,9 +466,16 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   if (seen == _seen) return;
   _seen = seen;
   if (NSWindow *window = _coreWindow.window) [NSNotificationCenter.defaultCenter postNotificationName:NNCoreWindowSeenDidChange object:window];
-  if (!seen) return;
-  // Back to a window kept in full screen while the user was away (-sync): its page may go back into full screen as
-  // the user returns (automatic Picture in Picture hands the video back); the window leaves only if it doesn't.
+  _arriving = seen;
+  [self arrived];
+}
+
+// Back to a window kept in full screen while the user was away (-sync): its page may go back into full screen as the
+// user returns (automatic Picture in Picture hands the video back); the window leaves only if it doesn't. The page
+// needs the window key for that (-[NNCoreWebView exitAutoPictureInPicture]), so its time runs from then.
+- (void)arrived {
+  if (!_arriving || !_coreWindow.window.isKeyWindow) return;
+  _arriving = NO;
   const NSUInteger turn = ++_returns;
   __weak NNWindowFullScreen *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -506,8 +516,9 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   } else if (!page && full && _entered) {
     // A page that leaves full screen while the user is on another Space (its video went into Picture in Picture,
     // which takes the page out of full screen) keeps the window's: leaving it would bring the window onto the
-    // Space the user is on, where it counts as seen and takes the video back out of Picture in Picture.
-    if (!_seen) return;
+    // Space the user is on, where it counts as seen and takes the video back out of Picture in Picture. One the user
+    // is still arriving at waits for its page (-arrived).
+    if (!_seen || _arriving) return;
     _entered = NO;
     _asked = -1;
     ToggleWindowFullScreen(coreWindow);

@@ -97,6 +97,8 @@
         "pages_reloaded": "number",
         "pages_blocked": "number",
         "fullscreen_entered": "number",
+        "fullscreen_restored": "number",
+        "fullscreen_restore_failed": "number",
         "peeks_opened": "number",
         "split_links_opened": "number",
         "plugins_opened": "number",
