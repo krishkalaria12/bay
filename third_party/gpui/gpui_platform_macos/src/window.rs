@@ -996,6 +996,9 @@ impl MacWindowState {
     fn stop_display_link(&mut self) {
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
+                if metal_frames.is_in_gesture_mode() {
+                    metal_frames.exit_gesture_mode(&mut self.renderer);
+                }
                 if metal_frames.is_attached() {
                     // Detach the link rather than pause it, so that a synchronous
                     // draw can use the layer's `nextDrawable`.
@@ -4165,6 +4168,15 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
+    // AppKit may ask for a layer update while committing a transaction.
+    // Detaching a live link here and calling nextDrawable can wait for a
+    // buffer that this very commit needs to release. Let the link supply it.
+    if let FrameSource::Metal(frames) = &lock.frame_source
+        && (frames.is_attached() || frames.is_in_gesture_mode())
+    {
+        frames.wake();
+        return;
+    }
     if let Some(mut callback) = lock.request_frame_callback.take() {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();

@@ -10,6 +10,7 @@ use super::vsync_clock::VsyncClock;
 
 const IDLE_TIMEOUT: f64 = 0.1;
 const ENDING_GRACE: f64 = 0.05;
+const SETTLE_LIMIT: f64 = 0.25;
 const REFRESH_SLACK: f64 = 0.001;
 
 /// Where a trackpad gesture is, from an `NSEvent`'s `phase` and `momentumPhase`.
@@ -39,7 +40,7 @@ impl GesturePhase {
 /// A change to how the window presents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GestureTransition {
-    /// Detach the display link and present with the Core Animation transaction.
+    /// Detach the display link and acquire drawables on demand.
     Enter,
     /// Present with the display link again.
     Exit,
@@ -47,10 +48,10 @@ pub enum GestureTransition {
     Stay,
 }
 
-/// Decides when a window presents synchronously during a trackpad gesture.
+/// Decides when to request a frame during a horizontal trackpad gesture.
 ///
 /// A gesture that dirties the window enters gesture mode. While in it the
-/// window draws right after the events that dirty it, at most once per
+/// window requests drawables as events dirty it, at most once per
 /// refresh, and keeps drawing on a timer while it stays dirty. It leaves a
 /// short while after the gesture and its momentum end, or once events stop.
 /// Once frames report when they reached the display, a frame presents only
@@ -145,14 +146,17 @@ impl GesturePresenter {
     }
 
     /// Checks whether the gesture is over, leaving gesture mode if so.
-    pub fn tick(&mut self, now: f64) -> GestureTransition {
+    pub fn tick(&mut self, now: f64, frame_pending: bool) -> GestureTransition {
         if !self.active {
             return GestureTransition::Stay;
         }
-        let finished = self
-            .finished_at
-            .is_some_and(|finished_at| now - finished_at >= ENDING_GRACE);
-        if finished || now - self.last_event >= IDLE_TIMEOUT {
+        // Starting a new display link costs several refreshes. Let the last
+        // animation settle first, bounded in case unrelated animation continues.
+        let finished = match self.finished_at {
+            Some(end) => now - end >= ENDING_GRACE && (!frame_pending || now - end >= SETTLE_LIMIT),
+            None => now - self.last_event >= IDLE_TIMEOUT,
+        };
+        if finished {
             self.active = false;
             GestureTransition::Exit
         } else {
@@ -165,4 +169,18 @@ impl GesturePresenter {
     pub fn abandon(&mut self) {
         self.active = false;
     }
+}
+
+#[test]
+fn a_settling_gesture_keeps_its_frame_source_until_idle_or_the_limit() {
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(0., GesturePhase::Moving, true);
+    presenter.after_event(0.1, GesturePhase::Finished, false);
+    assert_eq!(presenter.tick(0.23, true), GestureTransition::Stay);
+    assert_eq!(presenter.tick(0.24, false), GestureTransition::Exit);
+    presenter.after_event(1., GesturePhase::Moving, true);
+    presenter.after_event(1.1, GesturePhase::Finished, false);
+    assert_eq!(presenter.tick(1.36, true), GestureTransition::Exit);
+    presenter.after_event(2., GesturePhase::Moving, true);
+    assert_eq!(presenter.tick(2.11, true), GestureTransition::Exit);
 }

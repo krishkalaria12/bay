@@ -982,7 +982,10 @@ fn states_in(
     ids.iter()
         .map(|id| {
             let (command, _) = split(id);
-            if matches!(command, "setAppearance" | "setBookmarksBar") {
+            if matches!(
+                command,
+                "setAppearance" | "setBookmarksBar" | "switchSpace" | "moveTabToSpace"
+            ) {
                 return state_of(id);
             }
             by_command
@@ -1021,6 +1024,7 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         .or(b.settings.str("tabLayout"))
         .unwrap_or("sidebar");
     Some(match command {
+        "switchSpace" | "moveTabToSpace" => w.map(|window| window.space_id.as_str()) == Some(arg?),
         "setAppearance" => b.settings.str("appearance").unwrap_or("auto") == arg?,
         "setBookmarksBar" => b.settings.str("bookmarksBar").unwrap_or("never") == arg?,
         "toggleFullUrl" => flag("showFullUrl"),

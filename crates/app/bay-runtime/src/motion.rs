@@ -752,6 +752,16 @@ impl Pager {
         self.history.clear();
     }
 
+    /// Continue after a missing-lift timeout. Catch the spring where it is,
+    /// but keep the whole gesture within one page of where it started.
+    pub fn resume(&mut self, width: f64, origin: usize) {
+        self.begin(width);
+        if let Some(drag) = &mut self.drag {
+            drag.lo = drag.lo.max(origin.saturating_sub(1).min(drag.home));
+            drag.hi = drag.hi.min((origin + 1).max(drag.home));
+        }
+    }
+
     /// The fingers `travel` points from where they began (positive toward the space before) at `now` seconds; true
     /// when the nearest space changed (a haptic tick).
     pub fn track(&mut self, travel: f64, now: f64) -> bool {
@@ -825,8 +835,8 @@ impl Pager {
             } else {
                 self.position.ceil() - 1.
             };
-            let lo = drag.home.saturating_sub(1) as f64;
-            let hi = ((drag.home + 1).min(self.count - 1)) as f64;
+            let lo = drag.home.saturating_sub(1).max(drag.lo) as f64;
+            let hi = (drag.home + 1).min(drag.hi) as f64;
             target = target.clamp(lo, hi);
         }
         self.settle_to(target as usize, v, now);
@@ -881,6 +891,26 @@ impl Pager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_swipe_can_reverse_but_cannot_skip_a_second_space() {
+        for direction in [-1., 1.] {
+            let mut p = Pager::new(1, 4);
+            p.begin(220.);
+            p.track(-60., 0.);
+            p.track(-85., 0.02);
+            p.release_at(0.02, 0.37, false);
+            assert!(!p.frame(0.9));
+            assert_eq!(p.selected, 2);
+
+            p.resume(220., 1);
+            p.track(10. * direction, 0.91);
+            p.track(140. * direction, 0.97);
+            assert!((p.position - 2.) * direction < 0.);
+            p.release(0.98, false);
+            assert_eq!(p.selected, if direction > 0. { 1 } else { 2 });
+        }
+    }
 
     #[test]
     fn a_short_slow_drag_settles_back_home() {
