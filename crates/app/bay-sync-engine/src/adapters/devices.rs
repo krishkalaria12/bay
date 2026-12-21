@@ -1,5 +1,4 @@
-//! This device on the chain (adapters.ts deviceAdapter, deviceTabsAdapter): its name, and each space's open tabs, for
-//! the other devices to show. A device reads the others' records from the chain and puts none in its store.
+//! This device on the chain (adapters.ts deviceAdapter, deviceTabsAdapter): its name, and each space's open tabs.
 
 use std::sync::Arc;
 
@@ -7,18 +6,40 @@ use bay_core::sync::scope::{Adapter, Extraction};
 use bay_state::Browser;
 use bay_state::store::shown_in_history;
 use indexmap::{IndexMap, IndexSet};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::host::{Host, on_store};
 
-/// Open tabs a device shows the others.
 const MAX_DEVICE_TABS: usize = 30;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct DeviceRecord {
+    #[serde(default)]
+    pub n: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct TabEntry {
+    #[serde(default)]
+    pub u: String,
+    #[serde(default)]
+    pub t: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct TabsRecord {
+    #[serde(default)]
+    pub n: String,
+    #[serde(default)]
+    pub tabs: Vec<TabEntry>,
+}
 
 /// One record of this device's own: every other device's under the prefix is left alone.
 fn own(key: String, value: Option<Value>) -> Extraction {
     let mine = key.clone();
     Extraction {
-        values: value.map(|value| (key, value)).into_iter().collect(),
+        values: value.map(|v| (key, v)).into_iter().collect(),
         ignore: Some(Box::new(move |other, _| other != mine)),
     }
 }
@@ -36,15 +57,19 @@ impl Adapter for DeviceAdapter {
     }
 
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
-        let name = (!self.retired).then(|| json!({ "n": self.host.device_name() }));
-        Some(own(format!("dev:{}", self.device), name))
+        let rec = (!self.retired).then(|| {
+            json!(DeviceRecord {
+                n: self.host.device_name()
+            })
+        });
+        Some(own(format!("dev:{}", self.device), rec))
     }
 
     fn apply(
         &mut self,
-        _visible: &IndexMap<String, Value>,
-        _changed: &IndexSet<String>,
-        _base: &dyn Fn(&str) -> Option<Value>,
+        _: &IndexMap<String, Value>,
+        _: &IndexSet<String>,
+        _: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
         true
     }
@@ -58,10 +83,9 @@ pub struct DeviceTabsAdapter {
     pub retired: bool,
 }
 
-/// The space's open tabs, the last shown first. Pinned tabs sync as pinned tabs; unloaded tiles and peeks aren't open,
-/// and a private window's tabs are never told.
+/// The space's open tabs, the last shown first.
 pub fn device_tabs(b: &Browser, space: &str) -> Vec<Value> {
-    let mut open: Vec<&bay_state::model::Tab> = b
+    let mut open: Vec<_> = b
         .tabs
         .values()
         .filter(|t| {
@@ -77,8 +101,15 @@ pub fn device_tabs(b: &Browser, space: &str) -> Vec<Value> {
     open.into_iter()
         .take(MAX_DEVICE_TABS)
         .map(|t| {
-            let title = t.custom_title.as_ref().filter(|title| !title.is_empty());
-            json!({ "u": t.url, "t": title.unwrap_or(&t.title) })
+            let title = t
+                .custom_title
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&t.title);
+            json!(TabEntry {
+                u: t.url.clone(),
+                t: title.clone()
+            })
         })
         .collect()
 }
@@ -103,9 +134,9 @@ impl Adapter for DeviceTabsAdapter {
 
     fn apply(
         &mut self,
-        _visible: &IndexMap<String, Value>,
-        _changed: &IndexSet<String>,
-        _base: &dyn Fn(&str) -> Option<Value>,
+        _: &IndexMap<String, Value>,
+        _: &IndexSet<String>,
+        _: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
         true
     }

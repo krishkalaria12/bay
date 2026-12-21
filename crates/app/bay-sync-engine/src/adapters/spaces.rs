@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use bay_core::sync::scope::{Adapter, Extraction};
+use bay_state::Browser;
 use bay_state::store::{DEFAULT_SPACE_ID, SpacePatch};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Links;
+use super::{Links, from_val};
 use crate::host::{Host, on_store};
 
 /// A space as the chain has it: its name, colour, icon, whether it's the default one, and folded.
@@ -26,7 +27,7 @@ pub struct ProfileRecord {
 
 impl ProfileRecord {
     pub fn of(value: &Value) -> Option<Self> {
-        serde_json::from_value(value.clone()).ok()
+        from_val(value)
     }
 }
 
@@ -37,7 +38,6 @@ pub struct SpacesAdapter {
 }
 
 impl SpacesAdapter {
-    /// `links`: the spaces that sync.
     pub fn new(host: Arc<dyn Host>, links: Links) -> Self {
         Self {
             host,
@@ -45,26 +45,16 @@ impl SpacesAdapter {
             read: IndexMap::new(),
         }
     }
-
-    fn records(&self) -> Option<IndexMap<String, ProfileRecord>> {
-        let links = (self.links)();
-        on_store(&self.host, move |b| {
-            links
-                .iter()
-                .filter_map(|(id, _)| Some((id.clone(), record_of(b, id)?)))
-                .collect()
-        })
-    }
 }
 
-fn record_of(b: &bay_state::Browser, id: &str) -> Option<ProfileRecord> {
-    let space = b.spaces.get(id)?;
+fn record_of(b: &Browser, id: &str) -> Option<ProfileRecord> {
+    let s = b.spaces.get(id)?;
     Some(ProfileRecord {
-        n: space.name.clone(),
-        c: space.color.clone(),
-        i: space.icon.clone(),
+        n: s.name.clone(),
+        c: s.color.clone(),
+        i: s.icon.clone(),
         d: (id == DEFAULT_SPACE_ID).then_some(true),
-        f: Some(space.folded == Some(true)),
+        f: Some(s.folded == Some(true)),
     })
 }
 
@@ -72,18 +62,22 @@ impl Adapter for SpacesAdapter {
     fn prefix(&self) -> &str {
         "prof:"
     }
-
     fn adopt_remote_on_join(&self) -> bool {
         true
     }
 
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
         let links = (self.links)();
-        self.read = self.records()?;
+        let l = links.clone();
+        self.read = on_store(&self.host, move |b| {
+            l.keys()
+                .filter_map(|id| Some((id.clone(), record_of(b, id)?)))
+                .collect()
+        })?;
         let values: IndexMap<String, Value> = self
             .read
             .iter()
-            .filter_map(|(id, record)| Some((format!("prof:{}", links.get(id)?), json!(record))))
+            .filter_map(|(id, rec)| Some((format!("prof:{}", links.get(id)?), json!(rec))))
             .collect();
         let mine: IndexSet<String> = values.keys().cloned().collect();
         Some(Extraction {
@@ -98,13 +92,14 @@ impl Adapter for SpacesAdapter {
         changed: &IndexSet<String>,
         _base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
-        let patches: Vec<(String, ProfileRecord)> = (self.links)()
+        let patches: Vec<_> = (self.links)()
             .into_iter()
             .filter_map(|(id, sync_id)| {
                 let key = format!("prof:{sync_id}");
-                let record =
-                    ProfileRecord::of(visible.get(&key).filter(|_| changed.contains(&key))?)?;
-                Some((id, record))
+                Some((
+                    id,
+                    ProfileRecord::of(visible.get(&key).filter(|_| changed.contains(&key))?)?,
+                ))
             })
             .collect();
         if patches.is_empty() {
@@ -112,21 +107,23 @@ impl Adapter for SpacesAdapter {
         }
         let read = self.read.clone();
         on_store(&self.host, move |b| {
-            let edited = patches
+            if patches
                 .iter()
-                .any(|(id, _)| read.contains_key(id) && read.get(id) != record_of(b, id).as_ref());
-            if edited {
+                .any(|(id, _)| read.contains_key(id) && read.get(id) != record_of(b, id).as_ref())
+            {
                 return false;
             }
-            for (id, record) in patches {
-                let patch = SpacePatch {
-                    name: Some(record.n),
-                    color: Some(record.c),
-                    icon: record.i,
-                    folded: record.f,
-                    ..SpacePatch::default()
-                };
-                b.update_space(&id, patch);
+            for (id, r) in patches {
+                b.update_space(
+                    &id,
+                    SpacePatch {
+                        name: Some(r.n),
+                        color: Some(r.c),
+                        icon: r.i,
+                        folded: r.f,
+                        ..Default::default()
+                    },
+                );
             }
             true
         })

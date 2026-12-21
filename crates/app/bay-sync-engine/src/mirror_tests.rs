@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bay_core::sync::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Relay};
@@ -24,40 +25,58 @@ impl HttpClient for CountingRelay {
     }
 }
 
-fn mirror(
-    folder: &std::path::Path,
+struct Fixture {
+    root: tempfile::TempDir,
     keys: Arc<SyncKeys>,
     relay: Arc<CountingRelay>,
-) -> MirrorTransport {
-    MirrorTransport {
-        folder: FolderTransport(Vault::new(folder, keys.clone())),
-        relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay)),
-        state: Arc::new(Mutex::new(MirrorState::default())),
+    transport: MirrorTransport,
+}
+
+impl Fixture {
+    fn new(key: [u8; 32]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let keys = Arc::new(SyncKeys::new(key));
+        let relay = Arc::new(CountingRelay::default());
+        let transport = MirrorTransport {
+            folder: FolderTransport(Vault::new(root.path(), keys.clone())),
+            relay: RelayTransport::new(
+                keys.clone(),
+                Relay::new("https://relay.test", relay.clone()),
+            ),
+            state: Arc::new(Mutex::new(MirrorState::default())),
+        };
+        Self {
+            root,
+            keys,
+            relay,
+            transport,
+        }
+    }
+
+    fn scope(&self) -> PathBuf {
+        self.root
+            .path()
+            .join(&self.keys.chain_tag)
+            .join(self.keys.scope_tag("app"))
     }
 }
 
 #[test]
 fn a_failed_folder_listing_does_not_delete_relay_files() {
     block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let keys = Arc::new(SyncKeys::new([11; 32]));
-        let relay = Arc::new(CountingRelay::default());
-        let transport = mirror(root.path(), keys.clone(), relay.clone());
-        let id = transport.write("app", "keep me").await.unwrap();
-        let scope = root
-            .path()
-            .join(&keys.chain_tag)
-            .join(keys.scope_tag("app"));
+        let f = Fixture::new([11; 32]);
+        let id = f.transport.write("app", "keep me").await.unwrap();
+        let scope = f.scope();
         std::fs::rename(&scope, scope.with_extension("saved")).unwrap();
         std::fs::write(&scope, "not a directory").unwrap();
 
         assert!(matches!(
-            transport.read("app", &[]).await,
+            f.transport.read("app", &[]).await,
             Err(TransportError::Folder(_))
         ));
-        assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
+        assert_eq!(f.relay.removes.load(Ordering::Relaxed), 0);
         assert_eq!(
-            transport.relay.read("app", &[]).await.unwrap().files,
+            f.transport.relay.read("app", &[]).await.unwrap().files,
             vec![(id, "keep me".into())]
         );
     });
@@ -66,73 +85,58 @@ fn a_failed_folder_listing_does_not_delete_relay_files() {
 #[test]
 fn a_pending_file_is_not_marked_as_mirrored_or_deleted_on_the_next_read() {
     block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let keys = Arc::new(SyncKeys::new([12; 32]));
-        let relay = Arc::new(CountingRelay::default());
-        let transport = mirror(root.path(), keys.clone(), relay.clone());
-        let scope = root
-            .path()
-            .join(&keys.chain_tag)
-            .join(keys.scope_tag("app"));
+        let f = Fixture::new([12; 32]);
+        let scope = f.scope();
         std::fs::create_dir_all(&scope).unwrap();
         let id = SyncKeys::new_file_id();
         let placeholder = scope.join(format!(".{id}.nns.icloud"));
         std::fs::write(&placeholder, "").unwrap();
 
         for _ in 0..2 {
-            let listing = transport.read("app", &[]).await.unwrap();
+            let listing = f.transport.read("app", &[]).await.unwrap();
             assert_eq!(listing.pending, vec![id.clone()]);
             assert!(placeholder.exists());
-            assert!(transport.state.lock().unwrap()["app"].is_empty());
+            assert!(f.transport.state.lock().unwrap()["app"].is_empty());
         }
-        assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
+        assert_eq!(f.relay.removes.load(Ordering::Relaxed), 0);
     });
 }
 
 #[test]
 fn a_damaged_file_stays_on_its_original_side_until_it_can_be_copied() {
     block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let keys = Arc::new(SyncKeys::new([13; 32]));
-        let relay = Arc::new(CountingRelay::default());
-        let transport = mirror(root.path(), keys.clone(), relay.clone());
-        let scope = root
-            .path()
-            .join(&keys.chain_tag)
-            .join(keys.scope_tag("app"));
+        let f = Fixture::new([13; 32]);
+        let scope = f.scope();
         std::fs::create_dir_all(&scope).unwrap();
         let id = SyncKeys::new_file_id();
         let file = scope.join(format!("{id}.nns"));
         std::fs::write(&file, "damaged").unwrap();
 
         for _ in 0..2 {
-            let listing = transport.read("app", &[]).await.unwrap();
+            let listing = f.transport.read("app", &[]).await.unwrap();
             assert_eq!(listing.damaged.len(), 1);
             assert!(file.exists());
-            assert!(transport.state.lock().unwrap()["app"].is_empty());
+            assert!(f.transport.state.lock().unwrap()["app"].is_empty());
         }
-        assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
+        assert_eq!(f.relay.removes.load(Ordering::Relaxed), 0);
     });
 }
 
 #[test]
 fn a_disconnected_chain_does_not_delete_the_relays_copy() {
     block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let keys = Arc::new(SyncKeys::new([14; 32]));
-        let relay = Arc::new(CountingRelay::default());
-        let transport = mirror(root.path(), keys.clone(), relay.clone());
-        let id = transport.write("app", "keep me").await.unwrap();
-        let chain = root.path().join(&keys.chain_tag);
+        let f = Fixture::new([14; 32]);
+        let id = f.transport.write("app", "keep me").await.unwrap();
+        let chain = f.root.path().join(&f.keys.chain_tag);
         std::fs::rename(&chain, chain.with_extension("disconnected")).unwrap();
 
         assert!(matches!(
-            transport.read("app", &[]).await,
+            f.transport.read("app", &[]).await,
             Err(TransportError::Folder(_))
         ));
-        assert_eq!(relay.removes.load(Ordering::Relaxed), 0);
+        assert_eq!(f.relay.removes.load(Ordering::Relaxed), 0);
         assert_eq!(
-            transport.relay.read("app", &[]).await.unwrap().files,
+            f.transport.relay.read("app", &[]).await.unwrap().files,
             vec![(id, "keep me".into())]
         );
     });
@@ -144,29 +148,23 @@ fn a_failed_folder_removal_keeps_mirror_state_until_it_can_be_retried() {
     use std::os::unix::fs::PermissionsExt;
 
     block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let keys = Arc::new(SyncKeys::new([15; 32]));
-        let relay = Arc::new(CountingRelay::default());
-        let transport = mirror(root.path(), keys.clone(), relay);
-        let id = transport.write("app", "compact me").await.unwrap();
-        transport
+        let f = Fixture::new([15; 32]);
+        let id = f.transport.write("app", "compact me").await.unwrap();
+        f.transport
             .relay
             .remove("app", std::slice::from_ref(&id))
             .await
             .unwrap();
-        let scope = root
-            .path()
-            .join(&keys.chain_tag)
-            .join(keys.scope_tag("app"));
+        let scope = f.scope();
         std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let result = transport.read("app", &[]).await;
+        let result = f.transport.read("app", &[]).await;
         std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         assert!(matches!(result, Err(TransportError::Folder(_))));
-        assert_eq!(transport.state.lock().unwrap()["app"], vec![id.clone()]);
+        assert_eq!(f.transport.state.lock().unwrap()["app"], vec![id.clone()]);
         assert!(scope.join(format!("{id}.nns")).exists());
         assert!(
-            transport
+            f.transport
                 .relay
                 .read("app", &[])
                 .await
@@ -174,9 +172,16 @@ fn a_failed_folder_removal_keeps_mirror_state_until_it_can_be_retried() {
                 .present
                 .is_empty()
         );
-        assert!(transport.read("app", &[]).await.unwrap().present.is_empty());
         assert!(
-            transport
+            f.transport
+                .read("app", &[])
+                .await
+                .unwrap()
+                .present
+                .is_empty()
+        );
+        assert!(
+            f.transport
                 .relay
                 .read("app", &[])
                 .await
@@ -196,32 +201,30 @@ fn seeded_mirror_deletions_propagate_and_unseen_files_copy_in_both_directions() 
         state ^= state >> 7;
         state ^= state << 17;
         block_on(async {
-            let root = tempfile::tempdir().unwrap();
-            let keys = Arc::new(SyncKeys::new(std::array::from_fn(|i| {
-                state.rotate_left(i as u32) as u8
-            })));
-            let transport = mirror(root.path(), keys, Arc::new(CountingRelay::default()));
+            let f = Fixture::new(std::array::from_fn(|i| state.rotate_left(i as u32) as u8));
             let payload = format!("payload-{state:x}");
-            let removed = transport.write("app", &payload).await.unwrap();
+            let removed = f.transport.write("app", &payload).await.unwrap();
             if case % 2 == 0 {
-                transport
+                f.transport
                     .folder
                     .remove("app", std::slice::from_ref(&removed))
                     .await
                     .unwrap();
             } else {
-                transport
+                f.transport
                     .relay
                     .remove("app", std::slice::from_ref(&removed))
                     .await
                     .unwrap();
             }
-            let local = transport
+            let local = f
+                .transport
                 .folder
                 .write("app", &format!("local-{payload}"))
                 .await
                 .unwrap();
-            let remote = transport
+            let remote = f
+                .transport
                 .relay
                 .write("app", &format!("remote-{payload}"))
                 .await
@@ -233,7 +236,7 @@ fn seeded_mirror_deletions_propagate_and_unseen_files_copy_in_both_directions() 
                 } else {
                     Vec::new()
                 };
-                let listing = transport.read("app", &known).await.unwrap();
+                let listing = f.transport.read("app", &known).await.unwrap();
                 let actual: HashSet<_> = listing.present.iter().cloned().collect();
                 let expected: HashSet<_> = [local.clone(), remote.clone()].into_iter().collect();
                 assert_eq!(actual, expected, "seed={SEED:#x} case={case} sweep={sweep}");
@@ -242,8 +245,8 @@ fn seeded_mirror_deletions_propagate_and_unseen_files_copy_in_both_directions() 
                     "seed={SEED:#x} case={case} sweep={sweep}"
                 );
                 for side in [
-                    transport.folder.read("app", &[]).await.unwrap(),
-                    transport.relay.read("app", &[]).await.unwrap(),
+                    f.transport.folder.read("app", &[]).await.unwrap(),
+                    f.transport.relay.read("app", &[]).await.unwrap(),
                 ] {
                     assert_eq!(
                         side.present.into_iter().collect::<HashSet<_>>(),

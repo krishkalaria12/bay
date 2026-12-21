@@ -1,5 +1,4 @@
-//! The sync folder: which one sync uses unless the person picks another, and what the pane says of one
-//! (SyncModule.swift folderInfo, SyncVault.swift SyncFolder).
+//! The sync folder: which one sync uses unless the person picks another, and what the pane says of one.
 
 use std::path::{Path, PathBuf};
 
@@ -8,12 +7,9 @@ use bay_sync::is_tag;
 /// Where sync's folders are on this Mac.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folders {
-    /// The folder unless the person picks another.
     pub default: PathBuf,
     pub icloud_drive: PathBuf,
-    /// A test's folder stands in for iCloud Drive's.
     pub test: bool,
-    /// Folders in iCloud Drive are refused: an app that checks drive must not reach the person's own chain.
     pub forbid_icloud: bool,
 }
 
@@ -32,7 +28,7 @@ impl Folders {
     pub fn for_process() -> Self {
         let var = |name: &str| {
             std::env::var_os(name)
-                .filter(|value| !value.is_empty())
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
         Self::new(
@@ -58,20 +54,15 @@ impl Folders {
 
     /// Whether sync may use the folder at all.
     pub fn allows(&self, folder: &Path) -> bool {
-        if !self.forbid_icloud {
-            return true;
-        }
-        if folder.starts_with(&self.icloud_drive) {
-            return false;
-        }
-        resolved_location(folder).is_some_and(|resolved| !resolved.starts_with(&self.icloud_drive))
+        !self.forbid_icloud
+            || (!folder.starts_with(&self.icloud_drive)
+                && resolved_location(folder).is_some_and(|r| !r.starts_with(&self.icloud_drive)))
     }
 
     /// What the folder at `path` is (the default one when there's none picked).
     pub fn info(&self, path: Option<&str>) -> FolderInfo {
         let folder = path.map_or_else(|| self.default.clone(), PathBuf::from);
-        let allowed = self.allows(&folder);
-        let exists = allowed && folder.is_dir();
+        let exists = self.allows(&folder) && folder.is_dir();
         FolderInfo {
             path: folder.to_string_lossy().into_owned(),
             is_default: folder == self.default,
@@ -112,7 +103,7 @@ pub fn has_sync_data(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|entries| {
         entries
             .flatten()
-            .any(|entry| entry.file_name().to_str().is_some_and(is_tag))
+            .any(|e| e.file_name().to_str().is_some_and(is_tag))
     })
 }
 

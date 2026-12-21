@@ -1,11 +1,11 @@
-//! Sync between devices through one folder (sync/engine.test.mjs, lifecycle.test.mjs, shutdown.test.mjs): each device
-//! a store, a data folder and a key store of its own, the folder shared.
+//! Sync between devices through one folder: each device a store, a data folder and a key store of its own.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::stand_in::StandInRelay;
+use bay_secrets::SecretError;
 use bay_state::{Browser, DataDir};
 use serde_json::{Value, json};
 
@@ -17,7 +17,6 @@ use crate::engine::{
 };
 use crate::folder::Folders;
 use crate::host::{Host, StoreWork};
-use bay_secrets::SecretError;
 
 struct TestHost {
     store: Mutex<Browser>,
@@ -28,7 +27,6 @@ struct TestHost {
 impl TestHost {
     fn new(name: &str) -> Arc<Self> {
         let mut store = Browser::new(bay_state::store::resolve_typed);
-        // Chrome's tree has been read.
         store.bookmarks_ready.insert("default".into());
         Arc::new(Self {
             store: Mutex::new(store),
@@ -46,27 +44,22 @@ impl Host for TestHost {
     fn on_store(&self, work: StoreWork) {
         self.with(work);
     }
-
-    fn change_boosts(&self, _work: crate::BoostsWork) -> bool {
+    fn change_boosts(&self, _: crate::BoostsWork) -> bool {
         false
     }
-
-    fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
+    fn engine(&self, name: &str, _: &str, args: Value) -> Value {
         self.engine_calls
             .lock()
             .unwrap()
             .push((name.to_owned(), args));
         json!({})
     }
-
-    fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
+    fn logins(&self, _: &str) -> Option<Vec<SavedLogin>> {
         Some(Vec::new())
     }
-
     fn device_name(&self) -> String {
         self.name.clone()
     }
-
     fn changed(&self) {}
 }
 
@@ -84,7 +77,6 @@ impl KeyStore for MemoryKeys {
         }
         Ok(self.keys.lock().unwrap().get(account).cloned())
     }
-
     fn save(&self, account: &str, secret: &[u8]) -> bool {
         self.keys
             .lock()
@@ -92,7 +84,6 @@ impl KeyStore for MemoryKeys {
             .insert(account.into(), secret.to_vec());
         true
     }
-
     fn delete(&self, account: &str) {
         self.deletes.lock().unwrap().push(account.into());
         self.keys.lock().unwrap().remove(account);
@@ -117,7 +108,7 @@ fn setup(
         dir: DataDir::new(data),
         folders: Folders::new(root, Some(data), None, true),
         keys,
-        relay: relay.map(|relay| relay.relay()),
+        relay: relay.map(|r| r.relay()),
     }
 }
 
@@ -129,9 +120,11 @@ impl Device {
     fn with_relay(root: &Path, name: &str, relay: Option<Arc<StandInRelay>>) -> Self {
         let data = root.join(name);
         std::fs::create_dir_all(&data).unwrap();
-        let host = TestHost::new(name);
-        let keys = Arc::new(MemoryKeys::default());
-        let ui = Arc::new(Mutex::new(SyncUi::default()));
+        let (host, keys, ui) = (
+            TestHost::new(name),
+            Arc::new(MemoryKeys::default()),
+            Arc::new(Mutex::new(SyncUi::default())),
+        );
         let engine = Engine::new(
             host.clone(),
             setup(root, &data, keys.clone(), relay),
@@ -148,7 +141,6 @@ impl Device {
         device
     }
 
-    /// The same device after a restart: its store, data folder and key store, a new engine.
     fn restart(&mut self, root: &Path) -> bool {
         self.ui = Arc::new(Mutex::new(SyncUi::default()));
         self.engine = Engine::new(
@@ -162,15 +154,12 @@ impl Device {
     fn ui(&self) -> SyncUi {
         self.ui.lock().unwrap().clone()
     }
-
     fn cycle(&mut self) {
         self.engine.cycle(false).unwrap();
     }
-
     fn file(&self, name: &str) -> String {
         std::fs::read_to_string(self.data.join(name)).unwrap_or_default()
     }
-
     fn words(&self) -> String {
         self.engine.recovery_words().unwrap().join(" ")
     }
@@ -191,13 +180,30 @@ fn bookmarks(host: &TestHost) -> Vec<(String, String)> {
     })
 }
 
+fn pair(root: &Path) -> (Device, Device, String) {
+    let folder = root.join("Bay Sync").to_string_lossy().into_owned();
+    let mut a = Device::new(root, "A");
+    a.engine.turn_on(&folder).unwrap();
+    a.cycle();
+    a.cycle();
+    let mut b = Device::new(root, "B");
+    assert_eq!(
+        b.engine.enter_phrase(&folder, &a.words()),
+        PhraseOutcome::Ok
+    );
+    b.cycle();
+    a.cycle();
+    b.cycle();
+    (a, b, folder)
+}
+
 #[test]
 fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
+    use bay_core::sync::scope::Adapter;
     use bay_state::store::{CreateWindow, SyncedPin, SyncedPins};
     use indexmap::{IndexMap, IndexSet};
 
     use crate::adapters::PinnedAdapter;
-    use bay_core::sync::scope::Adapter;
 
     for destination_first in [true, false] {
         for loaded in [true, false] {
@@ -228,8 +234,10 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
                 }
                 (destination, source)
             });
-            let mut from = PinnedAdapter::new(host.clone(), &source);
-            let mut to = PinnedAdapter::new(host.clone(), &destination);
+            let (mut from, mut to) = (
+                PinnedAdapter::new(host.clone(), &source),
+                PinnedAdapter::new(host.clone(), &destination),
+            );
             let no_base = |_: &str| None;
             let moved = from.extract(&no_base).unwrap().values;
             assert_eq!(moved["pin:t:moving-pin"]["fo"], 3);
@@ -244,9 +252,8 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
                 to.extract(&no_base).unwrap();
                 assert!(to.apply(&moved, &changed, &no_base));
             }
-            // The next cycle must retain the destination record, rather than publish a deletion back to the chain.
             assert_eq!(
-                to.extract(&|key| moved.get(key).cloned()).unwrap().values,
+                to.extract(&|k| moved.get(k).cloned()).unwrap().values,
                 moved
             );
             assert!(
@@ -264,32 +271,13 @@ fn a_pin_moved_between_scopes_is_still_extracted_after_both_scopes_apply() {
     }
 }
 
-/// Two devices on one chain: A set it up, B joined with the phrase. Both cycled until each has the other's.
-fn pair(root: &Path) -> (Device, Device, String) {
-    let folder = root.join("Bay Sync").to_string_lossy().into_owned();
-    let mut a = Device::new(root, "A");
-    a.engine.turn_on(&folder).unwrap();
-    a.cycle();
-    a.cycle();
-    let mut b = Device::new(root, "B");
-    assert_eq!(
-        b.engine.enter_phrase(&folder, &a.words()),
-        PhraseOutcome::Ok
-    );
-    b.cycle();
-    a.cycle();
-    b.cycle();
-    (a, b, folder)
-}
-
 #[test]
 fn a_device_that_joins_takes_the_chains_settings_and_both_see_each_other() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("Bay Sync").to_string_lossy().into_owned();
     let mut a = Device::new(root.path(), "A");
-    a.host
-        .with(|b| b.update_settings([("searchEngine".to_owned(), json!("duckduckgo"))]));
     a.host.with(|b| {
+        b.update_settings([("searchEngine".to_owned(), json!("duckduckgo"))]);
         b.add_bookmark("default", "https://a.example/", "A's", None, None, None);
     });
     assert_eq!(a.ui().status, SyncStatus::Off);
@@ -297,7 +285,6 @@ fn a_device_that_joins_takes_the_chains_settings_and_both_see_each_other() {
     assert_eq!(a.ui().status, SyncStatus::Starting);
     a.cycle();
     assert_eq!(a.ui().status, SyncStatus::Updated);
-    // What waits for the chain (settings, spaces) goes out once the scope has joined: the next cycle.
     a.cycle();
 
     let mut b = Device::new(root.path(), "B");
@@ -308,7 +295,6 @@ fn a_device_that_joins_takes_the_chains_settings_and_both_see_each_other() {
         PhraseOutcome::Ok
     );
     b.cycle();
-    // Joining adopts the chain's settings rather than publishing its own over them.
     assert_eq!(
         b.host.with(|b| b.settings.value("searchEngine").cloned()),
         Some(json!("duckduckgo"))
@@ -319,10 +305,8 @@ fn a_device_that_joins_takes_the_chains_settings_and_both_see_each_other() {
     assert_eq!(names, ["A", "B"]);
     assert!(a.ui().devices[0].current);
 
-    // An edit on B reaches A.
-    b.host.with(|b| {
-        b.add_bookmark("default", "https://b.example/", "B's", None, None, None);
-    });
+    b.host
+        .with(|b| b.add_bookmark("default", "https://b.example/", "B's", None, None, None));
     b.cycle();
     a.cycle();
     assert!(bookmarks(&a.host).contains(&("https://b.example/".into(), "B's".into())));
@@ -340,10 +324,11 @@ fn the_wrong_phrase_or_an_empty_folder_is_refused() {
         c.engine.enter_phrase(&folder, "one two"),
         PhraseOutcome::WordCount(2)
     );
-    let other = Device::new(root.path(), "D");
-    let mut other = other;
-    let elsewhere = root.path().join("other").to_string_lossy().into_owned();
-    other.engine.turn_on(&elsewhere).unwrap();
+    let mut other = Device::new(root.path(), "D");
+    other
+        .engine
+        .turn_on(&root.path().join("other").to_string_lossy())
+        .unwrap();
     assert_eq!(
         c.engine.enter_phrase(&folder, &other.words()),
         PhraseOutcome::Mismatch
@@ -375,7 +360,6 @@ fn without_its_key_a_device_is_locked_until_the_phrase_is_entered() {
     assert!(!a.restart(root.path()));
     assert_eq!(a.ui().status, SyncStatus::Locked);
     assert_eq!(a.ui().error.as_deref(), Some(LOCKED));
-    // Locked, the sealed state is left as it was.
     let sealed = a.file(STATE_FILE);
     a.engine.save();
     assert_eq!(a.file(STATE_FILE), sealed);
@@ -409,7 +393,6 @@ fn leaving_and_deleting_the_data_resets_the_other_device() {
     b.engine.stop(true, true);
     assert_eq!(b.ui().status, SyncStatus::Off);
     assert!(!b.ui().enabled);
-    // Leaving keeps the folder and what syncs.
     assert_eq!(b.ui().folder.as_deref(), Some(folder.as_str()));
     assert!(b.keys.keys.lock().unwrap().is_empty());
     a.cycle();
@@ -433,12 +416,10 @@ fn leaving_takes_this_devices_records_away() {
 fn quitting_saves_everything_and_writes_nothing_more_until_resumed() {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, _) = pair(root.path());
-    a.host.with(|b| {
-        b.add_bookmark("default", "https://late.example/", "Late", None, None, None);
-    });
+    a.host
+        .with(|b| b.add_bookmark("default", "https://late.example/", "Late", None, None, None));
     a.engine.prepare_quit().unwrap();
     let doc = a.file(SYNC_DOC);
-    // A cycle while quitting does nothing.
     a.cycle();
     assert_eq!(a.file(SYNC_DOC), doc);
     a.engine.resume_after_quit();
@@ -503,9 +484,8 @@ fn quitting_locked_sync_preserves_unreadable_state_and_journal_paths() {
     for broken in [STATE_FILE, JOURNAL_FILE] {
         let root = tempfile::tempdir().unwrap();
         let (mut a, _, _) = pair(root.path());
-        let saved_state = a.file(STATE_FILE);
-        let saved_journal = a.file(JOURNAL_FILE);
-        let saved_metadata = a.file(SYNC_DOC);
+        let (saved_state, saved_journal, saved_metadata) =
+            (a.file(STATE_FILE), a.file(JOURNAL_FILE), a.file(SYNC_DOC));
         let path = a.data.join(broken);
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -514,7 +494,6 @@ fn quitting_locked_sync_preserves_unreadable_state_and_journal_paths() {
         assert_eq!(a.ui().status, SyncStatus::Locked);
 
         a.engine.prepare_quit().unwrap();
-
         assert_eq!(
             std::fs::read_to_string(path.join("keep")).unwrap(),
             "preserve"
@@ -550,23 +529,20 @@ fn a_phone_joins_by_comparing_digits_and_receives_the_same_chain_key() {
     }
 }
 
-#[test]
-fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
+fn assert_transient_secret_store_error_preserves_state(err: SecretError, expected_msg: &str) {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, _) = pair(root.path());
-    let saved_doc = a.file(SYNC_DOC);
-    let saved_state = a.file(STATE_FILE);
-    let saved_journal = a.file(JOURNAL_FILE);
+    let (saved_doc, saved_state, saved_journal) =
+        (a.file(SYNC_DOC), a.file(STATE_FILE), a.file(JOURNAL_FILE));
     let saved_keys = a.keys.keys.lock().unwrap().clone();
     assert!(!saved_keys.is_empty());
 
-    *a.keys.load_error.lock().unwrap() = Some(SecretError::Locked);
+    *a.keys.load_error.lock().unwrap() = Some(err);
     assert!(!a.restart(root.path()));
     assert_eq!(a.ui().status, SyncStatus::Locked);
-    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_LOCKED));
+    assert_eq!(a.ui().error.as_deref(), Some(expected_msg));
     assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
 
-    // A transient locked keyring must never overwrite sync files or delete the key.
     a.engine.save();
     a.cycle();
     a.engine.prepare_quit().unwrap();
@@ -576,7 +552,6 @@ fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state
     assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
     assert!(a.keys.deletes.lock().unwrap().is_empty());
 
-    // Once the keyring is unlocked, sync resumes with the preserved state.
     *a.keys.load_error.lock().unwrap() = None;
     assert!(a.restart(root.path()));
     assert_eq!(a.ui().status, SyncStatus::Starting);
@@ -586,36 +561,16 @@ fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state
 }
 
 #[test]
+fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
+    assert_transient_secret_store_error_preserves_state(SecretError::Locked, KEYRING_LOCKED);
+}
+
+#[test]
 fn an_unavailable_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut a, _, _) = pair(root.path());
-    let saved_doc = a.file(SYNC_DOC);
-    let saved_state = a.file(STATE_FILE);
-    let saved_journal = a.file(JOURNAL_FILE);
-    let saved_keys = a.keys.keys.lock().unwrap().clone();
-
-    *a.keys.load_error.lock().unwrap() = Some(SecretError::Unavailable);
-    assert!(!a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Locked);
-    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_UNAVAILABLE));
-    assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
-
-    a.engine.save();
-    a.cycle();
-    a.engine.prepare_quit().unwrap();
-    assert_eq!(a.file(SYNC_DOC), saved_doc);
-    assert_eq!(a.file(STATE_FILE), saved_state);
-    assert_eq!(a.file(JOURNAL_FILE), saved_journal);
-    assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
-    assert!(a.keys.deletes.lock().unwrap().is_empty());
-
-    // Once the store becomes available again, sync resumes cleanly.
-    *a.keys.load_error.lock().unwrap() = None;
-    assert!(a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Starting);
-    a.cycle();
-    assert_eq!(a.ui().status, SyncStatus::Updated);
-    assert_eq!(a.ui().devices.len(), 2);
+    assert_transient_secret_store_error_preserves_state(
+        SecretError::Unavailable,
+        KEYRING_UNAVAILABLE,
+    );
 }
 
 #[test]
@@ -623,7 +578,6 @@ fn an_invalid_stored_key_locks_for_recovery_without_overwriting_state() {
     let root = tempfile::tempdir().unwrap();
     let (mut a, _, _) = pair(root.path());
     let saved_state = a.file(STATE_FILE);
-
     *a.keys.load_error.lock().unwrap() = Some(SecretError::Invalid);
     assert!(!a.restart(root.path()));
     assert_eq!(a.ui().status, SyncStatus::Locked);

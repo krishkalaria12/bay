@@ -10,11 +10,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bay_core::sync::transport::{Listing, Transport, TransportError};
-use bay_sync::SyncKeys;
-use bay_sync::is_tag;
+use bay_sync::{SyncKeys, is_tag};
 
 const SUFFIX: &str = ".nns";
-/// A file iCloud Drive has only listed, before macOS 14 made them look like any other.
 const PLACEHOLDER: &str = ".nns.icloud";
 
 pub struct Vault {
@@ -50,7 +48,7 @@ impl Vault {
         if !self.chain_exists() {
             return Ok(());
         }
-        files::deleting(&self.chain(), |path| fs::remove_dir_all(path))
+        files::deleting(&self.chain(), |p| fs::remove_dir_all(p))
     }
 
     pub fn write(&self, scope: &str, payload: &str) -> io::Result<String> {
@@ -81,18 +79,17 @@ impl Vault {
     pub fn remove(&self, scope: &str, ids: &[String]) -> io::Result<()> {
         let directory = self.scope(scope);
         for id in ids.iter().filter(|id| is_tag(id)) {
-            // One already gone is as good as removed.
-            let removed = files::deleting(&directory.join(format!("{id}{SUFFIX}")), |path| {
-                fs::remove_file(path)
-            });
-            for result in [
-                removed,
+            let results = [
+                files::deleting(&directory.join(format!("{id}{SUFFIX}")), |p| {
+                    fs::remove_file(p)
+                }),
                 fs::remove_file(directory.join(format!(".{id}{PLACEHOLDER}"))),
-            ] {
-                if let Err(error) = result
-                    && error.kind() != io::ErrorKind::NotFound
+            ];
+            for result in results {
+                if let Err(e) = result
+                    && e.kind() != io::ErrorKind::NotFound
                 {
-                    return Err(error);
+                    return Err(e);
                 }
             }
         }
@@ -104,28 +101,29 @@ impl Vault {
         let directory = self.scope(scope);
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // An absent scope in an accessible chain is empty. A missing drive/chain is not a deletion.
-                if !fs::metadata(self.chain())?.is_dir() {
-                    return Err(io::Error::other("The sync chain is not a directory."));
-                }
-                return Ok(listing);
+                return if fs::metadata(self.chain())?.is_dir() {
+                    Ok(listing)
+                } else {
+                    Err(io::Error::other("The sync chain is not a directory."))
+                };
             }
-            Err(error) => return Err(error),
+            Err(e) => return Err(e),
         };
-        let mut names = Vec::new();
-        for entry in entries {
-            if let Ok(name) = entry?.file_name().into_string() {
-                names.push(name);
-            }
-        }
+        let mut names: Vec<String> = entries
+            .map(|e| Ok(e?.file_name().into_string().ok()))
+            .collect::<io::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         names.sort();
         let known: HashSet<&String> = known.iter().collect();
         let scope_tag = self.keys.scope_tag(scope);
         for name in names {
             let placeholder = name
                 .strip_prefix('.')
-                .and_then(|name| name.strip_suffix(PLACEHOLDER));
+                .and_then(|n| n.strip_suffix(PLACEHOLDER));
             let Some(id) = placeholder
                 .or_else(|| name.strip_suffix(SUFFIX))
                 .filter(|id| is_tag(id))
@@ -148,8 +146,8 @@ impl Vault {
             let meta = match fs::symlink_metadata(&path) {
                 Ok(meta) if meta.is_file() => meta,
                 Ok(_) => continue,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
             };
             if !listing.present.contains(&id) {
                 listing.present.push(id.clone());
@@ -162,10 +160,10 @@ impl Vault {
                 listing.pending.push(id);
                 continue;
             }
-            let opened = files::read(&path)
+            match files::read(&path)
                 .ok()
-                .and_then(|data| self.keys.open(&data, &scope_tag, &id).ok());
-            match opened {
+                .and_then(|d| self.keys.open(&d, &scope_tag, &id).ok())
+            {
                 Some(plain) => listing
                     .files
                     .push((id, String::from_utf8_lossy(&plain).into_owned())),
@@ -234,14 +232,13 @@ mod files {
     }
 
     fn path_of(url: &NSURL) -> Option<PathBuf> {
-        url.path().map(|path| PathBuf::from(path.to_string()))
+        url.path().map(|p| PathBuf::from(p.to_string()))
     }
 
     fn error_of(error: &NSError) -> io::Error {
         io::Error::other(error.localizedDescription().to_string())
     }
 
-    /// Runs `body` once coordinated, with the place it's given; a coordination that never ran is its error.
     fn coordinated<T>(
         path: &Path,
         body: impl FnOnce(&Path) -> io::Result<T>,
@@ -252,8 +249,7 @@ mod files {
             &block2::DynBlock<dyn Fn(NonNull<NSURL>)>,
         ),
     ) -> io::Result<T> {
-        let body = RefCell::new(Some(body));
-        let result = RefCell::new(None);
+        let (body, result) = (RefCell::new(Some(body)), RefCell::new(None));
         let run = |given: NonNull<NSURL>| {
             if let Some(body) = body.borrow_mut().take() {
                 // SAFETY: the coordinator's URL is valid for the block's call.
@@ -280,6 +276,16 @@ mod files {
         }
     }
 
+    fn writing(
+        path: &Path,
+        options: NSFileCoordinatorWritingOptions,
+        body: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        coordinated(path, body, |c, url, error, block| {
+            c.coordinateWritingItemAtURL_options_error_byAccessor(url, options, Some(error), block)
+        })
+    }
+
     pub fn replacing(path: &Path, body: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         writing(path, NSFileCoordinatorWritingOptions::ForReplacing, body)
     }
@@ -288,27 +294,12 @@ mod files {
         writing(path, NSFileCoordinatorWritingOptions::ForDeleting, body)
     }
 
-    fn writing(
-        path: &Path,
-        options: NSFileCoordinatorWritingOptions,
-        body: impl FnOnce(&Path) -> io::Result<()>,
-    ) -> io::Result<()> {
-        coordinated(path, body, |coordinator, url, error, block| {
-            coordinator.coordinateWritingItemAtURL_options_error_byAccessor(
-                url,
-                options,
-                Some(error),
-                block,
-            )
-        })
-    }
-
     pub fn read(path: &Path) -> io::Result<Vec<u8>> {
         coordinated(
             path,
-            |path| std::fs::read(path),
-            |coordinator, url, error, block| {
-                coordinator.coordinateReadingItemAtURL_options_error_byAccessor(
+            |p| std::fs::read(p),
+            |c, url, error, block| {
+                c.coordinateReadingItemAtURL_options_error_byAccessor(
                     url,
                     NSFileCoordinatorReadingOptions::WithoutChanges,
                     Some(error),
@@ -352,15 +343,12 @@ mod files {
             NSFileManager::defaultManager().startDownloadingUbiquitousItemAtURL_error(&url(path));
     }
 
-    /// A folder on the destination's volume to write a file in before it's moved there.
     pub struct Staging(PathBuf);
-
     impl Staging {
         pub fn path(&self) -> &Path {
             &self.0
         }
     }
-
     impl Drop for Staging {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -375,7 +363,7 @@ mod files {
                 Some(&url(near)),
                 true,
             )
-            .map_err(|error| error_of(&error))
+            .map_err(|e| error_of(&e))
             .and_then(|url| path_of(&url).ok_or_else(|| io::Error::other("No folder to stage in.")))
             .map(Staging)
     }
@@ -389,21 +377,16 @@ mod files {
     pub fn replacing(path: &Path, body: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         body(path)
     }
-
     pub fn deleting(path: &Path, body: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         body(path)
     }
-
     pub fn read(path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }
-
     pub fn needs_download(_: &Path) -> bool {
         false
     }
-
     pub fn download(_: &Path) {}
-
     pub fn staging(near: &Path) -> io::Result<tempfile::TempDir> {
         tempfile::Builder::new()
             .prefix(".staging-")

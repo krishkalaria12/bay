@@ -37,26 +37,29 @@ impl Default for DataTypes {
 }
 
 impl DataTypes {
-    fn slot(&mut self, kind: &str) -> Option<&mut bool> {
-        Some(match kind {
+    pub fn get(&self, kind: &str) -> bool {
+        match kind {
+            "bookmarks" => self.bookmarks,
+            "history" => self.history,
+            "tabs" => self.tabs,
+            "pinned" => self.pinned,
+            "passwords" => self.passwords,
+            "settings" => self.settings,
+            _ => false,
+        }
+    }
+
+    pub fn set(&mut self, kind: &str, on: bool) {
+        let slot = match kind {
             "bookmarks" => &mut self.bookmarks,
             "history" => &mut self.history,
             "tabs" => &mut self.tabs,
             "pinned" => &mut self.pinned,
             "passwords" => &mut self.passwords,
             "settings" => &mut self.settings,
-            _ => return None,
-        })
-    }
-
-    pub fn get(&self, kind: &str) -> bool {
-        self.clone().slot(kind).is_some_and(|on| *on)
-    }
-
-    pub fn set(&mut self, kind: &str, on: bool) {
-        if let Some(slot) = self.slot(kind) {
-            *slot = on;
-        }
+            _ => return,
+        };
+        *slot = on;
     }
 }
 
@@ -94,12 +97,10 @@ pub struct SyncDoc {
     pub setup_at: Option<i64>,
     #[serde(default)]
     pub joining: bool,
-    /// Syncing goes through Bay's relay too, for phones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorState>,
-    /// The last batch of each scope known to be in the folder, kept beside the sealed state so a crash can't reuse one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seqs: Option<IndexMap<String, i64>>,
     #[serde(flatten)]
@@ -130,10 +131,10 @@ impl Default for SyncDoc {
 impl SyncDoc {
     /// The document as saved. An empty file holds no settings (one turned up on a Windows install): sync is off.
     pub fn parse(json: Option<&str>) -> Result<Self, String> {
-        let Some(json) = json.filter(|json| !json.is_empty()) else {
+        let Some(json) = json.filter(|s| !s.is_empty()) else {
             return Ok(Self::default());
         };
-        let mut doc: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        let mut doc: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
         // The scopes were here once; they're sealed in their own file.
         doc.extra.shift_remove("scopes");
         let seqs_fine = doc.seqs.iter().flatten().all(|(_, seq)| *seq >= 0);
@@ -171,8 +172,10 @@ mod tests {
 
     #[test]
     fn fields_of_a_newer_build_stay_and_old_scopes_go() {
-        let json = r#"{"v":1,"enabled":false,"scopes":{},"later":{"a":1}}"#;
-        let doc = SyncDoc::parse(Some(json)).unwrap();
+        let doc = SyncDoc::parse(Some(
+            r#"{"v":1,"enabled":false,"scopes":{},"later":{"a":1}}"#,
+        ))
+        .unwrap();
         assert!(doc.to_json().contains(r#""later":{"a":1}"#));
         assert!(!doc.to_json().contains("scopes"));
     }

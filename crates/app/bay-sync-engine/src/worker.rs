@@ -1,6 +1,5 @@
 //! Sync's thread: when a cycle runs (a few seconds after an edit, every quarter minute otherwise, at
-//! once when asked) and everything else asked of sync, one at a time. Nothing cancels a cycle under way: a request
-//! waits for it.
+//! once when asked) and everything else asked of sync, one at a time. Nothing cancels a cycle under way.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -15,39 +14,17 @@ use crate::engine::{Engine, Found, PhraseOutcome, Setup, SyncStatus, SyncUi};
 use crate::host::Host;
 use crate::{AFTER_EDIT_MS, CYCLE_MS};
 
-type Reply<T> = oneshot::Sender<T>;
-
-enum Request {
-    Schedule(u64),
-    Now(Reply<()>),
-    TurnOn(String, Reply<Result<(), String>>),
-    EnterPhrase(String, String, Reply<PhraseOutcome>),
-    Stop(bool, Reply<()>),
-    SetType(String, bool),
-    SetProfile(String, bool),
-    AddRemoteProfile(String, Reply<Option<String>>),
-    SetFolder(String),
-    SetRelay(bool),
-    FindPhone(String, Reply<Result<String, Found>>),
-    LetPhoneIn(Reply<bool>),
-    ForgetPhone,
-    RecoveryWords(Reply<Option<Vec<String>>>),
-    Entropy(Reply<Option<[u8; 32]>>),
-    PrepareQuit(Reply<Result<(), String>>),
-    ResumeAfterQuit,
-    Close,
-}
+type Job = Box<dyn FnOnce(&mut Worker) + Send>;
 
 /// The app's hold on sync: what it shows, and what it can ask. Cheap to clone; answers come back as futures.
 #[derive(Clone)]
 pub struct SyncHandle {
-    requests: Sender<Request>,
+    jobs: Sender<Job>,
     ui: Arc<Mutex<SyncUi>>,
     running: Arc<AtomicBool>,
 }
 
 impl SyncHandle {
-    /// What Settings › Sync and the menus show, as it is now.
     pub fn ui(&self) -> SyncUi {
         self.ui
             .lock()
@@ -55,99 +32,170 @@ impl SyncHandle {
             .clone()
     }
 
-    fn send(&self, request: Request) {
-        let _ = self.requests.send(request);
+    fn send(&self, job: impl FnOnce(&mut Worker) + Send + 'static) {
+        let _ = self.jobs.send(Box::new(job));
     }
 
-    fn ask<T>(&self, request: impl FnOnce(Reply<T>) -> Request) -> oneshot::Receiver<T> {
-        let (reply, answer) = oneshot::channel();
-        self.send(request(reply));
-        answer
+    fn ask<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Worker) -> T + Send + 'static,
+    ) -> oneshot::Receiver<T> {
+        let (tx, rx) = oneshot::channel();
+        self.send(move |w| {
+            let _ = tx.send(job(w));
+        });
+        rx
     }
 
     /// The store changed: a cycle follows in a few seconds. Changes sync makes itself, mid-cycle, schedule nothing.
     pub fn edited(&self) {
         if !self.running.load(Ordering::SeqCst) {
-            self.send(Request::Schedule(AFTER_EDIT_MS));
+            self.send(|w| w.schedule(AFTER_EDIT_MS));
         }
     }
 
     /// A cycle now (Sync Now); done once it ran.
     pub fn sync_now(&self) -> oneshot::Receiver<()> {
-        self.ask(Request::Now)
+        let (tx, rx) = oneshot::channel();
+        self.send(move |w| {
+            if w.engine.runs() {
+                w.waiters.push(tx);
+                w.due = Some(Instant::now());
+            } else {
+                let _ = tx.send(());
+            }
+        });
+        rx
     }
 
     pub fn turn_on(&self, folder: &str) -> oneshot::Receiver<Result<(), String>> {
         let folder = folder.to_owned();
-        self.ask(move |reply| Request::TurnOn(folder, reply))
+        self.ask(move |w| {
+            let result = w.engine.turn_on(&folder);
+            if result.is_ok() {
+                w.initialized = true;
+                w.schedule(0);
+            }
+            result
+        })
     }
 
     pub fn enter_phrase(&self, folder: &str, text: &str) -> oneshot::Receiver<PhraseOutcome> {
         let (folder, text) = (folder.to_owned(), text.to_owned());
-        self.ask(move |reply| Request::EnterPhrase(folder, text, reply))
+        self.ask(move |w| {
+            let outcome = w.engine.enter_phrase(&folder, &text);
+            if outcome == PhraseOutcome::Ok {
+                w.initialized = true;
+                w.schedule(0);
+            }
+            outcome
+        })
     }
 
     pub fn stop(&self, delete_data: bool) -> oneshot::Receiver<()> {
-        self.ask(move |reply| Request::Stop(delete_data, reply))
+        self.ask(move |w| {
+            w.due = None;
+            for waiter in std::mem::take(&mut w.waiters) {
+                let _ = waiter.send(());
+            }
+            w.engine.stop(delete_data, w.initialized);
+            w.phone = None;
+        })
     }
 
     pub fn set_type(&self, kind: &str, on: bool) {
-        self.send(Request::SetType(kind.to_owned(), on));
+        let kind = kind.to_owned();
+        self.send(move |w| {
+            w.engine.set_type(&kind, on);
+            w.schedule(0);
+        });
     }
 
     pub fn set_profile(&self, space: &str, on: bool) {
-        self.send(Request::SetProfile(space.to_owned(), on));
+        let space = space.to_owned();
+        self.send(move |w| {
+            w.engine.set_profile(&space, on);
+            w.schedule(0);
+        });
     }
 
     pub fn add_remote_profile(&self, sync_id: &str) -> oneshot::Receiver<Option<String>> {
         let sync_id = sync_id.to_owned();
-        self.ask(move |reply| Request::AddRemoteProfile(sync_id, reply))
+        self.ask(move |w| {
+            let id = w.engine.add_remote_profile(&sync_id);
+            if id.is_some() {
+                w.schedule(0);
+            }
+            id
+        })
     }
 
     pub fn set_folder(&self, folder: &str) {
-        self.send(Request::SetFolder(folder.to_owned()));
+        let folder = folder.to_owned();
+        self.send(move |w| w.engine.set_folder(&folder));
     }
 
     pub fn set_relay(&self, on: bool) {
-        self.send(Request::SetRelay(on));
+        self.send(move |w| {
+            w.engine.set_relay(on);
+            w.schedule(0);
+        });
     }
 
     /// Finds the phone showing `code`; the digits it shows too, to compare before letting it in.
     pub fn find_phone(&self, code: &str) -> oneshot::Receiver<Result<String, Found>> {
         let code = code.to_owned();
-        self.ask(move |reply| Request::FindPhone(code, reply))
+        self.ask(move |w| {
+            w.engine.find_phone(&code).map(|phone| {
+                let digits = phone.digits.clone();
+                w.phone = Some(phone);
+                digits
+            })
+        })
     }
 
     /// Lets the phone found last in; false when it couldn't be.
     pub fn let_phone_in(&self) -> oneshot::Receiver<bool> {
-        self.ask(Request::LetPhoneIn)
+        self.ask(|w| {
+            let ok = w.phone.take().is_some_and(|p| w.engine.let_phone_in(&p));
+            if ok {
+                w.schedule(0);
+            }
+            ok
+        })
     }
 
     pub fn forget_phone(&self) {
-        self.send(Request::ForgetPhone);
+        self.send(|w| w.phone = None);
     }
 
     pub fn recovery_words(&self) -> oneshot::Receiver<Option<Vec<String>>> {
-        self.ask(Request::RecoveryWords)
+        self.ask(|w| w.engine.recovery_words())
     }
 
     /// The chain's key, for the recovery kit's QR code.
     pub fn entropy(&self) -> oneshot::Receiver<Option<[u8; 32]>> {
-        self.ask(Request::Entropy)
+        self.ask(|w| w.engine.entropy())
     }
 
     /// Everything accepted on disk before Bay quits; nothing more is written until `resume_after_quit`.
     pub fn prepare_quit(&self) -> oneshot::Receiver<Result<(), String>> {
-        self.ask(Request::PrepareQuit)
+        self.ask(|w| {
+            w.due = None;
+            w.engine.prepare_quit()
+        })
     }
 
     pub fn resume_after_quit(&self) {
-        self.send(Request::ResumeAfterQuit);
+        self.send(|w| {
+            w.engine.resume_after_quit();
+            w.schedule(0);
+        });
     }
 
     /// Stops the thread (the app is going, or a test is done).
     pub fn close(&self) {
-        self.send(Request::Close);
+        self.send(|w| w.closed = true);
     }
 }
 
@@ -158,14 +206,14 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
         ..SyncUi::default()
     }));
     let running = Arc::new(AtomicBool::new(false));
-    let (requests, received) = channel();
-    let engine = Engine::new(host, setup, ui.clone());
+    let (jobs, received) = channel();
     let worker = Worker {
-        engine,
+        engine: Engine::new(host, setup, ui.clone()),
         running: running.clone(),
         due: None,
         waiters: Vec::new(),
         initialized: false,
+        closed: false,
         phone: None,
     };
     if let Err(error) = thread::Builder::new()
@@ -176,52 +224,44 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
         state.status = SyncStatus::Unavailable;
         state.error = Some(format!("Could not start sync: {error}"));
     }
-    SyncHandle {
-        requests,
-        ui,
-        running,
-    }
+    SyncHandle { jobs, ui, running }
 }
 
 struct Worker {
     engine: Engine,
     running: Arc<AtomicBool>,
     due: Option<Instant>,
-    /// Sync Now's callers, answered once the cycle ran.
-    waiters: Vec<Reply<()>>,
-    /// The key and state were read: leaving retires this device's records first.
+    waiters: Vec<oneshot::Sender<()>>,
     initialized: bool,
+    closed: bool,
     phone: Option<Joining>,
 }
 
 impl Worker {
-    fn run(mut self, requests: &Receiver<Request>) {
+    fn run(mut self, jobs: &Receiver<Job>) {
         if self.engine.start() {
             self.initialized = true;
             self.schedule(500);
         } else {
             self.initialized = self.engine.status() != SyncStatus::Locked;
         }
-        loop {
-            let request = match self.due {
-                None => match requests.recv() {
-                    Ok(request) => request,
+        while !self.closed {
+            let job = match self.due {
+                None => match jobs.recv() {
+                    Ok(job) => job,
                     Err(_) => break,
                 },
-                Some(due) => {
-                    match requests.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                        Ok(request) => request,
-                        Err(RecvTimeoutError::Timeout) => {
-                            self.cycle();
-                            continue;
-                        }
-                        Err(RecvTimeoutError::Disconnected) => break,
+                Some(due) => match jobs.recv_timeout(due.saturating_duration_since(Instant::now()))
+                {
+                    Ok(job) => job,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.cycle();
+                        continue;
                     }
-                }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
             };
-            if !self.handle(request) {
-                break;
-            }
+            job(&mut self);
         }
         self.engine.close();
     }
@@ -230,7 +270,6 @@ impl Worker {
         if !self.engine.runs() {
             return;
         }
-        // An explicit request can't be pushed back by ordinary edits.
         let delay = if self.waiters.is_empty() {
             delay.max(1)
         } else {
@@ -244,14 +283,12 @@ impl Worker {
         let waiters = std::mem::take(&mut self.waiters);
         self.engine.force_passwords = !waiters.is_empty();
         self.running.store(true, Ordering::SeqCst);
-        // A cycle that takes a while says so.
         let slow = Arc::new(AtomicBool::new(true));
-        let still = slow.clone();
-        let ui = self.engine_ui();
+        let (still, updating) = (slow.clone(), self.engine.updating_marker());
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(1));
             if still.load(Ordering::SeqCst) {
-                ui();
+                updating();
             }
         });
         let _ = self.engine.cycle(false);
@@ -263,105 +300,5 @@ impl Worker {
         if self.due.is_none() && self.engine.runs() {
             self.due = Some(Instant::now() + Duration::from_millis(CYCLE_MS));
         }
-    }
-
-    /// Marks the shown state "updating" from another thread, while the cycle holds this one.
-    fn engine_ui(&self) -> impl FnOnce() + Send + 'static {
-        let updating = self.engine.updating_marker();
-        move || updating()
-    }
-
-    fn handle(&mut self, request: Request) -> bool {
-        match request {
-            Request::Schedule(delay) => self.schedule(delay),
-            Request::Now(reply) => {
-                if self.engine.runs() {
-                    self.waiters.push(reply);
-                    self.due = Some(Instant::now());
-                } else {
-                    let _ = reply.send(());
-                }
-            }
-            Request::TurnOn(folder, reply) => {
-                let result = self.engine.turn_on(&folder);
-                if result.is_ok() {
-                    self.initialized = true;
-                    self.schedule(0);
-                }
-                let _ = reply.send(result);
-            }
-            Request::EnterPhrase(folder, text, reply) => {
-                let outcome = self.engine.enter_phrase(&folder, &text);
-                if outcome == PhraseOutcome::Ok {
-                    self.initialized = true;
-                    self.schedule(0);
-                }
-                let _ = reply.send(outcome);
-            }
-            Request::Stop(delete_data, reply) => {
-                self.due = None;
-                for waiter in std::mem::take(&mut self.waiters) {
-                    let _ = waiter.send(());
-                }
-                self.engine.stop(delete_data, self.initialized);
-                self.phone = None;
-                let _ = reply.send(());
-            }
-            Request::SetType(kind, on) => {
-                self.engine.set_type(&kind, on);
-                self.schedule(0);
-            }
-            Request::SetProfile(space, on) => {
-                self.engine.set_profile(&space, on);
-                self.schedule(0);
-            }
-            Request::AddRemoteProfile(sync_id, reply) => {
-                let id = self.engine.add_remote_profile(&sync_id);
-                if id.is_some() {
-                    self.schedule(0);
-                }
-                let _ = reply.send(id);
-            }
-            Request::SetFolder(folder) => self.engine.set_folder(&folder),
-            Request::SetRelay(on) => {
-                self.engine.set_relay(on);
-                self.schedule(0);
-            }
-            Request::FindPhone(code, reply) => {
-                let found = self.engine.find_phone(&code).map(|phone| {
-                    let digits = phone.digits.clone();
-                    self.phone = Some(phone);
-                    digits
-                });
-                let _ = reply.send(found);
-            }
-            Request::LetPhoneIn(reply) => {
-                let ok = self
-                    .phone
-                    .take()
-                    .is_some_and(|phone| self.engine.let_phone_in(&phone));
-                if ok {
-                    self.schedule(0);
-                }
-                let _ = reply.send(ok);
-            }
-            Request::ForgetPhone => self.phone = None,
-            Request::RecoveryWords(reply) => {
-                let _ = reply.send(self.engine.recovery_words());
-            }
-            Request::Entropy(reply) => {
-                let _ = reply.send(self.engine.entropy());
-            }
-            Request::PrepareQuit(reply) => {
-                self.due = None;
-                let _ = reply.send(self.engine.prepare_quit());
-            }
-            Request::ResumeAfterQuit => {
-                self.engine.resume_after_quit();
-                self.schedule(0);
-            }
-            Request::Close => return false,
-        }
-        true
     }
 }

@@ -1,16 +1,15 @@
 //! Boosts across devices (sync/boosts.ts): one record a Boost, its look and CSS and whether it's on. Its JavaScript
-//! never leaves this device: scripts sit beside Boosts in boosts.json, not in them, so no record carries one, and a
-//! record another device sends can't bring code either (`normalize_boost` keeps only what a Boost has).
+//! never leaves this device.
 
 use std::sync::Arc;
 
 use bay_core::sync::scope::{Adapter, Extraction};
-use bay_state::DataDir;
+use bay_state::{DataDir, JsNumber};
 use indexmap::{IndexMap, IndexSet};
-use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use super::number;
+use super::extraction;
 use crate::host::Host;
 
 const PREFIX: &str = "boost:";
@@ -20,10 +19,37 @@ const MAX_CSS: usize = 200_000;
 const MAX_SELECTORS: usize = 300;
 const MAX_SELECTOR: usize = 2_000;
 
-/// The first `max` UTF-16 units of `text`, as JavaScript's `slice` cuts it (a cut pair's half becomes U+FFFD).
+#[derive(Serialize)]
+struct ColorRecord {
+    accent: String,
+    spread: JsNumber,
+    contrast: JsNumber,
+    brightness: JsNumber,
+    saturation: JsNumber,
+    theme: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoostRecord {
+    id: String,
+    host: String,
+    name: String,
+    enabled: bool,
+    created_at: JsNumber,
+    updated_at: JsNumber,
+    color: Option<ColorRecord>,
+    invert: bool,
+    font: String,
+    size: JsNumber,
+    text_case: &'static str,
+    zaps: Vec<String>,
+    focus: Vec<String>,
+    css: String,
+}
+
 fn slice_utf16(text: &str, max: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().take(max).collect();
-    String::from_utf16_lossy(&units)
+    String::from_utf16_lossy(&text.encode_utf16().take(max).collect::<Vec<_>>())
 }
 
 fn text(value: Option<&Value>, max: usize) -> String {
@@ -36,8 +62,8 @@ fn finite(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-fn clamp01(value: Option<&Value>, fallback: f64) -> f64 {
-    finite(value).map_or(fallback, |n| n.clamp(0.0, 1.0))
+fn clamp01(value: Option<&Value>, fallback: f64) -> JsNumber {
+    JsNumber(finite(value).map_or(fallback, |n| n.clamp(0.0, 1.0)))
 }
 
 fn is_space(c: char) -> bool {
@@ -47,30 +73,43 @@ fn is_space(c: char) -> bool {
 /// A selector safe to put in a rule (cleanSelector): balanced, with no unescaped rule delimiters or comments.
 pub fn clean_selector(value: &Value) -> Option<String> {
     let sel = value.as_str()?.trim_start_matches(is_space);
-    let chars: Vec<char> = sel.chars().collect();
-    let mut end = chars.len();
-    // A final escaped space is identifier text, unlike padding.
-    while end > 0 && is_space(chars[end - 1]) {
-        let slashes = chars[..end - 1]
-            .iter()
-            .rev()
-            .take_while(|c| **c == '\\')
-            .count();
-        if slashes % 2 == 1 {
+    let mut end = sel.len();
+    while sel[..end].ends_with(is_space) {
+        let last = sel[..end].chars().next_back()?;
+        let before = &sel[..end - last.len_utf8()];
+        if before.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1 {
             break;
         }
-        end -= 1;
+        end -= last.len_utf8();
     }
-    let sel: String = chars[..end].iter().collect();
+    let sel = &sel[..end];
     if sel.is_empty() || sel.encode_utf16().count() > MAX_SELECTOR || sel.contains('\0') {
         return None;
     }
-    let escapes = Regex::new(r"(?i)\\(?:[0-9a-f]{1,6}(?:\r\n|[ \t\r\n\x0c])?|[^\r\n\x0c])")
-        .expect("the escape pattern compiles");
-    let syntax: Vec<char> = escapes.replace_all(&sel, "x").chars().collect();
-    let mut closing = Vec::new();
-    let mut quote = None;
-    for (i, &c) in syntax.iter().enumerate() {
+    let (mut chars, mut quote, mut closing) = (sel.chars().peekable(), None, Vec::new());
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let escaped = chars.next()?;
+            if matches!(escaped, '\r' | '\n' | '\u{c}') {
+                return None;
+            }
+            if escaped.is_ascii_hexdigit() {
+                for _ in 1..6 {
+                    if chars.peek().is_some_and(char::is_ascii_hexdigit) {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                if chars.peek().copied().is_some_and(is_space)
+                    && chars.next() == Some('\r')
+                    && chars.peek() == Some(&'\n')
+                {
+                    chars.next();
+                }
+            }
+            continue;
+        }
         if let Some(open) = quote {
             if matches!(c, '\r' | '\n' | '\u{c}') {
                 return None;
@@ -80,25 +119,22 @@ pub fn clean_selector(value: &Value) -> Option<String> {
             }
             continue;
         }
-        let pair = (c, syntax.get(i + 1).copied());
-        if c == '"' || c == '\'' {
-            quote = Some(c);
-        } else if matches!(c, '{' | '}' | '<' | '\\' | ';' | '@')
-            || pair == ('/', Some('*'))
-            || pair == ('*', Some('/'))
-        {
-            return None;
-        } else if c == '(' || c == '[' {
-            closing.push(if c == '(' { ')' } else { ']' });
-        } else if (c == ')' || c == ']') && closing.pop() != Some(c) {
-            return None;
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '{' | '}' | '<' | ';' | '@' => return None,
+            '/' if chars.peek() == Some(&'*') => return None,
+            '*' if chars.peek() == Some(&'/') => return None,
+            '(' => closing.push(')'),
+            '[' => closing.push(']'),
+            ')' | ']' if closing.pop() != Some(c) => return None,
+            _ => {}
         }
     }
-    (quote.is_none() && closing.is_empty()).then_some(sel)
+    (quote.is_none() && closing.is_empty()).then(|| sel.to_owned())
 }
 
-fn selectors(value: Option<&Value>) -> Vec<Value> {
-    let mut out: Vec<String> = Vec::new();
+fn selectors(value: Option<&Value>) -> Vec<String> {
+    let mut out = Vec::new();
     for s in value.and_then(Value::as_array).into_iter().flatten() {
         if let Some(sel) = clean_selector(s)
             && !out.contains(&sel)
@@ -109,10 +145,9 @@ fn selectors(value: Option<&Value>) -> Vec<Value> {
             break;
         }
     }
-    out.into_iter().map(Value::String).collect()
+    out
 }
 
-/// A font family safe to quote in CSS (cleanFont); "" for none.
 fn clean_font(value: Option<&Value>) -> String {
     let Some(font) = value.and_then(Value::as_str) else {
         return String::new();
@@ -129,33 +164,32 @@ fn clean_font(value: Option<&Value>) -> String {
     slice_utf16(kept.trim(), 100)
 }
 
-fn normalize_color(value: Option<&Value>) -> Value {
-    let Some(color) = value.filter(|v| v.is_object()) else {
-        return Value::Null;
-    };
-    let accent = color
+fn normalize_color(value: Option<&Value>) -> Option<ColorRecord> {
+    let c = value?.as_object()?;
+    let accent = c
         .get("accent")
         .and_then(Value::as_str)
         .filter(|a| {
             a.len() == 7 && a.starts_with('#') && a[1..].bytes().all(|b| b.is_ascii_hexdigit())
         })
         .map_or_else(|| "#4F7BE8".to_owned(), str::to_uppercase);
-    let spread = finite(color.get("spread")).map_or(40.0, |s| (s.round() % 360.0 + 360.0) % 360.0);
-    json!({
-        "accent": accent,
-        "spread": number(spread),
-        "contrast": number(clamp01(color.get("contrast"), 0.55)),
-        "brightness": number(clamp01(color.get("brightness"), 0.5)),
-        "saturation": number(clamp01(color.get("saturation"), 0.3)),
-        "theme": color.get("theme") == Some(&Value::Bool(true)),
+    Some(ColorRecord {
+        accent,
+        spread: JsNumber(
+            finite(c.get("spread")).map_or(40.0, |s| (s.round() % 360.0 + 360.0) % 360.0),
+        ),
+        contrast: clamp01(c.get("contrast"), 0.55),
+        brightness: clamp01(c.get("brightness"), 0.5),
+        saturation: clamp01(c.get("saturation"), 0.3),
+        theme: c.get("theme") == Some(&Value::Bool(true)),
     })
 }
 
 /// A Boost from anything (a saved file, a sync record): None when it can't be one (normalizeBoost).
 pub fn normalize_boost(value: &Value) -> Option<Map<String, Value>> {
-    let value = value.as_object()?;
-    let id = text(value.get("id"), 100);
-    let raw = value
+    let v = value.as_object()?;
+    let id = text(v.get("id"), 100);
+    let raw = v
         .get("host")
         .and_then(Value::as_str)
         .map_or_else(String::new, |h| {
@@ -164,53 +198,52 @@ pub fn normalize_boost(value: &Value) -> Option<Map<String, Value>> {
             h.strip_prefix("www.").unwrap_or(h).to_owned()
         });
     let host_ok = !raw.is_empty()
-        && raw.split('.').all(|label| {
-            !label.is_empty()
-                && label
-                    .bytes()
+        && raw.split('.').all(|l| {
+            !l.is_empty()
+                && l.bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         });
     if id.is_empty() || !host_ok {
         return None;
     }
-    let at = finite(value.get("createdAt")).unwrap_or(0.0);
-    let size = finite(value.get("size")).map_or(1.0, |s| s.clamp(0.5, 3.0));
-    let name = text(value.get("name"), MAX_NAME);
-    let text_case = value
-        .get("textCase")
-        .and_then(Value::as_str)
-        .filter(|case| matches!(*case, "uppercase" | "lowercase" | "capitalize"))
-        .unwrap_or("none");
-    let Value::Object(boost) = json!({
-        "id": id,
-        "host": raw,
-        "name": if name.trim().is_empty() { "My Boost" } else { name.trim() },
-        "enabled": value.get("enabled") != Some(&Value::Bool(false)),
-        "createdAt": number(at),
-        "updatedAt": number(finite(value.get("updatedAt")).unwrap_or(at)),
-        "color": normalize_color(value.get("color")),
-        "invert": value.get("invert") == Some(&Value::Bool(true)),
-        "font": clean_font(value.get("font")),
-        "size": number(size),
-        "textCase": text_case,
-        "zaps": selectors(value.get("zaps")),
-        "focus": selectors(value.get("focus")),
-        "css": text(value.get("css"), MAX_CSS),
-    }) else {
-        unreachable!("json! of an object is an object")
+    let at = finite(v.get("createdAt")).unwrap_or(0.0);
+    let name = text(v.get("name"), MAX_NAME);
+    let rec = BoostRecord {
+        id,
+        host: raw,
+        name: if name.trim().is_empty() {
+            "My Boost".into()
+        } else {
+            name.trim().to_owned()
+        },
+        enabled: v.get("enabled") != Some(&Value::Bool(false)),
+        created_at: JsNumber(at),
+        updated_at: JsNumber(finite(v.get("updatedAt")).unwrap_or(at)),
+        color: normalize_color(v.get("color")),
+        invert: v.get("invert") == Some(&Value::Bool(true)),
+        font: clean_font(v.get("font")),
+        size: JsNumber(finite(v.get("size")).map_or(1.0, |s| s.clamp(0.5, 3.0))),
+        text_case: match v.get("textCase").and_then(Value::as_str) {
+            Some("uppercase") => "uppercase",
+            Some("lowercase") => "lowercase",
+            Some("capitalize") => "capitalize",
+            _ => "none",
+        },
+        zaps: selectors(v.get("zaps")),
+        focus: selectors(v.get("focus")),
+        css: text(v.get("css"), MAX_CSS),
     };
-    Some(boost)
+    serde_json::to_value(rec).ok()?.as_object().cloned()
 }
 
-/// boosts.json as an object; None when it isn't one (an unreadable file is left alone).
 fn read(dir: &DataDir) -> Option<Map<String, Value>> {
     match dir.read(DOC).ok()? {
         None => Some(Map::new()),
         Some(text) if text.is_empty() => Some(Map::new()),
-        Some(text) => match serde_json::from_str(&text).ok()? {
-            Value::Object(map) => Some(map),
-            _ => None,
-        },
+        Some(text) => serde_json::from_str::<Value>(&text)
+            .ok()?
+            .as_object()
+            .cloned(),
     }
 }
 
@@ -241,7 +274,6 @@ impl Adapter for BoostsAdapter {
     }
 
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
-        // Unreadable here: publish nothing rather than deletions.
         let doc = read(&self.dir)?;
         let values = boosts_of(&doc)
             .into_iter()
@@ -250,10 +282,7 @@ impl Adapter for BoostsAdapter {
                 (format!("{PREFIX}{id}"), Value::Object(boost))
             })
             .collect();
-        Some(Extraction {
-            values,
-            ignore: None,
-        })
+        Some(extraction(values))
     }
 
     fn apply(
@@ -262,15 +291,13 @@ impl Adapter for BoostsAdapter {
         changed: &IndexSet<String>,
         base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
-        let mut upserts = Vec::new();
-        let mut removed = Vec::new();
+        let (mut upserts, mut removed) = (Vec::new(), Vec::new());
         for key in changed {
             let Some(id) = key.strip_prefix(PREFIX) else {
                 continue;
             };
             match visible.get(key) {
                 None => removed.push(id.to_owned()),
-                // A malformed record changes nothing: only a tombstone removes a Boost.
                 Some(Value::Object(record)) => {
                     let mut record = record.clone();
                     record.insert("id".into(), Value::String(id.to_owned()));
@@ -283,14 +310,14 @@ impl Adapter for BoostsAdapter {
             return true;
         }
         let previous: IndexMap<String, Option<Value>> =
-            changed.iter().map(|key| (key.clone(), base(key))).collect();
+            changed.iter().map(|k| (k.clone(), base(k))).collect();
         self.host.change_boosts(Box::new(move |doc| {
             let mut boosts = boosts_of(doc);
             let unchanged = |id: &str| {
-                let current = boosts.get(id).map(|boost| {
-                    let mut record = boost.clone();
-                    record.remove("id");
-                    Value::Object(record)
+                let current = boosts.get(id).map(|b| {
+                    let mut r = b.clone();
+                    r.remove("id");
+                    Value::Object(r)
                 });
                 previous.get(&format!("{PREFIX}{id}")) == Some(&current)
             };
@@ -306,9 +333,9 @@ impl Adapter for BoostsAdapter {
                 .unwrap_or_default();
             for boost in upserts {
                 let id = boost["id"].as_str().unwrap_or_default().to_owned();
-                // Consent belongs to the site where this device turned the script on: a synced host edit can't carry it.
-                let moved = boosts.get(&id).map(|b| &b["host"]) != Some(&boost["host"]);
-                if moved && let Some(Value::Object(script)) = scripts.get_mut(&id) {
+                if boosts.get(&id).map(|b| &b["host"]) != Some(&boost["host"])
+                    && let Some(Value::Object(script)) = scripts.get_mut(&id)
+                {
                     script.insert("enabled".into(), Value::Bool(false));
                     script.insert("privateWindows".into(), Value::Bool(false));
                 }
@@ -318,13 +345,17 @@ impl Adapter for BoostsAdapter {
                 boosts.shift_remove(&id);
                 scripts.remove(&id);
             }
-            let boosts: Map<String, Value> = boosts
-                .into_iter()
-                .map(|(id, b)| (id, Value::Object(b)))
-                .collect();
             doc.insert("version".into(), json!(1));
             doc.entry("on").or_insert(Value::Bool(true));
-            doc.insert("boosts".into(), Value::Object(boosts));
+            doc.insert(
+                "boosts".into(),
+                Value::Object(
+                    boosts
+                        .into_iter()
+                        .map(|(id, b)| (id, Value::Object(b)))
+                        .collect(),
+                ),
+            );
             doc.insert("scripts".into(), Value::Object(scripts));
             doc.entry("scriptsAcknowledged")
                 .or_insert(Value::Bool(false));

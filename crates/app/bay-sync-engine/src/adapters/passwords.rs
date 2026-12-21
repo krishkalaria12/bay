@@ -1,28 +1,22 @@
-//! A space's saved passwords (adapters.ts passwordsAdapter), one record a site and username. They're Chrome's: read from
-//! its file, changed through it. Turning sync off never deletes one.
+//! A space's saved passwords (adapters.ts passwordsAdapter), one record a site and username.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::scope::{Adapter, Extraction};
 use indexmap::{IndexMap, IndexSet};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::text;
+use super::{extraction, from_val};
 use crate::host::{Host, on_store};
 
 const PREFIX: &str = "pw:";
-
-/// How often the passwords are read when nobody asked.
 const READ_INTERVAL_MS: i64 = 30_000;
-
-/// How applying waits for Chrome to write them, which it says nothing about: this many reads, this far apart, and how
-/// long reads stay quiet when Chrome hasn't caught up by then.
 const WRITE_CHECKS: u32 = 20;
 const WRITE_CHECK_GAP_MS: u64 = 250;
 const QUIET_AFTER_MS: i64 = 30_000;
 
-/// A saved password as Chrome has it: its site (a realm or an address) and when it was saved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedLogin {
     pub origin: String,
@@ -31,7 +25,13 @@ pub struct SavedLogin {
     pub created: i64,
 }
 
-/// What's kept of a space's passwords between cycles.
+#[derive(Clone, Serialize, Deserialize)]
+struct LoginRecord {
+    o: String,
+    u: String,
+    p: String,
+}
+
 #[derive(Default)]
 pub struct PasswordsState {
     last_read: i64,
@@ -42,12 +42,10 @@ pub struct PasswordsState {
 pub struct PasswordsAdapter {
     pub host: Arc<dyn Host>,
     pub space: String,
-    /// Read them now, whenever the last read was: the person asked to sync.
     pub forced: bool,
     pub state: Arc<Mutex<PasswordsState>>,
 }
 
-/// A login's site alone: "https://bank.example", from its realm or address; none for an app's or a sign-in realm's.
 fn origin_of(origin: &str) -> Option<&str> {
     let origin = origin.strip_suffix('/').unwrap_or(origin);
     let host = origin
@@ -60,7 +58,11 @@ fn key_of(origin: &str, username: &str) -> String {
     format!("{PREFIX}{origin}\n{username}")
 }
 
-type Logins = IndexMap<String, (Value, i64)>;
+fn password(record: Option<&Value>) -> Option<&str> {
+    record?.get("p")?.as_str()
+}
+
+type Logins = IndexMap<String, (LoginRecord, i64)>;
 
 impl PasswordsAdapter {
     fn profile(&self) -> Option<String> {
@@ -69,14 +71,19 @@ impl PasswordsAdapter {
     }
 
     fn read(&self, profile: &str) -> Option<Logins> {
-        let logins = self.host.logins(profile)?;
         Some(
-            logins
-                .iter()
+            self.host
+                .logins(profile)?
+                .into_iter()
                 .filter_map(|login| {
-                    let origin = origin_of(&login.origin)?;
-                    let record = json!({ "o": origin, "u": login.username, "p": login.password });
-                    Some((key_of(origin, &login.username), (record, login.created)))
+                    let origin = origin_of(&login.origin)?.to_owned();
+                    let key = key_of(&origin, &login.username);
+                    let rec = LoginRecord {
+                        o: origin,
+                        u: login.username,
+                        p: login.password,
+                    };
+                    Some((key, (rec, login.created)))
                 })
                 .collect(),
         )
@@ -87,10 +94,6 @@ impl PasswordsAdapter {
     }
 }
 
-fn password(record: Option<&Value>) -> Option<&str> {
-    record?.get("p")?.as_str()
-}
-
 impl Adapter for PasswordsAdapter {
     fn prefix(&self) -> &str {
         PREFIX
@@ -99,35 +102,30 @@ impl Adapter for PasswordsAdapter {
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
         let now = self.host.now();
         {
-            let state = self.state();
-            if now < state.quiet_until || (now - state.last_read < READ_INTERVAL_MS && !self.forced)
-            {
+            let s = self.state();
+            if now < s.quiet_until || (now - s.last_read < READ_INTERVAL_MS && !self.forced) {
                 return None;
             }
         }
         let logins = self.read(&self.profile()?)?;
-        let mut state = self.state();
-        state.last_read = now;
-        state.created = logins
-            .iter()
-            .map(|(key, (_, created))| (key.clone(), *created))
-            .collect();
-        Some(Extraction {
-            values: logins
+        let mut s = self.state();
+        s.last_read = now;
+        s.created = logins.iter().map(|(k, (_, at))| (k.clone(), *at)).collect();
+        Some(extraction(
+            logins
                 .into_iter()
-                .map(|(key, (record, _))| (key, record))
+                .map(|(k, (r, _))| (k, json!(r)))
                 .collect(),
-            ignore: None,
-        })
+        ))
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {
-        let key = key_of(&text(value, "o")?, &text(value, "u")?);
+        let rec: LoginRecord = from_val(value)?;
         self.state()
             .created
-            .get(&key)
+            .get(&key_of(&rec.o, &rec.u))
             .copied()
-            .filter(|at| *at != 0)
+            .filter(|&at| at != 0)
     }
 
     fn apply(
@@ -148,47 +146,45 @@ impl Adapter for PasswordsAdapter {
                 .get("error")
                 .is_none()
         };
-        let mut ok = true;
-        let mut applying = IndexSet::new();
+        let (mut ok, mut applying) = (true, IndexSet::new());
         for key in changed {
             let Some((origin, username)) = key[PREFIX.len()..].split_once('\n') else {
                 continue;
             };
-            let have = local.get(key).map(|(record, _)| record);
-            // One changed here since it last synced stays: the next cycle publishes it.
-            if password(base(key).as_ref()) != password(have) {
+            let have = local.get(key).map(|(r, _)| r.p.as_str());
+            if password(base(key).as_ref()) != have {
                 continue;
             }
             let wanted = visible.get(key);
-            if have.is_some() && password(wanted) == password(have) {
+            if have.is_some() && password(wanted) == have {
                 continue;
             }
             applying.insert(key);
-            let login = json!({ "origin": origin, "username": username });
             if have.is_some() {
-                ok &= change("nn_passwords_remove", login);
+                ok &= change(
+                    "nn_passwords_remove",
+                    json!({ "origin": origin, "username": username }),
+                );
             }
             if let Some(wanted) = wanted {
-                let saved = json!({
-                    "origin": wanted.get("o"), "username": wanted.get("u"), "password": wanted.get("p")
-                });
-                ok &= change("nn_passwords_add", saved);
+                ok &= change(
+                    "nn_passwords_add",
+                    json!({ "origin": wanted.get("o"), "username": wanted.get("u"), "password": wanted.get("p") }),
+                );
             }
         }
         for _ in 0..WRITE_CHECKS {
             let written = self.read(&profile).is_some_and(|now| {
-                applying.iter().all(|key| {
-                    password(visible.get(*key)) == password(now.get(*key).map(|(record, _)| record))
-                })
+                applying
+                    .iter()
+                    .all(|k| password(visible.get(*k)) == now.get(*k).map(|(r, _)| r.p.as_str()))
             });
             if written {
                 return ok;
             }
             self.host.pause(WRITE_CHECK_GAP_MS);
         }
-        // Chrome hasn't caught up: the next reads would see the old passwords as changes, so they wait a while.
-        let quiet = self.host.now() + QUIET_AFTER_MS;
-        self.state().quiet_until = quiet;
+        self.state().quiet_until = self.host.now() + QUIET_AFTER_MS;
         ok
     }
 }

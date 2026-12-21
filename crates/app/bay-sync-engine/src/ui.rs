@@ -1,5 +1,4 @@
-//! What Settings › Sync, its sheets and the tab menu say (Sync.tsx, SyncSheets.tsx, sync/menu.ts, RecoveryKit.swift):
-//! the words, worked out here so the app only draws them.
+//! What Settings › Sync, its sheets and the tab menu say (Sync.tsx, SyncSheets.tsx, sync/menu.ts, RecoveryKit.swift).
 
 use crate::engine::{Found, PhraseOutcome, RemoteTabs, SyncStatus};
 
@@ -72,48 +71,34 @@ pub fn word_count(text: &str) -> usize {
 
 /// The words the recovery kit says before the phrase (RecoveryKit.text).
 pub fn kit_text(words: &[String], date: &str, device: &str) -> String {
-    let mut lines = vec![
-        "Bay Recovery Kit".to_owned(),
-        format!("Created {date} on {device}"),
-        String::new(),
-        "If you don’t have access to the Mac on which you first turned on sync, you can still get your synced data on another Mac:".into(),
-        String::new(),
-    ];
-    for (i, step) in [
-        "Open Bay › Settings › Sync, and choose the same sync folder.",
-        "Click Enter Recovery Phrase.",
-        "Paste the 24 words below.",
-    ]
-    .iter()
-    .enumerate()
-    {
-        lines.push(format!("{}. {step}", i + 1));
-    }
-    lines.extend([String::new(), "Recovery phrase:".into(), String::new()]);
-    lines.extend(
-        words
-            .iter()
-            .enumerate()
-            .map(|(i, w)| format!("{:>2}. {w}", i + 1)),
-    );
-    lines.extend([
-        String::new(),
-        "Keep this kit somewhere safe, like a password manager or a printed copy. Anyone with these words and your sync folder can read your synced data. Bay can’t recover the words for you: there’s no server and no other copy.".into(),
-        String::new(),
-    ]);
-    lines.join("\n")
+    let numbered = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| format!("{:>2}. {w}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Bay Recovery Kit\nCreated {date} on {device}\n\n\
+If you don’t have access to the Mac on which you first turned on sync, you can still get your synced data on another Mac:\n\n\
+1. Open Bay › Settings › Sync, and choose the same sync folder.\n\
+2. Click Enter Recovery Phrase.\n\
+3. Paste the 24 words below.\n\n\
+Recovery phrase:\n\n\
+{numbered}\n\n\
+Keep this kit somewhere safe, like a password manager or a printed copy. Anyone with these words and your sync folder can read your synced data. Bay can’t recover the words for you: there’s no server and no other copy.\n"
+    )
 }
 
 /// What kind of device a name says ("Ada’s MacBook Pro" → "MacBook Pro"), or the name (deviceKind).
 pub fn device_kind(name: &str) -> String {
-    let kind = ["’s ", "'s "]
+    ["’s ", "'s "]
         .iter()
         .find_map(|mark| {
             name.split_once(mark)
                 .map(|(_, rest)| rest.trim().to_owned())
         })
-        .filter(|kind| !kind.is_empty());
-    kind.unwrap_or_else(|| name.to_owned())
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// A line of the tab menu's synced devices item (syncedDevicesMenuItem).
@@ -139,29 +124,22 @@ fn line(id: String, title: String) -> MenuLine {
 /// The tab menu's item for the other devices' tabs in a space; None when there are none.
 pub fn synced_devices_menu(devices: &[RemoteTabs]) -> Option<MenuLine> {
     let tabs = |d: &RemoteTabs| {
-        let mut out = vec![MenuLine {
+        std::iter::once(MenuLine {
             enabled: false,
             ..line("synced-header".into(), "Recent Tabs".into())
-        }];
-        out.extend(d.tabs.iter().enumerate().map(|(i, t)| {
+        })
+        .chain(d.tabs.iter().enumerate().map(|(i, t)| {
             let title = if t.title.is_empty() { &t.url } else { &t.title };
             line(format!("synced:{}:{i}", d.device_id), title.clone())
-        }));
-        out
+        }))
+        .collect()
     };
-    let item = match devices {
+    let (title, children) = match devices {
         [] => return None,
-        [d] => MenuLine {
-            symbol: Some("macbook.and.iphone"),
-            children: tabs(d),
-            ..line(
-                "synced".into(),
-                format!("Your {} Tabs", device_kind(&d.name)),
-            )
-        },
-        _ => MenuLine {
-            symbol: Some("macbook.and.iphone"),
-            children: devices
+        [d] => (format!("Your {} Tabs", device_kind(&d.name)), tabs(d)),
+        _ => (
+            "Your Devices".into(),
+            devices
                 .iter()
                 .map(|d| MenuLine {
                     symbol: Some("laptopcomputer"),
@@ -169,17 +147,26 @@ pub fn synced_devices_menu(devices: &[RemoteTabs]) -> Option<MenuLine> {
                     ..line(format!("device:{}", d.device_id), d.name.clone())
                 })
                 .collect(),
-            ..line("synced".into(), "Your Devices".into())
-        },
+        ),
     };
-    Some(item)
+    Some(MenuLine {
+        symbol: Some("macbook.and.iphone"),
+        children,
+        ..line("synced".into(), title)
+    })
 }
 
 /// The address a synced tab menu choice opens (openSyncedTab); None for a choice that isn't one.
 pub fn synced_tab_url(choice: &str, devices: &[RemoteTabs]) -> Option<String> {
-    let rest = choice.strip_prefix("synced:")?;
-    let (device, index) = rest.rsplit_once(':')?;
+    let (device, index) = choice.strip_prefix("synced:")?.rsplit_once(':')?;
     let index: usize = index.parse().ok()?;
-    let d = devices.iter().find(|d| d.device_id == device)?;
-    Some(d.tabs.get(index)?.url.clone())
+    Some(
+        devices
+            .iter()
+            .find(|d| d.device_id == device)?
+            .tabs
+            .get(index)?
+            .url
+            .clone(),
+    )
 }

@@ -6,6 +6,7 @@ use bay_core::sync::scope::{Adapter, Extraction};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
+use super::extraction;
 use crate::host::{Host, on_store};
 
 const PREFIX: &str = "set:";
@@ -61,7 +62,6 @@ pub const SYNCED_SETTINGS: [&str; 45] = [
 
 pub struct SettingsAdapter {
     host: Arc<dyn Host>,
-    /// The settings as last read.
     read: Option<IndexMap<String, Value>>,
 }
 
@@ -71,7 +71,6 @@ impl SettingsAdapter {
     }
 }
 
-/// Whether a record's value is one the setting can hold: a list read as a switch would stick.
 fn accepts(name: &str, value: &Value) -> bool {
     match name {
         "awakeSites" => value.is_array(),
@@ -86,7 +85,6 @@ impl Adapter for SettingsAdapter {
     fn prefix(&self) -> &str {
         PREFIX
     }
-
     fn adopt_remote_on_join(&self) -> bool {
         true
     }
@@ -95,21 +93,20 @@ impl Adapter for SettingsAdapter {
         let settings: IndexMap<String, Value> = on_store(&self.host, |b| {
             SYNCED_SETTINGS
                 .iter()
-                .map(|name| {
-                    let value = b.settings.value(name).cloned().unwrap_or_default();
-                    ((*name).to_owned(), value)
+                .map(|&name| {
+                    (
+                        name.to_owned(),
+                        b.settings.value(name).cloned().unwrap_or_default(),
+                    )
                 })
                 .collect()
         })?;
         let values = settings
             .iter()
-            .map(|(name, value)| (format!("{PREFIX}{name}"), json!({ "v": value })))
+            .map(|(k, v)| (format!("{PREFIX}{k}"), json!({ "v": v })))
             .collect();
         self.read = Some(settings);
-        Some(Extraction {
-            values,
-            ignore: None,
-        })
+        Some(extraction(values))
     }
 
     fn apply(
@@ -122,9 +119,9 @@ impl Adapter for SettingsAdapter {
             .iter()
             .filter_map(|key| {
                 let name = key.strip_prefix(PREFIX)?;
-                let value = visible.get(key)?.get("v")?;
-                (SYNCED_SETTINGS.contains(&name) && accepts(name, value))
-                    .then(|| (name.to_owned(), value.clone()))
+                let val = visible.get(key)?.get("v")?;
+                (SYNCED_SETTINGS.contains(&name) && accepts(name, val))
+                    .then(|| (name.to_owned(), val.clone()))
             })
             .collect();
         if patch.is_empty() {
@@ -132,10 +129,10 @@ impl Adapter for SettingsAdapter {
         }
         let read = self.read.clone();
         on_store(&self.host, move |b| {
-            let edited = patch.iter().any(|(name, _)| {
-                read.as_ref().is_some_and(|read| {
-                    read.get(name) != Some(b.settings.value(name).unwrap_or(&Value::Null))
-                })
+            let edited = read.as_ref().is_some_and(|r| {
+                patch
+                    .iter()
+                    .any(|(k, _)| r.get(k) != Some(b.settings.value(k).unwrap_or(&Value::Null)))
             });
             if !edited {
                 b.update_settings(patch);

@@ -1,10 +1,10 @@
 //! Sync's state and its cycle (sync/engine.ts): sync.json, the sealed state and journal beside it, the chain's key,
-//! setting up, joining, leaving, and one cycle through the folder (and the relay). Everything here runs on sync's own
-//! thread (`worker`), one thing at a time, so nothing in it races: a request waits for the cycle under way.
+//! setting up, joining, leaving, and one cycle through the folder (and the relay).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bay_core::sync::hlc::Clock;
 use bay_core::sync::http::Relay;
@@ -14,19 +14,20 @@ use bay_core::sync::scope::{
     written_seq,
 };
 use bay_core::sync::transport::{RelayTransport, Transport};
-use bay_state::store::{DEFAULT_SPACE_ID, is_incognito_space};
+use bay_state::store::{DEFAULT_SPACE_ID, SpacePatch, is_incognito_space};
 use bay_state::{Browser, DataDir};
-use bay_sync::{PhraseProblem, phrase_entropy, phrase_words};
-use bay_sync::{SyncKeys, random_bytes};
-use bay_sync::{base64, from_base64};
+use bay_sync::{
+    PhraseProblem, SyncKeys, base64, from_base64, phrase_entropy, phrase_words, random_bytes,
+};
 use futures::executor::block_on;
 use indexmap::IndexMap;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::adapters::{
-    BookmarksAdapter, BoostsAdapter, DeviceAdapter, DeviceTabsAdapter, HistoryAdapter,
-    LinkRulesAdapter, Links, LocalFilesAdapter, PasswordsAdapter, PasswordsState, PinnedAdapter,
-    ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
+    BookmarksAdapter, BoostsAdapter, DeviceAdapter, DeviceRecord, DeviceTabsAdapter,
+    HistoryAdapter, LinkRulesAdapter, Links, LocalFilesAdapter, PasswordsAdapter, PasswordsState,
+    PinnedAdapter, ProfileRecord, SettingsAdapter, SpacesAdapter, TabsRecord, from_val,
+    history_expired, resolve_link_rule_spaces,
 };
 use crate::doc::{
     APP_SCOPE, DataTypes, JOURNAL_FILE, MirrorState, ProfileLink, STATE_FILE, SYNC_DOC, SyncDoc,
@@ -75,7 +76,6 @@ pub struct RemoteTab {
     pub title: String,
 }
 
-/// Another device's open tabs in a space, for the tab overflow menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteTabs {
     pub device_id: String,
@@ -83,7 +83,6 @@ pub struct RemoteTabs {
     pub tabs: Vec<RemoteTab>,
 }
 
-/// A space another device syncs that this one doesn't have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteProfile {
     pub sync_id: String,
@@ -92,7 +91,6 @@ pub struct RemoteProfile {
     pub icon: Option<String>,
 }
 
-/// What Settings › Sync and the menus show (useSync).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SyncUi {
     pub status: SyncStatus,
@@ -106,32 +104,40 @@ pub struct SyncUi {
     pub devices: Vec<SyncedDevice>,
     pub remote_tabs: IndexMap<String, Vec<RemoteTabs>>,
     pub remote_profiles: Vec<RemoteProfile>,
-    /// Syncing through the relay too, so phones can join.
     pub relay: bool,
-    /// Whether this app may reach a relay at all (a test instance reaches only a stand-in).
     pub relay_available: bool,
 }
 
-/// How entering the recovery phrase went (PhraseResult and the engine's own refusals).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhraseOutcome {
     Ok,
     WordCount(usize),
     UnknownWord(String),
     Checksum,
-    /// No chain in that folder.
     NoData,
-    /// A chain is there, but not this phrase's.
     Mismatch,
-    /// The key couldn't be kept.
     Keychain,
     Unavailable,
     Quitting,
-    /// The phrase was right but this device's saved state couldn't be read.
     SavedData,
 }
 
-/// Where the chain's key is kept: the Keychain, or a test instance's data folder (SyncKeyStore).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    NotFound,
+    NotVerified,
+    Taken,
+    Locked,
+    Offline,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChainStatus {
+    Ok,
+    Missing,
+    Unavailable,
+}
+
 pub trait KeyStore: Send + Sync {
     fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError>;
     fn save(&self, account: &str, secret: &[u8]) -> bool;
@@ -142,60 +148,45 @@ impl KeyStore for bay_secrets::Secrets {
     fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError> {
         self.try_sync_key(account)
     }
-
     fn save(&self, account: &str, secret: &[u8]) -> bool {
         self.save_sync_key(account, secret)
     }
-
     fn delete(&self, account: &str) {
         self.delete_sync_key(account);
     }
 }
 
-/// What sync is given to run: where its files go, where the key is kept, and the relay it may reach.
 pub struct Setup {
     pub dir: DataDir,
     pub folders: Folders,
     pub keys: Arc<dyn KeyStore>,
-    /// None: no relay at all (a test instance without a stand-in).
     pub relay: Option<Relay>,
 }
 
-/// Batches numbered since the sealed state was last saved, kept until a saved state has them: a batch is in here, on
-/// disk, before it's written to the folder, so a crash can't reuse its seq.
 type JournalMap = IndexMap<String, Vec<LogFile>>;
-
-/// The mirror's files seen on both sides, as a cycle changes them.
 type Mirror = Arc<Mutex<MirrorState>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct Journal {
     dir: DataDir,
     entries: Mutex<JournalMap>,
-    on_disk: Mutex<bool>,
+    on_disk: AtomicBool,
 }
 
-impl Journal {
-    fn entries(&self) -> std::sync::MutexGuard<'_, JournalMap> {
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn set_on_disk(&self, on: bool) {
-        *self.on_disk.lock().unwrap_or_else(PoisonError::into_inner) = on;
-    }
-
-    fn on_disk(&self) -> bool {
-        *self.on_disk.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Seals text for this device's own files (SyncNative.sealLocal), base64.
 fn seal_local(keys: &SyncKeys, text: &str) -> String {
     base64(&keys.seal(text.as_bytes(), "local", "state"))
 }
 
 fn open_local(keys: &SyncKeys, sealed: &str) -> Option<String> {
-    let bytes = from_base64(sealed)?;
-    String::from_utf8(keys.open(&bytes, "local", "state").ok()?).ok()
+    String::from_utf8(keys.open(&from_base64(sealed)?, "local", "state").ok()?).ok()
+}
+
+fn seal_journal(keys: &SyncKeys, entries: &JournalMap) -> Result<String, String> {
+    let text = serde_json::to_string(&json!({ "journal": entries })).map_err(|e| e.to_string())?;
+    Ok(seal_local(keys, &text))
 }
 
 pub(crate) struct Engine {
@@ -213,7 +204,6 @@ pub(crate) struct Engine {
     started: bool,
     ui: Arc<Mutex<SyncUi>>,
     passwords: HashMap<String, Arc<Mutex<PasswordsState>>>,
-    /// The spaces linked to the chain, as the adapters read them during a cycle.
     links: Arc<Mutex<IndexMap<String, ProfileLink>>>,
     pub force_passwords: bool,
 }
@@ -223,7 +213,7 @@ impl Engine {
         let journal = Arc::new(Journal {
             dir: setup.dir.clone(),
             entries: Mutex::new(IndexMap::new()),
-            on_disk: Mutex::new(false),
+            on_disk: AtomicBool::new(false),
         });
         Self {
             host,
@@ -245,25 +235,16 @@ impl Engine {
         }
     }
 
-    pub fn ui(&self) -> SyncUi {
-        self.ui
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     pub fn status(&self) -> SyncStatus {
-        self.ui().status
+        lock(&self.ui).status
     }
 
-    /// Whether a cycle may run now.
     pub fn runs(&self) -> bool {
         self.started && self.doc.enabled && self.state_loaded && !self.quit_paused
     }
 
     // MARK: Launch
 
-    /// Reads sync.json and, with sync on, the key and the sealed state. True when a cycle should follow soon.
     pub fn start(&mut self) -> bool {
         self.started = true;
         self.load();
@@ -284,9 +265,13 @@ impl Engine {
             self.publish(Some(SyncStatus::Locked), Some(Some(error.into())));
             return false;
         }
+        self.try_load_state(None)
+    }
+
+    fn try_load_state(&mut self, ok_status: Option<SyncStatus>) -> bool {
         match self.load_state() {
             Ok(()) => {
-                self.publish(None, None);
+                self.publish(ok_status, ok_status.map(|_| None));
                 true
             }
             Err(error) => {
@@ -299,19 +284,17 @@ impl Engine {
     }
 
     fn load(&mut self) {
-        let json = match self.setup.dir.read(SYNC_DOC) {
-            Ok(json) => json,
-            Err(error) => {
-                self.metadata_error = Some(METADATA.into());
-                eprintln!("[sync] couldn't read sync.json: {error}");
-                return;
-            }
-        };
-        match SyncDoc::parse(json.as_deref()) {
-            Ok(doc) => {
+        let parsed = self
+            .setup
+            .dir
+            .read(SYNC_DOC)
+            .map_err(|e| e.to_string())
+            .and_then(|json| Ok((SyncDoc::parse(json.as_deref())?, json.unwrap_or_default())));
+        match parsed {
+            Ok((doc, saved)) => {
                 self.doc = doc;
                 self.metadata_error = None;
-                self.saved_json = json.unwrap_or_default();
+                self.saved_json = saved;
             }
             Err(error) => {
                 self.metadata_error = Some(METADATA.into());
@@ -325,13 +308,9 @@ impl Engine {
             Ok(Some(mut bytes)) => {
                 let entropy = <[u8; 32]>::try_from(bytes.as_slice());
                 zeroize::Zeroize::zeroize(&mut bytes);
-                match entropy {
-                    Ok(entropy) => {
-                        self.keys = Some(Arc::new(SyncKeys::new(entropy)));
-                        Ok(())
-                    }
-                    Err(_) => Err(LOCKED),
-                }
+                let entropy = entropy.map_err(|_| LOCKED)?;
+                self.keys = Some(Arc::new(SyncKeys::new(entropy)));
+                Ok(())
             }
             Ok(None) | Err(bay_secrets::SecretError::Invalid) => Err(LOCKED),
             Err(bay_secrets::SecretError::Locked) => Err(KEYRING_LOCKED),
@@ -345,8 +324,13 @@ impl Engine {
     }
 
     fn open_sealed(&self, name: &str) -> Result<Option<Value>, String> {
-        let sealed = self.setup.dir.read(name).map_err(|e| e.to_string())?;
-        let Some(sealed) = sealed.filter(|s| !s.is_empty()) else {
+        let Some(sealed) = self
+            .setup
+            .dir
+            .read(name)
+            .map_err(|e| e.to_string())?
+            .filter(|s| !s.is_empty())
+        else {
             return Ok(None);
         };
         let keys = self.keys.as_ref().ok_or(NOT_SET_UP)?;
@@ -360,102 +344,91 @@ impl Engine {
     }
 
     fn load_state(&mut self) -> Result<(), String> {
-        let scopes: IndexMap<String, ScopeState> = match self.open_sealed(STATE_FILE)? {
+        let mut scopes: IndexMap<String, ScopeState> = match self.open_sealed(STATE_FILE)? {
             None => IndexMap::new(),
-            Some(value) => serde_json::from_value(value).map_err(|_| SAVED_DATA.to_owned())?,
+            Some(v) => serde_json::from_value(v).map_err(|_| SAVED_DATA.to_owned())?,
         };
         let journal: JournalMap = match self.open_sealed(JOURNAL_FILE)? {
             None => IndexMap::new(),
-            Some(mut value) => match value.get_mut("journal").map(Value::take) {
+            Some(mut v) => match v.get_mut("journal").map(Value::take) {
                 None | Some(Value::Null) => IndexMap::new(),
-                Some(journal) => {
-                    serde_json::from_value(journal).map_err(|_| SAVED_DATA.to_owned())?
-                }
+                Some(j) => serde_json::from_value(j).map_err(|_| SAVED_DATA.to_owned())?,
             },
         };
         if scopes.values().any(|s| s.seq < 0) {
             return Err(SAVED_DATA.into());
         }
-        let mut scopes = scopes;
         let device = self.doc.device_id.clone().unwrap_or_default();
         let mut clock = Clock::new(&device, self.doc.clock.as_deref(), now_fn(&self.host));
         let seqs = self.doc.seqs.clone().unwrap_or_default();
-        let names: Vec<String> = seqs.keys().chain(journal.keys()).cloned().collect();
         let mut done = HashSet::new();
-        for scope in names {
+        for scope in seqs.keys().chain(journal.keys()) {
             if !done.insert(scope.clone()) {
                 continue;
             }
             let mine: Vec<LogFile> = journal
-                .get(&scope)
+                .get(scope)
                 .into_iter()
                 .flatten()
                 .filter(|f| f.device == device)
                 .cloned()
                 .collect();
-            let state = scopes.entry(scope.clone()).or_default();
             restore_journal(
-                state,
+                scopes.entry(scope.clone()).or_default(),
                 &mine,
                 &mut clock,
-                seqs.get(&scope).copied().unwrap_or(0),
+                seqs.get(scope).copied().unwrap_or(0),
             );
         }
         if !device.is_empty() && !journal.is_empty() {
             self.doc.clock = Some(clock.last());
         }
-        self.journal.set_on_disk(!journal.is_empty());
-        *self.journal.entries() = journal;
+        self.journal
+            .on_disk
+            .store(!journal.is_empty(), Ordering::SeqCst);
+        *lock(&self.journal.entries) = journal;
         self.scopes = scopes;
         self.state_loaded = true;
         Ok(())
     }
 
-    /// The scope's persist: its batches join the journal, which is sealed to disk.
     fn persist_scope(&self, scope: &str) -> Option<Persist> {
-        let keys = self.keys.clone()?;
-        let journal = self.journal.clone();
-        let scope = scope.to_owned();
+        let (keys, journal, scope) = (self.keys.clone()?, self.journal.clone(), scope.to_owned());
         Some(Arc::new(move |state: &ScopeState| {
-            let text = {
-                let mut entries = journal.entries();
+            let sealed = {
+                let mut entries = lock(&journal.entries);
                 let list = entries.entry(scope.clone()).or_default();
                 for file in state.journal.iter().flatten() {
                     if !list.iter().any(|f| f.seq == file.seq) {
                         list.push(file.clone());
                     }
                 }
-                serde_json::to_string(&serde_json::json!({ "journal": &*entries }))
-                    .map_err(|e| e.to_string())?
+                seal_journal(&keys, &entries)?
             };
             // On disk before the batches are written: after a crash it's how this device knows the seqs it used.
             journal
                 .dir
-                .write(JOURNAL_FILE, &seal_local(&keys, &text))
+                .write(JOURNAL_FILE, &sealed)
                 .map_err(|e| e.to_string())?;
-            journal.set_on_disk(true);
+            journal.on_disk.store(true, Ordering::SeqCst);
             Ok(())
         }))
     }
 
-    fn prune_journal(&self, saved: &IndexMap<String, i64>) {
-        let empty = {
-            let mut entries = self.journal.entries();
-            entries.retain(|scope, list| {
-                let floor = saved.get(scope).copied().unwrap_or(0);
-                list.retain(|f| f.seq > floor);
-                !list.is_empty()
-            });
-            entries.is_empty()
-        };
-        if self.journal.on_disk() && empty {
-            self.clear_journal();
-        }
+    fn pruned_journal(&self) -> JournalMap {
+        lock(&self.journal.entries)
+            .iter()
+            .filter_map(|(scope, files)| {
+                let floor = self.scopes.get(scope).map_or(0, |s| s.seq);
+                let left: Vec<LogFile> = files.iter().filter(|f| f.seq > floor).cloned().collect();
+                (!left.is_empty()).then(|| (scope.clone(), left))
+            })
+            .collect()
     }
 
     fn clear_journal(&self) {
-        self.journal.entries().clear();
-        self.journal.set_on_disk(false);
+        lock(&self.journal.entries).clear();
+        self.journal.on_disk.store(false, Ordering::SeqCst);
         if !self.quit_paused && self.metadata_error.is_none() {
             let _ = self.setup.dir.write(JOURNAL_FILE, "");
         }
@@ -474,8 +447,12 @@ impl Engine {
         doc.to_json()
     }
 
-    fn scopes_json(&self) -> String {
-        serde_json::to_string(&self.scopes).unwrap_or_default()
+    fn state_json(&self) -> String {
+        if self.doc.enabled && self.state_loaded {
+            serde_json::to_string(&self.scopes).unwrap_or_default()
+        } else {
+            String::new()
+        }
     }
 
     /// Saves sync.json and, once the state's loaded, the sealed state; the journal entries it covers go.
@@ -490,15 +467,10 @@ impl Engine {
                 Err(error) => eprintln!("[sync] couldn't save sync.json: {error}"),
             }
         }
-        // Until the state's loaded, the sealed file is the only copy of it: never replace it with nothing.
         if !self.state_loaded {
             return;
         }
-        let state = if self.doc.enabled {
-            self.scopes_json()
-        } else {
-            String::new()
-        };
+        let state = self.state_json();
         if self.saved_state.as_deref() == Some(state.as_str()) {
             return;
         }
@@ -511,16 +483,15 @@ impl Engine {
         let Some(keys) = self.keys.clone() else {
             return;
         };
-        let seqs: IndexMap<String, i64> = self
-            .scopes
-            .iter()
-            .map(|(k, s)| (k.clone(), s.seq))
-            .collect();
         match self.setup.dir.write(STATE_FILE, &seal_local(&keys, &state)) {
-            // Only once the state is on disk may the journal entries it covers go.
             Ok(()) => {
                 self.saved_state = Some(state);
-                self.prune_journal(&seqs);
+                let remaining = self.pruned_journal();
+                let empty = remaining.is_empty();
+                *lock(&self.journal.entries) = remaining;
+                if self.journal.on_disk.load(Ordering::SeqCst) && empty {
+                    self.clear_journal();
+                }
             }
             Err(error) => eprintln!("[sync] couldn't save the sync state: {error}"),
         }
@@ -528,60 +499,46 @@ impl Engine {
 
     // MARK: Quitting
 
-    /// Everything sync has accepted, on disk, before Bay quits; nothing more is written until `resume_after_quit`.
     pub fn prepare_quit(&mut self) -> Result<(), String> {
         self.quit_paused = true;
-        // Unopened or unreadable sync files stay untouched when quitting.
-        if !self.started || self.metadata_error.is_some() || self.doc.enabled && !self.state_loaded
+        if !self.started
+            || self.metadata_error.is_some()
+            || (self.doc.enabled && !self.state_loaded)
         {
             return Ok(());
         }
         let metadata = self.metadata_json();
-        let loaded = self.doc.enabled && self.state_loaded;
-        let state = if loaded {
-            self.scopes_json()
+        let state = self.state_json();
+        let remaining = if !state.is_empty() {
+            self.pruned_journal()
         } else {
-            String::new()
+            lock(&self.journal.entries).clone()
         };
-        let remaining: JournalMap = if loaded {
-            self.journal
-                .entries()
-                .iter()
-                .map(|(scope, files)| {
-                    let floor = self.scopes.get(scope).map_or(0, |s| s.seq);
-                    let left: Vec<LogFile> =
-                        files.iter().filter(|f| f.seq > floor).cloned().collect();
-                    (scope.clone(), left)
-                })
-                .filter(|(_, files)| !files.is_empty())
-                .collect()
+        let (sealed_state, sealed_journal) = if state.is_empty() {
+            (String::new(), String::new())
         } else {
-            self.journal.entries().clone()
-        };
-        let mut sealed_state = String::new();
-        let mut sealed_journal = String::new();
-        if !state.is_empty() {
             let keys = self
                 .keys
-                .clone()
+                .as_ref()
                 .ok_or("Couldn't encrypt the sync state before quitting")?;
-            sealed_state = seal_local(&keys, &state);
-            if !remaining.is_empty() {
-                let text = serde_json::to_string(&serde_json::json!({ "journal": &remaining }))
-                    .map_err(|e| e.to_string())?;
-                sealed_journal = seal_local(&keys, &text);
-            }
-        }
-        let write = |name: &str, text: &str| {
+            let sj = if remaining.is_empty() {
+                String::new()
+            } else {
+                seal_journal(keys, &remaining)?
+            };
+            (seal_local(keys, &state), sj)
+        };
+        // The state must be on disk before the journal entries it covers can go.
+        for (name, text) in [
+            (STATE_FILE, &sealed_state),
+            (JOURNAL_FILE, &sealed_journal),
+            (SYNC_DOC, &metadata),
+        ] {
             self.setup
                 .dir
                 .write(name, text)
-                .map_err(|e| format!("Couldn't save {name}: {e}"))
-        };
-        // The state must be on disk before the journal entries it covers can go.
-        write(STATE_FILE, &sealed_state)?;
-        write(JOURNAL_FILE, &sealed_journal)?;
-        write(SYNC_DOC, &metadata)?;
+                .map_err(|e| format!("Couldn't save {name}: {e}"))?;
+        }
         self.saved_json = metadata;
         if self.state_loaded {
             self.saved_state = Some(state);
@@ -590,13 +547,14 @@ impl Engine {
             } else {
                 IndexMap::new()
             };
-            self.journal.set_on_disk(!journal.is_empty());
-            *self.journal.entries() = journal;
+            self.journal
+                .on_disk
+                .store(!journal.is_empty(), Ordering::SeqCst);
+            *lock(&self.journal.entries) = journal;
         }
         Ok(())
     }
 
-    /// The quit was called off: sync saves and runs again.
     pub fn resume_after_quit(&mut self) {
         self.quit_paused = false;
         if self.started {
@@ -606,15 +564,10 @@ impl Engine {
 
     // MARK: What it shows
 
-    /// Updates what the windows show; `status` and `error` only when given.
     pub fn publish(&mut self, status: Option<SyncStatus>, error: Option<Option<String>>) {
-        let summary = if self.doc.enabled {
-            Some(self.summarize())
-        } else {
-            None
-        };
+        let summary = self.doc.enabled.then(|| self.summarize());
         {
-            let mut ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ui = lock(&self.ui);
             ui.enabled = self.doc.enabled;
             ui.folder = self.doc.folder.clone();
             ui.types = self.doc.types.clone();
@@ -622,18 +575,15 @@ impl Engine {
             ui.last_synced_at = self.doc.last_synced_at;
             ui.relay = self.doc.relay == Some(true);
             ui.relay_available = self.setup.relay.is_some();
-            match summary {
-                Some((devices, remote_tabs, remote_profiles)) => {
-                    ui.devices = devices;
-                    ui.remote_tabs = remote_tabs;
-                    ui.remote_profiles = remote_profiles;
-                }
-                None => {
-                    ui.devices.clear();
-                    ui.remote_tabs.clear();
-                    ui.remote_profiles.clear();
-                    ui.pending = 0;
-                }
+            if let Some((devices, remote_tabs, remote_profiles)) = summary {
+                ui.devices = devices;
+                ui.remote_tabs = remote_tabs;
+                ui.remote_profiles = remote_profiles;
+            } else {
+                ui.devices.clear();
+                ui.remote_tabs.clear();
+                ui.remote_profiles.clear();
+                ui.pending = 0;
             }
             if let Some(status) = status {
                 ui.status = status;
@@ -645,18 +595,10 @@ impl Engine {
         self.host.changed();
     }
 
-    fn publish_pending(&mut self, pending: i64) {
-        self.ui
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pending = pending;
-    }
-
-    /// Shows "updating" when called, if sync shows "updated": for a cycle that's taking a while.
     pub fn updating_marker(&self) -> impl Fn() + Send + 'static {
         let (ui, host) = (self.ui.clone(), self.host.clone());
         move || {
-            let mut shown = ui.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shown = lock(&ui);
             if shown.status == SyncStatus::Updated {
                 shown.status = SyncStatus::Updating;
                 drop(shown);
@@ -686,8 +628,10 @@ impl Engine {
         let names: IndexMap<String, String> = visible(app, "dev:")
             .into_iter()
             .map(|(k, v)| {
-                let name = v.get("n").and_then(Value::as_str).unwrap_or_default();
-                (k["dev:".len()..].to_owned(), name.to_owned())
+                (
+                    k["dev:".len()..].to_owned(),
+                    from_val::<DeviceRecord>(&v).map_or_default(|d| d.n),
+                )
             })
             .collect();
         let me = self.doc.device_id.as_deref();
@@ -705,71 +649,54 @@ impl Engine {
                 .cmp(&a.current)
                 .then(b.last_seen.unwrap_or(0).cmp(&a.last_seen.unwrap_or(0)))
         });
+
         let mut remote_tabs = IndexMap::new();
-        for (space, link) in &self.doc.profiles {
+        for (space, link) in self.doc.profiles.iter().filter(|(_, l)| l.enabled) {
             let Some(scope) = self.scopes.get(&format!("p:{}", link.sync_id)) else {
                 continue;
             };
-            if !link.enabled {
-                continue;
-            }
-            // A device that stopped syncing took its record away; one without a name record is on its way out.
-            let tabs: Vec<RemoteTabs> = visible(scope, "tabs:")
+            let tabs = visible(scope, "tabs:")
                 .into_iter()
                 .filter_map(|(k, v)| {
                     let device = &k["tabs:".len()..];
-                    let tabs: Vec<RemoteTab> = v
-                        .get("tabs")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .map(|t| RemoteTab {
-                            url: t
-                                .get("u")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .into(),
-                            title: t
-                                .get("t")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .into(),
-                        })
-                        .collect();
-                    if Some(device) == me || !names.contains_key(device) || tabs.is_empty() {
+                    let rec = from_val::<TabsRecord>(&v).unwrap_or_default();
+                    if Some(device) == me || !names.contains_key(device) || rec.tabs.is_empty() {
                         return None;
                     }
                     let name = names
                         .get(device)
                         .filter(|n| !n.is_empty())
                         .cloned()
-                        .or_else(|| {
-                            v.get("n")
-                                .and_then(Value::as_str)
-                                .filter(|n| !n.is_empty())
-                                .map(str::to_owned)
-                        })
+                        .or_else(|| (!rec.n.is_empty()).then_some(rec.n))
                         .unwrap_or_else(|| "Unknown Device".into());
                     Some(RemoteTabs {
                         device_id: device.to_owned(),
                         name,
-                        tabs,
+                        tabs: rec
+                            .tabs
+                            .into_iter()
+                            .map(|t| RemoteTab {
+                                url: t.u,
+                                title: t.t,
+                            })
+                            .collect(),
                     })
                 })
                 .collect();
             remote_tabs.insert(space.clone(), tabs);
         }
+
         let linked = self.doc.linked();
         let remote_profiles = visible(app, "prof:")
             .into_iter()
             .filter_map(|(k, v)| {
                 let sync_id = k["prof:".len()..].to_owned();
-                let record = ProfileRecord::of(&v)?;
+                let r = ProfileRecord::of(&v)?;
                 (!linked.contains(&sync_id)).then_some(RemoteProfile {
                     sync_id,
-                    name: record.n,
-                    color: record.c,
-                    icon: record.i,
+                    name: r.n,
+                    color: r.c,
+                    icon: r.i,
                 })
             })
             .collect();
@@ -781,9 +708,7 @@ impl Engine {
     fn links(&self, enabled_only: bool) -> Links {
         let links = self.links.clone();
         Arc::new(move || {
-            links
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+            lock(&links)
                 .iter()
                 .filter(|(_, l)| !enabled_only || l.enabled)
                 .map(|(id, l)| (id.clone(), l.sync_id.clone()))
@@ -792,19 +717,21 @@ impl Engine {
     }
 
     fn share_links(&self) {
-        *self.links.lock().unwrap_or_else(PoisonError::into_inner) = self.doc.profiles.clone();
+        *lock(&self.links) = self.doc.profiles.clone();
     }
 
     fn app_adapters(&self, retiring: bool) -> Vec<Box<dyn Adapter>> {
-        let device = self.doc.device_id.clone().unwrap_or_default();
-        let host = self.host.clone();
-        let device_adapter = DeviceAdapter {
+        let (device, host) = (
+            self.doc.device_id.clone().unwrap_or_default(),
+            self.host.clone(),
+        );
+        let dev = DeviceAdapter {
             host: host.clone(),
             device,
             retired: retiring,
         };
         if retiring {
-            return vec![Box::new(device_adapter)];
+            return vec![Box::new(dev)];
         }
         let mut adapters: Vec<Box<dyn Adapter>> = Vec::new();
         if self.doc.types.settings {
@@ -819,7 +746,7 @@ impl Engine {
             )));
         }
         adapters.push(Box::new(SpacesAdapter::new(host, self.links(true))));
-        adapters.push(Box::new(device_adapter));
+        adapters.push(Box::new(dev));
         adapters
     }
 
@@ -829,9 +756,11 @@ impl Engine {
         retiring: bool,
         owns: bool,
     ) -> Vec<Box<dyn Adapter>> {
-        let device = self.doc.device_id.clone().unwrap_or_default();
-        let host = self.host.clone();
-        let t = self.doc.types.clone();
+        let (device, host, t) = (
+            self.doc.device_id.clone().unwrap_or_default(),
+            self.host.clone(),
+            self.doc.types.clone(),
+        );
         let tabs = |retired| DeviceTabsAdapter {
             host: host.clone(),
             space: space.to_owned(),
@@ -847,7 +776,6 @@ impl Engine {
             adapters.push(Box::new(PinnedAdapter::new(host.clone(), space)));
             adapters.push(Box::new(LocalFilesAdapter::new(host.clone(), space)));
         }
-        // Spaces sharing sign-ins share one profile's bookmarks, history and passwords: one of them syncs those.
         if t.bookmarks && owns {
             adapters.push(Box::new(BookmarksAdapter::new(host.clone(), space)));
         }
@@ -857,7 +785,7 @@ impl Engine {
         adapters.push(Box::new(tabs(!t.tabs)));
         if t.passwords && owns {
             adapters.push(Box::new(PasswordsAdapter {
-                host: host.clone(),
+                host,
                 space: space.to_owned(),
                 forced: self.force_passwords,
                 state,
@@ -876,19 +804,17 @@ impl Engine {
         Ok(Vault::new(folder, keys))
     }
 
-    fn chain_status(&self, folder: &str) -> Result<&'static str, String> {
+    fn chain_status(&self, folder: &str) -> Result<ChainStatus, String> {
         let vault = self.vault(folder)?;
-        if !Path::new(folder).is_dir() {
-            return Ok("unavailable");
-        }
-        Ok(if vault.chain_exists() {
-            "ok"
+        Ok(if !Path::new(folder).is_dir() {
+            ChainStatus::Unavailable
+        } else if vault.chain_exists() {
+            ChainStatus::Ok
         } else {
-            "missing"
+            ChainStatus::Missing
         })
     }
 
-    /// The folder, and with the relay on, the folder mirrored to the relay so phones read the same chain.
     fn transport(&self, folder: &str) -> Result<(Box<dyn Transport>, Option<Mirror>), String> {
         let on_folder = FolderTransport(self.vault(folder)?);
         match (&self.setup.relay, self.doc.relay == Some(true), &self.keys) {
@@ -907,29 +833,58 @@ impl Engine {
         }
     }
 
-    /// One cycle: the app scope, then each linked space's. Errors show as "stalled".
+    #[allow(clippy::too_many_arguments)]
+    fn sync_one(
+        &mut self,
+        scope: &str,
+        init: ScopeState,
+        transport: &dyn Transport,
+        mirror: &Option<Mirror>,
+        mut adapters: Vec<Box<dyn Adapter>>,
+        clock: &mut Clock,
+        device: &str,
+        expired: bool,
+    ) -> Result<(bool, i64), String> {
+        let options = ScopeOptions {
+            expired: expired.then(|| Arc::new(history_expired) as _),
+            persist: self.persist_scope(scope),
+            ..ScopeOptions::default()
+        };
+        let mut state = self.scopes.shift_remove(scope).unwrap_or(init);
+        let result = block_on(sync_scope(
+            scope,
+            &mut state,
+            transport,
+            &mut adapters,
+            clock,
+            device,
+            &options,
+        ))
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+        let out = (state.joined, state.pending);
+        self.scopes.insert(scope.to_owned(), state);
+        if let Some(m) = mirror {
+            self.doc.mirror = Some(lock(m).clone());
+        }
+        result.map(|()| out)
+    }
+
     pub fn cycle(&mut self, retiring: bool) -> Result<(), String> {
-        if (self.quit_paused && !retiring) || !self.state_loaded {
+        if (self.quit_paused && !retiring) || !self.state_loaded || !self.doc.enabled {
             return Ok(());
         }
         let (Some(folder), Some(device)) = (self.doc.folder.clone(), self.doc.device_id.clone())
         else {
             return Ok(());
         };
-        if !self.doc.enabled {
-            return Ok(());
-        }
         let mut clock = Clock::new(&device, self.doc.clock.as_deref(), now_fn(&self.host));
         let result = self.run_cycle(retiring, &folder, &device, &mut clock);
         self.doc.clock = Some(clock.last());
-        let result = match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                eprintln!("[sync] cycle failed: {error}");
-                self.publish(Some(SyncStatus::Stalled), Some(Some(error.clone())));
-                Err(error)
-            }
-        };
+        if let Err(error) = &result {
+            eprintln!("[sync] cycle failed: {error}");
+            self.publish(Some(SyncStatus::Stalled), Some(Some(error.clone())));
+        }
         self.save();
         result
     }
@@ -942,48 +897,37 @@ impl Engine {
         clock: &mut Clock,
     ) -> Result<(), String> {
         match self.chain_status(folder)? {
-            "unavailable" => {
+            ChainStatus::Unavailable => {
                 self.publish(Some(SyncStatus::Offline), Some(None));
                 return Ok(());
             }
-            "missing" => {
-                self.reset_from_elsewhere();
+            ChainStatus::Missing => {
+                self.tear_down(SyncStatus::Reset, Some(RESET.into()));
                 return Ok(());
             }
-            _ => {}
+            ChainStatus::Ok => {}
         }
         let (transport, mirror) = self.transport(folder)?;
         self.share_links();
-        let joining = self.doc.joining;
         if self.doc.types.settings {
             self.resolve_link_rules();
         }
-        let adapters = self.app_adapters(retiring);
-        let options = ScopeOptions {
-            persist: self.persist_scope(APP_SCOPE),
-            ..ScopeOptions::default()
+        let init = if self.doc.joining {
+            ScopeState::awaiting_remote()
+        } else {
+            ScopeState::default()
         };
-        let mut app = self.scopes.shift_remove(APP_SCOPE).unwrap_or_else(|| {
-            if joining {
-                ScopeState::awaiting_remote()
-            } else {
-                ScopeState::default()
-            }
-        });
-        let result = run_scope(
+        let adapters = self.app_adapters(retiring);
+        let (joined, mut pending) = self.sync_one(
             APP_SCOPE,
-            &mut app,
+            init,
             &*transport,
+            &mirror,
             adapters,
             clock,
             device,
-            &options,
-        );
-        let joined = app.joined;
-        let mut pending = app.pending;
-        self.scopes.insert(APP_SCOPE.into(), app);
-        self.keep_mirror(&mirror);
-        result?;
+            false,
+        )?;
         if joined {
             self.link_profiles();
         }
@@ -995,7 +939,7 @@ impl Engine {
             b.spaces
                 .keys()
                 .map(|id| (id.clone(), b.owns_profile_data(id)))
-                .collect::<HashMap<String, bool>>()
+                .collect::<HashMap<_, _>>()
         })
         .ok_or("Bay is quitting")?;
         for (space, link) in self.doc.profiles.clone() {
@@ -1005,27 +949,19 @@ impl Engine {
                 continue;
             }
             let scope = format!("p:{}", link.sync_id);
-            let owns = spaces.get(&space).copied().unwrap_or(false);
-            let adapters = self.profile_adapters(&space, retire, owns);
-            let options = ScopeOptions {
-                expired: Some(Arc::new(history_expired)),
-                persist: self.persist_scope(&scope),
-                ..ScopeOptions::default()
-            };
-            let mut state = self.scopes.shift_remove(&scope).unwrap_or_default();
-            let result = run_scope(
+            let adapters =
+                self.profile_adapters(&space, retire, spaces.get(&space).copied().unwrap_or(false));
+            let (_, p) = self.sync_one(
                 &scope,
-                &mut state,
+                ScopeState::default(),
                 &*transport,
+                &mirror,
                 adapters,
                 clock,
                 device,
-                &options,
-            );
-            pending += state.pending;
-            self.scopes.insert(scope.clone(), state);
-            self.keep_mirror(&mirror);
-            result?;
+                true,
+            )?;
+            pending += p;
             if retire {
                 if let Some(link) = self.doc.profiles.get_mut(&space) {
                     link.retire = None;
@@ -1041,15 +977,9 @@ impl Engine {
             self.doc.joining = false;
         }
         self.force_passwords = false;
-        self.publish_pending(pending);
+        lock(&self.ui).pending = pending;
         self.publish(Some(SyncStatus::Updated), Some(None));
         Ok(())
-    }
-
-    fn keep_mirror(&mut self, mirror: &Option<Mirror>) {
-        if let Some(state) = mirror {
-            self.doc.mirror = Some(state.lock().unwrap_or_else(PoisonError::into_inner).clone());
-        }
     }
 
     fn resolve_link_rules(&self) {
@@ -1057,8 +987,6 @@ impl Engine {
         let _ = on_store(&self.host, move |b| resolve_link_rule_spaces(b, &links));
     }
 
-    /// Links each local space to the chain: on joining, to the profile of its name (the default space to the other's
-    /// default) so it merges; otherwise to a new one. Spaces gone retire theirs.
     fn link_profiles(&mut self) {
         let Some(app) = self.scopes.get(APP_SCOPE) else {
             return;
@@ -1105,7 +1033,6 @@ impl Engine {
                 },
             );
             taken.insert(sync_id.clone());
-            // Read the chain's space before publishing this one's.
             if found.is_some() {
                 self.scopes
                     .insert(format!("p:{sync_id}"), ScopeState::awaiting_remote());
@@ -1119,7 +1046,7 @@ impl Engine {
         }
     }
 
-    fn reset_from_elsewhere(&mut self) {
+    fn tear_down(&mut self, status: SyncStatus, error: Option<String>) {
         self.saved_state = None;
         if let Some(device) = self.doc.device_id.clone() {
             self.forget(&device);
@@ -1127,9 +1054,10 @@ impl Engine {
         self.doc = self.doc.turned_off();
         self.scopes.clear();
         self.state_loaded = true;
+        self.passwords.clear();
         self.clear_journal();
         self.save();
-        self.publish(Some(SyncStatus::Reset), Some(Some(RESET.into())));
+        self.publish(Some(status), Some(error));
     }
 
     // MARK: Setup
@@ -1162,7 +1090,6 @@ impl Engine {
         self.publish(Some(SyncStatus::Starting), Some(None));
     }
 
-    /// Starts a new chain in the folder, with a new key.
     pub fn turn_on(&mut self, folder: &str) -> Result<(), String> {
         if self.quit_paused {
             return Err("Sync is paused while Bay is quitting. Cancel quit to try again.".into());
@@ -1170,8 +1097,7 @@ impl Engine {
         if !self.setup.folders.allows(Path::new(folder)) {
             return Err("Couldn’t use that folder: this copy of Bay can't use it.".into());
         }
-        let device = SyncKeys::new_file_id();
-        let entropy = random_bytes::<32>();
+        let (device, entropy) = (SyncKeys::new_file_id(), random_bytes::<32>());
         if !self.setup.keys.save(&device, &entropy) {
             return Err("Couldn’t save the sync key in the Keychain.".into());
         }
@@ -1191,7 +1117,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Joins the chain in the folder with its recovery phrase, or unlocks this device's when it's locked.
     pub fn enter_phrase(&mut self, folder: &str, text: &str) -> PhraseOutcome {
         if self.quit_paused {
             return PhraseOutcome::Quitting;
@@ -1233,22 +1158,13 @@ impl Engine {
             self.begin(&folder, device, true);
             return PhraseOutcome::Ok;
         }
-        match self.load_state() {
-            Ok(()) => {
-                self.publish(Some(SyncStatus::Starting), Some(None));
-                PhraseOutcome::Ok
-            }
-            Err(error) => {
-                self.state_loaded = false;
-                self.scopes.clear();
-                self.publish(Some(SyncStatus::Locked), Some(Some(error)));
-                PhraseOutcome::SavedData
-            }
+        if self.try_load_state(Some(SyncStatus::Starting)) {
+            PhraseOutcome::Ok
+        } else {
+            PhraseOutcome::SavedData
         }
     }
 
-    /// Leaves the chain: this device's records go first (`retire`), then its key and state; `delete_data` removes
-    /// the chain from the folder for every device.
     pub fn stop(&mut self, delete_data: bool, retire: bool) {
         if !self.doc.enabled || self.quit_paused {
             return;
@@ -1256,25 +1172,14 @@ impl Engine {
         if retire && self.runs() && self.status() != SyncStatus::Locked {
             let _ = self.cycle(true);
         }
-        let folder = self.doc.folder.clone();
         if delete_data
-            && let Some(folder) = &folder
-            && let Ok(vault) = self.vault(folder)
+            && let Some(folder) = self.doc.folder.clone()
+            && let Ok(vault) = self.vault(&folder)
             && let Err(error) = vault.delete_chain()
         {
             eprintln!("[sync] deleting sync data failed: {error}");
         }
-        self.saved_state = None;
-        if let Some(device) = self.doc.device_id.clone() {
-            self.forget(&device);
-        }
-        self.doc = self.doc.turned_off();
-        self.scopes.clear();
-        self.state_loaded = true;
-        self.passwords.clear();
-        self.clear_journal();
-        self.save();
-        self.publish(Some(SyncStatus::Off), Some(None));
+        self.tear_down(SyncStatus::Off, None);
     }
 
     pub fn set_type(&mut self, kind: &str, on: bool) {
@@ -1290,25 +1195,20 @@ impl Engine {
         if self.quit_paused {
             return;
         }
-        let Some(link) = self.doc.profiles.get(space).cloned() else {
+        let Some(link) = self.doc.profiles.get_mut(space) else {
             return;
         };
-        let next = ProfileLink {
-            sync_id: link.sync_id,
-            enabled: on,
-            retire: (!on).then_some(true),
-        };
-        self.doc.profiles.insert(space.to_owned(), next);
+        link.enabled = on;
+        link.retire = (!on).then_some(true);
         self.save();
         self.publish(None, None);
     }
 
-    /// Makes a space for a profile another device syncs; its id.
     pub fn add_remote_profile(&mut self, sync_id: &str) -> Option<String> {
         if self.quit_paused {
             return None;
         }
-        let record = self
+        let r = self
             .scopes
             .get(APP_SCOPE)?
             .records
@@ -1317,11 +1217,11 @@ impl Engine {
             .as_ref()
             .and_then(ProfileRecord::of)?;
         let id = on_store(&self.host, move |b| {
-            let id = b.create_space(&record.n, Some(&record.c), None, record.i.as_deref(), None);
-            if let Some(folded) = record.f {
+            let id = b.create_space(&r.n, Some(&r.c), None, r.i.as_deref(), None);
+            if let Some(folded) = r.f {
                 b.update_space(
                     &id,
-                    bay_state::store::SpacePatch {
+                    SpacePatch {
                         folded: Some(folded),
                         ..Default::default()
                     },
@@ -1348,7 +1248,6 @@ impl Engine {
         Some(id)
     }
 
-    /// Syncs through the relay too, or stops; off, the relay keeps the chain's files until it's on again.
     pub fn set_relay(&mut self, on: bool) {
         self.doc.relay = Some(on);
         if !on {
@@ -1358,18 +1257,13 @@ impl Engine {
         self.publish(None, None);
     }
 
-    // MARK: Phones
+    // MARK: Phones & Recovery
 
-    fn relay(&self) -> Option<Relay> {
-        self.setup.relay.clone()
-    }
-
-    /// The phone waiting under the code it shows.
     pub fn find_phone(&self, code: &str) -> Result<Joining, Found> {
         if self.keys.is_none() || !self.doc.enabled {
             return Err(Found::Locked);
         }
-        let relay = self.relay().ok_or(Found::Offline)?;
+        let relay = self.setup.relay.clone().ok_or(Found::Offline)?;
         match block_on(Joining::find(code, relay)) {
             Ok(Ok(joining)) => Ok(joining),
             Ok(Err(FindProblem::NotFound)) => Err(Found::NotFound),
@@ -1379,7 +1273,6 @@ impl Engine {
         }
     }
 
-    /// Lets the phone in once its digits matched, and syncs through the relay from now on.
     pub fn let_phone_in(&mut self, phone: &Joining) -> bool {
         let Some(keys) = self.keys.clone() else {
             return false;
@@ -1393,9 +1286,6 @@ impl Engine {
         true
     }
 
-    // MARK: Recovery kit
-
-    /// The recovery phrase's words, while the key is here.
     pub fn recovery_words(&self) -> Option<Vec<String>> {
         Some(phrase_words(self.keys.as_ref()?.entropy()))
     }
@@ -1404,45 +1294,12 @@ impl Engine {
         self.keys.as_ref().map(|k| *k.entropy())
     }
 
-    /// Stops for good, as the app goes (stopSyncEngine).
     pub fn close(&mut self) {
         self.started = false;
     }
 }
 
-/// How finding a phone went, when it found none to let in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Found {
-    NotFound,
-    NotVerified,
-    Taken,
-    Locked,
-    Offline,
-}
-
 fn now_fn(host: &Arc<dyn Host>) -> Box<dyn Fn() -> i64 + Send + Sync> {
     let host = host.clone();
     Box::new(move || host.now())
-}
-
-fn run_scope(
-    scope: &str,
-    state: &mut ScopeState,
-    transport: &dyn Transport,
-    mut adapters: Vec<Box<dyn Adapter>>,
-    clock: &mut Clock,
-    device: &str,
-    options: &ScopeOptions,
-) -> Result<(), String> {
-    block_on(sync_scope(
-        scope,
-        state,
-        transport,
-        &mut adapters,
-        clock,
-        device,
-        options,
-    ))
-    .map(|_| ())
-    .map_err(|error| error.to_string())
 }

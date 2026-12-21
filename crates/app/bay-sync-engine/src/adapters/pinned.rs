@@ -1,9 +1,7 @@
-//! A space's pinned tabs, folders and groups (adapters.ts pinnedAdapter). A folder's record reads as a flat pinned group
-//! on older devices; what makes it a folder is optional beside that.
+//! A space's pinned tabs, folders and groups (adapters.ts pinnedAdapter).
 
 use std::sync::Arc;
 
-use bay_core::sync::order::assign_positions;
 use bay_core::sync::scope::{Adapter, Extraction};
 use bay_state::store::{SyncedPin, SyncedPinGroup, SyncedPins};
 use bay_state::{Browser, JsNumber};
@@ -11,11 +9,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::valid_position;
+use super::{apply_if_unchanged, extraction, from_val, positions_for};
 use crate::host::{Host, on_store};
 
-/// A pinned tab: its group or folder, address, the person's title and icon, the page's title, and its place; a row's
-/// place among all rows too.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct PinRecord {
     #[serde(default)]
@@ -37,7 +33,6 @@ struct PinRecord {
     fo: Option<u64>,
 }
 
-/// A pinned group, or (`f`) a folder with its parent, the sibling it sits before, and when it was made.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct GroupRecord {
     n: String,
@@ -65,33 +60,22 @@ struct GroupRecord {
     a: Option<JsNumber>,
 }
 
-fn pin_of(value: &Value) -> Option<PinRecord> {
-    serde_json::from_value(value.clone()).ok()
-}
-
-fn group_of(value: &Value) -> Option<GroupRecord> {
-    serde_json::from_value(value.clone()).ok()
-}
-
-/// A pinned tab as the store has it, its place left to work out.
 #[derive(Clone, Debug, PartialEq)]
 struct Pin {
     id: String,
     record: PinRecord,
 }
 
-/// The space's pins in its list's order: the loose ones, then each group or folder with its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Pins {
     loose: Vec<Pin>,
     groups: IndexMap<String, (GroupRecord, Vec<Pin>)>,
-    /// Every row of the Pinned section, in order.
     rows: Vec<String>,
 }
 
 fn read(b: &Browser, space: &str) -> Pins {
     let mut pins = Pins::default();
-    let folder_record = |id: &str| {
+    let folder_rec = |id: &str| {
         b.pinned_folders.get(id).map(|f| GroupRecord {
             n: f.name.clone(),
             i: f.icon.clone(),
@@ -111,7 +95,6 @@ fn read(b: &Browser, space: &str) -> Pins {
             .folder_id
             .as_ref()
             .filter(|f| t.is_row() && b.pinned_folders.contains_key(*f));
-        // The last group holding the tab.
         let group = b
             .groups
             .values()
@@ -119,9 +102,9 @@ fn read(b: &Browser, space: &str) -> Pins {
         let holder = if t.pinned || (t.is_row() && folder.is_none()) {
             None
         } else if let Some(folder) = folder {
-            Some((folder.clone(), folder_record(folder)))
+            Some((folder.clone(), folder_rec(folder)))
         } else if let Some(g) = group {
-            let record = GroupRecord {
+            let rec = GroupRecord {
                 n: g.name.clone(),
                 i: g.icon.clone(),
                 c: g.color.clone(),
@@ -131,11 +114,11 @@ fn read(b: &Browser, space: &str) -> Pins {
                 b: None,
                 a: None,
             };
-            Some((g.id.clone(), Some(record)))
+            Some((g.id.clone(), Some(rec)))
         } else {
             continue;
         };
-        let pinned_url = t.pinned_url.as_ref().filter(|url| !url.is_empty());
+        let pinned_url = t.pinned_url.as_ref().filter(|u| !u.is_empty());
         let in_group = holder.is_some() && !t.is_row();
         let pin = Pin {
             id: id.clone(),
@@ -155,121 +138,119 @@ fn read(b: &Browser, space: &str) -> Pins {
             pins.rows.push(id.clone());
         }
         match holder {
-            Some((id, Some(record))) => pins
+            Some((id, Some(rec))) => pins
                 .groups
                 .entry(id)
-                .or_insert_with(|| (record, Vec::new()))
+                .or_insert_with(|| (rec, Vec::new()))
                 .1
                 .push(pin),
             _ => pins.loose.push(pin),
         }
     }
     for folder in b.pinned_folders.values().filter(|f| f.space_id == space) {
-        if let Some(record) = folder_record(&folder.id) {
+        if let Some(rec) = folder_rec(&folder.id) {
             pins.groups
                 .entry(folder.id.clone())
-                .or_insert_with(|| (record, Vec::new()));
+                .or_insert_with(|| (rec, Vec::new()));
         }
     }
     pins
 }
 
 fn records(pins: &Pins, base: &dyn Fn(&str) -> Option<Value>) -> IndexMap<String, Value> {
-    let known = |id: &str| base(&format!("pin:t:{id}")).as_ref().and_then(pin_of);
-    let fine = |position: Option<String>| position.filter(|p| valid_position(p));
-    let rows: Vec<Option<String>> = pins
+    let known = |id: &str| {
+        base(&format!("pin:t:{id}"))
+            .as_ref()
+            .and_then(from_val::<PinRecord>)
+    };
+    let row_places: IndexMap<&String, String> = pins
         .rows
         .iter()
-        .map(|id| fine(known(id).and_then(|pin| pin.o)))
+        .zip(positions_for(&pins.rows, |id| known(id).and_then(|p| p.o)))
         .collect();
-    let row_places: IndexMap<&String, String> =
-        pins.rows.iter().zip(assign_positions(&rows)).collect();
     let mut values = IndexMap::new();
     let place = |values: &mut IndexMap<String, Value>, tabs: &[Pin]| {
-        let places: Vec<Option<String>> = tabs
-            .iter()
-            .map(|pin| {
-                let known = known(&pin.id);
-                let group = known.as_ref().and_then(|known| known.g.clone());
-                fine(
-                    known
-                        .map(|known| known.pos)
-                        .filter(|_| group == pin.record.g),
-                )
-            })
-            .collect();
-        for (pin, pos) in tabs.iter().zip(assign_positions(&places)) {
-            let record = PinRecord {
+        let places = positions_for(tabs, |pin| {
+            known(&pin.id)
+                .filter(|k| k.g == pin.record.g)
+                .map(|k| k.pos)
+        });
+        for (pin, pos) in tabs.iter().zip(places) {
+            let rec = PinRecord {
                 pos,
                 o: row_places.get(&pin.id).cloned(),
                 ..pin.record.clone()
             };
-            values.insert(format!("pin:t:{}", pin.id), json!(record));
+            values.insert(format!("pin:t:{}", pin.id), json!(rec));
         }
     };
     place(&mut values, &pins.loose);
-    let groups: Vec<Option<String>> = pins
-        .groups
-        .keys()
-        .map(|id| {
-            fine(
-                base(&format!("pin:g:{id}"))
-                    .as_ref()
-                    .and_then(group_of)
-                    .map(|g| g.pos),
-            )
-        })
-        .collect();
-    for ((id, (group, tabs)), pos) in pins.groups.iter().zip(assign_positions(&groups)) {
-        let record = GroupRecord {
-            pos,
-            ..group.clone()
-        };
-        values.insert(format!("pin:g:{id}"), json!(record));
+    let group_ids: Vec<&String> = pins.groups.keys().collect();
+    let group_places = positions_for(&group_ids, |id| {
+        base(&format!("pin:g:{id}"))
+            .as_ref()
+            .and_then(from_val::<GroupRecord>)
+            .map(|g| g.pos)
+    });
+    for ((id, (group, tabs)), pos) in pins.groups.iter().zip(group_places) {
+        values.insert(
+            format!("pin:g:{id}"),
+            json!(GroupRecord {
+                pos,
+                ..group.clone()
+            }),
+        );
         place(&mut values, tabs);
     }
     values
 }
 
 fn synced(visible: &IndexMap<String, Value>, changed: &IndexSet<String>) -> SyncedPins {
-    let mut synced = SyncedPins::default();
+    let mut out = SyncedPins::default();
     for (key, value) in visible {
-        if let Some((id, pin)) = key.strip_prefix("pin:t:").zip(pin_of(value)) {
-            let pin = SyncedPin {
-                group: pin.g.filter(|g| !g.is_empty()),
-                url: pin.u,
-                custom_title: pin.t,
-                custom_icon: pin.i,
-                title: pin.ti,
-                position: pin.pos,
-                row: pin.r == Some(true),
-                row_position: pin.o,
-                favorite_order: pin.fo,
-            };
-            synced.pins.insert(id.to_owned(), pin);
-        } else if let Some((id, group)) = key.strip_prefix("pin:g:").zip(group_of(value)) {
-            let some = |id: Option<Option<String>>| id.flatten().filter(|id| !id.is_empty());
-            let group = SyncedPinGroup {
-                name: group.n,
-                icon: group.i,
-                color: group.c,
-                position: group.pos,
-                folder: group.f == Some(true),
-                parent_id: some(group.p),
-                before_id: some(group.b),
-                created_at: group.a.map(|at| at.0),
-            };
-            synced.groups.insert(id.to_owned(), group);
+        if let Some((id, p)) = key.strip_prefix("pin:t:").zip(from_val::<PinRecord>(value)) {
+            out.pins.insert(
+                id.to_owned(),
+                SyncedPin {
+                    group: p.g.filter(|g| !g.is_empty()),
+                    url: p.u,
+                    custom_title: p.t,
+                    custom_icon: p.i,
+                    title: p.ti,
+                    position: p.pos,
+                    row: p.r == Some(true),
+                    row_position: p.o,
+                    favorite_order: p.fo,
+                },
+            );
+        } else if let Some((id, g)) = key
+            .strip_prefix("pin:g:")
+            .zip(from_val::<GroupRecord>(value))
+        {
+            let some = |v: Option<Option<String>>| v.flatten().filter(|s| !s.is_empty());
+            out.groups.insert(
+                id.to_owned(),
+                SyncedPinGroup {
+                    name: g.n,
+                    icon: g.i,
+                    color: g.c,
+                    position: g.pos,
+                    folder: g.f == Some(true),
+                    parent_id: some(g.p),
+                    before_id: some(g.b),
+                    created_at: g.a.map(|at| at.0),
+                },
+            );
         }
     }
-    for key in changed.iter().filter(|key| !visible.contains_key(*key)) {
+    for key in changed.iter().filter(|k| !visible.contains_key(*k)) {
         if let Some(id) = key.strip_prefix("pin:t:") {
-            synced.gone_pins.push(id.to_owned());
+            out.gone_pins.push(id.to_owned());
         } else if let Some(id) = key.strip_prefix("pin:g:") {
-            synced.gone_groups.push(id.to_owned());
+            out.gone_groups.push(id.to_owned());
         }
     }
-    synced
+    out
 }
 
 pub struct PinnedAdapter {
@@ -298,10 +279,7 @@ impl Adapter for PinnedAdapter {
         let pins = on_store(&self.host, move |b| read(b, &space))?;
         let values = records(&pins, base);
         self.read = Some(pins);
-        Some(Extraction {
-            values,
-            ignore: None,
-        })
+        Some(extraction(values))
     }
 
     fn apply(
@@ -311,10 +289,12 @@ impl Adapter for PinnedAdapter {
         _base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool {
         let synced = synced(visible, changed);
-        let (space, pins) = (self.space.clone(), self.read.take());
-        on_store(&self.host, move |b| {
-            pins.is_some_and(|pins| pins == read(b, &space)) && b.apply_synced_pins(&space, &synced)
-        })
-        .unwrap_or(false)
+        let (s1, s2) = (self.space.clone(), self.space.clone());
+        apply_if_unchanged(
+            &self.host,
+            self.read.take(),
+            move |b| read(b, &s1),
+            move |b| b.apply_synced_pins(&s2, &synced),
+        )
     }
 }

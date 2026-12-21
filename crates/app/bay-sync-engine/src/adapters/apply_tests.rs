@@ -48,22 +48,19 @@ impl Host for TestHost {
         true
     }
 
-    fn engine(&self, name: &str, _profile: &str, _args: Value) -> Value {
+    fn engine(&self, name: &str, _: &str, _: Value) -> Value {
         self.calls.lock().unwrap().push(name.into());
         json!({})
     }
 
-    fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
+    fn logins(&self, _: &str) -> Option<Vec<SavedLogin>> {
         Some(Vec::new())
     }
-
     fn device_name(&self) -> String {
         "fixture".into()
     }
-
     fn changed(&self) {}
-
-    fn pause(&self, _ms: u64) {
+    fn pause(&self, _: u64) {
         panic!("an intentionally preserved local change must not wait for a remote write");
     }
 }

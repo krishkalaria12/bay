@@ -1,7 +1,5 @@
-//! A computer that syncs through a folder and has a phone too (packages/sync/src/relay/mirror.ts): every file goes to
-//! both, and what one has that the other hasn't is copied across under the same name, so devices on the folder and
-//! devices on the relay read one chain. A file once on both and then gone from one was removed there (a device compacted
-//! it): it's removed from the other too, never copied back.
+//! Mirrors every file between the sync folder and Bay's relay so folder and relay devices read one chain.
+//! A file once seen on both sides and then absent from one is removed from the other rather than copied back.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,19 +16,10 @@ pub struct MirrorTransport {
     pub state: Arc<Mutex<MirrorState>>,
 }
 
-fn without(known: &[String], ids: &[String]) -> Vec<String> {
-    known
-        .iter()
-        .filter(|id| !ids.contains(id))
-        .cloned()
-        .collect()
-}
-
-/// The ids of `these` that aren't in `those`.
-fn only(these: &[String], those: &HashSet<&String>) -> Vec<String> {
+fn diff(these: &[String], exclude: &HashSet<&String>) -> Vec<String> {
     these
         .iter()
-        .filter(|id| !those.contains(id))
+        .filter(|id| !exclude.contains(id))
         .cloned()
         .collect()
 }
@@ -52,64 +41,58 @@ impl Transport for MirrorTransport {
     }
 
     async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
-        let both: HashSet<String> = self.with_both(scope, |both| both.iter().cloned().collect());
+        let both: HashSet<String> = self.with_both(scope, |b| b.iter().cloned().collect());
         let mut on_folder = self.folder.read(scope, known).await?;
         let mut on_relay = self.relay.read(scope, known).await?;
         let (folder_ids, relay_ids) = (on_folder.present.clone(), on_relay.present.clone());
         let in_folder: HashSet<&String> = folder_ids.iter().collect();
         let in_relay: HashSet<&String> = relay_ids.iter().collect();
+
         // Gone from one side after both had it: removed there.
-        let (remove_from_folder, copy_to_relay): (Vec<_>, Vec<_>) = only(&folder_ids, &in_relay)
+        let (rm_folder, to_relay): (Vec<_>, Vec<_>) = diff(&folder_ids, &in_relay)
             .into_iter()
             .partition(|id| both.contains(id));
-        let (remove_from_relay, copy_to_folder): (Vec<_>, Vec<_>) = only(&relay_ids, &in_folder)
+        let (rm_relay, to_folder): (Vec<_>, Vec<_>) = diff(&relay_ids, &in_folder)
             .into_iter()
             .partition(|id| both.contains(id));
 
-        // A file to copy that this device read before (it's in `known`) came back without its payload: read it again.
-        if copy_to_relay.iter().any(|id| known.contains(id)) {
-            on_folder = self
-                .folder
-                .read(scope, &without(known, &copy_to_relay))
-                .await?;
+        // A file to copy that this device read before (`known`) came back without its payload: read it again.
+        if to_relay.iter().any(|id| known.contains(id)) {
+            let skip: HashSet<&String> = to_relay.iter().collect();
+            on_folder = self.folder.read(scope, &diff(known, &skip)).await?;
         }
-        if copy_to_folder.iter().any(|id| known.contains(id)) {
-            on_relay = self
-                .relay
-                .read(scope, &without(known, &copy_to_folder))
-                .await?;
+        if to_folder.iter().any(|id| known.contains(id)) {
+            let skip: HashSet<&String> = to_folder.iter().collect();
+            on_relay = self.relay.read(scope, &diff(known, &skip)).await?;
         }
+
         let payloads: HashMap<&String, &String> = on_folder
             .files
             .iter()
             .chain(&on_relay.files)
-            .map(|(id, payload)| (id, payload))
+            .map(|(id, p)| (id, p))
             .collect();
-        let mut copied_to_relay = HashSet::new();
-        let mut copied_to_folder = HashSet::new();
-        for id in &copy_to_relay {
+        let (mut copied_relay, mut copied_folder) = (HashSet::new(), HashSet::new());
+        for id in &to_relay {
             if let Some(payload) = payloads.get(id) {
                 self.relay.write_as(scope, id, payload).await?;
-                copied_to_relay.insert(id);
+                copied_relay.insert(id);
             }
         }
-        for id in &copy_to_folder {
+        for id in &to_folder {
             if let Some(payload) = payloads.get(id) {
                 self.folder.write_as(scope, id, payload)?;
-                copied_to_folder.insert(id);
+                copied_folder.insert(id);
             }
         }
-        if !remove_from_folder.is_empty() {
-            self.folder.remove(scope, &remove_from_folder).await?;
+        if !rm_folder.is_empty() {
+            self.folder.remove(scope, &rm_folder).await?;
         }
-        if !remove_from_relay.is_empty() {
-            self.relay.remove(scope, &remove_from_relay).await?;
+        if !rm_relay.is_empty() {
+            self.relay.remove(scope, &rm_relay).await?;
         }
 
-        let removed: HashSet<&String> = remove_from_folder
-            .iter()
-            .chain(&remove_from_relay)
-            .collect();
+        let removed: HashSet<&String> = rm_folder.iter().chain(&rm_relay).collect();
         let mut seen = HashSet::new();
         let present: Vec<String> = on_folder
             .present
@@ -121,20 +104,13 @@ impl Transport for MirrorTransport {
         let on_both = present
             .iter()
             .filter(|id| {
-                (in_folder.contains(id) || copied_to_folder.contains(id))
-                    && (in_relay.contains(id) || copied_to_relay.contains(id))
+                (in_folder.contains(id) || copied_folder.contains(id))
+                    && (in_relay.contains(id) || copied_relay.contains(id))
             })
             .cloned()
             .collect();
         self.with_both(scope, |both| *both = on_both);
 
-        let damaged = on_folder
-            .damaged
-            .iter()
-            .chain(&on_relay.damaged)
-            .filter(|(id, _)| !removed.contains(id) && !payloads.contains_key(id))
-            .cloned()
-            .collect();
         let mut listed = HashSet::new();
         Ok(Listing {
             files: on_folder
@@ -152,7 +128,13 @@ impl Transport for MirrorTransport {
                 .filter(|id| !removed.contains(id))
                 .cloned()
                 .collect(),
-            damaged,
+            damaged: on_folder
+                .damaged
+                .iter()
+                .chain(&on_relay.damaged)
+                .filter(|(id, _)| !removed.contains(id) && !payloads.contains_key(id))
+                .cloned()
+                .collect(),
             present,
         })
     }
