@@ -2,7 +2,7 @@
 // controls, the brush underline, Lenis and copy buttons. Section demos (spaces, tour, speed, terminal) keep their
 // own scripts and read the helpers exported here.
 import Lenis from "lenis";
-import { interaction, type SiteInteraction } from "../lib/telemetry";
+import { capture, type SiteInteraction } from "../lib/telemetry";
 
 type Cleanup = () => void;
 let cleanups: Cleanup[] = [];
@@ -58,8 +58,9 @@ export function blurSwap(from: Element | null | undefined, change: () => Element
   );
 }
 
+/** Count a demo interaction on the production site only, like the page views. */
 export function track(kind: SiteInteraction) {
-  interaction(kind);
+  if (import.meta.env.PROD && location.origin === "https://baybrowser.in") capture({ event: "site_interaction", kind });
 }
 
 function initLenis(): Cleanup {

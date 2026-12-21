@@ -61,8 +61,3 @@ export function siteRequest(record: SiteEvent) {
 export function capture(record: SiteEvent) {
   void fetch("/otel/v1/logs", siteRequest(record)).catch(() => {});
 }
-
-/** Count a demo interaction on the production site only, like the page views. */
-export function interaction(kind: SiteInteraction) {
-  if (import.meta.env.PROD && location.origin === "https://baybrowser.in") capture({ event: "site_interaction", kind });
-}
