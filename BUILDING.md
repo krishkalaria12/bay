@@ -64,6 +64,42 @@ scripts/agent/engine-build -- -j 4 chrome_framework
 `engine-build` copies the repo's engine code (`engine/chromium`, `engine/shared`, `engine/nncore`) into the Chromium tree
 first. Edit those folders in the repo, never the copies under the engine build directory.
 
+### Compare an optimized macOS engine
+
+After the standard build, use the same checkout and environment to build a second framework. The
+`--optimized` flag fetches the Apple silicon profile pinned in Chromium's `chrome/build/mac-arm.pgo.txt`.
+GN imports the standard build's `args.gn` and overrides only `is_official_build=true`, `use_thin_lto=true`
+and `chrome_pgo_phase=2`. A failed profile fetch stops the build. The default build, app staging and
+prebuilt engine published for releases stay on the standard configuration.
+
+For a quick [compile check](docs/screenshots/engine-optimizations.png), run
+`scripts/agent/engine-build --optimized -- -j 4 obj/base/base/alias.o obj/base/base/aligned_memory.o`.
+A full build takes hours and needs room for a second output directory and the ThinLTO cache.
+Chromium 158 budgets 20 GiB per local macOS ThinLTO link plus 10 GiB in reserve
+(`build/toolchain/concurrent_links.gni`). Lowering Ninja's job count alone does not cap linker memory.
+
+Build both release apps from the same revision, with no edits between builds.
+
+```bash
+src="${CHROMIUM_SRC:-$CB/chromium_git/chromium/src}"
+scripts/agent/engine-build -- -j 4 chrome_framework
+scripts/agent/engine-build --optimized -- -j 4 chrome_framework
+for config in Release_GN_arm64 Release_GN_arm64_optimized; do
+  NNCORE_FRAMEWORK="$src/out/$config/Chromium Framework.framework" \
+    scripts/gpui/build-app.sh --release --out "$PWD/target/$config"
+done
+```
+
+Before changing release defaults, compare the two `Bay GPUI.app` bundles on the same Mac using separate
+scratch `BAY_DATA_DIR` folders. Alternate the run order and record the median and range over at least
+five runs per build. Use the same Speedometer 3.1 suite and page set for both. Chromium includes
+Speedometer under `$src/third_party/speedometer/v3.1`. For repeatable local page loads, serve that
+directory over loopback and measure `performance.getEntriesByType("navigation")[0].loadEventEnd`
+after each page finishes loading, with the same cache policy for both builds. Suggested pages include
+`resources/newssite/news-next/dist/index.html`, `resources/editors/dist/codemirror.html` and
+`resources/todomvc/architecture-examples/react/dist/index.html`. The existing `bench:browsers` launch
+timings do not measure these navigations or Speedometer.
+
 ## 3. Build and open the app
 
 ```bash

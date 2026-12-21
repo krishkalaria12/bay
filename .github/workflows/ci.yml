@@ -177,6 +177,7 @@ jobs:
             engine/patches/test_series.py \
             engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \
+            scripts/test_macos_engine.py \
             scripts/android/test_engine.py \
             scripts/android/test_package_aar.py \
             scripts/lib/test_browser_passkeys.py \
