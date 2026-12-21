@@ -70,8 +70,6 @@ pub const SWIPE_UNIT: f64 = bay_runtime::history::SWIPE_UNIT;
 const SWIPE_LIST_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 pub enum Inbound {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    HostChanged,
     Window(WindowEvent),
     TabStrip(serde_json::Value),
     Switcher(String),
@@ -208,7 +206,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     crate::host_hooks::install_hooks();
     let _ = std::thread::Builder::new()
         .name("bay-metal-prewarm".into())
-        .spawn(host::prewarm_renderer);
+        .spawn(|| {
+            host::prewarm_renderer();
+            prewarm_ui_resources();
+        });
     host::run(args, launch)
 }
 
@@ -279,6 +280,8 @@ pub(crate) fn launch() {
             });
         }
         listen(&sender);
+        start_refresh_channel(cx);
+        prewarm_text_system(cx);
         shell.update(cx, |shell, cx| shell.start(cx));
         crate::new_tab::start(cx);
         crate::chrome_tabs::start(&shell, cx);
@@ -377,8 +380,6 @@ pub(crate) fn launch() {
 
 /// The engine's and AppKit's reports, queued.
 fn listen(sender: &UnboundedSender<Inbound>) {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    REFRESH.with_borrow_mut(|slot| *slot = Some(sender.clone()));
     let to = sender.clone();
     shell::on_window_event(move |event| {
         let _ = to.unbounded_send(Inbound::Window(event));
@@ -1997,8 +1998,6 @@ impl Shell {
         });
         crate::overlay_probe::native_event(Some(&event), !self.store.peeks.is_empty());
         match event {
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            Inbound::HostChanged => cx.refresh_windows(),
             Inbound::Window(event) => self.window_event(event, cx),
             Inbound::TabStrip(value) => {
                 use bay_runtime::chrome_tabs::Update;
@@ -3384,17 +3383,100 @@ pub fn update_store(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mu
     });
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-thread_local! { static REFRESH: RefCell<Option<UnboundedSender<Inbound>>> = const { RefCell::new(None) }; }
+static REFRESH: std::sync::Mutex<Option<UnboundedSender<()>>> = std::sync::Mutex::new(None);
+static UI_PREWARMED: std::sync::Once = std::sync::Once::new();
 
-/// Queues a redraw after a native callback, including callbacks delivered during a GPUI update.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) fn refresh_later() {
-    REFRESH.with_borrow(|sender| {
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Inbound::HostChanged);
+fn start_refresh_channel(cx: &mut App) {
+    let (tx, mut rx) = unbounded::<()>();
+    if let Ok(mut slot) = REFRESH.lock() {
+        *slot = Some(tx);
+    }
+    cx.spawn(async move |cx| {
+        while rx.next().await.is_some() {
+            while rx.try_recv().is_ok() {}
+            cx.update(|cx| cx.refresh_windows());
         }
+    })
+    .detach();
+}
+
+fn prewarm_ui_resources() {
+    UI_PREWARMED.call_once(|| {
+        crate::platform::desktop::prewarm();
+        let mut symbols: Vec<(&'static str, f32, u16)> = vec![
+            // Browser sidebar, toolbar, and Little Bay chrome
+            ("sidebar.left", 14.0, 400),
+            ("chevron.left", 14.0, 400),
+            ("chevron.right", 14.0, 400),
+            ("arrow.clockwise", 14.0, 400),
+            ("plus", 14.0, 400),
+            ("plus", 13.0, 400),
+            ("xmark", 12.0, 400),
+            ("magnifyingglass", 12.0, 400),
+            ("magnifyingglass", 13.0, 400),
+            ("ellipsis", 14.0, 400),
+            ("globe", 13.0, 400),
+            ("chevron.down", 9.0, 600),
+            ("folder", 14.0, 400),
+            ("link", 14.0, 400),
+            ("checkmark", 14.0, 400),
+            ("arrow.up.left.and.arrow.down.right", 13.0, 400),
+            // Settings toolbar and General pane
+            ("chevron.left", 13.0, 600),
+            ("chevron.right", 13.0, 600),
+            ("checkmark.seal.fill", 20.0, 400),
+            ("safari", 20.0, 400),
+        ];
+        for section in bay_runtime::settings_nav::SECTIONS {
+            for item in section {
+                symbols.push((item.icon, 12.0, 600));
+            }
+        }
+        bay_widgets::prewarm_symbols(&symbols);
     });
+}
+
+fn prewarm_text_system(cx: &App) {
+    let text_system = cx.text_system().clone();
+    cx.background_executor()
+        .spawn(async move {
+            let ui = bay_widgets::tokens::ui_font();
+            let mono = bay_widgets::tokens::mono_font();
+            let tnum = gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
+            let mut ui_medium = gpui::font(ui);
+            ui_medium.weight = gpui::FontWeight::MEDIUM;
+            let mut ui_semibold = gpui::font(ui);
+            ui_semibold.weight = gpui::FontWeight::SEMIBOLD;
+            let mut ui_bold = gpui::font(ui);
+            ui_bold.weight = gpui::FontWeight::BOLD;
+            let mut ui_tnum = gpui::font(ui);
+            ui_tnum.features = tnum.clone();
+            let mut ui_semibold_tnum = ui_semibold.clone();
+            ui_semibold_tnum.features = tnum;
+            let mut mono_medium = gpui::font(mono);
+            mono_medium.weight = gpui::FontWeight::MEDIUM;
+            text_system.prewarm_fonts(&[
+                gpui::font(ui),
+                ui_medium,
+                ui_semibold,
+                ui_bold,
+                ui_tnum,
+                ui_semibold_tnum,
+                gpui::font(mono),
+                mono_medium,
+            ]);
+            prewarm_ui_resources();
+        })
+        .detach();
+}
+
+/// Queues a redraw after a native or background callback, including callbacks delivered during a GPUI update.
+pub(crate) fn refresh_later() {
+    if let Ok(slot) = REFRESH.lock()
+        && let Some(sender) = slot.as_ref()
+    {
+        let _ = sender.unbounded_send(());
+    }
 }
 
 /// Releases GPUI before the embedded host's UI loop and service session shut down.
@@ -3403,7 +3485,9 @@ pub(crate) fn stop() {
     crate::sync::stop();
     let app = APP.with_borrow_mut(Option::take);
     drop(app);
-    REFRESH.with_borrow_mut(|slot| *slot = None);
+    if let Ok(mut slot) = REFRESH.lock() {
+        *slot = None;
+    }
     KICK.with_borrow_mut(|slot| *slot = None);
 }
 

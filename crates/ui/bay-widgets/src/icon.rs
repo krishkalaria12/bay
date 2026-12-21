@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
     App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, px,
@@ -110,9 +110,48 @@ pub fn draw_symbol(
 
 type StyleKey = (u32, u16);
 type StyleImages = HashMap<StyleKey, Option<Arc<RenderImage>>>;
+type PrewarmKey = (String, u32, u16);
 
 thread_local! {
     static IMAGES: RefCell<HashMap<String, StyleImages>> = RefCell::new(HashMap::new());
+}
+
+static PREWARMED: OnceLock<Mutex<HashMap<PrewarmKey, Option<SymbolPixels>>>> = OnceLock::new();
+
+fn prewarmed() -> &'static Mutex<HashMap<PrewarmKey, Option<SymbolPixels>>> {
+    PREWARMED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn style_key(points: f32, weight: u16) -> StyleKey {
+    ((points * 100.0) as u32, weight)
+}
+
+fn pixels_to_render_image(pixels: SymbolPixels) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec::smallvec![
+        image::Frame::new(buffer)
+    ])))
+}
+
+/// Rasterizes common symbols off the main thread so the first layout that uses them doesn't
+/// block on CoreUI's SF Symbols catalog or variable-font loading.
+pub fn prewarm_symbols(symbols: &[(&str, f32, u16)]) {
+    let cache = prewarmed();
+    for &(name, points, weight) in symbols {
+        let (points_key, weight_key) = style_key(points, weight);
+        let key = (name.to_owned(), points_key, weight_key);
+        let present = cache
+            .lock()
+            .map(|map| map.contains_key(&key))
+            .unwrap_or(false);
+        if present {
+            continue;
+        }
+        let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]);
+        if let Ok(mut map) = cache.lock() {
+            map.entry(key).or_insert(drawn);
+        }
+    }
 }
 
 /// Symbols are drawn at twice their size and shown at it, sharp on a Retina display.
@@ -121,7 +160,7 @@ const PIXEL_SCALE: f32 = 2.0;
 // Tint at paint time. A Space transition may use a different colour on every
 // frame, but the symbol coverage only depends on size and weight.
 fn image(name: &str, points: f32, weight: u16) -> Option<Arc<RenderImage>> {
-    let style_key = ((points * 100.0) as u32, weight);
+    let style_key = style_key(points, weight);
     if let Some(cached) = IMAGES.with(|c| {
         c.borrow()
             .get(name)
@@ -130,12 +169,18 @@ fn image(name: &str, points: f32, weight: u16) -> Option<Arc<RenderImage>> {
     }) {
         return cached;
     }
-    let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]).and_then(|p| {
-        let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
-        Some(Arc::new(RenderImage::new(smallvec::smallvec![
-            image::Frame::new(buffer)
-        ])))
+    let prewarmed_pixels = PREWARMED.get().and_then(|cache| {
+        cache
+            .lock()
+            .ok()?
+            .remove(&(name.to_owned(), style_key.0, style_key.1))
     });
+    let drawn = match prewarmed_pixels {
+        Some(pixels) => pixels.and_then(pixels_to_render_image),
+        None => {
+            draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]).and_then(pixels_to_render_image)
+        }
+    };
     IMAGES.with(|c| {
         c.borrow_mut()
             .entry(name.to_owned())
@@ -286,5 +331,33 @@ impl RenderOnce for Icon {
             }
             None => frame,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prewarm_symbols_promotes_prewarmed_pixels_into_ui_cache() {
+        let key = ("bay.test.prewarm.symbol".to_owned(), 1400, 400);
+        let sentinel = SymbolPixels {
+            width: 2,
+            height: 2,
+            bgra: vec![255; 16],
+        };
+        prewarmed()
+            .lock()
+            .unwrap()
+            .insert(key.clone(), Some(sentinel));
+
+        let promoted = image("bay.test.prewarm.symbol", 14.0, 400).expect("promoted image");
+        assert_eq!(promoted.size(0).width.0, 2);
+        assert_eq!(promoted.size(0).height.0, 2);
+        assert!(!prewarmed().lock().unwrap().contains_key(&key));
+
+        // Second lookup hits the thread-local UI cache.
+        let cached = image("bay.test.prewarm.symbol", 14.0, 400).expect("cached image");
+        assert!(Arc::ptr_eq(&promoted, &cached));
     }
 }

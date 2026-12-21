@@ -16,52 +16,175 @@ pub fn open_url(address: &str, done: impl FnOnce(bool) + 'static) {
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
-/// macOS answers these over a blocking call to another process, too slow for each frame Settings draws. Status reads
-/// keep the last answer until `forget_status` or a change made here.
+/// macOS answers these over a blocking XPC call to another process (LaunchServices and Background Task Management),
+/// too slow to run synchronously inside Settings' layout. Status reads return the last cached value immediately and
+/// refresh off the main thread when stale, waking the UI when a value changes.
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
     use bay_engine::macos::shell::{self, LoginItem};
 
-    thread_local! {
-        static DEFAULT_BROWSER: Cell<Option<bool>> = const { Cell::new(None) };
-        static LOGIN_ITEM: Cell<Option<LoginItem>> = const { Cell::new(None) };
+    static DEFAULT_BROWSER: AtomicBool = AtomicBool::new(false);
+    static DEFAULT_BROWSER_FRESH: AtomicBool = AtomicBool::new(false);
+    static LOGIN_ITEM: AtomicU8 = AtomicU8::new(0);
+    static LOGIN_ITEM_FRESH: AtomicBool = AtomicBool::new(false);
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+    fn encode_login(item: LoginItem) -> u8 {
+        match item {
+            LoginItem::Off => 0,
+            LoginItem::On => 1,
+            LoginItem::NeedsApproval => 2,
+            LoginItem::NotFound => 3,
+        }
     }
 
-    fn kept<T: Copy>(cell: &Cell<Option<T>>, read: impl FnOnce() -> T) -> T {
-        cell.get().unwrap_or_else(|| {
-            let value = read();
-            cell.set(Some(value));
-            value
-        })
+    fn decode_login(value: u8) -> LoginItem {
+        match value {
+            1 => LoginItem::On,
+            2 => LoginItem::NeedsApproval,
+            3 => LoginItem::NotFound,
+            _ => LoginItem::Off,
+        }
     }
 
-    /// The next reads ask macOS again: the person may have changed either in System Settings.
+    fn notify_if_changed(changed: bool) {
+        if changed && let Some(hooks) = crate::hooks::try_hooks() {
+            (hooks.refresh_later)();
+        }
+    }
+
+    fn refresh_stale_with(read_default: fn() -> bool, read_login: fn() -> LoginItem) -> bool {
+        let mut changed = false;
+        loop {
+            let need_default = !DEFAULT_BROWSER_FRESH.swap(true, Ordering::AcqRel);
+            let need_login = !LOGIN_ITEM_FRESH.swap(true, Ordering::AcqRel);
+            if !need_default && !need_login {
+                break;
+            }
+            if need_default {
+                let next = read_default();
+                if DEFAULT_BROWSER.swap(next, Ordering::AcqRel) != next {
+                    changed = true;
+                }
+            }
+            if need_login {
+                let next = encode_login(read_login());
+                if LOGIN_ITEM.swap(next, Ordering::AcqRel) != next {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn ensure_refreshing() {
+        if REFRESHING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("bay-desktop-status".into())
+            .spawn(|| {
+                loop {
+                    let changed = refresh_stale_with(shell::is_default_browser, shell::login_item);
+                    notify_if_changed(changed);
+                    REFRESHING.store(false, Ordering::Release);
+                    if DEFAULT_BROWSER_FRESH.load(Ordering::Acquire)
+                        && LOGIN_ITEM_FRESH.load(Ordering::Acquire)
+                    {
+                        break;
+                    }
+                    if REFRESHING
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            REFRESHING.store(false, Ordering::Release);
+        }
+    }
+
+    /// Starts warming default-browser and login-item status off the main thread so Settings' first frame doesn't stall.
+    pub fn prewarm() {
+        ensure_refreshing();
+    }
+
+    /// The next reads refresh from macOS off the main thread: the person may have changed either in System Settings.
     pub fn forget_status() {
-        DEFAULT_BROWSER.set(None);
-        LOGIN_ITEM.set(None);
+        DEFAULT_BROWSER_FRESH.store(false, Ordering::Release);
+        LOGIN_ITEM_FRESH.store(false, Ordering::Release);
+        ensure_refreshing();
     }
 
     pub fn is_default_browser() -> bool {
-        DEFAULT_BROWSER.with(|cell| kept(cell, shell::is_default_browser))
+        if !DEFAULT_BROWSER_FRESH.load(Ordering::Acquire) {
+            ensure_refreshing();
+        }
+        DEFAULT_BROWSER.load(Ordering::Acquire)
     }
 
     pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
         shell::set_default_browser(move |now| {
-            DEFAULT_BROWSER.set(None);
+            DEFAULT_BROWSER.store(now, Ordering::Release);
+            DEFAULT_BROWSER_FRESH.store(true, Ordering::Release);
             done(now);
         });
     }
 
     pub fn login_item() -> LoginItem {
-        LOGIN_ITEM.with(|cell| kept(cell, shell::login_item))
+        if !LOGIN_ITEM_FRESH.load(Ordering::Acquire) {
+            ensure_refreshing();
+        }
+        decode_login(LOGIN_ITEM.load(Ordering::Acquire))
     }
 
     pub fn set_login_item(enabled: bool) -> bool {
         let worked = shell::set_login_item(enabled);
-        LOGIN_ITEM.set(None);
+        if worked {
+            LOGIN_ITEM.store(
+                encode_login(if enabled {
+                    LoginItem::On
+                } else {
+                    LoginItem::Off
+                }),
+                Ordering::Release,
+            );
+        }
+        LOGIN_ITEM_FRESH.store(false, Ordering::Release);
+        ensure_refreshing();
         worked
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn refresh_updates_cached_values_and_reports_changes() {
+            DEFAULT_BROWSER.store(false, Ordering::Release);
+            LOGIN_ITEM.store(encode_login(LoginItem::Off), Ordering::Release);
+            DEFAULT_BROWSER_FRESH.store(false, Ordering::Release);
+            LOGIN_ITEM_FRESH.store(false, Ordering::Release);
+
+            assert!(refresh_stale_with(|| true, || LoginItem::NeedsApproval));
+            assert!(DEFAULT_BROWSER.load(Ordering::Acquire));
+            assert_eq!(
+                decode_login(LOGIN_ITEM.load(Ordering::Acquire)),
+                LoginItem::NeedsApproval
+            );
+            assert!(DEFAULT_BROWSER_FRESH.load(Ordering::Acquire));
+            assert!(LOGIN_ITEM_FRESH.load(Ordering::Acquire));
+
+            // A second pass when nothing is stale reports no change.
+            assert!(!refresh_stale_with(|| false, || LoginItem::Off));
+        }
     }
 }
 
@@ -112,6 +235,9 @@ mod chromium {
             }
         });
     }
+
+    /// Nothing to prewarm on Windows/Linux: status queries are already async over the host channel.
+    pub fn prewarm() {}
 
     /// Nothing to forget: each read asks the host again.
     pub fn forget_status() {}

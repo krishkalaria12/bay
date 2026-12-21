@@ -30,6 +30,11 @@ pub fn apply_features_and_fallbacks(
     features: &FontFeatures,
     fallbacks: Option<&FontFallbacks>,
 ) -> anyhow::Result<()> {
+    let has_features = !features.tag_value_list().is_empty();
+    let has_fallbacks = fallbacks.is_some_and(|fallbacks| !fallbacks.fallback_list().is_empty());
+    if !has_features && !has_fallbacks {
+        return Ok(());
+    }
     unsafe {
         let mut keys = vec![kCTFontFeatureSettingsAttribute];
         let mut values = vec![generate_feature_array(features)];
