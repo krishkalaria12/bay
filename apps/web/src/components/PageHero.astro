@@ -1,0 +1,41 @@
+---
+/**
+ * Opening of every inner page: index pill in the margin, a rising serif headline and a lead.
+ * `lines` are the headline's lines; the default slot sits under the lead (links, switches).
+ */
+import IndexPill from "./IndexPill.astro";
+import Rise from "./Rise.astro";
+
+interface Props {
+  number: string;
+  label: string;
+  lines: string[];
+  lead?: string;
+  id?: string;
+}
+
+const { number, label, lines, lead, id } = Astro.props;
+const starts = lines.map((_, i) => lines.slice(0, i).join(" ").split(" ").filter(Boolean).length);
+---
+
+<header data-page-hero class="bay-container pt-[clamp(120px,14vw,184px)]">
+  <div class="bay-grid items-start gap-y-6" data-reveal>
+    <div class="lg:col-span-2 lg:pt-5">
+      <IndexPill number={number} label={label} />
+    </div>
+    <div class="lg:col-span-10">
+      <h1 id={id} data-hold="title" class="display-l text-ink">
+        <span class="sr-only">{lines.join(" ")}</span>
+        <span aria-hidden="true">
+          {lines.map((line, i) => [i > 0 && <br />, <Rise text={line} start={starts[i]} />])}
+        </span>
+      </h1>
+      {lead && (
+        <p data-fade style="--d:160ms" class="lead mt-6 max-w-[52ch] text-muted">
+          {lead}
+        </p>
+      )}
+      <slot />
+    </div>
+  </div>
+</header>
