@@ -57,6 +57,12 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
         .map(|t| t.window_id.as_str())
         .or(offer.source_window)
         .and_then(|id| b.windows.get(id))
+        .or_else(|| {
+            let first = offer.source_offer?;
+            b.windows
+                .values()
+                .find(|w| w.first_offer.as_deref() == Some(first))
+        })
         .filter(|w| w.incognito == offer.private)
         .filter(|w| offer.private || b.engine_profile(&w.space_id) == offer.profile)
         .cloned();
@@ -70,6 +76,9 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
                     url: Some(offer.url.into()),
                     adopt_id: Some(offer.id.into()),
                     opener_id: source.as_ref().map(|t| t.id.clone()),
+                    // Without an opener, inserting each page at the top reverses the strip.
+                    index: (source.is_none() && offer.source_offer.is_some())
+                        .then(|| b.list_ids(&b.window_list_key(window)).len()),
                     space_id: Some(window.space_id.clone()),
                     background: offer.disposition == "background",
                     ..Default::default()
@@ -113,9 +122,21 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
     // running, Bay opens a window of its own.
     let blank = offer.disposition == "window" && is_new_tab_page(offer.url);
     if blank && offer.launch && !offer.private {
+        // HoldShow still names this released page as the source of every sibling. Reuse a
+        // matching Bay window once. Without one, the first sibling opens the destination.
+        if let Some(id) = b.ui.focus_order.iter().find(|id| {
+            b.windows.get(*id).is_some_and(|w| {
+                !w.incognito
+                    && !w.is_small()
+                    && w.first_offer.is_none()
+                    && b.engine_profile_ref(&w.space_id) == offer.profile
+            })
+        }) {
+            b.windows[id].first_offer = Some(offer.id.into());
+        }
         return false;
     }
-    b.create_window(CreateWindow {
+    let id = b.create_window(CreateWindow {
         space_id: space,
         incognito: offer.private,
         private_context: window
@@ -129,6 +150,7 @@ pub fn accept(b: &mut Browser, offer: Offer<'_>) -> bool {
         background: offer.disposition == "background",
         ..Default::default()
     });
+    b.windows[&id].first_offer = Some(offer.source_offer.unwrap_or(offer.id).into());
     !blank
 }
 

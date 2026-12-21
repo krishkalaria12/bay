@@ -103,6 +103,7 @@ impl Browser {
             space_id: space_id.to_owned(),
             incognito,
             private_context: None,
+            first_offer: None,
             active_tab_ids: Default::default(),
             sidebar_open: true,
             tab_layout: None,
