@@ -5,11 +5,20 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::net::{array, number, opt_text, parse_time, text};
+use crate::net::{array, number, opt_text, parse_time, ptr_str, text};
 use crate::types::{
     CheckState, DocumentInfo, LiveItem, Mergeable, PullRequestCheck, PullRequestInfo, Review,
     Section,
 };
+
+fn titled(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() {
+        "Untitled".into()
+    } else {
+        t.to_owned()
+    }
+}
 
 // MARK: Notion (POST /v1/search, GET /v1/users)
 
@@ -18,76 +27,63 @@ pub fn notion_search_body() -> Value {
 }
 
 fn rich_text(list: &[Value]) -> String {
-    list.iter()
-        .map(|t| text(t, "plain_text"))
-        .collect::<String>()
+    list.iter().map(|t| text(t, "plain_text")).collect()
 }
 
 fn notion_title(p: &Value) -> String {
-    let title = match p.get("title").and_then(Value::as_array) {
+    let raw = match p.get("title").and_then(Value::as_array) {
         Some(t) => rich_text(t),
         None => p
             .get("properties")
             .and_then(Value::as_object)
-            .and_then(|props| props.values().find(|v| text(v, "type") == "title"))
+            .and_then(|props| props.values().find(|v| v["type"] == "title"))
             .map(|v| rich_text(array(v, "title")))
             .unwrap_or_default(),
     };
-    let title = title.trim();
-    if title.is_empty() {
-        "Untitled".into()
-    } else {
-        title.to_owned()
-    }
+    titled(&raw)
 }
 
 fn notion_icon(p: &Value) -> Option<String> {
     let icon = p.get("icon").filter(|i| i.is_object())?;
-    match text(icon, "type").as_str() {
+    match icon["type"].as_str()? {
         "emoji" => opt_text(icon, "emoji"),
-        kind @ ("external" | "file") => icon.get(kind).and_then(|f| opt_text(f, "url")),
+        kind @ ("external" | "file") => ptr_str(icon, &format!("/{kind}/url")).map(str::to_owned),
         _ => None,
     }
 }
 
 /// Notion's search as items (mapNotion); `workspace` is the account's name.
 pub fn map_notion(json: &Value, users: Option<&Value>, workspace: Option<&str>) -> Vec<LiveItem> {
-    let names: HashMap<String, Option<String>> = users
-        .map(|u| array(u, "results"))
-        .unwrap_or_default()
+    let names: HashMap<&str, &str> = users
+        .map_or(&[][..], |u| array(u, "results"))
         .iter()
-        .map(|u| (text(u, "id"), opt_text(u, "name")))
+        .filter_map(|u| Some((u["id"].as_str()?, u["name"].as_str()?)))
         .collect();
-    let flag = |p: &Value, k: &str| p.get(k).and_then(Value::as_bool) == Some(true);
     array(json, "results")
         .iter()
-        .filter(|p| !flag(p, "archived") && !flag(p, "in_trash"))
-        .map(|p| {
-            let editor = p
-                .get("last_edited_by")
-                .map(|e| text(e, "id"))
-                .and_then(|id| names.get(&id).cloned().flatten());
-            LiveItem {
-                id: format!("notion:{}", text(p, "id")),
-                source: "notion".into(),
-                url: text(p, "url"),
-                title: notion_title(p),
-                subtitle: workspace.unwrap_or("Notion").to_owned(),
-                icon: notion_icon(p),
-                updated_at: parse_time(&text(p, "last_edited_time")),
-                section: None,
-                pr: None,
-                doc: Some(DocumentInfo {
-                    kind: if text(p, "object") == "database" {
-                        "Database"
-                    } else {
-                        "Page"
-                    }
-                    .into(),
-                    edited_by: editor,
-                    place: workspace.map(str::to_owned),
-                }),
-            }
+        .filter(|p| p["archived"] != true && p["in_trash"] != true)
+        .map(|p| LiveItem {
+            id: format!("notion:{}", text(p, "id")),
+            source: "notion".into(),
+            url: text(p, "url"),
+            title: notion_title(p),
+            subtitle: workspace.unwrap_or("Notion").to_owned(),
+            icon: notion_icon(p),
+            updated_at: parse_time(&text(p, "last_edited_time")),
+            section: None,
+            pr: None,
+            doc: Some(DocumentInfo {
+                kind: if p["object"] == "database" {
+                    "Database"
+                } else {
+                    "Page"
+                }
+                .into(),
+                edited_by: ptr_str(p, "/last_edited_by/id")
+                    .and_then(|id| names.get(id))
+                    .map(|s| (*s).to_owned()),
+                place: workspace.map(str::to_owned),
+            }),
         })
         .collect()
 }
@@ -97,23 +93,19 @@ pub fn map_notion(json: &Value, users: Option<&Value>, workspace: Option<&str>) 
 pub const CONFLUENCE_CQL: &str = "type=page AND (contributor=currentUser() OR creator=currentUser() OR watcher=currentUser()) ORDER BY lastmodified DESC";
 
 pub fn map_confluence(json: &Value, site: &str) -> Vec<LiveItem> {
-    let base = json
-        .get("_links")
-        .and_then(|l| opt_text(l, "base"))
-        .unwrap_or_else(|| format!("{}/wiki", site.trim_end_matches('/')));
+    let base = ptr_str(json, "/_links/base").map_or_else(
+        || format!("{}/wiki", site.trim_end_matches('/')),
+        str::to_owned,
+    );
     array(json, "results")
         .iter()
         .map(|r| {
-            let space = r.get("space").and_then(|s| opt_text(s, "name"));
-            let updated = r.get("history").and_then(|h| h.get("lastUpdated"));
+            let space = ptr_str(r, "/space/name").map(str::to_owned);
             let title = text(r, "title");
             LiveItem {
                 id: format!("confluence:{}", text(r, "id")),
                 source: "confluence".into(),
-                url: base.clone()
-                    + &r.get("_links")
-                        .map(|l| text(l, "webui"))
-                        .unwrap_or_default(),
+                url: format!("{base}{}", ptr_str(r, "/_links/webui").unwrap_or_default()),
                 title: if title.is_empty() {
                     "Untitled".into()
                 } else {
@@ -121,14 +113,12 @@ pub fn map_confluence(json: &Value, site: &str) -> Vec<LiveItem> {
                 },
                 subtitle: space.clone().unwrap_or_else(|| "Confluence".into()),
                 icon: None,
-                updated_at: updated.map_or(0, |u| parse_time(&text(u, "when"))),
+                updated_at: parse_time(ptr_str(r, "/history/lastUpdated/when").unwrap_or_default()),
                 section: None,
                 pr: None,
                 doc: Some(DocumentInfo {
                     kind: "Page".into(),
-                    edited_by: updated
-                        .and_then(|u| u.get("by"))
-                        .and_then(|b| opt_text(b, "displayName")),
+                    edited_by: ptr_str(r, "/history/lastUpdated/by/displayName").map(str::to_owned),
                     place: space,
                 }),
             }
@@ -167,7 +157,7 @@ pub fn map_drive(json: &Value) -> Vec<LiveItem> {
     array(json, "files")
         .iter()
         .map(|f| {
-            let kind = drive_kind(&text(f, "mimeType"));
+            let kind = drive_kind(f["mimeType"].as_str().unwrap_or_default());
             let name = text(f, "name");
             LiveItem {
                 id: format!("gdrive:{}", text(f, "id")),
@@ -185,9 +175,7 @@ pub fn map_drive(json: &Value) -> Vec<LiveItem> {
                 pr: None,
                 doc: Some(DocumentInfo {
                     kind: kind.unwrap_or("File").into(),
-                    edited_by: f
-                        .get("lastModifyingUser")
-                        .and_then(|u| opt_text(u, "displayName")),
+                    edited_by: ptr_str(f, "/lastModifyingUser/displayName").map(str::to_owned),
                     place: None,
                 }),
             }
@@ -200,29 +188,19 @@ pub fn map_drive(json: &Value) -> Vec<LiveItem> {
 pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> LiveItem {
     let reviewers: Vec<&Value> = array(pr, "participants")
         .iter()
-        .filter(|p| text(p, "role") == "REVIEWER")
+        .filter(|p| p["role"] == "REVIEWER")
         .collect();
-    let has = |state: &str| reviewers.iter().any(|p| text(p, "state") == state);
-    let destination = pr.get("destination");
-    let repo = destination
-        .and_then(|d| d.get("repository"))
-        .map(|r| text(r, "full_name"))
-        .unwrap_or_default();
-    let branch = |side: Option<&Value>| {
-        side.and_then(|s| s.get("branch"))
-            .map(|b| text(b, "name"))
-            .unwrap_or_default()
-    };
+    let has = |state: &str| reviewers.iter().any(|p| p["state"] == state);
+    let repo = ptr_str(pr, "/destination/repository/full_name")
+        .unwrap_or_default()
+        .to_owned();
     let id = number(pr, "id");
-    let author = pr.get("author");
     LiveItem {
         id: format!("bitbucket:{repo}#{id}"),
         source: "bitbucket".into(),
-        url: pr
-            .get("links")
-            .and_then(|l| l.get("html"))
-            .map(|h| text(h, "href"))
-            .unwrap_or_default(),
+        url: ptr_str(pr, "/links/html/href")
+            .unwrap_or_default()
+            .to_owned(),
         title: text(pr, "title"),
         subtitle: format!("{repo} #{id}"),
         icon: None,
@@ -231,34 +209,34 @@ pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> LiveItem {
         pr: Some(PullRequestInfo {
             number: id,
             repo,
-            author: author.map(|a| text(a, "display_name")).unwrap_or_default(),
-            author_avatar: author
-                .and_then(|a| a.get("links"))
-                .and_then(|l| l.get("avatar"))
-                .and_then(|a| opt_text(a, "href")),
-            draft: pr.get("draft").and_then(Value::as_bool).unwrap_or(false),
-            head_ref: branch(pr.get("source")),
-            base_ref: branch(destination),
+            author: ptr_str(pr, "/author/display_name")
+                .unwrap_or_default()
+                .to_owned(),
+            author_avatar: ptr_str(pr, "/author/links/avatar/href").map(str::to_owned),
+            draft: pr["draft"] == true,
+            head_ref: ptr_str(pr, "/source/branch/name")
+                .unwrap_or_default()
+                .to_owned(),
+            base_ref: ptr_str(pr, "/destination/branch/name")
+                .unwrap_or_default()
+                .to_owned(),
             review: if has("changes_requested") {
                 Some(Review::ChangesRequested)
             } else if has("approved") {
                 Some(Review::Approved)
-            } else if !reviewers.is_empty() {
-                Some(Review::Required)
             } else {
-                None
+                (!reviewers.is_empty()).then_some(Review::Required)
             },
             mergeable: Mergeable::Unknown,
             checks: statuses
-                .map(|s| array(s, "values"))
-                .unwrap_or_default()
+                .map_or(&[][..], |s| array(s, "values"))
                 .iter()
                 .map(|s| PullRequestCheck {
                     name: text(s, "name"),
-                    state: match text(s, "state").as_str() {
-                        "SUCCESSFUL" => CheckState::Success,
-                        "FAILED" => CheckState::Failure,
-                        "STOPPED" => CheckState::Neutral,
+                    state: match s["state"].as_str() {
+                        Some("SUCCESSFUL") => CheckState::Success,
+                        Some("FAILED") => CheckState::Failure,
+                        Some("STOPPED") => CheckState::Neutral,
                         _ => CheckState::Pending,
                     },
                     url: opt_text(s, "url"),

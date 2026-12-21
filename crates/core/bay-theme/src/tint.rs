@@ -28,12 +28,11 @@ pub fn backdrop_tint(color: &str, neutral: bool) -> BackdropTint {
 }
 
 pub(crate) fn rgb(hex: &str) -> [f64; 3] {
-    let channel = |i: usize| {
+    [0, 1, 2].map(|i| {
         hex.get(1 + 2 * i..3 + 2 * i)
             .and_then(|h| u8::from_str_radix(h, 16).ok())
             .map_or(f64::NAN, f64::from)
-    };
-    [channel(0), channel(1), channel(2)]
+    })
 }
 
 /// JavaScript's Math.round: halves round up.
@@ -42,29 +41,19 @@ pub(crate) fn round(v: f64) -> f64 {
 }
 
 pub(crate) fn hex(c: [f64; 3]) -> String {
-    let part = |v: f64| {
-        let v = round(v.clamp(0.0, 255.0));
-        if v.is_nan() {
-            "NaN".to_owned()
-        } else {
-            format!("{:02X}", v as u8)
-        }
+    let part = |v: f64| match round(v.clamp(0.0, 255.0)) {
+        v if v.is_nan() => "NaN".to_owned(),
+        v => format!("{:02X}", v as u8),
     };
     format!("#{}{}{}", part(c[0]), part(c[1]), part(c[2]))
 }
 
 fn base_fill(dark: bool, solid: bool) -> [f64; 3] {
-    if solid {
-        return if dark {
-            SOLID_FILL_DARK
-        } else {
-            SOLID_FILL_LIGHT
-        };
-    }
-    if dark {
-        INACTIVE_FILL_DARK.map(|f| 0.6 * f)
-    } else {
-        INACTIVE_FILL_LIGHT.map(|f| 0.8 * 255.0 + 0.2 * f)
+    match (solid, dark) {
+        (true, true) => SOLID_FILL_DARK,
+        (true, false) => SOLID_FILL_LIGHT,
+        (false, true) => INACTIVE_FILL_DARK.map(|f| 0.6 * f),
+        (false, false) => INACTIVE_FILL_LIGHT.map(|f| 0.8 * 255.0 + 0.2 * f),
     }
 }
 
@@ -73,9 +62,8 @@ pub fn opaque_tint(tint: &BackdropTint, dark: bool, solid: bool) -> [String; 2] 
     let a = tint.tint_alpha * if dark { 0.5 } else { 0.75 };
     let under = base_fill(dark, solid);
     let top = rgb(&tint.tint_color);
-    let bottom = lighten(top, tint.tint_lightness);
     let over = |c: [f64; 3]| hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]));
-    [over(top), over(bottom)]
+    [over(top), over(lighten(top, tint.tint_lightness))]
 }
 
 /// A preset swatch's hue at Dia's saturation and lightness (grey for neutral).
@@ -84,7 +72,8 @@ pub fn tint_for_hue(swatch: &str, grey: bool) -> String {
     hex(from_hsl(h, if grey { 0.0 } else { 0.36 }, 0.527))
 }
 
-fn luminance(color: &str) -> f64 {
+/// Whether dark text reads better than white on a "#RRGGBB" colour.
+pub fn is_light_color(color: &str) -> bool {
     let [r, g, b] = rgb(color).map(|v| {
         let s = v / 255.0;
         if s <= 0.03928 {
@@ -93,12 +82,7 @@ fn luminance(color: &str) -> f64 {
             ((s + 0.055) / 1.055).powf(2.4)
         }
     });
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/// Whether dark text reads better than white on a "#RRGGBB" colour.
-pub fn is_light_color(color: &str) -> bool {
-    let l = luminance(color);
+    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     1.05 / (l + 0.05) < (l + 0.05) / 0.05
 }
 
@@ -113,19 +97,13 @@ pub fn page_tint(color: &str, dark: bool) -> String {
 }
 
 pub fn hsl([r, g, b]: [f64; 3]) -> [f64; 3] {
-    let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let d = max - min;
+    let [r, g, b] = [r, g, b].map(|v| v / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let (l, d) = ((max + min) / 2.0, max - min);
     if d == 0.0 {
         return [0.0, 0.0, l];
     }
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
+    let s = d / if l > 0.5 { 2.0 - max - min } else { max + min };
     let h = if max == r {
         (g - b) / d + if g < b { 6.0 } else { 0.0 }
     } else if max == g {
@@ -146,14 +124,12 @@ pub fn from_hsl(h: f64, s: f64, l: f64) -> [f64; 3] {
         l + s - l * s
     };
     let p = 2.0 * l - q;
-    let ch = |t: f64| {
-        let t = if t < 0.0 {
-            t + 1.0
+    let ch = |mut t: f64| {
+        if t < 0.0 {
+            t += 1.0;
         } else if t > 1.0 {
-            t - 1.0
-        } else {
-            t
-        };
+            t -= 1.0;
+        }
         if t < 1.0 / 6.0 {
             p + (q - p) * 6.0 * t
         } else if t < 1.0 / 2.0 {

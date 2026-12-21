@@ -1,5 +1,6 @@
 //! The lists Bay offers (`filter_lists.json`, uBO's default catalogue).
 
+use serde::Deserialize;
 use serde_json::Value;
 
 /// One list in the catalogue.
@@ -16,6 +17,26 @@ pub struct CatalogueList {
     pub hosts: bool,
 }
 
+#[derive(Deserialize)]
+struct RawCatalogue {
+    #[serde(default)]
+    lists: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawEntry {
+    id: String,
+    urls: Vec<Value>,
+    title: Option<String>,
+    category: Option<String>,
+    #[serde(default)]
+    default_on: bool,
+    lang: Option<String>,
+    #[serde(default)]
+    hosts: bool,
+}
+
 /// The catalogue's lists, in its order: the order the engine compiles them and Settings shows them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
@@ -26,35 +47,28 @@ impl Catalogue {
     /// The catalogue from `filter_lists.json`'s text. Entries without an `id` or `urls` are skipped; unreadable
     /// text gives an empty catalogue.
     pub fn parse(text: &str) -> Self {
-        let Ok(json) = serde_json::from_str::<Value>(text) else {
+        let Ok(raw) = serde_json::from_str::<RawCatalogue>(text) else {
             return Self::default();
         };
-        let lists = json
-            .get("lists")
-            .and_then(Value::as_array)
+        let lists = raw
+            .lists
             .into_iter()
-            .flatten()
-            .filter_map(|list| {
-                let id = list.get("id")?.as_str()?.to_owned();
-                let urls = list
-                    .get("urls")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|url| url.as_str().map(str::to_owned))
-                    .collect();
-                let text = |key: &str| list.get(key).and_then(Value::as_str).map(str::to_owned);
-                Some(CatalogueList {
-                    title: text("title").unwrap_or_else(|| id.clone()),
-                    category: text("category").unwrap_or_else(|| "ads".to_owned()),
-                    default_on: list
-                        .get("defaultOn")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    lang: text("lang").filter(|lang| !lang.is_empty()),
-                    hosts: list.get("hosts").and_then(Value::as_bool).unwrap_or(false),
-                    urls,
-                    id,
-                })
+            .filter_map(|v| serde_json::from_value::<RawEntry>(v).ok())
+            .map(|e| CatalogueList {
+                title: e.title.unwrap_or_else(|| e.id.clone()),
+                category: e.category.unwrap_or_else(|| "ads".to_owned()),
+                urls: e
+                    .urls
+                    .into_iter()
+                    .filter_map(|u| match u {
+                        Value::String(s) => Some(s),
+                        _ => None,
+                    })
+                    .collect(),
+                default_on: e.default_on,
+                lang: e.lang.filter(|lang| !lang.is_empty()),
+                hosts: e.hosts,
+                id: e.id,
             })
             .collect();
         Self { lists }

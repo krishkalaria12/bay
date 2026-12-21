@@ -1,11 +1,71 @@
 //! Reduce Apple's incident reports to typed numeric facts. Never retain free-form
 //! exception messages, paths, register contents, thread names or symbol strings.
+use crate::ids;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGES: usize = 24;
 const MAX_FRAMES: usize = 17;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IpsReport {
+    proc_path: String,
+    used_images: Vec<IpsImage>,
+    faulting_thread: u64,
+    threads: Vec<IpsThread>,
+    #[serde(default)]
+    bundle_info: Value,
+    #[serde(default)]
+    exception: Value,
+    #[serde(default)]
+    termination: Value,
+    uptime: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+struct IpsImage {
+    path: Option<String>,
+    uuid: Option<String>,
+    size: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct IpsThread {
+    frames: Option<Vec<IpsFrame>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct IpsFrame {
+    image_index: Option<u64>,
+    image_offset: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    image_uuid: String,
+    offset: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Image {
+    image_uuid: String,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExceptionEntry {
+    mechanism: String,
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+}
 
 /// Stable grouping for a release, using only the inspected frames and fixed labels.
 pub fn signature(kind: &str, frames: &[Value]) -> String {
@@ -34,69 +94,54 @@ impl PanicBudget {
 pub fn exception(source: &'static str, frames: &[Value]) -> Value {
     let frames = &frames[..frames.len().min(64)];
     json!({
-        "$exception_level":"fatal", "source":source,
-        "$exception_list":json!([{"type":source,"value":source,"mechanism":"unhandled"}]).to_string(),
-        "frames":json!(frames).to_string(),"signature":signature(source,frames)
+        "$exception_level": "fatal", "source": source,
+        "$exception_list": json!([{"type": source, "value": source, "mechanism": "unhandled"}]).to_string(),
+        "frames": json!(frames).to_string(), "signature": signature(source, frames)
     })
 }
 
 fn process(path: &str, bundle: &str) -> Option<(&'static str, &'static str)> {
     const APP: &str = "/Bay.app/Contents/";
     const DEV: &str = "/Bay GPUI.app/Contents/";
-    if path.split('/').any(|part| part == "..") {
+    if path.split('/').any(|p| p == "..") {
         return None;
     }
-    if bundle == "in.krishkalaria.bay" && path.ends_with("/Bay.app/Contents/MacOS/Bay") {
-        return Some(("browser", APP));
-    }
-    if bundle == "in.krishkalaria.bay.gpui" && path.ends_with("/Bay GPUI.app/Contents/MacOS/bay") {
-        return Some(("browser", DEV));
-    }
-    if !matches!(
-        bundle,
+    match bundle {
+        "in.krishkalaria.bay" if path.ends_with("/Bay.app/Contents/MacOS/Bay") => {
+            return Some(("browser", APP));
+        }
+        "in.krishkalaria.bay.gpui" if path.ends_with("/Bay GPUI.app/Contents/MacOS/bay") => {
+            return Some(("browser", DEV));
+        }
         "in.krishkalaria.bay.helper"
-            | "in.krishkalaria.bay.helper.renderer"
-            | "in.krishkalaria.bay.framework.AlertNotificationService"
-    ) {
-        return None;
+        | "in.krishkalaria.bay.helper.renderer"
+        | "in.krishkalaria.bay.framework.AlertNotificationService" => {}
+        _ => return None,
     }
     let app = [APP, DEV]
         .into_iter()
         .find(|a| path.contains(&format!("{a}Frameworks/Chromium Framework.framework/")))?;
-    let (_, name) = path.rsplit_once("/Helpers/")?;
-    let (helper, executable) = name.split_once(".app/Contents/MacOS/")?;
-    if helper != executable || !helper.starts_with("Chromium Helper") || helper.contains('/') {
+    let (helper, exe) = path
+        .rsplit_once("/Helpers/")?
+        .1
+        .split_once(".app/Contents/MacOS/")?;
+    if helper != exe || !helper.starts_with("Chromium Helper") || helper.contains('/') {
         return None;
     }
-    let kind = if helper.ends_with("Renderer)") {
-        "renderer"
-    } else if helper.ends_with("GPU)") {
-        "gpu"
-    } else if helper.ends_with("Network)") {
-        "network"
-    } else {
-        "other"
-    };
+    let kind = [
+        ("Renderer)", "renderer"),
+        ("GPU)", "gpu"),
+        ("Network)", "network"),
+    ]
+    .into_iter()
+    .find_map(|(s, k)| helper.ends_with(s).then_some(k))
+    .unwrap_or("other");
     Some((kind, app))
 }
 
-fn identifier(value: &Value) -> Option<String> {
-    let s = value.as_str()?;
-    (s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        }))
-    .then(|| s.to_ascii_uppercase())
-}
-
-fn version(v: &Value) -> Option<&str> {
-    v.as_str().filter(|v| {
-        !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-    })
+fn valid_version(v: &str) -> Option<&str> {
+    (!v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+        .then_some(v)
 }
 
 pub fn parse_ips(bytes: &[u8], minutes_ago: u64) -> Option<Value> {
@@ -104,69 +149,72 @@ pub fn parse_ips(bytes: &[u8], minutes_ago: u64) -> Option<Value> {
         return None;
     }
     // .ips consists of a one-line metadata object and a JSON incident body.
-    let mut records = serde_json::Deserializer::from_slice(bytes).into_iter::<Value>();
-    let header = records.next()?.ok()?;
-    let report = records.next()?.ok()?;
-    let bundle = report["bundleInfo"]["CFBundleIdentifier"]
+    let mut stream = serde_json::Deserializer::from_slice(bytes).into_iter::<Value>();
+    let header = stream.next()?.ok()?;
+    let report: IpsReport = serde_json::from_value(stream.next()?.ok()?).ok()?;
+    let hdr_bundle = header["bundleID"].as_str();
+    let bundle = report.bundle_info["CFBundleIdentifier"]
         .as_str()
-        .or_else(|| header["bundleID"].as_str())?;
-    if header["bundleID"].as_str().is_some_and(|id| id != bundle) {
+        .or(hdr_bundle)?;
+    if hdr_bundle.is_some_and(|id| id != bundle) {
         return None;
     }
-    let path = report["procPath"].as_str()?;
-    let (kind, app) = process(path, bundle)?;
-    let root = path.split_once(app)?.0;
-    let prefix = format!("{root}{app}");
-    let images = report["usedImages"].as_array()?;
-    let mut bundled = Vec::new();
-    let mut known = std::collections::BTreeMap::new();
-    for (i, image) in images.iter().enumerate() {
-        let Some(path) = image["path"].as_str().and_then(|p| p.strip_prefix(&prefix)) else {
+    let (kind, app) = process(&report.proc_path, bundle)?;
+    let prefix = format!("{}{app}", report.proc_path.split_once(app)?.0);
+    let (mut bundled, mut known) = (Vec::new(), BTreeMap::new());
+    for (i, img) in report.used_images.iter().enumerate() {
+        let Some(rel) = img.path.as_deref().and_then(|p| p.strip_prefix(&prefix)) else {
             continue;
         };
-        if path.split('/').any(|s| s == "..") {
+        if rel.split('/').any(|s| s == "..") {
             continue;
         }
-        let name = match path {
+        let name = match rel {
             "MacOS/Bay" | "MacOS/bay" => "browser",
             p if p.starts_with("Frameworks/Chromium Framework.framework/") => "engine",
             _ => continue,
         };
-        let Some(uuid) = identifier(&image["uuid"]) else {
+        let Some(uuid) = img
+            .uuid
+            .as_deref()
+            .filter(|s| ids::valid(s))
+            .map(str::to_ascii_uppercase)
+        else {
             continue;
         };
-        bundled.push(json!({"image_uuid":uuid,"name":name}));
+        bundled.push(Image {
+            image_uuid: uuid.clone(),
+            name: name.to_owned(),
+        });
         known.insert(i, uuid);
         if bundled.len() == MAX_IMAGES {
             break;
         }
     }
-    let thread = report["faultingThread"].as_u64()?;
-    let crashed = report["threads"]
-        .as_array()?
-        .get(usize::try_from(thread).ok()?)?;
-    let frames: Vec<Value> = crashed["frames"]
-        .as_array()?
+    let crashed = report
+        .threads
+        .get(usize::try_from(report.faulting_thread).ok()?)?;
+    let frames: Vec<Value> = crashed
+        .frames
+        .as_ref()?
         .iter()
-        .filter_map(|frame| {
-            let index = usize::try_from(frame["imageIndex"].as_u64()?).ok()?;
-            let uuid = known.get(&index)?;
-            let offset = frame["imageOffset"].as_u64()?;
-            (offset < images[index]["size"].as_u64().unwrap_or(u32::MAX.into()))
-                .then(|| json!({"image_uuid":uuid,"offset":offset}))
+        .filter_map(|f| {
+            let idx = usize::try_from(f.image_index?).ok()?;
+            let (uuid, offset) = (known.get(&idx)?, f.image_offset?);
+            (offset < report.used_images[idx].size.unwrap_or(u32::MAX.into()))
+                .then(|| json!({"image_uuid": uuid, "offset": offset}))
         })
         .take(MAX_FRAMES)
         .collect();
-    let mut properties = exception("macos", &frames);
-    properties["crash_process"] = json!(kind);
-    properties["crash_thread"] = json!(thread);
-    properties["crashed_minutes_ago"] = json!(minutes_ago);
-    properties["images"] = json!(bundled).to_string().into();
-    let ex = &report["exception"];
-    for (name, v, choices) in [
+    let mut props = exception("macos", &frames);
+    props["crash_process"] = json!(kind);
+    props["crash_thread"] = json!(report.faulting_thread);
+    props["crashed_minutes_ago"] = json!(minutes_ago);
+    props["images"] = serde_json::to_string(&bundled).ok()?.into();
+    for (name, val, choices) in [
         (
             "crash_type",
-            &ex["type"],
+            &report.exception["type"],
             &[
                 "EXC_BAD_ACCESS",
                 "EXC_BAD_INSTRUCTION",
@@ -181,7 +229,7 @@ pub fn parse_ips(bytes: &[u8], minutes_ago: u64) -> Option<Value> {
         ),
         (
             "crash_signal",
-            &ex["signal"],
+            &report.exception["signal"],
             &[
                 "SIGABRT", "SIGBUS", "SIGKILL", "SIGSEGV", "SIGILL", "SIGTRAP", "SIGFPE", "SIGSYS",
                 "SIGTERM",
@@ -189,7 +237,7 @@ pub fn parse_ips(bytes: &[u8], minutes_ago: u64) -> Option<Value> {
         ),
         (
             "crash_namespace",
-            &report["termination"]["namespace"],
+            &report.termination["namespace"],
             &[
                 "SIGNAL",
                 "CODESIGNING",
@@ -203,34 +251,34 @@ pub fn parse_ips(bytes: &[u8], minutes_ago: u64) -> Option<Value> {
             ],
         ),
     ] {
-        if let Some(s) = v.as_str().filter(|s| choices.contains(s)) {
-            properties[name] = json!(s);
+        if let Some(s) = val.as_str().filter(|s| choices.contains(s)) {
+            props[name] = json!(s);
         }
     }
-    if let Some(code) = report["termination"]["code"].as_i64() {
-        properties["crash_code"] = json!(code);
+    if let Some(code) = report.termination["code"].as_i64() {
+        props["crash_code"] = json!(code);
     }
-    if let Some(uptime) = report["uptime"].as_u64() {
-        properties["crash_uptime"] = json!(uptime);
+    if let Some(uptime) = report.uptime.as_ref().and_then(Value::as_u64) {
+        props["crash_uptime"] = json!(uptime);
     }
-    if ex["type"] == "EXC_BAD_ACCESS"
-        && let Some(address) = ex["rawCodes"][1].as_u64()
+    if report.exception["type"] == "EXC_BAD_ACCESS"
+        && let Some(addr) = report.exception["rawCodes"][1].as_u64()
     {
-        properties["crash_near_null"] = json!(address < 4096);
+        props["crash_near_null"] = json!(addr < 4096);
     }
     for (field, key) in [
         ("crashed_version", "CFBundleShortVersionString"),
         ("crashed_build", "CFBundleVersion"),
     ] {
-        if let Some(v) = version(&report["bundleInfo"][key]) {
-            properties[field] = json!(v);
+        if let Some(v) = report.bundle_info[key].as_str().and_then(valid_version) {
+            props[field] = json!(v);
         }
     }
-    properties["signature"] = json!(signature(
-        properties["crash_type"].as_str().unwrap_or(kind),
+    props["signature"] = json!(signature(
+        props["crash_type"].as_str().unwrap_or(kind),
         &frames
     ));
-    Some(properties)
+    Some(props)
 }
 
 /// The saved queue is untrusted. Parse, check and re-encode nested attributes
@@ -240,49 +288,44 @@ pub fn validated(key: &str, text: &str) -> Option<String> {
         return None;
     }
     match key {
-        "signature" => {
-            return (text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()))
-                .then(|| text.to_ascii_lowercase());
+        "signature" => (text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| text.to_ascii_lowercase()),
+        "crashed_version" | "crashed_build" => valid_version(text).map(str::to_owned),
+        "crash_type" | "crash_signal" | "crash_namespace" => (!text.is_empty()
+            && text.len() <= 40
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+        .then(|| text.to_owned()),
+        "$exception_list" => {
+            let items: [ExceptionEntry; 1] = serde_json::from_str(text).ok()?;
+            (matches!(items[0].kind.as_str(), "panic" | "macos")
+                && items[0].value == items[0].kind
+                && items[0].mechanism == "unhandled")
+                .then(|| serde_json::to_string(&items).ok())
+                .flatten()
         }
-        "crashed_version" | "crashed_build" => return version(&json!(text)).map(str::to_owned),
-        "crash_type" | "crash_signal" | "crash_namespace" => {
-            return (!text.is_empty()
-                && text.len() <= 40
-                && text
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
-            .then(|| text.to_owned());
+        "images" => {
+            let items: Vec<Image> = serde_json::from_str(text).ok()?;
+            (items.len() <= MAX_IMAGES
+                && items.iter().all(|i| {
+                    ids::valid(&i.image_uuid)
+                        && matches!(i.name.as_str(), "browser" | "engine" | "third party")
+                }))
+            .then(|| serde_json::to_string(&items).ok())
+            .flatten()
         }
-        "frames" | "images" | "samples" | "$exception_list" => {}
-        _ => return None,
+        "frames" | "samples" => {
+            let items: Vec<Frame> = serde_json::from_str(text).ok()?;
+            (items.len() <= 64
+                && items
+                    .iter()
+                    .all(|f| ids::valid(&f.image_uuid) && f.offset <= u64::from(u32::MAX)))
+            .then(|| serde_json::to_string(&items).ok())
+            .flatten()
+        }
+        _ => None,
     }
-    let items: Vec<Value> = serde_json::from_str(text).ok()?;
-    if key == "$exception_list" {
-        if items.len() != 1 {
-            return None;
-        }
-        let kind = items[0]["type"].as_str()?;
-        return (matches!(kind, "panic" | "macos")
-            && items[0] == json!({"type":kind,"value":kind,"mechanism":"unhandled"}))
-        .then(|| json!(items).to_string());
-    }
-    if items.len() > if key == "images" { MAX_IMAGES } else { 64 } {
-        return None;
-    }
-    for item in &items {
-        if item.as_object()?.len() != 2 {
-            return None;
-        }
-        identifier(&item["image_uuid"])?;
-        if key == "images" {
-            if !matches!(item["name"].as_str()?, "browser" | "engine" | "third party") {
-                return None;
-            }
-        } else if item["offset"].as_u64()? > u64::from(u32::MAX) {
-            return None;
-        }
-    }
-    Some(json!(items).to_string())
 }
 
 #[cfg(test)]

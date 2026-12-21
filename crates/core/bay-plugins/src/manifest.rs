@@ -1,8 +1,10 @@
 //! A plugin's `manifest.json`: what it is, what it may reach, the settings it asks for and what it adds to Bay. The
 //! hosts hand the app the manifest as [`check`] returns it, with every default filled in, so the app reads one shape.
 
-use serde::Serialize;
-use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The manifest format this Bay reads.
 pub const MANIFEST_VERSION: u64 = 1;
@@ -42,8 +44,18 @@ pub struct Manifest {
     pub contributes: Contributes,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+fn de_needs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    match Option::<String>::deserialize(d)?.as_deref().map(str::trim) {
+        None | Some("") => Ok(false),
+        Some("page") => Ok(true),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "needs \"{other}\" should be \"page\""
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Permissions {
     /// Origins the plugin may fetch from through Bay: `https://host`, `https://*.host`, an optional port.
     pub hosts: Vec<String>,
@@ -53,8 +65,8 @@ pub struct Permissions {
     pub links: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Setting {
     pub key: String,
     pub title: String,
@@ -69,14 +81,15 @@ pub struct Setting {
     pub options: Vec<SettingOption>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct SettingOption {
     pub value: String,
     pub title: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Contributes {
     pub commands: Vec<Command>,
     pub toolbar: Vec<ToolbarButton>,
@@ -86,19 +99,23 @@ pub struct Contributes {
     pub themes: Vec<Theme>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Command {
     pub id: String,
     pub title: String,
     pub icon: String,
     pub keywords: Vec<String>,
     /// Offered only on a web page.
+    #[serde(
+        rename(serialize = "page", deserialize = "needs"),
+        deserialize_with = "de_needs"
+    )]
     pub page: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct ToolbarButton {
     pub id: String,
     pub title: String,
@@ -110,21 +127,24 @@ pub struct ToolbarButton {
     pub view: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct MenuItem {
     pub id: String,
     pub title: String,
     pub command: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct SidebarView {
     pub id: String,
     pub title: String,
     pub icon: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct LiveSource {
     pub id: String,
     pub name: String,
@@ -135,7 +155,8 @@ pub struct LiveSource {
     pub site: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct Theme {
     pub id: String,
     pub name: String,
@@ -192,7 +213,7 @@ pub fn valid_item_id(id: &str) -> bool {
 }
 
 /// A symbol's name, as the app's icons take them ("hand.wave", "tray.full").
-fn valid_icon(icon: &str) -> bool {
+pub(crate) fn valid_icon(icon: &str) -> bool {
     (1..=60).contains(&icon.len())
         && icon
             .bytes()
@@ -258,98 +279,82 @@ pub fn host_pattern(pattern: &str) -> Option<String> {
     })
 }
 
-struct Fields<'a> {
-    map: &'a Map<String, Value>,
-    what: String,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+struct RawManifest {
+    manifest_version: Option<u64>,
+    api_version: Option<u64>,
+    capabilities: Option<Value>,
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    author: Option<String>,
+    main: String,
+    permissions: Option<Permissions>,
+    settings: Vec<Setting>,
+    contributes: Contributes,
 }
 
-impl<'a> Fields<'a> {
-    fn new(value: &'a Value, what: impl Into<String>) -> Result<Self, Refusal> {
-        let what = what.into();
-        match value.as_object() {
-            Some(map) => Ok(Self { map, what }),
-            None => refuse(format!("{what} isn't an object")),
-        }
+fn clean_str(s: &mut String, what: &str, key: &str, max: usize) -> Result<bool, Refusal> {
+    let trimmed = s.trim();
+    if trimmed.chars().count() > max || trimmed.chars().any(char::is_control) {
+        return refuse(format!(
+            "{what}'s {key} is longer than {max} characters or has control characters"
+        ));
     }
+    if trimmed.len() != s.len() {
+        *s = trimmed.to_owned();
+    }
+    Ok(!s.is_empty())
+}
 
-    /// Fails on a field the format doesn't have, which is usually a typo.
-    fn only(&self, known: &[&str]) -> Result<(), Refusal> {
-        match self.map.keys().find(|key| !known.contains(&key.as_str())) {
-            Some(key) => refuse(format!("{} has an unknown field \"{key}\"", self.what)),
-            None => Ok(()),
-        }
+fn req_str(s: &mut String, what: &str, key: &str, max: usize) -> Result<(), Refusal> {
+    if !clean_str(s, what, key, max)? {
+        return refuse(format!("{what} has no {key}"));
     }
+    Ok(())
+}
 
-    fn text(&self, key: &str, max: usize) -> Result<Option<String>, Refusal> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(text)) => {
-                let text = text.trim();
-                if text.is_empty() {
-                    return Ok(None);
-                }
-                if text.chars().count() > max || text.chars().any(char::is_control) {
-                    return refuse(format!(
-                        "{}'s {key} is longer than {max} characters or has control characters",
-                        self.what
-                    ));
-                }
-                Ok(Some(text.to_owned()))
-            }
-            Some(_) => refuse(format!("{}'s {key} isn't text", self.what)),
-        }
+fn clean_opt(s: &mut Option<String>, what: &str, key: &str, max: usize) -> Result<(), Refusal> {
+    if let Some(val) = s
+        && !clean_str(val, what, key, max)?
+    {
+        *s = None;
     }
+    Ok(())
+}
 
-    fn required(&self, key: &str, max: usize) -> Result<String, Refusal> {
-        self.text(key, max)?
-            .map_or_else(|| refuse(format!("{} has no {key}", self.what)), Ok)
+fn check_id(s: &mut String, what: &str) -> Result<(), Refusal> {
+    req_str(s, what, "id", 40)?;
+    if !valid_item_id(s) {
+        return refuse(format!(
+            "{what}'s id \"{s}\" should be letters, digits, - or _"
+        ));
     }
+    Ok(())
+}
 
-    fn flag(&self, key: &str) -> Result<bool, Refusal> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(false),
-            Some(Value::Bool(on)) => Ok(*on),
-            Some(_) => refuse(format!("{}'s {key} isn't true or false", self.what)),
-        }
+fn check_icon(s: &mut String, what: &str, fallback: &str) -> Result<(), Refusal> {
+    if !clean_str(s, what, "icon", 60)? {
+        *s = fallback.to_owned();
     }
+    if !valid_icon(s) {
+        return refuse(format!("{what}'s icon \"{s}\" isn't a symbol name"));
+    }
+    Ok(())
+}
 
-    fn list(&self, key: &str, max: usize) -> Result<&'a [Value], Refusal> {
-        match self.map.get(key) {
-            None | Some(Value::Null) => Ok(&[]),
-            Some(Value::Array(items)) if items.len() <= max => Ok(items),
-            Some(Value::Array(_)) => refuse(format!("{} has more than {max} {key}", self.what)),
-            Some(_) => refuse(format!("{}'s {key} isn't a list", self.what)),
-        }
+fn check_len<T>(list: &[T], what: &str, key: &str, max: usize) -> Result<(), Refusal> {
+    if list.len() > max {
+        return refuse(format!("{what} has more than {max} {key}"));
     }
-
-    fn id(&self) -> Result<String, Refusal> {
-        let id = self.required("id", 40)?;
-        if !valid_item_id(&id) {
-            return refuse(format!(
-                "{}'s id \"{id}\" should be letters, digits, - or _",
-                self.what
-            ));
-        }
-        Ok(id)
-    }
-
-    fn icon(&self, fallback: &str) -> Result<String, Refusal> {
-        let icon = self
-            .text("icon", 60)?
-            .unwrap_or_else(|| fallback.to_owned());
-        if !valid_icon(&icon) {
-            return refuse(format!(
-                "{}'s icon \"{icon}\" isn't a symbol name",
-                self.what
-            ));
-        }
-        Ok(icon)
-    }
+    Ok(())
 }
 
 /// Each id once in a list.
 fn unique<'a>(ids: impl IntoIterator<Item = &'a String>, what: &str) -> Result<(), Refusal> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for id in ids {
         if !seen.insert(id) {
             return refuse(format!("Two {what} have the id \"{id}\""));
@@ -374,26 +379,15 @@ pub fn valid_path(path: &str) -> bool {
 
 /// The manifest in `text`, checked and with its defaults filled in.
 pub fn check(text: &str) -> Result<Manifest, Refusal> {
-    let value: Value = serde_json::from_str(text)
-        .map_err(|error| Refusal(format!("manifest.json isn't JSON: {error}")))?;
-    let root = Fields::new(&value, "The manifest")?;
-    root.only(&[
-        "manifestVersion",
-        "apiVersion",
-        "capabilities",
-        "id",
-        "name",
-        "version",
-        "description",
-        "author",
-        "main",
-        "permissions",
-        "settings",
-        "contributes",
-    ])?;
+    let mut raw: RawManifest = serde_json::from_str(text).map_err(|e| {
+        Refusal(format!(
+            "manifest.json isn't valid: {}",
+            e.to_string().replace('`', "\"")
+        ))
+    })?;
 
-    let manifest_version = match value.get("manifestVersion").and_then(Value::as_u64) {
-        Some(version @ (MANIFEST_VERSION | NEXT_MANIFEST_VERSION)) => version,
+    let manifest_version = match raw.manifest_version {
+        Some(v @ (MANIFEST_VERSION | NEXT_MANIFEST_VERSION)) => v,
         Some(other) => {
             return refuse(format!(
                 "Unsupported manifestVersion {other}; use 1 or 2, or update Bay"
@@ -402,320 +396,257 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         None => return refuse("The manifest has no manifestVersion"),
     };
     let (api_version, capabilities) = if manifest_version == NEXT_MANIFEST_VERSION {
-        if value.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
+        if raw.api_version != Some(API_VERSION) {
             return refuse(
                 "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
             );
         }
-        if value.get("permissions").is_some() {
+        if raw.permissions.is_some() {
             return refuse("manifestVersion 2 uses capabilities instead of permissions");
         }
-        let capabilities = value
-            .get("capabilities")
+        let caps: BTreeSet<_> = raw
+            .capabilities
+            .as_ref()
             .map(crate::capabilities::parse)
             .transpose()?
             .unwrap_or_default();
-        (Some(API_VERSION), Some(capabilities))
+        (Some(API_VERSION), Some(caps))
     } else {
-        if value.get("apiVersion").is_some() || value.get("capabilities").is_some() {
+        if raw.api_version.is_some() || raw.capabilities.is_some() {
             return refuse("apiVersion and capabilities require manifestVersion 2");
         }
         (None, None)
     };
 
-    let id = root.required("id", 40)?;
-    if !valid_id(&id) {
+    req_str(&mut raw.id, "The manifest", "id", 40)?;
+    if !valid_id(&raw.id) {
         return refuse(format!(
-            "The id \"{id}\" should be 2–40 lowercase letters, digits and dashes, starting with a letter"
+            "The id \"{}\" should be 2–40 lowercase letters, digits and dashes, starting with a letter",
+            raw.id
         ));
     }
-
-    let main = root
-        .text("main", 512)?
-        .unwrap_or_else(|| "main.js".to_owned());
-    if !valid_path(&main) || !main.ends_with(".js") {
+    if !clean_str(&mut raw.main, "The manifest", "main", 512)? {
+        raw.main = "main.js".into();
+    }
+    if !valid_path(&raw.main) || !raw.main.ends_with(".js") {
         return refuse(format!(
-            "main \"{main}\" isn't a .js file in the plugin's folder"
+            "main \"{}\" isn't a .js file in the plugin's folder",
+            raw.main
         ));
     }
+    req_str(&mut raw.name, "The manifest", "name", 60)?;
+    req_str(&mut raw.version, "The manifest", "version", 20)?;
+    clean_str(&mut raw.description, "The manifest", "description", 300)?;
+    clean_opt(&mut raw.author, "The manifest", "author", 100)?;
 
-    let permissions = match value.get("permissions") {
-        None | Some(Value::Null) => Permissions::default(),
-        Some(p) => {
-            let p = Fields::new(p, "permissions")?;
-            p.only(&["hosts", "tabs", "links"])?;
-            let mut hosts = Vec::new();
-            for host in p.list("hosts", MAX_HOSTS)? {
-                let pattern = host.as_str().and_then(host_pattern).map_or_else(
-                    || refuse(format!("The host {host} should look like https://api.example.com or https://*.example.com")),
-                    Ok,
-                )?;
-                if !hosts.contains(&pattern) {
-                    hosts.push(pattern);
-                }
-            }
-            Permissions {
-                hosts,
-                tabs: p.flag("tabs")?,
-                links: p.flag("links")?,
-            }
+    let mut permissions = raw.permissions.unwrap_or_default();
+    check_len(&permissions.hosts, "permissions", "hosts", MAX_HOSTS)?;
+    let mut hosts = Vec::new();
+    for host in permissions.hosts {
+        let pattern = host_pattern(&host).ok_or_else(|| {
+            Refusal(format!(
+                "The host \"{host}\" should look like https://api.example.com or https://*.example.com"
+            ))
+        })?;
+        if !hosts.contains(&pattern) {
+            hosts.push(pattern);
         }
-    };
-
-    let mut settings = Vec::new();
-    for (i, setting) in root.list("settings", MAX_ITEMS)?.iter().enumerate() {
-        settings.push(check_setting(setting, i)?);
     }
-    unique(settings.iter().map(|s| &s.key), "settings")?;
+    permissions.hosts = hosts;
 
-    let contributes = match value.get("contributes") {
-        None | Some(Value::Null) => Contributes::default(),
-        Some(c) => check_contributes(c)?,
-    };
+    check_len(&raw.settings, "The manifest", "settings", MAX_ITEMS)?;
+    for (i, s) in raw.settings.iter_mut().enumerate() {
+        check_setting(s, i)?;
+    }
+    unique(raw.settings.iter().map(|s| &s.key), "settings")?;
+
+    check_contributes(&mut raw.contributes)?;
 
     Ok(Manifest {
         manifest_version,
         api_version,
         capabilities,
-        name: root.required("name", 60)?,
-        version: root.required("version", 20)?,
-        description: root.text("description", 300)?.unwrap_or_default(),
-        author: root.text("author", 100)?,
-        id,
-        main,
+        id: raw.id,
+        name: raw.name,
+        version: raw.version,
+        description: raw.description,
+        author: raw.author,
+        main: raw.main,
         permissions,
-        settings,
-        contributes,
+        settings: raw.settings,
+        contributes: raw.contributes,
     })
 }
 
-fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
-    let s = Fields::new(value, format!("Setting {}", index + 1))?;
-    s.only(&["key", "title", "description", "type", "default", "options"])?;
-    let key = s.required("key", 40)?;
-    if !valid_item_id(&key) {
+fn check_setting(s: &mut Setting, index: usize) -> Result<(), Refusal> {
+    let slot = format!("Setting {}", index + 1);
+    req_str(&mut s.key, &slot, "key", 40)?;
+    if !valid_item_id(&s.key) {
         return refuse(format!(
-            "The setting key \"{key}\" should be letters, digits, - or _"
+            "The setting key \"{}\" should be letters, digits, - or _",
+            s.key
         ));
     }
-    let s = Fields {
-        map: s.map,
-        what: format!("The setting \"{key}\""),
-    };
-    let kind = s.required("type", 10)?;
-    let default = value.get("default").cloned().unwrap_or(Value::Null);
-    let mut options = Vec::new();
+    let what = format!("The setting \"{}\"", s.key);
+    req_str(&mut s.kind, &what, "type", 10)?;
+    req_str(&mut s.title, &what, "title", 60)?;
+    clean_opt(&mut s.description, &what, "description", 300)?;
 
-    let default = match kind.as_str() {
-        "text" => match default {
+    if s.kind != "choice" {
+        s.options.clear();
+    }
+    s.default = match s.kind.as_str() {
+        "text" => match s.default.take() {
             Value::Null => Value::String(String::new()),
-            Value::String(text) if text.chars().count() <= 4096 => Value::String(text),
-            _ => return refuse(format!("{}'s default isn't text", s.what)),
+            Value::String(t) if t.chars().count() <= 4096 => Value::String(t),
+            _ => return refuse(format!("{what}'s default isn't text")),
         },
         "secret" => {
-            if !default.is_null() {
-                return refuse(format!(
-                    "{} is a secret, so it can't have a default",
-                    s.what
-                ));
+            if !s.default.is_null() {
+                return refuse(format!("{what} is a secret, so it can't have a default"));
             }
             Value::Null
         }
-        "toggle" => match default {
+        "toggle" => match s.default.take() {
             Value::Null => Value::Bool(false),
             Value::Bool(on) => Value::Bool(on),
-            _ => return refuse(format!("{}'s default isn't true or false", s.what)),
+            _ => return refuse(format!("{what}'s default isn't true or false")),
         },
         "choice" => {
-            for (i, option) in s.list("options", MAX_ITEMS)?.iter().enumerate() {
-                let o = Fields::new(option, format!("{}'s option {}", s.what, i + 1))?;
-                o.only(&["value", "title"])?;
-                options.push(SettingOption {
-                    value: o.required("value", 100)?,
-                    title: o.required("title", 60)?,
-                });
+            check_len(&s.options, &what, "options", MAX_ITEMS)?;
+            for (i, o) in s.options.iter_mut().enumerate() {
+                let ow = format!("{what}'s option {}", i + 1);
+                req_str(&mut o.value, &ow, "value", 100)?;
+                req_str(&mut o.title, &ow, "title", 60)?;
             }
-            if options.is_empty() {
-                return refuse(format!("{} is a choice with no options", s.what));
+            if s.options.is_empty() {
+                return refuse(format!("{what} is a choice with no options"));
             }
-            unique(options.iter().map(|o| &o.value), "options")?;
-            match default {
-                Value::Null => Value::String(options[0].value.clone()),
-                Value::String(choice) if options.iter().any(|o| o.value == choice) => {
-                    Value::String(choice)
-                }
-                _ => return refuse(format!("{}'s default isn't one of its options", s.what)),
+            unique(s.options.iter().map(|o| &o.value), "options")?;
+            match s.default.take() {
+                Value::Null => Value::String(s.options[0].value.clone()),
+                Value::String(c) if s.options.iter().any(|o| o.value == c) => Value::String(c),
+                _ => return refuse(format!("{what}'s default isn't one of its options")),
             }
         }
         other => {
             return refuse(format!(
-                "{}'s type \"{other}\" should be text, secret, toggle or choice",
-                s.what
+                "{what}'s type \"{other}\" should be text, secret, toggle or choice"
             ));
         }
     };
-
-    Ok(Setting {
-        title: s.required("title", 60)?,
-        description: s.text("description", 300)?,
-        key,
-        kind,
-        default,
-        options,
-    })
+    Ok(())
 }
 
-fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
-    let c = Fields::new(value, "contributes")?;
-    c.only(&[
-        "commands",
-        "toolbar",
-        "tabMenu",
-        "sidebarViews",
-        "liveSources",
-        "themes",
-    ])?;
-    let mut out = Contributes::default();
-
-    for (i, command) in c.list("commands", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(command, format!("Command {}", i + 1))?;
-        f.only(&["id", "title", "icon", "keywords", "needs"])?;
-        let mut keywords = Vec::new();
-        for keyword in f.list("keywords", MAX_KEYWORDS)? {
-            match keyword.as_str().map(str::trim) {
-                Some(k) if !k.is_empty() && k.chars().count() <= 40 => keywords.push(k.to_owned()),
-                _ => return refuse(format!("{}'s keywords should be short text", f.what)),
+fn check_contributes(c: &mut Contributes) -> Result<(), Refusal> {
+    check_len(&c.commands, "contributes", "commands", MAX_ITEMS)?;
+    for (i, cmd) in c.commands.iter_mut().enumerate() {
+        let w = format!("Command {}", i + 1);
+        check_len(&cmd.keywords, &w, "keywords", MAX_KEYWORDS)?;
+        for kw in &mut cmd.keywords {
+            let k = kw.trim();
+            if k.is_empty() || k.chars().count() > 40 {
+                return refuse(format!("{w}'s keywords should be short text"));
             }
+            *kw = k.to_owned();
         }
-        let page = match f.text("needs", 10)?.as_deref() {
-            None => false,
-            Some("page") => true,
-            Some(other) => {
-                return refuse(format!("{}'s needs \"{other}\" should be \"page\"", f.what));
-            }
-        };
-        out.commands.push(Command {
-            id: f.id()?,
-            title: f.required("title", 60)?,
-            icon: f.icon("puzzlepiece.extension")?,
-            keywords,
-            page,
-        });
+        check_id(&mut cmd.id, &w)?;
+        req_str(&mut cmd.title, &w, "title", 60)?;
+        check_icon(&mut cmd.icon, &w, "puzzlepiece.extension")?;
     }
-    unique(out.commands.iter().map(|c| &c.id), "commands")?;
-    let command = |id: &Option<String>, what: &str| -> Result<(), Refusal> {
-        match id {
-            Some(id) if !out.commands.iter().any(|c| &c.id == id) => refuse(format!(
-                "{what} runs the command \"{id}\", which the plugin doesn't add"
-            )),
-            _ => Ok(()),
-        }
+    unique(c.commands.iter().map(|x| &x.id), "commands")?;
+    let has_cmd = |id: &str, w: &str| {
+        c.commands
+            .iter()
+            .any(|x| x.id == id)
+            .then_some(())
+            .ok_or_else(|| {
+                Refusal(format!(
+                    "{w} runs the command \"{id}\", which the plugin doesn't add"
+                ))
+            })
     };
 
-    for (i, view) in c.list("sidebarViews", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(view, format!("Sidebar view {}", i + 1))?;
-        f.only(&["id", "title", "icon"])?;
-        out.sidebar_views.push(SidebarView {
-            id: f.id()?,
-            title: f.required("title", 60)?,
-            icon: f.icon("sidebar.right")?,
-        });
+    check_len(&c.sidebar_views, "contributes", "sidebarViews", MAX_ITEMS)?;
+    for (i, v) in c.sidebar_views.iter_mut().enumerate() {
+        let w = format!("Sidebar view {}", i + 1);
+        check_id(&mut v.id, &w)?;
+        req_str(&mut v.title, &w, "title", 60)?;
+        check_icon(&mut v.icon, &w, "sidebar.right")?;
     }
-    unique(out.sidebar_views.iter().map(|v| &v.id), "sidebar views")?;
+    unique(c.sidebar_views.iter().map(|v| &v.id), "sidebar views")?;
 
-    let mut toolbar = Vec::new();
-    for (i, button) in c.list("toolbar", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(button, format!("Toolbar button {}", i + 1))?;
-        f.only(&["id", "title", "icon", "command", "view"])?;
-        let (cmd, view) = (f.text("command", 40)?, f.text("view", 40)?);
-        if cmd.is_some() == view.is_some() {
-            return refuse(format!("{} needs a command or a view, not both", f.what));
+    check_len(&c.toolbar, "contributes", "toolbar", MAX_ITEMS)?;
+    for (i, b) in c.toolbar.iter_mut().enumerate() {
+        let w = format!("Toolbar button {}", i + 1);
+        clean_opt(&mut b.command, &w, "command", 40)?;
+        clean_opt(&mut b.view, &w, "view", 40)?;
+        if b.command.is_some() == b.view.is_some() {
+            return refuse(format!("{w} needs a command or a view, not both"));
         }
-        command(&cmd, &f.what)?;
-        if let Some(view) = &view
-            && !out.sidebar_views.iter().any(|v| &v.id == view)
+        if let Some(cmd) = &b.command {
+            has_cmd(cmd, &w)?;
+        }
+        if let Some(view) = &b.view
+            && !c.sidebar_views.iter().any(|v| &v.id == view)
         {
             return refuse(format!(
-                "{} opens the view \"{view}\", which the plugin doesn't add",
-                f.what
+                "{w} opens the view \"{view}\", which the plugin doesn't add"
             ));
         }
-        toolbar.push(ToolbarButton {
-            id: f.id()?,
-            title: f.required("title", 60)?,
-            icon: f.icon("puzzlepiece.extension")?,
-            command: cmd,
-            view,
-        });
+        check_id(&mut b.id, &w)?;
+        req_str(&mut b.title, &w, "title", 60)?;
+        check_icon(&mut b.icon, &w, "puzzlepiece.extension")?;
     }
-    unique(toolbar.iter().map(|b| &b.id), "toolbar buttons")?;
+    unique(c.toolbar.iter().map(|b| &b.id), "toolbar buttons")?;
 
-    let mut tab_menu = Vec::new();
-    for (i, item) in c.list("tabMenu", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(item, format!("Tab menu item {}", i + 1))?;
-        f.only(&["id", "title", "command"])?;
-        let cmd = f.required("command", 40)?;
-        command(&Some(cmd.clone()), &f.what)?;
-        tab_menu.push(MenuItem {
-            id: f.id()?,
-            title: f.required("title", 60)?,
-            command: cmd,
-        });
+    check_len(&c.tab_menu, "contributes", "tabMenu", MAX_ITEMS)?;
+    for (i, m) in c.tab_menu.iter_mut().enumerate() {
+        let w = format!("Tab menu item {}", i + 1);
+        req_str(&mut m.command, &w, "command", 40)?;
+        has_cmd(&m.command, &w)?;
+        check_id(&mut m.id, &w)?;
+        req_str(&mut m.title, &w, "title", 60)?;
     }
-    unique(tab_menu.iter().map(|m| &m.id), "tab menu items")?;
+    unique(c.tab_menu.iter().map(|m| &m.id), "tab menu items")?;
 
-    for (i, source) in c.list("liveSources", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(source, format!("Live source {}", i + 1))?;
-        f.only(&["id", "name", "kind", "site"])?;
-        let kind = f.required("kind", 20)?;
-        if kind != "pullRequests" && kind != "documents" {
-            return refuse(format!(
-                "{}'s kind should be pullRequests or documents",
-                f.what
-            ));
+    check_len(&c.live_sources, "contributes", "liveSources", MAX_ITEMS)?;
+    for (i, s) in c.live_sources.iter_mut().enumerate() {
+        let w = format!("Live source {}", i + 1);
+        req_str(&mut s.kind, &w, "kind", 20)?;
+        if !matches!(s.kind.as_str(), "pullRequests" | "documents") {
+            return refuse(format!("{w}'s kind should be pullRequests or documents"));
         }
-        let site = f.text("site", 200)?;
-        if let Some(site) = &site
-            && host_pattern(site).is_none_or(|p| p.contains('*'))
-        {
-            return refuse(format!(
-                "{}'s site should look like https://example.com",
-                f.what
-            ));
+        clean_opt(&mut s.site, &w, "site", 200)?;
+        if let Some(site) = &mut s.site {
+            *site = host_pattern(site)
+                .filter(|p| !p.contains('*'))
+                .ok_or_else(|| {
+                    Refusal(format!("{w}'s site should look like https://example.com"))
+                })?;
         }
-        out.live_sources.push(LiveSource {
-            id: f.id()?,
-            name: f.required("name", 60)?,
-            kind,
-            site: site.and_then(|s| host_pattern(&s)),
-        });
+        check_id(&mut s.id, &w)?;
+        req_str(&mut s.name, &w, "name", 60)?;
     }
-    unique(out.live_sources.iter().map(|s| &s.id), "live sources")?;
+    unique(c.live_sources.iter().map(|s| &s.id), "live sources")?;
 
-    for (i, theme) in c.list("themes", MAX_ITEMS)?.iter().enumerate() {
-        let f = Fields::new(theme, format!("Theme {}", i + 1))?;
-        f.only(&["id", "name", "colors"])?;
-        let mut colors = Vec::new();
-        for color in f.list("colors", MAX_THEME_COLORS)? {
-            match color.as_str() {
-                Some(c) if valid_color(c) => colors.push(c.to_ascii_uppercase()),
-                _ => return refuse(format!("{}'s colours should look like #3A6073", f.what)),
+    check_len(&c.themes, "contributes", "themes", MAX_ITEMS)?;
+    for (i, t) in c.themes.iter_mut().enumerate() {
+        let w = format!("Theme {}", i + 1);
+        check_len(&t.colors, &w, "colors", MAX_THEME_COLORS)?;
+        if t.colors.is_empty() {
+            return refuse(format!("{w} has no colours"));
+        }
+        for color in &mut t.colors {
+            if !valid_color(color) {
+                return refuse(format!("{w}'s colours should look like #3A6073"));
             }
+            color.make_ascii_uppercase();
         }
-        if colors.is_empty() {
-            return refuse(format!("{} has no colours", f.what));
-        }
-        out.themes.push(Theme {
-            id: f.id()?,
-            name: f.required("name", 60)?,
-            colors,
-        });
+        check_id(&mut t.id, &w)?;
+        req_str(&mut t.name, &w, "name", 60)?;
     }
-    unique(out.themes.iter().map(|t| &t.id), "themes")?;
-
-    out.toolbar = toolbar;
-    out.tab_menu = tab_menu;
-    Ok(out)
+    unique(c.themes.iter().map(|t| &t.id), "themes")
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ mod tint;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use bay_state::Browser;
 use bay_state::model::Space;
@@ -30,60 +31,89 @@ pub enum LightPalette {
     Colors(Vec<String>),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Theme {
-    pub dark: bool,
-    pub grain: f64,
-    pub card: String,
-    pub card_edge: String,
-    pub divider: String,
-    pub text_primary: String,
-    pub text_tab: String,
-    pub text_secondary: String,
-    pub text_tertiary: String,
-    pub icon: String,
-    pub icon_disabled: String,
-    pub tab_hover: String,
-    pub tab_pressed: String,
-    pub tab_selected: String,
-    pub tab_selected_text: String,
-    pub tab_selected_border: [String; 2],
-    pub tab_selected_shadow: String,
-    pub tab_selected_shadow_radius: f64,
-    pub pinned_resting: String,
-    pub pinned_resting_stroke: String,
-    pub pinned_selected_fill: String,
-    pub pinned_selected_rim: String,
-    pub pinned_selected_outline: String,
-    pub toolbar_hover: String,
-    pub toolbar_pressed: String,
-    pub url_pill: String,
-    pub panel: String,
-    pub panel_border: String,
-    pub panel_shadow_opacity: f64,
-    pub row_selected: String,
-    pub row_hover: String,
-    pub selection: String,
-    pub placeholder: String,
-    pub chip_border: String,
-    pub chip_text: String,
-    pub go_button: String,
-    pub go_button_text: String,
-    pub send_idle: String,
-    pub ntp_bar: String,
-    pub ntp_bar_solid: String,
-    pub ntp_bar_border: String,
-    pub light_intensity: f64,
-    pub accent: String,
-    pub light_palette: Option<LightPalette>,
-    pub edge_light: String,
-    pub backdrop: BackdropTint,
-    /// What a solid window shows, or a glass one when inactive.
-    pub window_tint: [String; 2],
-    /// Glass (Appearance › Window): the desktop shows through the window.
-    pub glass: bool,
-    pub power_up_color: Option<String>,
+macro_rules! define_theme {
+    (
+        strings { $($s_field:ident: ($s_dark:expr, $s_light:expr),)* }
+        extra { $( $(#[$meta:meta])* $e_field:ident: $e_ty:ty = $e_val:expr, )* }
+    ) => {
+        #[derive(Clone, Debug, PartialEq, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct Theme {
+            pub dark: bool,
+            $(pub $s_field: String,)*
+            $($(#[$meta])* pub $e_field: $e_ty,)*
+        }
+
+        fn base(dark: bool) -> Theme {
+            let p = |d: &str, l: &str| (if dark { d } else { l }).to_owned();
+            Theme {
+                dark,
+                $($s_field: p($s_dark, $s_light),)*
+                $($e_field: ($e_val)(dark),)*
+            }
+        }
+    };
+}
+
+define_theme! {
+    strings {
+        card: ("rgba(18,18,18,0.5)", "rgba(255,255,255,0.7)"),
+        card_edge: ("rgba(0,0,0,0.35)", "rgba(0,0,0,0.08)"),
+        divider: ("rgba(255,255,255,0.08)", "rgba(0,0,0,0.08)"),
+        text_primary: ("#FFFFFF", "#000000"),
+        text_tab: ("#FFFFFFC7", "#000000AD"),
+        text_secondary: ("#FFFFFF80", "#00000080"),
+        text_tertiary: ("#FFFFFF59", "#00000059"),
+        icon: ("#F7F5FFC6", "#000000C6"),
+        icon_disabled: ("#F7F5FF4D", "#0000004D"),
+        tab_hover: ("rgba(255,255,255,0.16)", "rgba(255,255,255,0.55)"),
+        tab_pressed: ("rgba(255,255,255,0.31)", "rgba(255,255,255,0.7)"),
+        tab_selected: ("rgba(18,18,18,0.5)", "rgba(255,255,255,0.7)"),
+        tab_selected_text: ("#FFFFFF", "#000000"),
+        tab_selected_shadow: ("rgba(0,0,0,0)", "rgba(0,0,0,0)"),
+        pinned_resting: ("rgba(255,255,255,0.1)", "rgba(0,0,0,0.05)"),
+        pinned_resting_stroke: ("rgba(255,255,255,0.14)", "rgba(0,0,0,0.18)"),
+        pinned_selected_fill: ("rgba(255,255,255,0.25)", "rgba(255,255,255,0.7)"),
+        pinned_selected_rim: ("rgba(0,0,0,0.85)", "rgba(0,0,0,0.12)"),
+        pinned_selected_outline: ("rgba(255,255,255,0.2)", "rgba(255,255,255,0.98)"),
+        toolbar_hover: ("rgba(255,255,255,0.1)", "rgba(0,0,0,0.06)"),
+        toolbar_pressed: ("rgba(255,255,255,0.18)", "rgba(0,0,0,0.1)"),
+        url_pill: ("rgba(255,255,255,0.07)", "rgba(0,0,0,0.05)"),
+        panel: ("#2A2A2A", "#FFFFFF"),
+        panel_border: ("rgba(255,255,255,0.1)", "rgba(0,0,0,0.1)"),
+        row_selected: ("rgba(255,255,255,0.22)", "rgba(15,24,44,0.08)"),
+        row_hover: ("rgba(255,255,255,0.07)", "rgba(15,24,44,0.05)"),
+        selection: ("rgba(120,125,134,0.7)", "rgba(120,125,134,0.4)"),
+        placeholder: ("#FFFFFF87", "#00000066"),
+        chip_border: ("rgba(255,255,255,0.15)", "rgba(0,0,0,0.12)"),
+        chip_text: ("#FFFFFF99", "#00000099"),
+        go_button: ("#DCCBD8", "#0F182C"),
+        go_button_text: ("#1A1418", "#FFFFFF"),
+        send_idle: ("rgba(255,255,255,0.08)", "rgba(0,0,0,0.06)"),
+        ntp_bar: ("rgba(24,24,24,0.8)", "rgba(255,255,255,0.85)"),
+        ntp_bar_solid: ("#2D2D2D", "#FEFFFF"),
+        ntp_bar_border: ("rgba(120,125,134,0.32)", "rgba(0,0,0,0.07)"),
+        accent: ("#4A77D4", "#6395FC"),
+        edge_light: ("", ""),
+    }
+    extra {
+        grain: f64 = |d| if d { 0.09 } else { 0.05 },
+        tab_selected_border: [String; 2] = |d| if d {
+            ["rgba(255,255,255,0.15)".into(), "rgba(255,255,255,0.15)".into()]
+        } else {
+            ["rgba(255,255,255,0.98)".into(), "rgba(0,0,0,0.06)".into()]
+        },
+        tab_selected_shadow_radius: f64 = |_| 0.0,
+        panel_shadow_opacity: f64 = |d| if d { 0.5 } else { 0.18 },
+        light_intensity: f64 = |d| if d { 4.0 } else { 0.5 },
+        light_palette: Option<LightPalette> = |_| None,
+        backdrop: BackdropTint = |_| backdrop_tint("#000000", true),
+        /// What a solid window shows, or a glass one when inactive.
+        window_tint: [String; 2] = |_| [String::new(), String::new()],
+        /// Glass (Appearance › Window): the desktop shows through the window.
+        glass: bool = |_| false,
+        power_up_color: Option<String> = |_| None,
+    }
 }
 
 impl Theme {
@@ -97,17 +127,17 @@ impl Theme {
             let (Some(a), Some(b)) = (parse_color(from), parse_color(to)) else {
                 return from.to_owned();
             };
-            let mix = |a: f32, b: f32| {
+            let ch = |a: f32, b: f32| {
                 ((f64::from(a) + f64::from(b - a) * weight) * 255.)
                     .round()
                     .clamp(0., 255.) as u8
             };
             format!(
                 "#{:02X}{:02X}{:02X}{:02X}",
-                mix(a.r, b.r),
-                mix(a.g, b.g),
-                mix(a.b, b.b),
-                mix(a.a, b.a)
+                ch(a.r, b.r),
+                ch(a.g, b.g),
+                ch(a.b, b.b),
+                ch(a.a, b.a)
             )
         };
         for (from, to) in self.window_tint.iter_mut().zip(&other.window_tint) {
@@ -118,119 +148,6 @@ impl Theme {
         self.backdrop.tint_lightness +=
             (other.backdrop.tint_lightness - self.backdrop.tint_lightness) * weight;
         self.grain += (other.grain - self.grain) * weight;
-    }
-}
-
-fn s(v: &str) -> String {
-    v.to_owned()
-}
-
-fn base(dark: bool) -> Theme {
-    let empty_tint = backdrop_tint("#000000", true);
-    if dark {
-        Theme {
-            dark: true,
-            grain: 0.09,
-            card: s("rgba(18,18,18,0.5)"),
-            card_edge: s("rgba(0,0,0,0.35)"),
-            divider: s("rgba(255,255,255,0.08)"),
-            text_primary: s("#FFFFFF"),
-            text_tab: s("#FFFFFFC7"),
-            text_secondary: s("#FFFFFF80"),
-            text_tertiary: s("#FFFFFF59"),
-            icon: s("#F7F5FFC6"),
-            icon_disabled: s("#F7F5FF4D"),
-            tab_hover: s("rgba(255,255,255,0.16)"),
-            tab_pressed: s("rgba(255,255,255,0.31)"),
-            tab_selected: s("rgba(18,18,18,0.5)"),
-            tab_selected_text: s("#FFFFFF"),
-            tab_selected_border: [s("rgba(255,255,255,0.15)"), s("rgba(255,255,255,0.15)")],
-            tab_selected_shadow: s("rgba(0,0,0,0)"),
-            tab_selected_shadow_radius: 0.0,
-            pinned_resting: s("rgba(255,255,255,0.1)"),
-            pinned_resting_stroke: s("rgba(255,255,255,0.14)"),
-            pinned_selected_fill: s("rgba(255,255,255,0.25)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.85)"),
-            pinned_selected_outline: s("rgba(255,255,255,0.2)"),
-            toolbar_hover: s("rgba(255,255,255,0.1)"),
-            toolbar_pressed: s("rgba(255,255,255,0.18)"),
-            url_pill: s("rgba(255,255,255,0.07)"),
-            panel: s("#2A2A2A"),
-            panel_border: s("rgba(255,255,255,0.1)"),
-            panel_shadow_opacity: 0.5,
-            row_selected: s("rgba(255,255,255,0.22)"),
-            row_hover: s("rgba(255,255,255,0.07)"),
-            selection: s("rgba(120,125,134,0.7)"),
-            placeholder: s("#FFFFFF87"),
-            chip_border: s("rgba(255,255,255,0.15)"),
-            chip_text: s("#FFFFFF99"),
-            go_button: s("#DCCBD8"),
-            go_button_text: s("#1A1418"),
-            send_idle: s("rgba(255,255,255,0.08)"),
-            ntp_bar: s("rgba(24,24,24,0.8)"),
-            ntp_bar_solid: s("#2D2D2D"),
-            ntp_bar_border: s("rgba(120,125,134,0.32)"),
-            light_intensity: 4.0,
-            accent: s("#4A77D4"),
-            light_palette: None,
-            edge_light: String::new(),
-            window_tint: [String::new(), String::new()],
-            backdrop: empty_tint,
-            glass: false,
-            power_up_color: None,
-        }
-    } else {
-        Theme {
-            dark: false,
-            grain: 0.05,
-            card: s("rgba(255,255,255,0.7)"),
-            card_edge: s("rgba(0,0,0,0.08)"),
-            divider: s("rgba(0,0,0,0.08)"),
-            text_primary: s("#000000"),
-            text_tab: s("#000000AD"),
-            text_secondary: s("#00000080"),
-            text_tertiary: s("#00000059"),
-            icon: s("#000000C6"),
-            icon_disabled: s("#0000004D"),
-            tab_hover: s("rgba(255,255,255,0.55)"),
-            tab_pressed: s("rgba(255,255,255,0.7)"),
-            tab_selected: s("rgba(255,255,255,0.7)"),
-            tab_selected_text: s("#000000"),
-            tab_selected_border: [s("rgba(255,255,255,0.98)"), s("rgba(0,0,0,0.06)")],
-            tab_selected_shadow: s("rgba(0,0,0,0)"),
-            tab_selected_shadow_radius: 0.0,
-            pinned_resting: s("rgba(0,0,0,0.05)"),
-            pinned_resting_stroke: s("rgba(0,0,0,0.18)"),
-            pinned_selected_fill: s("rgba(255,255,255,0.7)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.12)"),
-            pinned_selected_outline: s("rgba(255,255,255,0.98)"),
-            toolbar_hover: s("rgba(0,0,0,0.06)"),
-            toolbar_pressed: s("rgba(0,0,0,0.1)"),
-            url_pill: s("rgba(0,0,0,0.05)"),
-            panel: s("#FFFFFF"),
-            panel_border: s("rgba(0,0,0,0.1)"),
-            panel_shadow_opacity: 0.18,
-            row_selected: s("rgba(15,24,44,0.08)"),
-            row_hover: s("rgba(15,24,44,0.05)"),
-            selection: s("rgba(120,125,134,0.4)"),
-            placeholder: s("#00000066"),
-            chip_border: s("rgba(0,0,0,0.12)"),
-            chip_text: s("#00000099"),
-            go_button: s("#0F182C"),
-            go_button_text: s("#FFFFFF"),
-            send_idle: s("rgba(0,0,0,0.06)"),
-            ntp_bar: s("rgba(255,255,255,0.85)"),
-            ntp_bar_solid: s("#FEFFFF"),
-            ntp_bar_border: s("rgba(0,0,0,0.07)"),
-            light_intensity: 0.5,
-            accent: s("#6395FC"),
-            light_palette: None,
-            edge_light: String::new(),
-            window_tint: [String::new(), String::new()],
-            backdrop: empty_tint,
-            glass: false,
-            power_up_color: None,
-        }
     }
 }
 
@@ -246,33 +163,35 @@ pub struct SpaceColorSpec {
     pub own: Option<[(Option<&'static str>, &'static str); 2]>,
 }
 
+const EMPTY_SPEC: SpaceColorSpec = SpaceColorSpec {
+    name: "",
+    swatch: "",
+    palette: None,
+    power_up: None,
+    tint: None,
+    action: None,
+    own: None,
+};
+
 /// The preset colours, plum first (the fallback).
 pub fn space_color(color: &str) -> SpaceColorSpec {
-    let plain = |name, swatch, palette| SpaceColorSpec {
-        name,
-        swatch,
-        palette: Some(palette),
-        power_up: None,
-        tint: None,
-        action: None,
-        own: None,
-    };
+    if let Some(&(id, name, swatch)) = look::SPACE_COLORS[..7]
+        .iter()
+        .find(|(id, _, _)| *id == color)
+    {
+        return SpaceColorSpec {
+            name,
+            swatch,
+            palette: Some(id),
+            ..EMPTY_SPEC
+        };
+    }
     match color {
-        "blue" => plain("Blue", "#4691C3", "blue"),
-        "purple" => plain("Purple", "#7873AF", "purple"),
-        "pink" => plain("Pink", "#D37B8B", "pink"),
-        "red" => plain("Red", "#C1575C", "red"),
-        "orange" => plain("Orange", "#D87249", "orange"),
-        "yellow" => plain("Yellow", "#E3AC38", "yellow"),
-        "green" => plain("Green", "#3EB489", "green"),
         "neutral" => SpaceColorSpec {
             name: "Neutral",
             swatch: "#8E8E93",
-            palette: None,
-            power_up: None,
-            tint: None,
-            action: None,
             own: Some([(None, "#FFFFFF40"), (None, "#00000026")]),
+            ..EMPTY_SPEC
         },
         // Dia: plum band #B5556B, tint #B25B6B, name #DD899B.
         _ => SpaceColorSpec {
@@ -291,11 +210,8 @@ const INCOGNITO_TINT: &str = "#3A3A3C";
 
 fn mix(a: &str, b: &str, t: f64) -> String {
     let (a, b) = (tint::rgb(a), tint::rgb(b));
-    let out = [0, 1, 2].map(|i| tint::round(a[i] + (b[i] - a[i]) * t));
-    format!(
-        "#{:02X}{:02X}{:02X}",
-        out[0] as u8, out[1] as u8, out[2] as u8
-    )
+    let out = [0, 1, 2].map(|i| tint::round(a[i] + (b[i] - a[i]) * t) as u8);
+    format!("#{:02X}{:02X}{:02X}", out[0], out[1], out[2])
 }
 
 /// A space's name colour in its preset colour, readable in the appearance.
@@ -309,17 +225,11 @@ pub fn profile_name_color(color: &str, dark: bool) -> String {
     }
 }
 
-fn profile_theme(color: &str, dark: bool) -> (Option<LightPalette>, String) {
-    let spec = space_color(color);
-    if let Some(own) = spec.own {
-        let (palette, edge) = own[usize::from(!dark)];
-        return (palette.map(LightPalette::Preset), edge.to_owned());
-    }
-    let palette = spec.palette.map(LightPalette::Preset);
+fn edge_light_for(swatch: &str, dark: bool) -> String {
     if dark {
-        (palette, format!("{}80", mix(spec.swatch, "#FFFFFF", 0.5)))
+        format!("{}80", mix(swatch, "#FFFFFF", 0.5))
     } else {
-        (palette, format!("{}66", spec.swatch))
+        format!("{swatch}66")
     }
 }
 
@@ -341,20 +251,17 @@ fn fixed(n: f64) -> String {
 pub fn space_theme_key(space: Option<&Space>, dark: bool, glass: bool) -> String {
     let fallback = bay_state::store::default_space();
     let space = space.unwrap_or(&fallback);
-    let mode = format!(
-        "{}{}",
-        if dark { "dark" } else { "light" },
-        if glass { GLASS } else { "" }
-    );
+    let mode = if dark { "dark" } else { "light" };
+    let suffix = if glass { GLASS } else { "" };
     match space
         .theme
         .as_ref()
         .and_then(Option::as_ref)
         .filter(|t| !t.colors.is_empty())
     {
-        None => format!("{}:{mode}", space.color),
+        None => format!("{}:{mode}{suffix}", space.color),
         Some(t) => format!(
-            "{CUSTOM}{}|{}|{}:{mode}",
+            "{CUSTOM}{}|{}|{}:{mode}{suffix}",
             t.colors.join(","),
             fixed(t.intensity.0),
             fixed(t.grain.0)
@@ -367,11 +274,17 @@ pub fn custom_grain(dial: f64) -> f64 {
     dial * 0.12
 }
 
-fn custom_theme(key: &str) -> Theme {
+fn split_key(key: &str) -> (&str, bool, bool) {
     let mut parts = key.split(':');
-    let body = parts.next().unwrap_or_default();
-    let dark = parts.next() == Some("dark");
-    let solid = parts.next() != Some("glass");
+    (
+        parts.next().unwrap_or_default(),
+        parts.next() == Some("dark"),
+        parts.next() != Some("glass"),
+    )
+}
+
+fn custom_theme(key: &str) -> Theme {
+    let (body, dark, solid) = split_key(key);
     let fields: Vec<&str> = body.split('|').collect();
     let colors: Vec<String> = fields
         .get(1)
@@ -379,10 +292,14 @@ fn custom_theme(key: &str) -> Theme {
         .split(',')
         .map(str::to_owned)
         .collect();
-    let intensity: f64 = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let grain: f64 = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let num = |i: usize| {
+        fields
+            .get(i)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let (intensity, grain) = (num(2), num(3));
     let first = colors[0].clone();
-    let last = colors[colors.len() - 1].clone();
     // Intensity takes the tint from a whisper (0.08) to well past a preset's (0.36).
     let backdrop = BackdropTint {
         tint_alpha: 0.08 + 0.52 * intensity,
@@ -392,7 +309,7 @@ fn custom_theme(key: &str) -> Theme {
     let window_tint = if colors.len() > 1 {
         let bottom = opaque_tint(
             &BackdropTint {
-                tint_color: last,
+                tint_color: colors[colors.len() - 1].clone(),
                 ..backdrop.clone()
             },
             dark,
@@ -403,11 +320,7 @@ fn custom_theme(key: &str) -> Theme {
         top
     };
     Theme {
-        edge_light: if dark {
-            format!("{}80", mix(&first, "#FFFFFF", 0.5))
-        } else {
-            format!("{first}66")
-        },
+        edge_light: edge_light_for(&first, dark),
         light_palette: Some(LightPalette::Colors(colors)),
         backdrop,
         window_tint,
@@ -419,35 +332,40 @@ fn custom_theme(key: &str) -> Theme {
 }
 
 fn preset_theme(key: &str) -> Theme {
-    let mut parts = key.split(':');
-    let color = parts.next().unwrap_or_default();
-    let dark = parts.next() == Some("dark");
-    let solid = parts.next() != Some("glass");
+    let (color, dark, solid) = split_key(key);
     if color == "incognito" {
         let backdrop = backdrop_tint(INCOGNITO_TINT, true);
         return Theme {
-            light_palette: None,
-            edge_light: s("#FFFFFF33"),
+            edge_light: "#FFFFFF33".to_owned(),
             window_tint: opaque_tint(&backdrop, true, solid),
             backdrop,
             glass: !solid,
-            power_up_color: None,
             ..base(true)
         };
     }
     let spec = space_color(color);
-    let (light_palette, edge_light) = profile_theme(color, dark);
-    // Dia: neutral band 0.502 at 0.65.
-    let power_up = if spec.palette.is_some() {
-        spec.power_up.unwrap_or(spec.swatch).to_owned()
-    } else {
-        s("#808080A6")
+    let (light_palette, edge_light) = match spec.own {
+        Some(own) => {
+            let (p, e) = own[usize::from(!dark)];
+            (p.map(LightPalette::Preset), e.to_owned())
+        }
+        None => (
+            spec.palette.map(LightPalette::Preset),
+            edge_light_for(spec.swatch, dark),
+        ),
     };
-    let tint = spec.tint.map_or_else(
-        || tint_for_hue(spec.swatch, spec.palette.is_none()),
-        str::to_owned,
-    );
-    let backdrop = backdrop_tint(&tint, spec.palette.is_none());
+    // Dia: neutral band 0.502 at 0.65.
+    let neutral = spec.palette.is_none();
+    let power_up = if neutral {
+        "#808080A6"
+    } else {
+        spec.power_up.unwrap_or(spec.swatch)
+    }
+    .to_owned();
+    let tint = spec
+        .tint
+        .map_or_else(|| tint_for_hue(spec.swatch, neutral), str::to_owned);
+    let backdrop = backdrop_tint(&tint, neutral);
     Theme {
         light_palette,
         edge_light,
@@ -468,14 +386,19 @@ fn contrasted(mut t: Theme) -> Theme {
         "rgba(0,0,0,0.5)"
     };
     t.grain = 0.0;
-    t.text_tab = s(ink);
-    t.text_secondary = format!("{ink}CC");
-    t.text_tertiary = format!("{ink}A6");
-    t.icon = s(ink);
-    t.icon_disabled = format!("{ink}80");
-    t.placeholder = format!("{ink}B3");
-    t.chip_text = format!("{ink}D9");
-    t.tab_selected_text = s(ink);
+    for (field, suffix) in [
+        (&mut t.text_tab, ""),
+        (&mut t.text_secondary, "CC"),
+        (&mut t.text_tertiary, "A6"),
+        (&mut t.icon, ""),
+        (&mut t.icon_disabled, "80"),
+        (&mut t.placeholder, "B3"),
+        (&mut t.chip_text, "D9"),
+        (&mut t.tab_selected_text, ""),
+        (&mut t.pinned_selected_outline, ""),
+    ] {
+        *field = format!("{ink}{suffix}");
+    }
     for field in [
         &mut t.divider,
         &mut t.card_edge,
@@ -484,37 +407,35 @@ fn contrasted(mut t: Theme) -> Theme {
         &mut t.ntp_bar_border,
         &mut t.pinned_resting_stroke,
     ] {
-        *field = s(edge);
+        *field = edge.to_owned();
     }
-    t.tab_selected_border = [s(ink), s(ink)];
-    t.pinned_selected_outline = s(ink);
+    t.tab_selected_border = [ink.to_owned(), ink.to_owned()];
     t
 }
 
 thread_local! {
-    static CACHE: RefCell<HashMap<String, std::rc::Rc<Theme>>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<String, Rc<Theme>>> = RefCell::new(HashMap::new());
 }
 
 /// The theme a key names, shared via `Rc` to avoid cloning 44 heap strings per frame.
-pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
+pub fn theme_for_rc(key: &str) -> Rc<Theme> {
     if let Some(t) = CACHE.with(|c| c.borrow().get(key).cloned()) {
         return t;
     }
     let theme = if let Some(own) = key.strip_suffix(CONTRAST) {
         contrasted(theme_for(own))
-    } else if let Some(at) = key.find(SITE) {
+    } else if let Some((base_key, page)) = key.split_once(SITE) {
         // A solid window filled with its page's colour, its space's theme in the look that reads on it.
-        let page = key[at + 1..].to_owned();
         Theme {
-            window_tint: [page.clone(), page],
-            ..theme_for(&key[..at])
+            window_tint: [page.to_owned(), page.to_owned()],
+            ..theme_for(base_key)
         }
     } else if key.starts_with(CUSTOM) {
         custom_theme(key)
     } else {
         preset_theme(key)
     };
-    let rc = std::rc::Rc::new(theme);
+    let rc = Rc::new(theme);
     CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         // Custom themes (the editor's drag) and page colours make many keys: keep the latest few.
@@ -546,11 +467,11 @@ fn site_color(b: &Browser, window_id: &str, space_id: &str) -> Option<String> {
     if b.tabs.get(&id).is_none_or(|t| t.url.is_empty()) {
         return None;
     }
-    let color = b.live.get(&id)?.theme_color.clone()?;
-    let ok = color.len() >= 7
-        && color.starts_with('#')
-        && color[1..7].chars().all(|c| c.is_ascii_hexdigit());
-    ok.then(|| color[..7].to_uppercase())
+    let color = b.live.get(&id)?.theme_color.as_deref()?;
+    let hex = color.strip_prefix('#').and_then(|s| s.get(..6))?;
+    hex.bytes()
+        .all(|c| c.is_ascii_hexdigit())
+        .then(|| format!("#{}", hex.to_ascii_uppercase()))
 }
 
 /// A window's theme key for a space (its own by default): a solid one takes its page's colour, glass its space's. A
@@ -562,14 +483,12 @@ pub fn theme_key(
     look: &LookInputs,
 ) -> String {
     let id = window_id
-        .map(str::to_owned)
-        .or_else(|| b.ui.focused_window_id.clone())
+        .or(b.ui.focused_window_id.as_deref())
         .unwrap_or_default();
-    let w = b.windows.get(&id);
+    let w = b.windows.get(id);
     let space_id = page
-        .map(str::to_owned)
-        .or_else(|| w.map(|w| w.space_id.clone()))
-        .unwrap_or_else(|| b.settings.default_space_id().to_owned());
+        .or_else(|| w.map(|w| w.space_id.as_str()))
+        .unwrap_or_else(|| b.settings.default_space_id());
     let glass = b.settings.value("windowMaterial").and_then(|v| v.as_str()) == Some("glass")
         && !look.contrast;
     let own = if w.is_some_and(|w| w.incognito) {
@@ -577,7 +496,7 @@ pub fn theme_key(
     } else {
         let mut space = b
             .spaces
-            .get(&space_id)
+            .get(space_id)
             .cloned()
             .unwrap_or_else(bay_state::store::default_space);
         if let Some((color, theme, follow)) = look
@@ -585,9 +504,7 @@ pub fn theme_key(
             .clone()
             .filter(|_| w.is_some_and(|w| w.space_id == space_id))
         {
-            space.color = color;
-            space.theme = Some(theme);
-            space.follow_site = follow;
+            (space.color, space.theme, space.follow_site) = (color, Some(theme), follow);
         }
         let has_theme = space
             .theme
@@ -596,7 +513,7 @@ pub fn theme_key(
             .is_some_and(|t| !t.colors.is_empty());
         let follow = space.follow_site.unwrap_or(!has_theme);
         let page_color = (w.is_some() && !glass && !look.contrast && follow)
-            .then(|| site_color(b, &id, &space_id))
+            .then(|| site_color(b, id, space_id))
             .flatten();
         if look.contrast
             && let Some(Some(t)) = space.theme.as_mut()

@@ -1,10 +1,10 @@
 //! The person's blocker settings (`settings.json`): on or off, the chosen lists, the lists they added by URL, and the
 //! sites it's paused on. They apply to every profile, private ones included.
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use crate::catalogue::{Catalogue, CatalogueList};
+use crate::fnv1a;
 use crate::hosts::{covers, host_of};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,18 +47,11 @@ impl CustomList {
         if host.is_empty() || url.chars().any(char::is_whitespace) {
             return None;
         }
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in url.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-        }
+        let hash = fnv1a(url.as_bytes());
         let title = title.trim();
         Some(Self {
             id: format!("{CUSTOM_PREFIX}{hash:016x}"),
-            title: if title.is_empty() {
-                host.to_owned()
-            } else {
-                title.to_owned()
-            },
+            title: if title.is_empty() { host } else { title }.to_owned(),
             url: url.to_owned(),
         })
     }
@@ -113,19 +106,37 @@ struct Saved<'a> {
     lists: &'a [String],
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawCustom {
+    url: String,
+    title: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SavedLoad {
+    enabled: Option<bool>,
+    lists: Option<Vec<String>>,
+    allowed_hosts: Vec<String>,
+    allowed_pages: Vec<String>,
+    custom_lists: Vec<RawCustom>,
+}
+
 fn add(values: &mut Vec<String>, value: String) {
     if !values.contains(&value) {
         values.push(value);
     }
 }
 
-fn strings(value: Option<&Value>) -> impl Iterator<Item = &str> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|text| !text.is_empty())
+fn dedup_hosts(raw: Vec<String>) -> Vec<String> {
+    let mut values = Vec::new();
+    for host in raw {
+        if !host.is_empty() {
+            add(&mut values, host.to_ascii_lowercase());
+        }
+    }
+    values
 }
 
 impl Settings {
@@ -133,51 +144,40 @@ impl Settings {
     /// the catalogue's default lists and the regional ones for `languages`. Saved lists the catalogue no longer has
     /// are dropped.
     pub fn load(saved: Option<&str>, catalogue: &Catalogue, languages: &[String]) -> Self {
-        let saved = saved
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .filter(Value::is_object);
-        let field = |key: &str| saved.as_ref().and_then(|saved| saved.get(key));
+        let saved: SavedLoad = saved
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
         let mut custom_lists: Vec<CustomList> = Vec::new();
-        for entry in field("customLists")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default();
-            if let Some(list) = CustomList::new(text("url"), text("title"))
+        for raw in saved.custom_lists {
+            if let Some(list) = CustomList::new(&raw.url, &raw.title)
                 && !custom_lists.iter().any(|known| known.id == list.id)
             {
                 custom_lists.push(list);
             }
         }
-        let catalogue = &with_custom(catalogue, &custom_lists);
-        let mut selected = Vec::new();
-        if field("lists").is_some_and(Value::is_array) {
-            for id in strings(field("lists")) {
-                if catalogue.list(id).is_some() {
-                    add(&mut selected, id.to_owned());
+        let catalogue = with_custom(catalogue, &custom_lists);
+        let selected = match saved.lists {
+            Some(ids) => {
+                let mut out = Vec::new();
+                for id in ids {
+                    if !id.is_empty() && catalogue.list(&id).is_some() {
+                        add(&mut out, id);
+                    }
                 }
+                out
             }
-        } else {
-            selected = catalogue
+            None => catalogue
                 .lists
                 .iter()
                 .filter(|list| list.on_by_default(languages))
                 .map(|list| list.id.clone())
-                .collect();
-        }
-        let hosts = |key: &str| {
-            let mut values = Vec::new();
-            for host in strings(field(key)) {
-                add(&mut values, host.to_ascii_lowercase());
-            }
-            values
+                .collect(),
         };
         Self {
-            enabled: field("enabled").and_then(Value::as_bool).unwrap_or(true),
+            enabled: saved.enabled.unwrap_or(true),
             selected,
-            allowed_hosts: hosts("allowedHosts"),
-            allowed_pages: hosts("allowedPages"),
+            allowed_hosts: dedup_hosts(saved.allowed_hosts),
+            allowed_pages: dedup_hosts(saved.allowed_pages),
             session_pages: Vec::new(),
             custom_lists,
         }

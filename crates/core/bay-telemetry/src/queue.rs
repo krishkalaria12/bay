@@ -1,6 +1,6 @@
 use crate::{Consent, MAX_DOC, MAX_EVENTS, MAX_LOGS, Saved, ids, sanitize};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 use std::{
     collections::HashSet,
     sync::atomic::{AtomicU64, Ordering},
@@ -27,6 +27,34 @@ struct QueuedEvent {
 struct Queue {
     version: u32,
     events: Vec<QueuedEvent>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OtlpRecord<'a> {
+    time_unix_nano: String,
+    severity_number: u8,
+    severity_text: &'static str,
+    body: OtlpStr<'a>,
+    attributes: Vec<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OtlpStr<'a> {
+    string_value: &'a str,
+}
+
+#[derive(Serialize)]
+enum OtlpVal<'a> {
+    #[serde(rename = "stringValue")]
+    Str(&'a str),
+    #[serde(rename = "boolValue")]
+    Bool(bool),
+    #[serde(rename = "intValue")]
+    Int(String),
+    #[serde(rename = "doubleValue")]
+    Double(&'a Number),
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -105,7 +133,7 @@ impl QueuedEvent {
         } else {
             (9, "INFO", self.event.as_str())
         };
-        json!({"timeUnixNano":format!("{}000000",self.timestamp),"severityNumber":severity,"severityText":level,"body":{"stringValue":body},"attributes":otlp_attributes(&attrs)})
+        log_record(self.timestamp, severity, level, body, &attrs)
     }
 }
 
@@ -120,12 +148,10 @@ impl Client {
             saved = Saved::default();
         }
         if saved.version < 2 {
-            saved.epoch = 0;
-            saved.version = 2;
+            (saved.epoch, saved.version) = (0, 2);
         }
         if !saved.install_id.as_deref().is_some_and(ids::valid) {
-            saved.sharing = false;
-            saved.install_id = None;
+            (saved.sharing, saved.install_id) = (false, None);
         }
         if !saved.sharing {
             saved.session_open = false;
@@ -141,9 +167,7 @@ impl Client {
         {
             saved.watch_report = None;
         }
-        let mut seen = HashSet::new();
-        let mut logs = 0;
-        let mut events = 0;
+        let (mut seen, mut logs, mut events) = (HashSet::new(), 0, 0);
         let queue = queue
             .filter(|s| s.len() <= MAX_DOC)
             .and_then(|s| serde_json::from_str::<Queue>(s).ok())
@@ -155,13 +179,13 @@ impl Client {
                         if !e.valid(&saved) || !seen.insert(e.uuid.clone()) {
                             return false;
                         }
-                        if e.event == "log" {
-                            logs += 1;
-                            logs <= MAX_LOGS
+                        let (n, cap) = if e.event == "log" {
+                            (&mut logs, MAX_LOGS)
                         } else {
-                            events += 1;
-                            events <= MAX_EVENTS
-                        }
+                            (&mut events, MAX_EVENTS)
+                        };
+                        *n += 1;
+                        *n <= cap
                     })
                     .take(MAX_EVENTS + MAX_LOGS)
                     .collect()
@@ -171,7 +195,7 @@ impl Client {
             saved,
             queue,
             scope: NEXT_SCOPE.fetch_add(1, Ordering::Relaxed),
-            local: vec![],
+            local: Vec::new(),
             generation: 0,
             busy: false,
             next_at: 0.,
@@ -270,8 +294,7 @@ impl Client {
             self.saved.install_id = Some(identity.clone());
         }
         self.rotate(&identity, now);
-        self.saved.sharing = on;
-        self.saved.session_open = on;
+        (self.saved.sharing, self.saved.session_open) = (on, on);
         if !on {
             self.saved.clear_watch();
         }
@@ -282,13 +305,11 @@ impl Client {
             return;
         }
         self.rotate(&id, now);
-        self.saved.install_id = Some(id);
-        self.saved.session_id = Some(session);
+        (self.saved.install_id, self.saved.session_id) = (Some(id), Some(session));
         self.local.clear();
         // A report reference would join the old identity to the new one.
         if self.saved.sharing_until.is_some() {
-            self.saved.sharing = false;
-            self.saved.session_open = false;
+            (self.saved.sharing, self.saved.session_open) = (false, false);
         }
         self.saved.clear_watch();
     }
@@ -318,13 +339,12 @@ impl Client {
         if self.sealed || (self.saved.watch_until.is_none() && self.saved.sharing_until.is_none()) {
             return None;
         }
-        let start = self.saved.watch_started_at.unwrap_or(f64::INFINITY);
         let elapsed = elapsed_ms
             .max(now - self.saved.watch_checked_at.unwrap_or(now))
             .max(0.);
         self.saved.watch_counted_ms += elapsed;
         self.saved.watch_checked_at = Some(now);
-        let reason = if now < start {
+        let reason = if now < self.saved.watch_started_at.unwrap_or(f64::INFINITY) {
             "clock"
         } else if now >= self.saved.watch_until.unwrap_or(0.)
             || self.saved.sharing_until.is_some_and(|t| now >= t)
@@ -353,9 +373,6 @@ impl Client {
         let Some(properties) = sanitize::clean_properties(name, &props) else {
             return false;
         };
-        let mut sent = self.saved.sharing
-            && self.saved.install_id.as_deref().is_some_and(ids::valid)
-            && self.saved.session_id.as_deref().is_some_and(ids::valid);
         let log = name == "log";
         let at_limit = self
             .queue
@@ -363,10 +380,11 @@ impl Client {
             .filter(|e| (e.event == "log") == log)
             .count()
             >= if log { MAX_LOGS } else { MAX_EVENTS };
-        if at_limit && self.busy {
-            sent = false;
-        }
-        let mut line = json!({"event":name,"timestamp":ids::utc(now).to_rfc3339(),"properties":properties,"sent":sent});
+        let sent = self.saved.sharing
+            && self.saved.install_id.as_deref().is_some_and(ids::valid)
+            && self.saved.session_id.as_deref().is_some_and(ids::valid)
+            && !(at_limit && self.busy);
+        let mut line = json!({"event": name, "timestamp": ids::utc(now).to_rfc3339(), "properties": properties, "sent": sent});
         if sent {
             line["distinct_id"] = json!(self.saved.install_id);
             line["$session_id"] = json!(self.saved.session_id);
@@ -387,9 +405,7 @@ impl Client {
             self.local.push(line);
         }
         if !sent {
-            if !self.saved.sharing {
-                self.dropped_while_off += 1;
-            }
+            self.dropped_while_off += u64::from(!self.saved.sharing);
             return false;
         }
         if at_limit && let Some(at) = self.queue.iter().position(|e| (e.event == "log") == log) {
@@ -417,6 +433,7 @@ impl Client {
     pub fn flush(&mut self, now: f64) {
         self.next_at = now;
     }
+
     pub fn prepare(&mut self, now: f64, resource: &Value) -> Option<Delivery> {
         let permit = self.consent()?;
         if self.busy || now < self.next_at || self.queue.is_empty() {
@@ -455,17 +472,12 @@ impl Client {
         self.stats.posts += 1;
         self.stats.bytes_posted += delivery.bytes;
         let success = (200..300).contains(&status);
-        if !success {
-            self.stats.failed_posts += 1;
-        }
+        self.stats.failed_posts += u64::from(!success);
         if success || status == 400 || (status == 413 && delivery.count == 1) {
             self.queue.drain(..delivery.count);
-            self.failures = 0;
-            self.batch = BATCH;
-            self.next_at = now + DELAY;
+            (self.failures, self.batch, self.next_at) = (0, BATCH, now + DELAY);
         } else if status == 413 {
-            self.batch = delivery.count.div_ceil(2);
-            self.next_at = now;
+            (self.batch, self.next_at) = (delivery.count.div_ceil(2), now);
         } else {
             self.next_at = now + (DELAY * 2f64.powi(self.failures.min(6) as i32)).min(1_800_000.);
             self.failures = self.failures.saturating_add(1);
@@ -473,20 +485,41 @@ impl Client {
     }
 
     pub fn documents(&self) -> (String, String) {
-        let state = if let Some(future) = &self.future {
-            // Preserve unknown fields and future format. Only an explicit opt-out may override newer consent.
-            let mut original: Value = serde_json::from_str(future).unwrap_or_default();
-            if !self.saved.sharing && original["sharing"] == true {
-                original["sharing"] = json!(false);
-                original.to_string()
-            } else {
-                future.clone()
+        let state = match &self.future {
+            Some(future) => {
+                // Preserve unknown fields and future format. Only an explicit opt-out may override newer consent.
+                let mut orig: Value = serde_json::from_str(future).unwrap_or_default();
+                if !self.saved.sharing && orig["sharing"] == true {
+                    orig["sharing"] = json!(false);
+                    orig.to_string()
+                } else {
+                    future.clone()
+                }
             }
-        } else {
-            serde_json::to_string(&self.saved).unwrap_or_default()
+            None => serde_json::to_string(&self.saved).unwrap_or_default(),
         };
-        (state, json!({"version":2,"events":self.queue}).to_string())
+        (
+            state,
+            json!({"version": 2, "events": self.queue}).to_string(),
+        )
     }
+}
+
+pub(crate) fn log_record(
+    ms: i64,
+    severity: u8,
+    level: &'static str,
+    body: &str,
+    attrs: &Value,
+) -> Value {
+    serde_json::to_value(OtlpRecord {
+        time_unix_nano: format!("{ms}000000"),
+        severity_number: severity,
+        severity_text: level,
+        body: OtlpStr { string_value: body },
+        attributes: otlp_attributes(attrs),
+    })
+    .unwrap_or_default()
 }
 
 pub(crate) fn envelope(resource: &Value, records: Vec<Value>) -> Value {
@@ -500,18 +533,18 @@ pub fn otlp_attributes(values: &Value) -> Vec<Value> {
         .flatten()
         .filter_map(|(key, value)| {
             let value = match value {
-                Value::String(text) => json!({"stringValue":text}),
-                Value::Bool(b) => json!({"boolValue":b}),
+                Value::String(text) => OtlpVal::Str(text),
+                Value::Bool(b) => OtlpVal::Bool(*b),
                 Value::Number(n)
                     if (n.is_u64() || n.is_i64())
                         && n.as_f64()?.abs() <= 9_007_199_254_740_991. =>
                 {
-                    json!({"intValue":n.to_string()})
+                    OtlpVal::Int(n.to_string())
                 }
-                Value::Number(n) => json!({"doubleValue":n}),
+                Value::Number(n) => OtlpVal::Double(n),
                 _ => return None,
             };
-            Some(json!({"key":key,"value":value}))
+            Some(json!({"key": key, "value": value}))
         })
         .collect()
 }

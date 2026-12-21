@@ -8,23 +8,25 @@ pub static REGISTRY: LazyLock<Value> = LazyLock::new(|| {
 });
 
 static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\d{1,10}(?:\.\d{1,10}){0,4}(?:[-+][a-z0-9.-]{1,24})?$")
-        .expect("version pattern")
+    Regex::new(r"(?i)^\d{1,10}(?:\.\d{1,10}){0,4}(?:[-+][a-z0-9.-]{1,24})?$").expect("version")
 });
 
 static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
-    (r"(?i)-----BEGIN [^-]*PRIVATE KEY-----.*|(?:password|passwd|token|secret|api[_-]?key)\s*[:=]\s*\S+|bearer\s+\S+|(?:gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_|xox[baprs]-|AKIA|ASIA)\S+|[\w+/=-]{40,}", "<token>"),
-    (r"(?i)(?:[a-z][\w+.-]*://|(?:about|data|blob|javascript|mailto|file|chrome|bay|devtools|view-source):)\S*", "<url>"),
-    (r"[^\s<>]+@[^\s<>]+", "<email>"),
-    (r"(?:[a-zA-Z]:[\\/]|[~/\\])\S*", "<path>"),
-    (r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "<id>"),
-    (r"(?i)(?:\d{1,3}\.){3}\d{1,3}|(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*", "<ip>"),
-    (r"(?i)\b[\w.-]+\.(?:pdf|png|jpeg|jpg|txt|json|zip|docx?|ips|mp4|html|rs|swift|js|csv)\b", "<file>"),
-    (r"(?i)\b(?:localhost|(?:[\w-]+\.)+[a-z]{2,})\b", "<host>"),
-    (r"(?i)[a-f0-9]{12,}", "<hex>"),
-    (r"\d{5,}", "<n>"),
-].into_iter().map(|(pat,label)| (Regex::new(pat).expect("sanitizer pattern"),label)).collect()
+        (r"(?i)-----BEGIN [^-]*PRIVATE KEY-----.*|(?:password|passwd|token|secret|api[_-]?key)\s*[:=]\s*\S+|bearer\s+\S+|(?:gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_|xox[baprs]-|AKIA|ASIA)\S+|[\w+/=-]{40,}", "<token>"),
+        (r"(?i)(?:[a-z][\w+.-]*://|(?:about|data|blob|javascript|mailto|file|chrome|bay|devtools|view-source):)\S*", "<url>"),
+        (r"[^\s<>]+@[^\s<>]+", "<email>"),
+        (r"(?:[a-zA-Z]:[\\/]|[~/\\])\S*", "<path>"),
+        (r"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "<id>"),
+        (r"(?i)(?:\d{1,3}\.){3}\d{1,3}|(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*", "<ip>"),
+        (r"(?i)\b[\w.-]+\.(?:pdf|png|jpeg|jpg|txt|json|zip|docx?|ips|mp4|html|rs|swift|js|csv)\b", "<file>"),
+        (r"(?i)\b(?:localhost|(?:[\w-]+\.)+[a-z]{2,})\b", "<host>"),
+        (r"(?i)[a-f0-9]{12,}", "<hex>"),
+        (r"\d{5,}", "<n>"),
+    ]
+    .into_iter()
+    .map(|(pat, label)| (Regex::new(pat).expect("sanitizer pattern"), label))
+    .collect()
 });
 
 pub fn scrub(value: &str, limit: usize) -> String {
@@ -57,25 +59,23 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
             continue;
         }
         let clean = match (rule, value) {
-            (Value::String(kind), Value::String(text))
-                if kind == "string" && key == "from_version" =>
-            {
-                if !VERSION.is_match(text) {
-                    continue;
-                }
-                value.clone()
-            }
-            (Value::Array(options), Value::String(_)) if options.contains(value) => value.clone(),
-            (Value::String(kind), Value::Bool(_)) if kind == "boolean" => value.clone(),
-            (Value::String(kind), Value::Number(n))
-                if kind == "number"
+            (Value::Array(opts), Value::String(_)) if opts.contains(value) => value.clone(),
+            (Value::String(k), Value::Bool(_)) if k == "boolean" => value.clone(),
+            (Value::String(k), Value::Number(n))
+                if k == "number"
                     && n.as_f64()
                         .is_some_and(|n| n.abs() <= 9_007_199_254_740_991.) =>
             {
                 value.clone()
             }
-            (Value::String(kind), Value::String(text))
-                if kind == "string"
+            (Value::String(k), Value::String(text)) if k == "string" && key == "from_version" => {
+                if !VERSION.is_match(text) {
+                    continue;
+                }
+                value.clone()
+            }
+            (Value::String(k), Value::String(text))
+                if k == "string"
                     && matches!(
                         key.as_str(),
                         "frames"
@@ -95,14 +95,14 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
                 };
                 Value::String(safe)
             }
-            (Value::String(kind), Value::String(text)) if kind == "string" => Value::String(scrub(
-                text,
-                if event == "$exception" && key == "value" {
+            (Value::String(k), Value::String(text)) if k == "string" => {
+                let lim = if event == "$exception" && key == "value" {
                     200
                 } else {
                     64
-                },
-            )),
+                };
+                Value::String(scrub(text, lim))
+            }
             _ => continue,
         };
         out.insert(key.clone(), clean);
@@ -115,8 +115,7 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
         "log" => &["level", "message"],
         _ => &[],
     };
-    if (!fields.is_empty() && out.is_empty()) || required.iter().any(|key| !out.contains_key(*key))
-    {
+    if (!fields.is_empty() && out.is_empty()) || required.iter().any(|k| !out.contains_key(*k)) {
         return None;
     }
     Some(Value::Object(out))

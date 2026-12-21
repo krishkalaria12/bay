@@ -1,5 +1,8 @@
 //! Daily active counts use a separate queue and no persistent identifier.
-use crate::{ids, queue::envelope};
+use crate::{
+    ids,
+    queue::{envelope, log_record},
+};
 use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -53,15 +56,6 @@ impl Daily {
         serde_json::to_string(&self.state).unwrap_or_default()
     }
 
-    fn recheck(&mut self, now: f64) {
-        let midnight = (now / DAY).floor() * DAY + self.jitter;
-        self.next = (now + HOUR).min(if midnight > now {
-            midnight
-        } else {
-            midnight + DAY
-        });
-    }
-
     pub fn due(&self, now: f64) -> bool {
         !self.busy && now >= self.next
     }
@@ -76,24 +70,28 @@ impl Daily {
             .last_day
             .as_deref()
             .and_then(|s| s.parse::<chrono::NaiveDate>().ok());
-        if last.is_none_or(|day| day < today)
-            && (last.is_none() || now.rem_euclid(DAY) >= self.jitter)
+        if last.is_none_or(|d| d < today) && (last.is_none() || now.rem_euclid(DAY) >= self.jitter)
         {
             self.state.pending.push_back(Ping {
                 ms: now as i64,
                 first: last.is_none(),
-                weekly: last.is_none_or(|day| day.iso_week() != today.iso_week()),
+                weekly: last.is_none_or(|d| d.iso_week() != today.iso_week()),
                 monthly: last
-                    .is_none_or(|day| (day.year(), day.month()) != (today.year(), today.month())),
+                    .is_none_or(|d| (d.year(), d.month()) != (today.year(), today.month())),
             });
             self.state.last_day = Some(today.to_string());
             while self.state.pending.len() > 35 {
                 self.state.pending.pop_front();
             }
         }
-        self.recheck(now);
+        let midnight = (now / DAY).floor() * DAY + self.jitter;
+        self.next = (now + HOUR).min(if midnight > now {
+            midnight
+        } else {
+            midnight + DAY
+        });
         let ping = self.state.pending.front()?;
-        let mut common = json!({"$geoip_disable":true});
+        let mut common = json!({"$geoip_disable": true});
         for key in [
             "service.name",
             "$os",
@@ -110,13 +108,11 @@ impl Daily {
             .as_str()
             .and_then(|s| s.split('.').next()?.parse::<u32>().ok())
             .unwrap_or_default();
-        let attrs = json!({"uuid":uuid,"event":"daily_active","first":ping.first,"weekly":ping.weekly,"monthly":ping.monthly,"os_major":major});
+        let attrs = json!({"uuid": uuid, "event": "daily_active", "first": ping.first, "weekly": ping.weekly, "monthly": ping.monthly, "os_major": major});
         self.busy = true;
         Some(envelope(
             &common,
-            vec![
-                json!({"timeUnixNano":format!("{}000000",ping.ms),"severityNumber":9,"severityText":"INFO","body":{"stringValue":"daily_active"},"attributes":crate::otlp_attributes(&attrs)}),
-            ],
+            vec![log_record(ping.ms, 9, "INFO", "daily_active", &attrs)],
         ))
     }
 

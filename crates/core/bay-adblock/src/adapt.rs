@@ -1,26 +1,11 @@
-//! uBO network rules adblock-rust's parser rejects outright, a whole rule for one option it doesn't know, rewritten to
-//! ones it takes. This runs after the `!#if` preprocessor and before the engines are built:
-//!
-//! - `$popup` rules go to a separate list ([`Adapted::popups`]) as `$document` rules, for the engine asked about pages
-//!   a page opens. Any other types the rule has stay in the main list (`$doc,popup` is both).
-//! - `$denyallow=a|b` becomes the rule without it, plus an exception for each host. An exception also lifts other
-//!   rules for those hosts in the same context, a little more than uBO does.
-//! - `$reason=` only words uBO's block page, so it goes. `$strict3p` becomes `$3p`, which covers fewer requests.
-//! - `$csp` rejects a type option, and a `$csp` rule only applies to documents, so `$doc` goes.
-//! - `$popunder` appears only on exceptions, and popunders aren't blocked: those rules go.
-//! - A line that's only a hostname (`ads.example`, `*.ads.example`) becomes `||ads.example^`, as uBO reads it.
-//!   adblock-rust would match it anywhere in a URL: Peter Lowe's list (now served as bare hostnames) has `t.co`, which
-//!   blocked every `ggpht.com`, `googleusercontent.com` and `microsoft.com` request, YouTube's avatars among them.
-//!
-//! [`block_documents_of_hostname_rules`] is uBO's strict blocking, for an engine that asks about pages being visited.
+//! Rewrites uBO network rules adblock-rust rejects (`$popup`, `$denyallow`, `$reason`, `$strict3p`,
+//! `$doc` on `$csp`, `$popunder`, bare hostnames) and adds `$all` to hostname rules.
 
 use crate::removeparam::is_type_option;
 
 #[derive(Default)]
 pub struct Adapted {
-    /// The list for the main engine.
     pub main: String,
-    /// `$popup` rules as `$document` rules, for the popup engine.
     pub popups: String,
 }
 
@@ -30,7 +15,7 @@ pub fn adapt(list: &str) -> Adapted {
         popups: String::new(),
     };
     for line in list.lines() {
-        if matches!(adapt_line(line.trim_end(), &mut adapted), Line::Unchanged) {
+        if !adapt_line(line.trim_end(), &mut adapted) {
             adapted.main.push_str(line);
             adapted.main.push('\n');
         }
@@ -38,8 +23,6 @@ pub fn adapt(list: &str) -> Adapted {
     adapted
 }
 
-/// A rule that's only a hostname (`||host^`) also stops a visit to the host, as in uBO. adblock-rust otherwise applies it
-/// to everything a page requests, but not to the page itself. `$all` covers both.
 pub fn block_documents_of_hostname_rules(list: &str) -> String {
     let mut rules = String::with_capacity(list.len());
     for line in list.lines() {
@@ -52,42 +35,30 @@ pub fn block_documents_of_hostname_rules(list: &str) -> String {
     rules
 }
 
+fn is_host_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')
+}
+
 fn is_hostname_rule(line: &str) -> bool {
     line.strip_prefix("||")
-        .and_then(|rule| rule.strip_suffix('^'))
-        .is_some_and(|host| {
-            host.contains('.')
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
-        })
+        .and_then(|r| r.strip_suffix('^'))
+        .is_some_and(|host| host.contains('.') && host.bytes().all(is_host_char))
 }
 
-enum Line {
-    Rewritten,
-    Unchanged,
-}
-
-/// The host of a line that's only a hostname, optionally `*.`-prefixed; None for anything else. File-name patterns
-/// such as EasyPrivacy's `_chartbeat.js` stay patterns: a hostname doesn't start with `_`.
 fn bare_hostname(line: &str) -> Option<&str> {
     let host = line.strip_prefix("*.").unwrap_or(line);
     let (_, tld) = host.rsplit_once('.')?;
     let valid = !host.starts_with(['.', '-', '_'])
-        && (tld.bytes().all(|b| b.is_ascii_alphabetic()) || tld.starts_with("xn--"))
         && tld.len() >= 2
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_');
+        && (tld.bytes().all(|b| b.is_ascii_alphabetic()) || tld.starts_with("xn--"))
+        && host.bytes().all(is_host_char);
     valid.then_some(host)
 }
 
-fn adapt_line(line: &str, adapted: &mut Adapted) -> Line {
+fn adapt_line(line: &str, adapted: &mut Adapted) -> bool {
     if let Some(host) = bare_hostname(line) {
-        adapted.main.push_str("||");
-        adapted.main.push_str(host);
-        adapted.main.push_str("^\n");
-        return Line::Rewritten;
+        adapted.main.push_str(&format!("||{host}^\n"));
+        return true;
     }
     const WORTH_PARSING: &[&str] = &[
         "popup",
@@ -97,16 +68,16 @@ fn adapt_line(line: &str, adapted: &mut Adapted) -> Line {
         "strict3p",
         "csp=",
     ];
-    if !WORTH_PARSING.iter().any(|word| line.contains(word)) || is_not_network_rule(line) {
-        return Line::Unchanged;
+    if !WORTH_PARSING.iter().any(|w| line.contains(w)) || is_not_network_rule(line) {
+        return false;
     }
     let Some((pattern, options)) = split_rule(line) else {
-        return Line::Unchanged;
+        return false;
     };
-    let mut kept: Vec<&str> = Vec::with_capacity(options.len());
+    let mut kept = Vec::with_capacity(options.len());
     let (mut popup, mut popunder, mut changed) = (false, false, false);
     let mut denyallow = None;
-    let has_csp = options.iter().any(|option| option.starts_with("csp="));
+    let has_csp = options.iter().any(|o| o.starts_with("csp="));
     for &option in &options {
         match option {
             "popup" => popup = true,
@@ -119,9 +90,7 @@ fn adapt_line(line: &str, adapted: &mut Adapted) -> Line {
             }
             "doc" | "document" if has_csp => {}
             _ if option.starts_with("reason=") => {}
-            _ if option.starts_with("denyallow=") => {
-                denyallow = Some(&option["denyallow=".len()..])
-            }
+            _ if let Some(hosts) = option.strip_prefix("denyallow=") => denyallow = Some(hosts),
             _ => {
                 kept.push(option);
                 continue;
@@ -130,68 +99,58 @@ fn adapt_line(line: &str, adapted: &mut Adapted) -> Line {
         changed = true;
     }
     if !changed {
-        return Line::Unchanged;
+        return false;
     }
     if popunder {
-        return Line::Rewritten;
+        return true;
     }
     if popup {
         let context: Vec<&str> = kept
             .iter()
             .copied()
-            .filter(|option| !is_type_option(option))
+            .filter(|o| !is_type_option(o))
             .collect();
         push_rule(&mut adapted.popups, pattern, &["document"], &context);
-        // Popups only: nothing for the main engine.
-        if !kept.iter().any(|option| is_type_option(option)) {
-            return Line::Rewritten;
+        if !kept.iter().any(|o| is_type_option(o)) {
+            return true;
         }
     }
     if let Some(hosts) = denyallow {
-        // A host pattern this can't turn into an exception: the rule stays as it was, which the parser rejects.
         if hosts.contains(['*', '~', '/']) {
-            return Line::Unchanged;
+            return false;
         }
-        let context: Vec<&str> = kept
-            .iter()
-            .copied()
-            .filter(|option| *option != "important")
-            .collect();
-        for host in hosts.split('|').filter(|host| !host.is_empty()) {
-            let exception = format!("@@||{host}^");
-            push_rule(&mut adapted.main, &exception, &[], &context);
+        let context: Vec<&str> = kept.iter().copied().filter(|&o| o != "important").collect();
+        for host in hosts.split('|').filter(|h| !h.is_empty()) {
+            push_rule(&mut adapted.main, &format!("@@||{host}^"), &[], &context);
         }
     }
     push_rule(&mut adapted.main, pattern, &[], &kept);
-    Line::Rewritten
+    true
 }
 
 fn push_rule(list: &mut String, pattern: &str, first: &[&str], options: &[&str]) {
     list.push_str(pattern);
-    let mut separator = '$';
+    let mut sep = '$';
     for option in first.iter().chain(options) {
-        list.push(separator);
+        list.push(sep);
         list.push_str(option);
-        separator = ',';
+        sep = ',';
     }
     list.push('\n');
 }
 
 pub(crate) fn is_not_network_rule(line: &str) -> bool {
-    line.starts_with('!')
-        || line.starts_with('[')
+    line.starts_with(['!', '['])
         || ["##", "#@#", "#?#", "#$#", "#%#"]
             .iter()
-            .any(|marker| line.contains(marker))
+            .any(|m| line.contains(m))
 }
 
-/// The pattern and options of a network rule: at the last `$` whose rest reads as options, since a `$` can also be
-/// inside a pattern's regular expression or an option's value. Commas inside a `/regex/` value don't split.
 pub(crate) fn split_rule(line: &str) -> Option<(&str, Vec<&str>)> {
     let mut end = line.len();
     while let Some(at) = line[..end].rfind('$') {
         let options = split_options(&line[at + 1..]);
-        if options.iter().all(|option| reads_as_option(option)) {
+        if options.iter().all(|o| reads_as_option(o)) {
             return Some((&line[..at], options));
         }
         end = at;
@@ -205,8 +164,7 @@ fn split_options(text: &str) -> Vec<&str> {
     for (at, &byte) in bytes.iter().enumerate() {
         match byte {
             b'/' if in_regex || (at > 0 && bytes[at - 1] == b'=') => {
-                // A regex ends at a `/` before a comma or the end.
-                if !in_regex || bytes.get(at + 1).is_none_or(|next| *next == b',') {
+                if !in_regex || bytes.get(at + 1).is_none_or(|&next| next == b',') {
                     in_regex = !in_regex;
                 }
             }
@@ -230,7 +188,7 @@ fn reads_as_option(option: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 
 #[cfg(test)]

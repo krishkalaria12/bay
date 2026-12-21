@@ -1,18 +1,14 @@
-//! uBO's HTML filtering (`##^selector`): remove matching elements from a response before the renderer parses it.
-//!
-//! The selector language is CSS plus uBO's procedural operators. Only the operators the lists use are evaluated:
-//! `:has-text()`, `:upward()`/`:nth-ancestor()`, `:has()`, `:not()`, `:content()` and `:min-text-length()`. Native
-//! `:is()`, `:not()` and `:has()` stay in the CSS selector itself (the `selectors` crate implements them). A rule with
-//! an operator we can't evaluate is skipped rather than applied with a different meaning.
+//! uBO's HTML filtering (`##^selector`): remove matching elements from a response before rendering.
 
 use std::collections::{HashMap, HashSet};
 
 use ego_tree::NodeId;
 use scraper::{ElementRef, Html, Selector};
 
-use crate::modifiers::{Pattern, domain_list_matches, entity_stem};
+use crate::modifiers::{
+    Pattern, delimited, domain_list_matches, entity_stem, parse_domains, split_html_rule,
+};
 
-/// One `domains##^selector` line. `exception` is `domains#@#^selector`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HtmlSpec {
@@ -23,27 +19,15 @@ pub struct HtmlSpec {
 
 impl HtmlSpec {
     pub fn parse(line: &str) -> Option<Self> {
-        let (exception, domains, selector) =
-            if let Some((domains, selector)) = line.split_once("#@#^") {
-                (true, domains, selector)
-            } else {
-                let (domains, selector) = line.split_once("##^")?;
-                (false, domains, selector)
-            };
+        let (exception, domains, selector) = split_html_rule(line)?;
         let selector = selector.trim();
-        // `responseheader(...)` is a header rule, not a selector, and uBO only allows a block rule on a site.
         if selector.is_empty() || selector.starts_with("responseheader(") {
             return None;
         }
-        // A regex in place of a hostname list: its commas aren't separators, nor its case folded.
-        let domains: Vec<String> = if host_regex(domains).is_some() {
+        let domains = if host_regex(domains).is_some() {
             vec![domains.to_owned()]
         } else {
-            domains
-                .split(',')
-                .map(|domain| domain.trim().to_ascii_lowercase())
-                .filter(|domain| !domain.is_empty())
-                .collect()
+            parse_domains(domains)
         };
         if !exception && domains.is_empty() {
             return None;
@@ -56,47 +40,34 @@ impl HtmlSpec {
     }
 }
 
-/// What a hostname with a wildcard or a path holds: it can't be looked up by label.
 const NOT_INDEXABLE: [char; 3] = ['*', '?', '/'];
 
-/// `/regex/` in place of a hostname list.
 fn host_regex(domains: &str) -> Option<&str> {
     domains.strip_prefix('/')?.strip_suffix('/')
 }
 
-/// The HTML rules, by what they name: every HTML response asks which apply, and there are hundreds.
+#[derive(Default)]
 pub struct HtmlRules {
     rules: Vec<HtmlSpec>,
     hosts: HashMap<String, Vec<usize>>,
     entities: HashMap<String, Vec<usize>>,
     regexes: Vec<(usize, Pattern)>,
-    /// Rules without a plain host or entity to index by: wildcards, and exceptions that apply everywhere.
     others: Vec<usize>,
 }
 
 impl HtmlRules {
     pub fn new(rules: Vec<HtmlSpec>) -> Self {
-        let mut index = Self {
-            rules: Vec::new(),
-            hosts: HashMap::new(),
-            entities: HashMap::new(),
-            regexes: Vec::new(),
-            others: Vec::new(),
-        };
+        let mut index = Self::default();
         for (at, rule) in rules.iter().enumerate() {
             let mut indexed = false;
-            for domain in rule
-                .domains
-                .iter()
-                .filter(|domain| !domain.starts_with('~'))
-            {
-                if let Some(pattern) = host_regex(domain) {
-                    if let Some(pattern) = Pattern::new(pattern, "") {
-                        index.regexes.push((at, pattern));
+            for domain in rule.domains.iter().filter(|d| !d.starts_with('~')) {
+                if let Some(pat) = host_regex(domain) {
+                    if let Some(pat) = Pattern::new(pat, "") {
+                        index.regexes.push((at, pat));
                     }
                 } else if let Some(entity) = domain
                     .strip_suffix(".*")
-                    .filter(|entity| !entity.contains(NOT_INDEXABLE))
+                    .filter(|e| !e.contains(NOT_INDEXABLE))
                 {
                     index
                         .entities
@@ -122,21 +93,24 @@ impl HtmlRules {
         self.rules.iter().all(|rule| rule.exception)
     }
 
-    /// The rules that apply on `host`, exceptions included.
     pub fn for_host(&self, host: &str) -> Vec<&HtmlSpec> {
-        let mut found: Vec<usize> = Vec::new();
-        for label in labels(host) {
-            found.extend(self.hosts.get(label).into_iter().flatten());
-        }
-        for label in entity_stem(host).into_iter().flat_map(labels) {
-            found.extend(self.entities.get(label).into_iter().flatten());
-        }
-        found.extend(self.others.iter());
-        found.retain(|&at| domain_list_matches(&self.rules[at].domains, host));
+        let mut found: Vec<usize> = labels(host)
+            .filter_map(|l| self.hosts.get(l))
+            .chain(
+                entity_stem(host)
+                    .into_iter()
+                    .flat_map(labels)
+                    .filter_map(|l| self.entities.get(l)),
+            )
+            .flatten()
+            .chain(&self.others)
+            .copied()
+            .filter(|&at| domain_list_matches(&self.rules[at].domains, host))
+            .collect();
         found.extend(
             self.regexes
                 .iter()
-                .filter(|(_, pattern)| pattern.is_match(host))
+                .filter(|(_, pat)| pat.is_match(host))
                 .map(|(at, _)| *at),
         );
         found.sort_unstable();
@@ -144,25 +118,20 @@ impl HtmlRules {
         found.into_iter().map(|at| &self.rules[at]).collect()
     }
 
-    /// Whether a block rule applies on `host`.
     pub fn applies(&self, host: &str) -> bool {
         self.for_host(host).iter().any(|rule| !rule.exception)
     }
 }
 
-/// `a.b.c`, `b.c`, `c`.
 fn labels(host: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(Some(host), |rest| {
-        rest.split_once('.').map(|(_, rest)| rest)
-    })
+    std::iter::successors(Some(host), |rest| rest.split_once('.').map(|(_, r)| r))
 }
 
-/// Applies every block selector an exception doesn't cancel; true when the document changed.
 pub fn filter(document: &mut Html, rules: &[&HtmlSpec]) -> bool {
     let exceptions: HashSet<&str> = rules
         .iter()
-        .filter(|rule| rule.exception)
-        .map(|rule| rule.selector.as_str())
+        .filter(|r| r.exception)
+        .map(|r| r.selector.as_str())
         .collect();
     let mut changed = false;
     for rule in rules {
@@ -173,14 +142,12 @@ pub fn filter(document: &mut Html, rules: &[&HtmlSpec]) -> bool {
     changed
 }
 
-/// Applies one selector: removes every node it finds; true when one was removed.
 fn apply(document: &mut Html, selector: &str) -> bool {
     let Some(procedure) = Procedure::parse(selector) else {
         return false;
     };
-    let nodes = procedure.exec(document, None);
     let mut changed = false;
-    for id in nodes {
+    for id in procedure.exec(document, None) {
         if let Some(mut node) = document.tree.get_mut(id)
             && node.parent().is_some()
         {
@@ -197,7 +164,6 @@ struct Procedure {
 }
 
 enum Step {
-    /// A CSS selector following an operator (`:upward(1) > script`).
     Select(String),
     HasText(TextMatcher),
     Upward(Upward),
@@ -219,22 +185,21 @@ enum TextMatcher {
 
 impl TextMatcher {
     fn parse(argument: &str) -> Option<Self> {
-        let argument = unquote(argument.trim());
-        if argument.is_empty() {
-            // uBO's regexFromString('') is /^/, which matches any text.
+        let arg = unquote(argument.trim());
+        if arg.is_empty() {
             return Some(Self::Literal(String::new()));
         }
-        if let Some((pattern, flags)) = regex_literal(&argument) {
-            return Some(Self::Regex(Pattern::new(&pattern, &flags)?));
+        if let Some((pat, flags)) =
+            delimited(&arg, '/').filter(|(_, f)| f.chars().all(|c| c.is_ascii_alphabetic()))
+        {
+            return Some(Self::Regex(Pattern::new(pat, flags)?));
         }
-        Some(Self::Literal(
-            argument.replace("\\'", "'").replace("\\\"", "\""),
-        ))
+        Some(Self::Literal(arg.replace("\\'", "'").replace("\\\"", "\"")))
     }
 
     fn matches(&self, text: &str) -> bool {
         match self {
-            Self::Literal(literal) => text.contains(literal.as_str()),
+            Self::Literal(lit) => text.contains(lit.as_str()),
             Self::Regex(re) => re.is_match(text),
         }
     }
@@ -246,74 +211,45 @@ impl Procedure {
         if selector.is_empty() {
             return None;
         }
-        let mut base = String::new();
-        let mut steps = Vec::new();
-        let mut segment_start = 0;
-        let mut at = 0;
-        let bytes = selector.as_bytes();
-        while at < bytes.len() {
-            match bytes[at] {
-                b'\\' => at = (at + 2).min(bytes.len()),
-                b'\'' | b'"' => at = skip_quoted(selector, at),
-                b'[' => at = skip_bracketed(selector, at),
-                b':' => {
-                    let name_start = at + 1;
-                    let mut end = name_start;
-                    while end < bytes.len()
-                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-')
-                    {
-                        end += 1;
-                    }
-                    let name = &selector[name_start..end];
-                    if bytes.get(end) != Some(&b'(') {
-                        at = end;
-                        continue;
-                    }
-                    let (argument, after) = balanced_argument(selector, end)?;
-                    let procedural = match name {
-                        "has" | "not" => contains_procedural(argument),
-                        name => is_procedural(name),
-                    };
-                    if !procedural {
-                        at = after;
-                        continue;
-                    }
-                    let segment = selector[segment_start..at].trim();
-                    if steps.is_empty() {
-                        base = segment.to_owned();
-                    } else if !segment.is_empty() {
-                        steps.push(Step::Select(segment.to_owned()));
-                    }
-                    let argument = argument.trim();
-                    let step = match name {
-                        "has-text" => Step::HasText(TextMatcher::parse(argument)?),
-                        "upward" | "nth-ancestor" => Step::Upward(
-                            argument
-                                .parse::<usize>()
-                                .ok()
-                                .filter(|distance| *distance > 0 && *distance < 256)
-                                .map_or_else(
-                                    || {
-                                        // A plain CSS selector, which `closest()` climbs to.
-                                        Selector::parse(argument)
-                                            .ok()
-                                            .map(|_| Upward::Selector(argument.to_owned()))
-                                    },
-                                    |distance| Some(Upward::Distance(distance)),
-                                )?,
-                        ),
-                        "has" | "if" => Step::Has(Box::new(Self::parse(argument)?)),
-                        "not" | "if-not" => Step::Not(Box::new(Self::parse(argument)?)),
-                        "content" => Step::Content(argument.to_owned()),
-                        "min-text-length" => Step::MinTextLength(argument.parse().ok()?),
-                        _ => return None,
-                    };
-                    steps.push(step);
-                    at = after;
-                    segment_start = after;
-                }
-                _ => at += 1,
+        let (mut base, mut steps) = (String::new(), Vec::new());
+        let (mut segment_start, mut at) = (0, 0);
+        while let Some((colon, name, arg, after)) = next_pseudo_call(selector, at).ok()? {
+            at = after;
+            let procedural = match name {
+                "has" | "not" => contains_procedural(arg),
+                _ => is_procedural(name),
+            };
+            if !procedural {
+                continue;
             }
+            let segment = selector[segment_start..colon].trim();
+            if steps.is_empty() {
+                base = segment.to_owned();
+            } else if !segment.is_empty() {
+                steps.push(Step::Select(segment.to_owned()));
+            }
+            let arg = arg.trim();
+            let step = match name {
+                "has-text" => Step::HasText(TextMatcher::parse(arg)?),
+                "upward" | "nth-ancestor" => Step::Upward(
+                    arg.parse::<usize>()
+                        .ok()
+                        .filter(|&d| (1..256).contains(&d))
+                        .map(Upward::Distance)
+                        .or_else(|| {
+                            Selector::parse(arg)
+                                .ok()
+                                .map(|_| Upward::Selector(arg.to_owned()))
+                        })?,
+                ),
+                "has" | "if" => Step::Has(Box::new(Self::parse(arg)?)),
+                "not" | "if-not" => Step::Not(Box::new(Self::parse(arg)?)),
+                "content" => Step::Content(arg.to_owned()),
+                "min-text-length" => Step::MinTextLength(arg.parse().ok()?),
+                _ => return None,
+            };
+            steps.push(step);
+            segment_start = after;
         }
         let tail = selector[segment_start..].trim();
         if steps.is_empty() {
@@ -321,15 +257,15 @@ impl Procedure {
         } else if !tail.is_empty() {
             steps.push(Step::Select(tail.to_owned()));
         }
-        if base.is_empty() && steps.is_empty() {
-            return None;
-        }
-        Some(Self { base, steps })
+        (!(base.is_empty() && steps.is_empty())).then_some(Self { base, steps })
     }
 
-    /// The nodes this procedure selects, starting from `input` (the document when none).
     fn exec(&self, document: &Html, input: Option<NodeId>) -> Vec<NodeId> {
-        let mut nodes = self.prime(document, input);
+        let mut nodes = match (input, self.base.is_empty()) {
+            (None, true) => vec![document.tree.root().id()],
+            (Some(id), true) => vec![id],
+            (input, false) => select(document, input, &self.base),
+        };
         for step in &self.steps {
             if nodes.is_empty() {
                 break;
@@ -343,16 +279,6 @@ impl Procedure {
         nodes
     }
 
-    fn prime(&self, document: &Html, input: Option<NodeId>) -> Vec<NodeId> {
-        match input {
-            None if self.base.is_empty() => vec![document.tree.root().id()],
-            None => select(document, None, &self.base),
-            Some(id) if self.base.is_empty() => vec![id],
-            Some(id) => select(document, Some(id), &self.base),
-        }
-    }
-
-    /// uBO's `PSelector.test()`: whether the procedure selects anything from `node`.
     fn test(&self, document: &Html, node: NodeId) -> bool {
         !self.exec(document, Some(node)).is_empty()
     }
@@ -366,18 +292,25 @@ impl Step {
                 if let Some(rest) = selector.strip_prefix('>') {
                     select_children(document, node, rest.trim(), out);
                 } else if let Some(rest) = selector.strip_prefix('+') {
-                    if let Some(sibling) = next_sibling(document, node)
-                        && matches(document, sibling, rest.trim())
+                    if let Ok(sel) = Selector::parse(rest.trim())
+                        && let Some(sib) = document
+                            .tree
+                            .get(node)
+                            .and_then(|n| n.next_siblings().find_map(ElementRef::wrap))
+                        && sel.matches(&sib)
                     {
-                        out.push(sibling);
+                        out.push(sib.id());
                     }
                 } else if let Some(rest) = selector.strip_prefix('~') {
-                    let mut current = next_sibling(document, node);
-                    while let Some(sibling) = current {
-                        if matches(document, sibling, rest.trim()) {
-                            out.push(sibling);
-                        }
-                        current = next_sibling(document, sibling);
+                    if let Ok(sel) = Selector::parse(rest.trim())
+                        && let Some(n) = document.tree.get(node)
+                    {
+                        out.extend(
+                            n.next_siblings()
+                                .filter_map(ElementRef::wrap)
+                                .filter(|e| sel.matches(e))
+                                .map(|e| e.id()),
+                        );
                     }
                 } else if !selector.is_empty() {
                     out.extend(select(document, Some(node), selector));
@@ -388,50 +321,46 @@ impl Step {
                     out.push(node);
                 }
             }
-            Self::Upward(distance) => match distance {
-                Upward::Distance(distance) => {
-                    let mut current = node;
-                    for _ in 0..*distance {
-                        let Some(parent) = parent_element(document, current) else {
-                            return;
-                        };
-                        current = parent;
-                    }
-                    out.push(current);
+            Self::Upward(Upward::Distance(d)) => {
+                if let Some(target) = document
+                    .tree
+                    .get(node)
+                    .and_then(|n| n.ancestors().filter(|a| a.value().is_element()).nth(*d - 1))
+                {
+                    out.push(target.id());
                 }
-                Upward::Selector(selector) => {
-                    let mut current = parent_element(document, node);
-                    while let Some(candidate) = current {
-                        if matches(document, candidate, selector) {
-                            out.push(candidate);
-                            return;
-                        }
-                        current = parent_element(document, candidate);
-                    }
+            }
+            Self::Upward(Upward::Selector(sel)) => {
+                if let Ok(sel) = Selector::parse(sel)
+                    && let Some(target) = document.tree.get(node).and_then(|n| {
+                        n.ancestors()
+                            .filter_map(ElementRef::wrap)
+                            .find(|e| sel.matches(e))
+                    })
+                {
+                    out.push(target.id());
                 }
-            },
-            Self::Has(procedure) => {
-                if procedure.test(document, node) {
+            }
+            Self::Has(proc) => {
+                if proc.test(document, node) {
                     out.push(node);
                 }
             }
-            Self::Not(procedure) => {
-                if !procedure.test(document, node) {
+            Self::Not(proc) => {
+                if !proc.test(document, node) {
                     out.push(node);
                 }
             }
             Self::Content(selector) => {
-                if let Some(element) = element(document, node)
-                    && element.value().name.local.to_string() == "template"
+                if let Some(el) = document.tree.get(node).and_then(ElementRef::wrap)
+                    && el.value().name() == "template"
+                    && let Ok(sel) = Selector::parse(selector)
                 {
-                    let Ok(selector) = Selector::parse(selector) else {
-                        return;
-                    };
-                    out.extend(element.select(&selector).map(|found| found.id()));
+                    out.extend(el.select(&sel).map(|e| e.id()));
                 }
             }
-            Self::MinTextLength(minimum) => {
-                if text_content(document, node).chars().count() >= *minimum {
+            Self::MinTextLength(min) => {
+                if text_content(document, node).chars().count() >= *min {
                     out.push(node);
                 }
             }
@@ -439,75 +368,35 @@ impl Step {
     }
 }
 
-fn element<'a>(document: &'a Html, id: NodeId) -> Option<ElementRef<'a>> {
-    ElementRef::wrap(document.tree.get(id)?)
-}
-
 fn select(document: &Html, input: Option<NodeId>, selector: &str) -> Vec<NodeId> {
-    let Ok(selector) = Selector::parse(selector) else {
+    let Ok(sel) = Selector::parse(selector) else {
         return Vec::new();
     };
     match input {
-        None => document.select(&selector).map(|found| found.id()).collect(),
-        Some(id) => match element(document, id) {
-            Some(element) => element.select(&selector).map(|found| found.id()).collect(),
-            None => Vec::new(),
-        },
+        None => document.select(&sel).map(|e| e.id()).collect(),
+        Some(id) => document
+            .tree
+            .get(id)
+            .and_then(ElementRef::wrap)
+            .map(|el| el.select(&sel).map(|e| e.id()).collect())
+            .unwrap_or_default(),
     }
 }
 
 fn select_children(document: &Html, node: NodeId, selector: &str, out: &mut Vec<NodeId>) {
-    let Ok(selector) = Selector::parse(selector) else {
+    let Ok(sel) = Selector::parse(selector) else {
         return;
     };
-    if let Some(element) = element(document, node) {
+    if let Some(n) = document.tree.get(node)
+        && (n.value().is_element() || node == document.tree.root().id())
+    {
         out.extend(
-            element
-                .children()
+            n.children()
                 .filter_map(ElementRef::wrap)
-                .filter(|child| selector.matches(child))
-                .map(|child| child.id()),
-        );
-        return;
-    }
-    if node == document.tree.root().id() {
-        out.extend(
-            document
-                .tree
-                .root()
-                .children()
-                .filter_map(ElementRef::wrap)
-                .filter(|child| selector.matches(child))
-                .map(|child| child.id()),
+                .filter(|c| sel.matches(c))
+                .map(|c| c.id()),
         );
     }
-}
-
-fn matches(document: &Html, id: NodeId, selector: &str) -> bool {
-    let Ok(selector) = Selector::parse(selector) else {
-        return false;
-    };
-    element(document, id).is_some_and(|element| selector.matches(&element))
-}
-
-fn parent_element(document: &Html, id: NodeId) -> Option<NodeId> {
-    let mut parent = document.tree.get(id)?.parent();
-    while let Some(node) = parent {
-        if node.value().is_element() {
-            return Some(node.id());
-        }
-        parent = node.parent();
-    }
-    None
-}
-
-fn next_sibling(document: &Html, id: NodeId) -> Option<NodeId> {
-    document
-        .tree
-        .get(id)?
-        .next_siblings()
-        .find(|node| node.value().is_element())
-        .map(|node| node.id())
 }
 
 fn text_content(document: &Html, id: NodeId) -> String {
@@ -516,14 +405,13 @@ fn text_content(document: &Html, id: NodeId) -> String {
         .get(id)
         .map(|node| {
             node.descendants()
-                .filter_map(|descendant| descendant.value().as_text())
-                .map(|text| text.text.as_ref())
+                .filter_map(|d| d.value().as_text())
+                .map(|t| t.text.as_ref())
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// uBO's operators that are procedural wherever they appear. `:has()` and `:not()` are only when their argument is.
 fn is_procedural(name: &str) -> bool {
     matches!(
         name,
@@ -531,80 +419,84 @@ fn is_procedural(name: &str) -> bool {
     )
 }
 
-/// Whether an operator appears anywhere in a `:has()`/`:not()` argument; native CSS may stay native.
-fn contains_procedural(selector: &str) -> bool {
+/// Scans `selector` from `at` for the next `:name(arg)` pseudo-call; `Err(())` on unbalanced parens.
+fn next_pseudo_call(
+    selector: &str,
+    mut at: usize,
+) -> Result<Option<(usize, &str, &str, usize)>, ()> {
     let bytes = selector.as_bytes();
-    let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
             b'\\' => at = (at + 2).min(bytes.len()),
             b'\'' | b'"' => at = skip_quoted(selector, at),
             b'[' => at = skip_bracketed(selector, at),
             b':' => {
-                let start = at + 1;
-                let mut end = start;
+                let name_start = at + 1;
+                let mut end = name_start;
                 while end < bytes.len()
                     && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-')
                 {
                     end += 1;
                 }
-                let name = &selector[start..end];
                 if bytes.get(end) != Some(&b'(') {
                     at = end;
                     continue;
                 }
-                let Some((argument, after)) = balanced_argument(selector, end) else {
-                    return true;
-                };
-                match name {
-                    "has" | "not" if contains_procedural(argument) => return true,
-                    name if is_procedural(name) => return true,
-                    _ => {}
-                }
-                at = after;
+                let (arg, after) = balanced_argument(selector, end).ok_or(())?;
+                return Ok(Some((at, &selector[name_start..end], arg, after)));
             }
             _ => at += 1,
         }
     }
-    false
+    Ok(None)
 }
 
-/// The text between an opening `(` and its matching `)`, and the index after it.
+fn contains_procedural(selector: &str) -> bool {
+    let mut at = 0;
+    loop {
+        match next_pseudo_call(selector, at) {
+            Err(()) => return true,
+            Ok(None) => return false,
+            Ok(Some((_, name, arg, after))) => {
+                if is_procedural(name)
+                    || (matches!(name, "has" | "not") && contains_procedural(arg))
+                {
+                    return true;
+                }
+                at = after;
+            }
+        }
+    }
+}
+
 fn balanced_argument(text: &str, open: usize) -> Option<(&str, usize)> {
     let bytes = text.as_bytes();
-    let mut depth = 0usize;
-    let mut brackets = 0usize;
-    let mut at = open;
+    let (mut depth, mut brackets, mut at) = (0usize, 0usize, open);
     while at < bytes.len() {
         match bytes[at] {
-            b'\\' => {
-                at += 2;
-                continue;
-            }
-            b'\'' | b'"' => {
-                at = skip_quoted(text, at);
-                continue;
-            }
+            b'\\' => at += 2,
+            b'\'' | b'"' => at = skip_quoted(text, at),
             b'[' => {
                 brackets += 1;
                 at += 1;
-                continue;
             }
             b']' => {
                 brackets = brackets.saturating_sub(1);
                 at += 1;
-                continue;
             }
-            b'(' if brackets == 0 => depth += 1,
+            b'(' if brackets == 0 => {
+                depth += 1;
+                at += 1;
+            }
             b')' if brackets == 0 => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return Some((&text[open + 1..at], at + 1));
                 }
+                at += 1;
             }
-            _ => {}
+            _ => at += 1,
         }
-        at += 1;
     }
     None
 }
@@ -616,7 +508,7 @@ fn skip_quoted(text: &str, open: usize) -> usize {
     while at < bytes.len() {
         match bytes[at] {
             b'\\' => at += 2,
-            byte if byte == quote => return at + 1,
+            b if b == quote => return at + 1,
             _ => at += 1,
         }
     }
@@ -637,34 +529,9 @@ fn skip_bracketed(text: &str, open: usize) -> usize {
     bytes.len()
 }
 
-/// `/pattern/flags` at the start of a `:has-text()` argument, as uBO's `regexFromString`.
-fn regex_literal(argument: &str) -> Option<(String, String)> {
-    let rest = argument.strip_prefix('/')?;
-    let mut escaped = false;
-    for (at, c) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => escaped = true,
-            '/' => {
-                let flags = &rest[at + 1..];
-                if flags.chars().all(|c| c.is_ascii_alphabetic()) {
-                    return Some((rest[..at].to_owned(), flags.to_owned()));
-                }
-                return None;
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Removes one layer of quotes, as uBO's `compileText()` does.
 fn unquote(text: &str) -> String {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 || !matches!(bytes[0], b'\'' | b'"') || bytes[bytes.len() - 1] != bytes[0] {
+    let b = text.as_bytes();
+    if b.len() < 2 || !matches!(b[0], b'\'' | b'"') || b[b.len() - 1] != b[0] {
         return text.to_owned();
     }
     let inner = &text[1..text.len() - 1];
@@ -674,13 +541,11 @@ fn unquote(text: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(escaped) = chars.next()
-        {
-            out.push(escaped);
-            continue;
-        }
-        out.push(c);
+        out.push(if c == '\\' {
+            chars.next().unwrap_or('\\')
+        } else {
+            c
+        });
     }
     out
 }

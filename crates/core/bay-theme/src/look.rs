@@ -44,11 +44,8 @@ pub fn hex_from_hsl(h: f64, s: f64, l: f64) -> String {
 
 /// The colour at a point of the wheel: `angle` 0–1 clockwise from the right, `distance` 0–1 from the centre.
 pub fn wheel_color(angle: f64, distance: f64) -> String {
-    hex_from_hsl(
-        angle.rem_euclid(1.),
-        SATURATION,
-        BOTTOM_LIGHTNESS + (TOP_LIGHTNESS - BOTTOM_LIGHTNESS) * distance.clamp(0., 1.),
-    )
+    let l = BOTTOM_LIGHTNESS + (TOP_LIGHTNESS - BOTTOM_LIGHTNESS) * distance.clamp(0., 1.);
+    hex_from_hsl(angle.rem_euclid(1.), SATURATION, l)
 }
 
 /// Where a colour sits on the wheel: (angle, distance), the nearest point (its saturation isn't the wheel's).
@@ -80,29 +77,21 @@ const HARMONIES: [(Harmony, &[f64]); 6] = [
     (Harmony::Floating, &[]),
 ];
 
-fn angles(h: Harmony) -> &'static [f64] {
+fn fitting(count: usize) -> impl Iterator<Item = Harmony> {
     HARMONIES
         .iter()
-        .find(|(t, _)| *t == h)
-        .map_or(&[], |(_, a)| a)
-}
-
-fn fitting(count: usize) -> Vec<Harmony> {
-    HARMONIES
-        .iter()
-        .filter(|(_, a)| a.len() + 1 == count)
+        .filter(move |(_, a)| a.len() + 1 == count)
         .map(|(t, _)| *t)
-        .collect()
 }
 
 /// The harmony a theme of `count` colours starts with: complementary for two, split complementary for three.
 pub fn default_harmony(count: usize) -> Harmony {
-    fitting(count).first().copied().unwrap_or(Harmony::Floating)
+    fitting(count).next().unwrap_or(Harmony::Floating)
 }
 
 /// The next harmony for the same number of colours, round and back to the first.
 pub fn next_harmony(h: Harmony, count: usize) -> Harmony {
-    let list = fitting(count);
+    let list: Vec<_> = fitting(count).collect();
     let at = list.iter().position(|t| *t == h).map_or(0, |i| i + 1);
     list.get(at % list.len().max(1))
         .copied()
@@ -121,9 +110,13 @@ pub fn harmony_after_removing(h: Harmony, count: usize) -> Harmony {
 /// The first colour, then the others its harmony places round the wheel from it, as light as it is.
 pub fn harmonize(first: &str, h: Harmony) -> Vec<String> {
     let [hue, s, l] = hsl_of(first);
+    let angles = HARMONIES
+        .iter()
+        .find(|(t, _)| *t == h)
+        .map_or(&[][..], |(_, a)| a);
     std::iter::once(first.to_owned())
         .chain(
-            angles(h)
+            angles
                 .iter()
                 .map(|deg| hex_from_hsl((hue + deg / 360.) % 1., s, l)),
         )

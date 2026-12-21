@@ -3,10 +3,24 @@
 
 use std::collections::BTreeMap;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::future::LocalBoxFuture;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
 
 use crate::types::{LiveError, LiveErrorKind};
+
+/// `encodeURIComponent` unreserved set: ASCII alphanumerics plus `- _ . ! ~ * ' ( )`.
+const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 /// A request to a service (ProviderRequest).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,14 +90,14 @@ pub fn answer(response: Result<Response, ()>) -> Result<Value, LiveError> {
     let Ok(res) = response else {
         return Err(LiveError::new(LiveErrorKind::Network, "Couldn't connect"));
     };
-    let header = |name: &str| res.headers.get(name).map(String::as_str);
+    let hdr = |name: &str| res.headers.get(name).map(String::as_str);
     if res.status == 401 {
         return Err(LiveError::new(LiveErrorKind::SignedOut, "Signed out"));
     }
-    if res.status == 403 && header("x-github-sso").is_some() {
+    if res.status == 403 && hdr("x-github-sso").is_some() {
         return Err(LiveError::new(LiveErrorKind::Sso, "Needs Single Sign-On"));
     }
-    if res.status == 429 || (res.status == 403 && header("x-ratelimit-remaining") == Some("0")) {
+    if res.status == 429 || (res.status == 403 && hdr("x-ratelimit-remaining") == Some("0")) {
         return Err(LiveError::new(
             LiveErrorKind::RateLimited,
             "Rate Limit Exceeded",
@@ -98,7 +112,7 @@ pub fn answer(response: Result<Response, ()>) -> Result<Value, LiveError> {
         };
         return Err(LiveError::new(
             kind,
-            format!("{} {text}", res.status).trim().to_owned(),
+            format!("{} {text}", res.status).trim(),
         ));
     }
     serde_json::from_str(&res.body).map_err(|_| LiveError::other("The answer wasn't readable"))
@@ -106,76 +120,30 @@ pub fn answer(response: Result<Response, ()>) -> Result<Value, LiveError> {
 
 /// Sends the request and reads its answer as JSON (request, with `Accept: application/json`).
 pub async fn request(http: &dyn Http, request: Request) -> Result<Value, LiveError> {
-    let request = if request.header_value("Accept").is_none() {
+    let req = if request.header_value("Accept").is_none() {
         request.header("Accept", "application/json")
     } else {
         request
     };
-    answer(http.send(request).await)
-}
-
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for b in text.bytes() {
-        match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
+    answer(http.send(req).await)
 }
 
 /// A value as a URL's query carries it (encodeURIComponent).
 pub fn encode_component(text: &str) -> String {
-    encode(text)
+    utf8_percent_encode(text, URI_COMPONENT).to_string()
 }
 
 /// Fields as a form body (form).
 pub fn form(fields: &[(&str, &str)]) -> String {
     fields
         .iter()
-        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .map(|(k, v)| format!("{}={}", encode_component(k), encode_component(v)))
         .collect::<Vec<_>>()
         .join("&")
 }
 
-const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 pub fn base64(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let (a, b, c) = (
-            chunk[0] as u32,
-            chunk.get(1).copied().unwrap_or(0) as u32,
-            chunk.get(2).copied().unwrap_or(0) as u32,
-        );
-        let n = (a << 16) | (b << 8) | c;
-        out.push(B64[(n >> 18) as usize & 63] as char);
-        out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            B64[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            B64[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
+    STANDARD.encode(text)
 }
 
 /// Basic authorization (basic).
@@ -202,27 +170,25 @@ impl Endpoints {
     pub fn with_mock(base: Option<&str>) -> Self {
         let mock = base
             .map(|b| b.trim_end_matches('/'))
-            .filter(|b| {
-                ["http://127.0.0.1:", "http://localhost:"]
-                    .iter()
-                    .any(|p| b.starts_with(p))
-            })
+            .filter(|b| b.starts_with("http://127.0.0.1:") || b.starts_with("http://localhost:"))
             .map(str::to_owned);
         Self { mock }
     }
 
-    fn or(&self, path: &str, real: String) -> String {
-        self.mock.as_ref().map_or(real, |m| format!("{m}{path}"))
+    fn or(&self, path: &str, real: impl Into<String>) -> String {
+        self.mock
+            .as_ref()
+            .map_or_else(|| real.into(), |m| format!("{m}{path}"))
     }
 
     pub fn github_graphql(&self) -> String {
-        self.or("/github/graphql", "https://api.github.com/graphql".into())
+        self.or("/github/graphql", "https://api.github.com/graphql")
     }
     pub fn github_web(&self) -> String {
-        self.or("/github", "https://github.com".into())
+        self.or("/github", "https://github.com")
     }
     pub fn bitbucket(&self) -> String {
-        self.or("/bitbucket/2.0", "https://api.bitbucket.org/2.0".into())
+        self.or("/bitbucket/2.0", "https://api.bitbucket.org/2.0")
     }
     pub fn gitlab(&self, site: &str) -> String {
         self.or("/gitlab/api/v4", format!("{site}/api/v4"))
@@ -231,28 +197,22 @@ impl Endpoints {
         self.or("/gitlab/api/graphql", format!("{site}/api/graphql"))
     }
     pub fn notion(&self) -> String {
-        self.or("/notion/v1", "https://api.notion.com/v1".into())
+        self.or("/notion/v1", "https://api.notion.com/v1")
     }
     pub fn confluence(&self, site: &str) -> String {
-        self.or("/confluence", site.trim_end_matches('/').to_owned())
+        self.or("/confluence", site.trim_end_matches('/'))
     }
     pub fn google_auth(&self) -> String {
         self.or(
             "/google/auth",
-            "https://accounts.google.com/o/oauth2/v2/auth".into(),
+            "https://accounts.google.com/o/oauth2/v2/auth",
         )
     }
     pub fn google_token(&self) -> String {
-        self.or(
-            "/google/token",
-            "https://oauth2.googleapis.com/token".into(),
-        )
+        self.or("/google/token", "https://oauth2.googleapis.com/token")
     }
     pub fn drive(&self) -> String {
-        self.or(
-            "/google/drive/v3",
-            "https://www.googleapis.com/drive/v3".into(),
-        )
+        self.or("/google/drive/v3", "https://www.googleapis.com/drive/v3")
     }
 
     /// The secret store's account for a source: a mock's are kept apart from the real ones.
@@ -267,7 +227,6 @@ impl Endpoints {
 
 // MARK: Reading answers
 
-/// The string at `key`, or "".
 pub(crate) fn text(v: &Value, key: &str) -> String {
     v.get(key)
         .and_then(Value::as_str)
@@ -275,9 +234,12 @@ pub(crate) fn text(v: &Value, key: &str) -> String {
         .to_owned()
 }
 
-/// The string at `key`, if there is one.
 pub(crate) fn opt_text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+pub(crate) fn ptr_str<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
+    v.pointer(path).and_then(Value::as_str)
 }
 
 pub(crate) fn number(v: &Value, key: &str) -> u64 {

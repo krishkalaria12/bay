@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 pub const FREEZE_MS: u64 = 400;
 pub const MAX_FREEZES: u8 = 5;
+
 pub fn stall_bucket(ms: u64) -> Option<&'static str> {
     Some(match ms {
         0..250 => return None,
@@ -66,6 +67,7 @@ impl Counts {
 }
 
 const BANDS: [&str; 5] = ["under_17", "under_33", "under_50", "under_100", "over_100"];
+
 #[derive(Default)]
 struct Histogram {
     n: u64,
@@ -75,20 +77,17 @@ struct Histogram {
     // memory fixed regardless of frame count and session duration.
     quantiles: BTreeMap<u64, u64>,
 }
+
 impl Histogram {
     fn record(&mut self, ms: u64) {
         self.n += 1;
         self.max = self.max.max(ms);
-        let band = [17, 33, 50, 100].partition_point(|&n| ms >= n);
-        self.bands[band] += 1;
-        let resolution = (ms / 100)
+        self.bands[[17, 33, 50, 100].partition_point(|&n| ms >= n)] += 1;
+        let res = (ms / 100)
             .max(1)
             .checked_next_power_of_two()
             .unwrap_or(1 << 63);
-        *self
-            .quantiles
-            .entry(ms / resolution * resolution)
-            .or_default() += 1;
+        *self.quantiles.entry(ms / res * res).or_default() += 1;
     }
     fn percentile(&self, p: u64) -> u64 {
         let mut rank = (self.n * p).div_ceil(100);
@@ -104,10 +103,8 @@ impl Histogram {
         if self.n == 0 {
             return;
         }
-        for (band, count) in BANDS.iter().zip(self.bands) {
-            if count > 0 {
-                out.insert(format!("{prefix}_{band}"), count.into());
-            }
+        for (band, count) in BANDS.iter().zip(self.bands).filter(|&(_, c)| c > 0) {
+            out.insert(format!("{prefix}_{band}"), count.into());
         }
         out.insert(format!("{prefix}_n"), self.n.into());
         out.insert(format!("{prefix}_max_ms"), self.max.into());
@@ -118,6 +115,7 @@ impl Histogram {
         }
     }
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Journey {
     Switch,
@@ -125,26 +123,18 @@ pub enum Journey {
     Navigate,
     Omnibox,
 }
+
 impl Journey {
-    fn label(self) -> &'static str {
+    fn meta(self) -> (&'static str, u64) {
         match self {
-            Self::Switch => "journey_switch",
-            Self::NewTab => "journey_new_tab",
-            Self::Navigate => "journey_navigate",
-            Self::Omnibox => "journey_omnibox",
-        }
-    }
-    fn timeout(self) -> u64 {
-        match self {
-            Self::Switch => 20_000,
-            Self::NewTab => 60_000,
-            Self::Navigate => 30_000,
-            Self::Omnibox => 5000,
+            Self::Switch => ("journey_switch", 20_000),
+            Self::NewTab => ("journey_new_tab", 60_000),
+            Self::Navigate => ("journey_navigate", 30_000),
+            Self::Omnibox => ("journey_omnibox", 5000),
         }
     }
 }
-/// Peaks for submitted frames by window type. Stage timings use microseconds
-/// because most frames spend less than a millisecond in individual stages.
+
 #[derive(Default)]
 struct Stages {
     n: u64,
@@ -166,6 +156,7 @@ pub struct Performance {
     pending: BTreeMap<Journey, u64>,
     journeys: BTreeMap<Journey, Histogram>,
 }
+
 impl Performance {
     pub fn begin(&mut self, kind: Journey, at: u64) {
         self.pending.insert(kind, at);
@@ -173,7 +164,7 @@ impl Performance {
     pub fn finish(&mut self, kind: Journey, at: u64) {
         if let Some(start) = self.pending.remove(&kind)
             && let Some(ms) = at.checked_sub(start)
-            && ms <= kind.timeout()
+            && ms <= kind.meta().1
         {
             self.journeys.entry(kind).or_default().record(ms);
         }
@@ -210,11 +201,17 @@ impl Performance {
         for (k, n) in std::mem::take(&mut self.stalls) {
             out.insert(format!("stall_{k}"), n.into());
         }
-        if self.longest > 0 {
-            out.insert(
-                "stall_longest_ms".into(),
-                std::mem::take(&mut self.longest).into(),
-            );
+        for (key, count) in [
+            ("stall_longest_ms", &mut self.longest),
+            ("frame_late", &mut self.late),
+            ("frame_dropped", &mut self.dropped),
+            ("frame_scrolls", &mut self.scrolls),
+            ("frame_scroll_stalls", &mut self.scroll_stalls),
+            ("frame_pinches", &mut self.pinches),
+        ] {
+            if *count > 0 {
+                out.insert(key.into(), std::mem::take(count).into());
+            }
         }
         std::mem::take(&mut self.frames).append("frame", &mut out);
         std::mem::take(&mut self.input).append("frame_input", &mut out);
@@ -227,19 +224,8 @@ impl Performance {
                 out.insert(format!("frame_{kind}_{phase}_max_us"), peak.into());
             }
         }
-        for (key, count) in [
-            ("frame_late", &mut self.late),
-            ("frame_dropped", &mut self.dropped),
-            ("frame_scrolls", &mut self.scrolls),
-            ("frame_scroll_stalls", &mut self.scroll_stalls),
-            ("frame_pinches", &mut self.pinches),
-        ] {
-            if *count > 0 {
-                out.insert(key.into(), std::mem::take(count).into());
-            }
-        }
         for (kind, hist) in std::mem::take(&mut self.journeys) {
-            hist.append(kind.label(), &mut out);
+            hist.append(kind.meta().0, &mut out);
         }
         Value::Object(out)
     }

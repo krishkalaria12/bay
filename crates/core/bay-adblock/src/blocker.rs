@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use adblock::Engine;
 use adblock::engine::{SERIALIZED_HEADER_LENGTH, SharedBytes};
@@ -12,38 +12,25 @@ use crate::modifiers::{self, Modifiers, ResponseMatch, Spec};
 
 /// A network and cosmetic filter engine built from filter list text. Safe to share between threads.
 pub struct Blocker {
-    // The engine's default single-thread build is not `Sync`; matching takes microseconds, so a lock is cheap.
     engine: Mutex<Engine>,
-    /// The lists' `$popup` rules as `$document` rules (crate::adapt), asked about pages a page opens.
     popups: Mutex<Engine>,
-    /// The rules adblock-rust can't represent (crate::modifiers): URL skips, response headers, addresses, permissions.
     modifiers: Modifiers,
-    /// Data URLs of the resources response rules answer with, which the engine's storage doesn't hand out.
     stand_ins: Mutex<HashMap<String, String>>,
 }
 
-/// [`Blocker::serialize`]'s format: this tag, three lengths (u64, little-endian: main engine, popup engine, modifier
-/// spec JSON), then those pieces, each engine after the zero bytes of [`engine_padding`]. `BAY5` engines aren't aligned
-/// and are rebuilt.
 const SERIALIZED_TAG: &[u8; 4] = b"BAY6";
 
-/// How many zero bytes put an engine written at `offset` where its rules start on an 8-byte boundary, for
-/// `Engine::deserialize_shared` to read them in place.
 fn engine_padding(offset: usize) -> usize {
     offset.wrapping_add(SERIALIZED_HEADER_LENGTH).wrapping_neg() % 8
 }
 
 #[derive(Serialize)]
 pub struct CosmeticResources {
-    /// Site-specific selectors to hide.
     pub hide: Vec<String>,
-    /// Class and id selectors exempt from generic hiding on this site; pass back to [`Blocker::hidden_selectors`].
     pub exceptions: Vec<String>,
-    /// True when the site turns generic hiding off (`$generichide`).
     pub generichide: bool,
 }
 
-/// One filter list for [`Blocker::from_lists`]: its text, in Adblock Plus syntax or as a hosts file.
 pub struct FilterList<'a> {
     pub text: &'a str,
     pub hosts: bool,
@@ -51,7 +38,6 @@ pub struct FilterList<'a> {
     pub permissions: u8,
 }
 
-/// How many rules of each kind a list gave the engine, in [`Blocker::from_lists`] order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListCounts {
@@ -59,78 +45,56 @@ pub struct ListCounts {
     pub cosmetic_filters: u32,
 }
 
-/// What a page needs from the cosmetic filters, with its scriptlets ([`Blocker::page_resources`]).
 #[derive(Serialize)]
 pub struct PageResources {
     pub hide: Vec<String>,
     pub exceptions: Vec<String>,
     pub generichide: bool,
-    /// Scriptlet code to run in the page's main world; empty without resources ([`Blocker::use_resources`]).
     pub script: String,
-    /// Parsed procedural/action filters for the page's content script.
     pub procedural: Vec<serde_json::Value>,
 }
 
 #[derive(Default)]
 pub struct RequestMatch {
     pub blocked: bool,
-    /// A replacement resource as a data URL. Applies only when `blocked` is true.
     pub redirect: Option<String>,
-    /// The URL to load instead, without the parameters `$removeparam` rules strip. Only when `blocked` is false.
     pub rewrite: Option<String>,
-    /// Whether the rewrite may load from another origin (`$urlskip`), rather than the request's own.
     pub rewrite_any_origin: bool,
 }
 
 impl Blocker {
-    /// Builds an engine from one or more filter lists joined into one text. Only uBO's own lists are trusted with
-    /// `$urlskip`; use [`Blocker::from_lists`] to mark them.
     pub fn new(lists: &str) -> Self {
         let extracted = crate::modifiers::extract(lists, false);
         let adapted = crate::adapt::adapt(&extracted.list);
-        let mut set = FilterSet::new(false);
-        set.add_filter_list(adapted.main, ParseOptions::default());
         Self::from_engines(
-            Engine::new_with_filter_set(set),
-            plain_engine(&adapted.popups),
+            engine_from_rules(adapted.main),
+            engine_from_rules(adapted.popups),
             Modifiers::new(extracted.spec),
         )
     }
 
-    /// Builds an engine from separate lists, so each list's rule count can be read back ([`Blocker::list_counts`]).
-    /// uBO's `!#if` blocks are resolved as uBO resolves them on Chromium.
     pub fn from_lists(lists: &[FilterList]) -> Self {
         Self::from_lists_for(lists, crate::Platform::DesktopChromium)
     }
 
-    /// [`Blocker::from_lists`], resolving uBO's `!#if` blocks for `platform` (the mobile engines pass theirs).
     pub fn from_lists_for(lists: &[FilterList], platform: crate::Platform) -> Self {
         let mut set = FilterSet::new(false);
         let mut popups = String::new();
         let mut spec = Spec::default();
         for list in lists {
-            let format = if list.hosts {
-                FilterFormat::Hosts
+            let (format, text) = if list.hosts {
+                (FilterFormat::Hosts, list.text.to_owned())
             } else {
-                FilterFormat::Standard
+                let text = crate::preprocess::preprocess_for(list.text, platform);
+                let extracted = crate::modifiers::extract(&text, list.permissions & 1 != 0);
+                spec.merge(extracted.spec);
+                let adapted = crate::adapt::adapt(&extracted.list);
+                popups.push_str(&adapted.popups);
+                (
+                    FilterFormat::Standard,
+                    crate::adapt::block_documents_of_hostname_rules(&adapted.main),
+                )
             };
-            if list.hosts {
-                set.add_filter_list(
-                    list.text.to_owned(),
-                    ParseOptions {
-                        format,
-                        permissions: PermissionMask::from_bits(list.permissions),
-                        ..ParseOptions::default()
-                    },
-                );
-                continue;
-            }
-            let text = crate::preprocess::preprocess_for(list.text, platform).into_owned();
-            let extracted = crate::modifiers::extract(&text, list.permissions & 1 != 0);
-            spec.merge(extracted.spec);
-            let adapted = crate::adapt::adapt(&extracted.list);
-            popups.push_str(&adapted.popups);
-            let text = crate::adapt::block_documents_of_hostname_rules(&adapted.main);
             set.add_filter_list(
                 text,
                 ParseOptions {
@@ -142,7 +106,7 @@ impl Blocker {
         }
         Self::from_engines(
             Engine::new_with_filter_set(set),
-            plain_engine(&popups),
+            engine_from_rules(popups),
             Modifiers::new(spec),
         )
     }
@@ -156,18 +120,16 @@ impl Blocker {
         }
     }
 
-    fn engine(&self) -> std::sync::MutexGuard<'_, Engine> {
+    fn engine(&self) -> MutexGuard<'_, Engine> {
         lock(&self.engine)
     }
 
-    /// The engine in adblock-rust's binary format, to cache and load with [`Blocker::deserialize`].
     pub fn serialize(&self) -> Vec<u8> {
         let main = self.engine().serialize();
         let popups = lock(&self.popups).serialize();
         let spec = serde_json::to_vec(self.modifiers.spec()).unwrap_or_default();
-        // At most 7 bytes of padding before each engine.
         let mut data = Vec::with_capacity(
-            SERIALIZED_TAG.len() + 24 + 2 * 7 + main.len() + popups.len() + spec.len(),
+            SERIALIZED_TAG.len() + 24 + 14 + main.len() + popups.len() + spec.len(),
         );
         data.extend_from_slice(SERIALIZED_TAG);
         for length in [main.len(), popups.len(), spec.len()] {
@@ -181,32 +143,24 @@ impl Blocker {
         data
     }
 
-    /// An engine [`Blocker::serialize`] wrote, or `None` when the data is damaged or from another adblock-rust. It keeps
-    /// `file` and reads its rules from there instead of copying them.
     pub fn deserialize(file: SharedBytes) -> Option<Self> {
         let data: &[u8] = (*file).as_ref();
         let rest = data.strip_prefix(SERIALIZED_TAG)?;
-        let (main_length, rest) = rest.split_first_chunk::<8>()?;
-        let (popup_length, rest) = rest.split_first_chunk::<8>()?;
-        let (spec_length, _) = rest.split_first_chunk::<8>()?;
-        let section = |start: usize, length: &[u8; 8]| {
-            let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-            Some(start..start.checked_add(length)?)
+        let (main_len, rest) = rest.split_first_chunk::<8>()?;
+        let (popup_len, rest) = rest.split_first_chunk::<8>()?;
+        let (spec_len, _) = rest.split_first_chunk::<8>()?;
+        let section = |start: usize, len: &[u8; 8]| {
+            let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
+            Some(start..start.checked_add(len)?)
         };
-
         let header = SERIALIZED_TAG.len() + 24;
-        let main = section(header + engine_padding(header), main_length)?;
-        let popups = section(
-            main.end.checked_add(engine_padding(main.end))?,
-            popup_length,
-        )?;
-        let spec = data.get(section(popups.end, spec_length)?)?;
+        let main = section(header + engine_padding(header), main_len)?;
+        let popups = section(main.end.checked_add(engine_padding(main.end))?, popup_len)?;
+        let spec = data.get(section(popups.end, spec_len)?)?;
         let read = |range| {
             let mut engine = Engine::default();
-            engine
-                .deserialize_shared(file.clone(), range)
-                .ok()
-                .map(|()| engine)
+            engine.deserialize_shared(file.clone(), range).ok()?;
+            Some(engine)
         };
         Some(Self::from_engines(
             read(main)?,
@@ -215,36 +169,35 @@ impl Blocker {
         ))
     }
 
-    /// Each list's rule counts, in the order the lists were given (kept through serialization).
     pub fn list_counts(&self) -> Vec<ListCounts> {
         self.engine()
             .get_debug_info()
             .source_info
             .iter()
-            .map(|source| ListCounts {
-                network_filters: source.network_filter_count,
-                cosmetic_filters: source.cosmetic_filter_count,
+            .map(|s| ListCounts {
+                network_filters: s.network_filter_count,
+                cosmetic_filters: s.cosmetic_filter_count,
             })
             .collect()
     }
 
-    /// Redirect and scriptlet resources, as adblock-rust's `Resource` JSON array. False when it can't be read.
     pub fn use_resources(&self, json: &str) -> bool {
         let Ok(resources) = serde_json::from_str::<Vec<adblock::resources::Resource>>(json) else {
             return false;
         };
-        // Engine::use_resources silently ignores bad entries; reject the bundle whole instead.
         let mut storage = InMemoryResourceStorage::default();
         let wanted: HashSet<&str> = self.modifiers.stand_ins().collect();
         let mut stand_ins = HashMap::new();
         for resource in resources {
-            for name in std::iter::once(&resource.name).chain(&resource.aliases) {
-                if let (true, ResourceType::Mime(mime)) =
-                    (wanted.contains(name.as_str()), &resource.kind)
-                {
-                    let mime: &str = mime.into();
-                    let url = format!("data:{mime};base64,{}", resource.content);
-                    stand_ins.insert(name.clone(), url);
+            if let ResourceType::Mime(mime) = &resource.kind {
+                let mime: &str = mime.into();
+                for name in std::iter::once(&resource.name).chain(&resource.aliases) {
+                    if wanted.contains(name.as_str()) {
+                        stand_ins.insert(
+                            name.clone(),
+                            format!("data:{mime};base64,{}", resource.content),
+                        );
+                    }
                 }
             }
             if storage.add_resource(resource).is_err() {
@@ -256,38 +209,38 @@ impl Blocker {
         true
     }
 
-    /// The page's cosmetic resources, its scriptlets included.
+    fn merge_cosmetic_exceptions(&self, engine_exceptions: HashSet<String>) -> Vec<String> {
+        let mut exceptions: Vec<String> = engine_exceptions
+            .into_iter()
+            .chain(self.modifiers.cosmetic_exceptions().iter().cloned())
+            .collect();
+        exceptions.sort();
+        exceptions.dedup();
+        exceptions
+    }
+
     pub fn page_resources(&self, url: &str) -> PageResources {
         let resources = self.engine().url_cosmetic_resources(url);
         let mut hide: Vec<String> = resources.hide_selectors.into_iter().collect();
         hide.sort();
-        let mut exceptions: Vec<String> = resources.exceptions.into_iter().collect();
-        exceptions.extend(self.modifiers.cosmetic_exceptions().iter().cloned());
-        exceptions.sort();
-        exceptions.dedup();
         let mut procedural: Vec<String> = resources.procedural_actions.into_iter().collect();
         procedural.sort();
-        let script = scriptlet_source(resources.injected_script);
         PageResources {
             hide,
-            exceptions,
+            exceptions: self.merge_cosmetic_exceptions(resources.exceptions),
             generichide: resources.generichide,
-            script,
+            script: scriptlet_source(resources.injected_script),
             procedural: procedural
                 .into_iter()
-                .filter_map(|rule| serde_json::from_str(&rule).ok())
+                .filter_map(|r| serde_json::from_str(&r).ok())
                 .collect(),
         }
     }
 
-    /// Only the page's scriptlet code ([`Blocker::page_resources`]'s `script`), for a document about to start.
     pub fn scriptlets(&self, url: &str) -> String {
-        let script = self.engine().url_cosmetic_resources(url).injected_script;
-        scriptlet_source(script)
+        scriptlet_source(self.engine().url_cosmetic_resources(url).injected_script)
     }
 
-    /// What to do with a request (a mobile engine's question): let it load, block it, or answer it with a harmless
-    /// stand-in (`$redirect`, as a `data:` URL), which keeps pages that expect an ad script from breaking.
     pub fn check(&self, url: &str, source_url: &str, kind: &str) -> Check {
         let result = self.match_request(url, source_url, kind, "GET");
         match (result.blocked, result.redirect) {
@@ -297,39 +250,32 @@ impl Blocker {
         }
     }
 
-    /// Redirect and scriptlet resources from a file of adblock-rust `Resource` JSON (`resources/resources.json`).
     pub fn use_resources_file(&self, path: &std::path::Path) -> bool {
         std::fs::read_to_string(path).is_ok_and(|json| self.use_resources(&json))
     }
 
-    /// Whether a request should be blocked. `kind` is a resource type such as `script`, `image` or `xhr`.
     pub fn should_block(&self, url: &str, source_url: &str, kind: &str, method: &str) -> bool {
         self.match_request(url, source_url, kind, method).blocked
     }
 
-    /// The Content-Security-Policy `$csp` rules add to a document's response, if any. `kind` is `document` or
-    /// `subdocument`.
     pub fn content_security_policy(
         &self,
         url: &str,
         source_url: &str,
         kind: &str,
     ) -> Option<String> {
-        let request = Request::new(url, source_url, kind, "GET").ok()?;
-        self.engine().get_csp_directives(&request)
+        self.engine()
+            .get_csp_directives(&Request::new(url, source_url, kind, "GET").ok()?)
     }
 
-    /// Whether a page may not open `url` in a new tab or window: a `$popup` rule, or a rule that blocks it as a document
-    /// (uBO would show its block page in the new tab). A `$popup` exception decides first. `source_url` is the opener.
     fn blocks_popup(&self, url: &str, source_url: &str, method: &str) -> bool {
         let Ok(request) = Request::new(url, source_url, "document", method) else {
             return false;
         };
         let popup = lock(&self.popups).check_network_request(&request);
-        if popup.exception.is_some() {
-            return false;
-        }
-        popup.should_block() || self.engine().check_network_request(&request).should_block()
+        popup.exception.is_none()
+            && (popup.should_block()
+                || self.engine().check_network_request(&request).should_block())
     }
 
     pub fn match_request(
@@ -350,12 +296,7 @@ impl Blocker {
         };
         let result = self.engine().check_network_request(&request);
         let engine_blocked = result.should_block();
-        // A redirect-rule without a matching block must not redirect an allowed request.
-        let redirect = if engine_blocked {
-            result.redirect
-        } else {
-            None
-        };
+        let redirect = engine_blocked.then_some(result.redirect).flatten();
         let (blocked, rewrite, rewrite_any_origin) = self.modifiers.request(
             url,
             source_url,
@@ -366,25 +307,20 @@ impl Blocker {
         );
         RequestMatch {
             blocked,
-            redirect: if blocked { redirect } else { None },
+            redirect: blocked.then_some(redirect).flatten(),
             rewrite,
             rewrite_any_origin,
         }
     }
 
-    /// Whether [`Blocker::response`] can change a response: `$header`, `$ipaddress`, `$permissions` or
-    /// `##^responseheader`.
     pub fn has_response_modifiers(&self) -> bool {
         self.modifiers.has_response_rules()
     }
 
-    /// Whether a response body can be rewritten: `$replace` or HTML `##^` filtering.
     pub fn has_body_modifiers(&self) -> bool {
         self.modifiers.has_body_rules()
     }
 
-    /// Whether [`Blocker::filter_body`] should see this response (uBO's MIME, method and disposition gates, and a
-    /// matching body rule). `status` is 0 when there is no response.
     #[allow(clippy::too_many_arguments)]
     pub fn body_filter_applies(
         &self,
@@ -407,7 +343,6 @@ impl Blocker {
         )
     }
 
-    /// The response body after `$replace` and HTML filtering, or `None` when it is unchanged.
     pub fn filter_body(
         &self,
         url: &str,
@@ -421,12 +356,10 @@ impl Blocker {
             .filter_body(url, source_url, kind, method, content_type, body)
     }
 
-    /// Whether any `$requestheader` rule exists: every request would otherwise ask.
     pub fn has_request_header_modifiers(&self) -> bool {
         self.modifiers.has_request_header_rules()
     }
 
-    /// The request headers `$requestheader` rules would look at for this request; none for most requests.
     pub fn request_header_names(
         &self,
         url: &str,
@@ -438,7 +371,6 @@ impl Blocker {
             .request_header_names(url, source_url, kind, method)
     }
 
-    /// Whether `$requestheader` blocks a request with these headers.
     pub fn request_headers_blocked(
         &self,
         url: &str,
@@ -451,10 +383,6 @@ impl Blocker {
             .request_headers_blocked(url, source_url, kind, method, headers)
     }
 
-    /// Whether a response is blocked by what its hostname's CNAME `alias` points to, as uBO uncloaks one with its
-    /// default settings: the replay is `scheme://alias/` (`cnameReplayFullURL` off), and a main frame
-    /// (`cnameIgnoreRootDocument`), an alias of the same site (`cnameIgnore1stParty`) and a request an exception let
-    /// through (`cnameIgnoreExceptions`) aren't uncloaked. A `$cname` exception lifts all but `$important` blocks.
     pub fn cname_blocked(
         &self,
         url: &str,
@@ -493,8 +421,6 @@ impl Blocker {
         result.should_block() && (result.important || !self.modifiers.cname_excepted(source_url))
     }
 
-    /// The response rules for a request: whether the response is blocked, headers to add, and headers to remove.
-    /// `ip` is the response's remote address when the engine has one.
     pub fn response(
         &self,
         url: &str,
@@ -507,7 +433,6 @@ impl Blocker {
         let mut matched = self
             .modifiers
             .response(url, source_url, kind, method, ip, headers);
-        // A resource by name, as a data URL the engine can answer with.
         matched.stand_in = matched
             .stand_in
             .take()
@@ -517,18 +442,13 @@ impl Blocker {
 
     pub fn cosmetic_resources(&self, url: &str) -> CosmeticResources {
         let resources = self.engine().url_cosmetic_resources(url);
-        let mut exceptions: Vec<String> = resources.exceptions.into_iter().collect();
-        exceptions.extend(self.modifiers.cosmetic_exceptions().iter().cloned());
-        exceptions.sort();
-        exceptions.dedup();
         CosmeticResources {
             hide: resources.hide_selectors.into_iter().collect(),
-            exceptions,
+            exceptions: self.merge_cosmetic_exceptions(resources.exceptions),
             generichide: resources.generichide,
         }
     }
 
-    /// Generic hiding selectors for the classes and ids a page uses.
     pub fn hidden_selectors(
         &self,
         classes: &[String],
@@ -541,17 +461,13 @@ impl Blocker {
     }
 }
 
-/// A request's fate, from [`Blocker::check`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Check {
     Allow,
     Block,
-    /// Answer with this `data:` URL instead.
     Redirect(String),
 }
 
-/// uBO's "trusted" scriptlets (cookie and storage writers…) may only come from uBO's own lists, as in uBO itself.
-/// The mobile engines load lists from files and recognise uBO's by title; this is the permission bit they get.
 pub const TRUSTED_SCRIPTLETS: u8 = 0b1;
 
 fn list_permissions(text: &str) -> u8 {
@@ -562,9 +478,6 @@ fn list_permissions(text: &str) -> u8 {
     if ubo { TRUSTED_SCRIPTLETS } else { 0 }
 }
 
-/// Loads the engine cached at `cache` for `version` (a near-instant read), or builds it from the list files and
-/// writes the cache for the next launch. Building parses every rule; loading only maps the serialized engine.
-/// Resources aren't part of the cache, so `resources` (if given) is loaded either way. Used by the mobile engines.
 pub fn load_cached(
     files: &[String],
     cache: &std::path::Path,
@@ -589,14 +502,14 @@ fn load_engine(
     if let Ok(bytes) = std::fs::read(cache)
         && let Some(blocker) = bytes
             .strip_prefix(header.as_bytes())
-            .and_then(|bytes| Blocker::deserialize(std::sync::Arc::new(bytes.to_vec())))
+            .and_then(|b| Blocker::deserialize(std::sync::Arc::new(b.to_vec())))
     {
         return Ok(blocker);
     }
-    let texts = files
+    let texts: Vec<String> = files
         .iter()
         .map(std::fs::read_to_string)
-        .collect::<std::io::Result<Vec<_>>>()?;
+        .collect::<std::io::Result<_>>()?;
     let lists: Vec<FilterList> = texts
         .iter()
         .map(|text| FilterList {
@@ -616,31 +529,28 @@ fn load_engine(
 
 fn scriptlet_source(script: String) -> String {
     if script.is_empty() {
-        return script;
+        script
+    } else {
+        format!("(function() {{\nconst scriptletGlobals = Object.create(null);\n{script}\n}})();")
     }
-    // uBO's function resources read this object; scope it to this document's injection.
-    format!("(function() {{\nconst scriptletGlobals = Object.create(null);\n{script}\n}})();")
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn plain_engine(rules: &str) -> Engine {
+pub(crate) fn engine_from_rules(rules: String) -> Engine {
     let mut set = FilterSet::new(false);
-    set.add_filter_list(rules.to_owned(), ParseOptions::default());
+    set.add_filter_list(rules, ParseOptions::default());
     Engine::new_with_filter_set(set)
 }
 
-/// WebKit content-blocking rules for the lists, as a JSON array. WebKit compiles them itself.
 pub fn content_blocking_rules(lists: &str) -> String {
     serde_json::to_string(&webkit_rules(lists)).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// One compact JSON array per line. Split the ordered rules before encoding
-/// so the host can compile each list without decoding the whole array again.
 pub fn content_blocking_rule_chunks(lists: &str, chunk_size: usize) -> String {
     let rules = webkit_rules(lists);
     let mut bytes = Vec::new();

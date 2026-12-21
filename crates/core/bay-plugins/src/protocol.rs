@@ -2,10 +2,14 @@
 //! here against the plugin's manifest before the app acts on it. The sandbox's script is the plugin's, so nothing it
 //! sends is trusted.
 
-use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use url::Url;
 
-use crate::manifest::{Manifest, Setting};
+use crate::manifest::{Manifest, Setting, valid_icon};
 
 /// The most a message from a sandbox may be.
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
@@ -37,8 +41,26 @@ pub enum Message {
     },
 }
 
-fn count(value: Option<&Value>) -> Option<u64> {
-    value.and_then(Value::as_u64).filter(|n| *n >= 1)
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+enum RawMessage {
+    Ready,
+    Log {
+        level: String,
+        text: String,
+    },
+    Done {
+        n: NonZeroU64,
+        ok: bool,
+        #[serde(default)]
+        v: Value,
+        e: Option<String>,
+    },
+    Call {
+        n: NonZeroU64,
+        m: String,
+        a: Vec<Value>,
+    },
 }
 
 /// A message from a sandbox, or None for one Bay doesn't read.
@@ -46,39 +68,23 @@ pub fn message(text: &str) -> Option<Message> {
     if text.len() > MAX_MESSAGE {
         return None;
     }
-    let value: Value = serde_json::from_str(text).ok()?;
-    let object = value.as_object()?;
-    let text = |key: &str| object.get(key).and_then(Value::as_str);
-    match text("t")? {
-        "ready" => Some(Message::Ready),
-        "log" => Some(Message::Log {
-            level: text("level")?.to_owned(),
-            text: text("text")?.to_owned(),
-        }),
-        "done" => {
-            let n = count(object.get("n"))?;
-            let ok = object.get("ok")?.as_bool()?;
-            let error = match object.get("e") {
-                None => None,
-                Some(Value::String(e)) => Some(e.clone()),
-                Some(_) => return None,
-            };
-            Some(Message::Done {
-                n,
-                answer: if ok {
-                    Ok(object.get("v").cloned().unwrap_or(Value::Null))
-                } else {
-                    Err(error.unwrap_or_else(|| "The plugin failed".to_owned()))
-                },
-            })
-        }
-        "call" => Some(Message::Call {
-            n: count(object.get("n"))?,
-            method: text("m")?.to_owned(),
-            args: object.get("a")?.as_array()?.clone(),
-        }),
-        _ => None,
-    }
+    Some(match serde_json::from_str::<RawMessage>(text).ok()? {
+        RawMessage::Ready => Message::Ready,
+        RawMessage::Log { level, text } => Message::Log { level, text },
+        RawMessage::Done { n, ok, v, e } => Message::Done {
+            n: n.get(),
+            answer: if ok {
+                Ok(v)
+            } else {
+                Err(e.unwrap_or_else(|| "The plugin failed".to_owned()))
+            },
+        },
+        RawMessage::Call { n, m, a } => Message::Call {
+            n: n.get(),
+            method: m,
+            args: a,
+        },
+    })
 }
 
 // MARK: Hosts
@@ -101,10 +107,7 @@ pub fn web_origin(address: &str) -> Option<Origin> {
         return None;
     }
     let (scheme, rest) = address.split_once("://")?;
-    let mut letters = scheme.chars();
-    if !letters.next().is_some_and(|c| c.is_ascii_alphabetic())
-        || !letters.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
-    {
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
         return None;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -112,9 +115,6 @@ pub fn web_origin(address: &str) -> Option<Origin> {
         return None;
     }
     let url = Url::parse(address).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
     Some(Origin {
         scheme: url.scheme().to_owned(),
         host: url.host_str().filter(|h| !h.is_empty())?.to_owned(),
@@ -281,118 +281,104 @@ pub(crate) fn forbidden_header(name: &str) -> bool {
 }
 
 /// A trimmed line of at most `max` characters with no control characters (protocol.ts Line); None for anything else.
-fn line(value: &Value, max: usize, required: bool) -> Option<String> {
-    let text = value.as_str()?.trim();
+fn clean_line(text: &str, max: usize, required: bool) -> Option<String> {
+    let text = text.trim();
     (text.chars().count() <= max
         && !text.chars().any(char::is_control)
         && (!required || !text.is_empty()))
     .then(|| text.to_owned())
 }
 
-/// An object with no keys but `keys` (valibot's strictObject).
-fn strict<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .filter(|o| o.keys().all(|k| keys.contains(&k.as_str())))
-}
-
-/// An optional field: absent is fine, present must check out.
-fn optional<T>(
-    object: &Map<String, Value>,
-    key: &str,
-    read: impl Fn(&Value) -> Option<T>,
-) -> Option<Option<T>> {
-    match object.get(key) {
-        None => Some(None),
-        Some(value) => read(value).map(Some),
-    }
-}
-
-fn web_text(value: &Value) -> Option<String> {
-    value.as_str().filter(|s| web_address(s)).map(str::to_owned)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFetchInit {
+    method: String,
+    headers: BTreeMap<String, String>,
+    body: Value,
 }
 
 pub(crate) fn fetch_init(value: &Value) -> Option<FetchInit> {
-    let init = strict(value, &["method", "headers", "body"])?;
-    let method = init
-        .get("method")?
-        .as_str()
-        .filter(|m| METHODS.contains(m))?;
-    let headers = init.get("headers")?.as_object()?;
-    if headers.len() > 64 {
+    let raw: RawFetchInit = serde_json::from_value(value.clone()).ok()?;
+    if !METHODS.contains(&raw.method.as_str()) || raw.headers.len() > 64 {
         return None;
     }
-    let mut pairs = Vec::new();
-    for (name, value) in headers {
-        let token = !name.is_empty()
+    let mut headers = Vec::with_capacity(raw.headers.len());
+    for (name, val) in raw.headers {
+        let valid_name = !name.is_empty()
             && name.len() <= 100
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+.^_`|~-".contains(&b));
-        let value = value
-            .as_str()
-            .filter(|v| v.chars().count() <= 8192 && !v.contains(['\r', '\n']))?;
-        if !token {
+        if !valid_name || val.chars().count() > 8192 || val.contains(['\r', '\n']) {
             return None;
         }
-        pairs.push((name.clone(), value.to_owned()));
+        headers.push((name, val));
     }
-    let body = match init.get("body")? {
+    let body = match raw.body {
         Value::Null => None,
-        Value::String(body) if body.len() <= MAX_FETCH_BODY => Some(body.clone()),
+        Value::String(body) if body.len() <= MAX_FETCH_BODY => Some(body),
         _ => return None,
     };
     Some(FetchInit {
-        method: method.to_owned(),
-        headers: pairs,
+        method: raw.method,
+        headers,
         body,
     })
 }
 
-fn toolbar_state(value: &Value) -> Option<Value> {
-    let state = strict(value, &["badge", "title"])?;
-    let mut out = Map::new();
-    if let Some(badge) = optional(state, "badge", |v| line(v, 4, false))? {
-        out.insert("badge".into(), Value::String(badge));
+fn opt_line(text: Option<String>, max: usize, required: bool) -> Option<Option<String>> {
+    match text {
+        None => Some(None),
+        Some(s) => clean_line(&s, max, required).map(Some),
     }
-    if let Some(title) = optional(state, "title", |v| line(v, 60, true))? {
-        out.insert("title".into(), Value::String(title));
-    }
-    Some(Value::Object(out))
 }
 
-fn symbol_name(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|s| {
-            (1..=60).contains(&s.len())
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.')
-        })
-        .map(str::to_owned)
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+struct ToolbarState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    badge: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+}
+
+fn toolbar_state(value: &Value) -> Option<Value> {
+    let mut state: ToolbarState = serde_json::from_value(value.clone()).ok()?;
+    state.badge = opt_line(state.badge, 4, false)?;
+    state.title = opt_line(state.title, 60, true)?;
+    serde_json::to_value(state).ok()
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ViewItem {
+    id: String,
+    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 fn view_item(value: &Value) -> Option<Value> {
-    let item = strict(value, &["id", "title", "subtitle", "icon", "url"])?;
-    let mut out = Map::new();
-    out.insert(
-        "id".into(),
-        Value::String(line(item.get("id")?, 100, true)?),
-    );
-    out.insert(
-        "title".into(),
-        Value::String(line(item.get("title")?, 200, true)?),
-    );
-    if let Some(subtitle) = optional(item, "subtitle", |v| line(v, 300, false))? {
-        out.insert("subtitle".into(), Value::String(subtitle));
+    let mut item: ViewItem = serde_json::from_value(value.clone()).ok()?;
+    item.id = clean_line(&item.id, 100, true)?;
+    item.title = clean_line(&item.title, 200, true)?;
+    item.subtitle = opt_line(item.subtitle, 300, false)?;
+    if item.icon.as_deref().is_some_and(|i| !valid_icon(i))
+        || item.url.as_deref().is_some_and(|u| !web_address(u))
+    {
+        return None;
     }
-    if let Some(icon) = optional(item, "icon", symbol_name)? {
-        out.insert("icon".into(), Value::String(icon));
-    }
-    if let Some(url) = optional(item, "url", web_text)? {
-        out.insert("url".into(), Value::String(url));
-    }
-    Some(Value::Object(out))
+    serde_json::to_value(item).ok()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct OpenTabOptions {
+    background: bool,
 }
 
 fn named(value: Option<&Value>) -> String {
@@ -437,13 +423,14 @@ pub fn check(manifest: &Manifest, method: &str, args: &[Value]) -> Result<Call, 
             })
         }
         "tabs.open" => {
-            let empty = Value::Object(Map::new());
-            let options = strict(second.unwrap_or(&empty), &["background"])
-                .and_then(|o| optional(o, "background", Value::as_bool));
+            let options = match second {
+                None => Some(OpenTabOptions::default()),
+                Some(v) => serde_json::from_value::<OpenTabOptions>(v.clone()).ok(),
+            };
             match (text.filter(|u| web_address(u)), options) {
-                (Some(url), Some(background)) => Ok(Call::OpenTab {
+                (Some(url), Some(opts)) => Ok(Call::OpenTab {
                     url: url.to_owned(),
-                    background: background.unwrap_or(false),
+                    background: opts.background,
                 }),
                 _ => Err("bay.tabs.open takes an http or https address".into()),
             }
@@ -472,17 +459,19 @@ pub fn check(manifest: &Manifest, method: &str, args: &[Value]) -> Result<Call, 
             }
             Ok(Call::StorageSet { key, value })
         }
-        "notify" => first
-            .and_then(|v| line(v, 300, true))
+        "notify" => text
+            .and_then(|s| clean_line(s, 300, true))
             .map(|message| Call::Notify { message })
             .ok_or_else(|| "bay.notify takes a line of text".into()),
         "toolbar.set" => {
             let id = text
                 .filter(|id| contributes.toolbar.iter().any(|b| b.id == *id))
                 .ok_or_else(|| format!("The plugin adds no toolbar button \"{}\"", named(first)))?;
-            let empty = Value::Object(Map::new());
-            let state = toolbar_state(second.unwrap_or(&empty))
-                .ok_or("A toolbar button takes a badge (4 characters at most) and a title")?;
+            let state = match second {
+                None => serde_json::to_value(ToolbarState::default()).ok(),
+                Some(v) => toolbar_state(v),
+            }
+            .ok_or("A toolbar button takes a badge (4 characters at most) and a title")?;
             Ok(Call::Toolbar {
                 id: id.to_owned(),
                 state,
@@ -517,38 +506,40 @@ pub fn check(manifest: &Manifest, method: &str, args: &[Value]) -> Result<Call, 
 // MARK: Answers
 
 /// An item a plugin's live source answers.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LiveItem {
     pub id: String,
     pub url: String,
     pub title: String,
+    #[serde(default)]
     pub subtitle: Option<String>,
     /// An avatar or site image, on the web.
+    #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
     pub updated_at: Option<f64>,
 }
 
-fn live_item(value: &Value) -> Option<LiveItem> {
-    let item = strict(
-        value,
-        &["id", "url", "title", "subtitle", "icon", "updatedAt"],
-    )?;
-    Some(LiveItem {
-        id: line(item.get("id")?, 200, true)?,
-        url: web_text(item.get("url")?)?,
-        title: line(item.get("title")?, 300, true)?,
-        subtitle: optional(item, "subtitle", |v| line(v, 300, false))?,
-        icon: optional(item, "icon", web_text)?,
-        updated_at: optional(item, "updatedAt", |v| v.as_f64().filter(|n| n.is_finite()))?,
-    })
+fn check_live_item(mut item: LiveItem) -> Option<LiveItem> {
+    item.id = clean_line(&item.id, 200, true)?;
+    item.title = clean_line(&item.title, 300, true)?;
+    item.subtitle = opt_line(item.subtitle, 300, false)?;
+    if !web_address(&item.url)
+        || item.icon.as_deref().is_some_and(|i| !web_address(i))
+        || item.updated_at.is_some_and(|n| !n.is_finite())
+    {
+        return None;
+    }
+    Some(item)
 }
 
 /// A live source's answer: its items, or why Bay can't show them.
 pub fn live_items(value: &Value) -> Result<Vec<LiveItem>, String> {
-    value
-        .as_array()
+    serde_json::from_value::<Vec<LiveItem>>(value.clone())
+        .ok()
         .filter(|items| items.len() <= MAX_LIVE_ITEMS)
-        .and_then(|items| items.iter().map(live_item).collect())
+        .and_then(|items| items.into_iter().map(check_live_item).collect())
         .ok_or_else(|| {
             format!(
                 "A live source answers up to {MAX_LIVE_ITEMS} of {{id, url, title, subtitle?, icon?, updatedAt?}}"
@@ -565,20 +556,23 @@ pub enum LinkDecision {
     NewWindow,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+struct RawLinkDecision {
+    space: Option<String>,
+    little_bay: Option<bool>,
+    new_window: Option<bool>,
+}
+
 /// A decide hook's answer, or None when it leaves the link to Bay's rules.
 pub fn link_decision(value: &Value) -> Option<LinkDecision> {
-    if let Some(answer) = strict(value, &["space"]) {
-        return line(answer.get("space")?, 200, true).map(LinkDecision::Space);
+    let raw: RawLinkDecision = serde_json::from_value(value.clone()).ok()?;
+    match (raw.space, raw.little_bay, raw.new_window) {
+        (Some(space), None, None) => clean_line(&space, 200, true).map(LinkDecision::Space),
+        (None, Some(true), None) => Some(LinkDecision::LittleBay),
+        (None, None, Some(true)) => Some(LinkDecision::NewWindow),
+        _ => None,
     }
-    if strict(value, &["littleBay"]).is_some_and(|a| a.get("littleBay") == Some(&Value::Bool(true)))
-    {
-        return Some(LinkDecision::LittleBay);
-    }
-    if strict(value, &["newWindow"]).is_some_and(|a| a.get("newWindow") == Some(&Value::Bool(true)))
-    {
-        return Some(LinkDecision::NewWindow);
-    }
-    None
 }
 
 // MARK: Settings

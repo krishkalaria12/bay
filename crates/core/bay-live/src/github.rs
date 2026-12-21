@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::net::{array, number, opt_text, parse_time, text};
+use crate::net::{array, number, opt_text, parse_time, ptr_str, text};
 use crate::types::{
     CheckState, Filters, LiveError, LiveErrorKind, LiveItem, Mergeable, PullRequestCheck,
     PullRequestInfo, Review, Section, Stack,
@@ -63,62 +63,49 @@ pub fn body(query: &str, variables: Value) -> String {
     json!({ "query": query, "variables": variables }).to_string()
 }
 
-/// What GitHub answered: the data, or the failure it answered with (githubAnswer). An error beside data is the
-/// answer's own to deal with.
+/// What GitHub answered: the data, or the failure it answered with (githubAnswer).
 pub fn github_answer(json: Value) -> Result<Value, LiveError> {
-    let error = json.get("errors").and_then(|e| e.get(0));
-    let has_data = json.get("data").is_some_and(|d| !d.is_null());
-    if let Some(error) = error
-        && !has_data
+    if json.get("data").is_none_or(Value::is_null)
+        && let Some(err) = array(&json, "errors").first()
     {
-        let kind = if error.get("type").and_then(Value::as_str) == Some("RATE_LIMITED") {
+        let kind = if err["type"] == "RATE_LIMITED" {
             LiveErrorKind::RateLimited
         } else {
             LiveErrorKind::Other
         };
-        return Err(LiveError::new(kind, text(error, "message")));
+        return Err(LiveError::new(kind, text(err, "message")));
     }
     Ok(json)
 }
 
 pub fn check_state(c: &Value) -> CheckState {
-    if text(c, "__typename") == "StatusContext" {
-        return match text(c, "state").as_str() {
-            "SUCCESS" => CheckState::Success,
-            "FAILURE" | "ERROR" => CheckState::Failure,
+    if c["__typename"] == "StatusContext" {
+        return match c["state"].as_str() {
+            Some("SUCCESS") => CheckState::Success,
+            Some("FAILURE" | "ERROR") => CheckState::Failure,
             _ => CheckState::Pending,
         };
     }
-    let status = text(c, "status");
-    if status != "COMPLETED" {
-        return if status == "IN_PROGRESS" {
-            CheckState::Pending
-        } else {
-            CheckState::Queued
-        };
-    }
-    match c.get("conclusion").and_then(Value::as_str) {
-        Some("SUCCESS") => CheckState::Success,
-        Some("NEUTRAL" | "SKIPPED" | "STALE") => CheckState::Neutral,
-        _ => CheckState::Failure,
+    match c["status"].as_str() {
+        Some("COMPLETED") => match c["conclusion"].as_str() {
+            Some("SUCCESS") => CheckState::Success,
+            Some("NEUTRAL" | "SKIPPED" | "STALE") => CheckState::Neutral,
+            _ => CheckState::Failure,
+        },
+        Some("IN_PROGRESS") => CheckState::Pending,
+        _ => CheckState::Queued,
     }
 }
 
 fn map_pr(raw: &Value, section: Section) -> LiveItem {
-    let rollup = raw
-        .get("commits")
-        .and_then(|c| c.get("nodes"))
-        .and_then(|n| n.get(0))
-        .and_then(|n| n.get("commit"))
-        .and_then(|c| c.get("statusCheckRollup"))
-        .filter(|r| !r.is_null());
-    let contexts = rollup
-        .and_then(|r| r.get("contexts"))
-        .map_or(&[][..], |c| array(c, "nodes"));
+    let contexts = raw
+        .pointer("/commits/nodes/0/commit/statusCheckRollup/contexts/nodes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
     let checks = contexts
         .iter()
         .map(|c| {
-            let run = text(c, "__typename") == "CheckRun";
+            let run = c["__typename"] == "CheckRun";
             PullRequestCheck {
                 name: text(c, if run { "name" } else { "context" }),
                 state: check_state(c),
@@ -126,39 +113,42 @@ fn map_pr(raw: &Value, section: Section) -> LiveItem {
             }
         })
         .collect();
-    let repo = raw
-        .get("repository")
-        .map(|r| text(r, "nameWithOwner"))
-        .unwrap_or_default();
-    let author = raw.get("author").filter(|a| !a.is_null());
+    let repo = ptr_str(raw, "/repository/nameWithOwner")
+        .unwrap_or_default()
+        .to_owned();
     let num = number(raw, "number");
+    let unresolved = raw
+        .pointer("/reviewThreads/nodes")
+        .and_then(Value::as_array)
+        .map_or(0, |n| {
+            n.iter().filter(|t| t["isResolved"] != true).count() as u64
+        });
     let pr = PullRequestInfo {
         number: num,
         repo: repo.clone(),
-        author: author.map_or_else(|| "ghost".to_owned(), |a| text(a, "login")),
-        author_avatar: author.and_then(|a| opt_text(a, "avatarUrl")),
-        draft: raw.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
+        author: ptr_str(raw, "/author/login").unwrap_or("ghost").to_owned(),
+        author_avatar: ptr_str(raw, "/author/avatarUrl").map(str::to_owned),
+        draft: raw["isDraft"].as_bool().unwrap_or(false),
         head_ref: text(raw, "headRefName"),
         base_ref: text(raw, "baseRefName"),
-        review: match raw.get("reviewDecision").and_then(Value::as_str) {
+        review: match raw["reviewDecision"].as_str() {
             Some("APPROVED") => Some(Review::Approved),
             Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
             Some("REVIEW_REQUIRED") => Some(Review::Required),
             _ => None,
         },
-        mergeable: match text(raw, "mergeable").as_str() {
-            "CONFLICTING" => Mergeable::Conflicting,
-            "MERGEABLE" => Mergeable::Mergeable,
+        mergeable: match raw["mergeable"].as_str() {
+            Some("CONFLICTING") => Mergeable::Conflicting,
+            Some("MERGEABLE") => Mergeable::Mergeable,
             _ => Mergeable::Unknown,
         },
         checks,
-        comments: raw.get("comments").map_or(0, |c| number(c, "totalCount")),
-        unresolved_threads: raw.get("reviewThreads").map_or(0, |t| {
-            array(t, "nodes")
-                .iter()
-                .filter(|n| n.get("isResolved").and_then(Value::as_bool) != Some(true))
-                .count() as u64
-        }),
+        comments: raw
+            .pointer("/comments/totalCount")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.)
+            .max(0.) as u64,
+        unresolved_threads: unresolved,
         additions: number(raw, "additions"),
         deletions: number(raw, "deletions"),
         changed_files: number(raw, "changedFiles"),
@@ -179,10 +169,6 @@ fn map_pr(raw: &Value, section: Section) -> LiveItem {
     }
 }
 
-fn is_pr(n: &Value) -> bool {
-    n.get("number").is_some()
-}
-
 fn nodes<'a>(data: &'a Value, key: &str) -> &'a [Value] {
     data.get(key).map_or(&[][..], |s| array(s, "nodes"))
 }
@@ -192,53 +178,44 @@ pub fn detail_ids(json: &Value, filters: Filters) -> Vec<String> {
     let Some(data) = json.get("data").filter(|d| !d.is_null()) else {
         return Vec::new();
     };
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    let sections = [
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    for (on, key) in [
         (filters.authored, "authored"),
         (filters.review_requests, "review"),
-    ];
-    for (on, key) in sections {
-        if !on {
-            continue;
-        }
-        for n in nodes(data, key) {
-            let id = text(n, "id");
-            if !id.is_empty() && seen.insert(id.clone()) {
-                out.push(id);
+    ] {
+        if on {
+            for n in nodes(data, key) {
+                let id = text(n, "id");
+                if !id.is_empty() && seen.insert(id.clone()) {
+                    out.push(id);
+                }
             }
         }
     }
     out
 }
 
-/// One details page's PRs (detailNodes). A PR missing from a successful fetch counts as merged or reviewed, so a page
-/// that may have lost PRs to a passing failure fails the refresh instead; a field error leaves the PR with that field
-/// empty, and a PR GitHub can't find or won't show drops out.
+/// One details page's PRs (detailNodes).
 pub fn detail_nodes(ids: &[String], res: &Value) -> Result<Vec<Value>, LiveError> {
     let errors = array(res, "errors");
-    if let Some(limited) = errors
-        .iter()
-        .find(|e| e.get("type").and_then(Value::as_str) == Some("RATE_LIMITED"))
-    {
+    if let Some(lim) = errors.iter().find(|e| e["type"] == "RATE_LIMITED") {
         return Err(LiveError::new(
             LiveErrorKind::RateLimited,
-            text(limited, "message"),
+            text(lim, "message"),
         ));
     }
-    let fail = |error: Option<&Value>| {
+    let fail = |err: Option<&Value>| {
         LiveError::other(
-            error
-                .or(errors.first())
-                .and_then(|e| e.get("message").and_then(Value::as_str))
+            err.or(errors.first())
+                .and_then(|e| e["message"].as_str())
                 .unwrap_or("Missing pull request details"),
         )
     };
-    let nodes = res
-        .get("data")
-        .and_then(|d| d.get("nodes"))
-        .and_then(Value::as_array);
-    let Some(nodes) = nodes.filter(|n| n.len() == ids.len()) else {
+    let Some(nodes) = res
+        .pointer("/data/nodes")
+        .and_then(Value::as_array)
+        .filter(|n| n.len() == ids.len())
+    else {
         return Err(fail(None));
     };
     let mut out = Vec::new();
@@ -247,43 +224,40 @@ pub fn detail_nodes(ids: &[String], res: &Value) -> Result<Vec<Value>, LiveError
             out.push(node.clone());
             continue;
         }
-        let error = errors.iter().find(|e| {
-            let path = array(e, "path");
-            path.first().and_then(Value::as_str) == Some("nodes")
-                && path.get(1).and_then(Value::as_u64) == Some(i as u64)
+        let err = errors.iter().find(|e| {
+            let p = array(e, "path");
+            p.first().and_then(Value::as_str) == Some("nodes")
+                && p.get(1).and_then(Value::as_u64) == Some(i as u64)
         });
-        let kind = error.and_then(|e| e.get("type").and_then(Value::as_str));
-        if matches!(kind, Some("NOT_FOUND" | "FORBIDDEN")) {
+        if matches!(
+            err.and_then(|e| e["type"].as_str()),
+            Some("NOT_FOUND" | "FORBIDDEN")
+        ) {
             continue;
         }
-        return Err(fail(error));
+        return Err(fail(err));
     }
     Ok(out)
 }
 
-/// The search answer with each id replaced by its details (withDetails); an id without open details (closed, merged
-/// or deleted between the two queries) drops out.
+/// The search answer with each id replaced by its details (withDetails); closed/merged/deleted PRs drop out.
 pub fn with_details(json: &Value, details: &[Value]) -> Value {
     let Some(data) = json.get("data").filter(|d| !d.is_null()) else {
         return json.clone();
     };
-    let by_id: HashMap<String, &Value> = details
+    let by_id: HashMap<&str, &Value> = details
         .iter()
-        .filter(|d| is_pr(d) && text(d, "state") == "OPEN")
-        .map(|d| (text(d, "id"), d))
+        .filter(|d| d.get("number").is_some() && d["state"] == "OPEN")
+        .filter_map(|d| Some((d["id"].as_str()?, d)))
         .collect();
-    let fill = |key: &str| -> Value {
+    let mut out = json.clone();
+    for key in ["authored", "review"] {
         let filled: Vec<Value> = nodes(data, key)
             .iter()
-            .filter_map(|n| by_id.get(&text(n, "id")).map(|d| (*d).clone()))
+            .filter_map(|n| by_id.get(n["id"].as_str()?).map(|d| (*d).clone()))
             .collect();
-        json!({ "nodes": filled })
-    };
-    let mut data = data.clone();
-    data["authored"] = fill("authored");
-    data["review"] = fill("review");
-    let mut out = json.clone();
-    out["data"] = data;
+        out["data"][key] = json!({ "nodes": filled });
+    }
     out
 }
 
@@ -292,29 +266,29 @@ pub fn map_github(json: &Value, filters: Filters) -> Vec<LiveItem> {
     let Some(data) = json.get("data").filter(|d| !d.is_null()) else {
         return Vec::new();
     };
-    let direct: HashSet<String> = nodes(data, "direct")
+    let direct: HashSet<&str> = nodes(data, "direct")
         .iter()
-        .map(|n| text(n, "id"))
+        .filter_map(|n| n["id"].as_str())
         .collect();
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    if filters.authored {
-        for n in nodes(data, "authored") {
-            if is_pr(n) && seen.insert(text(n, "id")) {
-                out.push(map_pr(n, Section::Authored));
-            }
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
+    for (on, key, authored) in [
+        (filters.authored, "authored", true),
+        (filters.review_requests, "review", false),
+    ] {
+        if !on {
+            continue;
         }
-    }
-    if filters.review_requests {
-        for n in nodes(data, "review") {
+        for n in nodes(data, key) {
             let id = text(n, "id");
-            if is_pr(n) && seen.insert(id.clone()) {
-                let section = if direct.contains(&id) {
+            if n.get("number").is_some() && seen.insert(id.clone()) {
+                let sec = if authored {
+                    Section::Authored
+                } else if direct.contains(id.as_str()) {
                     Section::Review
                 } else {
                     Section::Team
                 };
-                out.push(map_pr(n, section));
+                out.push(map_pr(n, sec));
             }
         }
     }
@@ -322,92 +296,72 @@ pub fn map_github(json: &Value, filters: Filters) -> Vec<LiveItem> {
 }
 
 /// PRs whose bases are each other's heads, as stacks: their order bottom up (withStacks).
-pub fn with_stacks(items: Vec<LiveItem>) -> Vec<LiveItem> {
-    let by_head: HashMap<String, usize> = items
+pub fn with_stacks(mut items: Vec<LiveItem>) -> Vec<LiveItem> {
+    let by_head: HashMap<(&str, &str), usize> = items
         .iter()
         .enumerate()
         .filter_map(|(i, it)| {
             it.pr
                 .as_ref()
-                .map(|pr| (format!("{}:{}", pr.repo, pr.head_ref), i))
+                .map(|p| ((p.repo.as_str(), p.head_ref.as_str()), i))
         })
         .collect();
     let parent = |i: usize| -> Option<usize> {
-        let pr = items[i].pr.as_ref()?;
+        let p = items[i].pr.as_ref()?;
         by_head
-            .get(&format!("{}:{}", pr.repo, pr.base_ref))
+            .get(&(p.repo.as_str(), p.base_ref.as_str()))
             .copied()
     };
-    let bottom_of = |i: usize| {
-        let mut cur = i;
-        let mut visited = HashSet::new();
-        let mut p = parent(cur);
-        while let Some(at) = p {
-            if visited.contains(&items[at].id) {
-                break;
-            }
-            visited.insert(items[cur].id.clone());
-            cur = at;
-            p = parent(cur);
-        }
-        cur
-    };
-    let mut stacks: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut stacks: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, it) in items.iter().enumerate() {
         if it.pr.is_none() {
             continue;
         }
-        let bottom = bottom_of(i);
-        match stacks.iter_mut().find(|(b, _)| *b == bottom) {
-            Some((_, members)) => members.push(i),
-            None => stacks.push((bottom, vec![i])),
+        let (mut cur, mut visited) = (i, HashSet::new());
+        while let Some(at) = parent(cur) {
+            if !visited.insert(cur) || visited.contains(&at) {
+                break;
+            }
+            cur = at;
         }
+        stacks.entry(cur).or_default().push(i);
     }
     let mut info: HashMap<usize, Stack> = HashMap::new();
-    for (bottom, members) in &stacks {
+    for (bottom, mut members) in stacks {
         if members.len() < 2 {
             continue;
         }
-        let depth = |i: usize| {
+        let limit = members.len();
+        let depth = |mut i: usize| {
             let mut d = 1;
-            let mut p = parent(i);
-            while let Some(at) = p {
-                if d > members.len() {
+            while let Some(at) = parent(i) {
+                if d > limit {
                     break;
                 }
                 d += 1;
-                p = parent(at);
+                i = at;
             }
             d
         };
-        let mut ordered = members.clone();
-        ordered.sort_by(|a, b| {
-            depth(*a).cmp(&depth(*b)).then_with(|| {
-                let n = |i: usize| items[i].pr.as_ref().map_or(0, |p| p.number);
-                n(*a).cmp(&n(*b))
-            })
-        });
-        for (pos, i) in ordered.iter().enumerate() {
+        members.sort_by_key(|&i| (depth(i), items[i].pr.as_ref().map_or(0, |p| p.number)));
+        let stack_id = format!("stack:{}", items[bottom].id);
+        for (pos, i) in members.iter().enumerate() {
             info.insert(
                 *i,
                 Stack {
-                    id: format!("stack:{}", items[*bottom].id),
+                    id: stack_id.clone(),
                     position: pos + 1,
-                    size: ordered.len(),
+                    size: members.len(),
                 },
             );
         }
     }
+    for (i, it) in items.iter_mut().enumerate() {
+        if let (Some(stack), Some(pr)) = (info.remove(&i), it.pr.as_mut()) {
+            pr.stack = Some(stack);
+        }
+    }
     items
-        .into_iter()
-        .enumerate()
-        .map(|(i, mut it)| {
-            if let (Some(stack), Some(pr)) = (info.remove(&i), it.pr.as_mut()) {
-                pr.stack = Some(stack);
-            }
-            it
-        })
-        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,34 +385,31 @@ pub fn summarize_checks(checks: &[PullRequestCheck]) -> Option<CheckSummary> {
     if checks.is_empty() {
         return None;
     }
-    let count = |f: &dyn Fn(CheckState) -> bool| checks.iter().filter(|c| f(c.state)).count();
-    let failure = count(&|s| s == CheckState::Failure);
-    let pending = count(&|s| matches!(s, CheckState::Pending | CheckState::Queued));
-    let queued = count(&|s| s == CheckState::Queued);
-    let any_success = count(&|s| s == CheckState::Success) > 0;
-    let success = checks.len() - failure - pending;
-    let summary = |text: String, tone| CheckSummary {
+    let count = |f: fn(CheckState) -> bool| checks.iter().filter(|c| f(c.state)).count();
+    let failure = count(|s| s == CheckState::Failure);
+    let pending = count(|s| matches!(s, CheckState::Pending | CheckState::Queued));
+    let queued = count(|s| s == CheckState::Queued);
+    let any_success = checks.iter().any(|c| c.state == CheckState::Success);
+    let (text, tone) = if failure > 0 {
+        let msg = if failure == 1 {
+            "1 check is failing".into()
+        } else {
+            format!("{failure} checks are failing")
+        };
+        (msg, Tone::Failure)
+    } else if queued > 0 && queued == pending && !any_success {
+        ("Checks are queued".into(), Tone::Pending)
+    } else if pending > 0 {
+        ("Some checks haven't completed yet".into(), Tone::Pending)
+    } else {
+        ("All checks have passed".into(), Tone::Success)
+    };
+    Some(CheckSummary {
         text,
         tone,
-        success,
+        success: checks.len() - failure - pending,
         failure,
         pending,
-    };
-    Some(if failure > 0 {
-        summary(
-            if failure == 1 {
-                "1 check is failing".into()
-            } else {
-                format!("{failure} checks are failing")
-            },
-            Tone::Failure,
-        )
-    } else if queued > 0 && queued == pending && !any_success {
-        summary("Checks are queued".into(), Tone::Pending)
-    } else if pending > 0 {
-        summary("Some checks haven't completed yet".into(), Tone::Pending)
-    } else {
-        summary("All checks have passed".into(), Tone::Success)
     })
 }
 
@@ -496,23 +447,20 @@ impl Badge {
 }
 
 pub fn pr_badge(pr: &PullRequestInfo) -> Option<Badge> {
-    if pr.mergeable == Mergeable::Conflicting {
-        return Some(Badge::Conflict);
-    }
     let tone = summarize_checks(&pr.checks).map(|s| s.tone);
-    if tone == Some(Tone::Failure) {
-        return Some(Badge::Failing);
+    if pr.mergeable == Mergeable::Conflicting {
+        Some(Badge::Conflict)
+    } else if tone == Some(Tone::Failure) {
+        Some(Badge::Failing)
+    } else if pr.review == Some(Review::ChangesRequested) {
+        Some(Badge::ChangesRequested)
+    } else if tone == Some(Tone::Pending) {
+        Some(Badge::Pending)
+    } else if pr.review == Some(Review::Approved) {
+        Some(Badge::Approved)
+    } else {
+        (tone == Some(Tone::Success)).then_some(Badge::Passed)
     }
-    if pr.review == Some(Review::ChangesRequested) {
-        return Some(Badge::ChangesRequested);
-    }
-    if tone == Some(Tone::Pending) {
-        return Some(Badge::Pending);
-    }
-    if pr.review == Some(Review::Approved) {
-        return Some(Badge::Approved);
-    }
-    (tone == Some(Tone::Success)).then_some(Badge::Passed)
 }
 
 #[cfg(test)]

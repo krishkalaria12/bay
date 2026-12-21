@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
 use serde_json::Value;
 
 pub const VERSION: u64 = 1;
@@ -82,35 +83,72 @@ pub fn validate_event(node: &Value, action: &str, payload: &Value) -> bool {
     false
 }
 
-fn color(v: &Value) -> Check {
-    match v.as_str() {
-        Some("text" | "muted" | "accent" | "success" | "warning" | "danger") => Ok(()),
-        _ => Err("Unknown view color"),
-    }
+fn color_str(s: &str) -> bool {
+    matches!(
+        s,
+        "text" | "muted" | "accent" | "success" | "warning" | "danger"
+    )
 }
 
 // Only layout and paint values. The host retains positioning, focus order,
 // pointer routing, and the recovery controls outside the mounted tree.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[allow(dead_code)]
+struct Style {
+    background: Option<String>,
+    foreground: Option<String>,
+    padding: Option<u64>,
+    gap: Option<u64>,
+    radius: Option<u64>,
+    font_size: Option<u64>,
+    width: Option<u64>,
+    height: Option<u64>,
+    bold: Option<bool>,
+    grow: Option<bool>,
+    align: Option<String>,
+    justify: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shape {
+    #[serde(rename = "type")]
+    kind: String,
+    color: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
 fn style(value: &Value) -> Check {
-    for (key, v) in value.as_object().ok_or("Expected native view style")? {
-        let valid = match key.as_str() {
-            "background" | "foreground" => v
-                .as_str()
-                .and_then(|s| s.strip_prefix('#'))
-                .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())),
-            "padding" | "gap" | "radius" => matches!(v.as_u64(), Some(0..=32)),
-            "fontSize" => matches!(v.as_u64(), Some(10..=48)),
-            "width" | "height" => matches!(v.as_u64(), Some(1..=1000)),
-            "bold" | "grow" => v.is_boolean(),
-            "align" => matches!(v.as_str(), Some("start" | "center")),
-            "justify" => matches!(v.as_str(), Some("between" | "center")),
-            _ => return Err("Unknown native view style property"),
-        };
-        if !valid {
-            return Err("Invalid native view style value");
-        }
-    }
-    Ok(())
+    let s: Style =
+        serde_json::from_value(value.clone()).map_err(|_| "Invalid native view style")?;
+    let hex = |c: &str| {
+        c.strip_prefix('#')
+            .is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let ok = [s.background.as_deref(), s.foreground.as_deref()]
+        .into_iter()
+        .flatten()
+        .all(hex)
+        && [s.padding, s.gap, s.radius]
+            .into_iter()
+            .flatten()
+            .all(|n| n <= 32)
+        && s.font_size.is_none_or(|n| (10..=48).contains(&n))
+        && [s.width, s.height]
+            .into_iter()
+            .flatten()
+            .all(|n| (1..=1000).contains(&n))
+        && s.align
+            .as_deref()
+            .is_none_or(|a| matches!(a, "start" | "center"))
+        && s.justify
+            .as_deref()
+            .is_none_or(|j| matches!(j, "between" | "center"));
+    ok.then_some(()).ok_or("Invalid native view style value")
 }
 
 fn dimensions(v: &Value, max: u64) -> Check {
@@ -124,18 +162,18 @@ fn dimensions(v: &Value, max: u64) -> Check {
 }
 
 fn shape(v: &Value) -> Check {
-    if !v.as_object().is_some_and(|o| o.len() == 6)
-        || !matches!(v["type"].as_str(), Some("rect" | "circle"))
-    {
+    let s: Shape = serde_json::from_value(v.clone()).map_err(|_| "Invalid canvas shape")?;
+    if !matches!(s.kind.as_str(), "rect" | "circle") || !color_str(&s.color) {
         return Err("Invalid canvas shape");
     }
-    color(&v["color"])?;
-    for (offset, extent) in [("x", "width"), ("y", "height")] {
-        let start = v[offset].as_f64().ok_or("Missing canvas coordinate")?;
-        let size = v[extent].as_f64().ok_or("Missing canvas extent")?;
-        if start < 0. || size <= 0. || start + size > 1.0 {
-            return Err("Canvas shape exceeds its bounds");
-        }
+    if !(s.x >= 0.
+        && s.width > 0.
+        && s.x + s.width <= 1.0
+        && s.y >= 0.
+        && s.height > 0.
+        && s.y + s.height <= 1.0)
+    {
+        return Err("Canvas shape exceeds its bounds");
     }
     Ok(())
 }
@@ -239,8 +277,10 @@ impl Budget {
         if let Some(value) = node.get("style") {
             style(value)?;
         }
-        if let Some(token) = node.get("color") {
-            color(token)?;
+        if let Some(token) = node.get("color")
+            && !token.as_str().is_some_and(color_str)
+        {
+            return Err("Unknown view color");
         }
         if let Some(effect) = node.get("animate") {
             self.animations += 1;

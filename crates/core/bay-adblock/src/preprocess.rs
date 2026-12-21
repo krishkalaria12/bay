@@ -1,24 +1,15 @@
-//! uBlock Origin's list preprocessor (`!#if`, `!#else`, `!#endif`), which adblock-rust reads as comments and so keeps
-//! every branch: lists then apply rules meant for Firefox, Safari or another blocker. This keeps what uBO keeps on
-//! each of Bay's engines (see [`Platform`]); none of them has HTML filtering.
+//! uBlock Origin's list preprocessor (`!#if`, `!#else`, `!#endif`).
 
 use std::borrow::Cow;
 
-/// The engine a list is prepared for. Each has its own true tokens; any other (`env_firefox`, `adguard`,
-/// `cap_html_filtering`…) is false.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
-    /// Desktop Bay: Chromium with a user stylesheet.
     DesktopChromium,
-    /// iOS: WebKit content-blocking rules, as uBO resolves lists for Safari.
     IosWebKit,
-    /// Android: Bay's own Chromium engine, with native network hooks.
     AndroidChromium,
 }
 
 impl Platform {
-    /// The C ABI's `platform` value (bay_adblock.h). The numbers are stable; unknown ones mean desktop. 1 was the
-    /// system WebView on Android, which Bay no longer uses.
     pub fn from_ffi(value: u8) -> Self {
         match value {
             2 => Self::IosWebKit,
@@ -27,7 +18,6 @@ impl Platform {
         }
     }
 
-    /// The name a cached engine is stored under, so one platform never loads another's rules.
     pub fn cache_name(self) -> &'static str {
         match self {
             Self::DesktopChromium => "desktop-chromium",
@@ -50,32 +40,27 @@ impl Platform {
     }
 }
 
-/// The list without the lines its `!#if` conditions leave out on desktop (unchanged when it has none).
 pub fn preprocess(list: &str) -> Cow<'_, str> {
     preprocess_for(list, Platform::DesktopChromium)
 }
 
-/// The list without the lines its `!#if` conditions leave out on `platform` (unchanged when it has none).
 pub fn preprocess_for(list: &str, platform: Platform) -> Cow<'_, str> {
-    let true_tokens = platform.true_tokens();
     if !list.contains("!#if") {
         return Cow::Borrowed(list);
     }
+    let true_tokens = platform.true_tokens();
     let mut kept = String::with_capacity(list.len());
-    // Per open `!#if`: whether its enclosing block is in force, and whether its own condition held.
     let mut blocks: Vec<(bool, bool)> = Vec::new();
-    let active =
-        |blocks: &[(bool, bool)]| blocks.last().is_none_or(|&(outer, holds)| outer && holds);
+    let active = |b: &[(bool, bool)]| b.last().is_none_or(|&(outer, holds)| outer && holds);
     for line in list.lines() {
-        let directive = line.trim_end();
-        if let Some(condition) = directive.strip_prefix("!#if ") {
-            let outer = active(&blocks);
-            blocks.push((outer, evaluate(condition, true_tokens)));
-        } else if directive == "!#else" {
+        let dir = line.trim_end();
+        if let Some(cond) = dir.strip_prefix("!#if ") {
+            blocks.push((active(&blocks), evaluate(cond, true_tokens)));
+        } else if dir == "!#else" {
             if let Some(block) = blocks.last_mut() {
                 block.1 = !block.1;
             }
-        } else if directive == "!#endif" {
+        } else if dir == "!#endif" {
             blocks.pop();
         } else if active(&blocks) {
             kept.push_str(line);
@@ -92,16 +77,13 @@ fn evaluate(condition: &str, true_tokens: &[&str]) -> bool {
         true_tokens,
         at: 0,
     };
-    let value = parser.or();
-    // Malformed (an unbalanced parenthesis, a stray operator): uBO drops the block.
-    value && parser.at == tokens.len()
+    parser.or() && parser.at == tokens.len()
 }
 
 fn tokenize(condition: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut rest = condition.trim();
+    let (mut tokens, mut rest) = (Vec::new(), condition.trim());
     while !rest.is_empty() {
-        let token_len = if rest.starts_with("&&") || rest.starts_with("||") {
+        let len = if rest.starts_with("&&") || rest.starts_with("||") {
             2
         } else if rest.starts_with(['!', '(', ')']) {
             1
@@ -110,8 +92,8 @@ fn tokenize(condition: &str) -> Vec<&str> {
                 .unwrap_or(rest.len())
                 .max(1)
         };
-        tokens.push(&rest[..token_len]);
-        rest = rest[token_len..].trim_start();
+        tokens.push(&rest[..len]);
+        rest = rest[len..].trim_start();
     }
     tokens
 }
@@ -128,21 +110,21 @@ impl<'a> Parser<'a> {
     }
 
     fn or(&mut self) -> bool {
-        let mut value = self.and();
+        let mut val = self.and();
         while self.peek() == Some("||") {
             self.at += 1;
-            value |= self.and();
+            val |= self.and();
         }
-        value
+        val
     }
 
     fn and(&mut self) -> bool {
-        let mut value = self.not();
+        let mut val = self.not();
         while self.peek() == Some("&&") {
             self.at += 1;
-            value &= self.not();
+            val &= self.not();
         }
-        value
+        val
     }
 
     fn not(&mut self) -> bool {
@@ -153,18 +135,18 @@ impl<'a> Parser<'a> {
             }
             Some("(") => {
                 self.at += 1;
-                let value = self.or();
+                let val = self.or();
                 if self.peek() == Some(")") {
                     self.at += 1;
-                    value
+                    val
                 } else {
                     self.at = self.tokens.len() + 1;
                     false
                 }
             }
-            Some(token) if !matches!(token, ")" | "&&" | "||") => {
+            Some(tok) if !matches!(tok, ")" | "&&" | "||") => {
                 self.at += 1;
-                self.true_tokens.contains(&token)
+                self.true_tokens.contains(&tok)
             }
             _ => {
                 self.at = self.tokens.len() + 1;

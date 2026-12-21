@@ -31,3 +31,9 @@ pub const FIRST_UPDATE_SECONDS: f64 = 60.0;
 
 /// How often the hosts check for list updates after that, in seconds.
 pub const UPDATE_EVERY_SECONDS: f64 = 3.0 * 3600.0;
+
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}

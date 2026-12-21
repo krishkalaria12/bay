@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::net::{array, number, opt_text, parse_time, text};
+use crate::net::{array, number, opt_text, parse_time, ptr_str, text};
 use crate::types::{
     CheckState, CompletionState, LiveItem, Mergeable, PullRequestCheck, PullRequestInfo, Review,
     Section,
@@ -29,15 +29,14 @@ pub fn gitlab_base(site: &str) -> Option<String> {
         return None;
     }
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if host.is_empty() {
-        return None;
-    }
     let path = path.trim_end_matches('/');
-    let base = format!("https://{}", host.to_ascii_lowercase());
-    Some(if path.is_empty() {
-        base
-    } else {
-        format!("{base}/{path}")
+    (!host.is_empty()).then(|| {
+        let base = format!("https://{}", host.to_ascii_lowercase());
+        if path.is_empty() {
+            base
+        } else {
+            format!("{base}/{path}")
+        }
     })
 }
 
@@ -58,24 +57,20 @@ fn pipeline_state(status: &str) -> CheckState {
 
 /// The project's path, from its reference ("group/project!12") or its address.
 fn project_of(mr: &Value) -> String {
-    if let Some(full) = mr
-        .get("references")
-        .and_then(|r| r.get("full"))
-        .and_then(Value::as_str)
-        && let Some(at) = full.rfind('!')
+    if let Some(full) = ptr_str(mr, "/references/full")
+        && let Some((proj, _)) = full.rsplit_once('!')
     {
-        return full[..at].to_owned();
+        return proj.to_owned();
     }
-    let url = text(mr, "web_url");
+    let url = mr["web_url"].as_str().unwrap_or_default();
     let path = url
         .split_once("://")
-        .map_or(url.as_str(), |(_, rest)| rest)
+        .map_or(url, |(_, r)| r)
         .split_once('/')
-        .map_or("", |(_, path)| path);
-    match path.find("/-/merge_requests/") {
-        Some(at) => path[..at].to_owned(),
-        None => path.to_owned(),
-    }
+        .map_or("", |(_, p)| p);
+    path.split_once("/-/merge_requests/")
+        .map_or(path, |(p, _)| p)
+        .to_owned()
 }
 
 /// What REST leaves out of a merge request: its line counts and who approved it (GitLab's GraphQL has both).
@@ -89,15 +84,15 @@ pub struct GitlabStats {
 
 /// One GraphQL query for every merge request's stats, each under its own alias (m0, m1…).
 pub fn gitlab_stats_query(mrs: &[Value]) -> String {
-    let quote = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
     let parts: Vec<String> = mrs
         .iter()
         .enumerate()
         .map(|(i, mr)| {
             format!(
                 "m{i}: project(fullPath: {}) {{ mergeRequest(iid: {}) {{ approved approvedBy {{ nodes {{ name }} }} diffStatsSummary {{ additions deletions }} }} }}",
-                quote(&project_of(mr)),
-                quote(&number(mr, "iid").to_string())
+                q(&project_of(mr)),
+                q(&number(mr, "iid").to_string())
             )
         })
         .collect();
@@ -117,7 +112,7 @@ pub fn gitlab_stats(answer: &Value, count: usize) -> Vec<Option<GitlabStats>> {
             Some(GitlabStats {
                 additions: diff.map_or(0, |d| number(d, "additions")),
                 deletions: diff.map_or(0, |d| number(d, "deletions")),
-                approved: mr.get("approved").and_then(Value::as_bool).unwrap_or(false),
+                approved: mr["approved"].as_bool().unwrap_or(false),
                 approved_by: mr
                     .get("approvedBy")
                     .map(|a| array(a, "nodes").iter().map(|n| text(n, "name")).collect())
@@ -127,52 +122,46 @@ pub fn gitlab_stats(answer: &Value, count: usize) -> Vec<Option<GitlabStats>> {
         .collect()
 }
 
-fn review(mr: &Value, stats: Option<&GitlabStats>) -> Option<Review> {
-    let status = text(mr, "detailed_merge_status");
-    if status == "requested_changes" {
-        return Some(Review::ChangesRequested);
-    }
-    if stats.is_some_and(|s| s.approved && !s.approved_by.is_empty()) {
-        return Some(Review::Approved);
-    }
-    (status == "not_approved").then_some(Review::Required)
-}
-
-fn mergeable(mr: &Value) -> Mergeable {
-    let status = text(mr, "detailed_merge_status");
-    if mr.get("has_conflicts").and_then(Value::as_bool) == Some(true)
-        || status == "conflict"
-        || status == "need_rebase"
-    {
-        return Mergeable::Conflicting;
-    }
-    if status == "mergeable" {
-        Mergeable::Mergeable
-    } else {
-        Mergeable::Unknown
-    }
-}
-
 /// A merge request as a live folder item, in the authored or the review section (mapGitlab).
 pub fn map_gitlab(mr: &Value, section: Section, stats: Option<&GitlabStats>) -> LiveItem {
     let repo = project_of(mr);
     let iid = number(mr, "iid");
-    let pipeline = mr.get("head_pipeline").filter(|p| p.is_object());
-    let author = mr.get("author");
-    let draft = mr
-        .get("draft")
-        .and_then(Value::as_bool)
-        .or_else(|| mr.get("work_in_progress").and_then(Value::as_bool))
-        .unwrap_or(false);
-    let changed = opt_text(mr, "changes_count")
-        .map(|c| {
+    let status = mr["detailed_merge_status"].as_str().unwrap_or_default();
+    let review = if status == "requested_changes" {
+        Some(Review::ChangesRequested)
+    } else if stats.is_some_and(|s| s.approved && !s.approved_by.is_empty()) {
+        Some(Review::Approved)
+    } else {
+        (status == "not_approved").then_some(Review::Required)
+    };
+    let mergeable = if mr["has_conflicts"] == true || matches!(status, "conflict" | "need_rebase") {
+        Mergeable::Conflicting
+    } else if status == "mergeable" {
+        Mergeable::Mergeable
+    } else {
+        Mergeable::Unknown
+    };
+    let changed = mr["changes_count"]
+        .as_str()
+        .and_then(|c| {
             c.chars()
                 .take_while(char::is_ascii_digit)
                 .collect::<String>()
                 .parse()
-                .unwrap_or(0)
+                .ok()
         })
         .unwrap_or(0);
+    let checks = mr
+        .get("head_pipeline")
+        .filter(|p| p.is_object())
+        .map(|p| {
+            vec![PullRequestCheck {
+                name: "Pipeline".into(),
+                state: pipeline_state(p["status"].as_str().unwrap_or_default()),
+                url: opt_text(p, "web_url"),
+            }]
+        })
+        .unwrap_or_default();
     LiveItem {
         id: format!("gitlab:{}!{iid}", number(mr, "project_id")),
         source: "gitlab".into(),
@@ -185,28 +174,19 @@ pub fn map_gitlab(mr: &Value, section: Section, stats: Option<&GitlabStats>) -> 
         pr: Some(PullRequestInfo {
             number: iid,
             repo,
-            author: author.map(|a| text(a, "name")).unwrap_or_default(),
-            author_avatar: author.and_then(|a| opt_text(a, "avatar_url")),
-            draft,
+            author: ptr_str(mr, "/author/name").unwrap_or_default().to_owned(),
+            author_avatar: ptr_str(mr, "/author/avatar_url").map(str::to_owned),
+            draft: mr["draft"]
+                .as_bool()
+                .or_else(|| mr["work_in_progress"].as_bool())
+                .unwrap_or(false),
             head_ref: text(mr, "source_branch"),
             base_ref: text(mr, "target_branch"),
-            review: review(mr, stats),
-            mergeable: mergeable(mr),
-            checks: pipeline
-                .map(|p| {
-                    vec![PullRequestCheck {
-                        name: "Pipeline".into(),
-                        state: pipeline_state(&text(p, "status")),
-                        url: opt_text(p, "web_url"),
-                    }]
-                })
-                .unwrap_or_default(),
+            review,
+            mergeable,
+            checks,
             comments: number(mr, "user_notes_count"),
-            unresolved_threads: u64::from(
-                mr.get("blocking_discussions_resolved")
-                    .and_then(Value::as_bool)
-                    == Some(false),
-            ),
+            unresolved_threads: u64::from(mr["blocking_discussions_resolved"] == false),
             additions: stats.map_or(0, |s| s.additions),
             deletions: stats.map_or(0, |s| s.deletions),
             changed_files: changed,

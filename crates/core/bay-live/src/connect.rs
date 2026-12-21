@@ -1,12 +1,15 @@
 //! Connecting accounts (activity/connectionService.ts): each service's check of what the person entered, GitHub's
-//! device flow, Google's sign-in and its token's refresh. The app keeps the secret and the account these give back,
-//! and an account disconnected meanwhile stays disconnected (its generation, in the app).
+//! device flow, Google's sign-in and its token's refresh.
 
+use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::github::{VIEWER_QUERY, body, github_answer};
 use crate::gitlab::gitlab_base;
-use crate::net::{Endpoints, Http, Request, basic, form, notion_headers, opt_text, request, text};
+use crate::net::{
+    Endpoints, Http, Request, basic, form, notion_headers, opt_text, ptr_str, request, text,
+};
 use crate::types::{LiveAccount, LiveError, LiveErrorKind};
 
 pub const GOOGLE_REDIRECT: &str = "http://127.0.0.1:53682/bay-oauth";
@@ -29,6 +32,16 @@ fn account(login: String, name: Option<String>, avatar: Option<String>, now: i64
     }
 }
 
+async fn post_form(
+    http: &dyn Http,
+    url: String,
+    fields: &[(&str, &str)],
+) -> Result<Value, LiveError> {
+    let req = Request::post(url, form(fields))
+        .header("Content-Type", "application/x-www-form-urlencoded");
+    request(http, req).await
+}
+
 /// GitHub with a token the person pasted (connectGithub).
 pub async fn connect_github(
     http: &dyn Http,
@@ -42,8 +55,7 @@ pub async fn connect_github(
         .header("Content-Type", "application/json");
     let answer = github_answer(request(http, req).await?)?;
     let viewer = answer
-        .get("data")
-        .and_then(|d| d.get("viewer"))
+        .pointer("/data/viewer")
         .filter(|v| v.is_object())
         .ok_or_else(|| {
             LiveError::new(LiveErrorKind::SignedOut, "GitHub didn't accept the token")
@@ -75,16 +87,12 @@ pub async fn connect_bitbucket(
             .header("Authorization", basic(user, token)),
     )
     .await?;
-    let avatar = me
-        .get("links")
-        .and_then(|l| l.get("avatar"))
-        .and_then(|a| opt_text(a, "href"));
     Ok(Connected {
         secret: token.to_owned(),
         account: account(
             text(&me, "account_id"),
             opt_text(&me, "display_name"),
-            avatar,
+            ptr_str(&me, "/links/avatar/href").map(str::to_owned),
             now,
         ),
         config: vec![("bitbucketUser", user.to_owned())],
@@ -136,7 +144,7 @@ pub async fn connect_notion(
         notion_headers(Request::get(format!("{}/users/me", ep.notion())), token),
     )
     .await?;
-    let workspace = me.get("bot").and_then(|b| opt_text(b, "workspace_name"));
+    let workspace = ptr_str(&me, "/bot/workspace_name").map(str::to_owned);
     let login = workspace
         .clone()
         .or_else(|| opt_text(&me, "name"))
@@ -170,13 +178,10 @@ pub async fn connect_confluence(
 ) -> Result<Connected, LiveError> {
     let base = confluence_base(site);
     let (email, token) = (email.trim(), token.trim());
+    let url = format!("{}/wiki/rest/api/user/current", ep.confluence(&base));
     let me = request(
         http,
-        Request::get(format!(
-            "{}/wiki/rest/api/user/current",
-            ep.confluence(&base)
-        ))
-        .header("Authorization", basic(email, token)),
+        Request::get(url).header("Authorization", basic(email, token)),
     )
     .await?;
     Ok(Connected {
@@ -197,7 +202,8 @@ pub async fn connect_confluence(
 // MARK: GitHub's device flow
 
 /// The code the person types in on GitHub, and the poll's pace.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct DeviceCode {
     pub device_code: String,
     pub user_code: String,
@@ -211,23 +217,13 @@ pub async fn device_code(
     ep: &Endpoints,
     client_id: &str,
 ) -> Result<DeviceCode, LiveError> {
-    let json = request(
+    let json = post_form(
         http,
-        Request::post(
-            format!("{}/login/device/code", ep.github_web()),
-            form(&[("client_id", client_id), ("scope", "repo read:org")]),
-        )
-        .header("Content-Type", "application/x-www-form-urlencoded"),
+        format!("{}/login/device/code", ep.github_web()),
+        &[("client_id", client_id), ("scope", "repo read:org")],
     )
     .await?;
-    let n = |k: &str| json.get(k).and_then(Value::as_u64).unwrap_or(0);
-    Ok(DeviceCode {
-        device_code: text(&json, "device_code"),
-        user_code: text(&json, "user_code"),
-        verification_uri: text(&json, "verification_uri"),
-        expires_in: n("expires_in"),
-        interval: n("interval"),
-    })
+    Ok(serde_json::from_value(json).unwrap_or_default())
 }
 
 /// One poll's answer: the token, keep waiting (at a new pace when GitHub asks for a slower one), or the end.
@@ -243,19 +239,15 @@ pub fn read_poll(json: &Value, interval: u64) -> Poll {
     if let Some(token) = opt_text(json, "access_token") {
         return Poll::Token(token);
     }
-    match json.get("error").and_then(Value::as_str) {
-        Some("slow_down") => Poll::Wait(Some(
-            json.get("interval")
-                .and_then(Value::as_u64)
-                .unwrap_or(interval + 5),
-        )),
+    match json["error"].as_str() {
+        Some("slow_down") => Poll::Wait(Some(json["interval"].as_u64().unwrap_or(interval + 5))),
         None | Some("authorization_pending") => Poll::Wait(None),
-        Some(error) => Poll::Failed(LiveError::new(
+        Some(err) => Poll::Failed(LiveError::new(
             LiveErrorKind::SignedOut,
-            if error == "access_denied" {
+            if err == "access_denied" {
                 "Access was denied"
             } else {
-                error
+                err
             },
         )),
     }
@@ -268,16 +260,17 @@ pub async fn poll_device(
     code: &DeviceCode,
     interval: u64,
 ) -> Poll {
-    let req = Request::post(
+    let res = post_form(
+        http,
         format!("{}/login/oauth/access_token", ep.github_web()),
-        form(&[
+        &[
             ("client_id", client_id),
             ("device_code", &code.device_code),
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-        ]),
+        ],
     )
-    .header("Content-Type", "application/x-www-form-urlencoded");
-    match request(http, req).await {
+    .await;
+    match res {
         Ok(json) => read_poll(&json, interval),
         Err(error) => Poll::Failed(error),
     }
@@ -316,27 +309,10 @@ pub fn google_auth_url(ep: &Endpoints, client_id: &str, verifier: &str, state: &
     )
 }
 
-fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let escaped = (bytes[i] == b'%' && i + 2 < bytes.len())
-            .then(|| std::str::from_utf8(&bytes[i + 1..i + 3]).ok())
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+fn decode_form(text: &str) -> String {
+    percent_decode_str(&text.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// A redirect's query: what the provider sent back (query).
@@ -344,7 +320,7 @@ pub fn query_param(url: &str, name: &str) -> Option<String> {
     let search = url.split('#').next()?.split_once('?')?.1;
     search.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        (decode(&k.replace('+', " ")) == name).then(|| decode(&v.replace('+', " ")))
+        (decode_form(k) == name).then(|| decode_form(v))
     })
 }
 
@@ -364,7 +340,14 @@ pub fn read_redirect(url: &str, state: &str) -> Option<Result<String, LiveError>
     }))
 }
 
-/// The tokens as the secret store keeps them.
+#[derive(Serialize, Deserialize)]
+struct GoogleTokens {
+    access_token: String,
+    refresh_token: String,
+    expires_at: f64,
+    client_secret: String,
+}
+
 fn google_secret(access: &str, refresh: &str, expires_at: i64, client_secret: &str) -> String {
     json!({ "access_token": access, "refresh_token": refresh, "expires_at": expires_at, "client_secret": client_secret })
         .to_string()
@@ -380,20 +363,17 @@ pub async fn connect_google(
     verifier: &str,
     now: i64,
 ) -> Result<Connected, LiveError> {
-    let json = request(
+    let json = post_form(
         http,
-        Request::post(
-            ep.google_token(),
-            form(&[
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("grant_type", "authorization_code"),
-                ("redirect_uri", GOOGLE_REDIRECT),
-            ]),
-        )
-        .header("Content-Type", "application/x-www-form-urlencoded"),
+        ep.google_token(),
+        &[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", GOOGLE_REDIRECT),
+        ],
     )
     .await?;
     let refresh = opt_text(&json, "refresh_token").ok_or_else(|| {
@@ -403,7 +383,7 @@ pub async fn connect_google(
         )
     })?;
     let access = text(&json, "access_token");
-    let expires = json.get("expires_in").and_then(Value::as_i64).unwrap_or(0);
+    let expires = json["expires_in"].as_i64().unwrap_or(0);
     let about = request(
         http,
         Request::get(format!("{}/about?fields=user", ep.drive()))
@@ -411,22 +391,25 @@ pub async fn connect_google(
     )
     .await
     .ok();
-    let user = about.as_ref().and_then(|a| a.get("user"));
+    let u = |k| {
+        about
+            .as_ref()
+            .and_then(|a| ptr_str(a, k))
+            .map(str::to_owned)
+    };
     Ok(Connected {
         secret: google_secret(&access, &refresh, now + expires * 1000, client_secret),
         account: account(
-            user.and_then(|u| opt_text(u, "emailAddress"))
-                .unwrap_or_else(|| "Google Drive".into()),
-            user.and_then(|u| opt_text(u, "displayName")),
-            user.and_then(|u| opt_text(u, "photoLink")),
+            u("/user/emailAddress").unwrap_or_else(|| "Google Drive".into()),
+            u("/user/displayName"),
+            u("/user/photoLink"),
             now,
         ),
         config: vec![("googleClientId", client_id.to_owned())],
     })
 }
 
-/// Google Drive's access token from the kept tokens, refreshed when it's due (token): the token, and the tokens to
-/// keep when they changed.
+/// Google Drive's access token from the kept tokens, refreshed when it's due (token).
 pub async fn google_token(
     http: &dyn Http,
     ep: &Endpoints,
@@ -434,37 +417,31 @@ pub async fn google_token(
     client_id: &str,
     now: i64,
 ) -> Result<(String, Option<String>), LiveError> {
-    let unusable = || LiveError::new(LiveErrorKind::SignedOut, "The stored sign-in is not usable");
-    let tokens: Value = serde_json::from_str(stored).map_err(|_| unusable())?;
-    let field = |k: &str| tokens.get(k).and_then(Value::as_str).map(str::to_owned);
-    let (Some(access), Some(refresh), Some(secret), Some(expires_at)) = (
-        field("access_token"),
-        field("refresh_token"),
-        field("client_secret"),
-        tokens.get("expires_at").and_then(Value::as_f64),
-    ) else {
-        return Err(unusable());
-    };
-    if expires_at as i64 > now + 60_000 {
-        return Ok((access, None));
+    let tokens: GoogleTokens = serde_json::from_str(stored).map_err(|_| {
+        LiveError::new(LiveErrorKind::SignedOut, "The stored sign-in is not usable")
+    })?;
+    if tokens.expires_at as i64 > now + 60_000 {
+        return Ok((tokens.access_token, None));
     }
-    let json = request(
+    let json = post_form(
         http,
-        Request::post(
-            ep.google_token(),
-            form(&[
-                ("client_id", client_id),
-                ("client_secret", &secret),
-                ("refresh_token", &refresh),
-                ("grant_type", "refresh_token"),
-            ]),
-        )
-        .header("Content-Type", "application/x-www-form-urlencoded"),
+        ep.google_token(),
+        &[
+            ("client_id", client_id),
+            ("client_secret", &tokens.client_secret),
+            ("refresh_token", &tokens.refresh_token),
+            ("grant_type", "refresh_token"),
+        ],
     )
     .await?;
     let fresh = text(&json, "access_token");
-    let expires = json.get("expires_in").and_then(Value::as_i64).unwrap_or(0);
-    let kept = google_secret(&fresh, &refresh, now + expires * 1000, &secret);
+    let expires = json["expires_in"].as_i64().unwrap_or(0);
+    let kept = google_secret(
+        &fresh,
+        &tokens.refresh_token,
+        now + expires * 1000,
+        &tokens.client_secret,
+    );
     Ok((fresh, Some(kept)))
 }
 

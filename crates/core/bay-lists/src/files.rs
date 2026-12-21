@@ -6,6 +6,7 @@
 //!
 //! Everything here blocks on the disk; the hosts call it off their main threads.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -13,9 +14,9 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use bay_adblock::{Blocker, FilterList, ListCounts};
 use regex::bytes::Regex;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::ENGINE_FORMAT;
+use crate::{ENGINE_FORMAT, fnv1a};
 
 /// The longest list accepted, as both hosts capped downloads.
 const MAX_LIST: usize = 32 * 1024 * 1024;
@@ -25,10 +26,18 @@ const MIN_LIST: usize = 16;
 const EXPIRES_HEAD: usize = 4096;
 
 /// A list to compile: its id and whether it's a hosts file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSource {
     pub id: String,
+    #[serde(default)]
     pub hosts: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FetchInfo {
+    fetched: f64,
+    expires: f64,
 }
 
 /// What [`store`] did with a downloaded list.
@@ -69,7 +78,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-fn read_json(path: &Path) -> Option<Value> {
+fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -140,17 +149,13 @@ pub fn absent(directory: &Path, ids: &[String]) -> Vec<String> {
 
 /// The ids whose list has gone stale by `now` (seconds since 1970), or was never fetched.
 pub fn due(directory: &Path, ids: &[String], now: f64) -> Vec<String> {
-    let info = read_json(&directory.join("lists.json"));
+    let info: BTreeMap<String, FetchInfo> =
+        read_json(&directory.join("lists.json")).unwrap_or_default();
     ids.iter()
         .filter(|id| {
-            let entry = info.as_ref().and_then(|info| info.get(id.as_str()));
-            let number = |key: &str| {
-                entry
-                    .and_then(|entry| entry.get(key))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-            };
-            number("fetched") + number("expires") <= now
+            info.get(id.as_str())
+                .map_or(0.0, |entry| entry.fetched + entry.expires)
+                <= now
         })
         .cloned()
         .collect()
@@ -168,15 +173,15 @@ pub fn store(directory: &Path, id: &str, body: &[u8], now: f64) -> io::Result<St
         write_atomically(&path, body)?;
     }
     let index = directory.join("lists.json");
-    let mut entries = match read_json(&index) {
-        Some(Value::Object(entries)) => entries,
-        _ => Map::new(),
-    };
+    let mut entries: BTreeMap<String, FetchInfo> = read_json(&index).unwrap_or_default();
     entries.insert(
         id.to_owned(),
-        json!({ "fetched": now, "expires": expires_after(body) }),
+        FetchInfo {
+            fetched: now,
+            expires: expires_after(body),
+        },
     );
-    let text = serde_json::to_vec_pretty(&Value::Object(entries)).map_err(io::Error::other)?;
+    let text = serde_json::to_vec_pretty(&entries).map_err(io::Error::other)?;
     write_atomically(&index, &text)?;
     Ok(if changed {
         Stored::Changed
@@ -252,10 +257,9 @@ fn compile_and_cache(
     if write_atomically(&engine_path, &compiled.serialize()).is_err() {
         return compiled;
     }
-    let _ = write_atomically(
-        &directory.join("engine.lists.json"),
-        json!(ids).to_string().as_bytes(),
-    );
+    if let Ok(encoded) = serde_json::to_vec(ids) {
+        let _ = write_atomically(&directory.join("engine.lists.json"), &encoded);
+    }
     let _ = write_atomically(&directory.join("engine.key"), key.as_bytes());
     if cfg!(windows) {
         return compiled;
@@ -284,7 +288,8 @@ pub fn build(
     let key = engine_key(directory, &ids);
     let cache_matches = use_cache
         && std::fs::read_to_string(directory.join("engine.key")).is_ok_and(|cached| cached == key)
-        && read_json(&directory.join("engine.lists.json")) == Some(json!(ids));
+        && read_json::<Vec<String>>(&directory.join("engine.lists.json")).as_deref()
+            == Some(ids.as_slice());
     let from_cache = if cache_matches {
         load_engine(&directory.join("engine.dat"))
     } else {
@@ -319,10 +324,7 @@ pub const WEBKIT_RULES_FORMAT: &str = "bay-webkit-rules 1";
 pub fn webkit_rules_key(directory: &Path, ids: &[String], extra: &str) -> String {
     let mut key = engine_key(directory, ids).replacen(ENGINE_FORMAT, WEBKIT_RULES_FORMAT, 1);
     if !extra.is_empty() {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in extra.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-        }
+        let hash = fnv1a(extra.as_bytes());
         key.push_str(&format!("\nextra {} {hash:016x}", extra.len()));
     }
     key
@@ -354,6 +356,8 @@ fn webkit_source(directory: &Path, lists: &[ListSource], extra: &str) -> String 
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     const LIST: &[u8] = b"! Title: Test\n! Expires: 2 days\n||ads.example^\n##.banner\n";
@@ -396,7 +400,7 @@ mod tests {
         assert_eq!(store(dir, "a", LIST, 100.0).unwrap(), Stored::Changed);
         assert_eq!(store(dir, "a", LIST, 200.0).unwrap(), Stored::Unchanged);
         assert_eq!(store(dir, "b", LIST, 300.0).unwrap(), Stored::Changed);
-        let info = read_json(&dir.join("lists.json")).unwrap();
+        let info: Value = read_json(&dir.join("lists.json")).unwrap();
         assert_eq!(info["a"], json!({ "fetched": 200.0, "expires": 172800.0 }));
         assert_eq!(info["b"]["fetched"], json!(300.0));
         assert_eq!(
@@ -454,7 +458,7 @@ mod tests {
         assert_eq!(first.counts[0].1.cosmetic_filters, 1);
         assert_eq!(first.counts[1].1.network_filters, 2);
         assert_eq!(
-            read_json(&dir.join("engine.lists.json")),
+            read_json::<Value>(&dir.join("engine.lists.json")),
             Some(json!(["ublock-filters", "hosts"]))
         );
         assert!(

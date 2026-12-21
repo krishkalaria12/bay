@@ -1,38 +1,24 @@
-//! uBO's modifier options adblock-rust 0.13 doesn't know: its parser drops a whole rule for one unrecognised option.
-//! This module lifts those rules out of the list before the engine sees them, and applies them itself:
-//!
-//! - `$urlskip=` follows a redirect tracker's own URL out of the request, as uBO's `urlskip.js` does (trusted
-//!   `ublock-*` lists only). The result may be another origin, which the engine follows as the list intends.
-//! - `$uritransform=/re/replacement/` rewrites a matching URL before it loads.
-//! - `$removeparam` removes query parameters: a name, `~name`, `|prefix`, `/regex/`, or every parameter with no
-//!   value. Its exceptions keep the parameters they name (or all of them when they name none).
-//! - `$header=name[:value]` blocks a response whose headers match (wildcards and `/re/flags` values).
-//! - `$ipaddress=` blocks a response from an address (literal, `*` wildcards or a regex).
-//! - `$permissions=` adds a `Permissions-Policy` to a document's response.
-//! - `$strict1p`/`$strict3p` ask that the request's hostname equal (or differ from) the document's hostname, which is
-//!   stricter than adblock-rust's registrable-domain `$1p`.
-//! - `$replace=/re/replacement/flags` replaces text in a response body before the renderer parses it.
-//! - HTML filtering (`##^selector`) removes elements from an HTML response (`crate::html`), as uBO does.
-//! - `$requestheader=name[:value]` blocks a request whose headers match, as `$header` does a response's.
-//! - `$cname` exceptions lift a block found through a hostname's CNAME for the sites they name.
-//! - `##^responseheader(name)` removes a header from a response for the matching site, and generic cosmetic
-//!   exceptions (`#@#selector`) un-hide a selector on every site.
+//! uBO's modifier options adblock-rust 0.13 doesn't know: lifted out of the list before the engine
+//! sees them and applied here (`$urlskip`, `$uritransform`, `$removeparam`, `$header`, `$ipaddress`,
+//! `$permissions`, `$strict1p`/`$strict3p`, `$replace`, `$requestheader`, `$cname`, `##^selector`,
+//! `##^responseheader(...)`, generic `#@#` exceptions).
 
 use std::sync::Mutex;
 
 use adblock::Engine;
-use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 use crate::adapt::{is_not_network_rule, split_rule};
+use crate::blocker::{engine_from_rules, lock};
 use crate::body;
 use crate::html::{self, HtmlRules, HtmlSpec};
 use crate::removeparam::is_type_option;
 
-/// A rule's line as given, and whether its list may use trusted options (`$urlskip`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spec {
@@ -42,11 +28,9 @@ pub struct Spec {
     pub response_headers: Vec<ResponseHeaderSpec>,
     #[serde(default)]
     pub cosmetic_exceptions: Vec<String>,
-    /// `##^selector` HTML filters, in list order (uBO's HTML filtering engine).
     #[serde(default)]
     pub html_rules: Vec<HtmlSpec>,
-    /// Plain `@@` exceptions, for `$header`/`$ipaddress` rules: uBO's header check treats one as
-    /// an allow for the whole response. Kept in the main list too.
+    /// Plain `@@` exceptions for `$header`/`$ipaddress` rules (kept in the main list too).
     #[serde(default)]
     pub exceptions: Vec<String>,
 }
@@ -76,41 +60,109 @@ pub struct ResponseHeaderSpec {
     pub exception: bool,
 }
 
-/// A rule's actions, with the pattern and the options the engine still understands.
+#[derive(Clone, Copy)]
+#[repr(usize)]
+enum Stage {
+    Transform,
+    RemoveParam,
+    UrlSkip,
+    Block,
+    Response,
+    Replace,
+    RequestHeader,
+    Cname,
+}
+
+const STAGE_COUNT: usize = 8;
+
+enum ModifierKind {
+    Transform(RegexReplace),
+    RemoveParam {
+        prune: Prune,
+        key: String,
+    },
+    UrlSkip {
+        skip: Option<UrlSkip>,
+        key: String,
+    },
+    Block,
+    Response {
+        header: Option<HeaderCheck>,
+        ip: Option<IpCheck>,
+        stand_in: Option<String>,
+    },
+    Permissions(String),
+    Replace {
+        replace: Option<RegexReplace>,
+        key: String,
+    },
+    RequestHeader(HeaderCheck),
+    Cname,
+}
+
+impl ModifierKind {
+    fn stage(&self) -> Stage {
+        match self {
+            Self::Transform(_) => Stage::Transform,
+            Self::RemoveParam { .. } => Stage::RemoveParam,
+            Self::UrlSkip { .. } => Stage::UrlSkip,
+            Self::Block => Stage::Block,
+            Self::Response { .. } | Self::Permissions(_) => Stage::Response,
+            Self::Replace { .. } => Stage::Replace,
+            Self::RequestHeader(_) => Stage::RequestHeader,
+            Self::Cname => Stage::Cname,
+        }
+    }
+}
+
 struct Rule {
     matcher: RuleMatcher,
     exception: bool,
-    types: Types,
+    important: bool,
+    types: u16,
     prefilter: Prefilter,
     strict_party: Option<bool>,
-    urlskip: Option<UrlSkip>,
-    transform: Option<Transform>,
-    removeparam: Option<Prune>,
-    /// The `$removeparam` or `$replace` option's value: uBO matches exceptions to blocks by it.
-    value_key: String,
-    header: Option<HeaderCheck>,
-    ip: Option<IpCheck>,
-    permissions: Option<String>,
-    /// A `$replace` rule; `replace` is its directive, none on an exception (which names one by `value_key`).
-    replaces: bool,
-    /// `$replace=` in a response body, for text responses this request matches.
-    replace: Option<TextReplace>,
-    /// `$requestheader=`: the request is blocked when its headers match.
-    request_header: Option<HeaderCheck>,
-    /// A `$urlskip` exception, which names the skip it cancels by `value_key`, or all with none.
-    urlskip_exception: bool,
-    /// A `$cname` exception: blocks found through a CNAME don't apply to the documents it matches.
-    cname: bool,
-    /// `$important`: exceptions don't cancel it.
-    important: bool,
-    /// `$redirect=` on a rule with a response condition: the resource answering a response it blocks.
-    stand_in: Option<String>,
-    /// Blocks the request when it matches, unless a modifier redirects it first (`$urlskip`, a strict party rule).
-    block: bool,
+    kind: ModifierKind,
+}
+
+impl Rule {
+    fn matches(&self, ctx: &ReqCtx) -> bool {
+        (self.types & ctx.kind_bit != 0) && self.matches_untyped(ctx)
+    }
+
+    fn matches_untyped(&self, ctx: &ReqCtx) -> bool {
+        self.prefilter.matches(&ctx.lower)
+            && self
+                .strict_party
+                .is_none_or(|sp| (ctx.request_host == ctx.source_host) == sp)
+            && ctx
+                .request
+                .as_ref()
+                .is_some_and(|r| self.matcher.matches(r))
+    }
+}
+
+struct ReqCtx {
+    lower: String,
+    source_host: String,
+    request_host: String,
+    kind_bit: u16,
+    request: Option<Request>,
+}
+
+impl ReqCtx {
+    fn new(url: &str, source: &str, kind: &str, method: &str) -> Self {
+        Self {
+            lower: url.to_ascii_lowercase(),
+            source_host: host_of(source),
+            request_host: host_of(url),
+            kind_bit: type_bit(kind),
+            request: Request::new(url, source, kind, method).ok(),
+        }
+    }
 }
 
 enum RuleMatcher {
-    /// An unconstrained `*$all` rule matches every supported request.
     All,
     Engine(Box<Mutex<Engine>>),
 }
@@ -119,140 +171,52 @@ impl RuleMatcher {
     fn matches(&self, request: &Request) -> bool {
         match self {
             Self::All => request.is_supported,
-            Self::Engine(engine) => engine
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .check_network_request(request)
-                .should_block(),
+            Self::Engine(engine) => lock(engine).check_network_request(request).should_block(),
         }
     }
 }
 
 pub struct Modifiers {
     spec: Spec,
-    rules: Vec<Rule>,
-    /// Plain exceptions, as block rules: one matching means uBO's `matchHeaders` allows.
+    stages: [Vec<Rule>; STAGE_COUNT],
     exceptions: Mutex<Engine>,
     html: HtmlRules,
-    index: RuleIndex,
-}
-
-/// Keep list order within each stage without scanning unrelated actions on every request and response.
-struct RuleIndex {
-    transforms: Vec<usize>,
-    removeparams: Vec<usize>,
-    urlskips: Vec<usize>,
-    urlskip_exceptions: Vec<usize>,
-    blocks: Vec<usize>,
-    responses: Vec<usize>,
-    replaces: Vec<usize>,
-    request_headers: Vec<usize>,
-    cnames: Vec<usize>,
-}
-
-impl RuleIndex {
-    fn new(rules: &[Rule]) -> Self {
-        let select = |predicate: fn(&Rule) -> bool| {
-            rules
-                .iter()
-                .enumerate()
-                .filter(|(_, rule)| predicate(rule))
-                .map(|(at, _)| at)
-                .collect()
-        };
-        Self {
-            transforms: select(|rule| rule.transform.is_some() && !rule.exception),
-            removeparams: select(|rule| rule.removeparam.is_some()),
-            urlskips: select(|rule| rule.urlskip.is_some() && !rule.exception),
-            urlskip_exceptions: select(|rule| rule.urlskip_exception),
-            blocks: select(|rule| rule.block),
-            responses: select(|rule| {
-                rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some()
-            }),
-            replaces: select(|rule| rule.replaces),
-            request_headers: select(|rule| rule.request_header.is_some()),
-            cnames: select(|rule| rule.cname),
-        }
-    }
-
-    fn has_request_rules(&self) -> bool {
-        !self.transforms.is_empty()
-            || !self.removeparams.is_empty()
-            || !self.urlskips.is_empty()
-            || !self.blocks.is_empty()
-    }
 }
 
 /// What a response gets, and whether it is blocked.
 #[derive(Default, Serialize)]
 pub struct ResponseMatch {
     pub blocked: bool,
-    /// What answers a blocked response in its place (`$redirect=` on a condition's rule): the resource's name here, its
-    /// data URL from [`crate::Blocker::response`].
+    /// Resource name for `$redirect=` on a condition rule; [`crate::Blocker::response`] resolves it to a data URL.
     pub stand_in: Option<String>,
-    /// Response headers to add, in order.
     pub headers: Vec<(String, String)>,
-    /// Response headers to remove, lowercased.
     pub removed_headers: Vec<String>,
 }
 
-type Bits = u16;
+const TYPE_DOCUMENT: u16 = 1 << 0;
+const TYPE_SUBDOCUMENT: u16 = 1 << 1;
+const ALL_TYPES: u16 = (1 << 12) - 1;
 
-#[derive(Clone, Copy)]
-struct Types(Bits);
-
-impl Types {
-    const DOCUMENT: Bits = 1 << 0;
-    const SUBDOCUMENT: Bits = 1 << 1;
-    const SCRIPT: Bits = 1 << 2;
-    const IMAGE: Bits = 1 << 3;
-    const STYLESHEET: Bits = 1 << 4;
-    const OBJECT: Bits = 1 << 5;
-    const XHR: Bits = 1 << 6;
-    const PING: Bits = 1 << 7;
-    const WEBSOCKET: Bits = 1 << 8;
-    const MEDIA: Bits = 1 << 9;
-    const FONT: Bits = 1 << 10;
-    const OTHER: Bits = 1 << 11;
-    const ALL: Bits = Self::DOCUMENT
-        | Self::SUBDOCUMENT
-        | Self::SCRIPT
-        | Self::IMAGE
-        | Self::STYLESHEET
-        | Self::OBJECT
-        | Self::XHR
-        | Self::PING
-        | Self::WEBSOCKET
-        | Self::MEDIA
-        | Self::FONT
-        | Self::OTHER;
-
-    fn from_kind(kind: &str) -> Self {
-        Self(match kind {
-            "document" | "doc" => Self::DOCUMENT,
-            "subdocument" | "frame" => Self::SUBDOCUMENT,
-            "script" => Self::SCRIPT,
-            "image" => Self::IMAGE,
-            "stylesheet" | "css" => Self::STYLESHEET,
-            "object" => Self::OBJECT,
-            "xmlhttprequest" | "xhr" => Self::XHR,
-            "ping" | "beacon" => Self::PING,
-            "websocket" => Self::WEBSOCKET,
-            "media" => Self::MEDIA,
-            "font" => Self::FONT,
-            _ => Self::OTHER,
-        })
-    }
-
-    fn allows(self, kind: &str) -> bool {
-        self.0 & Self::from_kind(kind).0 != 0
+fn type_bit(kind: &str) -> u16 {
+    1 << match kind {
+        "document" | "doc" => 0,
+        "subdocument" | "frame" => 1,
+        "script" => 2,
+        "image" => 3,
+        "stylesheet" | "css" => 4,
+        "object" => 5,
+        "xmlhttprequest" | "xhr" => 6,
+        "ping" | "beacon" => 7,
+        "websocket" => 8,
+        "media" => 9,
+        "font" => 10,
+        _ => 11,
     }
 }
 
-/// A cheap test before an engine lookup: most rules are anchored to a host that a URL either contains or not.
+/// A cheap substring gate before an engine lookup.
 enum Prefilter {
     Always,
-    Host(String),
     Contains(String),
 }
 
@@ -260,7 +224,7 @@ impl Prefilter {
     fn matches(&self, url_lower: &str) -> bool {
         match self {
             Self::Always => true,
-            Self::Host(host) | Self::Contains(host) => url_lower.contains(host),
+            Self::Contains(needle) => url_lower.contains(needle),
         }
     }
 
@@ -268,20 +232,17 @@ impl Prefilter {
         let pattern = pattern.trim();
         if let Some(host) = pattern.strip_prefix("||") {
             let host = host.split(['/', '^', '?', '|', '*']).next().unwrap_or("");
-            if host.len() >= 3 && host.is_ascii() {
-                return Self::Host(host.to_ascii_lowercase());
-            }
-            return Self::Always;
-        }
-        // A literal opening run (as in `/ads/banner`) narrows a rule that isn't host-anchored.
-        let mut literal = String::new();
-        for c in pattern.chars() {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '=') {
-                literal.push(c.to_ascii_lowercase());
+            return if host.len() >= 3 && host.is_ascii() {
+                Self::Contains(host.to_ascii_lowercase())
             } else {
-                break;
-            }
+                Self::Always
+            };
         }
+        let literal: String = pattern
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '='))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
         if literal.len() >= 6 && !pattern.starts_with('/') {
             Self::Contains(literal)
         } else {
@@ -290,32 +251,27 @@ impl Prefilter {
     }
 }
 
-/// uBO's body filterer only rewrites text: `text/*` plus the listed application and audio types. Event streams are
-/// left alone: buffering a stream that never ends would break it.
 fn filterable_mime(mime: &str) -> bool {
-    if mime == "text/event-stream" {
-        return false;
-    }
-    mime.starts_with("text/")
-        || matches!(
-            mime,
-            "application/dash+xml"
-                | "application/javascript"
-                | "application/json"
-                | "application/mpegurl"
-                | "application/vnd.api+json"
-                | "application/vnd.apple.mpegurl"
-                | "application/vnd.apple.mpegurl.audio"
-                | "application/x-javascript"
-                | "application/x-mpegurl"
-                | "application/xhtml+xml"
-                | "application/xml"
-                | "audio/mpegurl"
-                | "audio/x-mpegurl"
-        )
+    mime != "text/event-stream"
+        && (mime.starts_with("text/")
+            || matches!(
+                mime,
+                "application/dash+xml"
+                    | "application/javascript"
+                    | "application/json"
+                    | "application/mpegurl"
+                    | "application/vnd.api+json"
+                    | "application/vnd.apple.mpegurl"
+                    | "application/vnd.apple.mpegurl.audio"
+                    | "application/x-javascript"
+                    | "application/x-mpegurl"
+                    | "application/xhtml+xml"
+                    | "application/xml"
+                    | "audio/mpegurl"
+                    | "audio/x-mpegurl"
+            ))
 }
 
-/// A `Content-Type`'s MIME type, lowercased, without its parameters. Without one, uBO goes by the request's type.
 fn body_mime(content_type: &str, kind: &str) -> String {
     let mime = content_type
         .split(';')
@@ -335,7 +291,6 @@ fn is_html(mime: &str) -> bool {
     matches!(mime, "text/html" | "application/xhtml+xml")
 }
 
-/// The URL a `$urlskip=...` rule extracts, step by step as uBO's `js/urlskip.js`.
 struct UrlSkip {
     steps: Vec<Step>,
     allow_blocked: bool,
@@ -368,15 +323,12 @@ impl UrlSkip {
                 _ if step.starts_with('?') && step.len() > 1 => {
                     steps.push(Step::Param(step[1..].to_owned()))
                 }
-                _ if step.starts_with('&') => {
-                    let index = step[1..].parse::<usize>().ok()?.checked_sub(1)?;
-                    steps.push(Step::ParamAt(index));
-                }
+                _ if step.starts_with('&') => steps.push(Step::ParamAt(
+                    step[1..].parse::<usize>().ok()?.checked_sub(1)?,
+                )),
                 _ if step.starts_with('/') => {
-                    // uBO keeps everything between the first and last `/`, so a `/` inside the pattern needs no escape.
                     let pattern = step.strip_prefix('/')?.strip_suffix('/')?;
-                    let re = compile_regex(pattern, "")?;
-                    steps.push(Step::Regex(re));
+                    steps.push(Step::Regex(Pattern::new(pattern, "")?));
                 }
                 _ => return None,
             }
@@ -393,12 +345,19 @@ impl UrlSkip {
             out = match step {
                 Step::Hash => out.split_once('#')?.1.to_owned(),
                 Step::Param(name) => {
-                    let (_, value) = query_params(&out)?
-                        .into_iter()
-                        .find(|(key, _)| key == name)?;
-                    value.replace(' ', "%20")
+                    let parsed = parse_url_lenient(&out)?;
+                    let (_, val) = parsed
+                        .query_pairs()
+                        .filter(|(k, v)| !k.is_empty() || !v.is_empty())
+                        .find(|(k, _)| k == name)?;
+                    val.replace(' ', "%20")
                 }
-                Step::ParamAt(index) => query_params(&out)?.into_iter().nth(*index)?.0,
+                Step::ParamAt(index) => parse_url_lenient(&out)?
+                    .query_pairs()
+                    .filter(|(k, v)| !k.is_empty() || !v.is_empty())
+                    .nth(*index)?
+                    .0
+                    .into_owned(),
                 Step::Regex(re) => re.capture(&out)?,
                 Step::Https => {
                     let rest = out
@@ -419,62 +378,27 @@ impl UrlSkip {
     }
 }
 
-struct Transform {
+/// Shared `/pattern/replacement/flags` directive for `$uritransform` and `$replace`.
+struct RegexReplace {
     re: Pattern,
     replacement: Template,
     global: bool,
 }
 
-impl Transform {
-    /// `rule` is the rule's own pattern: `uritransform=//$1/` applies a regex rule's regex.
-    fn parse(value: &str, rule: &str) -> Option<Self> {
+impl RegexReplace {
+    fn parse(value: &str, rule_pattern: Option<&str>) -> Option<Self> {
         let (pattern, rest) = delimited(value, '/')?;
-        // The replacement follows the pattern's closing slash, up to its own; a trailing `//`
-        // is an empty replacement, and anything after the last slash are flags.
-        let (replacement, flags) = if let Some(flags) = rest.strip_prefix('/') {
-            ("", flags)
-        } else {
-            until(rest, '/')?
-        };
+        let (replacement, flags) = rest
+            .strip_prefix('/')
+            .map(|flags| ("", flags))
+            .or_else(|| until(rest, '/'))?;
         let pattern = if pattern.is_empty() {
-            rule.strip_prefix('/')?.strip_suffix('/')?
+            rule_pattern?.strip_prefix('/')?.strip_suffix('/')?
         } else {
             pattern
         };
         Some(Self {
-            re: compile_regex(pattern, flags)?,
-            replacement: Template::parse(&replacements(replacement)),
-            global: flags.contains('g'),
-        })
-    }
-
-    fn apply(&self, url: &str) -> Option<String> {
-        let rewritten = self.re.replace(url, &self.replacement, self.global)?;
-        is_web_url(&rewritten).then_some(rewritten)
-    }
-}
-
-/// A `$replace` value: a JS-style regex and its replacement. uBO applies one directive per matching rule, first match
-/// only unless the regex has the `g` flag.
-struct TextReplace {
-    re: Pattern,
-    replacement: Template,
-    global: bool,
-}
-
-impl TextReplace {
-    fn parse(value: &str) -> Option<Self> {
-        let (pattern, rest) = delimited(value, '/')?;
-        let (replacement, flags) = if let Some(flags) = rest.strip_prefix('/') {
-            ("", flags)
-        } else {
-            until(rest, '/')?
-        };
-        if pattern.is_empty() {
-            return None;
-        }
-        Some(Self {
-            re: compile_regex(pattern, flags)?,
+            re: Pattern::new(pattern, flags)?,
             replacement: Template::parse(&replacements(replacement)),
             global: flags.contains('g'),
         })
@@ -498,24 +422,19 @@ impl Prune {
         if value.is_empty() {
             return Some(Self::All);
         }
-        let (not, value) = match value.strip_prefix('~') {
-            Some(value) => (true, value),
-            None => (false, value),
-        };
+        let (not, value) = strip_negation(value);
         if let Some((pattern, flags)) = delimited(value, '/') {
             return Some(Self::Regex {
-                re: compile_regex(pattern, flags)?,
+                re: Pattern::new(pattern, flags)?,
                 not,
             });
         }
-        // A leading `|` is an old spelling of an anchored regex.
         if let Some(pattern) = value.strip_prefix('|') {
             return Some(Self::Regex {
-                re: compile_regex(&format!("^{pattern}"), "i")?,
+                re: Pattern::new(&format!("^{pattern}"), "i")?,
                 not,
             });
         }
-        // uBO does not support several values in one `$removeparam`.
         if value.contains('|') || value.is_empty() {
             return None;
         }
@@ -525,12 +444,10 @@ impl Prune {
         })
     }
 
-    /// Whether a parameter is one this value would remove (or, for an exception, keep).
     fn matches(&self, key: &str, raw_value: &str) -> bool {
         match self {
             Self::All => true,
             Self::Name { name, not } => (key == name) != *not,
-            // uBO tests the regex against `name=decodedValue` (percent-decoded, but `+` kept).
             Self::Regex { re, not } => {
                 let value = percent_decode_str(raw_value).decode_utf8_lossy();
                 re.is_match(&format!("{key}={value}")) != *not
@@ -558,27 +475,14 @@ impl HeaderCheck {
         if name.is_empty() {
             return None;
         }
-        let (not, rest) = match rest.strip_prefix('~') {
-            Some(rest) => (true, rest),
-            None => (false, rest),
-        };
+        let (not, rest) = strip_negation(rest);
         let rest = rest.trim();
-        if rest.is_empty() {
-            return Some(Self {
-                name,
-                value: ValueCheck::Empty,
-                not,
-            });
-        }
-        if let Some((pattern, flags)) = delimited(rest, '/') {
-            return Some(Self {
-                name,
-                value: ValueCheck::Regex(compile_regex(pattern, flags)?),
-                not,
-            });
-        }
-        let value = if rest.contains(['*', '?']) {
-            ValueCheck::Regex(compile_glob(rest)?)
+        let value = if rest.is_empty() {
+            ValueCheck::Empty
+        } else if let Some((pattern, flags)) = delimited(rest, '/') {
+            ValueCheck::Regex(Pattern::new(pattern, flags)?)
+        } else if rest.contains(['*', '?']) {
+            ValueCheck::Regex(compile_glob(rest, ".?", false)?)
         } else {
             ValueCheck::Literal(rest.to_ascii_lowercase())
         };
@@ -586,24 +490,17 @@ impl HeaderCheck {
     }
 
     fn matches(&self, headers: &[(String, String)]) -> bool {
-        // uBO looks up the first header of that name, and a plain value is a substring test (it
-        // becomes an unanchored, case-insensitive regex).
-        let value = headers
+        let Some((_, value)) = headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(&self.name))
-            .map(|(_, value)| value.as_str());
-        let Some(value) = value else {
+        else {
             return self.not;
         };
-        if matches!(self.value, ValueCheck::Empty) {
-            return true;
-        }
-        let matched = match &self.value {
+        match &self.value {
             ValueCheck::Empty => true,
-            ValueCheck::Literal(literal) => value.to_ascii_lowercase().contains(literal),
-            ValueCheck::Regex(re) => re.is_match(value),
-        };
-        matched != self.not
+            ValueCheck::Literal(lit) => value.to_ascii_lowercase().contains(lit) != self.not,
+            ValueCheck::Regex(re) => re.is_match(value) != self.not,
+        }
     }
 }
 
@@ -619,13 +516,12 @@ impl IpCheck {
     fn parse(value: &str) -> Option<Self> {
         let value = value.trim();
         if let Some((pattern, flags)) = delimited(value, '/') {
-            return Some(Self::Regex(compile_regex(pattern, flags)?));
+            return Some(Self::Regex(Pattern::new(pattern, flags)?));
         }
         match value {
             "" => None,
             "lan" => Some(Self::Lan),
             "loopback" => Some(Self::Loopback),
-            // A trailing `*` is a prefix test; uBO doesn't give `?` a meaning here.
             _ if value.ends_with('*') => Some(Self::Prefix(value.trim_end_matches('*').to_owned())),
             _ if value.contains(['*', '?']) => None,
             _ => Some(Self::Literal(value.to_owned())),
@@ -643,22 +539,19 @@ impl IpCheck {
     }
 }
 
-/// uBO's `$ipaddress=lan`: the reserved addresses a local network uses.
 fn is_lan(ip: &str) -> bool {
-    if let Ok(address) = ip.parse::<std::net::IpAddr>() {
-        return match address {
-            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || v6
-                        .to_ipv4_mapped()
-                        .is_some_and(|v4| v4.is_private() || v4.is_loopback() || v4.is_link_local())
-            }
-        };
+    let is_local_v4 =
+        |v4: std::net::Ipv4Addr| v4.is_private() || v4.is_loopback() || v4.is_link_local();
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => is_local_v4(v4),
+        Ok(std::net::IpAddr::V6(v6)) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || v6.to_ipv4_mapped().is_some_and(is_local_v4)
+        }
+        Err(_) => ip.starts_with("0."),
     }
-    ip.starts_with("0.")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -697,13 +590,20 @@ impl Action {
 
 /// What [`extract`] took out of a list.
 pub struct Extracted {
-    /// The list without the rules this module handles.
     pub list: String,
     pub spec: Spec,
 }
 
-/// Lifts this module's rules out of a list, before the engine parses it. `trusted` is the list's scriptlet
-/// permission: uBO only lets its own lists use `$urlskip`.
+fn option_name(option: &str) -> &str {
+    option
+        .trim_start_matches('~')
+        .split('=')
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+/// Lifts this module's rules out of a list before the engine parses it.
 pub fn extract(list: &str, trusted: bool) -> Extracted {
     let mut extracted = Extracted {
         list: String::with_capacity(list.len()),
@@ -712,12 +612,12 @@ pub fn extract(list: &str, trusted: bool) -> Extracted {
     for line in list.lines() {
         let line = line.trim_end();
         if is_not_network_rule(line) {
-            if let Some(selector) = line.strip_prefix("#@#") {
-                // A generic exception (no host): adblock-rust rejects it, but it lifts a generic selector everywhere.
-                if !selector.is_empty() && !selector.starts_with('^') {
-                    extracted.spec.cosmetic_exceptions.push(selector.to_owned());
-                    continue;
-                }
+            if let Some(sel) = line.strip_prefix("#@#")
+                && !sel.is_empty()
+                && !sel.starts_with('^')
+            {
+                extracted.spec.cosmetic_exceptions.push(sel.to_owned());
+                continue;
             }
             if let Some(rule) = response_header_rule(line) {
                 extracted.spec.response_headers.push(rule);
@@ -727,23 +627,16 @@ pub fn extract(list: &str, trusted: bool) -> Extracted {
                 extracted.spec.html_rules.push(rule);
                 continue;
             }
-            extracted.list.push_str(line);
-            extracted.list.push('\n');
+        } else if split_rule(line.strip_prefix("@@").unwrap_or(line))
+            .is_some_and(|(_, opts)| opts.iter().any(|o| Action::of(option_name(o)).is_some()))
+        {
+            extracted.spec.rules.push(RuleSpec {
+                line: line.to_owned(),
+                trusted,
+            });
             continue;
-        }
-        match modifier_actions(line) {
-            Some(_) => {
-                extracted.spec.rules.push(RuleSpec {
-                    line: line.to_owned(),
-                    trusted,
-                });
-                continue;
-            }
-            None => {
-                if line.starts_with("@@") && is_plain_exception(line) {
-                    extracted.spec.exceptions.push(line.to_owned());
-                }
-            }
+        } else if is_plain_exception(line) {
+            extracted.spec.exceptions.push(line.to_owned());
         }
         extracted.list.push_str(line);
         extracted.list.push('\n');
@@ -751,8 +644,6 @@ pub fn extract(list: &str, trusted: bool) -> Extracted {
     extracted
 }
 
-/// Whether an exception is a general allow rule, the realm uBO's `matchHeaders` checks. An exception whose option
-/// names another action (`$csp`, `$redirect`, `$generichide`…) only allows that action, not a response header block.
 fn is_plain_exception(line: &str) -> bool {
     let Some(body) = line.strip_prefix("@@") else {
         return false;
@@ -760,15 +651,9 @@ fn is_plain_exception(line: &str) -> bool {
     let Some((_, options)) = split_rule(body) else {
         return true;
     };
-    !options.iter().any(|option| {
-        let name = option
-            .trim_start_matches('~')
-            .split('=')
-            .next()
-            .unwrap_or("")
-            .trim();
+    !options.iter().any(|opt| {
         matches!(
-            name,
+            option_name(opt),
             "csp"
                 | "redirect"
                 | "redirect-rule"
@@ -784,79 +669,67 @@ fn is_plain_exception(line: &str) -> bool {
     })
 }
 
-/// The modifier options a network rule carries, if any.
-fn modifier_actions(line: &str) -> Option<Vec<Action>> {
-    let body = line.strip_prefix("@@").unwrap_or(line);
-    let (_, options) = split_rule(body)?;
-    let mut actions = Vec::new();
-    for option in options {
-        let name = option
-            .trim_start_matches('~')
-            .split('=')
-            .next()
-            .unwrap_or("")
-            .trim();
-        if let Some(action) = Action::of(name) {
-            actions.push(action);
-        }
-    }
-    (!actions.is_empty()).then_some(actions)
-}
-
 impl Modifiers {
     pub fn new(spec: Spec) -> Self {
-        let rules: Vec<Rule> = spec.rules.iter().filter_map(parse_rule).collect();
-        let index = RuleIndex::new(&rules);
+        let mut stages: [Vec<Rule>; STAGE_COUNT] = Default::default();
+        for rule in spec.rules.iter().filter_map(parse_rule) {
+            stages[rule.kind.stage() as usize].push(rule);
+        }
         let exceptions = Mutex::new(build_exceptions(&spec.exceptions));
         let html = HtmlRules::new(spec.html_rules.clone());
         Self {
             spec,
-            rules,
+            stages,
             exceptions,
             html,
-            index,
         }
     }
 
-    fn rules_at<'a>(&'a self, index: &'a [usize]) -> impl Iterator<Item = &'a Rule> {
-        index.iter().map(|&at| &self.rules[at])
+    fn stage(&self, stage: Stage) -> &[Rule] {
+        &self.stages[stage as usize]
+    }
+
+    fn is_plain_excepted(&self, request: Option<&Request>) -> bool {
+        request.is_some_and(|req| {
+            lock(&self.exceptions)
+                .check_network_request(req)
+                .should_block()
+        })
     }
 
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.stages.iter().all(Vec::is_empty)
             && self.spec.response_headers.is_empty()
             && self.spec.cosmetic_exceptions.is_empty()
             && self.spec.exceptions.is_empty()
     }
 
-    /// Whether [`Modifiers::response`] can change a response at all.
     pub fn has_response_rules(&self) -> bool {
-        !self.spec.response_headers.is_empty() || !self.index.responses.is_empty()
+        !self.spec.response_headers.is_empty() || !self.stage(Stage::Response).is_empty()
     }
 
-    /// The resources `$redirect=` names on rules with a response condition.
     pub fn stand_ins(&self) -> impl Iterator<Item = &str> {
-        self.rules
+        self.stage(Stage::Response)
             .iter()
-            .filter_map(|rule| rule.stand_in.as_deref())
+            .filter_map(|rule| match &rule.kind {
+                ModifierKind::Response { stand_in, .. } => stand_in.as_deref(),
+                _ => None,
+            })
     }
 
-    /// Whether any `$requestheader` rule exists.
     pub fn has_request_header_rules(&self) -> bool {
-        !self.index.request_headers.is_empty()
+        !self.stage(Stage::RequestHeader).is_empty()
     }
 
-    /// Whether a response body can be rewritten at all (`$replace`, HTML `##^`).
     pub fn has_body_rules(&self) -> bool {
         !self.html.is_empty()
             || self
-                .rules_at(&self.index.replaces)
+                .stage(Stage::Replace)
+                .iter()
                 .any(|rule| !rule.exception)
     }
 
-    /// Whether [`Modifiers::filter_body`] should see this response: uBO's body-filter gates plus a matching
-    /// `$replace` or HTML rule. `status` is 0 when there is no response, and a partial response isn't a whole body.
     #[allow(clippy::too_many_arguments)]
     pub fn body_filter_applies(
         &self,
@@ -868,26 +741,24 @@ impl Modifiers {
         content_type: &str,
         content_disposition: &str,
     ) -> bool {
+        let host = host_of(url);
         if matches!(status, 0 | 206)
-            || host_of(url).is_empty()
+            || host.is_empty()
             || !matches!(method, "GET" | "POST")
             || matches!(kind, "font" | "image" | "media" | "websocket")
-            || !content_disposition.is_empty()
+            || (!content_disposition.is_empty()
                 && !content_disposition
                     .get(..6)
-                    .is_some_and(|start| start.eq_ignore_ascii_case("inline"))
+                    .is_some_and(|s| s.eq_ignore_ascii_case("inline")))
         {
             return false;
         }
         let mime = body_mime(content_type, kind);
-        if !filterable_mime(&mime) {
-            return false;
-        }
-        !self.replaces_for(url, source, kind, method).is_empty()
-            || (is_html(&mime) && self.html.applies(&host_of(url)))
+        filterable_mime(&mime)
+            && (!self.replaces_for(url, source, kind, method).is_empty()
+                || (is_html(&mime) && self.html.applies(&host)))
     }
 
-    /// The response body after `$replace` and HTML `##^` filtering, or `None` when neither changed it.
     pub fn filter_body(
         &self,
         url: &str,
@@ -903,7 +774,6 @@ impl Modifiers {
         }
         let encoding = body::charset(content_type, &mime, body)?;
         let (decoded, _, malformed) = encoding.decode(body);
-        // Bytes the charset can't represent don't survive a round trip through a legacy charset.
         if malformed && encoding != encoding_rs::UTF_8 {
             return None;
         }
@@ -928,51 +798,44 @@ impl Modifiers {
         changed.then(|| body::encode(&text, encoding))
     }
 
-    /// The `$replace` directives this request matches, in list order, less what exceptions cancel: one with no value
-    /// cancels them all, one with a value its own directive, and neither an `$important` rule (uBO's
-    /// `matchAndFetchModifiers`).
-    fn replaces_for<'a>(
-        &'a self,
+    fn replaces_for(
+        &self,
         url: &str,
         source: &str,
         kind: &str,
         method: &str,
-    ) -> Vec<&'a TextReplace> {
-        if self.index.replaces.is_empty() {
+    ) -> Vec<&RegexReplace> {
+        let rules = self.stage(Stage::Replace);
+        if rules.is_empty() {
             return Vec::new();
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
-        let matched: Vec<&Rule> = self
-            .rules_at(&self.index.replaces)
-            .filter(|rule| {
-                rule.replaces
-                    && rule.types.allows(kind)
-                    && rule.prefilter.matches(&lower)
-                    && matches_rule(rule, request.as_ref(), &source_host, &request_host)
-            })
-            .collect();
+        let ctx = ReqCtx::new(url, source, kind, method);
+        let matched: Vec<&Rule> = rules.iter().filter(|r| r.matches(&ctx)).collect();
         let excepted: Vec<&str> = matched
             .iter()
-            .filter(|rule| rule.exception)
-            .map(|rule| rule.value_key.as_str())
+            .filter(|r| r.exception)
+            .filter_map(|r| match &r.kind {
+                ModifierKind::Replace { key, .. } => Some(key.as_str()),
+                _ => None,
+            })
             .collect();
         matched
             .iter()
-            .filter(|rule| {
-                !rule.exception
-                    && (rule.important
-                        || !excepted
-                            .iter()
-                            .any(|key| key.is_empty() || *key == rule.value_key))
+            .filter_map(|r| match &r.kind {
+                ModifierKind::Replace {
+                    replace: Some(rep),
+                    key,
+                } if !r.exception
+                    && (r.important
+                        || !excepted.iter().any(|k| k.is_empty() || *k == key.as_str())) =>
+                {
+                    Some(rep)
+                }
+                _ => None,
             })
-            .filter_map(|rule| rule.replace.as_ref())
             .collect()
     }
 
-    /// The headers (lowercased) `$requestheader` rules would look at for this request; none for most requests.
     pub fn request_header_names(
         &self,
         url: &str,
@@ -983,15 +846,16 @@ impl Modifiers {
         let mut names: Vec<String> = self
             .request_header_rules_for(url, source, kind, method)
             .into_iter()
-            .filter_map(|rule| Some(rule.request_header.as_ref()?.name.clone()))
+            .filter_map(|r| match &r.kind {
+                ModifierKind::RequestHeader(check) => Some(check.name.clone()),
+                _ => None,
+            })
             .collect();
         names.sort();
         names.dedup();
         names
     }
 
-    /// Whether `$requestheader` blocks a request with these headers. An exception with the same condition or a plain
-    /// one matching the request cancels the block, as for `$header`.
     pub fn request_headers_blocked(
         &self,
         url: &str,
@@ -1002,26 +866,16 @@ impl Modifiers {
     ) -> bool {
         let mut blocked = false;
         for rule in self.request_header_rules_for(url, source, kind, method) {
-            if !rule
-                .request_header
-                .as_ref()
-                .is_some_and(|check| check.matches(headers))
+            if let ModifierKind::RequestHeader(check) = &rule.kind
+                && check.matches(headers)
             {
-                continue;
+                if rule.exception {
+                    return false;
+                }
+                blocked = true;
             }
-            if rule.exception {
-                return false;
-            }
-            blocked = true;
         }
-        blocked
-            && !Request::new(url, source, kind, method).is_ok_and(|request| {
-                self.exceptions
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .check_network_request(&request)
-                    .should_block()
-            })
+        blocked && !self.is_plain_excepted(Request::new(url, source, kind, method).ok().as_ref())
     }
 
     fn request_header_rules_for(
@@ -1031,35 +885,21 @@ impl Modifiers {
         kind: &str,
         method: &str,
     ) -> Vec<&Rule> {
-        if self.index.request_headers.is_empty() {
+        let rules = self.stage(Stage::RequestHeader);
+        if rules.is_empty() {
             return Vec::new();
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
-        self.rules_at(&self.index.request_headers)
-            .filter(|rule| {
-                rule.types.allows(kind)
-                    && rule.prefilter.matches(&lower)
-                    && matches_rule(rule, request.as_ref(), &source_host, &request_host)
-            })
-            .collect()
+        let ctx = ReqCtx::new(url, source, kind, method);
+        rules.iter().filter(|r| r.matches(&ctx)).collect()
     }
 
-    /// Whether a `$cname` exception covers this document (uBO's `shouldExceptCname`).
     pub fn cname_excepted(&self, document: &str) -> bool {
-        if self.index.cnames.is_empty() {
+        let rules = self.stage(Stage::Cname);
+        if rules.is_empty() {
             return false;
         }
-        let lower = document.to_ascii_lowercase();
-        let host = host_of(document);
-        let request = Request::new(document, document, "document", "GET").ok();
-        self.rules_at(&self.index.cnames).any(|rule| {
-            rule.cname
-                && rule.prefilter.matches(&lower)
-                && matches_rule(rule, request.as_ref(), &host, &host)
-        })
+        let ctx = ReqCtx::new(document, document, "document", "GET");
+        rules.iter().any(|r| r.matches_untyped(&ctx))
     }
 
     pub fn cosmetic_exceptions(&self) -> &[String] {
@@ -1070,9 +910,6 @@ impl Modifiers {
         &self.spec
     }
 
-    /// Applies URL transformations and request-time rules the main engine no longer sees. `blocked` is the engine's
-    /// decision; `rewrite` is its `$removeparam` URL (usually none, since those rules live here). The returned bool is
-    /// whether the replacement may cross origins.
     pub fn request(
         &self,
         url: &str,
@@ -1082,147 +919,98 @@ impl Modifiers {
         mut blocked: bool,
         rewrite: Option<String>,
     ) -> (bool, Option<String>, bool) {
-        if !self.index.has_request_rules() {
+        if [
+            Stage::Transform,
+            Stage::RemoveParam,
+            Stage::UrlSkip,
+            Stage::Block,
+        ]
+        .iter()
+        .all(|&s| self.stage(s).is_empty())
+        {
             return (blocked, rewrite, false);
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
+        let ctx = ReqCtx::new(url, source, kind, method);
+        let finish_rewrite = |rewritten: String| {
+            let any_origin = !same_origin(url, &rewritten);
+            (false, Some(rewritten), any_origin)
+        };
 
-        // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
-            for rule in self.rules_at(&self.index.transforms) {
-                if rule.exception || !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
-                    continue;
-                }
-                let Some(transform) = &rule.transform else {
-                    continue;
-                };
-                if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                    continue;
-                }
-                if let Some(rewritten) = transform.apply(url) {
-                    let any_origin = !same_origin(url, &rewritten);
-                    return (false, Some(rewritten), any_origin);
+            for rule in self.stage(Stage::Transform) {
+                if !rule.exception
+                    && rule.matches(&ctx)
+                    && let ModifierKind::Transform(transform) = &rule.kind
+                    && let Some(rewritten) = transform.apply(url).filter(|u| is_web_url(u))
+                {
+                    return finish_rewrite(rewritten);
                 }
             }
-            // A URL with no query has nothing to prune. Avoid hundreds of global
-            // $removeparam lookups for ordinary scripts, stylesheets and images.
             if url.contains('?') || rewrite.is_some() {
-                let mut excepted: Vec<&str> = Vec::new();
-                for rule in self.rules_at(&self.index.removeparams) {
-                    if !rule.exception
-                        || !rule.types.allows(kind)
-                        || !rule.prefilter.matches(&lower)
-                    {
-                        continue;
-                    }
-                    if rule.removeparam.is_none() {
-                        continue;
-                    }
-                    if matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                        excepted.push(&rule.value_key);
-                    }
-                }
-                // uBO cancels each block whose value an exception names, and an exception with no
-                // value cancels them all. A blanket `$removeparam` still removes everything, even
-                // when an exception names one parameter.
+                let rules = self.stage(Stage::RemoveParam);
+                let excepted: Vec<&str> = rules
+                    .iter()
+                    .filter(|r| r.exception && r.matches(&ctx))
+                    .filter_map(|r| match &r.kind {
+                        ModifierKind::RemoveParam { key, .. } => Some(key.as_str()),
+                        _ => None,
+                    })
+                    .collect();
                 if !excepted.contains(&"") {
                     let mut next = rewrite.clone();
-                    for rule in self.rules_at(&self.index.removeparams) {
-                        if rule.exception
-                            || !rule.types.allows(kind)
-                            || !rule.prefilter.matches(&lower)
+                    for rule in rules {
+                        if !rule.exception
+                            && rule.matches(&ctx)
+                            && let ModifierKind::RemoveParam { prune, key } = &rule.kind
+                            && !excepted.contains(&key.as_str())
+                            && let Some(rewritten) = prune.apply(next.as_deref().unwrap_or(url))
                         {
-                            continue;
-                        }
-                        let Some(prune) = &rule.removeparam else {
-                            continue;
-                        };
-                        if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                            continue;
-                        }
-                        if excepted.contains(&rule.value_key.as_str()) {
-                            continue;
-                        }
-                        if let Some(rewritten) = prune.apply(next.as_deref().unwrap_or(url)) {
                             next = Some(rewritten);
                         }
                     }
-                    if next.is_some() {
-                        let any_origin = next
-                            .as_deref()
-                            .is_some_and(|rewritten| !same_origin(url, rewritten));
-                        return (false, next, any_origin);
+                    if let Some(rewritten) = next {
+                        return finish_rewrite(rewritten);
                     }
                 }
             }
         }
 
-        // A `$urlskip` rule only redirects: a step that can't extract a URL leaves the request as
-        // it is (uBO's urlSkip returns undefined, and the filter does nothing). uBO only skips the
-        // resource types a navigation can be steered through, even if the rule names another.
-        let skippable = matches!(
+        if matches!(
             kind,
             "document" | "subdocument" | "image" | "media" | "object" | "other"
-        );
-        for rule in self.rules_at(&self.index.urlskips) {
-            if !skippable
-                || rule.exception
-                || !rule.types.allows(kind)
-                || !rule.prefilter.matches(&lower)
-            {
-                continue;
-            }
-            let Some(skip) = &rule.urlskip else {
-                continue;
-            };
-            if blocked && !skip.allow_blocked {
-                continue;
-            }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                continue;
-            }
-            let excepted = !rule.important
-                && self
-                    .rules_at(&self.index.urlskip_exceptions)
-                    .any(|exception| {
-                        exception.urlskip_exception
-                            && (exception.value_key.is_empty()
-                                || exception.value_key == rule.value_key)
-                            && exception.types.allows(kind)
-                            && exception.prefilter.matches(&lower)
-                            && matches_rule(
-                                exception,
-                                request.as_ref(),
-                                &source_host,
-                                &request_host,
-                            )
+        ) {
+            let skips = self.stage(Stage::UrlSkip);
+            for rule in skips {
+                let ModifierKind::UrlSkip {
+                    skip: Some(skip),
+                    key,
+                } = &rule.kind
+                else {
+                    continue;
+                };
+                if rule.exception || (blocked && !skip.allow_blocked) || !rule.matches(&ctx) {
+                    continue;
+                }
+                let excepted = !rule.important
+                    && skips.iter().any(|exc| {
+                        exc.exception
+                            && matches!(&exc.kind, ModifierKind::UrlSkip { key: ek, .. } if ek.is_empty() || ek == key)
+                            && exc.matches(&ctx)
                     });
-            if excepted {
-                continue;
-            }
-            if let Some(skipped_url) = skip.apply(url) {
-                let any_origin = !same_origin(url, &skipped_url);
-                return (false, Some(skipped_url), any_origin);
+                if !excepted && let Some(skipped) = skip.apply(url) {
+                    return finish_rewrite(skipped);
+                }
             }
         }
 
-        // A rule whose only effect is its strict party constraint blocks like an ordinary block rule.
-        let mut strict_blocked = false;
-        let mut strict_excepted = false;
-        for rule in self.rules_at(&self.index.blocks) {
-            if !rule.block || !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
-                continue;
-            }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                continue;
-            }
-            if rule.exception {
-                strict_excepted = true;
-            } else {
-                strict_blocked = true;
+        let (mut strict_blocked, mut strict_excepted) = (false, false);
+        for rule in self.stage(Stage::Block) {
+            if rule.matches(&ctx) {
+                if rule.exception {
+                    strict_excepted = true;
+                } else {
+                    strict_blocked = true;
+                }
             }
         }
         if strict_excepted {
@@ -1233,9 +1021,6 @@ impl Modifiers {
         (blocked, rewrite, false)
     }
 
-    /// Applies response rules: `$header=`, `$ipaddress=`, `$permissions=` and `##^responseheader(...)`.
-    /// A plain exception matching the request cancels `$header`/`$ipaddress` blocks, as uBO's `matchHeaders` does;
-    /// a `$permissions` exception only omits its own value.
     pub fn response(
         &self,
         url: &str,
@@ -1246,107 +1031,78 @@ impl Modifiers {
         headers: &[(String, String)],
     ) -> ResponseMatch {
         let mut matched = ResponseMatch::default();
-        if self.index.responses.is_empty() && self.spec.response_headers.is_empty() {
+        if !self.has_response_rules() {
             return matched;
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let host = request_host.clone();
-        let request = Request::new(url, source, kind, method).ok();
-        // ##^responseheader(name): a removable set, less the names (or the whole site) an exception keeps.
-        let mut removed: Vec<String> = Vec::new();
-        let mut header_exceptions: Vec<String> = Vec::new();
-        let mut everything_excepted = false;
+        let ctx = ReqCtx::new(url, source, kind, method);
+        let (mut removed, mut header_exceptions, mut all_excepted) =
+            (Vec::new(), Vec::new(), false);
         for rule in &self.spec.response_headers {
-            if !domain_list_matches(&rule.domains, &host) {
+            if !domain_list_matches(&rule.domains, &ctx.request_host) {
                 continue;
             }
             if rule.exception {
-                if rule.names.is_empty() {
-                    everything_excepted = true;
-                } else {
-                    header_exceptions.extend(rule.names.iter().cloned());
-                }
+                all_excepted |= rule.names.is_empty();
+                header_exceptions.extend(rule.names.iter().cloned());
             } else {
                 removed.extend(rule.names.iter().cloned());
             }
         }
-        if !everything_excepted {
+        if !all_excepted {
             removed.retain(|name| !name.is_empty() && !header_exceptions.contains(name));
             removed.sort();
             removed.dedup();
             matched.removed_headers = removed;
         }
 
-        let mut permissions: Vec<String> = Vec::new();
-        let mut header_blocked = false;
-        let mut header_excepted = false;
-        let mut ip_blocked = false;
-        let mut ip_excepted = false;
-        let mut stand_in = None;
-        for rule in self.rules_at(&self.index.responses) {
-            if !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
+        let (mut permissions, mut stand_in) = (Vec::new(), None);
+        let (mut hdr_blk, mut hdr_exc, mut ip_blk, mut ip_exc) = (false, false, false, false);
+        for rule in self.stage(Stage::Response) {
+            if !rule.matches(&ctx) {
                 continue;
             }
-            if rule.header.is_none() && rule.ip.is_none() && rule.permissions.is_none() {
-                continue;
-            }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                continue;
-            }
-            // Every condition on the rule must hold: $header, $ipaddress and both together.
-            let header_matched = rule
-                .header
-                .as_ref()
-                .is_none_or(|check| check.matches(headers));
-            let ip_matched = match (&rule.ip, ip) {
-                (None, _) => true,
-                // No address (an in-process or cached response): an address rule can't decide it.
-                (Some(_), None) => false,
-                (Some(check), Some(ip)) => check.matches(ip),
-            };
-            if !header_matched || !ip_matched {
-                continue;
-            }
-            if !rule.exception && rule.stand_in.is_some() {
-                stand_in = rule.stand_in.clone();
-            }
-            if rule.header.is_some() {
-                if rule.exception {
-                    header_excepted = true;
-                } else {
-                    header_blocked = true;
+            match &rule.kind {
+                ModifierKind::Permissions(value) if !rule.exception => {
+                    permissions.push(value.clone());
                 }
-            }
-            if rule.ip.is_some() {
-                if rule.exception {
-                    ip_excepted = true;
-                } else {
-                    ip_blocked = true;
+                ModifierKind::Response {
+                    header,
+                    ip: ip_check,
+                    stand_in: rule_stand_in,
+                } => {
+                    if !header.as_ref().is_none_or(|c| c.matches(headers))
+                        || !ip_check
+                            .as_ref()
+                            .is_none_or(|c| ip.is_some_and(|addr| c.matches(addr)))
+                    {
+                        continue;
+                    }
+                    if !rule.exception && rule_stand_in.is_some() {
+                        stand_in = rule_stand_in.clone();
+                    }
+                    if header.is_some() {
+                        if rule.exception {
+                            hdr_exc = true;
+                        } else {
+                            hdr_blk = true;
+                        }
+                    }
+                    if ip_check.is_some() {
+                        if rule.exception {
+                            ip_exc = true;
+                        } else {
+                            ip_blk = true;
+                        }
+                    }
                 }
-            }
-            if let Some(value) = &rule.permissions
-                && !rule.exception
-            {
-                permissions.push(value.clone());
+                _ => {}
             }
         }
-        if (header_blocked && !header_excepted) || (ip_blocked && !ip_excepted) {
-            // Plain exceptions only affect a response that would be blocked.
-            // Most responses only need permissions or header edits, so don't
-            // run them through the full exception engine preemptively.
-            let excepted = request.as_ref().is_some_and(|request| {
-                self.exceptions
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .check_network_request(request)
-                    .should_block()
-            });
-            if !excepted {
-                matched.blocked = true;
-                matched.stand_in = stand_in;
-            }
+        if ((hdr_blk && !hdr_exc) || (ip_blk && !ip_exc))
+            && !self.is_plain_excepted(ctx.request.as_ref())
+        {
+            matched.blocked = true;
+            matched.stand_in = stand_in;
         }
         if !permissions.is_empty() {
             matched
@@ -1359,57 +1115,36 @@ impl Modifiers {
 
 impl Prune {
     fn apply(&self, url: &str) -> Option<String> {
-        let query_at = url.find('?')?;
-        let fragment_at = url[query_at + 1..].find('#').map(|at| query_at + 1 + at);
-        let end = fragment_at.unwrap_or(url.len());
-        let query = &url[query_at + 1..end];
+        let (before_q, after_q) = url.split_once('?')?;
+        let (query, fragment) = after_q
+            .find('#')
+            .map_or((after_q, ""), |at| after_q.split_at(at));
         if query.is_empty() {
             return None;
         }
-        let mut kept: Vec<String> = Vec::new();
+        let mut kept = Vec::new();
         let mut removed = false;
         for part in query.split('&') {
             let (key, raw_value) = part.split_once('=').unwrap_or((part, ""));
             if self.matches(key, raw_value) {
                 removed = true;
+            } else if raw_value.is_empty() {
+                kept.push(key.to_owned());
             } else {
-                kept.push(if raw_value.is_empty() {
-                    key.to_owned()
-                } else {
-                    format!("{key}={raw_value}")
-                });
+                kept.push(format!("{key}={raw_value}"));
             }
         }
         if !removed {
             return None;
         }
-        let mut out = url[..query_at].to_owned();
+        let mut out = before_q.to_owned();
         if !kept.is_empty() {
             out.push('?');
             out.push_str(&kept.join("&"));
         }
-        if let Some(at) = fragment_at {
-            out.push_str(&url[at..]);
-        }
+        out.push_str(fragment);
         Some(out)
     }
-}
-
-fn matches_rule(
-    rule: &Rule,
-    request: Option<&Request>,
-    source_host: &str,
-    request_host: &str,
-) -> bool {
-    if let Some(strict_first_party) = rule.strict_party
-        && (request_host == source_host) != strict_first_party
-    {
-        return false;
-    }
-    let Some(request) = request else {
-        return false;
-    };
-    rule.matcher.matches(request)
 }
 
 fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
@@ -1419,91 +1154,88 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         None => (false, line),
     };
     let (pattern, options) = split_rule(body)?;
-    let mut kept: Vec<&str> = Vec::new();
-    let mut types = Types(Types::ALL);
-    let mut saw_type = false;
-    let mut strict_party = None;
-    let mut urlskip = None;
-    let mut transform = None;
-    let mut removeparam = None;
-    let mut value_key = String::new();
-    let mut header = None;
-    let mut ip = None;
-    let mut permissions = None;
-    let mut replaces = false;
-    let mut replace = None;
-    let mut request_header = None;
-    let mut urlskip_exception = false;
+    let mut kept = Vec::new();
+    let (mut types, mut saw_type) = (ALL_TYPES, false);
+    let (mut strict_party, mut important, mut other_action) = (None, false, false);
+    let (mut modifiers, mut conditions) = (0u8, 0u8);
+    let (mut modifier_kind, mut header, mut ip, mut request_header, mut stand_in) =
+        (None, None, None, None, None);
     let mut cname = false;
-    let mut important = false;
-    let mut stand_in = None;
-    let mut modifiers = 0;
-    let mut conditions = 0;
-    let mut other_action = false;
-    let mut drop = false;
+
     for option in options {
-        let negated = option.starts_with('~');
-        let bare = option.trim_start_matches('~');
+        let (negated, bare) = strip_negation(option);
         let (name, value) = bare.split_once('=').unwrap_or((bare, ""));
         let name = name.trim();
         if let Some(action) = Action::of(name) {
             match action {
                 Action::Cname => {
-                    // uBO only gives `$cname` a meaning on an exception.
-                    cname = exception;
-                    drop |= !exception;
+                    if !exception {
+                        return None;
+                    }
+                    cname = true;
                 }
                 Action::RequestHeader => {
                     conditions += 1;
-                    request_header = HeaderCheck::parse(value);
+                    request_header = Some(HeaderCheck::parse(value)?);
                 }
                 Action::UrlSkip => {
-                    // uBO only lets trusted lists use $urlskip and $uritransform; elsewhere it rejects the rule.
                     if !spec.trusted {
                         return None;
                     }
                     modifiers += 1;
-                    value_key = value.trim().to_owned();
-                    urlskip_exception = exception;
-                    if !exception {
-                        urlskip = UrlSkip::parse(value);
-                    }
+                    let skip = if exception {
+                        None
+                    } else {
+                        Some(UrlSkip::parse(value)?)
+                    };
+                    modifier_kind = Some(ModifierKind::UrlSkip {
+                        skip,
+                        key: value.trim().to_owned(),
+                    });
                 }
                 Action::UriTransform => {
                     if !spec.trusted {
                         return None;
                     }
                     modifiers += 1;
-                    transform = Transform::parse(value, pattern);
+                    modifier_kind = Some(ModifierKind::Transform(RegexReplace::parse(
+                        value,
+                        Some(pattern),
+                    )?));
                 }
                 Action::RemoveParam => {
                     modifiers += 1;
-                    removeparam = Prune::parse(value);
-                    value_key = value.trim().to_owned();
+                    modifier_kind = Some(ModifierKind::RemoveParam {
+                        prune: Prune::parse(value)?,
+                        key: value.trim().to_owned(),
+                    });
                 }
                 Action::Header => {
                     conditions += 1;
-                    header = HeaderCheck::parse(value);
+                    header = Some(HeaderCheck::parse(value)?);
                 }
                 Action::IpAddress => {
                     conditions += 1;
-                    ip = IpCheck::parse(value);
+                    ip = Some(IpCheck::parse(value)?);
                 }
                 Action::Permissions => {
                     modifiers += 1;
-                    permissions = Some(value.replace('|', ", "));
+                    modifier_kind = Some(ModifierKind::Permissions(value.replace('|', ", ")));
                 }
                 Action::Replace => {
                     modifiers += 1;
-                    replaces = true;
-                    value_key = value.trim().to_owned();
-                    // An exception needs no directive of its own: it cancels by value, or all with none.
-                    if !exception {
-                        replace = Some(TextReplace::parse(value)?);
-                    }
+                    let replace = if exception {
+                        None
+                    } else {
+                        Some(RegexReplace::parse(value, None)?)
+                    };
+                    modifier_kind = Some(ModifierKind::Replace {
+                        replace,
+                        key: value.trim().to_owned(),
+                    });
                 }
                 Action::StrictParty => {
-                    strict_party = Some(name == "strict1p" || name == "strict-first-party")
+                    strict_party = Some(matches!(name, "strict1p" | "strict-first-party"));
                 }
             }
             continue;
@@ -1511,190 +1243,161 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         important |= name == "important";
         if name == "all" {
             saw_type = true;
-            types.0 = Types::ALL;
+            types = ALL_TYPES;
             continue;
         }
         if is_type_option(name) {
             saw_type = true;
-            let bit = Types::from_kind(name).0;
+            let bit = type_bit(name);
             if negated {
-                types.0 &= !bit;
+                types &= !bit;
             } else {
-                if types.0 == Types::ALL {
-                    // The first positive type replaces the all-types default.
-                    types.0 = 0;
+                if types == ALL_TYPES {
+                    types = 0;
                 }
-                types.0 |= bit;
+                types |= bit;
             }
             kept.push(option);
             continue;
         }
         if matches!(name, "redirect" | "redirect-rule") && !value.is_empty() {
-            // Only a response condition keeps it: the rule's own engine has no resources to redirect to.
             stand_in = Some((option, value.split(':').next().unwrap_or(value).to_owned()));
             continue;
         }
-        if name == "csp" {
-            other_action = true;
-        }
+        other_action |= name == "csp";
         kept.push(option);
     }
-    // uBO knows a request's address before it goes, so an address rule can redirect. A `$header` rule only cancels.
+
     if (ip.is_none() || header.is_some())
         && let Some((option, _)) = stand_in.take()
     {
         kept.push(option);
         other_action = true;
     }
-    if drop
-        || modifiers > 1
+    if modifiers > 1
         || (modifiers > 0 && other_action)
         || (conditions > 0 && (modifiers > 0 || other_action))
         || (request_header.is_some() && conditions > 1)
     {
-        // uBO keeps one action per rule, and a response condition can't be evaluated at request
-        // time, so a rule that combines them never applies. Drop it rather than give it a
-        // meaning uBO doesn't.
         return None;
     }
-    // uBO's strict party compares hostnames, not registrable domains, so the engine's party test must not run first.
     if strict_party.is_some() {
-        kept.retain(|option| {
+        kept.retain(|opt| {
             !matches!(
-                option.trim_start_matches('~'),
+                opt.trim_start_matches('~'),
                 "1p" | "3p" | "first-party" | "third-party" | "strict1p" | "strict3p"
             )
         });
     }
-    // `$permissions` implicitly applies only to documents.
-    if !saw_type && permissions.is_some() && header.is_none() && ip.is_none() {
-        types = Types(Types::DOCUMENT | Types::SUBDOCUMENT);
-    }
-    let has_action = urlskip.is_some()
-        || transform.is_some()
-        || removeparam.is_some()
-        || header.is_some()
-        || ip.is_some()
-        || permissions.is_some()
-        || replaces
-        || request_header.is_some()
-        || urlskip_exception
-        || cname;
-    let block = strict_party.is_some() && !has_action;
-    if !block && !has_action {
+    let kind = if let Some(kind) = modifier_kind {
+        kind
+    } else if let Some(check) = request_header {
+        ModifierKind::RequestHeader(check)
+    } else if header.is_some() || ip.is_some() {
+        ModifierKind::Response {
+            header,
+            ip,
+            stand_in: stand_in.map(|(_, name)| name),
+        }
+    } else if cname {
+        ModifierKind::Cname
+    } else if strict_party.is_some() {
+        ModifierKind::Block
+    } else {
         return None;
+    };
+    let is_permissions = matches!(kind, ModifierKind::Permissions(_));
+    if !saw_type && is_permissions {
+        types = TYPE_DOCUMENT | TYPE_SUBDOCUMENT;
     }
-    let matcher = if matches!(pattern, "" | "*") && kept.is_empty() && permissions.is_none() {
+    let matcher = if matches!(pattern, "" | "*") && kept.is_empty() && !is_permissions {
         RuleMatcher::All
     } else {
         RuleMatcher::Engine(Box::new(Mutex::new(build_engine(
             pattern,
             &kept,
-            permissions.is_some(),
+            is_permissions,
         )?)))
     };
     Some(Rule {
         matcher,
         exception,
+        important,
         types,
         prefilter: Prefilter::of(pattern),
         strict_party,
-        urlskip,
-        transform,
-        removeparam,
-        value_key,
-        header,
-        ip,
-        permissions,
-        replaces,
-        replace,
-        request_header,
-        urlskip_exception,
-        cname,
-        important,
-        stand_in: stand_in.map(|(_, name)| name),
-        block,
+        kind,
     })
 }
 
-/// Plain exceptions as block rules: one matching a request means uBO's header check would allow it. An exception
-/// without a type option also matches documents, as it does for uBO's request filtering.
 fn build_exceptions(lines: &[String]) -> Engine {
     let mut list = String::with_capacity(lines.len() * 32);
     for line in lines {
         let Some(body) = line.trim().strip_prefix("@@") else {
             continue;
         };
-        let Some((pattern, options)) = split_rule(body) else {
-            list.push_str(body);
-            list.push_str("$all\n");
-            continue;
-        };
-        list.push_str(pattern);
-        list.push('$');
-        list.push_str(&options.join(","));
-        if !options.iter().any(|option| is_type_option(option)) {
-            list.push_str(",all");
+        match split_rule(body) {
+            None => {
+                list.push_str(body);
+                list.push_str("$all\n");
+            }
+            Some((pattern, options)) => {
+                list.push_str(pattern);
+                list.push('$');
+                list.push_str(&options.join(","));
+                if !options.iter().any(|opt| is_type_option(opt)) {
+                    list.push_str(",all");
+                }
+                list.push('\n');
+            }
         }
-        list.push('\n');
     }
-    let mut set = FilterSet::new(false);
-    set.add_filter_list(list, ParseOptions::default());
-    Engine::new_with_filter_set(set)
+    engine_from_rules(list)
 }
 
 fn build_engine(pattern: &str, kept: &[&str], permissions: bool) -> Option<Engine> {
     let mut options: Vec<&str> = kept.to_vec();
-    let typed = options
+    if !options
         .iter()
-        .any(|option| is_type_option(option.trim_start_matches('~')));
-    if !typed {
+        .any(|opt| is_type_option(opt.trim_start_matches('~')))
+    {
         if permissions {
-            options.push("doc");
-            options.push("frame");
+            options.extend(["doc", "frame"]);
         } else {
             options.push("all");
         }
     }
-    let mut rule = if pattern.is_empty() {
-        "*".to_owned()
-    } else {
-        pattern.to_owned()
-    };
+    let mut rule = if pattern.is_empty() { "*" } else { pattern }.to_owned();
     if !options.is_empty() {
         rule.push('$');
         rule.push_str(&options.join(","));
     }
-    let mut set = FilterSet::new(false);
-    set.add_filter_list(rule, ParseOptions::default());
-    Some(Engine::new_with_filter_set(set))
+    Some(engine_from_rules(rule))
 }
 
-/// The text before the next unescaped delimiter, and what follows it.
+fn strip_negation(text: &str) -> (bool, &str) {
+    text.strip_prefix('~').map_or((false, text), |r| (true, r))
+}
+
 fn until(text: &str, delimiter: char) -> Option<(&str, &str)> {
     let mut escaped = false;
     for (at, c) in text.char_indices() {
         if escaped {
             escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => escaped = true,
-            c if c == delimiter => return Some((&text[..at], &text[at + 1..])),
-            _ => {}
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == delimiter {
+            return Some((&text[..at], &text[at + 1..]));
         }
     }
     None
 }
 
-/// The text between `open` and the next unescaped `close`, and what follows the closing delimiter.
-fn delimited(text: &str, delimiter: char) -> Option<(&str, &str)> {
+pub(crate) fn delimited(text: &str, delimiter: char) -> Option<(&str, &str)> {
     until(text.strip_prefix(delimiter)?, delimiter)
 }
 
-/// A regex as the lists write it. uBO's escaping of `/` and `,` is for its own parser, not the regex. Patterns with
-/// lookaround or backreferences, which Rust's `regex` rejects, fall back to `fancy-regex` (uBO lists use a few for
-/// `$removeparam`), and then to a JavaScript regex engine for the rest of JS's syntax.
+/// Regex compiled with `regex` first, falling back to `fancy-regex`, then `regress` for JS syntax.
 #[derive(Clone)]
 pub(crate) enum Pattern {
     Fast(regex::Regex),
@@ -1720,14 +1423,14 @@ impl Pattern {
         }
         let inline: String = [(icase, 'i'), (multiline, 'm'), (dot_all, 's')]
             .into_iter()
-            .filter_map(|(on, flag)| on.then_some(flag))
+            .filter_map(|(on, f)| on.then_some(f))
             .collect();
-        let inline = if inline.is_empty() {
+        let fancy_src = if inline.is_empty() {
             pattern.clone()
         } else {
             format!("(?{inline}){pattern}")
         };
-        if let Ok(re) = fancy_regex::Regex::new(&inline) {
+        if let Ok(re) = fancy_regex::Regex::new(&fancy_src) {
             return Some(Self::Fancy(re));
         }
         let regress_flags = regress::Flags {
@@ -1751,55 +1454,41 @@ impl Pattern {
         }
     }
 
-    /// The first capture group of the first match (uBO's `$urlskip` and `$uritransform` use it).
     fn capture(&self, text: &str) -> Option<String> {
         match self {
-            Self::Fast(re) => re
-                .captures(text)?
-                .get(1)
-                .map(|capture| capture.as_str().to_owned()),
+            Self::Fast(re) => re.captures(text)?.get(1).map(|c| c.as_str().to_owned()),
             Self::Fancy(re) => re
                 .captures(text)
                 .ok()
                 .flatten()?
                 .get(1)
-                .map(|capture| capture.as_str().to_owned()),
-            Self::Regress(re) => {
-                let found = re.find(text)?;
-                let range = found.group(1)?;
-                text.get(range).map(str::to_owned)
-            }
+                .map(|c| c.as_str().to_owned()),
+            Self::Regress(re) => text.get(re.find(text)?.group(1)?).map(str::to_owned),
         }
     }
 
-    /// The text with the first (or every, with `all`) match replaced; none for an unchanged text, or one a pattern
-    /// gave up on (`fancy-regex` stops at its backtracking limit).
     fn replace(&self, text: &str, template: &Template, all: bool) -> Option<String> {
         let limit = usize::from(!all);
         let replaced = match self {
             Self::Fast(re) => re
-                .replacen(text, limit, |found: &regex::Captures<'_>| {
-                    let groups = found.len() - 1;
-                    let whole = found.get_match().range();
+                .replacen(text, limit, |c: &regex::Captures<'_>| {
                     template.expand(
                         text,
-                        whole,
-                        groups,
-                        |at| Some(found.get(at)?.range()),
-                        |name| Some(found.name(name)?.range()),
+                        c.get_match().range(),
+                        c.len() - 1,
+                        |i| Some(c.get(i)?.range()),
+                        |n| Some(c.name(n)?.range()),
                     )
                 })
                 .into_owned(),
             Self::Fancy(re) => re
-                .try_replacen(text, limit, |found: &fancy_regex::Captures<'_, str>| {
-                    let groups = found.len() - 1;
-                    let whole = found.get(0).map_or(0..0, |whole| whole.range());
+                .try_replacen(text, limit, |c: &fancy_regex::Captures<'_, str>| {
                     template.expand(
                         text,
-                        whole,
-                        groups,
-                        |at| Some(found.get(at)?.range()),
-                        |name| Some(found.name(name)?.range()),
+                        c.get(0).map_or(0..0, |m| m.range()),
+                        c.len() - 1,
+                        |i| Some(c.get(i)?.range()),
+                        |n| Some(c.name(n)?.range()),
                     )
                 })
                 .ok()?
@@ -1807,16 +1496,16 @@ impl Pattern {
             Self::Regress(re) => {
                 let mut out = String::with_capacity(text.len());
                 let mut last = 0;
-                for found in re.find_iter(text).take(if all { usize::MAX } else { 1 }) {
-                    out.push_str(&text[last..found.start()]);
+                for m in re.find_iter(text).take(if all { usize::MAX } else { 1 }) {
+                    out.push_str(&text[last..m.start()]);
                     out.push_str(&template.expand(
                         text,
-                        found.range(),
-                        found.captures.len(),
-                        |at| found.group(at),
-                        |name| found.named_group(name),
+                        m.range(),
+                        m.captures.len(),
+                        |i| m.group(i),
+                        |n| m.named_group(n),
                     ));
-                    last = found.end();
+                    last = m.end();
                 }
                 out.push_str(&text[last..]);
                 out
@@ -1826,13 +1515,11 @@ impl Pattern {
     }
 }
 
-/// A JavaScript replacement string, which every regex engine here expands the same way: uBO hands these to
-/// `String.replace`, and Rust's own syntax reads `$1abc` as a group called `1abc`.
+/// JavaScript `String.replace` template, expanded uniformly across all three regex engines.
 struct Template(Vec<Part>);
 
 enum Part {
     Text(String),
-    /// `$1` to `$99`: the digits as written, as JS only reads a second digit that names a group.
     Group(usize, Option<usize>),
     Named(String),
     Whole,
@@ -1849,9 +1536,7 @@ impl Template {
             text.push_str(&rest[..at]);
             let after = &rest[at + 1..];
             let mut chars = after.chars();
-            let first = chars.next();
-            let second = chars.next();
-            let (part, used) = match (first, second) {
+            let (part, used) = match (chars.next(), chars.next()) {
                 (Some('$'), _) => {
                     text.push('$');
                     (None, 1)
@@ -1863,11 +1548,10 @@ impl Template {
                     let end = after.find('>').unwrap_or(0);
                     (Some(Part::Named(after[1..end].to_owned())), end + 1)
                 }
-                (Some(digit), next) if digit.is_ascii_digit() => {
-                    let tens = digit as usize - '0' as usize;
-                    let ones = next.and_then(|c| c.to_digit(10)).map(|one| one as usize);
+                (Some(d), next) if d.is_ascii_digit() => {
+                    let ones = next.and_then(|c| c.to_digit(10)).map(|n| n as usize);
                     (
-                        Some(Part::Group(tens, ones)),
+                        Some(Part::Group((d as u8 - b'0') as usize, ones)),
                         1 + usize::from(ones.is_some()),
                     )
                 }
@@ -1899,30 +1583,25 @@ impl Template {
         group: impl Fn(usize) -> Option<std::ops::Range<usize>>,
         named: impl Fn(&str) -> Option<std::ops::Range<usize>>,
     ) -> String {
-        let slice = |range: Option<std::ops::Range<usize>>| {
-            range.and_then(|range| text.get(range)).unwrap_or("")
-        };
+        let slice = |r: Option<std::ops::Range<usize>>| r.and_then(|r| text.get(r)).unwrap_or("");
         let mut out = String::new();
         for part in &self.0 {
             match part {
-                Part::Text(literal) => out.push_str(literal),
+                Part::Text(lit) => out.push_str(lit),
                 Part::Whole => out.push_str(slice(Some(whole.clone()))),
                 Part::Before => out.push_str(&text[..whole.start]),
                 Part::After => out.push_str(&text[whole.end..]),
                 Part::Named(name) => out.push_str(slice(named(name))),
                 Part::Group(first, second) => {
-                    let names_group = |at: &usize| (1..=groups).contains(at);
-                    let two_digits = second.map(|second| first * 10 + second).filter(names_group);
-                    if let Some(at) = two_digits {
+                    let in_range = |i: &usize| (1..=groups).contains(i);
+                    if let Some(at) = second.map(|s| first * 10 + s).filter(in_range) {
                         out.push_str(slice(group(at)));
                         continue;
                     }
-                    if names_group(first) {
+                    if in_range(first) {
                         out.push_str(slice(group(*first)));
                     } else {
-                        // No such group: JS leaves the text as it was written.
-                        out.push('$');
-                        out.push_str(&first.to_string());
+                        out.push_str(&format!("${first}"));
                     }
                     if let Some(second) = second {
                         out.push_str(&second.to_string());
@@ -1934,18 +1613,20 @@ impl Template {
     }
 }
 
-fn compile_regex(pattern: &str, flags: &str) -> Option<Pattern> {
-    Pattern::new(pattern, flags)
-}
-
-fn compile_glob(value: &str) -> Option<Pattern> {
-    let mut pattern = String::with_capacity(value.len() * 2);
+fn compile_glob(value: &str, qmark: &str, anchored: bool) -> Option<Pattern> {
+    let mut pattern = String::with_capacity(value.len() * 2 + 2);
+    if anchored {
+        pattern.push('^');
+    }
     for c in value.chars() {
         match c {
             '*' => pattern.push_str(".*"),
-            '?' => pattern.push_str(".?"),
+            '?' => pattern.push_str(qmark),
             c => pattern.push_str(&regex::escape(&c.to_string())),
         }
+    }
+    if anchored {
+        pattern.push('$');
     }
     Pattern::new(&pattern, "i")
 }
@@ -1957,168 +1638,111 @@ fn replacements(value: &str) -> String {
         .replace("\\$", "$")
 }
 
-fn query_params(url: &str) -> Option<Vec<(String, String)>> {
-    let query_at = url.find('?')?;
-    let end = url[query_at + 1..]
-        .find('#')
-        .map(|at| query_at + 1 + at)
-        .unwrap_or(url.len());
-    Some(
-        url[query_at + 1..end]
-            .split('&')
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                let (key, value) = part.split_once('=').unwrap_or((part, ""));
-                (form_decode(key), form_decode(value))
-            })
-            .collect(),
-    )
-}
-
-fn form_decode(value: &str) -> String {
-    let value = value.replace('+', " ");
-    percent_decode_str(&value).decode_utf8_lossy().into_owned()
+fn parse_url_lenient(text: &str) -> Option<Url> {
+    Url::parse(text)
+        .or_else(|_| {
+            Url::parse(&format!(
+                "https://x.invalid/{}",
+                text.trim_start_matches('/')
+            ))
+        })
+        .ok()
 }
 
 fn decode_base64(value: &str, safe: bool) -> Option<String> {
-    let mut value: String = value
+    let clean: String = value
         .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| match c {
-            '-' if safe => '+',
-            '_' if safe => '/',
-            c => c,
-        })
+        .filter(|c| !c.is_whitespace() && *c != '=')
         .collect();
-    while !value.len().is_multiple_of(4) {
-        value.push('=');
+    let bytes = if safe {
+        URL_SAFE_NO_PAD.decode(&clean)
+    } else {
+        STANDARD_NO_PAD.decode(&clean)
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(value)
-        .ok()?;
+    .ok()?;
     String::from_utf8(bytes).ok()
 }
 
 fn has_other_scheme(value: &str) -> bool {
-    let Some(colon) = value.find("://") else {
-        return false;
-    };
-    colon > 0
-        && value[..colon]
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        && !value[..colon].eq_ignore_ascii_case("http")
-        && !value[..colon].eq_ignore_ascii_case("https")
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !scheme.eq_ignore_ascii_case("http")
+            && !scheme.eq_ignore_ascii_case("https")
+    })
 }
 
 fn is_web_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")) && !host_of(url).is_empty()
+    Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
-    origin_of(a) == origin_of(b)
+    Url::parse(a).ok().map(|u| u.origin()) == Url::parse(b).ok().map(|u| u.origin())
 }
 
-/// A URL's scheme, lowercased host and effective port: what makes two HTTP(S) URLs the same origin.
-fn origin_of(url: &str) -> Option<(String, String, u16)> {
-    let text = url.trim();
-    let scheme_end = text.find("://")?;
-    let scheme = text[..scheme_end].to_ascii_lowercase();
-    let rest = &text[scheme_end + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let mut authority = &rest[..authority_end];
-    // User information isn't part of the origin.
-    if let Some(at) = authority.rfind('@') {
-        authority = &authority[at + 1..];
-    }
-    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
-        let (host, after) = after_bracket.split_once(']')?;
-        (
-            host,
-            after.strip_prefix(':').and_then(|port| port.parse().ok()),
-        )
-    } else if let Some((host, port)) = authority.rsplit_once(':') {
-        // A colon without a numeric port is part of an unbracketed IPv6 literal, which a URL
-        // shouldn't have, but keep it as the host rather than splitting there.
-        match port.parse::<u16>() {
-            Ok(port) => (host, Some(port)),
-            Err(_) => (authority, None),
-        }
-    } else {
-        (authority, None)
-    };
-    let port = port.unwrap_or(match scheme.as_str() {
-        "http" | "ws" => 80,
-        "https" | "wss" => 443,
-        _ => 0,
-    });
-    Some((scheme, host.to_ascii_lowercase(), port))
-}
-
-/// The lowercased host of a URL or origin ("" when it has none).
+/// The lowercased host of a URL or origin (`""` when it has none).
 pub fn host_of(url: &str) -> String {
-    let text = url.trim();
-    let start = text.find("://").map(|at| at + 3).unwrap_or(0);
-    let end = text[start..]
-        .find(['/', '?', '#'])
-        .map(|at| start + at)
-        .unwrap_or(text.len());
-    let mut authority = &text[start..end];
-    if let Some(at) = authority.rfind('@') {
-        authority = &authority[at + 1..];
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return String::new();
     }
-    if let Some(rest) = authority.strip_prefix('[') {
-        authority = rest.split_once(']').map_or(rest, |(host, _)| host);
-    } else if let Some((host, _)) = authority.split_once(':') {
-        authority = host;
-    }
-    authority.to_ascii_lowercase()
+    Url::parse(trimmed)
+        .or_else(|_| Url::parse(&format!("http://{trimmed}")))
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn split_html_rule(line: &str) -> Option<(bool, &str, &str)> {
+    line.split_once("#@#^")
+        .map(|(d, r)| (true, d, r))
+        .or_else(|| line.split_once("##^").map(|(d, r)| (false, d, r)))
+}
+
+pub(crate) fn parse_domains(domains: &str) -> Vec<String> {
+    domains
+        .split(',')
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect()
 }
 
 fn response_header_rule(line: &str) -> Option<ResponseHeaderSpec> {
-    let (exception, domains, name) = if let Some((domains, name)) = line.split_once("#@#^") {
-        (true, domains, name)
-    } else if let Some((domains, name)) = line.split_once("##^") {
-        (false, domains, name)
-    } else {
-        return None;
-    };
-    let name = name.strip_prefix("responseheader(")?.strip_suffix(')')?;
-    // uBO only lets these headers be removed: the ones a response can be steered by, without
-    // touching the ones Chrome enforces itself.
     const REMOVABLE: [&str; 4] = ["location", "refresh", "report-to", "set-cookie"];
-    let names: Vec<String> = name
+    let (exception, domains, body) = split_html_rule(line)?;
+    let names: Vec<String> = body
+        .strip_prefix("responseheader(")?
+        .strip_suffix(')')?
         .split(',')
-        .map(|name| name.trim().to_ascii_lowercase())
-        .filter(|name| REMOVABLE.contains(&name.as_str()))
+        .map(|n| n.trim().to_ascii_lowercase())
+        .filter(|n| REMOVABLE.contains(&n.as_str()))
         .collect();
-    if names.is_empty() {
-        return None;
-    }
-    // A block rule with no site is meaningless; an exception without one lifts every site's removals.
-    if !exception && domains.is_empty() {
+    if names.is_empty() || (!exception && domains.is_empty()) {
         return None;
     }
     Some(ResponseHeaderSpec {
-        domains: domains
-            .split(',')
-            .map(|domain| domain.trim().to_ascii_lowercase())
-            .filter(|domain| !domain.is_empty())
-            .collect(),
+        domains: parse_domains(domains),
         names,
         exception,
     })
 }
 
+pub(crate) fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
 pub(crate) fn domain_list_matches(domains: &[String], host: &str) -> bool {
-    let mut positive = false;
-    let mut matched = false;
+    let (mut positive, mut matched) = (false, false);
     for domain in domains {
-        let (negated, domain) = match domain.strip_prefix('~') {
-            Some(domain) => (true, domain),
-            None => (false, domain.as_str()),
-        };
+        let (negated, domain) = strip_negation(domain);
         if domain_matches(domain, host) {
             if negated {
                 return false;
@@ -2137,28 +1761,15 @@ fn domain_matches(domain: &str, host: &str) -> bool {
     if let Some(entity) = domain.strip_suffix(".*")
         && !entity.contains(['*', '?'])
     {
-        return entity_stem(host)
-            .is_some_and(|stem| stem == entity || stem.ends_with(&format!(".{entity}")));
+        return entity_stem(host).is_some_and(|stem| host_matches(stem, entity));
     }
     if domain.contains(['*', '?']) {
-        let mut pattern = String::from("^");
-        for c in domain.chars() {
-            match c {
-                '*' => pattern.push_str(".*"),
-                '?' => pattern.push('.'),
-                c => pattern.push_str(&regex::escape(&c.to_string())),
-            }
-        }
-        pattern.push('$');
-        return regex::RegexBuilder::new(&pattern)
-            .case_insensitive(true)
-            .build()
-            .is_ok_and(|re| re.is_match(host));
+        return compile_glob(domain, ".", true).is_some_and(|re| re.is_match(host));
     }
-    host == domain || host.ends_with(&format!(".{domain}"))
+    host_matches(host, domain)
 }
 
-/// A hostname less its public suffix, which `example.*` in a list names: `www.example` for `www.example.co.uk`.
+/// A hostname less its public suffix (`www.example` for `www.example.co.uk`).
 pub(crate) fn entity_stem(host: &str) -> Option<&str> {
     let suffix = psl::suffix_str(host)?;
     host.strip_suffix(suffix)?.strip_suffix('.')
