@@ -76,6 +76,9 @@ pub struct MenuItem {
     /// A colour dot beside the title ("#RRGGBB").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swatch: Option<String>,
+    /// An emoji beside the title, shown in place of the swatch where the host draws it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
     /// A picture beside the title (a favicon), as a data URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
@@ -171,6 +174,11 @@ impl MenuItem {
 
     pub fn swatch(mut self, hex: &str) -> Self {
         self.swatch = Some(hex.to_owned());
+        self
+    }
+
+    pub fn emoji(mut self, emoji: &str) -> Self {
+        self.emoji = Some(emoji.to_owned());
         self
     }
 
@@ -495,5 +503,21 @@ mod host_tests {
     fn native_backend_can_reenter_without_borrowing_its_registration() {
         host::install(TestBackend);
         assert_eq!(host::backend().describe(&[]), serde_json::json!([]));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    #[test]
+    fn an_emoji_draws_beside_the_title() {
+        let items = [
+            MenuItem::action("plain", "Plain"),
+            MenuItem::action("emoji", "Emoji").emoji("🏠"),
+        ];
+        let described = describe_menu(&items);
+        assert_eq!(described[0]["image"], false);
+        assert_eq!(described[1]["image"], true);
     }
 }

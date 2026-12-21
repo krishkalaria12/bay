@@ -166,20 +166,7 @@ fn space_menu(shell: &gpui::Entity<Shell>, window: &str, cx: &mut App) {
         b.space_order
             .iter()
             .filter_map(|id| b.spaces.get(id))
-            .map(|space| {
-                let current = space.id == tab.space_id;
-                let swatch = space
-                    .theme
-                    .as_ref()
-                    .and_then(Option::as_ref)
-                    .and_then(|theme| theme.colors.first())
-                    .map_or(bay_theme::space_color(&space.color).swatch, String::as_str);
-                let action = if open { "open" } else { "switch" };
-                MenuItem::action(format!("{action}:{}", space.id), &space.name)
-                    .swatch(swatch)
-                    .checked(current && !open)
-                    .enabled(open || !current)
-            })
+            .map(|space| space_row(space, space.id == tab.space_id, open))
             .collect::<Vec<_>>()
     };
     let mut items = rows(false);
@@ -203,6 +190,28 @@ fn space_menu(shell: &gpui::Entity<Shell>, window: &str, cx: &mut App) {
             choose_space(shell, window, tab_id, space, action == "open", cx);
         },
     );
+}
+
+/// A Space in the picker and in Open in Bay: its emoji, else its colour (a symbol icon keeps the dot).
+fn space_row(space: &bay_state::model::Space, current: bool, open: bool) -> MenuItem {
+    let swatch = space
+        .theme
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|theme| theme.colors.first())
+        .map_or(bay_theme::space_color(&space.color).swatch, String::as_str);
+    let action = if open { "open" } else { "switch" };
+    let item = MenuItem::action(format!("{action}:{}", space.id), &space.name)
+        .swatch(swatch)
+        .checked(current && !open)
+        .enabled(open || !current);
+    let emoji = space.icon.as_deref().filter(|icon| {
+        !icon.is_empty() && !icon.starts_with(bay_runtime::space_icons::SYMBOL_PREFIX)
+    });
+    match emoji {
+        Some(emoji) => item.emoji(emoji),
+        None => item,
+    }
 }
 
 fn choose_space(
@@ -604,4 +613,26 @@ pub fn bar(
                 .child(open),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_rows_show_an_emoji_and_keep_the_dot_otherwise() {
+        let mut space = bay_state::store::default_space();
+        let row = space_row(&space, false, false);
+        assert_eq!(row.emoji.as_deref(), Some("🏠"));
+        assert_eq!(row.swatch.as_deref(), Some("#3A6073"));
+
+        space.icon = Some("symbol:house.fill".into());
+        assert_eq!(space_row(&space, false, true).emoji, None);
+
+        space.icon = None;
+        let row = space_row(&space, true, false);
+        assert_eq!(row.emoji, None);
+        assert_eq!(row.swatch.as_deref(), Some("#3A6073"));
+        assert!(row.checked && !row.enabled);
+    }
 }

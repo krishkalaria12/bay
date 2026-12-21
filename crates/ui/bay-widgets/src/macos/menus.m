@@ -1,6 +1,6 @@
 // Native context menus, built as the Mac app builds them (packages/desktop/macos/ShellModule.swift contextMenu): a JSON
-// list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, image, separator}) as an NSMenu,
-// shown at the pointer; the chosen item's id comes back.
+// list of items ({id, title, key, modifiers, children, enabled, checked, symbol, swatch, emoji, image, separator}) as an
+// NSMenu, shown at the pointer; the chosen item's id comes back.
 #import <AppKit/AppKit.h>
 #import "menus.h"
 #include <stdlib.h>
@@ -37,6 +37,26 @@ static NSImage *Swatch(NSColor *color) {
                    [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 0.5, 0.5)] stroke];
                    return YES;
                  }];
+}
+
+// An emoji drawn at the menu's 16 points, where a swatch would sit.
+static NSImage *Emoji(NSString *emoji) {
+  NSDictionary *attributes = @{NSFontAttributeName : [NSFont systemFontOfSize:13]};
+  NSSize size = [emoji sizeWithAttributes:attributes];
+  return [NSImage imageWithSize:NSMakeSize(16, 16)
+                        flipped:NO
+                 drawingHandler:^BOOL(NSRect rect) {
+                   [emoji drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)
+                       withAttributes:attributes];
+                   return YES;
+                 }];
+}
+
+// A swatch or emoji tells items apart, so it stays shown: macOS 27 hides menu images unless an item asks
+// (preferredImageVisibility, which older SDKs lack).
+static void KeepImageVisible(NSMenuItem *item) {
+  if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")])
+    [item setValue:@1 forKey:@"preferredImageVisibility"];
 }
 
 static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
@@ -85,9 +105,15 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
       entry.image = pictureImage;
     } else if ([item[@"symbol"] isKindOfClass:NSString.class]) {
       entry.image = [NSImage imageWithSystemSymbolName:item[@"symbol"] accessibilityDescription:nil];
+    } else if ([item[@"emoji"] isKindOfClass:NSString.class]) {
+      entry.image = Emoji(item[@"emoji"]);
+      KeepImageVisible(entry);
     } else if ([item[@"swatch"] isKindOfClass:NSString.class]) {
       NSColor *color = HexColor(item[@"swatch"]);
-      if (color) entry.image = Swatch(color);
+      if (color) {
+        entry.image = Swatch(color);
+        KeepImageVisible(entry);
+      }
     }
     if ([item[@"hidden"] isEqual:@YES]) {
       // A second shortcut for an item shown elsewhere: works, never shown.
