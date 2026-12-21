@@ -1,64 +1,43 @@
-//! Safari, on macOS: its data read in place with Full Disk Access (Bookmarks.plist, History.db, LastSession.plist and
-//! Cookies.binarycookies), or the export it saves (a .zip or its folder: bookmarks HTML, passwords CSV, history,
-//! extensions and payment cards JSON). Both answer `{bookmarks?, credentials, profiles, tabs, warnings, cookieCount,
-//! cardCount}`, with the cookies and cards kept apart for the engine.
+//! Safari, on macOS: read in place with Full Disk Access or from Safari's exported .zip / folder.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::desktop::Sensitive;
+use crate::dto::{
+    BookmarkNode, Card, Cookie, HistoryEntry, IntOrStr, SafariProfile, SafariResult, Tab, Warning,
+    card_digits_bytes, is_web_url, non_empty, now_ms, to_value,
+};
 use crate::failure::{Failure, Result};
-use crate::readers::Cancel;
+use crate::readers::{Cancel, parse_netscape_bookmarks_node};
 use crate::snapshot::{Snapshot, integer, text};
 
-/// 2001-01-01, where Apple's times start, in seconds since 1970.
 const COCOA_EPOCH: f64 = 978_307_200.0;
 
-fn library(home: &Path) -> std::path::PathBuf {
+fn library(home: &Path) -> PathBuf {
     home.join("Library/Safari")
 }
 
-fn web(url: &str) -> bool {
-    url.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    })
+fn finish(mut out: SafariResult, sensitive: Sensitive) -> Result<(Value, Sensitive)> {
+    out.cookie_count = sensitive.cookies.len();
+    out.card_count = sensitive.cards.len();
+    Ok((to_value(out), sensitive))
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
-}
-
-fn answer() -> Value {
-    json!({"credentials": [], "profiles": [], "tabs": [], "warnings": [], "cookieCount": 0, "cardCount": 0})
-}
-
-fn counted(mut out: Value, sensitive: &Sensitive) -> Value {
-    out["cookieCount"] = json!(sensitive.cookies.len());
-    out["cardCount"] = json!(sensitive.cards.len());
-    out
-}
-
-fn warn(out: &mut Value, code: &str, message: &str) {
-    if let Some(warnings) = out["warnings"].as_array_mut() {
-        warnings.push(json!({"code": code, "message": message}));
-    }
-}
-
-/// Whether this app may read Safari's data: Full Disk Access, tried on a file Safari keeps.
+/// Whether this app may read Safari's data (Full Disk Access).
 pub fn has_access(home: &Path) -> bool {
     ["Bookmarks.plist", "History.db"]
-        .iter()
-        .map(|name| library(home).join(name))
-        .any(|file| file.exists() && std::fs::File::open(file).is_ok())
+        .into_iter()
+        .map(|n| library(home).join(n))
+        .any(|f| f.exists() && std::fs::File::open(f).is_ok())
 }
 
-/// Safari's own data under `home`. What fails to read is a warning; only cancelling, or no access, fails it all.
+/// Safari's own data under `home`.
 pub fn load(home: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     if !has_access(home) {
         return Err(Failure::new(
@@ -67,126 +46,151 @@ pub fn load(home: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
         ));
     }
     let dir = library(home);
-    let mut out = answer();
+    let mut out = SafariResult::default();
     let mut sensitive = Sensitive::default();
-    let step = |out: &mut Value, code: &str, read: Result<()>| match read {
+    let step = |out: &mut SafariResult, code: &str, read: Result<()>| match read {
         Err(e) if e.code == "cancelled" => Err(e),
         Err(e) => {
-            warn(out, code, &e.message);
+            out.warnings.push(Warning {
+                kind: None,
+                code: code.into(),
+                message: e.message,
+            });
             Ok(())
         }
         Ok(()) => Ok(()),
     };
     cancel.check()?;
-    let bookmarks = bookmarks(&dir.join("Bookmarks.plist")).map(|b| out["bookmarks"] = b);
-    step(&mut out, "unreadableBookmarks", bookmarks)?;
+    let read = bookmarks(&dir.join("Bookmarks.plist")).map(|b| out.bookmarks = Some(b));
+    step(&mut out, "unreadableBookmarks", read)?;
     cancel.check()?;
-    let mut entries = json!([]);
+    let mut entries = Vec::new();
     let read = history(&dir.join("History.db"), cancel).map(|h| entries = h);
     step(&mut out, "unreadableHistory", read)?;
     cancel.check()?;
-    out["tabs"] = tabs(&dir.join("LastSession.plist"));
+    out.tabs = tabs(&dir.join("LastSession.plist"));
     cancel.check()?;
     let read = cookies(home, now_ms(), cancel).map(|(list, dropped)| {
         sensitive.cookies = list;
         sensitive.dropped_cookies = dropped;
     });
     step(&mut out, "unreadableCookies", read)?;
-    out["profiles"] = json!([{"history": entries, "extensions": []}]);
-    let out = counted(out, &sensitive);
-    Ok((out, sensitive))
+    out.profiles.push(SafariProfile {
+        name: None,
+        history: entries,
+        extensions: Vec::new(),
+    });
+    finish(out, sensitive)
 }
 
-fn plist(path: &Path) -> Option<plist::Dictionary> {
-    plist::Value::from_file(path).ok()?.into_dictionary()
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PlistBookmark {
+    #[serde(rename = "WebBookmarkType")]
+    kind: Option<String>,
+    #[serde(rename = "WebBookmarkIdentifier")]
+    identifier: Option<String>,
+    #[serde(rename = "Title")]
+    title: Option<String>,
+    #[serde(rename = "URLString")]
+    url: Option<String>,
+    #[serde(rename = "URIDictionary")]
+    uri_dict: Option<PlistUriDict>,
+    #[serde(rename = "ReadingList")]
+    reading_list: Option<PlistReadingList>,
+    #[serde(rename = "Children")]
+    children: Vec<PlistBookmark>,
 }
 
-fn bookmarks(path: &Path) -> Result<Value> {
-    if !path.exists() {
-        return Err(Failure::new("notFound", "No Safari bookmarks"));
-    }
-    let top = plist(path).ok_or_else(|| {
-        Failure::new(
-            "unreadable",
-            "Bookmarks.plist isn't a Safari bookmarks file",
-        )
-    })?;
-    let children: Vec<Value> = top
-        .get("Children")
-        .and_then(plist::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|child| {
-            let child = child.as_dictionary()?;
-            let mut node = bookmark(child)?;
-            let id = child
-                .get("WebBookmarkIdentifier")
-                .or_else(|| child.get("Title"))
-                .and_then(plist::Value::as_string)
-                .unwrap_or_default();
-            let (role, title) = match id {
-                "BookmarksBar" => ("toolbar", Some("Bookmarks Bar")),
-                "BookmarksMenu" => ("menu", Some("Bookmarks Menu")),
-                "com.apple.ReadingList" => ("readingList", Some("Reading List")),
-                _ => ("other", None),
-            };
-            node["role"] = json!(role);
-            if let Some(title) = title {
-                node["title"] = json!(title);
-            }
-            Some(node)
-        })
-        .collect();
-    Ok(json!({"type": "folder", "title": "Bookmarks", "children": children}))
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PlistUriDict {
+    title: Option<String>,
 }
 
-fn bookmark(node: &plist::Dictionary) -> Option<Value> {
-    let string = |key: &str| node.get(key).and_then(plist::Value::as_string);
-    match string("WebBookmarkType")? {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PlistReadingList {
+    #[serde(rename = "DateAdded")]
+    date_added: Option<plist::Date>,
+}
+
+fn convert_plist_bookmark(node: PlistBookmark) -> Option<BookmarkNode> {
+    match node.kind.as_deref()? {
         "WebBookmarkTypeLeaf" => {
-            let url = string("URLString").filter(|u| !u.is_empty())?;
+            let url = node.url.filter(|u| !u.is_empty())?;
             let title = node
-                .get("URIDictionary")
-                .and_then(plist::Value::as_dictionary)
-                .and_then(|d| d.get("title"))
-                .and_then(plist::Value::as_string)
-                .unwrap_or(url);
-            let mut link = json!({"type": "url", "title": title, "url": url});
-            let added = node
-                .get("ReadingList")
-                .and_then(plist::Value::as_dictionary)
-                .and_then(|d| d.get("DateAdded"))
-                .and_then(plist::Value::as_date)
+                .uri_dict
+                .and_then(|d| d.title)
+                .unwrap_or_else(|| url.clone());
+            let mut link = BookmarkNode::url(title, url);
+            link.date_added = node
+                .reading_list
+                .and_then(|r| r.date_added)
                 .and_then(|d| {
                     std::time::SystemTime::from(d)
                         .duration_since(std::time::UNIX_EPOCH)
                         .ok()
-                });
-            if let Some(added) = added {
-                link["dateAdded"] = json!((added.as_secs_f64() * 1000.0).floor());
-            }
+                })
+                .map(|d| (d.as_secs_f64() * 1000.0).floor());
             Some(link)
         }
         "WebBookmarkTypeList" => {
-            let children: Vec<Value> = node
-                .get("Children")
-                .and_then(plist::Value::as_array)
+            let children: Vec<_> = node
+                .children
                 .into_iter()
-                .flatten()
-                .filter_map(|c| bookmark(c.as_dictionary()?))
+                .filter_map(convert_plist_bookmark)
                 .collect();
-            if children.is_empty() && node.contains_key("WebBookmarkIdentifier") {
+            if children.is_empty() && node.identifier.is_some() {
                 return None;
             }
-            Some(
-                json!({"type": "folder", "title": string("Title").unwrap_or_default(), "children": children}),
-            )
+            let mut folder = BookmarkNode::folder(node.title.unwrap_or_default());
+            folder.children = Some(children);
+            Some(folder)
         }
         _ => None,
     }
 }
 
-fn history(path: &Path, cancel: Cancel<'_>) -> Result<Value> {
+fn bookmarks(path: &Path) -> Result<BookmarkNode> {
+    if !path.exists() {
+        return Err(Failure::new("notFound", "No Safari bookmarks"));
+    }
+    let top: PlistBookmark = plist::from_file(path).map_err(|_| {
+        Failure::new(
+            "unreadable",
+            "Bookmarks.plist isn't a Safari bookmarks file",
+        )
+    })?;
+    let mut root = BookmarkNode::folder("Bookmarks");
+    root.children = Some(
+        top.children
+            .into_iter()
+            .filter_map(|child| {
+                let id = child
+                    .identifier
+                    .clone()
+                    .or_else(|| child.title.clone())
+                    .unwrap_or_default();
+                let mut node = convert_plist_bookmark(child)?;
+                let (role, title) = match id.as_str() {
+                    "BookmarksBar" => ("toolbar", Some("Bookmarks Bar")),
+                    "BookmarksMenu" => ("menu", Some("Bookmarks Menu")),
+                    "com.apple.ReadingList" => ("readingList", Some("Reading List")),
+                    _ => ("other", None),
+                };
+                node.role = Some(role);
+                if let Some(title) = title {
+                    node.title = title.into();
+                }
+                Some(node)
+            })
+            .collect(),
+    );
+    Ok(root)
+}
+
+fn history(path: &Path, cancel: Cancel<'_>) -> Result<Vec<HistoryEntry>> {
     if !path.exists() {
         return Err(Failure::new("notFound", "No Safari history"));
     }
@@ -202,80 +206,94 @@ fn history(path: &Path, cancel: Cancel<'_>) -> Result<Value> {
               ORDER BY visit_time DESC LIMIT 1)
       FROM history_items i JOIN history_visits v ON v.history_item = i.id
       GROUP BY i.id ORDER BY MAX(v.visit_time) DESC";
-    let mut entries = Vec::new();
-    let mut count = 0;
+    let (mut entries, mut count) = (Vec::new(), 0);
     db.query(sql, |row| {
         if count % 256 == 0 {
             cancel.check()?;
         }
         count += 1;
         let url = text(row, 0);
-        if web(&url) {
-            let seconds = integer(row, 2);
-            let visit = if seconds > 0 {
-                (seconds as f64 + COCOA_EPOCH) * 1000.0
-            } else {
-                0.0
-            };
-            entries.push(json!({
-                "url": url, "title": text(row, 3), "visits": integer(row, 1).max(1), "lastVisit": visit,
-            }));
+        if is_web_url(&url) {
+            let secs = integer(row, 2);
+            entries.push(HistoryEntry {
+                url,
+                title: text(row, 3),
+                visits: integer(row, 1).max(1),
+                last_visit: if secs > 0 {
+                    (secs as f64 + COCOA_EPOCH) * 1000.0
+                } else {
+                    0.0
+                },
+                typed_count: None,
+            });
         }
         Ok(true)
     })?;
-    Ok(Value::Array(entries))
+    Ok(entries)
 }
 
-fn tabs(path: &Path) -> Value {
-    let Some(top) = path.exists().then(|| plist(path)).flatten() else {
-        return json!([]);
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct LastSession {
+    #[serde(rename = "SessionWindows")]
+    windows: Vec<SessionWindow>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SessionWindow {
+    #[serde(rename = "SelectedTabIndex")]
+    selected: i64,
+    #[serde(rename = "TabStates")]
+    tabs: Vec<SessionTab>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SessionTab {
+    #[serde(rename = "TabURL")]
+    url: Option<String>,
+    #[serde(rename = "TITLE")]
+    title: String,
+}
+
+fn tabs(path: &Path) -> Vec<Tab> {
+    let Ok(top) = plist::from_file::<_, LastSession>(path) else {
+        return Vec::new();
     };
     let mut out = Vec::new();
-    let windows = top.get("SessionWindows").and_then(plist::Value::as_array);
-    for (index, window) in windows.into_iter().flatten().enumerate() {
-        let Some(window) = window.as_dictionary() else {
-            continue;
-        };
-        let selected = window
-            .get("SelectedTabIndex")
-            .and_then(plist::Value::as_signed_integer)
-            .unwrap_or(0);
-        let states = window.get("TabStates").and_then(plist::Value::as_array);
-        for (i, tab) in states.into_iter().flatten().enumerate() {
-            let tab = tab.as_dictionary();
-            let field = |key: &str| {
-                tab.and_then(|t| t.get(key))
-                    .and_then(plist::Value::as_string)
-            };
-            let Some(url) = field("TabURL").filter(|u| web(u)) else {
-                continue;
-            };
-            out.push(json!({
-                "url": url, "title": field("TITLE").unwrap_or_default(), "pinned": false, "windowIndex": index,
-                "active": i as i64 == selected,
-            }));
+    for (window_index, win) in top.windows.into_iter().enumerate() {
+        for (i, tab) in win.tabs.into_iter().enumerate() {
+            if let Some(url) = tab.url.filter(|u| is_web_url(u)) {
+                out.push(Tab {
+                    url,
+                    title: tab.title,
+                    pinned: false,
+                    window_index,
+                    active: i as i64 == win.selected,
+                    ..Tab::default()
+                });
+            }
         }
     }
-    Value::Array(out)
+    out
 }
 
 // MARK: Cookies
 
-/// Cookies.binarycookies, in Safari's container or the older place.
-fn cookie_file(home: &Path) -> Option<std::path::PathBuf> {
+fn cookie_file(home: &Path) -> Option<PathBuf> {
     [
         "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
         "Library/Cookies/Cookies.binarycookies",
     ]
-    .iter()
-    .map(|path| home.join(path))
-    .find(|file| file.exists())
+    .into_iter()
+    .map(|p| home.join(p))
+    .find(|f| f.exists())
 }
 
 const MAX_COOKIE_FILE: u64 = 512 << 20;
 const COOKIE_HEADER: usize = 56;
 
-/// Safari's unexpired cookies, as the engine takes them, and how many had a value that isn't text.
 fn cookies(home: &Path, now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usize)> {
     let file = cookie_file(home).ok_or_else(|| Failure::new("notFound", "No Safari cookies"))?;
     let name = file
@@ -284,22 +302,17 @@ fn cookies(home: &Path, now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usi
         .to_string_lossy()
         .into_owned();
     let unreadable = || Failure::new("unreadable", format!("Couldn't read {name}"));
-    let size = std::fs::metadata(&file).map_err(|_| unreadable())?.len();
-    if size > MAX_COOKIE_FILE {
+    if std::fs::metadata(&file).map_err(|_| unreadable())?.len() > MAX_COOKIE_FILE {
         return Err(Failure::new("unreadable", format!("{name} is too large")));
     }
-    // The values sit in the file as plain text: the copy read here is wiped.
-    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    let mut bytes = Zeroizing::new(Vec::new());
     std::fs::File::open(&file)
         .and_then(|mut f| f.read_to_end(&mut bytes))
         .map_err(|_| unreadable())?;
     parse_cookies(&bytes, now, cancel)
 }
 
-/// The cookie file's layout, every offset checked: "cook", a page count and page sizes (big-endian), then pages. A
-/// page: 00 00 01 00, a cookie count and offsets (little-endian). A cookie: its size, version, flags (1 secure, 4
-/// httpOnly), whether it has a port, the offsets of its domain, name, path and value, its expiry and creation (seconds
-/// since 2001), a port, and NUL-terminated strings.
+/// Parses Safari's `Cookies.binarycookies`, checking every offset and length.
 pub fn parse_cookies(p: &[u8], now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usize)> {
     let damaged = || Failure::new("unreadable", "Safari's cookie file is damaged");
     let be32 = |at: usize| -> Result<usize> {
@@ -313,9 +326,7 @@ pub fn parse_cookies(p: &[u8], now: f64, cancel: Cancel<'_>) -> Result<(Vec<Valu
     if pages > (p.len() - 8) / 4 {
         return Err(damaged());
     }
-    let mut start = 8 + 4 * pages;
-    let mut out = Vec::new();
-    let mut dropped = 0;
+    let (mut start, mut out, mut dropped) = (8 + 4 * pages, Vec::new(), 0);
     for i in 0..pages {
         cancel.check()?;
         let size = be32(8 + 4 * i)?;
@@ -340,7 +351,6 @@ fn cookie_page(page: &[u8], now: f64, out: &mut Vec<Value>, dropped: &mut usize)
     if count > (page.len() - 8) / 4 {
         return None;
     }
-    // Records follow the offset table in order and never overlap.
     let mut used = 8 + 4 * count;
     for i in 0..count {
         let start = le32(page, 8 + 4 * i)?;
@@ -353,19 +363,20 @@ fn cookie_page(page: &[u8], now: f64, out: &mut Vec<Value>, dropped: &mut usize)
         }
         used = start + size;
         let c = &page[start..start + size];
-        let double = |at: usize| f64::from_le_bytes(c[at..at + 8].try_into().expect("8 bytes"));
-        let string = |field: usize| -> Option<&[u8]> {
-            let offset = le32(c, field)?;
-            if offset < COOKIE_HEADER || offset >= c.len() {
+        let f64_at = |at: usize| f64::from_le_bytes(c[at..at + 8].try_into().expect("8 bytes"));
+        let cstr = |field: usize| -> Option<&[u8]> {
+            let off = le32(c, field)?;
+            if off < COOKIE_HEADER || off >= c.len() {
                 return None;
             }
-            let end = offset + c[offset..].iter().position(|&b| b == 0)?;
-            Some(&c[offset..end])
+            let end = off + c[off..].iter().position(|&b| b == 0)?;
+            Some(&c[off..end])
         };
-        let text = |field: usize| string(field).map(|s| String::from_utf8_lossy(s).into_owned());
-        let flags = le32(c, 8)?;
-        let has_port = le32(c, 12)? != 0;
-        let (domain, name, path, value) = (text(16)?, text(20)?, text(24)?, string(28)?);
+        let utf8_lossy =
+            |field: usize| cstr(field).map(|s| String::from_utf8_lossy(s).into_owned());
+        let (flags, has_port) = (le32(c, 8)?, le32(c, 12)? != 0);
+        let (domain, name, path, value) =
+            (utf8_lossy(16)?, utf8_lossy(20)?, utf8_lossy(24)?, cstr(28)?);
         let port = if has_port {
             i64::from(u16::from_le_bytes([c[56], *c.get(57)?]))
         } else {
@@ -374,10 +385,8 @@ fn cookie_page(page: &[u8], now: f64, out: &mut Vec<Value>, dropped: &mut usize)
         if domain.is_empty() || (name.is_empty() && value.is_empty()) {
             continue;
         }
-        let time = |seconds: f64| {
-            (seconds.is_finite() && seconds > 0.0).then_some((seconds + COCOA_EPOCH) * 1000.0)
-        };
-        let expires = time(double(40));
+        let time = |s: f64| (s.is_finite() && s > 0.0).then_some((s + COCOA_EPOCH) * 1000.0);
+        let expires = time(f64_at(40));
         if expires.is_some_and(|e| e < now) {
             continue;
         }
@@ -385,18 +394,22 @@ fn cookie_page(page: &[u8], now: f64, out: &mut Vec<Value>, dropped: &mut usize)
             *dropped += 1;
             continue;
         };
-        let mut cookie = json!({
-            "name": name, "value": value, "domain": domain, "path": if path.is_empty() { "/" } else { &path },
-            "secure": flags & 1 != 0, "httpOnly": flags & 4 != 0, "sameSite": "unspecified", "priority": "medium",
-            "sourceScheme": "unset", "sourcePort": port,
-        });
-        if let Some(created) = time(double(48)) {
-            cookie["created"] = json!(created);
-        }
-        if let Some(expires) = expires {
-            cookie["expires"] = json!(expires);
-        }
-        out.push(cookie);
+        out.push(to_value(Cookie {
+            name,
+            value: json!(value),
+            domain,
+            path: if path.is_empty() { "/".into() } else { path },
+            secure: flags & 1 != 0,
+            http_only: flags & 4 != 0,
+            same_site: "unspecified",
+            priority: "medium",
+            source_scheme: "unset",
+            source_port: port,
+            partition_key: None,
+            created: time(f64_at(48)),
+            expires,
+            last_access: None,
+        }));
     }
     Some(())
 }
@@ -411,7 +424,6 @@ struct ExportLimits {
     entries: usize,
 }
 
-// Keep large history exports usable while bounding compressed and expanded input independently.
 const EXPORT_LIMITS: ExportLimits = ExportLimits {
     archive: 512 << 20,
     entry: 256 << 20,
@@ -433,26 +445,26 @@ fn read_export_entry(
     total: &Cell<u64>,
 ) -> Result<Zeroizing<Vec<u8>>> {
     let mut data = Zeroizing::new(Vec::new());
-    let mut buffer = Zeroizing::new([0u8; 64 * 1024]);
+    let mut buf = Zeroizing::new([0u8; 64 * 1024]);
     loop {
         cancel.check()?;
-        let remaining = limits
+        let rem = limits
             .entry
             .saturating_sub(data.len() as u64)
             .min(limits.total.saturating_sub(total.get()));
-        let amount = buffer.len().min(remaining.saturating_add(1) as usize);
-        let count = reader
-            .read(&mut buffer[..amount])
+        let want = buf.len().min(rem.saturating_add(1) as usize);
+        let n = reader
+            .read(&mut buf[..want])
             .map_err(|e| Failure::new("unreadable", e.to_string()))?;
         cancel.check()?;
-        if count == 0 {
+        if n == 0 {
             return Ok(data);
         }
-        if count as u64 > remaining {
+        if n as u64 > rem {
             return Err(export_too_large());
         }
-        total.set(total.get() + count as u64);
-        data.extend_from_slice(&buffer[..count]);
+        total.set(total.get() + n as u64);
+        data.extend_from_slice(&buf[..n]);
     }
 }
 
@@ -460,6 +472,8 @@ fn read_export_entry(
 pub fn load_export(path: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     load_export_with_limits(path, cancel, EXPORT_LIMITS)
 }
+
+type ExportFile<'a> = (String, Box<dyn FnOnce() -> Result<Zeroizing<Vec<u8>>> + 'a>);
 
 fn load_export_with_limits(
     path: &Path,
@@ -479,13 +493,12 @@ fn load_export_with_limits(
     let total = &Cell::new(0);
     let mut files: Vec<ExportFile<'_>> = Vec::new();
     if path.is_dir() {
-        let mut pending = vec![path.to_path_buf()];
-        let mut entries = 0;
+        let (mut pending, mut entries) = (vec![path.to_path_buf()], 0);
         while let Some(dir) = pending.pop() {
             cancel.check()?;
-            let contents =
-                std::fs::read_dir(&dir).map_err(|e| Failure::new("unreadable", e.to_string()))?;
-            for entry in contents {
+            for entry in
+                std::fs::read_dir(&dir).map_err(|e| Failure::new("unreadable", e.to_string()))?
+            {
                 cancel.check()?;
                 let entry = entry.map_err(|e| Failure::new("unreadable", e.to_string()))?;
                 entries += 1;
@@ -499,29 +512,24 @@ fn load_export_with_limits(
                     pending.push(entry.path());
                 } else if kind.is_file() {
                     let file = entry.path();
-                    let name = entry.file_name().to_string_lossy().into_owned();
                     files.push((
-                        name,
+                        entry.file_name().to_string_lossy().into_owned(),
                         Box::new(move || {
-                            let file = std::fs::File::open(file)
+                            let f = std::fs::File::open(file)
                                 .map_err(|e| Failure::new("unreadable", e.to_string()))?;
-                            read_export_entry(file, cancel, limits, total)
+                            read_export_entry(f, cancel, limits, total)
                         }),
                     ));
                 }
             }
         }
     } else {
-        let file = std::fs::File::open(path)
-            .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?;
-        let size = file
-            .metadata()
-            .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?
-            .len();
-        if size > limits.archive {
+        let unreadable = || Failure::new("unreadable", format!("Couldn't read {name}"));
+        let file = std::fs::File::open(path).map_err(|_| unreadable())?;
+        if file.metadata().map_err(|_| unreadable())?.len() > limits.archive {
             return Err(export_too_large());
         }
-        archive = std::cell::RefCell::new(
+        archive = RefCell::new(
             zip::ZipArchive::new(file)
                 .map_err(|_| Failure::new("unreadable", "The archive isn't a zip file"))?,
         );
@@ -540,13 +548,13 @@ fn load_export_with_limits(
             if entry.ends_with('/') || entry.starts_with("__MACOSX/") {
                 continue;
             }
-            let name = entry.rsplit('/').next().unwrap_or_default().to_owned();
+            let base = entry.rsplit('/').next().unwrap_or_default().to_owned();
             let archive = &archive;
             files.push((
-                name,
+                base,
                 Box::new(move || {
-                    let mut archive = archive.borrow_mut();
-                    let entry = archive
+                    let mut arch = archive.borrow_mut();
+                    let entry = arch
                         .by_index(index)
                         .map_err(|e| Failure::new("unreadable", e.to_string()))?;
                     if entry.size() > limits.entry
@@ -559,47 +567,90 @@ fn load_export_with_limits(
             ));
         }
     }
-    files.retain(|(name, _)| !name.starts_with('.'));
+    files.retain(|(n, _)| !n.starts_with('.'));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     parse_export(files, cancel)
 }
 
-type ExportFile<'a> = (String, Box<dyn FnOnce() -> Result<Zeroizing<Vec<u8>>> + 'a>);
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExportJson {
+    metadata: Option<ExportMeta>,
+    history: Option<Vec<ExportHistoryRow>>,
+    extensions: Option<Vec<ExportExtension>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExportMeta {
+    data_type: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExportHistoryRow {
+    url: String,
+    title: String,
+    time_usec: i64,
+    visit_count: Option<i64>,
+    visits_count: Option<i64>,
+    destination_url: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExportExtension {
+    display_name: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PaymentCardsFile {
+    payment_cards: Vec<RawPaymentCard>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawPaymentCard {
+    card_number: Option<String>,
+    cardholder_name: Option<String>,
+    card_name: Option<String>,
+    card_expiration_month: Option<IntOrStr>,
+    card_expiration_year: Option<IntOrStr>,
+}
 
 fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
-    let mut out = answer();
+    let mut out = SafariResult::default();
     let mut sensitive = Sensitive::default();
     let mut recognised = false;
+    let wipe_creds = |out: &mut SafariResult| out.credentials.iter_mut().for_each(crate::wipe);
     for (name, read) in files {
-        if let Err(error) = cancel.check() {
-            crate::wipe(&mut out);
-            return Err(error);
+        if let Err(err) = cancel.check() {
+            wipe_creds(&mut out);
+            return Err(err);
         }
-        let extension = Path::new(&name)
+        let ext = Path::new(&name)
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if !matches!(extension.as_str(), "html" | "htm" | "csv" | "json") {
+        if !matches!(ext.as_str(), "html" | "htm" | "csv" | "json") {
             continue;
         }
-        let read = (|| -> Result<()> {
+        let step = (|| -> Result<()> {
             let mut data = read()?;
-            match extension.as_str() {
+            match ext.as_str() {
                 "html" | "htm" => {
                     let html = String::from_utf8_lossy(&data);
                     if !html.to_lowercase().contains("netscape-bookmark-file") {
                         return Ok(());
                     }
                     recognised = true;
-                    let mut parsed = crate::parse_netscape_bookmarks(&html);
-                    match out["bookmarks"]["children"].as_array_mut() {
-                        Some(children) => children.extend(
-                            parsed["children"]
-                                .as_array_mut()
-                                .map(std::mem::take)
-                                .unwrap_or_default(),
-                        ),
-                        None => out["bookmarks"] = parsed,
+                    let mut parsed = parse_netscape_bookmarks_node(&html);
+                    match &mut out.bookmarks {
+                        Some(existing) => existing
+                            .children_mut()
+                            .extend(std::mem::take(parsed.children_mut())),
+                        None => out.bookmarks = Some(parsed),
                     }
                 }
                 "csv" => {
@@ -609,11 +660,8 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                         })
                         .and_then(crate::parse_passwords_csv);
                     data.zeroize();
-                    let parsed = parsed?;
-                    if let (Some(all), Value::Array(more)) =
-                        (out["credentials"].as_array_mut(), parsed)
-                    {
-                        all.extend(more);
+                    if let Value::Array(more) = parsed? {
+                        out.credentials.extend(more);
                     }
                     recognised = true;
                 }
@@ -624,66 +672,76 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     sensitive.cards.extend(cards?);
                 }
                 _ => {
-                    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&data) else {
-                        return Err(Failure::new("unreadable", "The file isn't valid JSON"));
-                    };
+                    let top: ExportJson = serde_json::from_slice(&data)
+                        .map_err(|_| Failure::new("unreadable", "The file isn't valid JSON"))?;
                     let kind = top
-                        .get("metadata")
-                        .and_then(|m| m["data_type"].as_str())
-                        .unwrap_or(if top.contains_key("history") {
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.data_type.as_deref())
+                        .unwrap_or(if top.history.is_some() {
                             "history"
-                        } else if top.contains_key("extensions") {
+                        } else if top.extensions.is_some() {
                             "extensions"
                         } else {
                             ""
                         });
-                    let (field, items) = match kind {
-                        "history" => ("history", history_entries(&top["history"])),
-                        "extensions" => (
-                            "extensions",
-                            top["extensions"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|e| e["display_name"].as_str().map(|n| json!(n)))
-                                .collect(),
-                        ),
-                        _ => return Ok(()),
-                    };
+                    if !matches!(kind, "history" | "extensions") {
+                        return Ok(());
+                    }
                     recognised = true;
                     let profile = profile_name(&name);
-                    let profiles = out["profiles"].as_array_mut().expect("profiles is a list");
-                    let at = match profiles
-                        .iter()
-                        .position(|p| p.get("name").and_then(Value::as_str) == profile.as_deref())
-                    {
-                        Some(at) => at,
+                    let at = match out.profiles.iter().position(|p| p.name == profile) {
+                        Some(i) => i,
                         None => {
-                            let mut new = json!({"history": [], "extensions": []});
-                            if let Some(profile) = &profile {
-                                new["name"] = json!(profile);
-                            }
-                            profiles.push(new);
-                            profiles.len() - 1
+                            out.profiles.push(SafariProfile {
+                                name: profile,
+                                ..SafariProfile::default()
+                            });
+                            out.profiles.len() - 1
                         }
                     };
-                    if let Some(list) = profiles[at][field].as_array_mut() {
-                        list.extend(items);
+                    if kind == "history" {
+                        let mut entries: Vec<HistoryEntry> = top
+                            .history
+                            .into_iter()
+                            .flatten()
+                            .filter(|r| r.destination_url.is_none() && is_web_url(&r.url))
+                            .map(|r| HistoryEntry {
+                                url: r.url,
+                                title: r.title,
+                                visits: r.visit_count.or(r.visits_count).unwrap_or(1).max(1),
+                                last_visit: if r.time_usec > 0 {
+                                    (r.time_usec / 1000) as f64
+                                } else {
+                                    0.0
+                                },
+                                typed_count: None,
+                            })
+                            .collect();
+                        entries.sort_by(|a, b| b.last_visit.total_cmp(&a.last_visit));
+                        out.profiles[at].history.extend(entries);
+                    } else {
+                        out.profiles[at].extensions.extend(
+                            top.extensions
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|e| e.display_name),
+                        );
                     }
                 }
             }
             Ok(())
         })();
-        match read {
+        match step {
             Err(e) if matches!(e.code, "cancelled" | "tooLarge") => {
-                crate::wipe(&mut out);
+                wipe_creds(&mut out);
                 return Err(e);
             }
-            Err(e) => warn(
-                &mut out,
-                "unreadableFile",
-                &format!("Couldn't read {name}: {}", e.message),
-            ),
+            Err(e) => out.warnings.push(Warning {
+                kind: None,
+                code: "unreadableFile".into(),
+                message: format!("Couldn't read {name}: {}", e.message),
+            }),
             Ok(()) => {}
         }
     }
@@ -693,101 +751,51 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
             "This doesn't look like a Safari export. Choose the .zip file Safari saved.",
         ));
     }
-    let out = counted(out, &sensitive);
-    Ok((out, sensitive))
+    finish(out, sensitive)
 }
 
-/// The profile an export file is for: "History - Work.json" or "History_Work.json".
 fn profile_name(file: &str) -> Option<String> {
-    let stem = Path::new(file).file_stem()?.to_string_lossy().into_owned();
-    [" - ", "_"].iter().find_map(|separator| {
-        let (_, name) = stem.split_once(separator)?;
-        let name = name.trim();
-        (!name.is_empty()).then(|| name.to_owned())
+    let stem = Path::new(file).file_stem()?.to_string_lossy();
+    [" - ", "_"].into_iter().find_map(|sep| {
+        let (_, name) = stem.split_once(sep)?;
+        non_empty(name)
     })
 }
 
-fn history_entries(rows: &Value) -> Vec<Value> {
-    let mut entries: Vec<Value> = rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("destination_url").is_none())
-        .filter_map(|row| {
-            let url = row["url"].as_str().filter(|u| web(u))?;
-            let micros = row["time_usec"].as_i64().unwrap_or(0);
-            let visits = row["visit_count"]
-                .as_i64()
-                .or_else(|| row["visits_count"].as_i64())
-                .unwrap_or(1);
-            let visit = if micros > 0 { (micros / 1000) as f64 } else { 0.0 };
-            Some(json!({"url": url, "title": row["title"].as_str().unwrap_or_default(), "visits": visits.max(1), "lastVisit": visit}))
-        })
-        .collect();
-    entries.sort_by(|a, b| {
-        b["lastVisit"]
-            .as_f64()
-            .partial_cmp(&a["lastVisit"].as_f64())
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    entries
-}
-
-/// PaymentCards.json: `{"payment_cards": [{card_number, card_name (its nickname), cardholder_name,
-/// card_expiration_month, card_expiration_year}]}`, as the engine takes cards. Every copy of a number is wiped.
 fn payment_cards(data: &[u8]) -> Result<Vec<Value>> {
-    let mut top: Value = serde_json::from_slice(data)
+    let mut file: PaymentCardsFile = serde_json::from_slice(data)
         .map_err(|_| Failure::new("unreadable", "PaymentCards.json is malformed"))?;
-    let words = |row: &Value, key: &str| {
-        row[key]
-            .as_str()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(String::from)
-    };
-    let number = |row: &Value, key: &str| {
-        row[key]
-            .as_i64()
-            .or_else(|| row[key].as_str()?.trim().parse().ok())
-    };
-    let cards = top["payment_cards"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let cards: Vec<Value> = file
+        .payment_cards
+        .iter()
         .filter_map(|row| {
-            let digits = card_digits(row["card_number"].as_str()?)?;
-            let mut card = json!({"number": digits});
-            if let Some(name) = words(row, "cardholder_name") {
-                card["name"] = json!(name);
-            }
-            if let Some(month) =
-                number(row, "card_expiration_month").filter(|m| (1..=12).contains(m))
-            {
-                card["expMonth"] = json!(month);
-            }
-            if let Some(year) = number(row, "card_expiration_year").filter(|y| *y > 0) {
-                card["expYear"] = json!(if year < 100 { 2000 + year } else { year });
-            }
-            if let Some(nickname) = words(row, "card_name") {
-                card["nickname"] = json!(nickname);
-            }
-            Some(card)
+            let digits = card_digits_bytes(row.card_number.as_deref()?.as_bytes())?;
+            let exp_month = row
+                .card_expiration_month
+                .as_ref()
+                .and_then(IntOrStr::as_i64)
+                .filter(|m| (1..=12).contains(m));
+            let exp_year = row
+                .card_expiration_year
+                .as_ref()
+                .and_then(IntOrStr::as_i64)
+                .filter(|&y| y > 0)
+                .map(|y| if y < 100 { 2000 + y } else { y });
+            Some(to_value(Card {
+                number: json!(String::from_utf8_lossy(&digits)),
+                name: row.cardholder_name.as_deref().and_then(non_empty),
+                exp_month,
+                exp_year,
+                nickname: row.card_name.as_deref().and_then(non_empty),
+            }))
         })
         .collect();
-    crate::wipe(&mut top);
-    Ok(cards)
-}
-
-/// A card number's digits, when it's 12 to 19 of them (spaces and dashes aside).
-fn card_digits(number: &str) -> Option<String> {
-    if !number
-        .bytes()
-        .all(|b| b.is_ascii_digit() || b == b' ' || b == b'-')
-    {
-        return None;
+    for card in &mut file.payment_cards {
+        if let Some(n) = &mut card.card_number {
+            n.zeroize();
+        }
     }
-    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-    (12..=19).contains(&digits.len()).then_some(digits)
+    Ok(cards)
 }
 
 #[cfg(test)]
@@ -795,7 +803,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    fn fixtures() -> std::path::PathBuf {
+    fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/import/fixtures")
     }
 
@@ -848,7 +856,6 @@ mod tests {
                 "prefix {n}"
             );
         }
-
         let (export, sensitive) =
             load_export(&fixtures().join("safari/Safari Export"), Cancel(&stop)).unwrap();
         assert_eq!(
@@ -912,12 +919,12 @@ mod tests {
     #[test]
     fn invalid_password_exports_warn_without_importing_changed_or_truncated_secrets() {
         let stop = AtomicBool::new(false);
-        for password_file in [
+        for pw in [
             &b"URL,Password\nhttps://example.test/,bad\xffsecret\n"[..],
             &b"URL,Password\nhttps://example.test/,\"unfinished\nsecret"[..],
         ] {
             let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("Passwords.csv"), password_file).unwrap();
+            std::fs::write(dir.path().join("Passwords.csv"), pw).unwrap();
             std::fs::write(
                 dir.path().join("Bookmarks.html"),
                 "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><A HREF='https://example.test/'>A</A></DL>",
@@ -933,10 +940,10 @@ mod tests {
     fn export_zip(path: &Path, files: &[(&str, &[u8])]) {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        let options = zip::write::SimpleFileOptions::default()
+        let opts = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         for (name, contents) in files {
-            zip.start_file(*name, options).unwrap();
+            zip.start_file(*name, opts).unwrap();
             zip.write_all(contents).unwrap();
         }
         zip.finish().unwrap();
@@ -952,26 +959,33 @@ mod tests {
         );
         export_zip(&path, &[("Passwords.csv", csv.as_bytes())]);
         let stop = AtomicBool::new(false);
-        let limits = ExportLimits {
-            entry: 1024,
-            ..EXPORT_LIMITS
-        };
         assert_eq!(
-            load_export_with_limits(&path, Cancel(&stop), limits)
-                .err()
-                .unwrap()
-                .code,
+            load_export_with_limits(
+                &path,
+                Cancel(&stop),
+                ExportLimits {
+                    entry: 1024,
+                    ..EXPORT_LIMITS
+                }
+            )
+            .err()
+            .unwrap()
+            .code,
             "tooLarge"
         );
-        let limits = ExportLimits {
-            archive: std::fs::metadata(&path).unwrap().len() - 1,
-            ..EXPORT_LIMITS
-        };
+        let archive = std::fs::metadata(&path).unwrap().len() - 1;
         assert_eq!(
-            load_export_with_limits(&path, Cancel(&stop), limits)
-                .err()
-                .unwrap()
-                .code,
+            load_export_with_limits(
+                &path,
+                Cancel(&stop),
+                ExportLimits {
+                    archive,
+                    ..EXPORT_LIMITS
+                }
+            )
+            .err()
+            .unwrap()
+            .code,
             "tooLarge"
         );
     }
@@ -981,8 +995,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let csv = b"URL,Password\nhttps://example.test/,pw\n";
         let files = [("A.csv", &csv[..]), ("B.csv", &csv[..])];
-        for (name, contents) in files {
-            std::fs::write(dir.path().join(name), contents).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.path().join(name), body).unwrap();
         }
         let archive = tempfile::NamedTempFile::new().unwrap();
         export_zip(archive.path(), &files);
@@ -1037,8 +1051,8 @@ mod tests {
         );
         struct CancellingReader<'a>(&'a AtomicBool);
         impl Read for CancellingReader<'_> {
-            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                buffer[0] = b'x';
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                buf[0] = b'x';
                 self.0.store(true, std::sync::atomic::Ordering::Relaxed);
                 Ok(1)
             }
@@ -1054,21 +1068,19 @@ mod tests {
     #[test]
     fn binary_cookies_parse_and_skip_the_expired() {
         fn cookie(name: &str, value: &[u8], expiry: f64) -> Vec<u8> {
-            let strings = [&b".a.example"[..], name.as_bytes(), b"/", value];
             let mut body = Vec::new();
             let mut offsets = Vec::new();
-            for s in strings {
+            for s in [&b".a.example"[..], name.as_bytes(), b"/", value] {
                 offsets.push((COOKIE_HEADER + body.len()) as u32);
                 body.extend_from_slice(s);
                 body.push(0);
             }
             let mut c = Vec::new();
-            c.extend(((COOKIE_HEADER + body.len()) as u32).to_le_bytes());
-            c.extend(0u32.to_le_bytes());
-            c.extend(5u32.to_le_bytes());
-            c.extend(0u32.to_le_bytes());
-            for offset in offsets {
-                c.extend(offset.to_le_bytes());
+            for n in [(COOKIE_HEADER + body.len()) as u32, 0, 5, 0] {
+                c.extend(n.to_le_bytes());
+            }
+            for o in offsets {
+                c.extend(o.to_le_bytes());
             }
             c.extend([0u8; 8]);
             c.extend(expiry.to_le_bytes());

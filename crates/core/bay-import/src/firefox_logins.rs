@@ -1,31 +1,30 @@
 //! Firefox's saved logins (Zen's too) without NSS: the login key from key4.db, opened with the primary password (empty
-//! when none is set), decrypts each field of logins.json. The same steps as NSS's softoken (sftkdb_passwordToKey,
-//! PBES2 or the legacy SHA-1/3DES PBE), so no installed Firefox library is needed on any desktop.
+//! when none is set), decrypts each field of logins.json.
 
-use base64::Engine;
 use std::path::Path;
 
 use aes::Aes256;
-use aes::cipher::{BlockCipherDecrypt, KeyInit};
+use base64::Engine;
 use des::TdesEde3;
-use hmac::{Hmac, Mac};
-use serde_json::{Map, Value, json};
+use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
+use serde_json::Value;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
+use crate::crypto::{cbc_decrypt_lenient, cbc_decrypt_pkcs7, pbkdf2_sha256};
+use crate::dto::{Credential, to_value};
 use crate::failure::{Failure, Result};
 use crate::readers::Cancel;
-use crate::snapshot::Snapshot;
+use crate::snapshot::{Snapshot, blob};
 
 const PBES2: &str = "1.2.840.113549.1.5.13";
 const PBKDF2: &str = "1.2.840.113549.1.5.12";
 const SHA1_AND_3DES: &str = "1.2.840.113549.1.12.5.1.3";
 const AES256_CBC: &str = "2.16.840.1.101.3.4.1.42";
 const DES3_CBC: &str = "1.2.840.113549.3.7";
-/// The CKA_ID of the login key NSS stores (`f8 00…00 01`).
 const LOGIN_KEY_ID: [u8; 16] = [0xF8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
 
-/// One DER value: its tag, its content and, for a constructed one, what it holds.
 struct Der {
     tag: u8,
     content: Vec<u8>,
@@ -34,8 +33,7 @@ struct Der {
 
 impl Der {
     fn parse(data: &[u8]) -> Result<Der> {
-        let mut at = 0;
-        Self::read(data, &mut at, 0)
+        Self::read(data, &mut 0, 0)
     }
 
     fn read(data: &[u8], at: &mut usize, depth: usize) -> Result<Der> {
@@ -43,24 +41,23 @@ impl Der {
         if depth >= 16 || *at + 2 > data.len() {
             return Err(truncated());
         }
-        let tag = data[*at];
-        let mut length = data[*at + 1] as usize;
+        let (tag, mut len) = (data[*at], data[*at + 1] as usize);
         *at += 2;
-        if length & 0x80 != 0 {
-            let count = length & 0x7F;
+        if len & 0x80 != 0 {
+            let count = len & 0x7F;
             if count == 0 || count > 4 || *at + count > data.len() {
                 return Err(Failure::new("unreadable", "Bad DER length"));
             }
-            length = data[*at..*at + count]
+            len = data[*at..*at + count]
                 .iter()
-                .fold(0, |value, byte| value << 8 | *byte as usize);
+                .fold(0, |v, &b| v << 8 | b as usize);
             *at += count;
         }
-        if *at + length > data.len() {
+        if *at + len > data.len() {
             return Err(truncated());
         }
-        let content = data[*at..*at + length].to_vec();
-        *at += length;
+        let content = data[*at..*at + len].to_vec();
+        *at += len;
         let mut children = Vec::new();
         if tag & 0x20 != 0 {
             let mut inner = 0;
@@ -80,14 +77,14 @@ impl Der {
     }
 
     fn oid(&self) -> Option<String> {
-        let (first, rest) = self.content.split_first().filter(|_| self.tag == 0x06)?;
-        let mut parts = vec![(*first / 40) as u64, (*first % 40) as u64];
-        let mut value = 0u64;
-        for byte in rest {
-            value = value << 7 | (*byte & 0x7F) as u64;
-            if byte & 0x80 == 0 {
-                parts.push(value);
-                value = 0;
+        let (&first, rest) = self.content.split_first().filter(|_| self.tag == 0x06)?;
+        let mut parts = vec![(first / 40) as u64, (first % 40) as u64];
+        let mut val = 0u64;
+        for &b in rest {
+            val = (val << 7) | u64::from(b & 0x7F);
+            if b & 0x80 == 0 {
+                parts.push(val);
+                val = 0;
             }
         }
         Some(
@@ -100,64 +97,12 @@ impl Der {
     }
 
     fn integer(&self) -> usize {
-        self.content
-            .iter()
-            .fold(0, |value, byte| value << 8 | *byte as usize)
+        self.content.iter().fold(0, |v, &b| v << 8 | b as usize)
     }
 }
 
-/// CBC without unpadding; `None` for a key, IV or input of the wrong size.
-fn cbc_decrypt<C: BlockCipherDecrypt + KeyInit>(
-    input: &[u8],
-    key: &[u8],
-    iv: &[u8],
-) -> Option<Vec<u8>> {
-    let size = C::block_size();
-    if input.is_empty() || !input.len().is_multiple_of(size) || iv.len() != size {
-        return None;
-    }
-    let cipher = C::new_from_slice(key).ok()?;
-    let mut previous = iv.to_vec();
-    let mut plain = Vec::with_capacity(input.len());
-    for chunk in input.chunks(size) {
-        let mut block = aes::cipher::Block::<C>::try_from(chunk).ok()?;
-        cipher.decrypt_block(&mut block);
-        plain.extend(block.iter().zip(&previous).map(|(byte, mask)| byte ^ mask));
-        previous.copy_from_slice(chunk);
-    }
-    Some(plain)
-}
-
-fn padding(data: &[u8], size: usize) -> Option<usize> {
-    let pad = *data.last()? as usize;
-    (pad > 0
-        && pad <= size
-        && pad <= data.len()
-        && data[data.len() - pad..]
-            .iter()
-            .all(|byte| *byte as usize == pad))
-    .then_some(pad)
-}
-
-/// PKCS#7 padding off, or `None` when it doesn't check out.
-fn unpad(mut data: Vec<u8>, size: usize) -> Option<Vec<u8>> {
-    let pad = padding(&data, size)?;
-    data.truncate(data.len() - pad);
-    Some(data)
-}
-
-/// Padding off when it checks out, else the data as it is (NSS's key entries aren't always padded).
-fn unpad_leniently(mut data: Vec<u8>, size: usize) -> Vec<u8> {
-    if let Some(pad) = padding(&data, size) {
-        data.truncate(data.len() - pad);
-    }
-    data
-}
-
-/// NSS hashes the global salt and password with the hash as long as the salt (sftkdb_passwordToKey): SHA-1 for the
-/// 20-byte salt every key4.db had, SHA-384 for the 48-byte one NSS now writes when a primary password is set.
-fn password_hash(data: &[u8], salt_length: usize) -> Vec<u8> {
-    match salt_length {
+fn password_hash(data: &[u8], salt_len: usize) -> Vec<u8> {
+    match salt_len {
         32 => Sha256::digest(data).to_vec(),
         48 => Sha384::digest(data).to_vec(),
         64 => Sha512::digest(data).to_vec(),
@@ -165,40 +110,20 @@ fn password_hash(data: &[u8], salt_length: usize) -> Vec<u8> {
     }
 }
 
-fn hmac_sha1(key: &[u8], message: &[u8]) -> Vec<u8> {
+fn hmac_sha1(key: &[u8], msg: &[u8]) -> Vec<u8> {
     let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("HMAC takes any key");
-    mac.update(message);
+    mac.update(msg);
     mac.finalize().into_bytes().to_vec()
 }
 
-fn pbkdf2_sha256(password: &[u8], salt: &[u8], rounds: usize, length: usize) -> Vec<u8> {
-    let mut out = vec![0u8; length];
-    for (index, block) in out.chunks_mut(32).enumerate() {
-        let mut mac = Hmac::<Sha256>::new_from_slice(password).expect("HMAC takes any key");
-        mac.update(salt);
-        mac.update(&(index as u32 + 1).to_be_bytes());
-        let mut u = mac.finalize().into_bytes().to_vec();
-        let mut t = u.clone();
-        for _ in 1..rounds {
-            let mut mac = Hmac::<Sha256>::new_from_slice(password).expect("HMAC takes any key");
-            mac.update(&u);
-            u = mac.finalize().into_bytes().to_vec();
-            t.iter_mut().zip(&u).for_each(|(a, b)| *a ^= b);
-        }
-        block.copy_from_slice(&t[..block.len()]);
-    }
-    out
-}
-
-/// The legacy PBE (PKCS#12 SHA-1 and 3DES): key and IV from the global salt, the password and the entry's salt.
 fn legacy_3des_key(global_salt: &[u8], password: &[u8], entry_salt: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    let hp = Sha1::digest([global_salt, password].concat()).to_vec();
+    let hp = Sha1::digest([global_salt, password].concat());
     let mut pes = entry_salt.to_vec();
     pes.resize(entry_salt.len().max(20), 0);
-    let chp = Sha1::digest([&hp[..], entry_salt].concat()).to_vec();
-    let k1 = hmac_sha1(&chp, &[&pes[..], entry_salt].concat());
+    let chp = Sha1::digest([hp.as_slice(), entry_salt].concat());
+    let k1 = hmac_sha1(&chp, &[pes.as_slice(), entry_salt].concat());
     let tk = hmac_sha1(&chp, &pes);
-    let k2 = hmac_sha1(&chp, &[&tk[..], entry_salt].concat());
+    let k2 = hmac_sha1(&chp, &[tk.as_slice(), entry_salt].concat());
     let k = [k1, k2].concat();
     (k[..24].to_vec(), k[k.len() - 8..].to_vec())
 }
@@ -207,16 +132,13 @@ fn unexpected(what: &str) -> Failure {
     Failure::new("unreadable", format!("Unexpected {what}"))
 }
 
-/// An encrypted key4.db entry opened with the global salt and the primary password.
 fn decrypt_pbe(node: &Der, global_salt: &[u8], password: &[u8]) -> Result<Vec<u8>> {
-    let algorithm = node.child(0).ok_or_else(|| unexpected("PBE structure"))?;
-    let oid = algorithm
+    let alg = node.child(0).ok_or_else(|| unexpected("PBE structure"))?;
+    let oid = alg
         .child(0)
         .and_then(Der::oid)
         .ok_or_else(|| unexpected("PBE structure"))?;
-    let params = algorithm
-        .child(1)
-        .ok_or_else(|| unexpected("PBE structure"))?;
+    let params = alg.child(1).ok_or_else(|| unexpected("PBE structure"))?;
     let cipher = &node
         .child(1)
         .ok_or_else(|| unexpected("PBE structure"))?
@@ -225,30 +147,25 @@ fn decrypt_pbe(node: &Der, global_salt: &[u8], password: &[u8]) -> Result<Vec<u8
         PBES2 => {
             let kdf = params
                 .child(0)
-                .ok_or_else(|| unexpected("PBES2 parameters"))?;
-            if kdf.child(0).and_then(Der::oid).as_deref() != Some(PBKDF2) {
-                return Err(unexpected("PBES2 parameters"));
-            }
-            let kdf = kdf
-                .child(1)
-                .filter(|kdf| kdf.children.len() >= 3)
+                .filter(|k| k.child(0).and_then(Der::oid).as_deref() == Some(PBKDF2))
+                .and_then(|k| k.child(1))
+                .filter(|k| k.children.len() >= 3)
                 .ok_or_else(|| unexpected("PBES2 parameters"))?;
             let iv_tail = params
                 .child(1)
-                .and_then(|scheme| scheme.child(1))
+                .and_then(|s| s.child(1))
                 .ok_or_else(|| unexpected("PBES2 parameters"))?;
-            let iterations = kdf.children[1].integer();
-            let key_length = kdf.children[2].integer();
-            if iterations == 0 || key_length != 32 {
+            let iterations = u32::try_from(kdf.children[1].integer()).unwrap_or(0);
+            let key_len = kdf.children[2].integer();
+            if iterations == 0 || key_len != 32 {
                 return Err(Failure::new("unsupported", "Unsupported PBES2 key size"));
             }
             let hashed = password_hash(&[global_salt, password].concat(), global_salt.len());
-            let key = pbkdf2_sha256(&hashed, &kdf.children[0].content, iterations, key_length);
-            // NSS stores 14 IV bytes; the DER length prefix supplies the missing two.
+            let key = pbkdf2_sha256(&hashed, &kdf.children[0].content, iterations, key_len);
+            // NSS stores 14 IV bytes; the DER octet-string prefix supplies the missing two.
             let iv = [&[0x04, 0x0E][..], &iv_tail.content].concat();
-            let clear = cbc_decrypt::<Aes256>(cipher, &key, &iv)
-                .ok_or_else(|| Failure::new("locked", "PBES2 decryption failed"))?;
-            Ok(unpad_leniently(clear, 16))
+            cbc_decrypt_lenient::<Aes256>(cipher, &key, &iv)
+                .ok_or_else(|| Failure::new("locked", "PBES2 decryption failed"))
         }
         SHA1_AND_3DES => {
             let salt = &params
@@ -256,23 +173,13 @@ fn decrypt_pbe(node: &Der, global_salt: &[u8], password: &[u8]) -> Result<Vec<u8
                 .ok_or_else(|| unexpected("3DES PBE parameters"))?
                 .content;
             let (key, iv) = legacy_3des_key(global_salt, password, salt);
-            let clear = cbc_decrypt::<TdesEde3>(cipher, &key, &iv)
-                .ok_or_else(|| Failure::new("locked", "3DES PBE decryption failed"))?;
-            Ok(unpad_leniently(clear, 8))
+            cbc_decrypt_lenient::<TdesEde3>(cipher, &key, &iv)
+                .ok_or_else(|| Failure::new("locked", "3DES PBE decryption failed"))
         }
         other => Err(Failure::new(
             "unsupported",
             format!("Unsupported PBE algorithm {other}"),
         )),
-    }
-}
-
-fn blob(row: &rusqlite::Row<'_>, column: usize) -> Option<Vec<u8>> {
-    match row.get_ref(column).ok()? {
-        rusqlite::types::ValueRef::Blob(bytes) | rusqlite::types::ValueRef::Text(bytes) => {
-            Some(bytes.to_vec())
-        }
-        _ => None,
     }
 }
 
@@ -295,110 +202,110 @@ pub fn firefox_master_key(key4: &Path, primary_password: &str) -> Result<Vec<u8>
     )?;
     let (global_salt, check) =
         entry.ok_or_else(|| Failure::new("unreadable", "key4.db has no password entry"))?;
-    let password = primary_password.as_bytes();
-    let checked = Der::parse(&check)
-        .and_then(|node| decrypt_pbe(&node, &global_salt, password))
-        .is_ok_and(|clear| clear.starts_with(b"password-check"));
-    if !checked {
+    let pw = primary_password.as_bytes();
+    if !Der::parse(&check)
+        .and_then(|n| decrypt_pbe(&n, &global_salt, pw))
+        .is_ok_and(|c| c.starts_with(b"password-check"))
+    {
         return Err(Failure::new("locked", "Wrong Firefox primary password"));
     }
     let mut encrypted = None;
     db.query("SELECT a11, a102 FROM nssPrivate", |row| {
-        let Some(a11) = blob(row, 0) else {
-            return Ok(true);
-        };
-        let login = blob(row, 1).as_deref() == Some(&LOGIN_KEY_ID[..]);
-        if encrypted.is_none() || login {
-            encrypted = Some(a11);
+        if let Some(a11) = blob(row, 0) {
+            let login = blob(row, 1).as_deref() == Some(&LOGIN_KEY_ID[..]);
+            if encrypted.is_none() || login {
+                encrypted = Some(a11);
+            }
+            return Ok(!login);
         }
-        Ok(!login)
+        Ok(true)
     })?;
     let encrypted =
         encrypted.ok_or_else(|| Failure::new("unreadable", "key4.db holds no login key"))?;
-    let key = decrypt_pbe(&Der::parse(&encrypted)?, &global_salt, password)?;
+    let key = decrypt_pbe(&Der::parse(&encrypted)?, &global_salt, pw)?;
     if key.len() < 24 {
         return Err(Failure::new("unreadable", "key4.db login key is malformed"));
     }
     Ok(key)
 }
 
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let text: String = text.split_whitespace().collect();
-    base64::engine::general_purpose::STANDARD.decode(text).ok()
-}
-
-/// One encrypted logins.json field, or `None` when it doesn't open.
 fn decrypt_field(text: &str, key: &[u8]) -> Option<String> {
-    let node = Der::parse(&base64(text)?).ok()?;
-    let algorithm = node.child(1)?;
-    let iv = &algorithm.child(1)?.content;
-    let cipher = &node.child(2)?.content;
-    let plain = match algorithm.child(0)?.oid()?.as_str() {
-        DES3_CBC => unpad(cbc_decrypt::<TdesEde3>(cipher, key.get(..24)?, iv)?, 8)?,
-        AES256_CBC => unpad(cbc_decrypt::<Aes256>(cipher, key.get(..32)?, iv)?, 16)?,
+    let clean: String = text.split_whitespace().collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean)
+        .ok()?;
+    let node = Der::parse(&bytes).ok()?;
+    let alg = node.child(1)?;
+    let (iv, cipher) = (&alg.child(1)?.content, &node.child(2)?.content);
+    let plain = match alg.child(0)?.oid()?.as_str() {
+        DES3_CBC => cbc_decrypt_pkcs7::<TdesEde3>(cipher, key.get(..24)?, iv)?,
+        AES256_CBC => cbc_decrypt_pkcs7::<Aes256>(cipher, key.get(..32)?, iv)?,
         _ => return None,
     };
     String::from_utf8(plain).ok()
 }
 
+#[derive(Deserialize)]
+struct LoginsFile {
+    logins: Vec<LoginRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginRow {
+    hostname: Option<String>,
+    #[serde(rename = "formSubmitURL")]
+    form_submit_url: Option<String>,
+    http_realm: Option<String>,
+    encrypted_username: Option<String>,
+    encrypted_password: Option<String>,
+    time_created: Option<f64>,
+    time_last_used: Option<f64>,
+    times_used: Option<i64>,
+}
+
 /// The credentials in logins.json, opened with the login key; a field that doesn't open skips its login.
 pub fn firefox_logins_from_json(json: &str, key: &[u8], cancel: Cancel<'_>) -> Result<Value> {
-    let top: Value = serde_json::from_str(json)
+    let file: LoginsFile = serde_json::from_str(json)
         .map_err(|_| Failure::new("unreadable", "logins.json is malformed"))?;
-    let rows = top
-        .get("logins")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Failure::new("unreadable", "logins.json is malformed"))?;
     let mut out = Vec::new();
-    for row in rows {
+    for row in file.logins {
         cancel.check()?;
-        let text = |name: &str| row.get(name).and_then(Value::as_str);
-        let Some(host) = text("hostname") else {
-            continue;
-        };
-        let Some(username) = text("encryptedUsername").and_then(|field| decrypt_field(field, key))
+        let (Some(host), Some(enc_user), Some(enc_pass)) =
+            (row.hostname, row.encrypted_username, row.encrypted_password)
         else {
             continue;
         };
-        let Some(password) = text("encryptedPassword")
-            .and_then(|field| decrypt_field(field, key))
-            .filter(|password| !password.is_empty())
-        else {
+        let (Some(username), Some(password)) = (
+            decrypt_field(&enc_user, key),
+            decrypt_field(&enc_pass, key).filter(|p| !p.is_empty()),
+        ) else {
             continue;
         };
-        let mut credential = Map::new();
-        credential.insert(
-            "url".into(),
-            json!(
-                text("formSubmitURL")
-                    .filter(|url| !url.is_empty())
-                    .unwrap_or(host)
-            ),
-        );
-        credential.insert("username".into(), json!(username));
-        credential.insert("password".into(), json!(password));
-        credential.insert("realm".into(), json!(text("httpRealm").unwrap_or(host)));
-        // Even an empty or URL-shaped realm is HTTP auth, not an HTML form login.
-        if text("httpRealm").is_some() {
-            credential.insert("httpAuth".into(), json!(true));
-        }
-        for (from, to) in [("timeCreated", "created"), ("timeLastUsed", "lastUsed")] {
-            if let Some(time) = row.get(from).and_then(Value::as_f64) {
-                credential.insert(to.into(), json!(time));
-            }
-        }
-        if let Some(times) = row.get("timesUsed").and_then(Value::as_i64) {
-            credential.insert("timesUsed".into(), json!(times));
-        }
-        out.push(Value::Object(credential));
+        let url = row
+            .form_submit_url
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| host.clone());
+        let http_auth = row.http_realm.is_some().then_some(true);
+        let realm = Some(row.http_realm.unwrap_or(host));
+        out.push(Credential {
+            url,
+            username,
+            password,
+            realm,
+            http_auth,
+            created: row.time_created,
+            last_used: row.time_last_used,
+            times_used: row.times_used,
+            ..Credential::default()
+        });
     }
-    Ok(Value::Array(out))
+    Ok(to_value(out))
 }
 
 /// A Firefox (or Zen) profile's saved logins, opened with its primary password (empty when none is set).
 pub fn firefox_logins(profile: &Path, primary_password: &str, cancel: Cancel<'_>) -> Result<Value> {
-    let logins = profile.join("logins.json");
-    let key4 = profile.join("key4.db");
+    let (logins, key4) = (profile.join("logins.json"), profile.join("key4.db"));
     if !logins.exists() {
         return Err(Failure::new("notFound", "No saved logins in this profile"));
     }
@@ -414,6 +321,8 @@ pub fn firefox_logins(profile: &Path, primary_password: &str, cancel: Cancel<'_>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+    use serde_json::json;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
 
@@ -423,6 +332,7 @@ mod tests {
     fn seeded_der_lengths_and_pkcs7_padding_roundtrip() {
         const SEED: u64 = 0xde22_2026;
         let mut state = SEED;
+        let (key, iv) = ([3u8; 32], [5u8; 16]);
         for case in 0..128 {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let bytes: Vec<_> = (0..case % 64)
@@ -430,28 +340,27 @@ mod tests {
                 .collect();
             let mut encoded = vec![4, bytes.len() as u8];
             encoded.extend_from_slice(&bytes);
-            assert_eq!(
-                Der::parse(&encoded).unwrap().content,
-                bytes,
-                "seed={SEED:#x} case={case}"
-            );
+            assert_eq!(Der::parse(&encoded).unwrap().content, bytes);
             for length in 0..encoded.len() {
-                assert!(
-                    Der::parse(&encoded[..length]).is_err(),
-                    "seed={SEED:#x} case={case} length={length}"
-                );
+                assert!(Der::parse(&encoded[..length]).is_err());
             }
             let _ = Der::parse(&bytes);
-            let padding = 16 - bytes.len() % 16;
-            let mut padded = bytes.clone();
-            padded.extend(std::iter::repeat_n(padding as u8, padding));
-            assert_eq!(
-                unpad(padded.clone(), 16),
-                Some(bytes),
-                "seed={SEED:#x} case={case}"
-            );
-            *padded.last_mut().unwrap() = 0;
-            assert!(unpad(padded, 16).is_none(), "seed={SEED:#x} case={case}");
+            let mut buf = vec![0u8; bytes.len() + 16];
+            buf[..bytes.len()].copy_from_slice(&bytes);
+            let ct = cbc::Encryptor::<Aes256>::new(&key.into(), &iv.into())
+                .encrypt_padded::<Pkcs7>(&mut buf, bytes.len())
+                .unwrap()
+                .to_vec();
+            let pad = (16 - bytes.len() % 16) as u8;
+            assert_eq!(cbc_decrypt_pkcs7::<Aes256>(&ct, &key, &iv), Some(bytes));
+            let (mut bad, mut bad_iv) = (ct, iv);
+            let n = bad.len();
+            if n > 16 {
+                bad[n - 17] ^= pad;
+            } else {
+                bad_iv[15] ^= pad;
+            }
+            assert!(cbc_decrypt_pkcs7::<Aes256>(&bad, &key, &bad_iv).is_none());
         }
     }
 
@@ -460,7 +369,7 @@ mod tests {
     }
 
     fn fixture(path: &str) -> PathBuf {
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../packages/import/fixtures")
             .join(path)
     }
@@ -474,7 +383,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|login| login[name].as_str().unwrap().to_owned())
+            .map(|l| l[name].as_str().unwrap().to_owned())
             .collect();
         values.sort();
         values
@@ -515,9 +424,9 @@ mod tests {
         assert_eq!(logins.as_array().unwrap().len(), 4);
         assert!(logins[0].get("httpAuth").is_none());
         assert_eq!(logins[0]["realm"], fixture["logins"][0]["hostname"]);
-        for (index, realm) in ["", "https://router.example/", "Router"].iter().enumerate() {
-            assert_eq!(logins[index + 1]["httpAuth"], true);
-            assert_eq!(logins[index + 1]["realm"], *realm);
+        for (i, realm) in ["", "https://router.example/", "Router"].iter().enumerate() {
+            assert_eq!(logins[i + 1]["httpAuth"], true);
+            assert_eq!(logins[i + 1]["realm"], *realm);
         }
     }
 
@@ -529,7 +438,6 @@ mod tests {
         assert_eq!(field(&logins, "password"), ["aes-protected"]);
     }
 
-    // Zen 1.22 keeps a 48-byte global salt, hashed with SHA-384, once a primary password is set.
     #[test]
     fn a_sha384_salted_primary_password_opens() {
         let profile = fixture("zen-primary");

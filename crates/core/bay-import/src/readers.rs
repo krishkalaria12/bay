@@ -7,9 +7,10 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use regex::Regex;
-use serde_json::{Map, Value, json};
-use zeroize::Zeroizing;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
+use crate::dto::{BookmarkNode, Credential, HistoryEntry, to_value};
 use crate::failure::{Failure, Result};
 use crate::snapshot::{Snapshot, integer, is_null, text};
 
@@ -66,67 +67,6 @@ pub(crate) fn read_text(path: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&read_bytes(path)?).into_owned())
 }
 
-fn read_json(path: &Path) -> Result<Value> {
-    serde_json::from_str(&read_text(path)?)
-        .map_err(|_| Failure::new("unreadable", "Source file isn't valid JSON"))
-}
-
-#[cfg(test)]
-mod seeded_parser_properties {
-    #[test]
-    fn seeded_numeric_prefix_parsing_preserves_values_before_unicode_suffixes() {
-        const SEED: u64 = 0xf10a_2026;
-        let mut state = SEED;
-        for case in 0..128 {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let value = state as i32;
-            let source = format!("  {value}.125日本語🔑");
-            let expected = format!("{value}.125").parse::<f64>().unwrap();
-            assert_eq!(
-                super::leading_float(&source),
-                Some(expected),
-                "seed={SEED:#x} case={case} source={source}"
-            );
-            let bytes: Vec<_> = (0..case % 32)
-                .map(|i| (state >> (i % 8 * 8)) as u8)
-                .collect();
-            let _ = super::leading_float(&String::from_utf8_lossy(&bytes));
-        }
-    }
-
-    #[test]
-    fn seeded_firefox_literal_blocks_roundtrip_and_truncation_is_rejected() {
-        const SEED: u64 = 0x124b_2026;
-        let mut state = SEED;
-        for case in 1..65 {
-            let bytes: Vec<u8> = (0..case)
-                .map(|_| {
-                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    (state >> 32) as u8
-                })
-                .collect();
-            let mut encoded = b"mozLz40\0".to_vec();
-            encoded.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-            encoded.push((bytes.len().min(15) as u8) << 4);
-            if bytes.len() >= 15 {
-                encoded.push((bytes.len() - 15) as u8);
-            }
-            encoded.extend_from_slice(&bytes);
-            assert_eq!(
-                crate::sessions::decompress_moz_lz4(&encoded).unwrap(),
-                bytes,
-                "seed={SEED:#x} case={case}"
-            );
-            for length in 0..encoded.len() {
-                assert!(
-                    crate::sessions::decompress_moz_lz4(&encoded[..length]).is_err(),
-                    "seed={SEED:#x} case={case} length={length}"
-                );
-            }
-        }
-    }
-}
-
 /// Chromium's time (microseconds since 1601) in whole milliseconds since 1970; the app rejects fractional times.
 pub fn chromium_time(micros: i64) -> f64 {
     if micros > 0 {
@@ -144,11 +84,10 @@ fn trim(text: &str) -> &str {
 fn leading_integer(text: &str) -> Option<i64> {
     let text = text.trim_start();
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let length = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if length == 0 {
-        return None;
-    }
-    text[..text.len() - digits.len() + length].parse().ok()
+    let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+    (len > 0)
+        .then(|| text[..text.len() - digits.len() + len].parse().ok())
+        .flatten()
 }
 
 /// The number at the start of `text`, as `strtod` reads it.
@@ -156,113 +95,89 @@ fn leading_float(text: &str) -> Option<f64> {
     let text = text.trim_start();
     (1..=text.len())
         .rev()
-        .filter(|end| text.is_char_boundary(*end))
+        .filter(|&end| text.is_char_boundary(end))
         .find_map(|end| {
             let prefix = &text[..end];
-            // Rust also reads "inf" and "nan", which strtod's callers here never wrote.
             prefix
                 .bytes()
-                .any(|byte| byte.is_ascii_digit())
+                .any(|b| b.is_ascii_digit())
                 .then(|| prefix.parse::<f64>().ok())
                 .flatten()
         })
 }
 
-fn folder(title: &str) -> Map<String, Value> {
-    let mut node = Map::new();
-    node.insert("type".into(), json!("folder"));
-    node.insert("title".into(), json!(title));
-    node.insert("children".into(), json!([]));
-    node
-}
-
-fn children(node: &mut Map<String, Value>) -> &mut Vec<Value> {
-    node.entry("children")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .expect("a folder's children are a list")
-}
-
-fn string_field(node: &Value, key: &str) -> String {
-    node.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
 // MARK: Exported files
 
-pub fn parse_passwords_csv(input: &str) -> Result<Value> {
-    let mut rows = Zeroizing::new(Vec::<Vec<String>>::new());
-    let mut row = Zeroizing::new(Vec::<String>::new());
-    let mut field = Zeroizing::new(String::new());
-    let mut quoted = false;
-    let end_row = |row: &mut Vec<String>, field: &mut String, rows: &mut Vec<Vec<String>>| {
-        row.push(std::mem::take(field));
-        if !(row.len() == 1 && row[0].is_empty()) {
-            rows.push(std::mem::take(row));
-        }
-        row.clear();
-    };
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let mut chars = input.chars().peekable();
-    while let Some(c) = chars.next() {
+/// Rejects an unclosed RFC 4180 quoted field (the `csv` crate treats EOF as closing quotes).
+fn has_unfinished_quote(input: &str) -> bool {
+    let (mut quoted, mut field_start, mut bytes) = (false, true, input.bytes().peekable());
+    while let Some(b) = bytes.next() {
         if quoted {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    field.push('"');
-                    chars.next();
-                } else {
-                    quoted = false;
-                }
-            } else {
-                field.push(c);
+            if b == b'"' && bytes.next_if_eq(&b'"').is_none() {
+                quoted = false;
             }
-        } else if c == '"' && field.is_empty() {
+        } else if b == b'"' && field_start {
             quoted = true;
-        } else if c == ',' {
-            row.push(std::mem::take(&mut *field));
-        } else if c == '\r' || c == '\n' {
-            if c == '\r' && chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            end_row(&mut row, &mut field, &mut rows);
+            field_start = false;
         } else {
-            field.push(c);
+            field_start = matches!(b, b',' | b'\r' | b'\n');
         }
     }
-    if quoted {
+    quoted
+}
+
+pub fn parse_passwords_csv(input: &str) -> Result<Value> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    if has_unfinished_quote(input) {
         return Err(Failure::new(
             "unreadable",
             "The CSV has an unfinished quoted field",
         ));
     }
-    if !field.is_empty() || !row.is_empty() {
-        end_row(&mut row, &mut field, &mut rows);
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(input.as_bytes());
+    let mut rec = csv::StringRecord::new();
+    let mut header: Option<Vec<String>> = None;
+    let is_blank = |r: &csv::StringRecord| r.len() == 1 && r[0].is_empty();
+    while reader
+        .read_record(&mut rec)
+        .map_err(|_| Failure::new("unreadable", "Could not read CSV"))?
+    {
+        if !is_blank(&rec) {
+            header = Some(
+                rec.iter()
+                    .map(|name| trim(name).to_ascii_lowercase())
+                    .collect(),
+            );
+            break;
+        }
     }
-    let Some(header) = rows.first().cloned() else {
-        return Err(Failure::new("unreadable", "The file is empty"));
-    };
-    let header: Vec<String> = header
-        .iter()
-        .map(|name| trim(name).to_ascii_lowercase())
-        .collect();
-    let find = |names: &[&str]| {
+    let header = header.ok_or_else(|| Failure::new("unreadable", "The file is empty"))?;
+    let col = |names: &[&str]| {
         names
             .iter()
-            .find_map(|name| header.iter().position(|column| column == name))
+            .find_map(|name| header.iter().position(|h| h == name))
     };
-    let url = find(&[
-        "url",
-        "login_uri",
-        "website",
-        "web site",
-        "origin",
-        "hostname",
-        "login url",
-    ]);
-    let pass = find(&["password", "login_password", "pass"]);
-    let user = find(&[
+    let (Some(url_col), Some(pass_col)) = (
+        col(&[
+            "url",
+            "login_uri",
+            "website",
+            "web site",
+            "origin",
+            "hostname",
+            "login url",
+        ]),
+        col(&["password", "login_password", "pass"]),
+    ) else {
+        return Err(Failure::new(
+            "unsupported",
+            "This CSV does not have URL and password columns",
+        ));
+    };
+    let user_col = col(&[
         "username",
         "login_username",
         "login",
@@ -270,99 +185,47 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
         "email",
         "user name",
     ]);
-    let (Some(url), Some(pass)) = (url, pass) else {
-        return Err(Failure::new(
-            "unsupported",
-            "This CSV does not have URL and password columns",
-        ));
-    };
-    let optional = [
-        ("title", find(&["name", "title"])),
-        ("note", find(&["note", "notes", "extra"])),
-        ("realm", find(&["httprealm"])),
-        ("otpAuth", find(&["otpauth"])),
-    ];
-    let numbers = [
-        ("created", find(&["timecreated"])),
-        ("lastUsed", find(&["timelastused"])),
-    ];
+    let title_col = col(&["name", "title"]);
+    let note_col = col(&["note", "notes", "extra"]);
+    let realm_col = col(&["httprealm"]);
+    let otp_col = col(&["otpauth"]);
+    let created_col = col(&["timecreated"]);
+    let last_used_col = col(&["timelastused"]);
+
     let mut result = Vec::new();
-    for row in &rows[1..] {
-        let get = |column: Option<usize>| {
-            column
-                .and_then(|column| row.get(column))
-                .cloned()
-                .unwrap_or_default()
-        };
-        if get(Some(url)).is_empty() || get(Some(pass)).is_empty() {
+    while reader
+        .read_record(&mut rec)
+        .map_err(|_| Failure::new("unreadable", "Could not read CSV"))?
+    {
+        if is_blank(&rec) {
             continue;
         }
-        let mut credential = Map::new();
-        credential.insert("url".into(), json!(get(Some(url))));
-        credential.insert("username".into(), json!(get(user)));
-        credential.insert("password".into(), json!(get(Some(pass))));
-        for (key, column) in optional {
-            let value = get(column);
-            if !value.is_empty() {
-                credential.insert(key.into(), json!(value));
-                if key == "realm" {
-                    credential.insert("httpAuth".into(), json!(true));
-                }
-            }
+        let get = |c: Option<usize>| c.and_then(|i| rec.get(i)).unwrap_or("");
+        let opt = |c: Option<usize>| {
+            let v = get(c);
+            (!v.is_empty()).then(|| v.to_owned())
+        };
+        let (url, password) = (get(Some(url_col)), get(Some(pass_col)));
+        if url.is_empty() || password.is_empty() {
+            continue;
         }
-        for (key, column) in numbers {
-            if let Some(number) = leading_float(&get(column)) {
-                credential.insert(key.into(), json!(number));
-            }
-        }
-        result.push(Value::Object(credential));
-    }
-    Ok(Value::Array(result))
-}
-
-/// Decodes the HTML entities bookmark exports use; an unknown one stays as written.
-fn entities(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 1..];
-        let decoded = after.find(';').filter(|semi| *semi < 12).and_then(|semi| {
-            let name = &after[..semi];
-            let value = match name {
-                "amp" => Some("&".to_owned()),
-                "lt" => Some("<".to_owned()),
-                "gt" => Some(">".to_owned()),
-                "quot" => Some("\"".to_owned()),
-                "apos" => Some("'".to_owned()),
-                "nbsp" => Some("\u{a0}".to_owned()),
-                _ => name.strip_prefix('#').and_then(|number| {
-                    let (digits, radix) = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => (hex, 16),
-                        None => (number, 10),
-                    };
-                    let length = digits.chars().take_while(|c| c.is_digit(radix)).count();
-                    u32::from_str_radix(&digits[..length], radix)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .map(String::from)
-                }),
-            };
-            value.map(|value| (value, semi))
+        let realm = opt(realm_col);
+        let http_auth = realm.is_some().then_some(true);
+        result.push(Credential {
+            url: url.to_owned(),
+            username: get(user_col).to_owned(),
+            password: password.to_owned(),
+            title: opt(title_col),
+            note: opt(note_col),
+            realm,
+            http_auth,
+            otp_auth: opt(otp_col),
+            created: leading_float(get(created_col)),
+            last_used: leading_float(get(last_used_col)),
+            times_used: None,
         });
-        match decoded {
-            Some((value, semi)) => {
-                out.push_str(&value);
-                rest = &after[semi + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
-        }
     }
-    out.push_str(rest);
-    out
+    Ok(to_value(result))
 }
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| {
@@ -375,59 +238,62 @@ static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
 static COMMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!--[\s\S]*?-->").expect("valid pattern"));
 
-/// A Netscape bookmark file (every browser's HTML export) as a bookmark tree.
-pub fn parse_netscape_bookmarks(html: &str) -> Value {
-    let mut stack = vec![folder("Bookmarks")];
-    let mut pending: Option<Map<String, Value>> = None;
+fn decode_entities(text: &str) -> String {
+    html_escape::decode_html_entities(text).into_owned()
+}
+
+pub(crate) fn parse_netscape_bookmarks_node(html: &str) -> BookmarkNode {
+    let mut stack = vec![BookmarkNode::folder("Bookmarks")];
+    let mut pending: Option<BookmarkNode> = None;
     let mut saw_root = false;
-    fn flush(stack: &mut [Map<String, Value>], pending: &mut Option<Map<String, Value>>) {
+    let flush = |stack: &mut [BookmarkNode], pending: &mut Option<BookmarkNode>| {
         if let Some(node) = pending.take() {
-            children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+            stack.last_mut().expect("root").children_mut().push(node);
         }
-    }
-    let clean = COMMENT.replace_all(html, "").into_owned();
+    };
+    let clean = COMMENT.replace_all(html, "");
     for found in TAG.captures_iter(&clean) {
-        let whole = found.get(0).expect("a match");
+        let whole = found.get(0).expect("match");
         let name = found[2].to_ascii_lowercase();
         let close = !found[1].is_empty();
         if name == "dl" {
             if close {
                 flush(&mut stack, &mut pending);
                 if stack.len() > 1 {
-                    let child = stack.pop().expect("more than one");
-                    children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
+                    let child = stack.pop().expect("child");
+                    stack.last_mut().expect("root").children_mut().push(child);
                 }
             } else if let Some(node) = pending.take() {
                 stack.push(node);
             } else if !saw_root {
                 saw_root = true;
             } else {
-                stack.push(folder(""));
+                stack.push(BookmarkNode::folder(""));
             }
         }
         if close || (name != "a" && name != "h3") {
             continue;
         }
-        let mut attributes: BTreeMap<String, String> = BTreeMap::new();
-        for attribute in ATTRIBUTE.captures_iter(&found[3]) {
-            let value = attribute
-                .get(2)
-                .or_else(|| attribute.get(3))
-                .or_else(|| attribute.get(4))
-                .map_or("", |m| m.as_str());
-            attributes.insert(attribute[1].to_ascii_lowercase(), entities(value));
-        }
-        let attribute = |key: &str| attributes.get(key).cloned().unwrap_or_default();
+        let attrs: BTreeMap<String, String> = ATTRIBUTE
+            .captures_iter(&found[3])
+            .map(|a| {
+                let v = a
+                    .get(2)
+                    .or_else(|| a.get(3))
+                    .or_else(|| a.get(4))
+                    .map_or("", |m| m.as_str());
+                (a[1].to_ascii_lowercase(), decode_entities(v))
+            })
+            .collect();
+        let attr = |k: &str| attrs.get(k).map(String::as_str).unwrap_or("");
         let tail = &clean[whole.end()..];
-        let mut title_text = String::new();
-        let mut consumed = 0;
-        let mut stopped = false;
-        for token in TAG.captures_iter(tail) {
-            let span = token.get(0).expect("a match");
+        let (mut title_text, mut consumed, mut stopped) = (String::new(), 0, false);
+        for tok in TAG.captures_iter(tail) {
+            let span = tok.get(0).expect("match");
             title_text.push_str(&tail[consumed..span.start()]);
             consumed = span.end();
-            let tag = token[2].to_ascii_lowercase();
-            let closing = !token[1].is_empty();
+            let tag = tok[2].to_ascii_lowercase();
+            let closing = !tok[1].is_empty();
             if (closing && tag == name)
                 || (!closing && matches!(tag.as_str(), "a" | "h3" | "dl" | "dt"))
             {
@@ -438,104 +304,105 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         if !stopped {
             title_text.push_str(&tail[consumed..]);
         }
-        let title = trim(&entities(&title_text)).to_owned();
-        let mut node;
+        let title = trim(&decode_entities(&title_text)).to_owned();
+        let date_added = leading_float(attr("add_date"))
+            .filter(|&d| d > 0.0)
+            .map(|d| d * 1000.0);
         if name == "h3" {
             flush(&mut stack, &mut pending);
-            node = folder(&title);
-            if attribute("personal_toolbar_folder").eq_ignore_ascii_case("true")
-                || attribute("id") == "com.apple.FavoritesBar"
+            let mut node = BookmarkNode::folder(title);
+            node.role = if attr("personal_toolbar_folder").eq_ignore_ascii_case("true")
+                || attr("id") == "com.apple.FavoritesBar"
             {
-                node.insert("role".into(), json!("toolbar"));
-            } else if attribute("unfiled_bookmarks_folder").eq_ignore_ascii_case("true") {
-                node.insert("role".into(), json!("other"));
-            } else if attribute("id") == "com.apple.ReadingList" {
-                node.insert("role".into(), json!("readingList"));
-            }
+                Some("toolbar")
+            } else if attr("unfiled_bookmarks_folder").eq_ignore_ascii_case("true") {
+                Some("other")
+            } else if attr("id") == "com.apple.ReadingList" {
+                Some("readingList")
+            } else {
+                None
+            };
+            node.date_added = date_added;
+            pending = Some(node);
         } else {
-            let href = attribute("href");
+            let href = attr("href");
             if href.is_empty() {
                 continue;
             }
             flush(&mut stack, &mut pending);
-            node = Map::new();
-            node.insert("type".into(), json!("url"));
-            node.insert(
-                "title".into(),
-                json!(if title.is_empty() {
-                    href.clone()
-                } else {
-                    title
-                }),
-            );
-            node.insert("url".into(), json!(href));
-        }
-        if let Some(date) = leading_float(&attribute("add_date")).filter(|date| *date > 0.0) {
-            node.insert("dateAdded".into(), json!(date * 1000.0));
-        }
-        if name == "h3" {
-            pending = Some(node);
-        } else {
-            children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+            let mut node = BookmarkNode::url(if title.is_empty() { href } else { &title }, href);
+            node.date_added = date_added;
+            stack.last_mut().expect("root").children_mut().push(node);
         }
     }
     flush(&mut stack, &mut pending);
     while stack.len() > 1 {
-        let child = stack.pop().expect("more than one");
-        children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
+        let child = stack.pop().expect("child");
+        stack.last_mut().expect("root").children_mut().push(child);
     }
-    Value::Object(stack.pop().expect("the root"))
+    stack.pop().expect("root")
+}
+
+/// A Netscape bookmark file (every browser's HTML export) as a bookmark tree.
+pub fn parse_netscape_bookmarks(html: &str) -> Value {
+    to_value(parse_netscape_bookmarks_node(html))
 }
 
 // MARK: Chromium
 
-fn chromium_bookmark(node: &Value, depth: usize) -> Option<Map<String, Value>> {
-    if depth > 64 || !node.is_object() {
+#[derive(Deserialize)]
+struct ChromiumBookmarksFile {
+    roots: Option<ChromiumRoots>,
+}
+
+#[derive(Deserialize)]
+struct ChromiumRoots {
+    bookmark_bar: Option<RawChromiumNode>,
+    other: Option<RawChromiumNode>,
+    synced: Option<RawChromiumNode>,
+}
+
+#[derive(Deserialize)]
+struct RawChromiumNode {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    date_added: String,
+    #[serde(default)]
+    children: Vec<RawChromiumNode>,
+}
+
+fn convert_chromium_bookmark(node: RawChromiumNode, depth: usize) -> Option<BookmarkNode> {
+    if depth > 64 {
         return None;
     }
-    let mut out = match node.get("type").and_then(Value::as_str) {
-        Some("url") => {
-            if string_field(node, "url").is_empty() {
-                return None;
-            }
-            let mut out = Map::new();
-            out.insert("type".into(), json!("url"));
-            out.insert("title".into(), json!(string_field(node, "name")));
-            out.insert("url".into(), node["url"].clone());
-            out
-        }
+    let mut out = match node.kind.as_deref() {
+        Some("url") if !node.url.is_empty() => BookmarkNode::url(node.name, node.url),
         Some("folder") => {
-            let mut out = folder(&string_field(node, "name"));
-            for child in node
-                .get("children")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let Some(child) = chromium_bookmark(child, depth + 1) {
-                    children(&mut out).push(Value::Object(child));
-                }
-            }
-            out
+            let mut folder = BookmarkNode::folder(node.name);
+            folder.children = Some(
+                node.children
+                    .into_iter()
+                    .filter_map(|c| convert_chromium_bookmark(c, depth + 1))
+                    .collect(),
+            );
+            folder
         }
         _ => return None,
     };
-    let added = node
-        .get("date_added")
-        .and_then(Value::as_str)
-        .unwrap_or("0");
-    if let Some(micros) = leading_integer(added) {
-        let time = chromium_time(micros);
-        if time != 0.0 {
-            out.insert("dateAdded".into(), json!(time));
-        }
-    }
+    out.date_added = leading_integer(&node.date_added)
+        .map(chromium_time)
+        .filter(|&t| t != 0.0);
     Some(out)
 }
 
 /// A Chromium profile's bookmarks (`Bookmarks` and the signed-in account's `AccountBookmarks`), by root.
 pub fn chromium_bookmarks(profile: &Path) -> Result<Value> {
-    let mut out = folder("Bookmarks");
+    let mut out = BookmarkNode::folder("Bookmarks");
     let mut found = false;
     for file in ["Bookmarks", "AccountBookmarks"] {
         let path = profile.join(file);
@@ -543,45 +410,36 @@ pub fn chromium_bookmarks(profile: &Path) -> Result<Value> {
             continue;
         }
         found = true;
-        let data = read_json(&path)?;
-        let Some(roots) = data.get("roots") else {
-            return Err(Failure::new("unreadable", "Invalid Chromium bookmarks"));
-        };
-        for (root, role) in [
-            ("bookmark_bar", "toolbar"),
-            ("other", "other"),
-            ("synced", "mobile"),
+        let data: ChromiumBookmarksFile = serde_json::from_str(&read_text(&path)?)
+            .map_err(|_| Failure::new("unreadable", "Source file isn't valid JSON"))?;
+        let roots = data
+            .roots
+            .ok_or_else(|| Failure::new("unreadable", "Invalid Chromium bookmarks"))?;
+        for (raw, role) in [
+            (roots.bookmark_bar, "toolbar"),
+            (roots.other, "other"),
+            (roots.synced, "mobile"),
         ] {
-            let Some(root) = roots.get(root) else {
+            let Some(mut node) = raw.and_then(|r| convert_chromium_bookmark(r, 0)) else {
                 continue;
             };
-            let Some(mut node) = chromium_bookmark(root, 0) else {
-                continue;
-            };
-            if children(&mut node).is_empty() {
+            if node.children_mut().is_empty() {
                 continue;
             }
-            node.insert("role".into(), json!(role));
-            let list = children(&mut out);
-            match list
-                .iter_mut()
-                .find(|existing| existing.get("role").and_then(Value::as_str) == Some(role))
-            {
-                Some(existing) => {
-                    let more = std::mem::take(children(&mut node));
-                    existing["children"]
-                        .as_array_mut()
-                        .expect("a folder")
-                        .extend(more);
-                }
-                None => list.push(Value::Object(node)),
+            node.role = Some(role);
+            let list = out.children_mut();
+            match list.iter_mut().find(|e| e.role == Some(role)) {
+                Some(existing) => existing
+                    .children_mut()
+                    .extend(std::mem::take(node.children_mut())),
+                None => list.push(node),
             }
         }
     }
     if !found {
         return Err(Failure::new("notFound", "No bookmarks in this profile"));
     }
-    Ok(Value::Object(out))
+    Ok(to_value(out))
 }
 
 // MARK: Firefox
@@ -631,7 +489,7 @@ pub fn firefox_bookmarks(profile: &Path, cancel: Cancel<'_>) -> Result<Value> {
         depth: usize,
         by_parent: &BTreeMap<i64, Vec<Row>>,
         cancel: Cancel<'_>,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<BookmarkNode>> {
         let mut out = Vec::new();
         if depth >= 64 {
             return Ok(out);
@@ -639,60 +497,50 @@ pub fn firefox_bookmarks(profile: &Path, cancel: Cancel<'_>) -> Result<Value> {
         for row in by_parent.get(&id).map(Vec::as_slice).unwrap_or_default() {
             cancel.check()?;
             let mut node = match row.kind {
-                1 => {
-                    if row.url.is_empty() || row.url.starts_with("place:") {
-                        continue;
-                    }
-                    let mut node = Map::new();
-                    node.insert("type".into(), json!("url"));
-                    node.insert("title".into(), json!(row.title));
-                    node.insert("url".into(), json!(row.url));
-                    node
+                1 if !row.url.is_empty() && !row.url.starts_with("place:") => {
+                    BookmarkNode::url(&row.title, &row.url)
                 }
                 2 => {
-                    let mut node = folder(&row.title);
-                    node.insert(
-                        "children".into(),
-                        Value::Array(build(row.id, depth + 1, by_parent, cancel)?),
-                    );
-                    node
+                    let mut folder = BookmarkNode::folder(&row.title);
+                    folder.children = Some(build(row.id, depth + 1, by_parent, cancel)?);
+                    folder
                 }
                 _ => continue,
             };
-            node.insert("dateAdded".into(), json!(row.date_added));
-            out.push(Value::Object(node));
+            node.date_added = Some(row.date_added);
+            out.push(node);
         }
         Ok(out)
     }
-    let mut out = folder("Bookmarks");
+    let mut out = BookmarkNode::folder("Bookmarks");
     for (guid, role, title) in [
         ("toolbar_____", "toolbar", "Bookmarks Toolbar"),
         ("menu________", "menu", "Bookmarks Menu"),
         ("unfiled_____", "other", "Other Bookmarks"),
         ("mobile______", "mobile", "Mobile Bookmarks"),
     ] {
-        for row in by_parent.get(&root).map(Vec::as_slice).unwrap_or_default() {
-            if row.guid != guid {
-                continue;
-            }
-            let mut node = folder(title);
+        for row in by_parent
+            .get(&root)
+            .into_iter()
+            .flatten()
+            .filter(|r| r.guid == guid)
+        {
             let built = build(row.id, 0, &by_parent, cancel)?;
-            if built.is_empty() {
-                continue;
+            if !built.is_empty() {
+                let mut node = BookmarkNode::folder(title);
+                node.children = Some(built);
+                node.role = Some(role);
+                node.date_added = Some(row.date_added);
+                out.children_mut().push(node);
             }
-            node.insert("children".into(), Value::Array(built));
-            node.insert("role".into(), json!(role));
-            node.insert("dateAdded".into(), json!(row.date_added));
-            children(&mut out).push(Value::Object(node));
         }
     }
-    Ok(Value::Object(out))
+    Ok(to_value(out))
 }
 
 // MARK: History
 
-/// A profile's history (Chromium's `History` or Firefox's `places.sqlite`), newest first. `observer` hears progress,
-/// and the entries themselves in chunks when `options.stream`.
+/// A profile's history (Chromium's `History` or Firefox's `places.sqlite`), newest first.
 pub fn history(
     profile: &Path,
     firefox: bool,
@@ -701,31 +549,28 @@ pub fn history(
     cancel: Cancel<'_>,
 ) -> Result<(Value, i64)> {
     let db = Snapshot::open(&profile.join(if firefox { "places.sqlite" } else { "History" }))?;
-    let mut all = Vec::new();
-    let mut chunk = Vec::new();
-    let mut count: i64 = 0;
     if options.limit == 0 {
-        return Ok((Value::Array(all), 0));
+        return Ok((json!([]), 0));
     }
-    // The time limit goes in the query, so the count the progress starts from is the count read.
-    let (time_column, base) = if firefox {
+    let (time_col, base, cols) = if firefox {
         (
             "last_visit_date",
             "FROM moz_places WHERE hidden=0 AND visit_count>0 AND last_visit_date IS NOT NULL",
+            "url,title,visit_count,last_visit_date,typed",
         )
     } else {
         (
             "last_visit_time",
             "FROM urls WHERE hidden=0 AND last_visit_time>0",
+            "url,title,visit_count,last_visit_time,typed_count",
         )
     };
     let since = if options.since > 0.0 {
-        let raw = if firefox {
-            (options.since * 1000.0) as i64
-        } else {
-            (options.since * 1000.0) as i64 + 11_644_473_600_000_000
-        };
-        format!(" AND {time_column}>={raw}")
+        let offset = if firefox { 0 } else { 11_644_473_600_000_000 };
+        format!(
+            " AND {time_col}>={}",
+            (options.since * 1000.0) as i64 + offset
+        )
     } else {
         String::new()
     };
@@ -740,53 +585,100 @@ pub fn history(
     } else {
         total
     };
-    observer(
-        json!({"type": "progress", "kind": "history", "phase": "start", "processed": 0, "total": expected}),
-    );
-    let columns = if firefox {
-        "url,title,visit_count,last_visit_date,typed"
-    } else {
-        "url,title,visit_count,last_visit_time,typed_count"
-    };
-    let sql = format!("SELECT {columns} {filter} ORDER BY {time_column} DESC");
+    let progress = |phase: &str, processed: i64, total: i64| json!({"type": "progress", "kind": "history", "phase": phase, "processed": processed, "total": total});
+    observer(progress("start", 0, expected));
+    let mut all = Vec::new();
+    let mut chunk = Vec::new();
+    let mut count: i64 = 0;
     let chunk_size = options.chunk_size.max(1);
-    db.query(&sql, |row| {
-        cancel.check()?;
-        let time = if firefox { integer(row, 3) as f64 / 1000.0 } else { chromium_time(integer(row, 3)) };
-        let mut entry = Map::new();
-        entry.insert("url".into(), json!(text(row, 0)));
-        entry.insert("title".into(), json!(text(row, 1)));
-        entry.insert("visits".into(), json!((integer(row, 2) as i32).max(1)));
-        entry.insert("lastVisit".into(), json!(time));
-        if !is_null(row, 4) {
-            entry.insert("typedCount".into(), json!(integer(row, 4) as i32));
-        }
-        count += 1;
-        if options.stream {
-            chunk.push(Value::Object(entry));
-        } else {
-            all.push(Value::Object(entry));
-        }
-        if count % chunk_size == 0 {
+    db.query(
+        &format!("SELECT {cols} {filter} ORDER BY {time_col} DESC"),
+        |row| {
+            cancel.check()?;
+            let entry = HistoryEntry {
+                url: text(row, 0),
+                title: text(row, 1),
+                visits: i64::from((integer(row, 2) as i32).max(1)),
+                last_visit: if firefox {
+                    integer(row, 3) as f64 / 1000.0
+                } else {
+                    chromium_time(integer(row, 3))
+                },
+                typed_count: (!is_null(row, 4)).then(|| integer(row, 4) as i32),
+            };
+            count += 1;
             if options.stream {
-                observer(json!({"type": "history", "entries": Value::Array(std::mem::take(&mut chunk)).to_string()}));
+                chunk.push(entry);
+            } else {
+                all.push(entry);
             }
-            observer(json!({"type": "progress", "kind": "history", "phase": "progress", "processed": count, "total": expected}));
-        }
-        Ok(options.limit < 0 || count < options.limit)
-    })?;
+            if count % chunk_size == 0 {
+                if options.stream {
+                    let entries = serde_json::to_string(&std::mem::take(&mut chunk))
+                        .expect("serializing history chunk");
+                    observer(json!({"type": "history", "entries": entries}));
+                }
+                observer(progress("progress", count, expected));
+            }
+            Ok(options.limit < 0 || count < options.limit)
+        },
+    )?;
     if !chunk.is_empty() {
-        observer(json!({"type": "history", "entries": Value::Array(chunk).to_string()}));
+        let entries = serde_json::to_string(&chunk).expect("serializing history chunk");
+        observer(json!({"type": "history", "entries": entries}));
     }
-    observer(
-        json!({"type": "progress", "kind": "history", "phase": "end", "processed": count, "total": count}),
-    );
-    Ok((Value::Array(all), count))
+    observer(progress("end", count, count));
+    Ok((to_value(all), count))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_numeric_prefix_parsing_preserves_values_before_unicode_suffixes() {
+        const SEED: u64 = 0xf10a_2026;
+        let mut state = SEED;
+        for case in 0..128 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let value = state as i32;
+            let source = format!("  {value}.125日本語🔑");
+            let expected = format!("{value}.125").parse::<f64>().unwrap();
+            assert_eq!(leading_float(&source), Some(expected), "case={case}");
+            let bytes: Vec<_> = (0..case % 32)
+                .map(|i| (state >> (i % 8 * 8)) as u8)
+                .collect();
+            let _ = leading_float(&String::from_utf8_lossy(&bytes));
+        }
+    }
+
+    #[test]
+    fn seeded_firefox_literal_blocks_roundtrip_and_truncation_is_rejected() {
+        const SEED: u64 = 0x124b_2026;
+        let mut state = SEED;
+        for case in 1..65 {
+            let bytes: Vec<u8> = (0..case)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (state >> 32) as u8
+                })
+                .collect();
+            let mut encoded = b"mozLz40\0".to_vec();
+            encoded.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            encoded.push((bytes.len().min(15) as u8) << 4);
+            if bytes.len() >= 15 {
+                encoded.push((bytes.len() - 15) as u8);
+            }
+            encoded.extend_from_slice(&bytes);
+            assert_eq!(
+                crate::sessions::decompress_moz_lz4(&encoded).unwrap(),
+                bytes
+            );
+            for length in 0..encoded.len() {
+                assert!(crate::sessions::decompress_moz_lz4(&encoded[..length]).is_err());
+            }
+        }
+    }
 
     #[test]
     fn numbers_read_as_the_c_library_reads_them() {
@@ -804,7 +696,7 @@ mod tests {
     #[test]
     fn entities_decode_and_unknown_ones_stay() {
         assert_eq!(
-            entities("Tool &lt;beta&gt; &#10003; &#x2713; &amp; &bogus; &"),
+            decode_entities("Tool &lt;beta&gt; &#10003; &#x2713; &amp; &bogus; &"),
             "Tool <beta> ✓ ✓ & &bogus; &"
         );
     }

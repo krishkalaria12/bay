@@ -8,6 +8,7 @@ pub mod browsers;
 mod crypto;
 pub mod desktop;
 mod discovery;
+mod dto;
 pub mod extensions;
 mod failure;
 pub mod ffi;

@@ -1,25 +1,24 @@
-//! Another browser's extensions, for importing: a Chromium profile's (from the Chrome Web Store, or unpacked) and a
-//! Firefox profile's add-ons, and each prepared as a copy Bay's profile owns, so a browser upgrade or a removed profile
-//! never breaks an import. A Firefox add-on is converted into a Chromium extension, only when static checks find
-//! nothing Chromium does differently (FirefoxAdapter); a few have the publisher's own Chromium build instead.
+//! Another browser's extensions (Chromium and Firefox) and preparing local copies for Bay.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use base64::Engine;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::dto::{ExtensionCompat, ExtensionInfo, to_value};
 use crate::failure::{Failure, Result};
 
 const STORE: &str = "https://chromewebstore.google.com/detail/";
 
-/// A profile's extensions as the import window lists them: `[{id, name, webStoreUrl?, path?, enabled, pinned, source,
-/// compatibility?, destinationId?, updateMode?, warnings}]`, by name.
+/// A profile's extensions as the import window lists them, sorted by name then id.
 pub fn list(profile: &Path, firefox: bool) -> Vec<Value> {
     let mut out = if firefox {
         firefox_list(profile)
@@ -27,12 +26,12 @@ pub fn list(profile: &Path, firefox: bool) -> Vec<Value> {
         chromium_list(profile)
     };
     out.sort_by(|a, b| {
-        let name = |v: &Value| v["name"].as_str().unwrap_or_default().to_lowercase();
-        name(a)
-            .cmp(&name(b))
-            .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
     });
-    out
+    out.into_iter().map(to_value).collect()
 }
 
 /// Extension `id` copied from `profile` into a new folder in `directory`, as Chromium loads an unpacked extension.
@@ -49,18 +48,16 @@ pub fn is_extension_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
 }
 
-/// The extension id a key gives: its SHA-256's first 16 bytes, each nibble a letter a to p.
 fn key_id(key: &[u8]) -> String {
     Sha256::digest(key)[..16]
         .iter()
-        .flat_map(|byte| [byte >> 4, byte & 15])
-        .map(|nibble| (b'a' + nibble) as char)
+        .flat_map(|b| [b >> 4, b & 15])
+        .map(|n| (b'a' + n) as char)
         .collect()
 }
 
-fn read_json(path: &Path) -> Option<Map<String, Value>> {
-    let bytes = std::fs::read(path).ok()?;
-    match serde_json::from_slice(&bytes).ok()? {
+fn read_json_map(path: &Path) -> Option<Map<String, Value>> {
+    match serde_json::from_slice(&std::fs::read(path).ok()?).ok()? {
         Value::Object(map) => Some(map),
         _ => None,
     }
@@ -70,7 +67,6 @@ fn unavailable(message: &str) -> Failure {
     Failure::new("unreadable", message)
 }
 
-/// The path with `.` and `..` resolved, without touching the disk.
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
@@ -87,7 +83,6 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The path with its links resolved, or as written when it doesn't exist.
 fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| lexical(path))
 }
@@ -100,16 +95,9 @@ fn strictly_within(path: &Path, parent: &Path) -> bool {
     within(path, parent) && lexical(path) != lexical(parent)
 }
 
-fn is_link(path: &Path) -> Result<bool> {
-    std::fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .map_err(|_| unavailable(CHROMIUM_UNAVAILABLE))
-}
-
-/// A folder named for this copy alone.
 fn fresh(directory: &Path) -> PathBuf {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the system's random source");
+    getrandom::fill(&mut bytes).expect("system random source");
     directory.join(bytes.iter().map(|b| format!("{b:02X}")).collect::<String>())
 }
 
@@ -120,24 +108,31 @@ const INVALID_MANIFEST: &str = "The source extension has an invalid or unsupport
 const INVALID_IDENTITY: &str = "The source extension identity could not be preserved. Add this extension from the Chrome Web Store instead.";
 const UNSAFE_PATH: &str = "The source extension contains an unsafe path or symbolic link.";
 
-/// Preferences' and Secure Preferences' extension settings, merged, and the pinned ids.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PrefsFile {
+    extensions: Option<PrefsExtensions>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PrefsExtensions {
+    pinned_extensions: Vec<String>,
+    settings: Map<String, Value>,
+}
+
 fn preferences(profile: &Path) -> (Map<String, Value>, HashSet<String>) {
-    let mut settings = Map::new();
-    let mut pinned = HashSet::new();
+    let (mut settings, mut pinned) = (Map::new(), HashSet::new());
     for file in ["Preferences", "Secure Preferences"] {
-        let Some(mut root) = read_json(&profile.join(file)) else {
+        let Some(ext) = std::fs::read(profile.join(file))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<PrefsFile>(&b).ok())
+            .and_then(|p| p.extensions)
+        else {
             continue;
         };
-        let Some(Value::Object(mut extensions)) = root.remove("extensions") else {
-            continue;
-        };
-        if let Some(Value::Array(ids)) = extensions.get("pinned_extensions") {
-            pinned.extend(ids.iter().filter_map(Value::as_str).map(String::from));
-        }
-        let Some(Value::Object(more)) = extensions.remove("settings") else {
-            continue;
-        };
-        for (id, new) in more {
+        pinned.extend(ext.pinned_extensions);
+        for (id, new) in ext.settings {
             match (settings.get_mut(&id), new) {
                 (Some(Value::Object(old)), Value::Object(new)) => old.extend(new),
                 (_, new) => {
@@ -153,43 +148,48 @@ fn location(entry: &Value) -> i64 {
     entry["location"].as_i64().unwrap_or(1)
 }
 
-fn chromium_list(profile: &Path) -> Vec<Value> {
+fn enabled(entry: &Value) -> bool {
+    if entry["state"].as_i64().is_some_and(|s| s != 1) {
+        return false;
+    }
+    match &entry["disable_reasons"] {
+        Value::Number(n) => n.as_i64() == Some(0),
+        Value::Array(reasons) => reasons.is_empty(),
+        _ => true,
+    }
+}
+
+fn chromium_list(profile: &Path) -> Vec<ExtensionInfo> {
     let (settings, pinned) = preferences(profile);
     settings
         .iter()
-        .filter(|(id, entry)| {
-            is_extension_id(id) && entry.is_object() && matches!(location(entry), 1 | 4)
-        })
+        .filter(|(id, e)| is_extension_id(id) && e.is_object() && matches!(location(e), 1 | 4))
         .filter_map(|(id, entry)| {
             let folder = extension_directory(id, entry, profile);
             let manifest = folder
                 .as_ref()
-                .and_then(|f| read_json(&f.join("manifest.json")))
+                .and_then(|f| read_json_map(&f.join("manifest.json")))
                 .or_else(|| entry["manifest"].as_object().cloned())?;
             if manifest.contains_key("theme") || manifest.contains_key("app") {
                 return None;
             }
-            let mut out = json!({
-                "id": id,
-                "name": name(&manifest, folder.as_deref()).unwrap_or_else(|| id.clone()),
-                "enabled": enabled(entry),
-                "pinned": pinned.contains(id),
-                "source": "chromium",
-                "warnings": [],
-            });
-            if entry["from_webstore"] == true {
-                out["webStoreUrl"] = json!(format!("{STORE}{id}"));
-            }
-            if let Some(folder) = folder {
-                out["path"] = json!(folder.to_string_lossy());
-            }
-            Some(out)
+            Some(ExtensionInfo {
+                id: id.clone(),
+                name: manifest_name(&manifest, folder.as_deref()).unwrap_or_else(|| id.clone()),
+                web_store_url: (entry["from_webstore"] == true).then(|| format!("{STORE}{id}")),
+                path: folder.map(|f| f.to_string_lossy().into_owned()),
+                enabled: enabled(entry),
+                pinned: pinned.contains(id),
+                source: "chromium",
+                compatibility: None,
+                destination_id: None,
+                update_mode: None,
+                warnings: Vec::new(),
+            })
         })
         .collect()
 }
 
-/// Where an extension's files are: inside the profile's Extensions folder for one it installed, anywhere for an
-/// unpacked one (location 4).
 fn extension_directory(id: &str, entry: &Value, profile: &Path) -> Option<PathBuf> {
     let root = lexical(&profile.join("Extensions"));
     let id_root = root.join(id);
@@ -197,15 +197,15 @@ fn extension_directory(id: &str, entry: &Value, profile: &Path) -> Option<PathBu
     if !unpacked && !within(&real(&root), &real(profile)) {
         return None;
     }
-    if let Some(path) = entry["path"].as_str().filter(|p| !p.is_empty()) {
-        let absolute = Path::new(path).is_absolute();
-        if unpacked && !absolute {
+    if let Some(raw) = entry["path"].as_str().filter(|p| !p.is_empty()) {
+        let abs = Path::new(raw).is_absolute();
+        if unpacked && !abs {
             return None;
         }
-        let folder = lexical(&if absolute {
-            PathBuf::from(path)
+        let folder = lexical(&if abs {
+            PathBuf::from(raw)
         } else {
-            root.join(path)
+            root.join(raw)
         });
         if !unpacked
             && !(within(&folder, &id_root)
@@ -228,26 +228,24 @@ fn extension_directory(id: &str, entry: &Value, profile: &Path) -> Option<PathBu
         .filter(|f| {
             within(&real(f), &real_root)
                 && f.is_dir()
-                && read_json(&f.join("manifest.json")).is_some()
+                && read_json_map(&f.join("manifest.json")).is_some()
         })
         .collect();
-    let file_name = |f: &PathBuf| {
+    let fname = |f: &PathBuf| {
         f.file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
     };
     folders.sort_by(|a, b| {
-        let current =
-            |f: &PathBuf| version.is_some_and(|v| file_name(f).split('_').next() == Some(v));
-        current(b)
-            .cmp(&current(a))
-            .then_with(|| natural(&file_name(b), &file_name(a)))
+        let cur = |f: &PathBuf| version.is_some_and(|v| fname(f).split('_').next() == Some(v));
+        cur(b)
+            .cmp(&cur(a))
+            .then_with(|| natural(&fname(b), &fname(a)))
     });
     folders.into_iter().next()
 }
 
-/// Compares as Finder does: runs of digits by their value.
 fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
@@ -256,18 +254,17 @@ fn natural(a: &str, b: &str) -> Ordering {
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(c) = it.peek().filter(|c| c.is_ascii_digit()) {
-                        digits.push(*c);
-                        it.next();
+                let take_num = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = it.next_if(char::is_ascii_digit) {
+                        s.push(c);
                     }
-                    digits.trim_start_matches('0').to_owned()
+                    s.trim_start_matches('0').to_owned()
                 };
-                let (x, y) = (number(&mut a), number(&mut b));
-                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
-                if order != Ordering::Equal {
-                    return order;
+                let (x, y) = (take_num(&mut a), take_num(&mut b));
+                let ord = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+                if ord != Ordering::Equal {
+                    return ord;
                 }
             }
             (Some(x), Some(y)) => {
@@ -281,19 +278,7 @@ fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn enabled(entry: &Value) -> bool {
-    if entry["state"].as_i64().is_some_and(|state| state != 1) {
-        return false;
-    }
-    match &entry["disable_reasons"] {
-        Value::Number(n) => n.as_i64() == Some(0),
-        Value::Array(reasons) => reasons.is_empty(),
-        _ => true,
-    }
-}
-
-/// The manifest's name, a `__MSG_key__` one from its default locale's messages.
-fn name(manifest: &Map<String, Value>, directory: Option<&Path>) -> Option<String> {
+fn manifest_name(manifest: &Map<String, Value>, dir: Option<&Path>) -> Option<String> {
     let raw = manifest.get("name")?.as_str()?.trim();
     if raw.is_empty() {
         return None;
@@ -304,20 +289,17 @@ fn name(manifest: &Map<String, Value>, directory: Option<&Path>) -> Option<Strin
     else {
         return Some(raw.to_owned());
     };
-    let key = key.to_lowercase();
     let locale = manifest
         .get("default_locale")?
         .as_str()
-        .filter(|l| !l.is_empty() && !l.contains(['/', '\\']) && *l != "." && *l != "..")?;
-    let directory = directory?;
-    let file = directory
-        .join("_locales")
-        .join(locale)
-        .join("messages.json");
-    if !within(&real(&file), &real(directory)) {
+        .filter(|l| !l.is_empty() && !l.contains(['/', '\\']) && !matches!(*l, "." | ".."))?;
+    let dir = dir?;
+    let file = dir.join("_locales").join(locale).join("messages.json");
+    if !within(&real(&file), &real(dir)) {
         return None;
     }
-    read_json(&file)?
+    let key = key.to_lowercase();
+    read_json_map(&file)?
         .iter()
         .find(|(k, _)| k.to_lowercase() == key)?
         .1["message"]
@@ -329,23 +311,22 @@ fn name(manifest: &Map<String, Value>, directory: Option<&Path>) -> Option<Strin
 fn chromium_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBuf> {
     let selected = chromium_list(profile)
         .into_iter()
-        .find(|e| e["id"] == id)
-        .filter(|e| e["path"].is_string())
+        .find(|e| e.id == id && e.path.is_some())
         .ok_or_else(|| unavailable(CHROMIUM_UNAVAILABLE))?;
-    let source = PathBuf::from(selected["path"].as_str().unwrap_or_default());
+    let source = PathBuf::from(selected.path.as_deref().unwrap_or_default());
     let (settings, _) = preferences(profile);
     let entry = settings.get(id).cloned().unwrap_or(Value::Null);
     reject_links(&source, (location(&entry) != 4).then_some(profile))?;
     let invalid = || unavailable(INVALID_MANIFEST);
-    let mut manifest = read_json(&source.join("manifest.json")).ok_or_else(invalid)?;
-    let text = |key: &str| {
+    let mut manifest = read_json_map(&source.join("manifest.json")).ok_or_else(invalid)?;
+    let has_str = |k: &str| {
         manifest
-            .get(key)
+            .get(k)
             .and_then(Value::as_str)
-            .is_some_and(|t| !t.is_empty())
+            .is_some_and(|s| !s.is_empty())
     };
-    if !text("name")
-        || !text("version")
+    if !has_str("name")
+        || !has_str("version")
         || !matches!(
             manifest.get("manifest_version").and_then(Value::as_i64),
             Some(2 | 3)
@@ -373,16 +354,15 @@ fn chromium_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBu
             }
         }
         Some(_) => return Err(identity()),
-        None if selected["webStoreUrl"].is_string() => return Err(identity()),
+        None if selected.web_store_url.is_some() => return Err(identity()),
         None => {}
     }
     let destination = fresh(directory);
-    // A destination inside the source would make copying it recursive.
     if within(&real(&destination), &real(&source)) {
         return Err(unavailable(UNSAFE_PATH));
     }
     std::fs::create_dir_all(directory).map_err(|e| unavailable(&e.to_string()))?;
-    let copied = (|| {
+    let copied = (|| -> std::io::Result<()> {
         copy_dir(&source, &destination)?;
         let metadata = destination.join("_metadata");
         if metadata.exists() {
@@ -393,13 +373,11 @@ fn chromium_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBu
             serde_json::to_vec(&manifest).map_err(std::io::Error::other)?,
         )
     })();
-    match copied {
-        Ok(()) => Ok(destination),
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&destination);
-            Err(unavailable(&e.to_string()))
-        }
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&destination);
+        return Err(unavailable(&e.to_string()));
     }
+    Ok(destination)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -416,14 +394,16 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Refuses a folder that is, holds, or (up to `profile`) sits under a symbolic link.
 fn reject_links(directory: &Path, profile: Option<&Path>) -> Result<()> {
-    let unsafe_path = || unavailable(UNSAFE_PATH);
+    let unsafe_err = || unavailable(UNSAFE_PATH);
     let mut ancestor = lexical(directory);
     let profile = profile.map(real);
     while ancestor.parent().is_some() {
-        if is_link(&ancestor)? {
-            return Err(unsafe_path());
+        let link = std::fs::symlink_metadata(&ancestor)
+            .map(|m| m.file_type().is_symlink())
+            .map_err(|_| unavailable(CHROMIUM_UNAVAILABLE))?;
+        if link {
+            return Err(unsafe_err());
         }
         let Some(profile) = &profile else {
             break;
@@ -433,28 +413,25 @@ fn reject_links(directory: &Path, profile: Option<&Path>) -> Result<()> {
             break;
         }
     }
-    fn walk(dir: &Path) -> Result<bool> {
-        let entries = std::fs::read_dir(dir).map_err(|_| unavailable(CHROMIUM_UNAVAILABLE))?;
-        for entry in entries {
-            let entry = entry.map_err(|_| unavailable(CHROMIUM_UNAVAILABLE))?;
-            let kind = entry
-                .file_type()
-                .map_err(|_| unavailable(CHROMIUM_UNAVAILABLE))?;
-            if kind.is_symlink() || (kind.is_dir() && walk(&entry.path())?) {
+    fn has_link(dir: &Path) -> Result<bool> {
+        let err = |_| unavailable(CHROMIUM_UNAVAILABLE);
+        for entry in std::fs::read_dir(dir).map_err(err)? {
+            let entry = entry.map_err(err)?;
+            let kind = entry.file_type().map_err(err)?;
+            if kind.is_symlink() || (kind.is_dir() && has_link(&entry.path())?) {
                 return Ok(true);
             }
         }
         Ok(false)
     }
-    if walk(directory)? {
-        return Err(unsafe_path());
+    if has_link(directory)? {
+        return Err(unsafe_err());
     }
     Ok(())
 }
 
 // MARK: Firefox
 
-/// Why an add-on can't be converted.
 enum Refusal {
     Unavailable,
     UnsafeArchive,
@@ -468,7 +445,7 @@ impl Refusal {
             Self::UnsafeArchive => {
                 vec!["The Firefox add-on package contains an unsafe archive entry.".into()]
             }
-            Self::Unsupported(reasons) => reasons,
+            Self::Unsupported(r) => r,
         }
     }
 
@@ -483,11 +460,8 @@ const FIREFOX_WARNINGS: [&str; 3] = [
     "Firefox extension settings and saved extension data are not migrated.",
 ];
 
-/// Add-ons whose publisher ships a Chromium build, by the publisher's own ids. A display name never decides it.
 const COUNTERPARTS: [(&str, &str); 4] = [
-    // github.com/darkreader/darkreader b4fb44b3 src/manifest-firefox.json; its README links the Chromium listing.
     ("addon@darkreader.org", "eimadpbcbfnmbkopoojfekhnkhdbieeh"),
-    // github.com/EFForg/privacybadger f5c47652 src/js/constants.js and release-utils/firefox-release.sh.
     (
         "jid1-MnnxcxisBPnSXQ@jetpack",
         "pkehgijcmpdhfbdbbnkijodmdjhbjlgp",
@@ -496,105 +470,130 @@ const COUNTERPARTS: [(&str, &str); 4] = [
         "jid1-MnnxcxisBPnSXQ-eff@jetpack",
         "pkehgijcmpdhfbdbbnkijodmdjhbjlgp",
     ),
-    // github.com/bitwarden/clients df964182 apps/browser/src/manifest.v3.json; apps/browser/README.md.
     (
         "{446900e4-71c2-419f-a6a7-df9c091e268b}",
         "nngceckbapebfimnlniiiahkandclblb",
     ),
 ];
 
-/// Whether the profile has add-ons to list, from their registry alone: listing converts every package.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AddonsFile {
+    addons: Vec<AddonEntry>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct AddonEntry {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    location: String,
+    is_system: bool,
+    hidden: bool,
+    active: bool,
+    user_disabled: bool,
+    app_disabled: bool,
+    path: Option<String>,
+    name: Option<String>,
+    default_locale: Option<AddonLocale>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AddonLocale {
+    name: Option<String>,
+}
+
 pub fn has_addons(profile: &Path) -> bool {
     !addons(profile).is_empty()
 }
 
-/// The add-ons a person installed in the profile, each once.
-fn addons(profile: &Path) -> Vec<Map<String, Value>> {
-    let Some(mut root) = read_json(&profile.join("extensions.json")) else {
+fn addons(profile: &Path) -> Vec<AddonEntry> {
+    let Ok(bytes) = std::fs::read(profile.join("extensions.json")) else {
         return Vec::new();
     };
-    let Some(Value::Array(addons)) = root.remove("addons") else {
+    let Ok(file) = serde_json::from_slice::<AddonsFile>(&bytes) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
-    addons
+    file.addons
         .into_iter()
-        .filter_map(|addon| match addon {
-            Value::Object(addon) => Some(addon),
-            _ => None,
-        })
         .filter(|a| {
-            let id = a.get("id").and_then(Value::as_str).unwrap_or_default();
-            !id.is_empty()
-                && seen.insert(id.to_owned())
-                && a.get("type").and_then(Value::as_str) == Some("extension")
-                && a.get("location").and_then(Value::as_str) == Some("app-profile")
-                && a.get("isSystem") != Some(&Value::Bool(true))
-                && a.get("hidden") != Some(&Value::Bool(true))
+            !a.id.is_empty()
+                && seen.insert(a.id.clone())
+                && a.kind == "extension"
+                && a.location == "app-profile"
+                && !a.is_system
+                && !a.hidden
         })
         .collect()
 }
 
-fn firefox_list(profile: &Path) -> Vec<Value> {
+fn firefox_list(profile: &Path) -> Vec<ExtensionInfo> {
     addons(profile)
         .into_iter()
         .map(|addon| {
-            let id = addon.get("id").and_then(Value::as_str).unwrap_or_default();
-            let package = package(&addon, profile);
-            let reasons = match &package {
-                Some(path) => match contents(path).and_then(|files| convert(files, id)) {
+            let pkg = package(&addon, profile);
+            let name = addon
+                .default_locale
+                .and_then(|l| l.name)
+                .or(addon.name)
+                .unwrap_or_else(|| addon.id.clone());
+            let enabled = addon.active && !addon.user_disabled && !addon.app_disabled;
+            let path = pkg.as_ref().map(|p| p.to_string_lossy().into_owned());
+            if let Some((_, chromium)) = COUNTERPARTS.iter().find(|(ff, _)| *ff == addon.id) {
+                return ExtensionInfo {
+                    id: addon.id,
+                    name,
+                    web_store_url: Some(format!("{STORE}{chromium}")),
+                    path,
+                    enabled,
+                    pinned: false,
+                    source: "firefox",
+                    destination_id: Some((*chromium).into()),
+                    update_mode: Some("store"),
+                    compatibility: Some(ExtensionCompat {
+                        status: "compatible",
+                        reasons: Vec::new(),
+                    }),
+                    warnings: vec![
+                        "Installed the publisher's Chromium version. Firefox extension settings aren't migrated.".into(),
+                    ],
+                };
+            }
+            let reasons = match &pkg {
+                Some(p) => match contents(p).and_then(|files| convert(files, &addon.id)) {
                     Ok(_) => Vec::new(),
                     Err(refusal) => refusal.reasons(),
                 },
                 None => vec![
-                    "The source Firefox add-on package is unavailable or outside its profile."
-                        .into(),
+                    "The source Firefox add-on package is unavailable or outside its profile.".into(),
                 ],
             };
-            let flag = |key: &str| addon.get(key) == Some(&Value::Bool(true));
-            let name = addon
-                .get("defaultLocale")
-                .and_then(|l| l["name"].as_str())
-                .or_else(|| addon.get("name").and_then(Value::as_str))
-                .unwrap_or(id);
-            let status = if reasons.is_empty() {
-                "compatible"
-            } else {
-                "unsupported"
-            };
-            let mut out = json!({
-                "id": id,
-                "name": name,
-                "enabled": flag("active") && !flag("userDisabled") && !flag("appDisabled"),
-                "pinned": false,
-                "source": "firefox",
-                "destinationId": destination_id(id),
-                "updateMode": "local",
-                "warnings": FIREFOX_WARNINGS,
-                "compatibility": {"status": status, "reasons": reasons},
-            });
-            if let Some(path) = package {
-                out["path"] = json!(path.to_string_lossy());
+            ExtensionInfo {
+                destination_id: Some(destination_id(&addon.id)),
+                id: addon.id,
+                name,
+                web_store_url: None,
+                path,
+                enabled,
+                pinned: false,
+                source: "firefox",
+                update_mode: Some("local"),
+                compatibility: Some(ExtensionCompat {
+                    status: if reasons.is_empty() { "compatible" } else { "unsupported" },
+                    reasons,
+                }),
+                warnings: FIREFOX_WARNINGS.map(str::to_owned).to_vec(),
             }
-            if let Some((_, chromium)) = COUNTERPARTS.iter().find(|(firefox, _)| *firefox == id) {
-                out["destinationId"] = json!(chromium);
-                out["webStoreUrl"] = json!(format!("{STORE}{chromium}"));
-                out["compatibility"] = json!({"status": "compatible", "reasons": []});
-                out["updateMode"] = json!("store");
-                out["warnings"] = json!([
-                    "Installed the publisher's Chromium version. Firefox extension settings aren't migrated."
-                ]);
-            }
-            out
         })
         .collect()
 }
 
-/// The folder an imported copy of extension `id` goes in: its destination id when it has one, else its own id when
-/// that is a Chromium one, else its id's SHA-256 in hex.
 pub fn folder_id(expected: Option<&str>, id: &str) -> String {
     match expected {
-        Some(expected) => expected.to_owned(),
+        Some(e) => e.to_owned(),
         None if is_extension_id(id) => id.to_owned(),
         None => Sha256::digest(id.as_bytes())
             .iter()
@@ -603,28 +602,26 @@ pub fn folder_id(expected: Option<&str>, id: &str) -> String {
     }
 }
 
-/// The Chromium id a converted add-on gets: its identity key's.
 pub fn destination_id(addon: &str) -> String {
     key_id(&identity_key(addon))
 }
 
-/// An Ed25519 SubjectPublicKeyInfo from a seed derived from the add-on's id: an identity namespace, not a key that
-/// signs anything.
 fn identity_key(addon: &str) -> Vec<u8> {
     let seed: [u8; 32] = Sha256::digest(format!("bay.firefox-extension.v1:{addon}")).into();
     let public = ed25519_dalek::SigningKey::from_bytes(&seed)
         .verifying_key()
         .to_bytes();
-    let mut key = vec![
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-    ];
-    key.extend_from_slice(&public);
-    key
+    [
+        &[
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ][..],
+        &public,
+    ]
+    .concat()
 }
 
-/// The add-on's package: an .xpi in the profile's extensions folder, reached through no symbolic link.
-fn package(addon: &Map<String, Value>, profile: &Path) -> Option<PathBuf> {
-    let raw = addon.get("path")?.as_str().filter(|p| !p.is_empty())?;
+fn package(addon: &AddonEntry, profile: &Path) -> Option<PathBuf> {
+    let raw = addon.path.as_deref().filter(|p| !p.is_empty())?;
     let source = lexical(&profile.join(raw));
     let root = lexical(&profile.join("extensions"));
     let xpi = source
@@ -657,34 +654,32 @@ const MAX_ENTRIES: usize = 8192;
 const MAX_ENTRY: u64 = 32 << 20;
 const MAX_TOTAL: u64 = 128 << 20;
 
-/// A package's files by name, its signature left out. Any entry that could escape a folder, collide with another or
-/// be a link refuses the whole package.
 fn contents(source: &Path) -> std::result::Result<BTreeMap<String, Vec<u8>>, Refusal> {
-    let size = std::fs::metadata(source)
+    if std::fs::metadata(source)
         .map_err(|_| Refusal::Unavailable)?
-        .len();
-    if size > MAX_PACKAGE {
+        .len()
+        > MAX_PACKAGE
+    {
         return Err(Refusal::UnsafeArchive);
     }
-    let data = std::fs::read(source).map_err(|_| Refusal::Unavailable)?;
-    // The zip reader decompresses; links and special files are refused here, from the central directory.
-    if !central_directory_is_plain(&data) {
-        return Err(Refusal::UnsafeArchive);
-    }
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| Refusal::UnsafeArchive)?;
+    let file = std::fs::File::open(source).map_err(|_| Refusal::Unavailable)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|_| Refusal::UnsafeArchive)?;
     if archive.len() > MAX_ENTRIES {
         return Err(Refusal::UnsafeArchive);
     }
-    let mut files = BTreeMap::new();
-    let mut seen = HashSet::new();
-    let mut total = 0;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|_| Refusal::UnsafeArchive)?;
+    let (mut files, mut seen, mut total) = (BTreeMap::new(), HashSet::new(), 0u64);
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|_| Refusal::UnsafeArchive)?;
+        let kind_ok = entry
+            .unix_mode()
+            .is_none_or(|m| matches!(m & 0xf000, 0 | 0x8000 | 0x4000));
         let name = entry.name().to_owned();
-        if !safe_path(&name) || !seen.insert(folded(&name)) || entry.size() > MAX_ENTRY {
+        if entry.encrypted()
+            || !kind_ok
+            || !safe_path(&name)
+            || !seen.insert(folded(&name))
+            || entry.size() > MAX_ENTRY
+        {
             return Err(Refusal::UnsafeArchive);
         }
         total += entry.size();
@@ -705,7 +700,6 @@ fn contents(source: &Path) -> std::result::Result<BTreeMap<String, Vec<u8>>, Ref
             files.insert(name, body);
         }
     }
-    // A file named as another's folder is ambiguous: refused before anything is written.
     let names: HashSet<String> = files.keys().map(|n| folded(n)).collect();
     for name in files.keys() {
         let mut parent = name.as_str();
@@ -719,75 +713,32 @@ fn contents(source: &Path) -> std::result::Result<BTreeMap<String, Vec<u8>>, Ref
     Ok(files)
 }
 
-/// A name as a case-insensitive, normalizing file system compares it.
 fn folded(name: &str) -> String {
     name.nfd().collect::<String>().to_lowercase()
 }
 
-/// A relative path with no `.`, `..`, drive, backslash or empty part (but a folder's trailing slash).
 fn safe_path(name: &str) -> bool {
     if name.is_empty() || name.starts_with('/') || name.contains(['\\', ':', '\0']) {
         return false;
     }
     let parts: Vec<&str> = name.split('/').collect();
-    parts.iter().enumerate().all(|(i, part)| {
-        *part != "." && *part != ".." && (!part.is_empty() || i == parts.len() - 1)
-    })
-}
-
-/// Whether the archive is one plain zip: one disk, consistent counts, no encryption, and only files and folders.
-fn central_directory_is_plain(data: &[u8]) -> bool {
-    let u16_at = |i: usize| u16::from_le_bytes([data[i], data[i + 1]]) as usize;
-    let u32_at =
-        |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-    if data.len() < 22 {
-        return false;
-    }
-    let last = data.len() - 22;
-    let Some(end) = (last.saturating_sub(65535)..=last)
-        .rev()
-        .find(|&i| u32_at(i) == 0x0605_4b50 && i + 22 + u16_at(i + 20) == data.len())
-    else {
-        return false;
-    };
-    let count = u16_at(end + 10);
-    if u16_at(end + 4) != 0 || u16_at(end + 6) != 0 || u16_at(end + 8) != count || count == 65535 {
-        return false;
-    }
-    let mut offset = u32_at(end + 16);
-    if offset.checked_add(u32_at(end + 12)) != Some(end) {
-        return false;
-    }
-    for _ in 0..count {
-        if offset + 46 > end || u32_at(offset) != 0x0201_4b50 {
-            return false;
-        }
-        let kind = (u32_at(offset + 38) >> 16) & 0xf000;
-        if u16_at(offset + 8) & 1 != 0
-            || !matches!(kind, 0 | 0x8000 | 0x4000)
-            || u16_at(offset + 34) != 0
-        {
-            return false;
-        }
-        offset += 46 + u16_at(offset + 28) + u16_at(offset + 30) + u16_at(offset + 32);
-        if offset > end {
-            return false;
-        }
-    }
-    offset == end
+    parts
+        .iter()
+        .enumerate()
+        .all(|(i, p)| *p != "." && *p != ".." && (!p.is_empty() || i == parts.len() - 1))
 }
 
 fn firefox_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBuf> {
     let source = addons(profile)
         .iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
-        .and_then(|addon| package(addon, profile))
+        .find(|a| a.id == id)
+        .and_then(|a| package(a, profile))
         .ok_or_else(|| Refusal::Unavailable.failure())?;
     let files = contents(&source)
-        .and_then(|files| convert(files, id))
+        .and_then(|f| convert(f, id))
         .map_err(Refusal::failure)?;
     let destination = fresh(directory);
-    let written = (|| {
+    let written = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(directory)?;
         std::fs::create_dir(&destination)?;
         for (name, data) in &files {
@@ -797,15 +748,13 @@ fn firefox_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBuf
             }
             std::fs::write(target, data)?;
         }
-        Ok::<(), std::io::Error>(())
+        Ok(())
     })();
-    match written {
-        Ok(()) => Ok(destination),
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&destination);
-            Err(unavailable(&e.to_string()))
-        }
+    if let Err(e) = written {
+        let _ = std::fs::remove_dir_all(&destination);
+        return Err(unavailable(&e.to_string()));
     }
+    Ok(destination)
 }
 
 // MARK: Firefox to Chromium
@@ -813,7 +762,6 @@ fn firefox_prepare(profile: &Path, id: &str, directory: &Path) -> Result<PathBuf
 const SHIM: &str = "bay-firefox-compat.js";
 const WORKER: &str = "bay-firefox-background.js";
 
-/// Permissions Chromium has as Firefox does.
 const PERMISSIONS: &[&str] = &[
     "activeTab",
     "alarms",
@@ -850,7 +798,6 @@ const PERMISSIONS: &[&str] = &[
     "webRequest",
 ];
 
-/// Firefox APIs Chromium lacks or runs differently.
 const UNSUPPORTED_APIS: &[&str] = &[
     "contextualIdentities",
     "pageAction",
@@ -899,7 +846,6 @@ const UNSUPPORTED_APIS: &[&str] = &[
     "tabs.onSelectionChanged",
 ];
 
-/// Firefox-to-Chromium equivalents. A missing API is never replaced with a no-op.
 const SHIM_SOURCE: &str = r#"// Firefox-to-Chromium equivalents. Missing APIs are not replaced with no-op implementations.
 (() => {
   for (const api of [globalThis.browser, globalThis.chrome]) {
@@ -916,16 +862,39 @@ const SHIM_SOURCE: &str = r#"// Firefox-to-Chromium equivalents. Missing APIs ar
   }
 })();"#;
 
-fn extension_of(path: &str) -> String {
+static RE_GENERATED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:browser|chrome)\s*\[|\b(?:eval\s*\(|new\s+Function\s*\()").expect("valid")
+});
+static RE_PAGE_APIS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:window|document|localStorage|sessionStorage|XMLHttpRequest|DOMParser|alert|confirm|prompt)\b")
+        .expect("valid")
+});
+static RE_HEAD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<head(?:\s[^>]*)?>").expect("valid"));
+static RE_IMPORT_CALLS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bimportScripts\s*\(([^)]*)\)").expect("valid"));
+static RE_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*["']([^"'\\]+)["']\s*$"#).expect("valid"));
+static RE_UNSUPPORTED_APIS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+    UNSUPPORTED_APIS
+        .iter()
+        .map(|&api| {
+            let parts: Vec<_> = api.split('.').map(regex::escape).collect();
+            let pat = format!(r"\b(?:browser|chrome)\s*\.\s*{}\b", parts.join(r"\s*\.\s*"));
+            (api, Regex::new(&pat).expect("valid"))
+        })
+        .collect()
+});
+
+fn ext_of(path: &str) -> String {
     Path::new(path)
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default()
 }
 
-fn strings(value: Option<&Value>) -> Option<Vec<String>> {
-    value?
-        .as_array()?
+fn strings(val: Option<&Value>) -> Option<Vec<String>> {
+    val?.as_array()?
         .iter()
         .map(|v| v.as_str().map(String::from))
         .collect()
@@ -935,13 +904,10 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
 }
 
-/// The shim's path relative to `path`'s folder.
 fn relative_shim(path: &str) -> String {
     "../".repeat(path.split('/').count() - 1) + SHIM
 }
 
-/// An add-on's files as a Chromium Manifest V3 extension: its manifest translated, the shim loaded before every script
-/// and page, and the key that gives it its destination id. Anything the checks can't vouch for refuses it.
 fn convert(
     mut files: BTreeMap<String, Vec<u8>>,
     id: &str,
@@ -953,7 +919,7 @@ fn convert(
     };
     let mut manifest = files
         .get("manifest.json")
-        .and_then(|data| serde_json::from_slice::<Value>(data).ok())
+        .and_then(|d| serde_json::from_slice::<Value>(d).ok())
         .and_then(|v| match v {
             Value::Object(map) => Some(map),
             _ => None,
@@ -964,16 +930,16 @@ fn convert(
         .and_then(Value::as_i64)
         .filter(|v| matches!(v, 2 | 3))
         .ok_or_else(invalid)?;
-    let text = |key: &str| {
+    let has_str = |k: &str| {
         manifest
-            .get(key)
+            .get(k)
             .and_then(Value::as_str)
-            .is_some_and(|t| !t.is_empty())
+            .is_some_and(|s| !s.is_empty())
     };
-    if !text("name") || !text("version") {
+    if !has_str("name") || !has_str("version") {
         return Err(invalid());
     }
-    let mut reasons: BTreeSet<String> = BTreeSet::new();
+    let mut reasons = BTreeSet::new();
     let declared = manifest
         .get("browser_specific_settings")
         .or_else(|| manifest.get("applications"))
@@ -1001,10 +967,10 @@ fn convert(
         ("permissions", "host_permissions"),
         ("optional_permissions", "optional_host_permissions"),
     ] {
-        let Some(values) = manifest.get(key).map(|v| strings(Some(v))) else {
+        let Some(raw) = manifest.get(key) else {
             continue;
         };
-        let Some(values) = values else {
+        let Some(values) = strings(Some(raw)) else {
             reasons.insert(format!("Firefox {key} is not a list of strings."));
             continue;
         };
@@ -1013,16 +979,16 @@ fn convert(
             .unwrap_or_default()
             .into_iter()
             .collect();
-        for permission in values {
-            if permission == "<all_urls>" || permission.contains("://") {
-                hosts.insert(permission);
-            } else if permission == "menus" {
+        for perm in values {
+            if perm == "<all_urls>" || perm.contains("://") {
+                hosts.insert(perm);
+            } else if perm == "menus" {
                 regular.push("contextMenus".to_owned());
-            } else if PERMISSIONS.contains(&permission.as_str()) {
-                regular.push(permission);
+            } else if PERMISSIONS.contains(&perm.as_str()) {
+                regular.push(perm);
             } else {
                 reasons.insert(format!(
-                    "Firefox permission {permission} is unsupported and cannot be removed safely."
+                    "Firefox permission {perm} is unsupported and cannot be removed safely."
                 ));
             }
         }
@@ -1046,20 +1012,17 @@ fn convert(
             json!([{"resources": resources, "matches": ["<all_urls>"]}]),
         );
     }
-    if let Some(Value::String(csp)) = manifest.get("content_security_policy") {
-        let csp = csp.clone();
+    if let Some(Value::String(csp)) = manifest.get("content_security_policy").cloned() {
         manifest.insert(
             "content_security_policy".into(),
             json!({"extension_pages": csp}),
         );
     }
-    if let Some(Value::Object(csp)) = manifest.get("content_security_policy") {
-        let policy = csp
-            .get("extension_pages")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        // Chromium's MV3 refuses remote scripts, eval and arbitrary hashes: refused rather than quietly weakened.
-        if [
+    if let Some(policy) = manifest
+        .get("content_security_policy")
+        .and_then(|c| c.get("extension_pages"))
+        .and_then(Value::as_str)
+        && [
             "'unsafe-eval'",
             "'unsafe-inline'",
             "http:",
@@ -1069,11 +1032,10 @@ fn convert(
         ]
         .iter()
         .any(|s| policy.contains(s))
-        {
-            reasons.insert(
-                "The Firefox extension CSP requires script execution forbidden by Chromium Manifest V3.".into(),
-            );
-        }
+    {
+        reasons.insert(
+            "The Firefox extension CSP requires script execution forbidden by Chromium Manifest V3.".into(),
+        );
     }
     if version == 2
         && manifest.contains_key("browser_action")
@@ -1083,10 +1045,11 @@ fn convert(
             "Separate Firefox browser_action and page_action cannot both map to one Chromium action.".into(),
         );
     }
-    let browser_action = manifest.remove("browser_action");
-    let page_action = manifest.remove("page_action");
+    let action = manifest
+        .remove("browser_action")
+        .or_else(|| manifest.remove("page_action"));
     if !manifest.contains_key("action")
-        && let Some(action) = browser_action.or(page_action)
+        && let Some(action) = action
     {
         manifest.insert("action".into(), action);
     }
@@ -1099,35 +1062,22 @@ fn convert(
     if input.contains_key(SHIM) || input.contains_key(WORKER) {
         reasons.insert("The add-on uses reserved compatibility script names.".into());
     }
-    let generated = Regex::new(r"\b(?:browser|chrome)\s*\[|\b(?:eval\s*\(|new\s+Function\s*\()")
-        .expect("a valid pattern");
-    let apis: Vec<(&str, Regex)> = UNSUPPORTED_APIS
-        .iter()
-        .map(|api| {
-            let segments: Vec<String> = api.split('.').map(regex::escape).collect();
-            let pattern = format!(
-                r"\b(?:browser|chrome)\s*\.\s*{}\b",
-                segments.join(r"\s*\.\s*")
-            );
-            (*api, Regex::new(&pattern).expect("a valid pattern"))
-        })
-        .collect();
-    for (path, contents) in &input {
-        if !matches!(extension_of(path).as_str(), "js" | "mjs" | "html" | "htm") {
+    for (path, data) in &input {
+        if !matches!(ext_of(path).as_str(), "js" | "mjs" | "html" | "htm") {
             continue;
         }
-        let Ok(script) = std::str::from_utf8(contents) else {
+        let Ok(script) = std::str::from_utf8(data) else {
             reasons.insert(format!("Add-on script {path} is not UTF-8."));
             continue;
         };
-        for (api, pattern) in &apis {
-            if pattern.is_match(script) {
+        for (api, pat) in RE_UNSUPPORTED_APIS.iter() {
+            if pat.is_match(script) {
                 reasons.insert(format!(
                     "Firefox API {api} in {path} is unsupported or differs from Chromium."
                 ));
             }
         }
-        if generated.is_match(script) {
+        if RE_GENERATED.is_match(script) {
             reasons.insert(format!(
                 "Dynamic API access or generated code in {path} cannot be checked by the compatibility adapter."
             ));
@@ -1147,23 +1097,23 @@ fn convert(
         }
     }
     files.insert(SHIM.into(), SHIM_SOURCE.as_bytes().to_vec());
-    if let Some(Value::Object(background)) = manifest.get("background").cloned() {
-        let persistent = background.get("persistent").and_then(Value::as_bool);
-        if background.contains_key("page") || (version == 2 && persistent != Some(false)) {
+    if let Some(Value::Object(bg)) = manifest.get("background").cloned() {
+        if bg.contains_key("page")
+            || (version == 2 && bg.get("persistent").and_then(Value::as_bool) != Some(false))
+        {
             reasons.insert(
                 "Firefox persistent or HTML background pages need a manual service worker port."
                     .into(),
             );
         }
-        let scripts = strings(background.get("scripts")).unwrap_or_default();
-        let worker = background
+        let scripts = strings(bg.get("scripts")).unwrap_or_default();
+        let worker = bg
             .get("service_worker")
             .and_then(Value::as_str)
             .map(String::from);
         if scripts.is_empty() && worker.is_none() {
             reasons.insert("The Firefox background definition has no supported scripts.".into());
-        }
-        if !scripts.is_empty() && worker.is_some() {
+        } else if !scripts.is_empty() && worker.is_some() {
             reasons.insert("The Firefox background mixes scripts with a service worker.".into());
         }
         let base = worker
@@ -1171,23 +1121,19 @@ fn convert(
             .and_then(|w| w.rsplit_once('/'))
             .map(|(dir, _)| dir.to_owned())
             .unwrap_or_default();
-        let roots: Vec<String> = scripts.iter().cloned().chain(worker.clone()).collect();
-        let page_apis = Regex::new(
-            r"\b(?:window|document|localStorage|sessionStorage|XMLHttpRequest|DOMParser|alert|confirm|prompt)\b",
-        )
-        .expect("a valid pattern");
+        let roots: Vec<_> = scripts.iter().cloned().chain(worker.clone()).collect();
         for script in background_dependencies(&roots, &base, &input, &mut reasons) {
             let code = input
                 .get(&script)
                 .filter(|_| safe_path(&script))
-                .and_then(|data| std::str::from_utf8(data).ok());
+                .and_then(|d| std::str::from_utf8(d).ok());
             match code {
                 None => {
                     reasons.insert(format!(
                         "Firefox background script {script} is missing or unsafe."
                     ));
                 }
-                Some(code) if page_apis.is_match(code) => {
+                Some(c) if RE_PAGE_APIS.is_match(c) => {
                     reasons.insert(format!(
                         "Firefox background script {script} uses DOM or persistent page APIs unavailable in service workers."
                     ));
@@ -1195,12 +1141,11 @@ fn convert(
                 Some(_) => {}
             }
         }
-        if background.get("type").and_then(Value::as_str) == Some("module") {
+        if bg.get("type").and_then(Value::as_str) == Some("module") {
             reasons
                 .insert("Firefox module backgrounds require a manual service worker port.".into());
         }
         if let Some(worker) = worker {
-            // Prefixed in place, so URLs relative to the worker's folder still resolve.
             if let Some(data) = input.get(&worker) {
                 let mut prefixed =
                     format!("importScripts({});\n", quoted(&relative_shim(&worker))).into_bytes();
@@ -1209,7 +1154,7 @@ fn convert(
             }
             manifest.insert("background".into(), json!({"service_worker": worker}));
         } else {
-            let imports: Vec<String> = std::iter::once(SHIM.to_owned())
+            let imports: Vec<_> = std::iter::once(SHIM.to_owned())
                 .chain(scripts)
                 .map(|s| quoted(&s))
                 .collect();
@@ -1221,7 +1166,7 @@ fn convert(
         }
     }
     if let Some(Value::Array(scripts)) = manifest.get_mut("content_scripts") {
-        for entry in scripts.iter_mut() {
+        for entry in scripts {
             if let Some(js) = strings(entry.get("js")).filter(|js| !js.is_empty()) {
                 entry["js"] = json!(
                     std::iter::once(SHIM.to_owned())
@@ -1231,17 +1176,12 @@ fn convert(
             }
         }
     }
-    // Extension pages load the shim before their own scripts, as a packaged script MV3's default CSP allows.
     let mut entry_pages: HashSet<String> = manifest
         .get("chrome_url_overrides")
         .and_then(Value::as_object)
-        .map(|o| {
-            o.values()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flat_map(|o| o.values().filter_map(Value::as_str).map(String::from))
+        .collect();
     for page in [
         manifest.get("options_page").and_then(Value::as_str),
         manifest.get("devtools_page").and_then(Value::as_str),
@@ -1255,16 +1195,15 @@ fn convert(
     {
         entry_pages.insert(page.to_owned());
     }
-    let head = Regex::new(r"(?i)<head(?:\s[^>]*)?>").expect("a valid pattern");
     for (path, data) in &input {
-        if !matches!(extension_of(path).as_str(), "html" | "htm") {
+        if !matches!(ext_of(path).as_str(), "html" | "htm") {
             continue;
         }
         let Ok(html) = std::str::from_utf8(data) else {
             continue;
         };
         let mut html = html.to_owned();
-        match head.find(&html).map(|m| m.end()) {
+        match RE_HEAD.find(&html).map(|m| m.end()) {
             Some(at) => html.insert_str(
                 at,
                 &format!("<script src=\"{}\"></script>", relative_shim(path)),
@@ -1301,16 +1240,13 @@ fn convert(
     Ok(files)
 }
 
-/// The background scripts and what they `importScripts`, each a literal path inside the package.
 fn background_dependencies(
     roots: &[String],
     base: &str,
     files: &BTreeMap<String, Vec<u8>>,
     reasons: &mut BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let calls = Regex::new(r"\bimportScripts\s*\(([^)]*)\)").expect("a valid pattern");
-    let literal = Regex::new(r#"^\s*["']([^"'\\]+)["']\s*$"#).expect("a valid pattern");
-    let mut pending: Vec<String> = roots.to_vec();
+    let mut pending = roots.to_vec();
     let mut checked = BTreeSet::new();
     while let Some(path) = pending.pop() {
         if !checked.insert(path.clone()) {
@@ -1319,9 +1255,9 @@ fn background_dependencies(
         let Some(script) = files.get(&path).and_then(|d| std::str::from_utf8(d).ok()) else {
             continue;
         };
-        for call in calls.captures_iter(script) {
-            for argument in call[1].split(',') {
-                let Some(imported) = literal.captures(argument).map(|c| c[1].to_owned()) else {
+        for call in RE_IMPORT_CALLS.captures_iter(script) {
+            for arg in call[1].split(',') {
+                let Some(imported) = RE_LITERAL.captures(arg).map(|c| c[1].to_owned()) else {
                     reasons.insert(format!(
                         "Dynamic background script imports in {path} cannot be checked."
                     ));
@@ -1333,17 +1269,15 @@ fn background_dependencies(
                     ));
                     continue;
                 }
-                // Package paths use `/` on every system, so they're resolved as text, not as a `Path`
-                // (which would join them with `\` on Windows).
                 let from = if imported.starts_with('/') { "" } else { base };
-                let mut parts: Vec<&str> = Vec::new();
+                let mut parts = Vec::new();
                 for part in from.split('/').chain(imported.split('/')) {
                     match part {
                         "" | "." => {}
                         ".." => {
                             parts.pop();
                         }
-                        part => parts.push(part),
+                        p => parts.push(p),
                     }
                 }
                 let name = parts.join("/");
@@ -1399,18 +1333,17 @@ mod tests {
             }}})
             .to_string(),
         );
-        let list = list(&profile, false);
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0]["name"], "Local");
-        assert_eq!(list[0]["pinned"], true);
-        assert_eq!(list[0]["enabled"], false);
-        assert!(list[0].get("webStoreUrl").is_none());
-        assert_eq!(list[1]["name"], "Store One");
-        assert_eq!(list[1]["webStoreUrl"], format!("{STORE}{store}"));
+        let items = list(&profile, false);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["name"], "Local");
+        assert_eq!(items[0]["pinned"], true);
+        assert_eq!(items[0]["enabled"], false);
+        assert!(items[0].get("webStoreUrl").is_none());
+        assert_eq!(items[1]["name"], "Store One");
+        assert_eq!(items[1]["webStoreUrl"], format!("{STORE}{store}"));
 
         let copied = prepare(&profile, false, &local, &dir.path().join("out")).unwrap();
         assert!(copied.join("manifest.json").is_file());
-        // A store extension without the key its id comes from can't keep its identity.
         let refused = prepare(&profile, false, &store, &dir.path().join("out"));
         assert_eq!(refused.unwrap_err().message, INVALID_IDENTITY);
     }
@@ -1467,9 +1400,9 @@ mod tests {
             ]})
             .to_string(),
         );
-        let list = list(&profile, true);
-        let find = |id: &str| list.iter().find(|e| e["id"] == id).unwrap();
-        assert_eq!(list.len(), 3);
+        let items = list(&profile, true);
+        let find = |id: &str| items.iter().find(|e| e["id"] == id).unwrap();
+        assert_eq!(items.len(), 3);
         assert_eq!(find("good@x")["compatibility"]["status"], "compatible");
         assert_eq!(find("good@x")["destinationId"], destination_id("good@x"));
         let bad = &find("bad@x")["compatibility"];
@@ -1490,8 +1423,11 @@ mod tests {
             .unwrap();
         assert_eq!(key_id(&key), destination_id("good@x"));
         assert!(!copied.join("META-INF").exists());
-        let page = std::fs::read_to_string(copied.join("p.html")).unwrap();
-        assert!(page.contains(&format!("<head><script src=\"{SHIM}\"></script>")));
+        assert!(
+            std::fs::read_to_string(copied.join("p.html"))
+                .unwrap()
+                .contains(&format!("<head><script src=\"{SHIM}\"></script>"))
+        );
         assert!(prepare(&profile, true, "bad@x", &dir.path().join("out")).is_err());
     }
 

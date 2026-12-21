@@ -1,23 +1,19 @@
-//! Where Windows's and Linux's browsers keep their data, how a profile's secrets open on each desktop, and one profile
-//! read whole for the import window. macOS finds its browsers with browsers.rs and opens them with the Keychain's key.
+//! Windows/Linux browser discovery, platform secret unlocking, and whole-profile reading for the import window.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use hmac::{Hmac, KeyInit, Mac};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
-use sha1::Sha1;
 use zeroize::Zeroizing;
 
+use crate::browsers::BROWSERS;
+pub use crate::browsers::Family;
+use crate::dto::{
+    BrowserSource, EnginePassword, ProfileSuggestion, ReadResult, Space, Warning, now_ms, to_value,
+};
 use crate::failure::Result;
 use crate::{Cancel, DiscoveryOptions, Failure, HistoryOptions, Plain, Secrets, Unlock};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Family {
-    Chromium,
-    Firefox,
-    Arc,
-}
 
 /// A browser's data folder on this desktop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,10 +22,8 @@ pub struct Source {
     pub name: String,
     pub root: PathBuf,
     pub family: Family,
-    /// Opera keeps its main profile in the data folder itself; this is the id it gets.
     pub root_is_profile: bool,
     pub root_id: &'static str,
-    /// Which browser it is however it was installed: its Linux Safe Storage item, and "zen" for Zen's spaces.
     pub product: &'static str,
 }
 
@@ -38,14 +32,12 @@ impl Source {
         self.family == Family::Firefox
     }
 
-    /// Arc keeps its sidebar beside its user data.
     fn arc_sidebar(&self) -> Option<PathBuf> {
         (self.family == Family::Arc)
             .then(|| self.root.parent().map(|p| p.join("StorableSidebar.json")))
             .flatten()
     }
 
-    /// Its profiles, the default first, each with what it has to import.
     pub fn profiles(&self) -> Vec<Value> {
         let sidebar = self.arc_sidebar();
         let options = DiscoveryOptions {
@@ -62,98 +54,66 @@ impl Source {
     }
 }
 
-/// Windows's browsers, from %LOCALAPPDATA% and %APPDATA%: those with a data folder.
+/// Windows's browsers, from %LOCALAPPDATA% and %APPDATA%.
 pub fn windows_sources(local: Option<&Path>, roaming: Option<&Path>) -> Vec<Source> {
-    let source = |id: &str, name: &str, root: PathBuf, family, product| Source {
+    let mk = |id: &str, name: &str, root: PathBuf, family, root_is_profile, product| Source {
         id: id.into(),
         name: name.into(),
         root,
         family,
-        root_is_profile: false,
+        root_is_profile,
         root_id: "Default",
         product,
     };
     let mut out = Vec::new();
     if let Some(local) = local {
-        for (id, name, folder, product) in [
-            ("chrome", "Google Chrome", "Google/Chrome", "chrome"),
-            ("edge", "Microsoft Edge", "Microsoft/Edge", "edge"),
-            ("brave", "Brave", "BraveSoftware/Brave-Browser", "brave"),
-            ("vivaldi", "Vivaldi", "Vivaldi", "vivaldi"),
-            ("chromium", "Chromium", "Chromium", "chromium"),
-            (
-                "chromeBeta",
-                "Google Chrome Beta",
-                "Google/Chrome Beta",
-                "chrome",
-            ),
-            (
-                "chromeDev",
-                "Google Chrome Dev",
-                "Google/Chrome Dev",
-                "chrome",
-            ),
-            (
-                "chromeCanary",
-                "Google Chrome Canary",
-                "Google/Chrome SxS",
-                "chrome",
-            ),
-        ] {
-            out.push(source(
-                id,
-                name,
-                local.join(folder).join("User Data"),
-                Family::Chromium,
-                product,
-            ));
+        for b in BROWSERS {
+            if let Some(dir) = b.win_local {
+                out.push(mk(
+                    b.id,
+                    b.name,
+                    local.join(dir).join("User Data"),
+                    b.family,
+                    b.root_is_profile,
+                    b.product,
+                ));
+            }
         }
     }
     if let Some(roaming) = roaming {
-        for (id, name, folder) in [
-            ("opera", "Opera", "Opera Software/Opera Stable"),
-            ("operaGX", "Opera GX", "Opera Software/Opera GX Stable"),
-        ] {
-            out.push(Source {
-                root_is_profile: true,
-                ..source(id, name, roaming.join(folder), Family::Chromium, "opera")
-            });
+        for b in BROWSERS {
+            if let Some(dir) = b.win_roaming {
+                out.push(mk(
+                    b.id,
+                    b.name,
+                    roaming.join(dir),
+                    b.family,
+                    b.root_is_profile,
+                    b.product,
+                ));
+            }
         }
-        out.push(source(
-            "firefox",
-            "Firefox",
-            roaming.join("Mozilla/Firefox"),
-            Family::Firefox,
-            "firefox",
-        ));
-        // Zen keeps its profiles.ini beside Firefox's, in its own folder.
-        out.push(source(
-            "zen",
-            "Zen",
-            roaming.join("zen"),
-            Family::Firefox,
-            "zen",
-        ));
     }
     if let Some(local) = local {
-        let mut packages: Vec<PathBuf> = std::fs::read_dir(local.join("Packages"))
+        let mut pkgs: Vec<PathBuf> = std::fs::read_dir(local.join("Packages"))
             .into_iter()
             .flatten()
             .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.file_name()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.starts_with("TheBrowserCompany.Arc_"))
             })
             .collect();
-        packages.sort();
-        for package in packages {
-            out.push(source(
+        pkgs.sort();
+        for pkg in pkgs {
+            out.push(mk(
                 "arc",
                 "Arc",
-                package.join("LocalCache/Local/Arc/User Data"),
+                pkg.join("LocalCache/Local/Arc/User Data"),
                 Family::Arc,
+                false,
                 "arc",
             ));
         }
@@ -162,51 +122,21 @@ pub fn windows_sources(local: Option<&Path>, roaming: Option<&Path>) -> Vec<Sour
     out
 }
 
-/// Percent encoding, injective unlike truncation or a hash: an app id or folder in a source id.
+const NON_ID: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_');
+
 fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' {
-                (c as char).to_string()
+    utf8_percent_encode(value, NON_ID)
+        .map(|part| {
+            if part.starts_with('%') {
+                part.to_ascii_lowercase()
             } else {
-                format!("%{c:02x}")
+                part.to_owned()
             }
         })
         .collect()
 }
 
-/// Chrome's channel folders (chromium/src/docs/user_data_dir.md), Helium's (helium-linux 473c0f72).
-const LINUX_CHROMIUMS: [(&str, &str, &str, bool); 10] = [
-    ("chrome", "Google Chrome", "google-chrome", false),
-    (
-        "chromeBeta",
-        "Google Chrome Beta",
-        "google-chrome-beta",
-        false,
-    ),
-    (
-        "chromeDev",
-        "Google Chrome Dev",
-        "google-chrome-unstable",
-        false,
-    ),
-    (
-        "chromeCanary",
-        "Google Chrome Canary",
-        "google-chrome-canary",
-        false,
-    ),
-    ("chromium", "Chromium", "chromium", false),
-    ("brave", "Brave", "BraveSoftware/Brave-Browser", false),
-    ("vivaldi", "Vivaldi", "vivaldi", false),
-    ("opera", "Opera", "opera", true),
-    ("edge", "Microsoft Edge", "microsoft-edge", false),
-    ("helium", "Helium", "net.imput.helium", false),
-];
-
-/// Linux's browsers in XDG, Snap and Flatpak folders, each data folder once. `home` must be absolute: a missing HOME
-/// never scans the working directory.
+/// Linux's browsers in XDG, Snap and Flatpak folders, each data folder once.
 pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
     if !home.is_absolute() {
         return Vec::new();
@@ -214,18 +144,17 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
     let config = config
         .filter(|c| c.is_absolute())
         .map_or_else(|| home.join(".config"), Path::to_path_buf);
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
     let mut add = |id: String,
                    name: String,
                    root: PathBuf,
                    product: &'static str,
                    family,
                    root_is_profile| {
-        let Ok(root) = root.canonicalize() else {
-            return;
-        };
-        if root.is_dir() && seen.insert(root.clone()) {
+        if let Ok(root) = root.canonicalize()
+            && root.is_dir()
+            && seen.insert(root.clone())
+        {
             out.push(Source {
                 id,
                 name,
@@ -237,24 +166,17 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
             });
         }
     };
-    let product = |id: &'static str| {
-        if id.starts_with("chrome") {
-            "chrome"
-        } else {
-            id
-        }
-    };
-    for (id, name, folder, root_is_profile) in LINUX_CHROMIUMS {
+    let linux_chromiums = || BROWSERS.iter().filter_map(|b| Some((b, b.linux_xdg?)));
+    for (b, folder) in linux_chromiums() {
         add(
-            id.into(),
-            name.into(),
+            b.id.into(),
+            b.name.into(),
             config.join(folder),
-            product(id),
+            b.product,
             Family::Chromium,
-            root_is_profile,
+            b.root_is_profile,
         );
     }
-    let firefox = |id: &str, name: &str, root: PathBuf| (id.to_owned(), name.to_owned(), root);
     add(
         "chromium:snap".into(),
         "Chromium (Snap)".into(),
@@ -263,45 +185,43 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
         Family::Chromium,
         false,
     );
-    for (id, name, root) in [
-        firefox("firefox", "Firefox", home.join(".mozilla/firefox")),
-        // Firefox 147+ uses XDG for new installations; existing ones keep .mozilla.
-        firefox(
+    for (id, name, root, product) in [
+        (
+            "firefox",
+            "Firefox",
+            home.join(".mozilla/firefox"),
+            "firefox",
+        ),
+        (
             "firefox:xdg",
             "Firefox (XDG)",
             config.join("mozilla/firefox"),
+            "firefox",
         ),
-        firefox(
+        (
             "firefox:snap",
             "Firefox (Snap)",
             home.join("snap/firefox/common/.mozilla/firefox"),
+            "firefox",
         ),
+        ("zen", "Zen", config.join("zen"), "zen"),
+        ("zen:legacy", "Zen (legacy)", home.join(".zen"), "zen"),
     ] {
-        add(id, name, root, "firefox", Family::Firefox, false);
+        add(
+            id.into(),
+            name.into(),
+            root,
+            product,
+            Family::Firefox,
+            false,
+        );
     }
-    // Zen fb80623e, nsXREDirProvider-cpp.patch: XDG plus legacy .zen.
-    add(
-        "zen".into(),
-        "Zen".into(),
-        config.join("zen"),
-        "zen",
-        Family::Firefox,
-        false,
-    );
-    add(
-        "zen:legacy".into(),
-        "Zen (legacy)".into(),
-        home.join(".zen"),
-        "zen",
-        Family::Firefox,
-        false,
-    );
     let mut apps: Vec<PathBuf> = std::fs::read_dir(home.join(".var/app"))
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
         .collect();
     apps.sort();
     for app in apps {
@@ -310,14 +230,14 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let key = encode(&app_id);
-        for (id, name, folder, root_is_profile) in LINUX_CHROMIUMS {
+        for (b, folder) in linux_chromiums() {
             add(
-                format!("{id}:flatpak:{key}"),
-                format!("{name} (Flatpak: {app_id})"),
+                format!("{}:flatpak:{key}", b.id),
+                format!("{} (Flatpak: {app_id})", b.name),
                 app.join("config").join(folder),
-                product(id),
+                b.product,
                 Family::Chromium,
-                root_is_profile,
+                b.root_is_profile,
             );
         }
         if app_id == "org.mozilla.firefox" {
@@ -337,9 +257,7 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
                 Family::Firefox,
                 false,
             );
-        }
-        if app_id == "app.zen_browser.zen" {
-            // The manifest persists .zen; Zen's FAQ also documents zen.
+        } else if app_id == "app.zen_browser.zen" {
             for suffix in ["config/zen", ".zen", "zen"] {
                 add(
                     format!("zen:flatpak:{key}:{}", encode(suffix)),
@@ -355,7 +273,7 @@ pub fn linux_sources(home: &Path, config: Option<&Path>) -> Vec<Source> {
     out
 }
 
-/// The import window's browser list: each source with profiles, a Chromium profile's extensions counted in.
+/// The import window's browser list: each source with profiles, Chromium extensions counted in.
 pub fn list(sources: &[Source]) -> Vec<Value> {
     sources
         .iter()
@@ -367,23 +285,22 @@ pub fn list(sources: &[Source]) -> Vec<Value> {
             if !source.firefox() {
                 for profile in &mut profiles {
                     let path = PathBuf::from(profile["path"].as_str().unwrap_or_default());
-                    let has = !extensions(&path, false).is_empty();
-                    if has && let Some(available) = profile["available"].as_array_mut() {
-                        available.push(json!("extensions"));
+                    if !extensions(&path, false).is_empty()
+                        && let Some(avail) = profile["available"].as_array_mut()
+                    {
+                        avail.push(json!("extensions"));
                     }
                 }
             }
-            Some(json!({
-                "id": source.id,
-                "name": source.name,
-                "family": match source.family {
-                    Family::Firefox => "firefox",
-                    Family::Arc => "arc",
-                    Family::Chromium => "chromium",
-                },
-                "requiresExport": false,
-                "needsKeychain": !source.firefox(),
-                "profiles": profiles,
+            Some(to_value(BrowserSource {
+                id: source.id.clone(),
+                name: source.name.clone(),
+                family: source.family.name(),
+                app_path: None,
+                requires_export: false,
+                needs_keychain: !source.firefox(),
+                needs_full_disk_access: None,
+                profiles,
             }))
         })
         .collect()
@@ -404,34 +321,37 @@ pub fn resolve<'a>(sources: &'a [Source], id: &str, profile: &str) -> Result<(&'
         .ok_or_else(|| Failure::new("notFound", "The browser profile is no longer available"))
 }
 
-/// What unlocking a browser gave: a Firefox primary password, or the Chromium key (Windows: Local State's AES-GCM
-/// key; Linux: the `v11` key from the browser's Safe Storage password; macOS: the `v10` key from its Keychain item).
 pub enum Unlocked {
     Firefox(Zeroizing<String>),
     Chromium(Plain),
 }
 
-/// Windows: the key Local State keeps under DPAPI.
 #[cfg(windows)]
 pub fn windows_key(root: &Path) -> Result<Plain> {
     use base64::Engine;
-    let state: Value = std::fs::read(root.join("Local State"))
+    #[derive(serde::Deserialize)]
+    struct State {
+        #[serde(default)]
+        os_crypt: OsCrypt,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct OsCrypt {
+        #[serde(default)]
+        encrypted_key: String,
+    }
+    let state: State = std::fs::read(root.join("Local State"))
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
         .ok_or_else(|| Failure::new("notFound", "Source file is unavailable"))?;
     let encrypted = base64::engine::general_purpose::STANDARD
-        .decode(
-            state["os_crypt"]["encrypted_key"]
-                .as_str()
-                .unwrap_or_default(),
-        )
+        .decode(&state.os_crypt.encrypted_key)
         .map_err(|_| Failure::new("format", "Invalid base64"))?;
-    let Some(sealed) = encrypted.strip_prefix(b"DPAPI") else {
-        return Err(Failure::new(
+    let sealed = encrypted.strip_prefix(b"DPAPI").ok_or_else(|| {
+        Failure::new(
             "appBound",
             "The browser does not expose a DPAPI key. Export passwords as CSV",
-        ));
-    };
+        )
+    })?;
     match dpapi(sealed) {
         Some(key) if key.len() == 32 => Ok(key),
         Some(_) => Err(Failure::new(
@@ -445,7 +365,6 @@ pub fn windows_key(root: &Path) -> Result<Plain> {
     }
 }
 
-/// DPAPI, bound to this Windows user.
 #[cfg(windows)]
 fn dpapi(sealed: &[u8]) -> Option<Plain> {
     use windows_sys::Win32::Foundation::LocalFree;
@@ -458,9 +377,9 @@ fn dpapi(sealed: &[u8]) -> Option<Plain> {
         cbData: 0,
         pbData: std::ptr::null_mut(),
     };
-    // SAFETY: valid input and output blobs; Windows allocates the output, freed below after it's copied and wiped.
+    // SAFETY: valid input/output blobs; Windows allocates output which we copy, wipe, and LocalFree.
     unsafe {
-        let ok = CryptUnprotectData(
+        if CryptUnprotectData(
             &input,
             std::ptr::null_mut(),
             std::ptr::null(),
@@ -468,8 +387,9 @@ fn dpapi(sealed: &[u8]) -> Option<Plain> {
             std::ptr::null(),
             0,
             &mut output,
-        );
-        if ok == 0 || output.pbData.is_null() {
+        ) == 0
+            || output.pbData.is_null()
+        {
             return None;
         }
         let bytes = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
@@ -485,10 +405,8 @@ fn dpapi(_: &[u8]) -> Option<Plain> {
     None
 }
 
-/// A sealed value as Windows Chromium keeps it: `v10`/`v11` AES-256-GCM under Local State's key, an old value under
-/// DPAPI itself. App-bound `v20` values never reach here.
 pub fn open_windows(value: &[u8], key: Option<&[u8]>) -> Option<Plain> {
-    use aes_gcm::aead::{Aead, KeyInit as _};
+    use aes_gcm::aead::{Aead, KeyInit};
     if value.starts_with(b"v10") || value.starts_with(b"v11") {
         let key = key.filter(|k| k.len() == 32)?;
         if value.len() < 31 {
@@ -504,36 +422,18 @@ pub fn open_windows(value: &[u8], key: Option<&[u8]>) -> Option<Plain> {
     dpapi(value)
 }
 
-/// Chromium's fixed `v10` key on Linux (PosixKeyProvider a654841): PBKDF2-SHA1("peanuts", "saltysalt", 1), 128 bits.
 const LINUX_V10_KEY: [u8; 16] = [
     0xfd, 0x62, 0x1f, 0xe5, 0xa2, 0xb4, 0x02, 0x53, 0x9d, 0xfa, 0x14, 0x7c, 0xa9, 0x27, 0x27, 0x78,
 ];
 
-/// The `v11` key from a browser's Safe Storage password: PBKDF2-SHA1(password, "saltysalt", 1), 128 bits.
 pub fn linux_key(password: &[u8]) -> Plain {
-    let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(password).expect("HMAC takes any key");
-    mac.update(b"saltysalt\0\0\0\x01");
-    Zeroizing::new(mac.finalize().into_bytes()[..16].to_vec())
+    crate::crypto::pbkdf2_sha1(password, b"saltysalt", 1, 16)
 }
 
-/// macOS: the key from a browser's Keychain Safe Storage secret: PBKDF2-SHA1(secret, "saltysalt", 1003), 128 bits.
 pub fn mac_key(secret: &[u8]) -> Plain {
-    let mac = <Hmac<Sha1> as KeyInit>::new_from_slice(secret).expect("HMAC takes any key");
-    let mut block = mac.clone();
-    block.update(b"saltysalt\0\0\0\x01");
-    let mut u = block.finalize().into_bytes();
-    let mut key = Zeroizing::new(u.to_vec());
-    for _ in 1..1003 {
-        let mut round = mac.clone();
-        round.update(&u);
-        u = round.finalize().into_bytes();
-        key.iter_mut().zip(u.iter()).for_each(|(k, b)| *k ^= b);
-    }
-    key.truncate(16);
-    key
+    crate::crypto::pbkdf2_sha1(secret, b"saltysalt", 1003, 16)
 }
 
-/// A sealed value as Linux Chromium keeps it: `v10` under the fixed key, `v11` under the unlocked one; AES-128-CBC.
 pub fn open_linux(value: &[u8], v11: Option<&[u8]>) -> Option<Plain> {
     let (body, key) = match value.split_at_checked(3)? {
         (b"v10", body) => (body, &LINUX_V10_KEY[..]),
@@ -543,8 +443,6 @@ pub fn open_linux(value: &[u8], v11: Option<&[u8]>) -> Option<Plain> {
     crate::crypto::cbc(body, key).map(Zeroizing::new)
 }
 
-/// Where a Linux browser's Safe Storage password is (Chromium FreedesktopSecretKeyProvider's kAppName,
-/// kKWalletFolder and kKeyName; Brave's own): the libsecret application, the KWallet folder and entry.
 pub fn linux_safe_storage(product: &str) -> Result<(&'static str, &'static str, &'static str)> {
     Ok(match product {
         "chrome" | "vivaldi" => ("chrome", "Chrome Keys", "Chrome Safe Storage"),
@@ -561,8 +459,7 @@ pub fn linux_safe_storage(product: &str) -> Result<(&'static str, &'static str, 
     })
 }
 
-/// Bay's own saved passwords in an engine profile, for phone sync (BaySync.readPasswords): `[]` when it keeps none,
-/// null when one is sealed past opening, so sync never reads a locked store as deleted.
+/// Bay's own saved passwords in an engine profile, for phone sync.
 pub fn engine_passwords(
     profile: &Path,
     unlock: &mut Unlock<'_>,
@@ -570,10 +467,10 @@ pub fn engine_passwords(
 ) -> Result<Value> {
     let mut present = false;
     for name in ["Login Data", "Login Data For Account"] {
-        present |= profile.join(name).try_exists().map_err(|error| {
+        present |= profile.join(name).try_exists().map_err(|e| {
             Failure::new(
                 "unreadable",
-                format!("Couldn't inspect saved passwords: {error}"),
+                format!("Couldn't inspect saved passwords: {e}"),
             )
         })?;
     }
@@ -586,35 +483,36 @@ pub fn engine_passwords(
         return Ok(Value::Null);
     }
     let mut items = answer["credentials"].take();
-    let passwords = items
+    let passwords: Vec<EnginePassword> = items
         .as_array_mut()
-        .map(|items| {
-            items
-                .iter_mut()
-                .filter(|item| item["httpAuth"] != true)
-                .map(|item| {
-                    let origin = item
-                        .get("realm")
-                        .or_else(|| item.get("url"))
-                        .cloned()
-                        .unwrap_or(json!(""));
-                    json!({
-                        "origin": origin,
-                        "url": item["url"].take(),
-                        "username": item["username"].take(),
-                        "password": item["password"].take(),
-                        "created": item.get("created").and_then(Value::as_f64).unwrap_or(0.0),
-                    })
-                })
-                .collect::<Vec<_>>()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["httpAuth"] != true)
+        .map(|item| {
+            let take_str = |v: &mut Value| match v.take() {
+                Value::String(s) => s,
+                _ => String::new(),
+            };
+            let url = take_str(&mut item["url"]);
+            let origin = item
+                .get("realm")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| url.clone());
+            EnginePassword {
+                origin,
+                url,
+                username: take_str(&mut item["username"]),
+                password: take_str(&mut item["password"]),
+                created: item.get("created").and_then(Value::as_f64).unwrap_or(0.0),
+            }
         })
-        .unwrap_or_default();
+        .collect();
     crate::wipe(&mut items);
-    Ok(Value::Array(passwords))
+    Ok(to_value(passwords))
 }
 
-/// Batches at most `size` cookies without splitting a domain: each native call replaces that domain's cookies.
-/// Refuses the entire cookie plan when a domain cannot fit, before any native writes can run.
+/// Batches at most `size` cookies without splitting a domain.
 pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>> {
     let mut order = Vec::new();
     let mut by_domain: HashMap<String, Vec<&Value>> = HashMap::new();
@@ -625,8 +523,7 @@ pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>
         }
         by_domain.entry(domain).or_default().push(cookie);
     }
-    let mut batches = Vec::new();
-    let mut current = Vec::new();
+    let (mut batches, mut current) = (Vec::new(), Vec::new());
     for domain in order {
         let group = by_domain.remove(&domain).unwrap_or_default();
         if group.len() > size {
@@ -649,13 +546,12 @@ pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>
     Ok(batches)
 }
 
-/// Cookie values, addresses and card numbers read for writing into the engine, wiped when they go.
+/// Cookie values, addresses and card numbers kept apart for the engine, wiped on drop.
 #[derive(Default)]
 pub struct Sensitive {
     pub cookies: Vec<Value>,
     pub addresses: Vec<Value>,
     pub cards: Vec<Value>,
-    /// Cookies whose value isn't text, which JSON can't carry to the engine: counted as rejected.
     pub dropped_cookies: usize,
 }
 
@@ -673,22 +569,18 @@ impl Drop for Sensitive {
     }
 }
 
-fn array(value: &mut Value, key: &str) -> Vec<Value> {
+fn take_array(value: &mut Value, key: &str) -> Vec<Value> {
     match value.get_mut(key).map(Value::take) {
         Some(Value::Array(items)) => items,
         _ => Vec::new(),
     }
 }
 
-/// The tabs of `spaces`, in order.
-fn tabs_of(spaces: &[Value]) -> Value {
-    spaces
-        .iter()
-        .flat_map(|space| space["tabs"].as_array().cloned().unwrap_or_default())
-        .collect()
+fn tabs_of(spaces: &[Space]) -> Value {
+    to_value(spaces.iter().flat_map(|s| &s.tabs).collect::<Vec<_>>())
 }
 
-/// The extensions a profile can import here: on Windows and Linux, only what the Chrome Web Store installs again.
+/// Extensions a profile can import here.
 pub fn extensions(path: &Path, firefox: bool) -> Vec<Value> {
     let mut list = crate::extensions::list(path, firefox);
     if !cfg!(target_os = "macos") {
@@ -699,14 +591,11 @@ pub fn extensions(path: &Path, firefox: bool) -> Vec<Value> {
     list
 }
 
-/// "1 password", "3 passwords".
 fn count(n: i64, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-/// How a Chromium reader opens sealed values here: macOS's Keychain key (a password saved before Chromium sealed
-/// anything is its plain text), Windows's and Linux's opener.
-fn unlock<'a>(key: Option<&[u8]>, open: crate::Opener<'a>) -> Unlock<'a> {
+fn mk_unlock<'a>(key: Option<&[u8]>, open: crate::Opener<'a>) -> Unlock<'a> {
     if cfg!(target_os = "macos") {
         Unlock {
             key: key.map(|k| Zeroizing::new(k.to_vec())),
@@ -722,8 +611,6 @@ fn unlock<'a>(key: Option<&[u8]>, open: crate::Opener<'a>) -> Unlock<'a> {
     }
 }
 
-/// A cookie reader's answer with each value handed out as it's read, so one that isn't text is dropped and counted,
-/// never mangled: the answer, its cookies, and how many were dropped.
 fn with_values(
     read: impl FnOnce(&mut Secrets<'_>) -> Result<Value>,
 ) -> Result<(Value, Vec<Value>, usize)> {
@@ -734,11 +621,11 @@ fn with_values(
     };
     let mut answer = read(&mut Secrets(Some(&mut sink)))?;
     let mut dropped = 0;
-    let cookies = array(&mut answer, "cookies")
+    let cookies = take_array(&mut answer, "cookies")
         .into_iter()
         .filter_map(|mut cookie| {
-            let value = values.get(cookie["value"]["secret"].as_u64()? as usize)?;
-            match std::str::from_utf8(value) {
+            let val = values.get(cookie["value"]["secret"].as_u64()? as usize)?;
+            match std::str::from_utf8(val) {
                 Ok(text) => {
                     cookie["value"] = json!(text);
                     Some(cookie)
@@ -753,15 +640,7 @@ fn with_values(
     Ok((answer, cookies, dropped))
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
-}
-
-/// One profile's `kinds` read for the import window, with what goes straight to the engine kept apart. A kind that
-/// fails is listed in `failed` with a warning, and one with nothing to read warns it's empty; only cancelling fails
-/// the read.
+/// One profile's `kinds` read for the import window, with engine-bound secrets kept apart.
 pub fn read(
     source: &Source,
     profile: &Value,
@@ -773,121 +652,131 @@ pub fn read(
     let mac = cfg!(target_os = "macos");
     let profile_id = profile["id"].as_str().unwrap_or_default();
     let path = &PathBuf::from(profile["path"].as_str().unwrap_or_default());
-    let mut suggestion = json!({"name": profile["name"]});
-    for key in ["color", "avatarPath"] {
-        if let Some(value) = profile.get(key).filter(|v| v.is_string()) {
-            suggestion[key] = value.clone();
-        }
-    }
-    let mut result = json!({
-        "browserId": source.id, "profileId": profile_id, "profile": suggestion,
-        "history": [], "historyCount": 0, "tabs": [], "tabGroups": [], "credentials": [], "spaces": [],
-        "favorites": [], "failed": [], "warnings": [], "cookieCount": 0, "addressCount": 0, "cardCount": 0,
-    });
+    let mut result = ReadResult {
+        browser_id: source.id.clone(),
+        profile_id: profile_id.into(),
+        profile: ProfileSuggestion {
+            name: profile["name"].clone(),
+            color: profile
+                .get("color")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            avatar_path: profile
+                .get("avatarPath")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        },
+        history: json!([]),
+        tabs: json!([]),
+        tab_groups: json!([]),
+        credentials: json!([]),
+        spaces: json!([]),
+        favorites: json!([]),
+        ..ReadResult::default()
+    };
     let mut sensitive = Sensitive::default();
     let key = match unlocked {
-        Some(Unlocked::Chromium(key)) => Some(key.as_slice()),
+        Some(Unlocked::Chromium(k)) => Some(k.as_slice()),
         _ => None,
     };
-    let mut open = |value: &[u8]| {
+    let mut open = |v: &[u8]| {
         if cfg!(windows) {
-            open_windows(value, key)
+            open_windows(v, key)
         } else {
-            open_linux(value, key)
+            open_linux(v, key)
         }
     };
     let locked =
         |what: &str| Failure::new("locked", format!("Unlock {} to import {what}", source.name));
-    let wants = |kind: &str| kinds.iter().any(|k| k == kind);
+    let wants = |k: &str| kinds.iter().any(|x| x == k);
+
     for kind in kinds {
         cancel.check()?;
-        // Warnings about what read, and whether the kind counts as failed though it read.
         let mut notes: Vec<(&str, String)> = Vec::new();
         let mut failed = false;
-        let read: Result<()> = (|| {
+        let step: Result<()> = (|| {
             match kind.as_str() {
                 "bookmarks" => {
-                    result["bookmarks"] = if source.firefox() {
+                    result.bookmarks = Some(if source.firefox() {
                         crate::firefox_bookmarks(path, cancel)?
                     } else {
                         crate::chromium_bookmarks(path)?
-                    };
+                    });
                 }
                 "history" => {
-                    let (entries, count) = crate::history(
+                    let (entries, total) = crate::history(
                         path,
                         source.firefox(),
                         &HistoryOptions::default(),
                         &mut |_| {},
                         cancel,
                     )?;
-                    result["history"] = entries;
-                    result["historyCount"] = json!(count);
+                    result.history = entries;
+                    result.history_count = total;
                 }
                 "spaces" | "pinnedTabs" | "tabs" | "favorites" if source.family == Family::Arc => {
-                    let sidebar = source.arc_sidebar().unwrap_or_default();
-                    if !sidebar.exists() {
+                    let sidebar_path = source.arc_sidebar().unwrap_or_default();
+                    if !sidebar_path.exists() {
                         return Err(Failure::new("notFound", "No Arc sidebar data"));
                     }
-                    let sidebar = crate::arc_sidebar(&sidebar)?;
+                    let sidebar = crate::arc::arc_sidebar_data(&sidebar_path)?;
                     if kind == "favorites" {
-                        result["favorites"] = sidebar["favorites"]
+                        result.favorites = sidebar
+                            .favorites
                             .get(profile_id)
-                            .cloned()
+                            .map(to_value)
                             .unwrap_or_else(|| json!([]));
                         return Ok(());
                     }
-                    let spaces: Vec<Value> = sidebar["spaces"]
-                        .as_array()
+                    let spaces: Vec<Space> = sidebar
+                        .spaces
                         .into_iter()
-                        .flatten()
-                        .filter(|space| space["profileId"].as_str() == Some(profile_id))
-                        .filter(|space| space_ids.is_none_or(|ids| ids.contains(&space["id"])))
-                        .map(|space| {
-                            let mut space = space.clone();
-                            for (part, kind) in [("pinned", "pinnedTabs"), ("tabs", "tabs")] {
-                                if !wants(kind) {
-                                    space[part] = json!([]);
-                                }
+                        .filter(|s| s.profile_id == profile_id)
+                        .filter(|s| {
+                            space_ids.is_none_or(|ids| {
+                                ids.iter().any(|id| id.as_str() == Some(s.id.as_str()))
+                            })
+                        })
+                        .map(|mut s| {
+                            if !wants("pinnedTabs") {
+                                s.pinned.clear();
                             }
-                            space
+                            if !wants("tabs") {
+                                s.tabs.clear();
+                            }
+                            s
                         })
                         .collect();
                     if kind == "tabs" {
-                        result["tabs"] = tabs_of(&spaces);
+                        result.tabs = tabs_of(&spaces);
                     }
-                    result["spaces"] = Value::Array(spaces);
+                    result.spaces = to_value(spaces);
                 }
                 "tabs" => {
-                    // Zen's spaces come as spaces, each with its pins, folders, tabs and essentials, as Arc's do.
                     let spaces = if source.product == "zen" {
-                        crate::zen_spaces(path, profile_id)?
+                        crate::sessions::zen_spaces_list(path, profile_id)?
                     } else {
-                        json!([])
+                        Vec::new()
                     };
-                    match spaces.as_array().filter(|s| !s.is_empty()) {
-                        Some(list) => {
-                            result["tabs"] = tabs_of(list);
-                            result["spaces"] = spaces;
-                        }
-                        None => {
-                            let mut tabs = if source.firefox() {
-                                crate::firefox_tabs(path, cancel)?
-                            } else {
-                                crate::chromium_tabs(path, cancel, key, mac)?
-                            };
-                            result["tabs"] = tabs["tabs"].take();
-                            result["tabGroups"] = tabs["groups"].take();
-                        }
+                    if !spaces.is_empty() {
+                        result.tabs = tabs_of(&spaces);
+                        result.spaces = to_value(spaces);
+                    } else {
+                        let mut tabs = if source.firefox() {
+                            crate::firefox_tabs(path, cancel)?
+                        } else {
+                            crate::chromium_tabs(path, cancel, key, mac)?
+                        };
+                        result.tabs = tabs["tabs"].take();
+                        result.tab_groups = tabs["groups"].take();
                     }
                 }
                 "passwords" if source.firefox() => {
                     let primary = match unlocked {
-                        Some(Unlocked::Firefox(password)) => password.as_str(),
+                        Some(Unlocked::Firefox(pw)) => pw.as_str(),
                         _ => "",
                     };
-                    result["credentials"] = match crate::firefox_logins(path, primary, cancel) {
-                        // The primary password is one profile's: the others, without one, still open.
+                    result.credentials = match crate::firefox_logins(path, primary, cancel) {
                         Err(e) if e.code == "locked" && !primary.is_empty() => {
                             crate::firefox_logins(path, "", cancel)?
                         }
@@ -899,10 +788,10 @@ pub fn read(
                         return Err(locked("passwords"));
                     }
                     let mut answer =
-                        crate::chromium_logins(path, &mut unlock(key, &mut open), cancel)?;
+                        crate::chromium_logins(path, &mut mk_unlock(key, &mut open), cancel)?;
                     let blocked = answer["blocked"].as_i64().unwrap_or(0);
-                    result["credentials"] = answer["credentials"].take();
-                    let none = result["credentials"].as_array().is_none_or(Vec::is_empty);
+                    result.credentials = answer["credentials"].take();
+                    let none = result.credentials.as_array().is_none_or(Vec::is_empty);
                     if blocked > 0 && mac {
                         notes.push((
                             "undecryptable",
@@ -924,23 +813,26 @@ pub fn read(
                         ));
                     }
                 }
-                "extensions" => result["extensions"] = json!(extensions(path, source.firefox())),
+                "extensions" => result.extensions = Some(extensions(path, source.firefox())),
                 "autofill" if !source.firefox() => {
                     let mut answer = crate::chromium_autofill(
                         path,
-                        &mut unlock(key, &mut open),
+                        &mut mk_unlock(key, &mut open),
                         &mut Secrets(None),
                         cancel,
                     )?;
-                    sensitive.addresses = array(&mut answer, "addresses");
-                    sensitive.cards = array(&mut answer, "cards");
+                    sensitive.addresses = take_array(&mut answer, "addresses");
+                    sensitive.cards = take_array(&mut answer, "cards");
                     let blocked = answer["blocked"].as_i64().unwrap_or(0);
                     let held = answer["locked"].as_i64().unwrap_or(0);
                     if mac && held > 0 {
-                        let cards = count(held, "saved card");
                         notes.push((
                             "locked",
-                            format!("Unlock {} to import {cards}", source.name),
+                            format!(
+                                "Unlock {} to import {}",
+                                source.name,
+                                count(held, "saved card")
+                            ),
                         ));
                     }
                     if mac && blocked > 0 {
@@ -961,9 +853,8 @@ pub fn read(
                     if !database.exists() {
                         return Err(Failure::new("notFound", "No cookies in this profile"));
                     }
-                    let (answer, cookies, dropped) = with_values(|secrets| {
-                        crate::firefox_cookies(&database, secrets, now_ms(), cancel)
-                    })?;
+                    let (answer, cookies, dropped) =
+                        with_values(|s| crate::firefox_cookies(&database, s, now_ms(), cancel))?;
                     sensitive.cookies = cookies;
                     sensitive.dropped_cookies += dropped;
                     let skipped = answer["skipped"].as_i64().unwrap_or(0);
@@ -982,15 +873,15 @@ pub fn read(
                         return Err(locked("cookies"));
                     }
                     let database = ["Network/Cookies", "Cookies"]
-                        .iter()
-                        .map(|name| path.join(name))
-                        .find(|file| file.exists())
+                        .into_iter()
+                        .map(|n| path.join(n))
+                        .find(|f| f.exists())
                         .ok_or_else(|| Failure::new("notFound", "No cookies in this profile"))?;
-                    let (answer, cookies, dropped) = with_values(|secrets| {
+                    let (answer, cookies, dropped) = with_values(|s| {
                         crate::chromium_cookies(
                             &database,
-                            &mut unlock(key, &mut open),
-                            secrets,
+                            &mut mk_unlock(key, &mut open),
+                            s,
                             now_ms(),
                             cancel,
                         )
@@ -1020,9 +911,8 @@ pub fn read(
             }
             Ok(())
         })();
-        match read {
+        match step {
             Err(e) if e.code == "cancelled" => return Err(e),
-            // Nothing of the kind here: it's empty, not failed.
             Err(e) if e.code == "notFound" => notes.push(("empty", e.message)),
             Err(e) => {
                 failed = true;
@@ -1031,24 +921,21 @@ pub fn read(
             Ok(()) => {}
         }
         if failed {
-            result["failed"]
-                .as_array_mut()
-                .expect("failed is a list")
-                .push(json!(kind));
+            result.failed.push(kind.clone());
         }
         for (code, message) in notes {
-            let note = json!({"kind": kind, "code": code, "message": message});
-            result["warnings"]
-                .as_array_mut()
-                .expect("warnings is a list")
-                .push(note);
+            result.warnings.push(Warning {
+                kind: Some(kind.clone()),
+                code: code.into(),
+                message,
+            });
         }
     }
     cancel.check()?;
-    result["cookieCount"] = json!(sensitive.cookies.len());
-    result["addressCount"] = json!(sensitive.addresses.len());
-    result["cardCount"] = json!(sensitive.cards.len());
-    Ok((result, sensitive))
+    result.cookie_count = sensitive.cookies.len();
+    result.address_count = sensitive.addresses.len();
+    result.card_count = sensitive.cards.len();
+    Ok((to_value(result), sensitive))
 }
 
 #[cfg(test)]
@@ -1065,14 +952,15 @@ mod tests {
     fn linux_sources_find_xdg_snap_and_flatpak_folders_once() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
-        std::fs::create_dir_all(home.join(".config/google-chrome")).unwrap();
-        std::fs::create_dir_all(home.join(".config/opera")).unwrap();
-        std::fs::create_dir_all(home.join(".mozilla/firefox")).unwrap();
-        std::fs::create_dir_all(
-            home.join(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
-        )
-        .unwrap();
-        std::fs::create_dir_all(home.join(".var/app/app.zen_browser.zen/.zen")).unwrap();
+        for p in [
+            ".config/google-chrome",
+            ".config/opera",
+            ".mozilla/firefox",
+            ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
+            ".var/app/app.zen_browser.zen/.zen",
+        ] {
+            std::fs::create_dir_all(home.join(p)).unwrap();
+        }
         #[cfg(unix)]
         std::os::unix::fs::symlink(
             home.join(".config/google-chrome"),
@@ -1110,7 +998,7 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(roaming.join("Opera Software/Opera Stable")).unwrap();
-        let found: Vec<(String, bool, Family)> = windows_sources(Some(&local), Some(&roaming))
+        let found: Vec<_> = windows_sources(Some(&local), Some(&roaming))
             .into_iter()
             .map(|s| (s.id, s.root_is_profile, s.family))
             .collect();
@@ -1126,9 +1014,8 @@ mod tests {
 
     #[test]
     fn sealed_values_open_with_their_platform_keys() {
-        use aes_gcm::aead::{Aead, KeyInit as _};
-        let key = [5u8; 32];
-        let nonce = [9u8; 12];
+        use aes_gcm::aead::{Aead, KeyInit};
+        let (key, nonce) = ([5u8; 32], [9u8; 12]);
         let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key).unwrap();
         let mut sealed = b"v10".to_vec();
         sealed.extend_from_slice(&nonce);
@@ -1148,12 +1035,9 @@ mod tests {
         );
         assert!(open_windows(&sealed, Some(&[6u8; 32])).is_none());
         assert!(open_windows(&sealed, None).is_none());
-
-        // Chromium's v10 key is PBKDF2 of "peanuts", as the v11 one is of the Safe Storage password.
         assert_eq!(linux_key(b"peanuts").as_slice(), LINUX_V10_KEY);
-        let mac = mac_key(b"mock_password");
         assert_eq!(
-            mac.as_slice(),
+            mac_key(b"mock_password").as_slice(),
             [
                 0xaf, 0x0f, 0x76, 0x2a, 0xaf, 0x6d, 0x7d, 0x11, 0x58, 0x1b, 0x7a, 0xa8, 0xce, 0x72,
                 0x18, 0xde
@@ -1180,7 +1064,7 @@ mod tests {
         let source = Source {
             id: "chrome".into(),
             name: "Google Chrome".into(),
-            root: root.clone(),
+            root,
             family: Family::Chromium,
             root_is_profile: false,
             root_id: "Default",
@@ -1196,24 +1080,26 @@ mod tests {
         assert_eq!(result["profile"]["name"], "Person 1");
         assert!(result["bookmarks"].is_object());
         assert_eq!(result["failed"], json!(["cookies"]));
-        // macOS reads Chromium's cookies once the browser is unlocked; elsewhere they stay with the browser.
         let refused = if cfg!(target_os = "macos") {
             "locked"
         } else {
             "unsupported"
         };
         assert_eq!(result["warnings"][0]["code"], refused);
-        // Nothing of a kind is empty, not failed.
         assert_eq!(result["warnings"][1]["kind"], "history");
         assert_eq!(result["warnings"][1]["code"], "empty");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let cancelled = read(&source, &profile, &kinds, None, None, Cancel(&stop));
-        assert_eq!(cancelled.err().map(|e| e.code), Some("cancelled"));
+        assert_eq!(
+            read(&source, &profile, &kinds, None, None, Cancel(&stop))
+                .err()
+                .map(|e| e.code),
+            Some("cancelled")
+        );
     }
 
     #[test]
     fn cookie_batches_preserve_whole_domains_and_refuse_oversized_sites() {
-        let cookie = |domain: &str| json!({"domain": domain});
+        let cookie = |d: &str| json!({"domain": d});
         let cookies = [
             cookie("a"),
             cookie("b"),
@@ -1221,18 +1107,12 @@ mod tests {
             cookie("b"),
             cookie("c"),
         ];
-        let batches = cookie_batches(&cookies, 4).unwrap();
-        let domains: Vec<Vec<&str>> = batches
+        let domains: Vec<Vec<&str>> = cookie_batches(&cookies, 4)
+            .unwrap()
             .iter()
-            .map(|batch| {
-                batch
-                    .iter()
-                    .map(|cookie| cookie["domain"].as_str().unwrap())
-                    .collect()
-            })
+            .map(|b| b.iter().map(|c| c["domain"].as_str().unwrap()).collect())
             .collect();
         assert_eq!(domains, [vec!["a", "A", "b", "b"], vec!["c"]]);
-        // More than the old 500-cookie batch must stay in one native call.
         let mut many = vec![cookie("large.example"); 1000];
         assert_eq!(cookie_batches(&many, 1000).unwrap()[0].len(), 1000);
         many.insert(0, cookie("first.example"));
@@ -1282,11 +1162,7 @@ mod tests {
     fn engine_passwords_are_none_saved_all_opened_or_null() {
         let dir = tempfile::tempdir().unwrap();
         let stop = AtomicBool::new(false);
-        let mut open = |value: &[u8]| {
-            value
-                .strip_prefix(b"ok:")
-                .map(|p| Zeroizing::new(p.to_vec()))
-        };
+        let mut open = |v: &[u8]| v.strip_prefix(b"ok:").map(|p| Zeroizing::new(p.to_vec()));
         let mut unlock = Unlock {
             key: None,
             unsealed_is_plain: false,
@@ -1300,16 +1176,13 @@ mod tests {
         db.execute_batch(
             "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB,
                date_created INTEGER, blacklisted_by_user INTEGER, blocked_by_user INTEGER);
-             INSERT INTO logins VALUES ('https://a.example/login', 'https://a.example/', 'me', CAST('ok:pw' AS BLOB),
-               0, 0, 0);",
-        )
-        .unwrap();
+             INSERT INTO logins VALUES ('https://a.example/login', 'https://a.example/', 'me', CAST('ok:pw' AS BLOB), 0, 0, 0);",
+        ).unwrap();
         let passwords = engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap();
         assert_eq!(passwords[0]["origin"], "https://a.example/");
         assert_eq!(passwords[0]["url"], "https://a.example/login");
         assert_eq!(passwords[0]["password"], "pw");
-        db.execute("INSERT INTO logins VALUES ('https://b.example/', '', 'me', CAST('v20' AS BLOB), 0, 0, 0)", [])
-            .unwrap();
+        db.execute("INSERT INTO logins VALUES ('https://b.example/', '', 'me', CAST('v20' AS BLOB), 0, 0, 0)", []).unwrap();
         assert_eq!(
             engine_passwords(dir.path(), &mut unlock, Cancel(&stop)).unwrap(),
             Value::Null
@@ -1322,31 +1195,19 @@ mod tests {
         let stop = AtomicBool::new(false);
         let db = rusqlite::Connection::open(profile.path().join("Login Data")).unwrap();
         db.execute_batch(
-            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT,
-                password_value BLOB, scheme INTEGER);
-             INSERT INTO logins VALUES ('https://router.example/', 'https://router.example/',
-                'admin', CAST('fixture-basic-auth' AS BLOB), 1);
-             INSERT INTO logins VALUES ('https://router.example/login', 'https://router.example/',
-                'admin', CAST('fixture-html' AS BLOB), 0);
-             INSERT INTO logins VALUES ('https://digest.example/', 'https://digest.example/Realm',
-                'admin', CAST('fixture-digest-auth' AS BLOB), 2);",
-        )
-        .unwrap();
+            "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB, scheme INTEGER);
+             INSERT INTO logins VALUES ('https://router.example/', 'https://router.example/', 'admin', CAST('fixture-basic-auth' AS BLOB), 1);
+             INSERT INTO logins VALUES ('https://router.example/login', 'https://router.example/', 'admin', CAST('fixture-html' AS BLOB), 0);
+             INSERT INTO logins VALUES ('https://digest.example/', 'https://digest.example/Realm', 'admin', CAST('fixture-digest-auth' AS BLOB), 2);",
+        ).unwrap();
         let mut unlock = Unlock {
             key: None,
             unsealed_is_plain: true,
             opener: None,
         };
-        let passwords = engine_passwords(profile.path(), &mut unlock, Cancel(&stop)).unwrap();
         assert_eq!(
-            passwords,
-            json!([{
-                "origin": "https://router.example/",
-                "url": "https://router.example/login",
-                "username": "admin",
-                "password": "fixture-html",
-                "created": 0.0,
-            }])
+            engine_passwords(profile.path(), &mut unlock, Cancel(&stop)).unwrap(),
+            json!([{"origin": "https://router.example/", "url": "https://router.example/login", "username": "admin", "password": "fixture-html", "created": 0.0}])
         );
     }
 }
