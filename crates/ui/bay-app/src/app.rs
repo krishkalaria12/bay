@@ -194,6 +194,17 @@ pub fn kick_tick() {
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     crate::diagnostics::start_clock();
     use_dev_data_dir();
+    // Chromium starts watching downloads during launch. A rebuilt ad hoc app
+    // would otherwise ask for access to the user's Downloads folder again.
+    if option_env!("BAY_DISTRIBUTION") != Some("1")
+        && let Some(dir) = std::env::var_os("BAY_DATA_DIR").filter(|dir| !dir.is_empty())
+        && std::env::var_os("BAY_DOWNLOADS_DIR").is_none()
+    {
+        let downloads = std::path::PathBuf::from(dir).join("Downloads");
+        std::fs::create_dir_all(&downloads).ok();
+        // SAFETY: still single-threaded, before renderer and Chromium startup.
+        unsafe { std::env::set_var("BAY_DOWNLOADS_DIR", downloads) };
+    }
     crate::host_hooks::install_hooks();
     let _ = std::thread::Builder::new()
         .name("bay-metal-prewarm".into())
