@@ -7,7 +7,7 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, tab and window counts, engine match, previous session status and whether the computer restarted after an unclean exit.",
+      "line": "Launch time, memory size, tab and window counts, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
@@ -15,6 +15,7 @@
         "windows": "number",
         "rebooted_since": "boolean",
         "engine_match": "boolean",
+        "profile_cleanup_pending": "boolean",
         "previous_session": ["none", "clean", "unclean"]
       }
     },
