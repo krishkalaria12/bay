@@ -24,7 +24,7 @@ pub use settings::{CustomList, LiveSettings, MY_FILTERS, Settings};
 pub const VERSION: &str = "adblock-rust 0.13.5";
 
 /// Bump with a change to how lists compile (the crate, its features): every cached engine is rebuilt.
-pub const ENGINE_FORMAT: &str = "bay-adblock 6";
+pub const ENGINE_FORMAT: &str = "bay-adblock 7";
 
 /// When the hosts first check for list updates after launch, in seconds.
 pub const FIRST_UPDATE_SECONDS: f64 = 60.0;

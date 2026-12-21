@@ -1068,6 +1068,7 @@ impl Modifiers {
         if malformed && encoding != encoding_rs::UTF_8 {
             return None;
         }
+        let ticket = crate::metrics::period();
         let mut text = decoded.into_owned();
         let mut changed = false;
         for replace in self.replaces_for(hop) {
@@ -1085,6 +1086,9 @@ impl Modifiers {
                     changed = true;
                 }
             }
+        }
+        if changed && hop.kind == "script" {
+            crate::metrics::script_rewritten(ticket);
         }
         changed.then(|| body::encode(&text, encoding))
     }
@@ -2023,6 +2027,10 @@ impl Template {
 }
 
 fn compile_regex(pattern: &str, flags: &str) -> Option<Pattern> {
+    // Reject malformed suffixes instead of treating option text as regex flags.
+    if !flags.bytes().all(|flag| b"dgimsuvy".contains(&flag)) {
+        return None;
+    }
     Pattern::new(pattern, flags)
 }
 
@@ -2990,6 +2998,40 @@ mod tests {
             "a.example.com"
         ));
         assert!(domain_list_matches(&[], "anything.example"));
+    }
+
+    #[test]
+    fn malformed_flags_cannot_swallow_a_domain_restriction() {
+        assert!(TextReplace::parse("/x/y/s,domain=site.example").is_none());
+        assert!(Transform::parse("/x/y/g,domain=site.example", "*").is_none());
+    }
+
+    #[test]
+    fn flagged_replacements_stay_on_their_listed_domains() {
+        let rules = modifiers(
+            r"$script,1p,replace=/^.{1,3}function.*window.document.{1,4}\s*$//s,domain=one.example|two.example",
+        );
+        let body = b"(function(){\ninit(window.document);})";
+        for host in [
+            "one.example",
+            "two.example",
+            "www.youtube.com",
+            "mail.google.com",
+        ] {
+            let url = format!("https://{host}/app.js");
+            let hop = BayFilterRequest::new(&url, &url, "script", "GET");
+            let scoped = host.ends_with(".example");
+            assert_eq!(
+                rules.body_filter_applies(&hop, 200, "application/javascript", ""),
+                scoped,
+                "{host}"
+            );
+            assert_eq!(
+                rules.filter_body(&hop, "application/javascript", body),
+                scoped.then(Vec::new),
+                "{host}"
+            );
+        }
     }
 
     #[test]

@@ -276,6 +276,9 @@ pub fn performance() -> Value {
             out["blocker_responses"] = json!(responses.checked);
             out["blocker_header_reads"] = json!(responses.headers);
         }
+        if s.epoch.is_some() && responses.scripts_rewritten > 0 {
+            out["blocker_scripts_rewritten"] = json!(responses.scripts_rewritten);
+        }
         let cookies = bay_adblock::cookie_metrics::take();
         if s.epoch.is_some() && cookies.checks > 0 {
             out["blocker_cookie_checks"] = json!(cookies.checks);
