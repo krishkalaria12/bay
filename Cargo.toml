@@ -71,6 +71,8 @@ bay-desktop = { path = "crates/ffi/bay-desktop" }
 # Shared third-party versions.
 async-trait = "0.1"
 base64 = "0.22"
+cbc = "0.2"
+csv = "1"
 fancy-regex = "0.20"
 getrandom = "0.4"
 gpui = "0.3.0"
@@ -78,22 +80,32 @@ gpui_platform = "0.3.0"
 gpui_platform_linux = "0.3.0"
 gpui_renderer_wgpu = "0.3.0"
 hex = "0.4"
+html-escape = "0.3"
 icu_collator = "2.4.0"
+idna = "1"
 indexmap = { version = "2", features = ["serde"] }
 libm = "0.2"
+lz-str = "0.2"
+lz4_flex = { version = "0.14", default-features = false }
 memmap2 = "0.9"
+notify = "9"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+percent-encoding = "2"
+plist = "1"
 pollster = "1"
+quick-xml = "0.42"
 regex = "1"
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
 # The mobile core and the desktop store ask for `preserve_order` themselves; the C libraries keep serde_json's default.
 serde_json = "1"
+serde_with = "3"
 sha2 = "0.11"
 subtle = "2"
 tempfile = "3"
 thiserror = "2"
 unicode-normalization = "0.1"
+unicode-script = "0.5"
 uniffi = "0.32.2"
 url = "2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }

@@ -20,7 +20,9 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
-idna = "1"
+hex.workspace = true
+idna.workspace = true
+thiserror.workspace = true
 oxc_allocator = "0.161"
 oxc_ast = "0.161"
 oxc_parser = "0.161"

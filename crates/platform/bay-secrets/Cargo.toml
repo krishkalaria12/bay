@@ -8,10 +8,12 @@ description = "The desktop app's secrets: connected accounts and the sync key, i
 
 [dependencies]
 data-encoding = "2"
-base64 = "0.22"
+base64.workspace = true
+hex.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 tempfile.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

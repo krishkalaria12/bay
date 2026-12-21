@@ -15,7 +15,11 @@ bay-engine-api.workspace = true
 bay-live.workspace = true
 bay-state.workspace = true
 bay-telemetry.workspace = true
-base64 = "0.22"
+base64.workspace = true
+html-escape.workspace = true
+notify.workspace = true
+plist.workspace = true
+quick-xml.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }

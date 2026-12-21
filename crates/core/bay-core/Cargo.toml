@@ -30,7 +30,12 @@ zeroize.workspace = true
 subtle.workspace = true
 async-trait.workspace = true
 hex.workspace = true
+html-escape.workspace = true
 icu_collator.workspace = true
+idna.workspace = true
+lz-str.workspace = true
+serde_with.workspace = true
+unicode-script.workspace = true
 zip.workspace = true
 bay-adblock = { workspace = true, optional = true }
 bay-sync.workspace = true

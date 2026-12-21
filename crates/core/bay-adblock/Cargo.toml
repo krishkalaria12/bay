@@ -25,6 +25,7 @@ regress = "0.12"
 scraper = { version = "0.29", default-features = false, features = ["errors"] }
 serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true
