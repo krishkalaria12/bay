@@ -169,6 +169,8 @@ impl crate::window::BrowserWindow {
             return false;
         };
         if starting {
+            self.shell
+                .update(cx, |shell, cx| shell.set_space_swiping(&self.id, true, cx));
             self.sync_pager(cx);
             let width = f64::from(self.motion.page_width);
             match self.motion.paused_from {
@@ -209,6 +211,9 @@ impl crate::window::BrowserWindow {
         if self.motion.swipe.finish(cancelled).is_none() {
             return false;
         }
+        // Release, cancellation, focus loss and the missing-lift timeout all finish here.
+        self.shell
+            .update(cx, |shell, cx| shell.set_space_swiping(&self.id, false, cx));
         let previous = self.motion.pager.selected;
         self.motion.pager.release_at(sample, now(), cancelled);
         if !cancelled && previous != self.motion.pager.selected {

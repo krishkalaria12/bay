@@ -442,53 +442,75 @@ fn a_window_not_on_screen_yet_gets_its_pages_once_it_is() {
 }
 
 #[test]
-fn a_neighbouring_spaces_shown_tab_is_kept_warm_until_its_space_shows() {
+fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
+    use bay_runtime::lifecycle::{FREEZE_AFTER_MS, Lifecycle};
+
     let mut b = browser();
-    let (w, home) = window(&mut b, "https://a.com");
-    let work = b.create_space("Work", None, None, None, None);
-    b.switch_space(&w, &work);
-    let there = b
-        .new_tab(
+    let (w, left) = window(&mut b, "https://a.com");
+    let middle = b.create_space("Work", None, None, None, None);
+    let right = b.create_space("Reading", None, None, None, None);
+    let mut open = |space: &str, url: &str| {
+        b.advance(100.);
+        b.switch_space(&w, space);
+        b.new_tab(
             &w,
             NewTab {
-                url: Some("https://b.com".into()),
+                url: Some(url.into()),
                 ..Default::default()
             },
         )
-        .unwrap();
-    b.switch_space(&w, b.settings.default_space_id().to_owned().as_str());
+        .unwrap()
+    };
+    let right_tab = open(&right, "https://c.com");
+    let center = open(&middle, "https://b.com");
+    let (other, _) = window(&mut b, "https://d.com");
+    b.switch_space(&other, &middle);
     let mut pages = Pages::default();
-    let ops = pages.plan(&b, false, &|_| true);
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == there && spec.warm)),
-        "{ops:?}"
-    );
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == home && !spec.warm)),
-        "{ops:?}"
-    );
-    for active in [true, false] {
-        pages.battery_saver_active = active;
-        assert_eq!(
-            pages.plan(&b, false, &|_| true),
-            [PageOp::SetWarm {
-                tab_id: there.clone(),
-                warm: !active
-            }]
+    let plan = |pages: &mut Pages, b: &Browser| pages.plan(b, false, &|_| true);
+    let initial = plan(&mut pages, &b);
+    for id in [&left, &center, &right_tab] {
+        assert!(
+            initial
+                .iter()
+                .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == *id && !spec.warm)),
+            "{initial:?}"
         );
-        assert!(pages.plan(&b, false, &|_| true).is_empty());
     }
-    b.switch_space(&w, &work);
-    let ops = pages.plan(&b, false, &|_| true);
+    let mut neighbours = [left.clone(), right_tab];
+    neighbours.sort();
+    let previews = |warm| {
+        neighbours
+            .clone()
+            .map(|tab_id| PageOp::SetWarm { tab_id, warm })
+    };
+
+    pages.set_space_swiping(&w, true);
+    assert_eq!(plan(&mut pages, &b), previews(true));
+    assert!(plan(&mut pages, &b).is_empty());
+    pages.battery_saver_active = true;
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    pages.set_space_swiping(&w, false);
+    pages.set_space_swiping(&w, true);
+    assert!(plan(&mut pages, &b).is_empty());
+    pages.battery_saver_active = false;
+    assert_eq!(plan(&mut pages, &b), previews(true));
+
+    // Cancelling leaves both neighbours hidden and the oldest eligible to freeze.
+    pages.set_space_swiping(&w, false);
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    let mut life = Lifecycle::new(0.);
+    life.track_shown(&b, &neighbours, 0.);
     assert!(
-        ops.contains(&PageOp::SetWarm {
-            tab_id: there,
-            warm: false
-        }),
-        "{ops:?}"
+        life.freeze_candidates(&b, &neighbours, FREEZE_AFTER_MS)
+            .contains(&left)
     );
+
+    pages.set_space_swiping(&w, true);
+    assert_eq!(plan(&mut pages, &b), previews(true));
+    pages.set_space_swiping(&w, false);
+    b.switch_space(&w, &right);
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    assert!(plan(&mut pages, &b).is_empty());
 }
 
 #[test]

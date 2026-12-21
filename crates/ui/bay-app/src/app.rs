@@ -618,12 +618,13 @@ impl Shell {
         }
     }
 
-    /// The tabs with a page in memory.
+    /// Exclude swipe previews from both sleep and freeze scheduling. An overdue preview
+    /// would otherwise keep the tick awake until the gesture ends.
     fn loaded_tabs(&self) -> Vec<String> {
         self.live
-            .keys()
-            .filter(|id| !self.lifecycle.discarded.contains(*id))
-            .cloned()
+            .iter()
+            .filter(|(id, live)| !live.warm && !self.lifecycle.discarded.contains(*id))
+            .map(|(id, _)| id.clone())
             .collect()
     }
 
@@ -752,6 +753,17 @@ impl Shell {
         self.pages.battery_saver_active
     }
 
+    pub(crate) fn set_space_swiping(
+        &mut self,
+        window_id: &str,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pages.set_space_swiping(window_id, active) && !self.battery_saver_active() {
+            self.changed(cx);
+        }
+    }
+
     /// The window's warm pages (its neighbouring spaces' shown tabs), to draw out of sight.
     pub fn warm_pages<'a>(&'a self, window_id: &'a str) -> impl Iterator<Item = NativeView> + 'a {
         // Only the selected tab of a space can be warm. Don't walk every
@@ -759,7 +771,7 @@ impl Shell {
         self.store
             .windows
             .get(window_id)
-            .filter(|_| !self.battery_saver_active() && self.store.space_order.len() > 1)
+            .filter(|_| self.pages.warming_neighbours(window_id))
             .into_iter()
             .flat_map(|w| w.active_tab_ids.values())
             .filter_map(move |id| {
@@ -1593,6 +1605,12 @@ impl Shell {
             }
             PageOp::SetWarm { tab_id, warm } => {
                 if let Some(live) = self.live.get_mut(&tab_id) {
+                    if warm {
+                        if self.lifecycle.frozen.remove(&tab_id) {
+                            live.page.set_frozen(false);
+                        }
+                        crate::diagnostics::hit("space_swipe_previews");
+                    }
                     live.warm = warm;
                     live.page.set_warm(warm);
                 }
@@ -2534,9 +2552,7 @@ impl Shell {
                 if self.media.state.keep_alive_reason(&tab_id).is_some() {
                     continue;
                 }
-                if let Some(live) = self.live.get(&tab_id)
-                    && !live.warm
-                {
+                if let Some(live) = self.live.get(&tab_id) {
                     live.page.set_frozen(true);
                     self.lifecycle.frozen.insert(tab_id);
                 }
