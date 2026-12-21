@@ -1252,33 +1252,18 @@ impl Render for BrowserWindow {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
         let caption_layout = crate::platform::caption::layout();
-        let page_corner_left = !tab_layout_top && address_in_sidebar && (right || !sidebar_open);
-        let page_corner_right = !tab_layout_top && address_in_sidebar && (!right || !sidebar_open);
-        let caption_bar = !fullscreen_page
-            && !small
-            && !caption_layout.is_empty()
-            && ((page_corner_left && !caption_layout.left.is_empty())
-                || (page_corner_right && !caption_layout.right.is_empty()));
-        let caption_revealed = caption_bar && crate::platform::caption::revealed(&self.id);
-        let caption_height = if small {
-            crate::little_bay::BAR_HEIGHT
-        } else if tab_layout_top && w_sidebar_open {
-            layout::TOP_STRIP_HEIGHT
-        } else {
-            layout::CARD_TOP + card::TOOLBAR_HEIGHT
-        };
-        let caption_center = if small {
-            crate::little_bay::BAR_HEIGHT / 2.
-        } else if tab_layout_top && w_sidebar_open {
-            layout::TOP_STRIP_HEIGHT / 2.
-        } else {
-            layout::CARD_TOP + card::TOOLBAR_HEIGHT / 2.
-        };
-        let caption_bar_height = if caption_revealed {
-            caption_height
-        } else {
-            layout::CARD_TOP
-        };
+        let caption = crate::platform::caption::browser_caption_metrics(
+            &caption_layout,
+            fullscreen_page,
+            small,
+            tab_layout_top,
+            w_sidebar_open,
+            right,
+            address_in_sidebar,
+            crate::little_bay::BAR_HEIGHT,
+            card::TOOLBAR_HEIGHT,
+        );
+        let caption_bar = caption.caption_bar;
         let drag_gap = if fullscreen_page || small || caption_bar {
             0.
         } else {
@@ -1297,7 +1282,7 @@ impl Render for BrowserWindow {
                 layout::CARD_INSET,
             )
         } else if caption_bar {
-            (caption_bar_height, layout::CARD_INSET, layout::CARD_INSET)
+            (caption.height, layout::CARD_INSET, layout::CARD_INSET)
         } else {
             (drag_gap, layout::CARD_INSET, layout::CARD_INSET)
         };
@@ -1309,10 +1294,10 @@ impl Render for BrowserWindow {
                     &self.id,
                     &theme,
                     viewport_width,
-                    caption_height,
-                    caption_center,
-                    if caption_bar { caption_bar_height } else { 0. },
-                    caption_bar && !caption_revealed,
+                    caption.height,
+                    caption.glyph_center,
+                    0.,
+                    false,
                     window,
                     move |_, cx| {
                         shell.update(cx, |shell, cx| {
@@ -1562,7 +1547,11 @@ impl Render for BrowserWindow {
                     .children(sidebar.map(|sidebar| {
                         div()
                             .absolute()
-                            .top_0()
+                            .top(px(if caption.sidebar_under_caption {
+                                caption.height
+                            } else {
+                                0.
+                            }))
                             .bottom_0()
                             .w(px(sidebar_width))
                             .left(px(if right { 0. } else { dock_frame.inset }))
@@ -1573,7 +1562,8 @@ impl Render for BrowserWindow {
             .child(content)
             .children(strip)
             .children(little_bay_bar)
-            // Use only the space above the page, leaving the sidebar header to its own controls.
+            // Use only the space above the page, leaving the sidebar header to its own controls
+            // unless the sidebar itself sits underneath the caption strip.
             .when(caption_bar || drag_gap > 0., |root| {
                 root.child(
                     div()
@@ -1585,8 +1575,16 @@ impl Render for BrowserWindow {
                         .absolute()
                         .top_0()
                         .h(px(top))
-                        .left(px(if right { 0. } else { shown_width }))
-                        .right(px(if right { shown_width } else { 0. }))
+                        .left(px(if right || caption.sidebar_under_caption {
+                            0.
+                        } else {
+                            shown_width
+                        }))
+                        .right(px(if !right || caption.sidebar_under_caption {
+                            0.
+                        } else {
+                            shown_width
+                        }))
                         .on_mouse_down(MouseButton::Left, |event, window, _| {
                             if event.click_count == 2 {
                                 window.zoom_window();
@@ -1722,7 +1720,11 @@ impl Render for BrowserWindow {
                     div()
                         .id("sidebar-peek")
                         .absolute()
-                        .top(px(layout::CARD_TOP))
+                        .top(px(if caption_bar {
+                            caption.height
+                        } else {
+                            layout::CARD_TOP
+                        }))
                         .bottom(px(layout::CARD_INSET))
                         .w(px(sidebar_width))
                         .when(right, |d| d.right(px(peek_frame.inset)))

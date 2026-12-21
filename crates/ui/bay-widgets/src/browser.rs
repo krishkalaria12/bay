@@ -17,6 +17,8 @@ pub mod layout {
     pub const CARD_RADIUS: f32 = 10.;
     /// The top tab strip's height, and the card's inset under it (window/constants.ts).
     pub const TOP_STRIP_HEIGHT: f32 = 42.;
+    /// Compact Windows/Linux caption strip height in sidebar-address-bar mode (Arc/Zen parity).
+    pub const CAPTION_BAR_HEIGHT: f32 = 34.;
 
     /// Reserve the same space we hit-test. A visible tab strip handles its own drags.
     pub fn top_drag_gap(top_tabs: bool, sidebar_open: bool, address_in_sidebar: bool) -> f32 {

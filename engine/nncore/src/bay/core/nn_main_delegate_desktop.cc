@@ -321,14 +321,21 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
       }
       command->AppendSwitchPath(switches::kUserDataDir, directory);
     }
+  }
+  return ChromeMainDelegate::BasicStartupComplete();
+}
+void NNMainDelegate::PreSandboxStartup() {
+  auto* command = base::CommandLine::ForCurrentProcess();
+  if (!command->HasSwitch(switches::kProcessType)) {
+    InstallExtensionInstalledHook();
 #if BUILDFLAG(IS_WIN)
     // Every launch writes Bay.log in the data folder and keeps the launch
     // before it as Bay.previous.log, so a start-up failure or a crash can be
-    // read afterwards. Warnings and errors only: chrome://bay's console errors
-    // are among them, and websites' console messages (always INFO) stay out.
-    // An --enable-logging on the command line replaces all of this.
-    // chrome_elf picks Windows' data folder from the launch's own command line
-    // (...\Bay\User Data by default), not the switch above: the log goes in it.
+    // read afterwards. Warnings and errors only: websites' console messages
+    // (always INFO) stay out. An --enable-logging on the command line replaces
+    // all of this. chrome_elf picks Windows' data folder from the launch's own
+    // command line (...\Bay\User Data or ...\Bay\Store User Data), not the
+    // switch above: the log goes in it.
     wchar_t data[MAX_PATH], invalid[MAX_PATH];
     if (!command->HasSwitch(switches::kEnableLogging) &&
         GetUserDataDirectoryThunk(data, std::size(data), invalid,
@@ -346,19 +353,27 @@ std::optional<int> NNMainDelegate::BasicStartupComplete() {
     }
 #endif
   }
-  return ChromeMainDelegate::BasicStartupComplete();
-}
-void NNMainDelegate::PreSandboxStartup() {
-  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kProcessType)) {
-    InstallExtensionInstalledHook();
-  }
   ChromeMainDelegate::PreSandboxStartup();
-  // Chromium drops --log-level whenever a verbose level is set too: Bay's log
-  // keeps websites' console messages (INFO) out either way.
-  if (g_bay_writes_log)
-    logging::SetMinLogLevel(logging::LOGGING_WARNING);
 }
+#if BUILDFLAG(IS_WIN)
+void NNMainDelegate::SandboxInitialized(InvokedIn invoked_in) {
+  ChromeMainDelegate::SandboxInitialized(invoked_in);
+  if (g_bay_writes_log) {
+    // Chromium drops --log-level whenever a verbose level is set too: Bay's log
+    // keeps websites' console messages (INFO) out either way.
+    logging::SetMinLogLevel(logging::LOGGING_WARNING);
+    // content_main.cc calls base::RouteStdioToConsole(/*create_console=*/true)
+    // right after Initialize() returns whenever --enable-logging is present on
+    // the browser's command line, which opens a visible console window via
+    // AllocConsole(). ChromeMainDelegate::SandboxInitialized() has already
+    // opened Bay.log via InitChromeLogging(), and child processes inherit the
+    // log handle via logging::IsLoggingToFileEnabled(), so dropping the switch
+    // suppresses the console popup without losing any file logging.
+    base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+        switches::kEnableLogging);
+  }
+}
+#endif
 void NNMainDelegate::CreateThreadPool(std::string_view name) {
   ChromeMainDelegate::CreateThreadPool(name);
 }

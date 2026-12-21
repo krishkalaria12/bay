@@ -253,6 +253,9 @@ pub(crate) fn launch() {
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::platform::a11y::start(cx);
+        crate::platform::caption::set_button_observer(|_| {
+            crate::diagnostics::hit("window_caption_clicks");
+        });
         crate::platform::caption::start(cx);
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
