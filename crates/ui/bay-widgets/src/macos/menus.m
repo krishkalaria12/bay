@@ -39,6 +39,13 @@ static NSImage *Swatch(NSColor *color) {
                  }];
 }
 
+// A swatch tells items apart, so it stays shown: macOS 27 hides menu images unless an item asks
+// (preferredImageVisibility, which older SDKs lack).
+static void KeepImageVisible(NSMenuItem *item) {
+  if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")])
+    [item setValue:@1 forKey:@"preferredImageVisibility"];
+}
+
 static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
   NSMenu *menu = [[NSMenu alloc] init];
   menu.autoenablesItems = NO;
@@ -87,7 +94,10 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
       entry.image = [NSImage imageWithSystemSymbolName:item[@"symbol"] accessibilityDescription:nil];
     } else if ([item[@"swatch"] isKindOfClass:NSString.class]) {
       NSColor *color = HexColor(item[@"swatch"]);
-      if (color) entry.image = Swatch(color);
+      if (color) {
+        entry.image = Swatch(color);
+        KeepImageVisible(entry);
+      }
     }
     if ([item[@"hidden"] isEqual:@YES]) {
       // A second shortcut for an item shown elsewhere: works, never shown.
