@@ -1044,6 +1044,10 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   nncore::SetContentSecurityPolicySource(source);
 }
 
++ (void)setFilterHooks:(const struct NNFilterHooks*)hooks {
+  nncore::SetFilterHooks(hooks);
+}
+
 + (void)setResponseFilter:(NNCoreResponseFilter)filter {
   nncore::SetResponseFilter(filter);
 }

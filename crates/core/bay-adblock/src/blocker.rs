@@ -8,7 +8,7 @@ use adblock::request::Request;
 use adblock::resources::{InMemoryResourceStorage, PermissionMask, ResourceType};
 use serde::Serialize;
 
-use crate::modifiers::{self, Modifiers, ResponseMatch, Spec};
+use crate::modifiers::{BayFilterRequest, Modifiers, ResponseMatch, Spec};
 
 /// A network and cosmetic filter engine built from filter list text. Safe to share between threads.
 pub struct Blocker {
@@ -17,7 +17,7 @@ pub struct Blocker {
     /// The lists' `$popup` rules as `$document` rules (crate::adapt), asked about pages a page opens.
     popups: Mutex<Engine>,
     /// The rules adblock-rust can't represent (crate::modifiers): URL skips, response headers, addresses, permissions.
-    modifiers: Modifiers,
+    pub(crate) modifiers: Modifiers,
     /// Data URLs of the resources response rules answer with, which the engine's storage doesn't hand out.
     stand_ins: Mutex<HashMap<String, String>>,
 }
@@ -319,6 +319,18 @@ impl Blocker {
         self.engine().get_csp_directives(&request)
     }
 
+    pub(crate) fn csp_prepared(&self, hop: &BayFilterRequest) -> Option<String> {
+        let request = hop.parsed()?;
+        // The navigation CSP hook historically evaluates GET even on form submissions.
+        use adblock::request::RequestMethod;
+        if request.method == Some(RequestMethod::Get) {
+            return self.engine().get_csp_directives(request);
+        }
+        let mut get = request.clone();
+        get.method = Some(RequestMethod::Get);
+        self.engine().get_csp_directives(&get)
+    }
+
     /// Whether a page may not open `url` in a new tab or window: a `$popup` rule, or a rule that blocks it as a document
     /// (uBO would show its block page in the new tab). A `$popup` exception decides first. `source_url` is the opener.
     fn blocks_popup(&self, url: &str, source_url: &str, method: &str) -> bool {
@@ -345,10 +357,14 @@ impl Blocker {
                 ..RequestMatch::default()
             };
         }
-        let Ok(request) = Request::new(url, source_url, kind, method) else {
+        self.match_prepared(&BayFilterRequest::new(url, source_url, kind, method))
+    }
+
+    pub(crate) fn match_prepared(&self, hop: &BayFilterRequest) -> RequestMatch {
+        let Some(request) = hop.parsed() else {
             return RequestMatch::default();
         };
-        let result = self.engine().check_network_request(&request);
+        let result = self.engine().check_network_request(request);
         let engine_blocked = result.should_block();
         // A redirect-rule without a matching block must not redirect an allowed request.
         let redirect = if engine_blocked {
@@ -356,14 +372,9 @@ impl Blocker {
         } else {
             None
         };
-        let (blocked, rewrite, rewrite_any_origin) = self.modifiers.request(
-            url,
-            source_url,
-            kind,
-            method,
-            engine_blocked,
-            result.rewritten_url,
-        );
+        let (blocked, rewrite, rewrite_any_origin) =
+            self.modifiers
+                .request(hop, engine_blocked, result.rewritten_url);
         RequestMatch {
             blocked,
             redirect: if blocked { redirect } else { None },
@@ -397,10 +408,7 @@ impl Blocker {
         content_disposition: &str,
     ) -> bool {
         self.modifiers.body_filter_applies(
-            url,
-            source_url,
-            kind,
-            method,
+            &BayFilterRequest::new(url, source_url, kind, method),
             status,
             content_type,
             content_disposition,
@@ -417,8 +425,11 @@ impl Blocker {
         content_type: &str,
         body: &[u8],
     ) -> Option<Vec<u8>> {
-        self.modifiers
-            .filter_body(url, source_url, kind, method, content_type, body)
+        self.modifiers.filter_body(
+            &BayFilterRequest::new(url, source_url, kind, method),
+            content_type,
+            body,
+        )
     }
 
     /// Whether any `$requestheader` rule exists: every request would otherwise ask.
@@ -435,7 +446,7 @@ impl Blocker {
         method: &str,
     ) -> Vec<String> {
         self.modifiers
-            .request_header_names(url, source_url, kind, method)
+            .request_header_names(&BayFilterRequest::new(url, source_url, kind, method))
     }
 
     /// Whether `$requestheader` blocks a request with these headers.
@@ -447,8 +458,10 @@ impl Blocker {
         method: &str,
         headers: &[(String, String)],
     ) -> bool {
-        self.modifiers
-            .request_headers_blocked(url, source_url, kind, method, headers)
+        self.modifiers.request_headers_blocked(
+            &BayFilterRequest::new(url, source_url, kind, method),
+            headers,
+        )
     }
 
     /// Whether a response is blocked by what its hostname's CNAME `alias` points to, as uBO uncloaks one with its
@@ -463,13 +476,23 @@ impl Blocker {
         kind: &str,
         method: &str,
     ) -> bool {
-        let host = modifiers::host_of(url);
+        self.cname_prepared(&BayFilterRequest::new(url, source_url, kind, method), alias)
+    }
+
+    pub(crate) fn cname_prepared(&self, hop: &BayFilterRequest, alias: &str) -> bool {
+        let (url, source_url, kind, method) = (
+            hop.url.as_str(),
+            hop.source.as_str(),
+            hop.kind.as_str(),
+            hop.method.as_str(),
+        );
+        let host = &hop.host;
         let alias = alias.trim_end_matches('.').to_ascii_lowercase();
         if kind == "document"
             || alias.is_empty()
-            || alias == host
+            || &alias == host
             || psl::domain_str(&alias).is_none()
-            || psl::domain_str(&alias) == psl::domain_str(&host)
+            || psl::domain_str(&alias) == psl::domain_str(host)
         {
             return false;
         }
@@ -479,14 +502,14 @@ impl Blocker {
         let rest = &url[at + host.len()..];
         let port = rest.find(['/', '?', '#']).map_or(rest, |end| &rest[..end]);
         let replay = format!("{}{alias}{port}/", &url[..at]);
-        let (Ok(original), Ok(request)) = (
-            Request::new(url, source_url, kind, method),
+        let (Some(original), Ok(request)) = (
+            hop.parsed(),
             Request::new(&replay, source_url, kind, method),
         ) else {
             return false;
         };
         let engine = self.engine();
-        if engine.check_network_request(&original).exception.is_some() {
+        if engine.check_network_request(original).exception.is_some() {
             return false;
         }
         let result = engine.check_network_request(&request);
@@ -504,9 +527,20 @@ impl Blocker {
         ip: Option<&str>,
         headers: &[(String, String)],
     ) -> ResponseMatch {
-        let mut matched = self
-            .modifiers
-            .response(url, source_url, kind, method, ip, headers);
+        self.response_prepared(
+            &BayFilterRequest::new(url, source_url, kind, method),
+            ip,
+            || std::borrow::Cow::Borrowed(headers),
+        )
+    }
+
+    pub(crate) fn response_prepared<'a>(
+        &self,
+        hop: &BayFilterRequest,
+        ip: Option<&str>,
+        headers: impl FnOnce() -> std::borrow::Cow<'a, [(String, String)]>,
+    ) -> ResponseMatch {
+        let mut matched = self.modifiers.response(hop, ip, headers);
         // A resource by name, as a data URL the engine can answer with.
         matched.stand_in = matched
             .stand_in

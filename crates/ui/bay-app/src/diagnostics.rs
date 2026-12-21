@@ -266,6 +266,11 @@ pub fn counts() -> Value {
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
         let mut out = s.performance.take();
+        let responses = bay_adblock::metrics::take();
+        if s.epoch.is_some() && responses.checked > 0 {
+            out["blocker_responses"] = json!(responses.checked);
+            out["blocker_header_reads"] = json!(responses.headers);
+        }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);
         }
@@ -353,6 +358,7 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
             ..Default::default()
         };
     });
+    bay_adblock::metrics::set_period(epoch);
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;

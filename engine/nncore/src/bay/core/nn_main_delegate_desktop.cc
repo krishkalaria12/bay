@@ -181,7 +181,7 @@ class NNDesktopContentBrowserClient : public ChromeContentBrowserClient {
       scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner,
       bool is_for_network_service) override {
     auto cookie_policy = MaybeFilterURLLoaderFactory(
-        type, request_initiator, isolation_info, factory_builder, frame);
+        type, request_initiator, isolation_info, factory_builder, frame, navigation_id.value_or(0));
     ChromeContentBrowserClient::WillCreateURLLoaderFactory(
         browser_context, frame, render_process_id, type, request_initiator,
         isolation_info, navigation_id, ukm_source_id, factory_builder,

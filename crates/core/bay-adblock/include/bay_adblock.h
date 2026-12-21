@@ -47,6 +47,28 @@ typedef struct {
 } BayBlockerMatch;
 BayBlockerMatch bay_blocker_match(const BayBlocker *blocker, const char *url, const char *source_url, const char *type,
                                  const char *method);
+// Desktop loader: one owned, immutable request per URL/method hop. Strings are copied. May move to the
+// body worker and be used with a new blocker after a list update. Free once after the final callback.
+// Arguments and result ownership are as for the corresponding bay_blocker_* functions below.
+typedef struct BayFilterRequest BayFilterRequest;
+// A nonzero Chromium navigation ID lets a throttle and loader share identical inputs.
+const BayFilterRequest *bay_filter_new(const char *url, const char *source, const char *type, const char *method,
+                                       int64_t navigation_id);
+void bay_filter_free(const BayFilterRequest *hop);
+BayBlockerMatch bay_filter_match(const BayBlocker *blocker, const BayFilterRequest *hop);
+char *bay_filter_csp(const BayBlocker *blocker, const BayFilterRequest *hop);
+// The callback is synchronous, called at most once, and its JSON must live until bay_filter_response returns.
+char *bay_filter_response(const BayBlocker *blocker, const BayFilterRequest *hop, const char *ip, void *context,
+                          const char *(*headers)(void *));
+bool bay_blocker_discards_cookies(const BayBlocker *blocker, const char *url);
+bool bay_filter_wants_body(const BayBlocker *blocker, const BayFilterRequest *hop, int32_t status,
+                           const char *content_type, const char *content_disposition);
+uint8_t *bay_filter_body(const BayBlocker *blocker, const BayFilterRequest *hop, const char *content_type,
+                         const uint8_t *body, size_t length, size_t *out_length);
+char *bay_filter_request_header_names(const BayBlocker *blocker, const BayFilterRequest *hop);
+bool bay_filter_request_headers_blocked(const BayBlocker *blocker, const BayFilterRequest *hop,
+                                        const char *headers_json);
+bool bay_filter_cname_blocked(const BayBlocker *blocker, const BayFilterRequest *hop, const char *alias);
 // The Content-Security-Policy $csp rules add to a document's response, or NULL for none. type: document or subdocument.
 // Free with bay_string_free.
 char *bay_blocker_content_security_policy(const BayBlocker *blocker, const char *url, const char *source_url,

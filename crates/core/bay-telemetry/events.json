@@ -179,7 +179,7 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
         "stall_250_500": "number",
         "stall_500_1000": "number",
@@ -299,7 +299,9 @@
         "omnibox_ok": "number",
         "omnibox_failed": "number",
         "omnibox_blocked": "number",
-        "omnibox_throttled": "number"
+        "omnibox_throttled": "number",
+        "blocker_responses": "number",
+        "blocker_header_reads": "number"
       }
     },
     "$exception": {
