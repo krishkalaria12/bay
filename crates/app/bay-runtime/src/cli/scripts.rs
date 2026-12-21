@@ -8,7 +8,7 @@ use std::future::Future;
 use bay_state::Browser;
 use bay_state::store::is_incognito_space;
 use indexmap::IndexMap;
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value;
 
 /// How long a folder that is still being published waits before it's read again (SCRIPTS_RETRY_MS).
@@ -72,43 +72,34 @@ pub fn targets(b: &Browser) -> Targets {
 }
 
 /// An extension as the engine lists it: what a pass asks of it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Loaded {
     pub id: String,
     pub path: String,
     pub enabled: bool,
+    #[serde(rename = "blockedByPolicy")]
     pub blocked: bool,
     pub state: String,
+    #[serde(rename = "errors", deserialize_with = "first_error")]
     pub error: Option<String>,
+}
+
+fn first_error<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let list: Vec<Value> = Vec::deserialize(d).unwrap_or_default();
+    Ok(list.first().and_then(Value::as_str).map(str::to_owned))
 }
 
 impl Loaded {
     /// The engine's list; Err with what it said otherwise.
     pub fn parse_list(answer: &Value) -> Result<Vec<Self>, String> {
-        let text = |x: &Value, key: &str| {
-            x.get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let flag = |x: &Value, key: &str| x.get(key).and_then(Value::as_bool) == Some(true);
         let list = answer
             .get("extensions")
             .and_then(Value::as_array)
             .ok_or_else(|| error_of(answer))?;
         Ok(list
             .iter()
-            .map(|x| Self {
-                id: text(x, "id"),
-                path: text(x, "path"),
-                enabled: flag(x, "enabled"),
-                blocked: flag(x, "blockedByPolicy"),
-                state: text(x, "state"),
-                error: x
-                    .pointer("/errors/0")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            })
+            .map(|x| Self::deserialize(x).unwrap_or_default())
             .collect())
     }
 

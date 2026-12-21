@@ -1,9 +1,13 @@
 //! Settings › Privacy (Privacy.tsx, OwnFilters.tsx, SecureDns.tsx, lib/secureDns.ts): the content blocker's
 //! categories and lists, site permissions, apps allowed to open links, zoom levels and Secure DNS.
 
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::{flag, grouped, optional_text, text, texts, without_scheme};
+use super::{
+    grouped, lossy_bool, lossy_string, lossy_strings, lossy_u64, non_empty_opt, parse_array,
+    without_scheme,
+};
 
 /// A filter-list category: its switch's title (none: only in Advanced), and its title in Advanced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,15 +55,23 @@ pub const CATEGORIES: [Category; 6] = [
 pub const MY_FILTERS_ID: &str = "my-filters";
 
 /// A filter list (FilterList).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct FilterList {
+    #[serde(deserialize_with = "lossy_string")]
     pub id: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub title: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub category: String,
+    #[serde(deserialize_with = "lossy_bool")]
     pub enabled: bool,
+    #[serde(deserialize_with = "lossy_bool")]
     pub default_on: bool,
+    #[serde(deserialize_with = "lossy_u64")]
     pub filters: u64,
     /// A list the person added by its address.
+    #[serde(deserialize_with = "non_empty_opt")]
     pub url: Option<String>,
 }
 
@@ -75,8 +87,28 @@ pub struct Blocker {
     pub cosmetic_filters: u64,
 }
 
-fn count(v: &Value, key: &str) -> u64 {
-    v.get(key).and_then(Value::as_f64).unwrap_or(0.).max(0.) as u64
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawBlocker {
+    #[serde(deserialize_with = "lossy_bool")]
+    enabled: bool,
+    #[serde(deserialize_with = "lossy_string")]
+    version: String,
+    lists: Vec<FilterList>,
+    #[serde(deserialize_with = "lossy_strings")]
+    allowed_hosts: Vec<String>,
+    #[serde(deserialize_with = "lossy_strings")]
+    allowed_pages: Vec<String>,
+    stats: RawStats,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawStats {
+    #[serde(deserialize_with = "lossy_u64")]
+    network_filters: u64,
+    #[serde(deserialize_with = "lossy_u64")]
+    cosmetic_filters: u64,
 }
 
 impl Blocker {
@@ -85,33 +117,15 @@ impl Blocker {
         if v.get("error").is_some() || !v.is_object() {
             return None;
         }
-        let lists = v
-            .get("lists")
-            .and_then(Value::as_array)
-            .map(|lists| {
-                lists
-                    .iter()
-                    .map(|l| FilterList {
-                        id: text(l, "id"),
-                        title: text(l, "title"),
-                        category: text(l, "category"),
-                        enabled: flag(l, "enabled"),
-                        default_on: flag(l, "defaultOn"),
-                        filters: count(l, "filters"),
-                        url: optional_text(l, "url"),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let stats = v.get("stats").cloned().unwrap_or(Value::Null);
+        let r: RawBlocker = serde_json::from_value(v.clone()).ok()?;
         Some(Self {
-            enabled: flag(v, "enabled"),
-            version: text(v, "version"),
-            lists,
-            allowed_hosts: texts(v, "allowedHosts"),
-            allowed_pages: texts(v, "allowedPages"),
-            network_filters: count(&stats, "networkFilters"),
-            cosmetic_filters: count(&stats, "cosmeticFilters"),
+            enabled: r.enabled,
+            version: r.version,
+            lists: r.lists,
+            allowed_hosts: r.allowed_hosts,
+            allowed_pages: r.allowed_pages,
+            network_filters: r.stats.network_filters,
+            cosmetic_filters: r.stats.cosmetic_filters,
         })
     }
 
@@ -277,21 +291,28 @@ pub struct SiteSettingRow {
 
 /// The rows of a site's sheet, for the settings the engine has for it (nn_site_settings_get's `settings`).
 pub fn site_setting_rows(settings: &Value) -> Vec<SiteSettingRow> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Raw {
+        #[serde(deserialize_with = "lossy_string")]
+        value: String,
+        #[serde(deserialize_with = "lossy_bool")]
+        is_default: bool,
+    }
     SITE_SETTINGS
         .iter()
         .filter_map(|(kind, title)| {
             let s = settings.get(*kind).filter(|s| s.is_object())?;
-            let value = text(s, "value");
-            let default = flag(s, "isDefault");
+            let r: Raw = serde_json::from_value(s.clone()).unwrap_or_default();
             Some(SiteSettingRow {
                 kind,
                 title,
-                chosen: if default {
+                chosen: if r.is_default {
                     "default".to_owned()
                 } else {
-                    value.clone()
+                    r.value.clone()
                 },
-                description: default.then(|| format!("Default ({value})")),
+                description: r.is_default.then(|| format!("Default ({})", r.value)),
             })
         })
         .collect()
@@ -315,30 +336,22 @@ pub fn cleared_text(answer: &Value) -> String {
 }
 
 /// An app a site may open without asking (ExternalAppAllowance).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct AppAllowance {
+    #[serde(deserialize_with = "lossy_string")]
     pub origin: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub scheme: String,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub app: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub icon: Option<String>,
 }
 
 impl AppAllowance {
     pub fn parse_list(answer: &Value) -> Vec<Self> {
-        answer
-            .get("allowances")
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .map(|a| Self {
-                        origin: text(a, "origin"),
-                        scheme: text(a, "scheme"),
-                        app: optional_text(a, "app"),
-                        icon: optional_text(a, "icon"),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        parse_array(answer, "allowances").unwrap_or_default()
     }
 
     pub fn title(&self) -> &str {
@@ -378,7 +391,13 @@ pub fn zoom_rows(answer: &Value) -> Vec<(String, String)> {
 
 /// The origins with site settings (nn_site_settings_origins).
 pub fn origins(answer: &Value) -> Vec<String> {
-    texts(answer, "origins")
+    answer
+        .get("origins")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 
 // MARK: Secure DNS
@@ -415,12 +434,17 @@ impl SecureDns {
         let m = mode.get("value").and_then(Value::as_str).unwrap_or("");
         Self {
             mode: if matches!(m, "off" | "automatic" | "secure") {
-                m.to_owned()
+                m
             } else {
-                "automatic".to_owned()
-            },
-            templates: text(templates, "value"),
-            managed: flag(mode, "managed") || flag(templates, "managed"),
+                "automatic"
+            }
+            .into(),
+            templates: templates
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into(),
+            managed: mode["managed"] == true || templates["managed"] == true,
         }
     }
 

@@ -5,41 +5,34 @@
 
 use bay_state::Browser;
 use bay_state::store::CHROMIUM;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::PageFacts;
 
 /// What the engine's server does now (CliControlStatus).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct ControlStatus {
     /// "off", "starting", "on" or "external" (started by a debugging switch).
     pub state: String,
+    #[serde(default)]
     pub connections: u64,
+    #[serde(default)]
     pub generation: Option<u64>,
     /// Why it's off when it was asked for.
+    #[serde(default)]
     pub reason: Option<String>,
 }
 
 impl ControlStatus {
     /// None when the engine's payload isn't a status.
     pub fn parse(payload: &Value) -> Option<Self> {
-        let state = payload.get("state")?.as_str()?;
-        if !["off", "starting", "on", "external"].contains(&state) {
+        let mut s: Self = Self::deserialize(payload).ok()?;
+        if !["off", "starting", "on", "external"].contains(&s.state.as_str()) {
             return None;
         }
-        Some(Self {
-            state: state.to_owned(),
-            connections: payload
-                .get("connections")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-            generation: payload.get("generation").and_then(Value::as_u64),
-            reason: payload
-                .get("reason")
-                .and_then(Value::as_str)
-                .filter(|r| !r.is_empty())
-                .map(str::to_owned),
-        })
+        s.reason = s.reason.filter(|r| !r.is_empty());
+        Some(s)
     }
 
     /// An answer to a call: an error is the server off, saying why.

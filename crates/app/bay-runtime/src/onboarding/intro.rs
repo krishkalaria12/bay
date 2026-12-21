@@ -1,14 +1,9 @@
 //! Intro.tsx's cues and interrupted Skip exit, in seconds supplied by the host.
 
-use crate::motion::Spring;
+use crate::motion::{Curve, Spring};
 
 pub const END: f64 = 4.280;
 
-fn cue(time: f64, at: f64, duration: f64) -> f64 {
-    1. - (1. - ((time - at) / duration).clamp(0., 1.)).powi(3)
-}
-
-/// Reanimated's shared values and the styles derived from them.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -23,27 +18,18 @@ pub struct Frame {
 
 /// `skip` is the time and exit value when Skip interrupted the automatic exit.
 pub fn frame(time: f64, skip: Option<(f64, f64)>) -> Frame {
-    let (exit, done) = if let Some((at, from)) = skip {
-        let t = ((time - at) / 0.280).clamp(0., 1.);
-        (
-            from + (1. - from) * (1. - (1. - t).powi(2)),
+    let cue = |at: f64, dur: f64| Curve::OutCubic.eval((time - at) / dur);
+    let (exit, done) = match skip {
+        Some((at, from)) => (
+            from + (1. - from) * Curve::OutQuad.eval((time - at) / 0.280),
             time >= at + 0.280,
-        )
-    } else {
-        let t = ((time - 3.630) / 0.650).clamp(0., 1.);
-        (
-            if t < 0.5 {
-                4. * t.powi(3)
-            } else {
-                1. - (-2. * t + 2.).powi(3) / 2.
-            },
-            time >= END,
-        )
+        ),
+        None => (Curve::InOutCubic.eval((time - 3.630) / 0.650), time >= END),
     };
     Frame {
         icon: Spring::tension(50., 7.).progress((time - 0.250).max(0.)),
-        letters: std::array::from_fn(|i| cue(time, 1.150 + i as f64 * 0.055, 0.520)),
-        tagline: cue(time, 1.930, 0.600),
+        letters: std::array::from_fn(|i| cue(1.150 + i as f64 * 0.055, 0.520)),
+        tagline: cue(1.930, 0.600),
         exit,
         opacity: (1. - (exit - 0.6) / 0.4).clamp(0., 1.),
         zoom: 1. + exit * 0.08,

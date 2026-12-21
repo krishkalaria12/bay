@@ -32,37 +32,7 @@ static DESCRIPTION_AFTER: LazyLock<Regex> = LazyLock::new(|| {
 static PARAGRAPH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<p[^>]*>(.*?)</p>").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
-static ENTITY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)&(#x[0-9a-f]+|#\d+|[a-z]+);").unwrap());
 static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
-
-fn decode_entities(text: &str) -> String {
-    ENTITY
-        .replace_all(text, |c: &regex::Captures| {
-            let code = &c[1];
-            let named = match code.to_lowercase().as_str() {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "nbsp" => Some(' '),
-                _ => None,
-            };
-            let numeric = || {
-                let digits = code.strip_prefix('#')?;
-                let n = match digits.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                    None => digits.parse().ok()?,
-                };
-                char::from_u32(n).filter(|_| n > 0)
-            };
-            named
-                .or_else(numeric)
-                .map_or_else(|| c[0].to_owned(), String::from)
-        })
-        .into_owned()
-}
 
 /// The summary of a page: its title, its description and its first paragraph (summarise).
 pub fn summarise(html: &str) -> String {
@@ -78,10 +48,9 @@ pub fn summarise(html: &str) -> String {
         .flatten()
         .filter(|p| !p.is_empty())
         .collect();
-    let text = SPACE
-        .replace_all(&decode_entities(&parts.join(" — ")), " ")
-        .trim()
-        .to_owned();
+    let joined = parts.join(" — ").replace("&#0;", "\0");
+    let decoded = html_escape::decode_html_entities(&joined).replace('\0', "&#0;");
+    let text = SPACE.replace_all(&decoded, " ").trim().to_owned();
     if text.is_empty() {
         NO_SUMMARY.into()
     } else {

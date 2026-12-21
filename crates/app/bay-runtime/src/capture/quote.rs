@@ -1,12 +1,9 @@
-//! Quote cards (site/selection.ts shareSelectionQuote, QuoteCard.swift): the selected text on a card in its space's
-//! colours with the page's title and host, rendered locally at 2× and copied together with a link to the passage.
+//! Quote cards: selected text rendered on a gradient card with a text-fragment link.
 
 use super::fragment::{SelectionContext, choose_text_fragment, with_text_fragment};
 
-/// The most characters a card holds.
 pub const QUOTE_MAX_CHARS: usize = 4000;
 
-/// Reads the selection and the text round it in the page (SELECTION_CONTEXT): `null` without one.
 pub const SELECTION_CONTEXT: &str = r#"(() => {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return post("result", "null");
@@ -30,19 +27,15 @@ pub const SELECTION_CONTEXT: &str = r#"(() => {
   }));
 })()"#;
 
-/// A card to render (QuoteCard).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuoteCard {
     pub text: String,
     pub title: String,
-    /// The page with a text fragment to the passage.
     pub url: String,
-    /// The backdrop's colours, as "#RRGGBB" or "#RRGGBBAA".
     pub colors: Vec<String>,
     pub dark: bool,
 }
 
-/// Why a selection can't go on a card, as its toast says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuoteProblem {
     NoSelection,
@@ -58,14 +51,11 @@ impl QuoteProblem {
     }
 }
 
-/// A backdrop colour the card can draw: "#RRGGBB" or "#RRGGBBAA".
 fn hex_color(c: &str) -> bool {
     c.strip_prefix('#')
         .is_some_and(|h| matches!(h.len(), 6 | 8) && h.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// The card for a page's selection (shareSelectionQuote): its trimmed text and a link that finds it; `page_url` is the
-/// tab's address, cleaned of trackers before the fragment goes on.
 pub fn quote_card(
     context: &SelectionContext,
     page_url: &str,
@@ -78,11 +68,10 @@ pub fn quote_card(
         return Err(QuoteProblem::TooLong);
     }
     let fragment = choose_text_fragment(context).ok_or(QuoteProblem::NoSelection)?;
-    let url = with_text_fragment(&bay_core::input::clean::clean_url(page_url), &fragment);
     let card = QuoteCard {
         text: text.to_owned(),
         title: if title.is_empty() { page_url } else { title }.to_owned(),
-        url,
+        url: with_text_fragment(&bay_core::input::clean::clean_url(page_url), &fragment),
         colors: colors
             .iter()
             .filter(|c| hex_color(c))
@@ -91,18 +80,14 @@ pub fn quote_card(
             .collect(),
         dark,
     };
-    if renderable(&card) {
-        Ok(card)
-    } else {
-        Err(QuoteProblem::NoSelection)
-    }
+    renderable(&card)
+        .then_some(card)
+        .ok_or(QuoteProblem::NoSelection)
 }
 
-/// What the renderer takes (renderQuoteCard's checks): some text, no more than the most, from a web page with a host.
 pub fn renderable(card: &QuoteCard) -> bool {
     let n = card.text.trim().chars().count();
-    n > 0
-        && n <= QUOTE_MAX_CHARS
+    (1..=QUOTE_MAX_CHARS).contains(&n)
         && url::Url::parse(&card.url).is_ok_and(|u| {
             matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty())
         })
@@ -112,68 +97,77 @@ pub fn renderable(card: &QuoteCard) -> bool {
 mod tests {
     use super::*;
 
-    fn card(text: &str, url: &str) -> QuoteCard {
-        QuoteCard {
-            text: text.into(),
-            title: "Source title".into(),
-            url: url.into(),
+    #[test]
+    fn quote_card_validation_and_creation() {
+        let mk = |t: &str, u: &str| QuoteCard {
+            text: t.into(),
+            title: "T".into(),
+            url: u.into(),
             colors: vec!["#31587a".into()],
             dark: false,
-        }
-    }
-
-    #[test]
-    fn quote_cards_reject_empty_oversized_and_non_web_sources() {
+        };
         let ok = "https://example.test/page#:~:text=Selected";
-        assert!(renderable(&card("Selected passage", ok)));
-        assert!(!renderable(&card("  ", ok)));
-        assert!(!renderable(&card(&"x".repeat(4001), ok)));
+        assert!(
+            renderable(&mk("Selected", ok))
+                && !renderable(&mk("  ", ok))
+                && !renderable(&mk(&"x".repeat(4001), ok))
+        );
         for url in ["file:///tmp/secret", "javascript:alert(1)", "https://"] {
-            assert!(!renderable(&card("Selected passage", url)), "{url}");
+            assert!(!renderable(&mk("Selected", url)));
         }
-    }
 
-    #[test]
-    fn a_selection_becomes_a_card_with_a_link_to_the_passage() {
         let c = SelectionContext {
             selected: " Selected passage ".into(),
             before: "A ".into(),
             after: " here".into(),
             page_text: "A Selected passage here".into(),
         };
-        let colors = vec!["#31587a".to_owned(), "invalid CSS".to_owned()];
         let made = quote_card(
             &c,
             "https://example.test/page?utm_source=x",
             "",
-            &colors,
+            &["#31587a".into(), "bad".into()],
             true,
         )
-        .expect("a card");
-        assert_eq!(made.text, "Selected passage");
+        .unwrap();
         assert_eq!(
-            made.url,
-            "https://example.test/page#:~:text=Selected%20passage"
+            (
+                made.text.as_str(),
+                made.url.as_str(),
+                made.title.as_str(),
+                made.colors.as_slice()
+            ),
+            (
+                "Selected passage",
+                "https://example.test/page#:~:text=Selected%20passage",
+                "https://example.test/page?utm_source=x",
+                &["#31587a".to_string()][..]
+            )
         );
         assert_eq!(
-            made.title, "https://example.test/page?utm_source=x",
-            "untitled pages use their address"
-        );
-        assert_eq!(made.colors, ["#31587a"]);
-        let long = SelectionContext {
-            selected: "x".repeat(4001),
-            ..c.clone()
-        };
-        assert_eq!(
-            quote_card(&long, "https://example.test", "T", &[], false),
+            quote_card(
+                &SelectionContext {
+                    selected: "x".repeat(4001),
+                    ..c.clone()
+                },
+                "https://example.test",
+                "T",
+                &[],
+                false
+            ),
             Err(QuoteProblem::TooLong)
         );
-        let none = SelectionContext {
-            selected: " ".into(),
-            ..c
-        };
         assert_eq!(
-            quote_card(&none, "https://example.test", "T", &[], false),
+            quote_card(
+                &SelectionContext {
+                    selected: " ".into(),
+                    ..c
+                },
+                "https://example.test",
+                "T",
+                &[],
+                false
+            ),
             Err(QuoteProblem::NoSelection)
         );
     }

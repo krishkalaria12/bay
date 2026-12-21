@@ -6,8 +6,12 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Instant;
 
+use bay_core::js::encode_uri_component;
 use bay_state::model::Tab;
+use quick_xml::Reader;
+use quick_xml::events::Event;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 /// The sites with a preview.
@@ -130,11 +134,9 @@ impl PreviewCache {
                 pending: false,
             };
         }
-        if entry.pending {
-            return false;
-        }
+        let fresh = !entry.pending;
         entry.pending = true;
-        true
+        fresh
     }
 
     /// A stale completion cannot publish an answer or clear a newer document's request.
@@ -251,25 +253,10 @@ pub fn gmail_feed_url(account: u32) -> String {
 }
 
 fn github_search(query: &str) -> String {
-    let mut encoded = String::new();
-    for b in query.bytes() {
-        match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => encoded.push(b as char),
-            _ => encoded.push_str(&format!("%{b:02X}")),
-        }
-    }
-    format!("https://github.com/search?type=pullrequests&q={encoded}")
+    format!(
+        "https://github.com/search?type=pullrequests&q={}",
+        encode_uri_component(query)
+    )
 }
 
 /// GitHub's search, as JSON (what its own page asks for): the pull requests you opened, and those waiting on your
@@ -319,22 +306,28 @@ pub enum Fetched {
     Error,
 }
 
-fn fetched_of(v: &Value) -> Fetched {
-    if v.get("error").is_some() {
-        return Fetched::Error;
-    }
-    Fetched::Answer {
-        status: v.get("status").and_then(Value::as_u64).unwrap_or(0),
-        url: v
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        body: v
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+#[derive(Deserialize)]
+struct RawFetched {
+    error: Option<Value>,
+    #[serde(default)]
+    status: u64,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    body: String,
+}
+
+impl From<RawFetched> for Fetched {
+    fn from(r: RawFetched) -> Self {
+        if r.error.is_some() {
+            Self::Error
+        } else {
+            Self::Answer {
+                status: r.status,
+                url: r.url,
+                body: r.body,
+            }
+        }
     }
 }
 
@@ -351,45 +344,13 @@ pub fn signed_out(f: &Fetched) -> bool {
     if *status == 401 || *status == 403 || SIGN_IN_URL.is_match(url) {
         return true;
     }
-    search_route(body).is_some_and(|r| r.get("logged_in") == Some(&Value::Bool(false)))
+    search_route(body).is_some_and(|r| r.logged_in == Some(false))
 }
 
 // MARK: Gmail
 
 fn decode(s: &str) -> String {
-    static ENTITY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"&(#[xX][0-9a-fA-F]+|#\d+|\w+);").expect("pattern"));
-    ENTITY
-        .replace_all(s, |c: &regex::Captures| {
-            let e = &c[1];
-            let code = if let Some(hex) = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")) {
-                u32::from_str_radix(hex, 16).ok()
-            } else if let Some(dec) = e.strip_prefix('#') {
-                dec.parse().ok()
-            } else {
-                None
-            };
-            if let Some(ch) = code.and_then(char::from_u32) {
-                return ch.to_string();
-            }
-            match e.to_lowercase().as_str() {
-                "amp" => "&".into(),
-                "lt" => "<".into(),
-                "gt" => ">".into(),
-                "quot" => "\"".into(),
-                "apos" => "'".into(),
-                _ => c[0].to_owned(),
-            }
-        })
-        .into_owned()
-}
-
-fn tag(xml: &str, name: &str) -> String {
-    let pattern =
-        Regex::new(&format!(r"<{name}(?:\s[^>]*)?>([\s\S]*?)</{name}>")).expect("pattern");
-    pattern
-        .captures(xml)
-        .map_or_else(String::new, |c| decode(c[1].trim()))
+    html_escape::decode_html_entities(s).into_owned()
 }
 
 fn parse_time(text: &str) -> f64 {
@@ -400,57 +361,105 @@ fn parse_time(text: &str) -> f64 {
 
 /// Gmail's unread feed (Atom 0.3): how many are unread, and the newest ones. None when it isn't that feed.
 pub fn parse_gmail_feed(xml: &str) -> Option<GmailData> {
-    static FEED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<feed[\s>]").expect("pattern"));
-    static ENTRY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"<entry>([\s\S]*?)</entry>").expect("pattern"));
-    static HREF: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"<link[^>]*href="([^"]+)""#).expect("pattern"));
-    if !FEED.is_match(xml) || !xml.contains("<fullcount>") {
-        return None;
-    }
-    let mails: Vec<Mail> = ENTRY
-        .captures_iter(xml)
-        .map(|c| {
-            let entry = &c[1];
-            let author = tag(entry, "author");
-            let issued = tag(entry, "issued");
-            let from = tag(&author, "name");
-            Mail {
-                subject: tag(entry, "title"),
-                from: if from.is_empty() {
-                    tag(&author, "email")
-                } else {
-                    from
-                },
-                snippet: tag(entry, "summary"),
-                url: HREF
-                    .captures(entry)
-                    .map_or_else(String::new, |h| decode(&h[1])),
-                at: parse_time(&if issued.is_empty() {
-                    tag(entry, "modified")
-                } else {
-                    issued
-                }),
+    let mut reader = Reader::from_str(xml);
+    let (mut is_feed, mut saw_count, mut fullcount) = (false, false, 0u64);
+    let (mut mails, mut cur, mut tag) =
+        (Vec::new(), None::<HashMap<String, String>>, String::new());
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                tag = e.name().as_ref().to_owned();
+                match tag.as_str() {
+                    "feed" => is_feed = true,
+                    "fullcount" => saw_count = true,
+                    "entry" => cur = Some(HashMap::new()),
+                    _ => {}
+                }
             }
-        })
-        .collect();
-    let unread = tag(xml, "fullcount")
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
-        .unwrap_or(mails.len() as u64);
-    Some(GmailData { unread, mails })
+            Ok(Event::Empty(e)) if e.name().as_ref() == "link" => {
+                if let Some(m) = cur.as_mut()
+                    && !m.contains_key("url")
+                    && let Some(h) = e.attributes().flatten().find(|a| a.key.as_ref() == "href")
+                {
+                    m.insert("url".into(), decode(&h.value));
+                }
+            }
+            Ok(Event::Text(e)) => {
+                if cur.is_none() && tag == "fullcount" {
+                    fullcount = e.trim().parse().unwrap_or(0);
+                } else if let Some(m) = cur.as_mut() {
+                    m.entry(tag.clone()).or_default().push_str(e.as_ref());
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(m) = cur.as_mut() {
+                    m.entry(tag.clone())
+                        .or_default()
+                        .push_str(&decode(&format!("&{};", e.as_ref())));
+                }
+            }
+            Ok(Event::End(e)) => {
+                if e.name().as_ref() == "entry"
+                    && let Some(mut m) = cur.take()
+                {
+                    let mut take = |k: &str| m.remove(k).unwrap_or_default().trim().to_owned();
+                    let (name, email, issued, modified) = (
+                        take("name"),
+                        take("email"),
+                        take("issued"),
+                        take("modified"),
+                    );
+                    mails.push(Mail {
+                        subject: take("title"),
+                        from: if name.is_empty() { email } else { name },
+                        snippet: take("summary"),
+                        url: take("url"),
+                        at: parse_time(if issued.is_empty() {
+                            &modified
+                        } else {
+                            &issued
+                        }),
+                    });
+                }
+                tag.clear();
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => return None,
+            _ => {}
+        }
+    }
+    (is_feed && saw_count).then_some(GmailData {
+        unread: if fullcount > 0 {
+            fullcount
+        } else {
+            mails.len() as u64
+        },
+        mails,
+    })
 }
 
 // MARK: GitHub
 
-/// GitHub's search JSON: its route, or None when the body isn't that.
-fn search_route(body: &str) -> Option<Map<String, Value>> {
+#[derive(Deserialize)]
+struct GhRoute {
+    logged_in: Option<bool>,
+    results: Option<Vec<GhItem>>,
+}
+#[derive(Deserialize)]
+struct GhItem {
+    number: u64,
+    repo: Value,
+    hl_title: Option<String>,
+    title: Option<String>,
+    #[serde(default)]
+    created: String,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+fn search_route(body: &str) -> Option<GhRoute> {
     let v: Value = serde_json::from_str(body).ok()?;
-    v.get("payload")?
-        .get("blackbirdSearchRoute")?
-        .as_object()
-        .cloned()
+    serde_json::from_value(v.pointer("/payload/blackbirdSearchRoute")?.clone()).ok()
 }
 
 /// GitHub names the review state differently across its pages (reviewDecision, reviewState…): any of them will do.
@@ -458,50 +467,35 @@ fn review_of(item: &Map<String, Value>) -> Option<Review> {
     item.iter()
         .filter(|(k, _)| k.to_lowercase().contains("review"))
         .filter_map(|(_, v)| v.as_str())
-        .find_map(|v| {
-            let v = v.to_uppercase();
-            if v.contains("APPROVED") {
-                Some(Review::Approved)
-            } else if v.contains("CHANGES_REQUESTED") {
-                Some(Review::Changes)
-            } else if v.contains("REVIEW_REQUIRED") {
-                Some(Review::Required)
-            } else {
-                None
-            }
+        .find_map(|v| match v.to_uppercase().as_str() {
+            s if s.contains("APPROVED") => Some(Review::Approved),
+            s if s.contains("CHANGES_REQUESTED") => Some(Review::Changes),
+            s if s.contains("REVIEW_REQUIRED") => Some(Review::Required),
+            _ => None,
         })
 }
 
 /// GitHub's pull request search (JSON): its pull requests, newest first (empty for none). None when it isn't that.
 pub fn parse_github_pulls(body: &str) -> Option<Vec<Pull>> {
     static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("pattern"));
-    let route = search_route(body)?;
-    let results = route.get("results")?.as_array()?;
-    let mut pulls: Vec<Pull> = results
-        .iter()
+    let mut pulls: Vec<Pull> = search_route(body)?
+        .results?
+        .into_iter()
         .filter_map(|item| {
-            let item = item.as_object()?;
-            let number = item.get("number")?.as_u64()?;
-            let repository = item.get("repo")?.get("repository")?;
-            let owner = repository.get("owner_login")?.as_str()?;
-            let name = repository.get("name")?.as_str()?;
-            let repo = format!("{owner}/{name}");
-            let raw = item
-                .get("hl_title")
-                .or_else(|| item.get("title"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let r = item.repo.get("repository")?;
+            let repo = format!(
+                "{}/{}",
+                r.get("owner_login")?.as_str()?,
+                r.get("name")?.as_str()?
+            );
+            let raw = item.hl_title.or(item.title).unwrap_or_default();
             Some(Pull {
-                title: decode(&TAGS.replace_all(raw, "")),
-                url: format!("https://github.com/{repo}/pull/{number}"),
+                title: decode(&TAGS.replace_all(&raw, "")),
+                url: format!("https://github.com/{repo}/pull/{}", item.number),
                 repo,
-                number,
-                at: parse_time(
-                    item.get("created")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                ),
-                review: review_of(item),
+                number: item.number,
+                at: parse_time(&item.created),
+                review: review_of(&item.extra),
             })
         })
         .collect();
@@ -512,8 +506,8 @@ pub fn parse_github_pulls(body: &str) -> Option<Vec<Pull>> {
 /// What the page's answer (the fetch script's JSON list, or None when it didn't answer) comes to.
 pub fn interpret(site: PreviewSite, answer: Option<&str>) -> SitePreview {
     let all: Vec<Fetched> = answer
-        .and_then(|a| serde_json::from_str::<Value>(a).ok())
-        .and_then(|v| v.as_array().map(|a| a.iter().map(fetched_of).collect()))
+        .and_then(|a| serde_json::from_str::<Vec<RawFetched>>(a).ok())
+        .map(|v| v.into_iter().map(Fetched::from).collect())
         .unwrap_or_default();
     if all.is_empty() {
         return SitePreview::Unreadable;

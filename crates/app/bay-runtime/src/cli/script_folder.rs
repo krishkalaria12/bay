@@ -11,7 +11,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde::Deserialize;
 
 use super::scripts::{Folder, FolderState};
 
@@ -22,39 +22,66 @@ const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// Generations past this aren't whole numbers in the bay command's own (JavaScript's) terms.
 const MAX_GENERATION: u64 = (1 << 53) - 1;
 
-const TOP_KEYS: [&str; 5] = [
-    "manifest_version",
-    "name",
-    "version",
-    "description",
-    "content_scripts",
-];
-const ENTRY_KEYS: [&str; 11] = [
-    "matches",
-    "exclude_matches",
-    "include_globs",
-    "exclude_globs",
-    "js",
-    "css",
-    "run_at",
-    "all_frames",
-    "world",
-    "match_about_blank",
-    "match_origin_as_fallback",
-];
-const LIST_KEYS: [&str; 6] = [
-    "matches",
-    "exclude_matches",
-    "include_globs",
-    "exclude_globs",
-    "js",
-    "css",
-];
-const FLAG_KEYS: [&str; 3] = [
-    "all_frames",
-    "match_about_blank",
-    "match_origin_as_fallback",
-];
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    manifest_version: u64,
+    #[allow(dead_code)]
+    name: String,
+    #[allow(dead_code)]
+    version: String,
+    #[allow(dead_code)]
+    description: Option<String>,
+    content_scripts: Vec<ContentScript>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContentScript {
+    #[serde(default)]
+    #[allow(dead_code)]
+    matches: Vec<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    exclude_matches: Vec<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    include_globs: Vec<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    exclude_globs: Vec<String>,
+    #[serde(default)]
+    js: Vec<String>,
+    #[serde(default)]
+    css: Vec<String>,
+    #[allow(dead_code)]
+    run_at: Option<RunAt>,
+    #[allow(dead_code)]
+    all_frames: Option<bool>,
+    #[allow(dead_code)]
+    world: Option<World>,
+    #[allow(dead_code)]
+    match_about_blank: Option<bool>,
+    #[allow(dead_code)]
+    match_origin_as_fallback: Option<bool>,
+}
+
+#[derive(Deserialize)]
+enum RunAt {
+    #[serde(rename = "document_start")]
+    Start,
+    #[serde(rename = "document_end")]
+    End,
+    #[serde(rename = "document_idle")]
+    Idle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum World {
+    Isolated,
+    Main,
+}
 
 /// The data folder's Scripts.
 #[derive(Clone, Debug)]
@@ -280,16 +307,6 @@ fn plain_file(path: &Path) -> Option<Metadata> {
     fs::symlink_metadata(path).ok().filter(Metadata::is_file)
 }
 
-fn extra<'a>(object: &'a Map<String, Value>, allowed: &[&str]) -> Option<&'a str> {
-    let mut extra: Vec<&str> = object
-        .keys()
-        .map(String::as_str)
-        .filter(|k| !allowed.contains(k))
-        .collect();
-    extra.sort_unstable();
-    extra.first().copied()
-}
-
 /// Why the extension can't be loaded: anything but content scripts and their own files.
 fn validate(extension: &Path) -> Result<(), String> {
     let path = extension.join("manifest.json");
@@ -297,102 +314,31 @@ fn validate(extension: &Path) -> Result<(), String> {
     if meta.len() > MANIFEST_LIMIT {
         return Err("manifest.json is too large".to_owned());
     }
-    let manifest: Value = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let manifest = manifest
-        .as_object()
-        .ok_or("manifest.json isn't a JSON object")?;
-    if let Some(key) = extra(manifest, &TOP_KEYS) {
-        return Err(format!("manifest.json may not contain \"{key}\""));
-    }
-    if manifest.get("manifest_version").and_then(Value::as_f64) != Some(3.) {
+    let bytes = fs::read(&path).map_err(|_| "manifest.json is missing or isn't a plain file")?;
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|e| format!("manifest.json is invalid: {e}"))?;
+    if manifest.manifest_version != 3 {
         return Err("manifest_version must be 3".to_owned());
     }
-    for key in ["name", "version"] {
-        if !manifest.get(key).is_some_and(Value::is_string) {
-            return Err(format!("{key} must be a string"));
-        }
-    }
-    if manifest.get("description").is_some_and(|d| !d.is_string()) {
-        return Err("description must be a string".to_owned());
-    }
-    let entries = manifest
-        .get("content_scripts")
-        .and_then(Value::as_array)
-        .ok_or("content_scripts must be a list")?;
-    if entries.is_empty() || entries.len() > 256 {
+    if manifest.content_scripts.is_empty() || manifest.content_scripts.len() > 256 {
         return Err("content_scripts must have between 1 and 256 entries".to_owned());
     }
     let mut files = BTreeSet::new();
-    for (index, entry) in entries.iter().enumerate() {
-        check_entry(
-            entry,
-            &format!("content_scripts[{index}]"),
-            extension,
-            &mut files,
-        )?;
+    for (index, entry) in manifest.content_scripts.iter().enumerate() {
+        for (key, list) in [("js", &entry.js), ("css", &entry.css)] {
+            if list.len() > 256 {
+                return Err(format!(
+                    "content_scripts[{index}].{key} lists too many files"
+                ));
+            }
+            for file in list {
+                files.insert(file.clone());
+                check_file(file, extension, &format!("content_scripts[{index}].{key}"))?;
+            }
+        }
     }
     if files.len() > 512 {
         return Err("content_scripts names too many files".to_owned());
-    }
-    Ok(())
-}
-
-fn check_entry(
-    entry: &Value,
-    at: &str,
-    extension: &Path,
-    files: &mut BTreeSet<String>,
-) -> Result<(), String> {
-    let entry = entry
-        .as_object()
-        .ok_or_else(|| format!("{at} must be an object"))?;
-    if let Some(key) = extra(entry, &ENTRY_KEYS) {
-        return Err(format!("{at} may not contain \"{key}\""));
-    }
-    for key in LIST_KEYS {
-        let strings = |v: &Value| v.as_array().is_some_and(|l| l.iter().all(Value::is_string));
-        if entry.get(key).is_some_and(|v| !strings(v)) {
-            return Err(format!("{at}.{key} must be a list of strings"));
-        }
-    }
-    for key in FLAG_KEYS {
-        if entry.get(key).is_some_and(|v| !v.is_boolean()) {
-            return Err(format!("{at}.{key} must be true or false"));
-        }
-    }
-    let one_of = |key: &str, values: &[&str]| {
-        entry
-            .get(key)
-            .is_none_or(|v| v.as_str().is_some_and(|v| values.contains(&v)))
-    };
-    if !one_of(
-        "run_at",
-        &["document_start", "document_end", "document_idle"],
-    ) {
-        return Err(format!(
-            "{at}.run_at must be document_start, document_end or document_idle"
-        ));
-    }
-    if !one_of("world", &["ISOLATED", "MAIN"]) {
-        return Err(format!("{at}.world must be ISOLATED or MAIN"));
-    }
-    for key in ["js", "css"] {
-        let list = entry.get(key).and_then(Value::as_array);
-        let list: Vec<&str> = list
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        if list.len() > 256 {
-            return Err(format!("{at}.{key} lists too many files"));
-        }
-        for file in list {
-            files.insert(file.to_owned());
-            check_file(file, extension, &format!("{at}.{key}"))?;
-        }
     }
     Ok(())
 }
@@ -431,7 +377,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -526,32 +472,24 @@ mod tests {
         };
         for key in ["permissions", "host_permissions", "background", "key"] {
             let said = with(&|m| m[key] = json!(["cookies"]));
-            assert_eq!(said, format!("manifest.json may not contain \"{key}\""));
+            assert!(
+                said.contains("unknown field") && said.contains(key),
+                "{said}"
+            );
         }
-        assert_eq!(
-            with(&|m| m["manifest_version"] = json!(true)),
-            "manifest_version must be 3"
-        );
+        assert!(with(&|m| m["manifest_version"] = json!(true)).contains("invalid"));
         assert_eq!(
             with(&|m| m["content_scripts"] = json!([])),
             "content_scripts must have between 1 and 256 entries"
         );
-        assert_eq!(
-            with(&|m| m["content_scripts"][0]["all_frames"] = json!(1)),
-            "content_scripts[0].all_frames must be true or false"
+        assert!(with(&|m| m["content_scripts"][0]["all_frames"] = json!(1)).contains("invalid"));
+        assert!(
+            with(&|m| m["content_scripts"][0]["world"] = json!("USER_SCRIPT")).contains("invalid")
         );
-        assert_eq!(
-            with(&|m| m["content_scripts"][0]["world"] = json!("USER_SCRIPT")),
-            "content_scripts[0].world must be ISOLATED or MAIN"
+        assert!(
+            with(&|m| m["content_scripts"][0]["matches"] = json!("<all_urls>")).contains("invalid")
         );
-        assert_eq!(
-            with(&|m| m["content_scripts"][0]["matches"] = json!("<all_urls>")),
-            "content_scripts[0].matches must be a list of strings"
-        );
-        assert_eq!(
-            with(&|m| m["content_scripts"][0]["run_at"] = json!("now")),
-            "content_scripts[0].run_at must be document_start, document_end or document_idle"
-        );
+        assert!(with(&|m| m["content_scripts"][0]["run_at"] = json!("now")).contains("invalid"));
         for file in [
             "",
             "/etc/passwd",

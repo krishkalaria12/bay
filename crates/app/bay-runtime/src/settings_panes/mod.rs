@@ -13,33 +13,25 @@ pub mod spaces;
 pub mod sync;
 pub mod toggle;
 
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 /// The first letter of a web address's host, upper-cased, `www.` left out (primitives.tsx hostInitial): what a site's
 /// icon shows before its page's is known. None for an IP address or no web host.
 pub fn host_initial(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    if !matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "http" | "https" | "ftp"
-    ) {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https" | "ftp") {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit('@')
-        .next()?
-        .split(':')
-        .next()?
-        .to_lowercase();
-    if host.is_empty()
-        || host.starts_with('[')
-        || host.chars().all(|c| c.is_ascii_digit() || c == '.')
-    {
-        return None;
-    }
-    let shown = host.strip_prefix("www.").unwrap_or(&host);
-    shown.chars().next().map(|c| c.to_uppercase().collect())
+    let host = match parsed.host()? {
+        url::Host::Domain(h) => h.to_lowercase(),
+        url::Host::Ipv4(_) | url::Host::Ipv6(_) => return None,
+    };
+    host.strip_prefix("www.")
+        .unwrap_or(&host)
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
 }
 
 static LOCAL_GROUPING: std::sync::OnceLock<fn(u64) -> Option<String>> = std::sync::OnceLock::new();
@@ -83,31 +75,47 @@ pub fn without_scheme(origin: &str) -> &str {
         .unwrap_or(origin)
 }
 
-pub(crate) fn text(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
+pub(crate) fn non_empty_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty()))
+}
+
+pub(crate) fn lossy_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(String::deserialize(d).unwrap_or_default())
+}
+
+pub(crate) fn lossy_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(bool::deserialize(d).unwrap_or(false))
+}
+
+pub(crate) fn lossy_strings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Vec::<Value>::deserialize(d)
         .unwrap_or_default()
-        .to_owned()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect())
 }
 
-pub(crate) fn optional_text(v: &Value, key: &str) -> Option<String> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+pub(crate) fn lossy_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(Value::deserialize(d)
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.)
+        .max(0.) as u64)
 }
 
-pub(crate) fn flag(v: &Value, key: &str) -> bool {
-    v.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-pub(crate) fn texts(v: &Value, key: &str) -> Vec<String> {
-    v.get(key)
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|s| s.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+pub(crate) fn parse_array<T: serde::de::DeserializeOwned + Default>(
+    v: &Value,
+    key: &str,
+) -> Option<Vec<T>> {
+    Some(
+        v.get(key)?
+            .as_array()?
+            .iter()
+            .filter(|e| e.is_object())
+            .map(|e| serde_json::from_value(e.clone()).unwrap_or_default())
+            .collect(),
+    )
 }

@@ -1,11 +1,4 @@
-//! Capture, as Arc's: a selection put into the page picks a block or an area, the
-//! engine takes its picture, and the picture shows over the page with its actions (copy, Library, Easel, Downloads,
-//! Mark Up, Retake). Capture Full Page saves the whole page to Downloads; Capture in Portrait frames the page on its
-//! space's colours. Quote cards put selected text on a card image.
-//!
-//! This module holds the decisions: where a capture shows and its bar (regionGeometry.ts), its file name, the
-//! capture's job state (service.ts), the selection's script (captureScript.ts), Portrait's frame, quote cards and their
-//! text-fragment links, and Mark Up's marks. The app runs the engine and the Mac.
+//! Capture: region placement, filenames, job state, selection script, Portrait, quote cards, and Mark Up.
 
 pub mod fragment;
 pub mod markup;
@@ -16,7 +9,6 @@ pub mod session;
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
-/// Metadata retained with a Library capture. Clip coordinates prefer the document origin over the viewport.
 pub fn library_source(
     url: &str,
     title: &str,
@@ -43,15 +35,12 @@ pub fn library_source(
     })
 }
 
-/// The space kept round a capture over its page, and its bar of actions (constants.ts).
 pub const CAPTURE_MARGIN: f64 = 16.;
 pub const CAPTURE_BAR_HEIGHT: f64 = 40.;
 pub const CAPTURE_BAR_GAP: f64 = 10.;
-/// Below this pane width the bar's buttons drop their titles; below the second, the picture's size goes.
 pub const COMPACT_BAR_BELOW: f64 = 740.;
 pub const SIZE_HIDDEN_BELOW: f64 = 480.;
 
-/// A rectangle in points from the pane's top-left.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     pub x: f64,
@@ -60,7 +49,6 @@ pub struct Frame {
     pub height: f64,
 }
 
-/// Where a capture shows over its page, and its bar (CapturePlacement).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub image: Frame,
@@ -68,52 +56,30 @@ pub struct Placement {
     pub bar_above: bool,
 }
 
-/// `Math.max(min, Math.min(max, v))`: `min` wins when the range is empty.
 fn clamp(v: f64, min: f64, max: f64) -> f64 {
     min.max(max.min(v))
 }
 
-/// Where a capture shows (placeCapture): lifted from where it was taken (`from`, in the pane's points), kept inside the
-/// pane with room for the bar below it (else above), and scaled down about its centre only when it can't fit.
-pub fn place_capture(from: Frame, pane: (f64, f64)) -> Placement {
-    let (pane_width, pane_height) = pane;
+pub fn place_capture(from: Frame, (pw, ph): (f64, f64)) -> Placement {
     let room = CAPTURE_BAR_HEIGHT + CAPTURE_BAR_GAP;
-    let max_width = 40_f64.max(pane_width - CAPTURE_MARGIN * 2.);
-    let max_height = 40_f64.max(pane_height - CAPTURE_MARGIN * 2. - room);
+    let max_w = 40_f64.max(pw - CAPTURE_MARGIN * 2.);
+    let max_h = 40_f64.max(ph - CAPTURE_MARGIN * 2. - room);
     let scale = 1_f64
-        .min(max_width / from.width.max(1.))
-        .min(max_height / from.height.max(1.));
+        .min(max_w / from.width.max(1.))
+        .min(max_h / from.height.max(1.));
     let (width, height) = (from.width * scale, from.height * scale);
     let x = clamp(
         from.x + (from.width - width) / 2.,
         CAPTURE_MARGIN,
-        pane_width - CAPTURE_MARGIN - width,
+        pw - CAPTURE_MARGIN - width,
     );
-    let mut y = from.y + (from.height - height) / 2.;
-    let below = y + height + room <= pane_height - CAPTURE_MARGIN;
-    let above = y - room >= CAPTURE_MARGIN;
-    if !below && above {
-        y = clamp(
-            y,
-            CAPTURE_MARGIN + room,
-            pane_height - CAPTURE_MARGIN - height,
-        );
-        return Placement {
-            image: Frame {
-                x,
-                y,
-                width,
-                height,
-            },
-            bar_top: y - room,
-            bar_above: true,
-        };
-    }
-    y = clamp(
-        y,
-        CAPTURE_MARGIN,
-        pane_height - CAPTURE_MARGIN - room - height,
-    );
+    let y0 = from.y + (from.height - height) / 2.;
+    let bar_above = y0 + height + room > ph - CAPTURE_MARGIN && y0 - room >= CAPTURE_MARGIN;
+    let y = if bar_above {
+        clamp(y0, CAPTURE_MARGIN + room, ph - CAPTURE_MARGIN - height)
+    } else {
+        clamp(y0, CAPTURE_MARGIN, ph - CAPTURE_MARGIN - room - height)
+    };
     Placement {
         image: Frame {
             x,
@@ -121,27 +87,29 @@ pub fn place_capture(from: Frame, pane: (f64, f64)) -> Placement {
             width,
             height,
         },
-        bar_top: y + height + CAPTURE_BAR_GAP,
-        bar_above: false,
+        bar_top: if bar_above {
+            y - room
+        } else {
+            y + height + CAPTURE_BAR_GAP
+        },
+        bar_above,
     }
 }
 
-/// Where the capture was on the page, in the pane's points (CaptureLayer's sourceBox); the whole pane for a capture of
-/// what it shows. A marked-up capture keeps its size; its aspect is the image's.
 pub fn source_box(
     area: Option<&session::CaptureArea>,
     image: &session::CapturedImage,
-    pane: (f64, f64),
+    (pw, ph): (f64, f64),
 ) -> Frame {
     let Some(area) = area else {
         return Frame {
             x: 0.,
             y: 0.,
-            width: pane.0,
-            height: pane.1,
+            width: pw,
+            height: ph,
         };
     };
-    let k = pane.0 / area.viewport_width;
+    let k = pw / area.viewport_width;
     Frame {
         x: area.left * k,
         y: area.top * k,
@@ -150,13 +118,11 @@ pub fn source_box(
     }
 }
 
-/// The bar's left edge: centred under the picture, kept 8 points inside the pane.
 pub fn bar_left(image: Frame, bar_width: f64, pane_width: f64) -> f64 {
     let center = image.x + image.width / 2.;
     8_f64.max((pane_width - bar_width - 8.).min(center - bar_width / 2.))
 }
 
-/// What kind of capture a name is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureKind {
     Area,
@@ -164,21 +130,19 @@ pub enum CaptureKind {
     Portrait,
 }
 
-/// The host of an address, with its port (URL.host); empty when it isn't one.
 pub fn url_host(url: &str) -> String {
     url::Url::parse(url)
         .ok()
         .and_then(|u| {
-            let host = u.host_str()?.to_owned();
+            let host = u.host_str()?;
             Some(match u.port() {
                 Some(port) => format!("{host}:{port}"),
-                None => host,
+                None => host.to_owned(),
             })
         })
         .unwrap_or_default()
 }
 
-/// A capture's file name (captureName): the page's title (else its host) and when, as macOS names screenshots.
 pub fn capture_name(title: &str, url: &str, at: NaiveDateTime, kind: CaptureKind) -> String {
     let host = url_host(url);
     let source = [title, host.as_str()]
@@ -195,8 +159,13 @@ pub fn capture_name(title: &str, url: &str, at: NaiveDateTime, kind: CaptureKind
             }
         })
         .collect();
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cut: String = collapsed.chars().take(60).collect();
+    let cut: String = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(60)
+        .collect();
     let base = match cut.trim() {
         "" => "Capture",
         b => b,
@@ -217,12 +186,10 @@ pub fn capture_name(title: &str, url: &str, at: NaiveDateTime, kind: CaptureKind
     )
 }
 
-/// The time on this Mac's clock now, as a capture's name says it.
 pub fn local_now() -> NaiveDateTime {
     chrono::Local::now().naive_local()
 }
 
-/// The page an address shows, without its fragment: a capture is of one document.
 pub fn page_key(url: &str) -> &str {
     url.split_once('#').map_or(url, |(page, _)| page)
 }
@@ -232,7 +199,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn library_clips_prefer_document_coordinates_and_omit_non_web_sources() {
+    fn library_source_capture_name_and_page_key() {
         let area = session::CaptureArea {
             x: Some(75.),
             y: None,
@@ -243,35 +210,32 @@ mod tests {
             viewport_width: 320.,
             viewport_height: 640.,
         };
-        let source = library_source("https://example.org", "Title", "work", Some(&area))
-            .expect("web source");
-        let clip = source.clip.expect("clip");
+        let src = library_source("https://example.org", "Title", "work", Some(&area)).unwrap();
         assert_eq!(
-            clip.iter().map(|n| n.0).collect::<Vec<_>>(),
+            src.clip.unwrap().iter().map(|n| n.0).collect::<Vec<_>>(),
             [75., 12., 16., 42.]
         );
-        assert_eq!(source.profile_id.as_deref(), Some("work"));
-        assert_eq!(source.viewport_height.map(|n| n.0), Some(640.));
+        assert_eq!(
+            (src.profile_id.as_deref(), src.viewport_height.map(|n| n.0)),
+            (Some("work"), Some(640.))
+        );
         assert!(library_source("file:///notes", "Notes", "work", None).is_none());
-    }
 
-    #[test]
-    fn a_capture_s_name_is_its_page_s_title_and_when_safe_for_a_file() {
         let at = chrono::NaiveDate::from_ymd_opt(2026, 10, 25)
-            .and_then(|d| d.and_hms_opt(9, 5, 7))
-            .expect("a date");
-        let area = CaptureKind::Area;
+            .unwrap()
+            .and_hms_opt(9, 5, 7)
+            .unwrap();
         assert_eq!(
             capture_name(
                 "Golden Gate Bridge - Wikipedia",
                 "https://en.wikipedia.org/wiki/x",
                 at,
-                area
+                CaptureKind::Area
             ),
             "Golden Gate Bridge - Wikipedia 2026-10-25 at 09.05.07"
         );
         assert_eq!(
-            capture_name("a/b: c?", "https://x.test", at, area),
+            capture_name("a/b: c?", "https://x.test", at, CaptureKind::Area),
             "a b c 2026-10-25 at 09.05.07"
         );
         assert_eq!(
@@ -284,22 +248,20 @@ mod tests {
             "news.ycombinator.com (Full Page) 2026-10-25 at 09.05.07"
         );
         assert_eq!(
-            capture_name("", "not a url", at, area),
+            capture_name("", "not a url", at, CaptureKind::Area),
             "Capture 2026-10-25 at 09.05.07"
         );
         assert_eq!(
-            capture_name(&"x".repeat(100), "", at, area).len(),
+            capture_name(&"x".repeat(100), "", at, CaptureKind::Area).len(),
             60 + " 2026-10-25 at 09.05.07".len()
         );
         assert_eq!(
             capture_name("", "http://localhost:8080/a", at, CaptureKind::Portrait),
             "localhost 8080 (Portrait) 2026-10-25 at 09.05.07"
         );
-    }
-
-    #[test]
-    fn a_page_is_its_address_without_its_fragment() {
-        assert_eq!(page_key("https://a.test/x#y"), "https://a.test/x");
-        assert_eq!(page_key("https://a.test/x"), "https://a.test/x");
+        assert_eq!(
+            (page_key("https://a.test/x#y"), page_key("https://a.test/x")),
+            ("https://a.test/x", "https://a.test/x")
+        );
     }
 }

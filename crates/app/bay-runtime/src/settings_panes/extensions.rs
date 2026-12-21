@@ -1,41 +1,78 @@
 //! Settings › Extensions (Extensions.tsx, @bay/chromium extensions.ts): a space's installed extensions as
 //! nn_extensions_list answers them, and their details.
 
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::{flag, optional_text, text, texts};
+use super::{lossy_bool, lossy_string, lossy_strings, non_empty_opt, parse_array};
 
 /// The Chrome Web Store's extensions, which Open Web Store opens.
 pub const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
+fn default_true() -> bool {
+    true
+}
+fn is_from_store<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(String::deserialize(d).is_ok_and(|s| s == "FROM_STORE"))
+}
+fn opt_bool<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(Option::<bool>::deserialize(d).ok().flatten())
+}
+fn bool_or_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(bool::deserialize(d).unwrap_or(true))
+}
+
 /// An installed extension (InstalledExtension), as the pane shows it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Extension {
+    #[serde(deserialize_with = "lossy_string")]
     pub id: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub name: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub version: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub description: String,
+    #[serde(deserialize_with = "lossy_bool")]
     pub enabled: bool,
     /// Its icon, a data: address.
+    #[serde(deserialize_with = "lossy_string")]
     pub icon: String,
+    #[serde(deserialize_with = "lossy_strings")]
     pub permissions: Vec<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub site_access: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub options_url: Option<String>,
+    #[serde(deserialize_with = "lossy_bool")]
     pub pinned: bool,
+    #[serde(deserialize_with = "lossy_bool")]
     pub incognito: bool,
     /// Chrome lets it run in private windows; None when it didn't say.
+    #[serde(deserialize_with = "opt_bool")]
     pub incognito_allowed: Option<bool>,
+    #[serde(default = "default_true", deserialize_with = "bool_or_true")]
     pub may_modify: bool,
+    #[serde(deserialize_with = "lossy_strings")]
     pub errors: Vec<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub path: Option<String>,
+    #[serde(rename = "location", deserialize_with = "is_from_store")]
     pub from_web_store: bool,
     /// Its manifest's toolbar action (the list NNCoreServices reads adds these): whether it has one, its popup page,
     /// title and icon (a data: address), its side panel's page, and whether its pages run split in private windows.
+    #[serde(deserialize_with = "opt_bool")]
     pub has_action: Option<bool>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub popup: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub action_title: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub action_icon: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub side_panel: Option<String>,
+    #[serde(deserialize_with = "lossy_bool")]
     pub incognito_split: bool,
 }
 
@@ -49,36 +86,7 @@ pub const SITE_ACCESS: [(&str, &str, &str); 3] = [
 impl Extension {
     /// The list nn_extensions_list answers; None for an error.
     pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
-        let list = answer.get("extensions")?.as_array()?;
-        Some(
-            list.iter()
-                .filter(|e| e.is_object())
-                .map(|e| Self {
-                    id: text(e, "id"),
-                    name: text(e, "name"),
-                    version: text(e, "version"),
-                    description: text(e, "description"),
-                    enabled: flag(e, "enabled"),
-                    icon: text(e, "icon"),
-                    permissions: texts(e, "permissions"),
-                    site_access: optional_text(e, "siteAccess"),
-                    options_url: optional_text(e, "optionsUrl"),
-                    pinned: flag(e, "pinned"),
-                    incognito: flag(e, "incognito"),
-                    incognito_allowed: e.get("incognitoAllowed").and_then(Value::as_bool),
-                    may_modify: e.get("mayModify").and_then(Value::as_bool).unwrap_or(true),
-                    errors: texts(e, "errors"),
-                    path: optional_text(e, "path"),
-                    from_web_store: text(e, "location") == "FROM_STORE",
-                    has_action: e.get("hasAction").and_then(Value::as_bool),
-                    popup: optional_text(e, "popup"),
-                    action_title: optional_text(e, "actionTitle"),
-                    action_icon: optional_text(e, "actionIcon"),
-                    side_panel: optional_text(e, "sidePanel"),
-                    incognito_split: flag(e, "incognitoSplit"),
-                })
-                .collect(),
-        )
+        parse_array(answer, "extensions")
     }
 
     /// Beside its name in the list: its version, and Developer for one not from the store.

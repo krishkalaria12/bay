@@ -1,10 +1,10 @@
-//! Settings' vertical space reorder (spaces/reorder.ts): pointer tracking and retained 160 ms settles.
+//! Settings' vertical space reorder: pointer tracking and retained 160 ms settles.
 
-use crate::motion::Tween;
+use crate::motion::{Curve, Track};
 use std::collections::HashMap;
 
 const ROW: f64 = 46.;
-const CURVE: [f64; 4] = [1. / 3., 1., 2. / 3., 1.];
+const CURVE: Curve = Curve::Bezier([1. / 3., 1., 2. / 3., 1.]);
 
 #[derive(Clone, Debug)]
 struct Press {
@@ -19,7 +19,7 @@ struct Press {
 pub struct Reorder {
     ids: Vec<String>,
     press: Option<Press>,
-    offsets: HashMap<String, Tween>,
+    offsets: HashMap<String, Track>,
     pub suppress_click: bool,
 }
 
@@ -34,7 +34,7 @@ impl Reorder {
 
     pub fn press(&mut self, id: &str, pointer: f64) {
         self.suppress_click = false;
-        if let Some(from) = self.ids.iter().position(|value| value == id) {
+        if let Some(from) = self.ids.iter().position(|v| v == id) {
             self.press = Some(Press {
                 id: id.to_owned(),
                 from,
@@ -57,15 +57,12 @@ impl Reorder {
         press.lifted = true;
         self.suppress_click = true;
         let last = self.ids.len().saturating_sub(1);
-        let delta = delta.clamp(
+        let clamped = delta.clamp(
             -(press.from as f64) * ROW - 6.,
             (last - press.from) as f64 * ROW + 6.,
         );
-        self.offsets.insert(press.id.clone(), Tween::still(delta));
-        let to = ((press.from as f64 + (pointer - press.pointer) / ROW - 0.5)
-            .ceil()
-            .max(0.) as usize)
-            .min(last);
+        self.offsets.insert(press.id.clone(), Track::rest(clamped));
+        let to = ((press.from as f64 + delta / ROW - 0.5).ceil().max(0.) as usize).min(last);
         if press.to == to {
             return false;
         }
@@ -81,15 +78,10 @@ impl Reorder {
             } else {
                 0.
             };
-            let offset = self
-                .offsets
+            self.offsets
                 .entry(id.clone())
-                .or_insert_with(|| Tween::still(0.));
-            if reduced {
-                *offset = Tween::still(shift);
-            } else {
-                offset.to(shift, 0.16, CURVE, now, 0.);
-            }
+                .or_insert_with(|| Track::rest(0.))
+                .to_reduced(shift, now, 0.16, CURVE, reduced);
         }
         true
     }
@@ -107,27 +99,21 @@ impl Reorder {
             return Some(ids);
         }
         for offset in self.offsets.values_mut() {
-            if reduced {
-                *offset = Tween::still(0.);
-            } else {
-                offset.to(0., 0.16, CURVE, now, 0.);
-            }
+            offset.to_reduced(0., now, 0.16, CURVE, reduced);
         }
         None
     }
 
     pub fn offset(&self, id: &str, now: f64) -> f64 {
-        self.offsets.get(id).map_or(0., |offset| offset.value(now))
+        self.offsets.get(id).map_or(0., |o| o.value(now))
     }
 
     pub fn lifted(&self, id: &str) -> bool {
-        self.press
-            .as_ref()
-            .is_some_and(|press| press.lifted && press.id == id)
+        self.press.as_ref().is_some_and(|p| p.lifted && p.id == id)
     }
 
     pub fn moving(&self, now: f64) -> bool {
-        self.offsets.values().any(|offset| !offset.done(now))
+        self.offsets.values().any(|o| o.moving(now))
     }
 
     pub fn cancel_on_exit(&mut self, now: f64) {

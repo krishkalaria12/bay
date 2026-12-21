@@ -3,6 +3,7 @@
 //! transport, globals, grants, log sink or user activation.
 use crate::plugin_policy::named;
 use crate::plugin_process::{HostEvent, PluginHost};
+use crate::plugin_resources::pipe::HandleRegistry;
 use async_channel::{Receiver, Sender};
 use bay_plugins::capabilities::CapabilityKind;
 use bay_plugins::manifest::Manifest;
@@ -20,21 +21,19 @@ const STOPPED: &str = "Plugin tasks stopped";
 
 #[derive(Default)]
 struct State {
-    stopped: bool,
-    next: u64,
+    next_timer: u64,
     timers: BTreeMap<u64, (Instant, String)>,
     scheduling: bool,
-    // Reserve before spawning. Never hold the lock across process creation.
-    workers: BTreeMap<u64, Option<Arc<PluginHost>>>,
+    workers: HandleRegistry<Arc<PluginHost>>,
 }
 
 impl State {
-    fn allocate(&mut self) -> Result<u64, String> {
-        if self.next >= (1 << 53) - 1 {
+    fn allocate_timer(&mut self) -> Result<u64, String> {
+        if self.next_timer >= (1 << 53) - 1 {
             return Err("Task identifiers exhausted".into());
         }
-        self.next += 1;
-        Ok(self.next)
+        self.next_timer += 1;
+        Ok(self.next_timer)
     }
 }
 
@@ -51,7 +50,7 @@ impl Shared {
 
     fn active(&self) -> Result<MutexGuard<'_, State>, String> {
         let state = self.lock();
-        if state.stopped {
+        if state.workers.stopped {
             return Err(STOPPED.into());
         }
         Ok(state)
@@ -131,6 +130,7 @@ impl Tasks {
         self.shared
             .lock()
             .workers
+            .slots
             .iter()
             .map(|(id, host)| match host {
                 Some(host) => format!("Worker #{id} · PID {}", host.pid()),
@@ -141,7 +141,7 @@ impl Tasks {
 
     pub fn counts(&self) -> (usize, usize) {
         let state = self.shared.lock();
-        (state.timers.len(), state.workers.values().flatten().count())
+        (state.timers.len(), state.workers.active_count())
     }
 
     /// Run on a background executor. The main thread can always call stop().
@@ -161,9 +161,11 @@ impl Tasks {
                     let (state, _) = self
                         .shared
                         .changed
-                        .wait_timeout_while(state, Duration::from_millis(ms), |s| !s.stopped)
+                        .wait_timeout_while(state, Duration::from_millis(ms), |s| {
+                            !s.workers.stopped
+                        })
                         .unwrap_or_else(|e| e.into_inner());
-                    if state.stopped {
+                    if state.workers.stopped {
                         return Err(STOPPED.into());
                     }
                     return Ok(Value::Bool(true));
@@ -174,7 +176,7 @@ impl Tasks {
                 if state.timers.len() + self.events.len() >= TIMERS {
                     return Err("Timer limit reached".into());
                 }
-                let id = state.allocate()?;
+                let id = state.allocate_timer()?;
                 if !state.scheduling {
                     let shared = self.shared.clone();
                     std::thread::Builder::new()
@@ -220,21 +222,16 @@ impl Tasks {
                 {
                     return Err("Invalid worker source or input".into());
                 }
-                let id = {
-                    let mut state = self.shared.active()?;
-                    if state.workers.len() >= WORKERS {
-                        return Err("Worker limit reached".into());
-                    }
-                    let id = state.allocate()?;
-                    state.workers.insert(id, None);
-                    id
-                };
+                let id = self
+                    .shared
+                    .active()?
+                    .workers
+                    .reserve(WORKERS, "Worker limit reached")?;
                 let answer = self.run(id, source, input);
                 let mut state = self.shared.lock();
-                let worker = state.workers.remove(&id);
-                let stopped = state.stopped;
+                let worker = state.workers.remove(id);
+                let stopped = state.workers.stopped;
                 drop(state);
-                // Joining the process must not hold the UI's cancellation lock.
                 drop(worker);
                 if stopped { Err(STOPPED.into()) } else { answer }
             }
@@ -247,7 +244,11 @@ impl Tasks {
         let (host, events) =
             PluginHost::spawn(&self.exe, id, &module).map_err(|_| "Could not launch worker")?;
         let host = Arc::new(host);
-        self.shared.active()?.workers.insert(id, Some(host.clone()));
+        self.shared
+            .active()?
+            .workers
+            .slots
+            .insert(id, Some(host.clone()));
         loop {
             match events.recv_blocking().map_err(|_| STOPPED)? {
                 // Deny every call, including registrations and nested workers.
@@ -274,9 +275,9 @@ impl Tasks {
 
     pub fn stop(&self) {
         let mut state = self.shared.lock();
-        state.stopped = true;
         state.timers.clear();
-        for host in state.workers.values().flatten() {
+        state.workers.stopped = true;
+        for host in state.workers.slots.values().flatten() {
             host.request_stop();
         }
         self.shared.events.close();
@@ -313,9 +314,9 @@ mod tests {
     #[test]
     fn worker_reservations_are_visible_only_until_removed() {
         let tasks = Tasks::new(PathBuf::new());
-        tasks.shared.lock().workers.insert(7, None);
+        tasks.shared.lock().workers.slots.insert(7, None);
         assert_eq!(tasks.diagnostics(), ["Worker #7 · launching"]);
-        tasks.shared.lock().workers.remove(&7);
+        tasks.shared.lock().workers.remove(7);
         assert!(tasks.diagnostics().is_empty());
     }
 

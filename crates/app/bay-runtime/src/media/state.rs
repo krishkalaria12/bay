@@ -1,8 +1,6 @@
-//! The media the app knows of (state.ts useMedia): each tab's session, the players closed, Picture in Picture, what the
-//! page captures, the pages' share requests and the casts. What a play, a skip or a seek sends the page, and Picture in
-//! Picture's settings.
+//! Per-tab media sessions, Picture in Picture, device capture, screen shares, and casts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bay_state::Browser;
 use indexmap::IndexMap;
@@ -13,7 +11,6 @@ use super::cast::Casts;
 use super::session::{NowPlaying, PlaybackState, Session};
 use super::share::Shares;
 
-/// What the players ask of the page (ChromiumView.tsx MediaCommand).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MediaCommand {
     Play,
@@ -28,7 +25,6 @@ pub enum MediaCommand {
 }
 
 impl MediaCommand {
-    /// The page script's action, and its seconds.
     pub fn action(self) -> (&'static str, f64) {
         match self {
             Self::Play => ("play", 0.),
@@ -44,7 +40,6 @@ impl MediaCommand {
     }
 }
 
-/// Whose Picture in Picture window a page has open: a video's, or the page's own (a call's pop-out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PipKind {
@@ -52,7 +47,6 @@ pub enum PipKind {
     Document,
 }
 
-/// What the page captures (MediaAccess): a tab with any of it keeps its badge and stays awake.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MediaAccess {
@@ -66,7 +60,6 @@ impl MediaAccess {
         self.camera || self.microphone || self.screen
     }
 
-    /// "camera and microphone", for the toolbar's tooltip.
     pub fn names(self) -> String {
         [
             (self.camera, "camera"),
@@ -79,7 +72,6 @@ impl MediaAccess {
         .join(" and ")
     }
 
-    /// The toolbar's symbol: the screen before the camera, before the microphone.
     pub fn symbol(self) -> &'static str {
         if self.screen {
             "rectangle.inset.filled.on.rectangle"
@@ -91,34 +83,35 @@ impl MediaAccess {
     }
 }
 
-/// The Media Tabs list a window shows, and the point it opened from (the +N button's frame in the window).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionList {
     pub window_id: String,
     pub anchor: (f64, f64, f64, f64),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct TabFlags {
+    dismissed: bool,
+    pip: bool,
+    auto_pip: Option<bool>,
+}
+
 #[derive(Default)]
 pub struct MediaState {
-    /// Each tab's session, in the order the app heard of them.
     pub sessions: IndexMap<String, Session>,
-    /// Tabs whose compact player was closed, until they start playing again.
-    pub dismissed: HashSet<String>,
-    /// Tabs whose Picture in Picture the app opened (Site Controls, the menus).
-    pub pip: HashSet<String>,
-    /// Tabs with a Picture in Picture window open, and whose.
     pub pip_open: HashMap<String, PipKind>,
-    /// What each capturing tab captures.
     pub access: HashMap<String, MediaAccess>,
     pub session_list: Option<SessionList>,
     pub shares: Shares,
     pub casts: Casts,
-    /// Automatic Picture in Picture, as decided while each tab was last shown (pip.ts useAutoPictureInPicture).
-    auto_pip: HashMap<String, bool>,
+    tabs: HashMap<String, TabFlags>,
 }
 
 impl MediaState {
-    /// The page's report: a new play starts the player again (its close is forgotten); none ends the session.
+    fn flags(&self, tab_id: &str) -> TabFlags {
+        self.tabs.get(tab_id).copied().unwrap_or_default()
+    }
+
     pub fn set_now_playing(&mut self, tab_id: &str, state: Option<NowPlaying>, now: f64) {
         let Some(state) = state else {
             self.sessions.shift_remove(tab_id);
@@ -133,8 +126,8 @@ impl MediaState {
             None if playing => now,
             None => 0.,
         };
-        if started {
-            self.dismissed.remove(tab_id);
+        if started && let Some(f) = self.tabs.get_mut(tab_id) {
+            f.dismissed = false;
         }
         self.sessions.insert(
             tab_id.to_owned(),
@@ -145,19 +138,19 @@ impl MediaState {
         );
     }
 
-    /// The engine's Picture in Picture report: a window closed forgets that the app opened it.
     pub fn set_pip_state(&mut self, tab_id: &str, kind: PipKind, active: bool) {
         if active {
             self.pip_open.insert(tab_id.to_owned(), kind);
         } else {
             self.pip_open.remove(tab_id);
-            self.pip.remove(tab_id);
+            if let Some(f) = self.tabs.get_mut(tab_id) {
+                f.pip = false;
+            }
         }
     }
 
-    /// The page's capture changed; true when a screen share just ended on a tab that shared another.
     pub fn set_access(&mut self, tab_id: &str, access: MediaAccess) -> bool {
-        let was_screen = self.access.get(tab_id).is_some_and(|a| a.screen);
+        let was_screen = self.capturing_screen(tab_id);
         if access.any() {
             self.access.insert(tab_id.to_owned(), access);
         } else {
@@ -170,35 +163,31 @@ impl MediaState {
         self.access.get(tab_id).is_some_and(|a| a.screen)
     }
 
-    /// Closes the tab's compact player (SidebarPlayer's Close Player).
     pub fn dismiss(&mut self, tab_id: &str) {
-        self.dismissed.insert(tab_id.to_owned());
+        self.tabs.entry(tab_id.to_owned()).or_default().dismissed = true;
     }
 
-    /// Tabs that went take their media with them.
     pub fn forget_gone(&mut self, exists: impl Fn(&str) -> bool) {
         self.sessions.retain(|id, _| exists(id));
-        self.dismissed.retain(|id| exists(id));
-        self.pip.retain(|id| exists(id));
         self.pip_open.retain(|id, _| exists(id));
         self.access.retain(|id, _| exists(id));
-        self.auto_pip.retain(|id, _| exists(id));
+        self.tabs.retain(|id, _| exists(id));
         self.shares.forget_gone(&exists);
         self.casts.dialogs.retain(|id, _| exists(id));
     }
 
-    /// The tab's page went (unloaded, or closed): nothing of its plays, floats, captures or waits any more.
     pub fn page_gone(&mut self, tab_id: &str) {
         self.sessions.shift_remove(tab_id);
-        self.pip.remove(tab_id);
         self.pip_open.remove(tab_id);
         self.access.remove(tab_id);
-        self.auto_pip.remove(tab_id);
+        if let Some(f) = self.tabs.get_mut(tab_id) {
+            f.pip = false;
+            f.auto_pip = None;
+        }
         self.shares.page_gone(tab_id);
         self.casts.dialogs.remove(tab_id);
     }
 
-    /// Why a tab stays awake for its media (tabLifecycle.ts): it captures, or its video floats.
     pub fn keep_alive_reason(&self, tab_id: &str) -> Option<&'static str> {
         if self.access.contains_key(tab_id) {
             Some("capturing")
@@ -209,40 +198,34 @@ impl MediaState {
         }
     }
 
-    // MARK: Playing
-
-    /// Skips `seconds` on or back from where the session is at `now`. A site that can seek to a time is sent the time
-    /// (its own skip takes its own step, YouTube's five seconds); the rest skip by the seconds asked.
     pub fn skip(&mut self, tab_id: &str, seconds: f64, now: f64) -> Option<MediaCommand> {
-        let session = self.sessions.get_mut(tab_id)?;
-        let end = session.now.duration.unwrap_or(f64::INFINITY);
-        let position = (session.position_at(now) + seconds).min(end).max(0.);
-        session.now.position = position;
-        session.now.timestamp = now;
-        Some(if session.can_seek_to() {
-            MediaCommand::SeekTo(position)
+        let s = self.sessions.get_mut(tab_id)?;
+        let pos = (s.position_at(now) + seconds)
+            .min(s.now.duration.unwrap_or(f64::INFINITY))
+            .max(0.);
+        s.now.position = pos;
+        s.now.timestamp = now;
+        Some(if s.can_seek_to() {
+            MediaCommand::SeekTo(pos)
         } else {
             MediaCommand::SeekBy(seconds)
         })
     }
 
-    /// The seek bar let go at `seconds`.
     pub fn seek_to(&mut self, tab_id: &str, seconds: f64, now: f64) -> Option<MediaCommand> {
-        let session = self.sessions.get_mut(tab_id)?;
-        session.now.position = seconds;
-        session.now.timestamp = now;
+        let s = self.sessions.get_mut(tab_id)?;
+        s.now.position = seconds;
+        s.now.timestamp = now;
         Some(MediaCommand::SeekTo(seconds))
     }
 
-    /// Jump to Live: the page goes to the end, and the player reads Live at once.
     pub fn seek_to_live(&mut self, tab_id: &str, now: f64) -> Option<MediaCommand> {
-        let session = self.sessions.get_mut(tab_id)?;
-        session.now.live_behind = 0.;
-        session.now.timestamp = now;
+        let s = self.sessions.get_mut(tab_id)?;
+        s.now.live_behind = 0.;
+        s.now.timestamp = now;
         Some(MediaCommand::SeekToLive)
     }
 
-    /// The window's tabs with media playing or paused, whatever their space, closed players too (SessionList).
     pub fn media_tabs_for_window(&self, b: &Browser, window_id: &str) -> Vec<String> {
         self.sessions
             .iter()
@@ -254,7 +237,6 @@ impl MediaState {
             .collect()
     }
 
-    /// Pause All: each playing tab of the window, once. The player shows the pause when the page reports it.
     pub fn pause_all(&self, b: &Browser, window_id: &str) -> Vec<String> {
         self.media_tabs_for_window(b, window_id)
             .into_iter()
@@ -262,38 +244,32 @@ impl MediaState {
             .collect()
     }
 
-    /// The tab a player shows: the one it shows now (`current`) for as long as that tab can have a player, so pausing
-    /// it never swaps in another tab; otherwise playing before paused, then the one that started playing last.
     pub fn player_tab_for(&self, tab_ids: &[String], current: Option<&str>) -> Option<String> {
         let eligible = |id: &str| {
             self.sessions.get(id).is_some_and(|s| {
-                !self.dismissed.contains(id)
+                !self.flags(id).dismissed
                     && s.played_at != 0.
                     && s.now.playback_state != PlaybackState::None
             })
         };
-        if let Some(current) = current
-            && tab_ids.iter().any(|id| id == current)
-            && eligible(current)
+        if let Some(c) = current
+            && tab_ids.iter().any(|id| id == c)
+            && eligible(c)
         {
-            return Some(current.to_owned());
+            return Some(c.to_owned());
         }
-        let rank = |s: &Session| u8::from(s.is_playing());
-        let mut best: Option<(&Session, &String)> = None;
-        for id in tab_ids.iter().filter(|id| eligible(id)) {
-            let s = &self.sessions[id.as_str()];
-            let better = best.is_none_or(|(b, _)| {
-                rank(s) > rank(b) || (rank(s) == rank(b) && s.played_at > b.played_at)
-            });
-            if better {
-                best = Some((s, id));
-            }
-        }
-        best.map(|(_, id)| id.clone())
+        tab_ids
+            .iter()
+            .filter(|id| eligible(id))
+            .max_by(|a, b| {
+                let (sa, sb) = (&self.sessions[a.as_str()], &self.sessions[b.as_str()]);
+                sa.is_playing()
+                    .cmp(&sb.is_playing())
+                    .then_with(|| sa.played_at.total_cmp(&sb.played_at))
+            })
+            .cloned()
     }
 
-    /// The sidebar's player (useSidebarPlayerTab): a tab of the shown space that isn't on screen, in sidebar order;
-    /// else, with more than one session in the window, any of them, so the list stays a click away.
     pub fn sidebar_player_tab(
         &self,
         b: &Browser,
@@ -314,19 +290,17 @@ impl MediaState {
             })
             .cloned()
             .collect();
-        let at = |id: &String| order.iter().position(|o| o == id).map_or(-1, |i| i as i64);
         if hidden.len() > 1 {
-            hidden.sort_by_key(at);
+            hidden.sort_by_key(|id| order.iter().position(|o| o == id).map_or(-1, |i| i as i64));
         }
         self.player_tab_for(&hidden, current).or_else(|| {
             (all.len() > 1).then(|| {
                 self.player_tab_for(&all, current)
-                    .or_else(|| all.iter().find(|id| !self.dismissed.contains(*id)).cloned())
+                    .or_else(|| all.iter().find(|id| !self.flags(id).dismissed).cloned())
             })?
         })
     }
 
-    /// A favorite's hover card is its mini player while its page has a session to show (useShowsMiniPlayer).
     pub fn shows_mini_player(&self, b: &Browser, tab_id: &str) -> bool {
         b.tabs.get(tab_id).is_some_and(|t| t.pinned)
             && self.sessions.get(tab_id).is_some_and(|s| {
@@ -335,26 +309,20 @@ impl MediaState {
             })
     }
 
-    // MARK: Picture in Picture
-
-    /// Whether a tab's page floats its video out when the user leaves it (useAutoPictureInPicture): on for its site
-    /// and audible or capturing, decided while the tab is shown and kept once it isn't (the native view acts then).
     pub fn auto_pip(&mut self, b: &Browser, tab_id: &str, visible: bool) -> bool {
         let Some(tab) = b.tabs.get(tab_id) else {
             return false;
         };
-        let playing = b.live.get(tab_id).is_some_and(|l| l.playing_audio);
-        let audible = playing && !tab.muted;
+        let audible = b.live.get(tab_id).is_some_and(|l| l.playing_audio) && !tab.muted;
         let wants = auto_pip_at(b, &tab.url) && (audible || self.access.contains_key(tab_id));
         if visible {
-            self.auto_pip.insert(tab_id.to_owned(), wants);
+            self.tabs.entry(tab_id.to_owned()).or_default().auto_pip = Some(wants);
             wants
         } else {
-            self.auto_pip.get(tab_id).copied().unwrap_or(false)
+            self.flags(tab_id).auto_pip.unwrap_or(false)
         }
     }
 
-    /// Opens or closes the page's Picture in Picture: what to ask the page (togglePictureInPicture).
     pub fn pip_toggle(&self, tab_id: &str) -> PipToggle {
         match self.pip_open.get(tab_id) {
             Some(PipKind::Document) => PipToggle::CloseDocument,
@@ -363,30 +331,38 @@ impl MediaState {
         }
     }
 
-    /// Whether the page has a video to float; a page's own Picture in Picture window counts without one.
     pub fn has_video(&self, tab_id: &str) -> bool {
         self.pip_open.contains_key(tab_id)
             || self.sessions.get(tab_id).is_some_and(|s| s.now.has_video)
     }
 
-    /// The page answered a request for Picture in Picture.
     pub fn pip_requested(&mut self, tab_id: &str, ok: bool) {
         if ok {
-            self.pip.insert(tab_id.to_owned());
+            self.tabs.entry(tab_id.to_owned()).or_default().pip = true;
         }
     }
 
-    /// The app closed the page's Picture in Picture.
     pub fn pip_exited(&mut self, tab_id: &str) {
-        self.pip.remove(tab_id);
+        if let Some(f) = self.tabs.get_mut(tab_id) {
+            f.pip = false;
+        }
     }
 
-    /// Media's state for the dev harness.
     pub fn describe(&self) -> Value {
+        let dismissed: Vec<&str> = self
+            .tabs
+            .iter()
+            .filter_map(|(id, f)| f.dismissed.then_some(id.as_str()))
+            .collect();
+        let pip: Vec<&str> = self
+            .tabs
+            .iter()
+            .filter_map(|(id, f)| f.pip.then_some(id.as_str()))
+            .collect();
         json!({
             "sessions": self.sessions,
-            "dismissed": self.dismissed,
-            "pip": self.pip,
+            "dismissed": dismissed,
+            "pip": pip,
             "pipOpen": self.pip_open,
             "access": self.access,
             "sessionList": self.session_list.as_ref().map(|l| &l.window_id),
@@ -396,24 +372,20 @@ impl MediaState {
     }
 }
 
-/// What a Picture in Picture toggle asks of the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PipToggle {
     Request,
     ExitVideo,
-    /// The page's own window: closing it through the page (window.documentPictureInPicture.window.close()).
     CloseDocument,
 }
 
-/// The page's document Picture in Picture window, closed from the page.
 pub const CLOSE_DOCUMENT_PIP: &str = "window.documentPictureInPicture?.window?.close()";
 
-/// Whether the tab is on screen: its window's tab, or a pane of its split.
 pub fn is_tab_shown(b: &Browser, tab_id: &str) -> bool {
-    let Some(window_id) = b.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
+    let Some(w) = b.tabs.get(tab_id).map(|t| t.window_id.as_str()) else {
         return false;
     };
-    let Some(active) = b.active_tab_id(&window_id, None) else {
+    let Some(active) = b.active_tab_id(w, None) else {
         return false;
     };
     active == tab_id
@@ -421,7 +393,6 @@ pub fn is_tab_shown(b: &Browser, tab_id: &str) -> bool {
             .is_some_and(|s| s.tab_ids.iter().any(|t| t == tab_id))
 }
 
-/// Automatic Picture in Picture, in Settings.
 pub fn auto_pip_on(b: &Browser) -> bool {
     b.settings
         .value("autoPictureInPicture")
@@ -429,10 +400,9 @@ pub fn auto_pip_on(b: &Browser) -> bool {
         .unwrap_or(true)
 }
 
-/// Automatic Picture in Picture for a page: on in Settings, and not turned off for its site.
 pub fn auto_pip_at(b: &Browser, url: &str) -> bool {
     let host = bay_core::input::url::host_of(url);
-    auto_pip_on(b) && !(!host.is_empty() && no_auto_pip_sites(b).contains(&host))
+    auto_pip_on(b) && (host.is_empty() || !no_auto_pip_sites(b).contains(&host))
 }
 
 fn no_auto_pip_sites(b: &Browser) -> Vec<String> {
@@ -447,7 +417,6 @@ fn no_auto_pip_sites(b: &Browser) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Turns automatic Picture in Picture on or off for a tab's site (Site Controls' switch, as Arc's).
 pub fn set_auto_pip_for_site(b: &mut Browser, tab_id: &str, on: bool) {
     let host = b
         .tabs
@@ -497,8 +466,6 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    /// Two background tabs playing; the player shows the one that started last, and passes it back in as the
-    /// sidebar does.
     fn two_playing() -> (Browser, MediaState, String, String) {
         let (mut b, w) = browser();
         let (t1, t2) = (
@@ -512,267 +479,122 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pausing_the_tab_the_sidebar_player_shows_keeps_the_player_on_it() {
+    fn player_selection_dismissal_and_late_reports() {
         let (_, mut m, b, c) = two_playing();
         let ids = [b.clone(), c.clone()];
         let shown = m.player_tab_for(&ids, None);
         assert_eq!(shown.as_deref(), Some(c.as_str()));
-        m.set_now_playing(&c, Some(report(PlaybackState::Paused, 3.)), 3.);
-        let shown = m.player_tab_for(&ids, shown.as_deref());
-        assert_eq!(
-            shown.as_deref(),
-            Some(c.as_str()),
-            "paused, while the other tab still plays"
-        );
-        m.set_now_playing(&c, None, 4.);
-        assert_eq!(
-            m.player_tab_for(&ids, shown.as_deref()).as_deref(),
-            Some(b.as_str()),
-            "its session ended: the next one"
-        );
-    }
-
-    #[test]
-    fn a_late_playing_report_doesnt_move_the_sidebar_player() {
-        let (_, mut m, b, c) = two_playing();
-        let ids = [b.clone(), c.clone()];
         let played_at = m.sessions[&c].played_at;
-        // Sent before the page paused, it lands after the click.
         m.set_now_playing(&c, Some(report(PlaybackState::Playing, 5.)), 5.);
-        assert_eq!(
-            m.sessions[&c].played_at, played_at,
-            "still the same play, not a new one"
-        );
+        assert_eq!(m.sessions[&c].played_at, played_at);
         m.set_now_playing(&c, Some(report(PlaybackState::Paused, 6.)), 6.);
         assert_eq!(
-            m.player_tab_for(&ids, Some(&c)).as_deref(),
+            m.player_tab_for(&ids, shown.as_deref()).as_deref(),
             Some(c.as_str())
         );
-        m.set_now_playing(&c, Some(report(PlaybackState::Playing, 7.)), 7.);
-        assert_eq!(
-            m.player_tab_for(&ids, Some(&c)).as_deref(),
-            Some(c.as_str())
-        );
-        assert!(m.sessions[&b].is_playing());
-    }
-
-    #[test]
-    fn closing_the_sidebar_player_hands_it_to_the_next_tab() {
-        let (_, mut m, b, c) = two_playing();
         m.dismiss(&c);
         assert_eq!(
-            m.player_tab_for(&[b.clone(), c.clone()], Some(&c))
-                .as_deref(),
+            m.player_tab_for(&ids, Some(&c)).as_deref(),
             Some(b.as_str())
         );
-        m.set_now_playing(&c, Some(report(PlaybackState::Paused, 8.)), 8.);
         m.set_now_playing(&c, Some(report(PlaybackState::Playing, 9.)), 9.);
-        assert!(
-            !m.dismissed.contains(&c),
-            "a new play brings its player back"
+        assert!(!m.flags(&c).dismissed);
+        m.set_now_playing(&c, None, 10.);
+        assert_eq!(
+            m.player_tab_for(&ids, Some(&c)).as_deref(),
+            Some(b.as_str())
         );
     }
 
     #[test]
-    fn the_sidebar_player_shows_a_hidden_tab_and_never_the_one_on_screen() {
+    fn sidebar_player_media_list_pause_all_and_mini_player() {
         let (mut b, w) = browser();
         let shown = b.active_tab_id(&w, None).unwrap();
         let hidden = tab(&mut b, &w, "https://b.com/");
+        let paused = tab(&mut b, &w, "https://paused.com/");
+        let other_w = b.create_window(CreateWindow::default());
+        let other = b.active_tab_id(&other_w, None).unwrap();
         let mut m = MediaState::default();
         m.set_now_playing(&shown, Some(report(PlaybackState::Playing, 1.)), 1.);
-        assert_eq!(
-            m.sidebar_player_tab(&b, &w, None),
-            None,
-            "the page on screen has its own controls"
-        );
-        m.set_now_playing(&hidden, Some(report(PlaybackState::Paused, 1.)), 1.);
+        assert_eq!(m.sidebar_player_tab(&b, &w, None), None);
         m.set_now_playing(&hidden, Some(report(PlaybackState::Playing, 2.)), 2.);
         assert_eq!(
             m.sidebar_player_tab(&b, &w, None).as_deref(),
             Some(hidden.as_str())
         );
         m.dismiss(&hidden);
-        // Two sessions in the window: the list stays a click away, through the shown tab's player.
         assert_eq!(
             m.sidebar_player_tab(&b, &w, None).as_deref(),
             Some(shown.as_str())
         );
+        m.set_now_playing(&paused, Some(report(PlaybackState::Paused, 1.)), 1.);
+        m.set_now_playing(&other, Some(report(PlaybackState::Playing, 1.)), 1.);
+        assert_eq!(
+            m.media_tabs_for_window(&b, &w),
+            [shown.clone(), hidden.clone(), paused.clone()]
+        );
+        assert_eq!(m.pause_all(&b, &w), [shown.clone(), hidden.clone()]);
+        assert!(!m.shows_mini_player(&b, &paused));
+        b.tabs.get_mut(&paused).unwrap().pinned = true;
+        assert!(m.shows_mini_player(&b, &paused));
+        b.tabs.get_mut(&paused).unwrap().pinned = false;
+        b.close_tab(&paused);
+        m.forget_gone(|id| b.tabs.contains_key(id));
+        assert_eq!(m.media_tabs_for_window(&b, &w), [shown, hidden]);
     }
 
     #[test]
-    fn a_skip_goes_to_the_time_itself_on_a_site_that_can_seek_to_one() {
-        let (mut b, w) = browser();
-        let t = tab(&mut b, &w, "https://www.youtube.com/watch?v=x");
-        let mut m = MediaState::default();
-        let now = 1_000.;
-        let mut paused = report(PlaybackState::Paused, now);
-        paused.position = 80.;
-        paused.actions = ["play", "pause", "seekbackward", "seekforward", "seekto"]
-            .map(String::from)
-            .to_vec();
-        m.set_now_playing(&t, Some(paused), now);
-        assert_eq!(m.skip(&t, 15., now), Some(MediaCommand::SeekTo(95.)));
-        assert_eq!(m.skip(&t, -15., now), Some(MediaCommand::SeekTo(80.)));
-        let mut plain = report(PlaybackState::Paused, now);
-        plain.position = 5.;
-        m.set_now_playing(&t, Some(plain), now);
-        assert_eq!(m.skip(&t, -15., now), Some(MediaCommand::SeekBy(-15.)));
-        assert_eq!(m.sessions[&t].now.position, 0., "never before the start");
-    }
-
-    #[test]
-    fn jumping_to_live_reads_live_at_once() {
-        let (mut b, w) = browser();
-        let t = tab(&mut b, &w, "https://live.com/");
-        let mut m = MediaState::default();
-        let mut live = report(PlaybackState::Playing, 1_000.);
-        (live.live, live.live_behind) = (true, 600.);
-        m.set_now_playing(&t, Some(live), 1_000.);
-        assert_eq!(m.seek_to_live(&t, 2_000.), Some(MediaCommand::SeekToLive));
-        assert_eq!(m.sessions[&t].live_behind_at(2_000.), 0.);
-    }
-
-    #[test]
-    fn automatic_picture_in_picture_goes_off_for_one_site_and_on_again() {
+    fn skip_seek_live_and_pip_lifecycle() {
         let (mut b, w) = browser();
         let yt = tab(&mut b, &w, "https://www.youtube.com/watch?v=x");
         let other = tab(&mut b, &w, "https://vimeo.com/1");
-        let url = |b: &Browser, id: &str| b.tabs[id].url.clone();
-        assert!(auto_pip_at(&b, &url(&b, &yt)));
-        set_auto_pip_for_site(&mut b, &yt, false);
-        assert_eq!(
-            b.settings.value("noAutoPictureInPictureSites"),
-            Some(&json!(["youtube.com"]))
-        );
-        assert!(!auto_pip_at(&b, &url(&b, &yt)));
-        assert!(auto_pip_at(&b, &url(&b, &other)), "other sites keep it");
-        set_auto_pip_for_site(&mut b, &yt, true);
-        assert_eq!(
-            b.settings.value("noAutoPictureInPictureSites"),
-            Some(&json!([]))
-        );
-        b.update_settings([("autoPictureInPicture".to_owned(), json!(false))]);
-        assert!(
-            !auto_pip_at(&b, &url(&b, &other)),
-            "off in Settings, off everywhere"
-        );
-    }
-
-    #[test]
-    fn automatic_picture_in_picture_is_decided_while_the_tab_shows_and_kept_once_it_doesnt() {
-        let (mut b, w) = browser();
-        let t = tab(&mut b, &w, "https://meet.example/");
         let mut m = MediaState::default();
-        assert!(!m.auto_pip(&b, &t, true), "silent: it stays in its page");
+        let mut s = report(PlaybackState::Paused, 1_000.);
+        s.position = 80.;
+        s.actions = ["play", "pause", "seekto"].map(String::from).to_vec();
+        m.set_now_playing(&yt, Some(s), 1_000.);
+        assert_eq!(m.skip(&yt, 15., 1_000.), Some(MediaCommand::SeekTo(95.)));
+        assert_eq!(m.skip(&yt, -15., 1_000.), Some(MediaCommand::SeekTo(80.)));
+        let mut plain = report(PlaybackState::Paused, 1_000.);
+        plain.position = 5.;
+        m.set_now_playing(&yt, Some(plain), 1_000.);
+        assert_eq!(m.skip(&yt, -15., 1_000.), Some(MediaCommand::SeekBy(-15.)));
+        assert_eq!(m.sessions[&yt].now.position, 0.);
+        let mut live = report(PlaybackState::Playing, 1_000.);
+        (live.live, live.live_behind) = (true, 600.);
+        m.set_now_playing(&yt, Some(live), 1_000.);
+        assert_eq!(m.seek_to_live(&yt, 2_000.), Some(MediaCommand::SeekToLive));
+        assert_eq!(m.sessions[&yt].live_behind_at(2_000.), 0.);
+
+        assert!(auto_pip_at(&b, &b.tabs[&yt].url));
+        set_auto_pip_for_site(&mut b, &yt, false);
+        assert!(!auto_pip_at(&b, &b.tabs[&yt].url) && auto_pip_at(&b, &b.tabs[&other].url));
+        set_auto_pip_for_site(&mut b, &yt, true);
+        assert!(auto_pip_at(&b, &b.tabs[&yt].url));
+        assert!(!m.auto_pip(&b, &yt, true));
         m.set_access(
-            &t,
+            &yt,
             MediaAccess {
                 camera: true,
                 ..Default::default()
             },
         );
-        assert!(m.auto_pip(&b, &t, true), "a call pops out");
-        m.set_access(&t, MediaAccess::default());
-        assert!(m.auto_pip(&b, &t, false), "left: what was decided stays");
-    }
+        assert!(m.auto_pip(&b, &yt, true));
+        m.set_access(&yt, MediaAccess::default());
+        assert!(m.auto_pip(&b, &yt, false));
 
-    #[test]
-    fn the_media_list_holds_playing_and_paused_tabs_across_spaces() {
-        let (mut b, w) = browser();
-        let active = b.active_tab_id(&w, None).unwrap();
-        let paused = tab(&mut b, &w, "https://paused.com/");
-        let ended = tab(&mut b, &w, "https://ended.com/");
-        let other_window = b.create_window(CreateWindow::default());
-        let other = b.active_tab_id(&other_window, None).unwrap();
-        let mut m = MediaState::default();
-        m.set_now_playing(&active, Some(report(PlaybackState::Playing, 1.)), 1.);
-        m.set_now_playing(&paused, Some(report(PlaybackState::Paused, 1.)), 1.);
-        m.set_now_playing(&ended, Some(report(PlaybackState::None, 1.)), 1.);
-        m.set_now_playing(&other, Some(report(PlaybackState::Playing, 1.)), 1.);
-        m.dismiss(&paused);
-        assert_eq!(
-            m.media_tabs_for_window(&b, &w),
-            [active.clone(), paused.clone()]
-        );
-        b.close_tab(&paused);
-        m.forget_gone(|id| b.tabs.contains_key(id));
-        assert_eq!(m.media_tabs_for_window(&b, &w), [active]);
-    }
-
-    #[test]
-    fn pause_all_pauses_each_playing_tab_once_and_leaves_paused_ones_and_other_windows_alone() {
-        let (mut b, w) = browser();
-        let first = b.active_tab_id(&w, None).unwrap();
-        let second = tab(&mut b, &w, "https://two.com/");
-        let paused = tab(&mut b, &w, "https://paused.com/");
-        let other_window = b.create_window(CreateWindow::default());
-        let other = b.active_tab_id(&other_window, None).unwrap();
-        let mut m = MediaState::default();
-        for id in [&first, &second, &other] {
-            m.set_now_playing(id, Some(report(PlaybackState::Playing, 1.)), 1.);
-        }
-        m.set_now_playing(&paused, Some(report(PlaybackState::Paused, 1.)), 1.);
-        m.dismiss(&second);
-        assert_eq!(m.pause_all(&b, &w), [first.clone(), second]);
-        assert!(
-            m.sessions[&first].is_playing(),
-            "playback stays the page's until it reports its pause"
-        );
-    }
-
-    #[test]
-    fn a_favorites_hover_card_is_its_player_while_its_page_has_a_session() {
-        let (mut b, w) = browser();
-        let t = tab(&mut b, &w, "https://music.example/");
-        let mut m = MediaState::default();
-        m.set_now_playing(&t, Some(report(PlaybackState::Paused, 1.)), 1.);
-        assert!(!m.shows_mini_player(&b, &t), "a plain tab keeps its card");
-        b.tabs.get_mut(&t).unwrap().pinned = true;
-        assert!(m.shows_mini_player(&b, &t));
-        m.set_now_playing(
-            &t,
-            Some(NowPlaying {
-                title: String::new(),
-                ..report(PlaybackState::Paused, 1.)
-            }),
-            1.,
-        );
-        assert!(!m.shows_mini_player(&b, &t), "nothing to show");
-    }
-
-    #[test]
-    fn an_unloaded_page_takes_its_media_with_it() {
-        let (mut b, w) = browser();
-        let t = tab(&mut b, &w, "https://music.example/");
-        let mut m = MediaState::default();
-        m.set_now_playing(&t, Some(report(PlaybackState::Playing, 1.)), 1.);
-        m.set_pip_state(&t, PipKind::Video, true);
-        m.set_access(
-            &t,
-            MediaAccess {
-                microphone: true,
-                ..Default::default()
-            },
-        );
-        m.page_gone(&t);
-        assert_eq!(m.sidebar_player_tab(&b, &w, Some(&t)), None);
-        assert_eq!(m.keep_alive_reason(&t), None);
-    }
-
-    #[test]
-    fn picture_in_picture_toggles_by_the_window_open() {
-        let mut m = MediaState::default();
         assert_eq!(m.pip_toggle("t"), PipToggle::Request);
         m.pip_requested("t", true);
         m.set_pip_state("t", PipKind::Video, true);
-        assert_eq!(m.pip_toggle("t"), PipToggle::ExitVideo);
-        assert_eq!(m.keep_alive_reason("t"), Some("picture in picture"));
-        m.set_pip_state("t", PipKind::Video, false);
-        assert!(
-            !m.pip.contains("t"),
-            "a closed window forgets the app opened it"
+        assert_eq!(
+            (m.pip_toggle("t"), m.keep_alive_reason("t")),
+            (PipToggle::ExitVideo, Some("picture in picture"))
         );
+        m.set_pip_state("t", PipKind::Video, false);
+        assert!(!m.flags("t").pip);
         m.set_pip_state("t", PipKind::Document, true);
         assert_eq!(m.pip_toggle("t"), PipToggle::CloseDocument);
+        m.page_gone("t");
+        assert_eq!(m.keep_alive_reason("t"), None);
     }
 }

@@ -109,25 +109,18 @@ pub fn exported_space(b: &Browser, space_id: &str) -> ExportedSpace {
     }
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
 fn html_items(items: &[ExportedItem], indent: &str) -> String {
     items
         .iter()
         .map(|item| match item {
             ExportedItem::Link { title, url } => format!(
                 "{indent}<DT><A HREF=\"{}\">{}</A>\n",
-                escape(url),
-                escape(title)
+                html_escape::encode_double_quoted_attribute(url),
+                html_escape::encode_double_quoted_attribute(title)
             ),
             ExportedItem::Folder { title, items } => format!(
                 "{indent}<DT><H3>{}</H3>\n{indent}<DL><p>\n{}{indent}</DL><p>\n",
-                escape(title),
+                html_escape::encode_double_quoted_attribute(title),
                 html_items(items, &format!("{indent}    "))
             ),
         })

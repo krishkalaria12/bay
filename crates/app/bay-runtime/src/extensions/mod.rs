@@ -22,9 +22,12 @@ pub const SIDE_PANEL_MIN_WIDTH: f32 = 320.;
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 600.;
 pub const SIDE_PANEL_WIDTH: f32 = 360.;
 pub const SIDE_PANEL_HEADER: f32 = 40.;
-/// How far a side panel's edge stretches past its range, and how soon (window/constants.ts).
-const RESIZE_BAND: f32 = 36.;
-const RESIZE_BAND_SCALE: f32 = 90.;
+const SIDE_PANEL_RANGE: crate::motion::ElasticRange = crate::motion::ElasticRange::new(
+    SIDE_PANEL_MIN_WIDTH as f64,
+    SIDE_PANEL_MAX_WIDTH as f64,
+    36.,
+    90.,
+);
 /// An action popup's size range (ExtensionOverlays.tsx).
 pub const POPUP_MIN_SIZE: (f32, f32) = (25., 25.);
 pub const POPUP_MAX_SIZE: (f32, f32) = (800., 600.);
@@ -151,39 +154,22 @@ pub fn side_panel_room(width: f32, appear: f32, card_inset: f32) -> f32 {
 
 /// A panel's width while its edge is dragged: past its range it stretches less and less.
 pub fn drag_width(width: f32) -> f32 {
-    let band = |over: f32| RESIZE_BAND * (1. - (-over / RESIZE_BAND_SCALE).exp());
-    if width > SIDE_PANEL_MAX_WIDTH {
-        SIDE_PANEL_MAX_WIDTH + band(width - SIDE_PANEL_MAX_WIDTH)
-    } else if width < SIDE_PANEL_MIN_WIDTH {
-        SIDE_PANEL_MIN_WIDTH - band(SIDE_PANEL_MIN_WIDTH - width)
-    } else {
-        width
-    }
+    SIDE_PANEL_RANGE.stretch(f64::from(width)) as f32
 }
 
 /// The pointer width represented by a stretched edge, so grabbing while settling does not jump.
 pub fn unstretch_width(width: f32) -> f32 {
-    let unband = |stretch: f32| {
-        -RESIZE_BAND_SCALE * (1. - stretch.min(RESIZE_BAND - 0.01) / RESIZE_BAND).ln()
-    };
-    if width > SIDE_PANEL_MAX_WIDTH {
-        SIDE_PANEL_MAX_WIDTH + unband(width - SIDE_PANEL_MAX_WIDTH)
-    } else if width < SIDE_PANEL_MIN_WIDTH {
-        SIDE_PANEL_MIN_WIDTH - unband(SIDE_PANEL_MIN_WIDTH - width)
-    } else {
-        width
-    }
+    SIDE_PANEL_RANGE.unstretch(f64::from(width)) as f32
 }
 
 /// useResizeDrag's 260 ms settle, using Easing.out(Easing.back(1.2)).
 pub fn side_panel_settle(from: f32, to: f32, elapsed: f64) -> f32 {
-    let t = (elapsed / 0.260).clamp(0., 1.) as f32 - 1.;
-    from + (to - from) * (1. + t * t * (2.2 * t + 1.2))
+    crate::motion::ElasticRange::settle(f64::from(from), f64::from(to), elapsed, 0.260) as f32
 }
 
 /// The width kept when the edge is let go.
 pub fn settled_width(width: f32) -> f32 {
-    width.clamp(SIDE_PANEL_MIN_WIDTH, SIDE_PANEL_MAX_WIDTH)
+    SIDE_PANEL_RANGE.clamp(f64::from(width)) as f32
 }
 
 /// An action's state for a tab, as the engine answers it (ActionState).

@@ -4,6 +4,7 @@ use crate::plugin_install::{self, Prepared};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bay_plugins::release::{self, Key};
 use semver::Version;
+use serde::Deserialize;
 use std::{fs, io::Read, path::Path};
 
 /// Only metadata authenticated against this build's pinned catalog may be
@@ -104,6 +105,16 @@ pub fn https(raw: &str) -> Result<String, String> {
 
 const MAX_DOWNLOAD: usize = 5 * 1024 * 1024;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadReply {
+    #[serde(default)]
+    status: u16,
+    error: Option<serde_json::Value>,
+    url: Option<String>,
+    body_base64: Option<String>,
+}
+
 async fn download(
     url: &str,
     limit: usize,
@@ -118,21 +129,15 @@ async fn download(
         "binary":true, "maxResponseBytes":limit
     });
     let reply = send(request.to_string()).await?;
-    let response: serde_json::Value =
+    let resp: DownloadReply =
         serde_json::from_str(&reply).map_err(|_| "Invalid download response")?;
-    if response["status"] != 200
-        || response.get("error").is_some()
-        || response["url"]
-            .as_str()
-            .and_then(|actual| https(actual).ok())
-            .as_deref()
-            != Some(&url)
+    if resp.status != 200
+        || resp.error.is_some()
+        || resp.url.as_deref().and_then(|u| https(u).ok()).as_deref() != Some(&url)
     {
         return Err("Plugin download failed. Check the network and release address.".into());
     }
-    let body = response["bodyBase64"]
-        .as_str()
-        .ok_or("Missing release body")?;
+    let body = resp.body_base64.ok_or("Missing release body")?;
     if body.len() > limit.div_ceil(3) * 4 {
         return Err("Oversized release body".into());
     }

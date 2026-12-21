@@ -3,7 +3,6 @@
 //! Idle children consume no timer ticks. An EOF wakes the supervisor even at idle.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -15,6 +14,8 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::plugin_resources::pipe::{encode_line as encode, spawn_line_reader, spawn_writer};
 
 const QUEUE: usize = 16;
 const INPUT: usize = 1024 * 1024;
@@ -158,51 +159,32 @@ impl PluginHost {
                 .map_err(|e| e.to_string())?,
         );
         let pid = child.0.id();
-        let mut input = child.0.stdin.take().ok_or("missing plugin input")?;
+        let input = child.0.stdin.take().ok_or("missing plugin input")?;
         let output = child.0.stdout.take().ok_or("missing plugin output")?;
         // Reserve room for a stop, a pipe failure, a reply and a frame even when every
         // accepted job is waiting. A full pipe never blocks the watchdog.
         let (signals, inbox) = mpsc::sync_channel(QUEUE + 4);
         let (events, receiver) = async_channel::bounded(QUEUE + 2);
         let (writes, outbox) = mpsc::sync_channel::<Vec<u8>>(1);
-        let reader_tx = signals.clone();
-        let reader = thread::Builder::new()
-            .name("plugin-output".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(output);
-                loop {
-                    let mut line = Vec::new();
-                    let read = (&mut reader)
-                        .take(OUTPUT as u64 + 2)
-                        .read_until(b'\n', &mut line);
-                    let error = match read {
-                        Ok(0) => "plugin host exited".to_owned(),
-                        Ok(_) if line.pop() == Some(b'\n') && line.len() <= OUTPUT => {
-                            if reader_tx.send(Signal::Line(line)).is_err() {
-                                return;
-                            }
-                            continue;
-                        }
-                        Ok(_) => "invalid or oversized plugin frame".into(),
-                        Err(e) => e.to_string(),
-                    };
-                    let _ = reader_tx.send(Signal::Failed(error));
-                    return;
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        let writer_tx = signals.clone();
-        let writer = thread::Builder::new()
-            .name("plugin-input".into())
-            .spawn(move || {
-                while let Ok(bytes) = outbox.recv() {
-                    if let Err(e) = input.write_all(&bytes).and_then(|()| input.flush()) {
-                        let _ = writer_tx.send(Signal::Failed(e.to_string()));
-                        return;
-                    }
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        let rtx = signals.clone();
+        let rtx_end = signals.clone();
+        let reader = spawn_line_reader(
+            "plugin-output",
+            output,
+            OUTPUT,
+            move |line| rtx.send(Signal::Line(line)).is_ok(),
+            move |err| {
+                let _ = rtx_end.send(Signal::Failed(
+                    err.unwrap_or_else(|| "plugin host exited".into()),
+                ));
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let wtx = signals.clone();
+        let writer = spawn_writer("plugin-input", input, outbox, true, move |e| {
+            let _ = wtx.send(Signal::Failed(e.to_string()));
+        })
+        .map_err(|e| e.to_string())?;
         let start = Job {
             turn: Turn {
                 generation,
@@ -359,15 +341,6 @@ impl Drop for Process {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-fn encode(value: &Value, limit: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if bytes.len() > limit {
-        return Err("plugin message too large".into());
-    }
-    bytes.push(b'\n');
-    Ok(bytes)
 }
 
 #[derive(Deserialize)]

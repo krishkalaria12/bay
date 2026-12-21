@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use bay_state::Browser;
 use bay_state::store::{BookmarkDraft, HistoryRow, NewTab};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::import_flow::{Counts, DiaProfile, profile_color_for};
@@ -16,85 +17,95 @@ pub const TITLE_CHARS: usize = 4096;
 /// Arc's folders deeper than this fold into the fifth level.
 const MAX_FOLDER_LEVEL: usize = 5;
 
-fn text<'a>(node: &'a Value, key: &str) -> &'a str {
-    node.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn children(node: &Value) -> &[Value] {
-    node.get("children")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-fn is_url(node: &Value) -> bool {
-    text(node, "type") == "url"
-}
-
 fn cut(title: &str) -> String {
     title.chars().take(TITLE_CHARS).collect()
 }
 
 /// A whole, non-negative time, else none.
-fn whole_time(value: Option<&Value>) -> Option<f64> {
-    let t = value?.as_f64()?.round();
+fn whole_time(v: Option<f64>) -> Option<f64> {
+    let t = v?.round();
     (t.is_finite() && t >= 0.).then_some(t)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawBookmark {
+    #[serde(rename = "type")]
+    kind: String,
+    title: String,
+    url: String,
+    page_title: Option<String>,
+    date_added: Option<f64>,
+    children: Vec<RawBookmark>,
+}
+
+impl RawBookmark {
+    fn is_url(&self) -> bool {
+        self.kind == "url"
+    }
+    fn to_draft(&self) -> BookmarkDraft {
+        let added_at = whole_time(self.date_added);
+        if self.is_url() {
+            let t = if self.title.is_empty() {
+                &self.url
+            } else {
+                &self.title
+            };
+            BookmarkDraft {
+                title: cut(t),
+                url: Some(self.url.clone()),
+                added_at,
+                children: None,
+            }
+        } else {
+            BookmarkDraft {
+                title: cut(&self.title),
+                url: None,
+                added_at,
+                children: Some(self.children.iter().map(Self::to_draft).collect()),
+            }
+        }
+    }
+    fn link_count(&self) -> usize {
+        if self.is_url() {
+            1
+        } else {
+            self.children.iter().map(Self::link_count).sum()
+        }
+    }
 }
 
 /// An export's top level: its toolbar's contents go to the bar, the rest (its "other" folder opened up) to Other.
 pub fn split_imported_roots(children: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let role = |c: &Value| c.get("role").and_then(Value::as_str).map(str::to_owned);
+    let kids = |n: &Value| {
+        n.get("children")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    fn role(c: &Value) -> Option<&str> {
+        c.get("role").and_then(Value::as_str)
+    }
     let toolbar = children
         .iter()
-        .filter(|c| role(c).as_deref() == Some("toolbar"))
-        .flat_map(|c| self::children(c).to_vec())
+        .filter(|c| role(c) == Some("toolbar"))
+        .flat_map(kids)
         .collect();
     let other = children
         .iter()
-        .filter(|c| role(c).as_deref() != Some("toolbar"))
+        .filter(|c| role(c) != Some("toolbar"))
         .flat_map(|c| {
             let r = role(c);
-            if !is_url(c) && (r.is_none() || r.as_deref() == Some("other")) {
-                self::children(c).to_vec()
+            if c.get("type").and_then(Value::as_str) != Some("url")
+                && matches!(r, None | Some("other"))
+            {
+                kids(c)
             } else {
                 vec![c.clone()]
             }
         })
         .collect();
     (toolbar, other)
-}
-
-fn draft(node: &Value) -> BookmarkDraft {
-    let added_at = whole_time(node.get("dateAdded"));
-    if is_url(node) {
-        let url = text(node, "url");
-        let title = text(node, "title");
-        BookmarkDraft {
-            title: cut(if title.is_empty() { url } else { title }),
-            url: Some(url.to_owned()),
-            added_at,
-            children: None,
-        }
-    } else {
-        BookmarkDraft {
-            title: cut(text(node, "title")),
-            url: None,
-            added_at,
-            children: Some(children(node).iter().map(draft).collect()),
-        }
-    }
-}
-
-fn link_count(nodes: &[Value]) -> usize {
-    nodes
-        .iter()
-        .map(|n| {
-            if is_url(n) {
-                1
-            } else {
-                link_count(children(n))
-            }
-        })
-        .sum()
 }
 
 /// The import's bookmarks into the space: straight into an empty bar or Other Bookmarks, else in an "Imported from
@@ -105,7 +116,10 @@ pub fn import_bookmarks(
     root: &Value,
     browser_name: &str,
 ) -> usize {
-    let top = children(root);
+    let top = root
+        .get("children")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
     if top.is_empty() || bay_state::store::is_incognito_space(space_id) {
         return 0;
     }
@@ -115,16 +129,22 @@ pub fn import_bookmarks(
     };
     let (toolbar, other) = split_imported_roots(top);
     let title = format!("Imported from {browser_name}");
-    for (nodes, parent) in [(&toolbar, &roots.bar), (&other, &roots.other)] {
-        if nodes.is_empty() {
+    let mut total = 0;
+    for (raw, parent) in [(&toolbar, &roots.bar), (&other, &roots.other)] {
+        if raw.is_empty() {
             continue;
         }
+        let parsed: Vec<RawBookmark> = raw
+            .iter()
+            .map(|n| serde_json::from_value(n.clone()).unwrap_or_default())
+            .collect();
+        total += parsed.iter().map(RawBookmark::link_count).sum::<usize>();
         let empty = b
             .bookmarks
             .nodes
             .get(parent)
             .is_some_and(|n| n.is_folder() && n.children().is_empty());
-        let drafts: Vec<BookmarkDraft> = nodes.iter().map(draft).collect();
+        let drafts: Vec<BookmarkDraft> = parsed.iter().map(RawBookmark::to_draft).collect();
         let drafts = if empty {
             drafts
         } else {
@@ -137,28 +157,42 @@ pub fn import_bookmarks(
         };
         b.add_bookmark_tree(space_id, &drafts, Some(parent), None);
     }
-    link_count(&toolbar) + link_count(&other)
+    total
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawHistory {
+    url: String,
+    title: String,
+    visits: Option<f64>,
+    last_visit: Option<f64>,
 }
 
 /// The visits the space's history didn't have; how many came.
 pub fn import_history(b: &mut Browser, space_id: &str, entries: &[Value]) -> usize {
     let rows: Vec<HistoryRow> = entries
         .iter()
-        .map(|e| HistoryRow {
-            url: text(e, "url").to_owned(),
-            title: cut(text(e, "title")),
-            visits: whole_time(e.get("visits")).unwrap_or(1.),
-            last_visit: whole_time(e.get("lastVisit")).unwrap_or(0.),
+        .map(|e| {
+            let r: RawHistory = serde_json::from_value(e.clone()).unwrap_or_default();
+            HistoryRow {
+                url: r.url,
+                title: cut(&r.title),
+                visits: whole_time(r.visits).unwrap_or(1.),
+                last_visit: whole_time(r.last_visit).unwrap_or(0.),
+            }
         })
         .collect();
     if rows.is_empty() {
-        return 0;
+        0
+    } else {
+        b.import_history(space_id, &rows)
     }
-    b.import_history(space_id, &rows)
 }
 
 /// A tab to open: its address, title, whether it's pinned, and the name the browser gave it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct TabDraft {
     pub url: String,
     pub title: String,
@@ -168,15 +202,7 @@ pub struct TabDraft {
 
 impl TabDraft {
     fn of(tab: &Value) -> Self {
-        Self {
-            url: text(tab, "url").to_owned(),
-            title: text(tab, "title").to_owned(),
-            pinned: tab.get("pinned").and_then(Value::as_bool).unwrap_or(false),
-            custom_title: tab
-                .get("customTitle")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        }
+        serde_json::from_value(tab.clone()).unwrap_or_default()
     }
 
     /// Web and file pages only.
@@ -292,19 +318,21 @@ pub struct PlannedFolder {
 /// Arc's pins as tabs in order and the folders over them, past the fifth level folded in (planArcSpace).
 pub fn plan_arc_space(pinned: &[Value]) -> (Vec<TabDraft>, Vec<PlannedFolder>) {
     fn visit(
-        node: &Value,
+        node: &RawBookmark,
         parent: Option<usize>,
         depth: usize,
         tabs: &mut Vec<TabDraft>,
         folders: &mut Vec<PlannedFolder>,
     ) {
-        if is_url(node) {
-            let page_title = node.get("pageTitle").and_then(Value::as_str);
+        if node.is_url() {
             let tab = TabDraft {
-                url: text(node, "url").to_owned(),
-                title: page_title.unwrap_or(text(node, "title")).to_owned(),
+                url: node.url.clone(),
+                title: node
+                    .page_title
+                    .clone()
+                    .unwrap_or_else(|| node.title.clone()),
                 pinned: false,
-                custom_title: page_title.map(|_| text(node, "title").to_owned()),
+                custom_title: node.page_title.as_ref().map(|_| node.title.clone()),
             };
             if tab.usable() {
                 tabs.push(tab);
@@ -315,7 +343,7 @@ pub fn plan_arc_space(pinned: &[Value]) -> (Vec<TabDraft>, Vec<PlannedFolder>) {
         let mut mine = None;
         if depth < MAX_FOLDER_LEVEL {
             folders.push(PlannedFolder {
-                name: text(node, "title").to_owned(),
+                name: node.title.clone(),
                 parent,
                 start: tabs.len(),
                 end: tabs.len(),
@@ -323,7 +351,7 @@ pub fn plan_arc_space(pinned: &[Value]) -> (Vec<TabDraft>, Vec<PlannedFolder>) {
             mine = Some(folders.len() - 1);
             parent = mine;
         }
-        for child in children(node) {
+        for child in &node.children {
             visit(
                 child,
                 parent,
@@ -338,7 +366,8 @@ pub fn plan_arc_space(pinned: &[Value]) -> (Vec<TabDraft>, Vec<PlannedFolder>) {
     }
     let (mut tabs, mut folders) = (Vec::new(), Vec::new());
     for node in pinned {
-        visit(node, None, 0, &mut tabs, &mut folders);
+        let raw: RawBookmark = serde_json::from_value(node.clone()).unwrap_or_default();
+        visit(&raw, None, 0, &mut tabs, &mut folders);
     }
     (tabs, folders)
 }
@@ -458,7 +487,12 @@ pub fn apply_safari(b: &mut Browser, space_id: &str, data: &Value) -> Counts {
     let profiles = data["profiles"].as_array().map_or(&[][..], Vec::as_slice);
     let history = profiles
         .iter()
-        .find(|p| text(p, "name").is_empty())
+        .find(|p| {
+            p.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+        })
         .or(profiles.first())
         .map_or(Value::Null, |p| p["history"].clone());
     apply_records(
@@ -531,39 +565,37 @@ impl PasswordImport {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RawCred {
+    url: String,
+    username: String,
+    password: String,
+    realm: String,
+    http_auth: bool,
+}
+
 /// The passwords to save, and authentication types or realms the native HTML-only writer cannot retain.
 pub fn password_import(credentials: &Value) -> PasswordImport {
-    let origin = |url: &str| {
-        let (scheme, rest) = url.split_once("://")?;
-        let plain = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
-        let host = rest.split(['/', '?', '#']).next()?;
-        (plain && !host.is_empty()).then(|| format!("{scheme}://{host}"))
-    };
     let mut out = PasswordImport::default();
-    for c in credentials.as_array().into_iter().flatten() {
-        let password = text(c, "password");
-        if password.is_empty() {
+    let list: Vec<RawCred> = serde_json::from_value(credentials.clone()).unwrap_or_default();
+    for c in list {
+        if c.password.is_empty() {
             continue;
         }
-        let realm = text(c, "realm");
-        let realm_origin = origin(realm);
-        if c["httpAuth"] == true || (!realm.is_empty() && realm_origin.is_none()) {
+        let realm_origin = crate::settings_panes::passwords::origin_prefix(&c.realm);
+        if c.http_auth || (!c.realm.is_empty() && realm_origin.is_none()) {
             out.unsupported += 1;
             continue;
         }
-        let site = if realm.starts_with("http") {
+        let site = if c.realm.starts_with("http") {
             realm_origin
         } else {
-            origin(text(c, "url"))
+            crate::settings_panes::passwords::origin_prefix(&c.url)
         };
-        let Some(site) = site else {
-            continue;
-        };
-        out.rows
-            .push((site, text(c, "username").to_owned(), password.to_owned()));
+        if let Some(site) = site {
+            out.rows.push((site, c.username, c.password));
+        }
     }
     out
 }

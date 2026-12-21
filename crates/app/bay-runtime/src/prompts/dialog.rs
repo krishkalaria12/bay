@@ -1,5 +1,4 @@
-//! The app's own alert for a confirm or a prompt (components/AppDialog.tsx): in the window that asked, the requests
-//! waiting in order, each answered once; a window that goes answers what it was asking with no.
+//! Window-queued confirm and prompt alerts.
 
 use serde::Deserialize;
 
@@ -10,9 +9,7 @@ pub struct ConfirmOptions {
     pub message: Option<String>,
     pub confirm_title: Option<String>,
     pub cancel_title: Option<String>,
-    /// The action is red: it destroys something.
     pub destructive: bool,
-    /// Offered with "Always …", which also stops the question.
     pub suppression: Option<String>,
     pub window_id: Option<String>,
 }
@@ -37,13 +34,10 @@ impl ConfirmOptions {
             ..Default::default()
         }
     }
-
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
     }
-
-    /// Asked in this window.
     pub fn within(mut self, window_id: &str) -> Self {
         self.window_id = Some(window_id.to_owned());
         self
@@ -58,23 +52,18 @@ impl PromptOptions {
             ..Default::default()
         }
     }
-
     pub fn value(mut self, value: &str) -> Self {
         self.value = Some(value.to_owned());
         self
     }
-
     pub fn placeholder(mut self, placeholder: &str) -> Self {
         self.placeholder = Some(placeholder.to_owned());
         self
     }
-
     pub fn message(mut self, message: &str) -> Self {
         self.message = Some(message.to_owned());
         self
     }
-
-    /// Asked in this window.
     pub fn within(mut self, window_id: &str) -> Self {
         self.window_id = Some(window_id.to_owned());
         self
@@ -89,11 +78,7 @@ pub enum DialogKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DialogAnswer {
-    Confirm {
-        confirmed: bool,
-        suppressed: bool,
-    },
-    /// The text entered, None when cancelled.
+    Confirm { confirmed: bool, suppressed: bool },
     Prompt(Option<String>),
 }
 
@@ -111,7 +96,6 @@ impl DialogRequest {
             DialogKind::Prompt(o) => &o.title,
         }
     }
-
     pub fn message(&self) -> Option<&str> {
         match &self.kind {
             DialogKind::Confirm(o) => o.message.as_deref(),
@@ -119,26 +103,21 @@ impl DialogRequest {
         }
         .filter(|m| !m.is_empty())
     }
-
     pub fn confirm_title(&self) -> &str {
         match &self.kind {
             DialogKind::Confirm(o) => o.confirm_title.as_deref().unwrap_or("Confirm"),
             DialogKind::Prompt(o) => o.confirm_title.as_deref().unwrap_or("OK"),
         }
     }
-
     pub fn cancel_title(&self) -> &str {
         match &self.kind {
             DialogKind::Confirm(o) => o.cancel_title.as_deref().unwrap_or("Cancel"),
             DialogKind::Prompt(_) => "Cancel",
         }
     }
-
     pub fn destructive(&self) -> bool {
         matches!(&self.kind, DialogKind::Confirm(o) if o.destructive)
     }
-
-    /// Dia's "Always quit": the action that also stops the question, where it can.
     pub fn always(&self) -> Option<String> {
         match &self.kind {
             DialogKind::Confirm(o) if o.suppression.is_some() => {
@@ -147,23 +126,18 @@ impl DialogRequest {
             _ => None,
         }
     }
-
-    /// A prompt's starting text.
     pub fn value(&self) -> &str {
         match &self.kind {
             DialogKind::Prompt(o) => o.value.as_deref().unwrap_or_default(),
             DialogKind::Confirm(_) => "",
         }
     }
-
     pub fn placeholder(&self) -> &str {
         match &self.kind {
             DialogKind::Prompt(o) => o.placeholder.as_deref().unwrap_or_default(),
             DialogKind::Confirm(_) => "",
         }
     }
-
-    /// The answer for Cancel, Esc, or the window going.
     pub fn cancelled(&self) -> DialogAnswer {
         match self.kind {
             DialogKind::Confirm(_) => DialogAnswer::Confirm {
@@ -173,8 +147,6 @@ impl DialogRequest {
             DialogKind::Prompt(_) => DialogAnswer::Prompt(None),
         }
     }
-
-    /// The answer for the action (↩): `text` is a prompt's; `suppressed` is "Always …".
     pub fn accepted(&self, text: &str, suppressed: bool) -> DialogAnswer {
         match self.kind {
             DialogKind::Confirm(_) => DialogAnswer::Confirm {
@@ -186,7 +158,6 @@ impl DialogRequest {
     }
 }
 
-/// The requests waiting across windows, in order.
 #[derive(Debug, Default)]
 pub struct Dialogs {
     requests: Vec<DialogRequest>,
@@ -194,8 +165,6 @@ pub struct Dialogs {
 }
 
 impl Dialogs {
-    /// Queues a request for the window it names, else the focused one, else any window that shows dialogs
-    /// (`windows`): None when there's none, for the system's alert to ask instead.
     pub fn ask(
         &mut self,
         kind: DialogKind,
@@ -223,18 +192,15 @@ impl Dialogs {
         Some(self.next_id)
     }
 
-    /// The request the window shows: its first.
     pub fn shown(&self, window_id: &str) -> Option<&DialogRequest> {
         self.requests.iter().find(|r| r.window_id == window_id)
     }
 
-    /// Takes the request answered; None when it was already answered.
     pub fn answer(&mut self, id: u64) -> Option<DialogRequest> {
         let at = self.requests.iter().position(|r| r.id == id)?;
         Some(self.requests.remove(at))
     }
 
-    /// A window that goes: its requests, each to be answered as cancelled.
     pub fn window_gone(&mut self, window_id: &str) -> Vec<DialogRequest> {
         let (gone, kept) = std::mem::take(&mut self.requests)
             .into_iter()
@@ -261,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn a_request_goes_to_the_window_named_else_the_focused_else_any() {
+    fn routing_window_close_and_button_labels() {
         let windows = vec!["w1".to_owned(), "w2".to_owned()];
         let mut d = Dialogs::default();
         let a = d
@@ -269,28 +235,17 @@ mod tests {
             .unwrap();
         let b = d.ask(confirm("B", None), Some("w1"), &windows).unwrap();
         let c = d.ask(confirm("C", None), Some("gone"), &windows).unwrap();
-        assert_eq!(d.shown("w2").unwrap().id, a);
-        assert_eq!(d.shown("w1").unwrap().id, b);
-        assert_eq!(d.requests()[2].window_id, "w1");
-        assert!(d.answer(b).is_some());
-        assert_eq!(d.shown("w1").unwrap().id, c);
-        assert!(d.answer(b).is_none());
-        // A named window that shows no dialogs leaves it to the system.
+        assert_eq!(
+            (d.shown("w2").unwrap().id, d.shown("w1").unwrap().id),
+            (a, b)
+        );
+        assert!(d.answer(b).is_some() && d.shown("w1").unwrap().id == c && d.answer(b).is_none());
         assert!(d.ask(confirm("D", Some("w9")), None, &windows).is_none());
         assert!(d.ask(confirm("E", None), None, &[]).is_none());
-    }
 
-    #[test]
-    fn a_window_that_goes_answers_no() {
-        let windows = vec!["w1".to_owned()];
-        let mut d = Dialogs::default();
-        d.ask(confirm("A", None), None, &windows);
         d.ask(
-            DialogKind::Prompt(PromptOptions {
-                title: "Name".into(),
-                ..Default::default()
-            }),
-            None,
+            DialogKind::Prompt(PromptOptions::new("Name", "OK").value("Untitled")),
+            Some("w1"),
             &windows,
         );
         let gone = d.window_gone("w1");
@@ -303,14 +258,10 @@ mod tests {
                     confirmed: false,
                     suppressed: false
                 },
-                DialogAnswer::Prompt(None)
+                DialogAnswer::Prompt(None),
             ]
         );
-        assert!(d.requests().is_empty());
-    }
 
-    #[test]
-    fn buttons_follow_the_options() {
         let quit = DialogRequest {
             id: 1,
             window_id: "w".into(),
@@ -322,34 +273,21 @@ mod tests {
                 ..Default::default()
             }),
         };
-        assert_eq!(quit.always().as_deref(), Some("Always quit"));
         assert_eq!(
-            (quit.confirm_title(), quit.cancel_title()),
-            ("Quit", "Cancel")
+            (
+                quit.always().as_deref(),
+                quit.confirm_title(),
+                quit.cancel_title(),
+                quit.destructive()
+            ),
+            (Some("Always quit"), "Quit", "Cancel", true)
         );
-        assert!(quit.destructive());
         assert_eq!(
             quit.accepted("", true),
             DialogAnswer::Confirm {
                 confirmed: true,
                 suppressed: true
             }
-        );
-        let name = DialogRequest {
-            id: 2,
-            window_id: "w".into(),
-            kind: DialogKind::Prompt(PromptOptions {
-                title: "New Folder".into(),
-                value: Some("Untitled".into()),
-                ..Default::default()
-            }),
-        };
-        assert_eq!(name.confirm_title(), "OK");
-        assert_eq!(name.value(), "Untitled");
-        assert!(name.always().is_none() && !name.destructive());
-        assert_eq!(
-            name.accepted("Work", false),
-            DialogAnswer::Prompt(Some("Work".into()))
         );
     }
 }

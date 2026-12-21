@@ -59,58 +59,10 @@ pub fn title_of(name: &str) -> String {
     base.trim().to_owned()
 }
 
-fn escape_xml(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn unescape_xml(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let Some(end) = rest.find(';').filter(|e| *e <= 12) else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let name = rest[1..end].to_lowercase();
-        let decoded = match name.as_str() {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            n if n.starts_with("#x") => u32::from_str_radix(&n[2..], 16)
-                .ok()
-                .and_then(char::from_u32),
-            n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
-            _ => None,
-        };
-        match decoded {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+#[derive(Serialize, Deserialize)]
+struct Webloc {
+    #[serde(rename = "URL")]
+    url: String,
 }
 
 /// An INI-style file's value for `key` in `[section]` (.url and .desktop files).
@@ -146,21 +98,9 @@ pub fn parse_link(name: &str, text: &str) -> Option<Link> {
     let format = format_of(name)?;
     let mut title = title_of(name);
     let url = match format {
-        LinkFormat::Webloc => {
-            let lower = text.to_ascii_lowercase();
-            let key = lower.find("<key>")?;
-            let after_key = &lower[key..];
-            let close = after_key.find("</key>")?;
-            (after_key[5..close].trim() == "url")
-                .then(|| {
-                    let from = key + close + 6;
-                    let open = lower[from..].find("<string>")? + from + 8;
-                    lower[from..open - 8].trim().is_empty().then_some(())?;
-                    let end = lower[open..].find("</string>")? + open;
-                    Some(unescape_xml(text[open..end].trim()))
-                })
-                .flatten()
-        }
+        LinkFormat::Webloc => plist::from_bytes::<Webloc>(text.as_bytes())
+            .ok()
+            .map(|w| w.url),
         LinkFormat::Url => ini_value(text, "InternetShortcut", "URL"),
         LinkFormat::Desktop => {
             if ini_value(text, "Desktop Entry", "Type")
@@ -192,18 +132,16 @@ pub fn link_text(link: &Link, format: LinkFormat) -> String {
             link.title.replace(['\r', '\n'], " "),
             link.url
         ),
-        LinkFormat::Webloc => [
-            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
-            r#"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">"#,
-            r#"<plist version="1.0">"#,
-            "<dict>",
-            "\t<key>URL</key>",
-            &format!("\t<string>{}</string>", escape_xml(&link.url)),
-            "</dict>",
-            "</plist>",
-            "",
-        ]
-        .join("\n"),
+        LinkFormat::Webloc => {
+            let mut buf = Vec::new();
+            let _ = plist::to_writer_xml(
+                &mut buf,
+                &Webloc {
+                    url: link.url.clone(),
+                },
+            );
+            String::from_utf8(buf).unwrap_or_default()
+        }
     }
 }
 

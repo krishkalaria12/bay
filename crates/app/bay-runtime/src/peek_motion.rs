@@ -1,60 +1,32 @@
 //! PeekLayer.tsx's duration spring, link arc and reversible dismissal.
 
-use crate::motion::{Spring, cubic_bezier};
+use crate::motion::{Curve, EnterExit, Spring};
 
 #[derive(Clone, Copy, Debug)]
-pub struct PeekMotion {
-    entered: f64,
-    leaving: Option<(f64, f64)>,
-}
+pub struct PeekMotion(EnterExit);
 
 impl PeekMotion {
     pub fn new(now: f64) -> Self {
-        Self {
-            entered: now,
-            leaving: None,
-        }
+        Self(EnterExit::new(
+            now,
+            Spring::duration(0.420, 0.72),
+            Some(0.420),
+            0.300,
+            Curve::Bezier([0.4, 0., 0.2, 1.]),
+        ))
     }
 
     pub fn value(&self, now: f64, reduced: bool) -> f64 {
-        if let Some((at, from)) = self.leaving {
-            return if reduced {
-                0.
-            } else {
-                from * (1. - cubic_bezier(0.4, 0., 0.2, 1., (now - at) / 0.300))
-            };
-        }
-        if reduced || now - self.entered >= 0.420 {
-            return 1.;
-        }
-        // Reanimated 3 springUtils.calculateNewMassToMatchDuration, with initial velocity0 and displacement1.
-        let ratio = 0.72;
-        let amplitude = 1. / f64::exp(1. - 0.5 * ratio);
-        let omega = -f64::ln(0.02 / amplitude) / (0.420 * ratio);
-        let spring = Spring {
-            stiffness: omega * omega,
-            damping: 2. * ratio * omega,
-            mass: 1.,
-        };
-        1. + spring.displacement(-1., 0., (now - self.entered).max(0.))
+        self.0.value(now, reduced)
     }
-
     pub fn dismiss(&mut self, now: f64, reduced: bool) {
-        if self.leaving.is_none() {
-            self.leaving = Some((now, self.value(now, reduced)));
-        }
+        self.0.dismiss(now, reduced);
     }
-
     pub fn gone(&self, now: f64, reduced: bool) -> bool {
-        self.leaving
-            .is_some_and(|(at, _)| reduced || now - at >= 0.300)
+        self.0.gone(now, reduced)
     }
-
     pub fn moving(&self, now: f64, reduced: bool) -> bool {
-        !reduced
-            && self
-                .leaving
-                .map_or(now - self.entered < 0.420, |(at, _)| now - at < 0.300)
+        self.0.moving(now, reduced)
     }
 }
 

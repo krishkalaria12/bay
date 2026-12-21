@@ -1,6 +1,5 @@
-//! Motion: the app's springs and curves (Reanimated's withSpring and withTiming, which they were tuned with) and the
-//! space pager's physics (SwipeModule.swift's NNPager), as plain functions of time. The app
-//! asks for a value at each frame it draws; nothing here keeps a clock.
+//! Motion: springs, curves, tracks, enter/exit lifecycles, elastic ranges, and pager physics as plain functions of
+//! time. Nothing here keeps a clock.
 
 use std::f64::consts::PI;
 
@@ -16,24 +15,19 @@ impl Spring {
     /// A spring from a speed and a bounciness, as Reanimated's bouncy spring takes them.
     pub fn bouncy(speed: f64, bounciness: f64) -> Self {
         let b = bounciness / 1.7 / 20. * 0.8;
-        let tension = 0.5 + speed / 1.7 / 20. * 199.5;
-        let no_bounce = if tension <= 18. {
-            0.0007 * tension.powi(3) - 0.031 * tension.powi(2) + 0.64 * tension + 1.28
-        } else if tension <= 44. {
-            0.000044 * tension.powi(3) - 0.006 * tension.powi(2) + 0.36 * tension + 2.
+        let t = 0.5 + speed / 1.7 / 20. * 199.5;
+        let no_bounce = if t <= 18. {
+            0.0007 * t.powi(3) - 0.031 * t.powi(2) + 0.64 * t + 1.28
+        } else if t <= 44. {
+            0.000044 * t.powi(3) - 0.006 * t.powi(2) + 0.36 * t + 2.
         } else {
-            0.00000045 * tension.powi(3) - 0.000332 * tension.powi(2) + 0.1078 * tension + 5.84
+            0.00000045 * t.powi(3) - 0.000332 * t.powi(2) + 0.1078 * t + 5.84
         };
         let blend = 2. * b - b * b;
-        let friction = blend * 0.01 + (1. - blend) * no_bounce;
-        Self {
-            stiffness: (tension - 30.) * 3.62 + 194.,
-            damping: (friction - 8.) * 3. + 25.,
-            mass: 1.,
-        }
+        Self::tension(t, blend * 0.01 + (1. - blend) * no_bounce)
     }
 
-    /// SwiftUI's response and damping ratio as stiffness and damping (swipeMotion.ts springParams).
+    /// SwiftUI's response and damping ratio as stiffness and damping.
     pub fn response(response: f64, damping_ratio: f64) -> Self {
         Self {
             stiffness: (2. * PI / response).powi(2),
@@ -42,7 +36,7 @@ impl Spring {
         }
     }
 
-    /// Animated's tension and friction (lib/springPresets.ts tensionSpring).
+    /// Animated's tension and friction.
     pub fn tension(tension: f64, friction: f64) -> Self {
         Self {
             stiffness: (tension - 30.) * 3.62 + 194.,
@@ -51,30 +45,33 @@ impl Spring {
         }
     }
 
-    /// How far from 0 toward 1 the spring has come `t` seconds after it's let go at rest: an easing curve that may
-    /// overshoot 1.
+    /// Reanimated 3's duration-based spring (`calculateNewMassToMatchDuration`, v0 = 0, x0 = 1).
+    pub fn duration(duration: f64, damping_ratio: f64) -> Self {
+        let amplitude = 1. / (1. - 0.5 * damping_ratio).exp();
+        let omega = -(0.02 / amplitude).ln() / (duration * damping_ratio);
+        Self {
+            stiffness: omega * omega,
+            damping: 2. * damping_ratio * omega,
+            mass: 1.,
+        }
+    }
+
+    /// Progress from 0 toward 1 `t` seconds after release at rest (may overshoot 1).
     pub fn progress(self, t: f64) -> f64 {
         SpringRun::new(self, 0., 1., 0.).value(t)
     }
 
-    fn omega(&self) -> f64 {
-        (self.stiffness / self.mass).sqrt()
-    }
-
-    fn ratio(&self) -> f64 {
-        self.damping / (2. * (self.stiffness * self.mass).sqrt())
-    }
-
-    /// How far from its target a spring let go `x0` away at `v0` (units a second) is after `t` seconds.
+    /// Displacement from target after `t` seconds given initial displacement `x0` and velocity `v0`.
     pub fn displacement(&self, x0: f64, v0: f64, t: f64) -> f64 {
-        let (w, z) = (self.omega(), self.ratio());
+        let w = (self.stiffness / self.mass).sqrt();
+        let z = self.damping / (2. * (self.stiffness * self.mass).sqrt());
         if (z - 1.).abs() < 1e-6 {
             return (x0 + (v0 + w * x0) * t) * (-w * t).exp();
         }
         if z < 1. {
             let wd = w * (1. - z * z).sqrt();
-            let decay = (-z * w * t).exp();
-            return decay * (x0 * (wd * t).cos() + (v0 + z * w * x0) / wd * (wd * t).sin());
+            return (-z * w * t).exp()
+                * (x0 * (wd * t).cos() + (v0 + z * w * x0) / wd * (wd * t).sin());
         }
         let root = (z * z - 1.).sqrt();
         let (r1, r2) = (-w * (z - root), -w * (z + root));
@@ -83,14 +80,13 @@ impl Spring {
     }
 }
 
-/// One spring's run toward `to`, from `from` moving at `velocity` (units a second) when it starts.
+/// One spring's run toward `to`, from `from` moving at `velocity` (units/sec).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringRun {
     pub spring: Spring,
     pub from: f64,
     pub to: f64,
     pub velocity: f64,
-    /// At rest within these (Reanimated's restDisplacementThreshold and restSpeedThreshold).
     pub rest_displacement: f64,
     pub rest_speed: f64,
 }
@@ -107,16 +103,14 @@ impl SpringRun {
         }
     }
 
-    /// The value `t` seconds in, and its speed.
     pub fn at(&self, t: f64) -> (f64, f64) {
         let x0 = self.from - self.to;
-        let x = |t: f64| self.spring.displacement(x0, self.velocity, t.max(0.));
+        let x = |s: f64| self.spring.displacement(x0, self.velocity, s.max(0.));
         const H: f64 = 1e-4;
-        let v = (x(t + H) - x((t - H).max(0.))) / (t + H - (t - H).max(0.));
-        (self.to + x(t), v)
+        let lo = (t - H).max(0.);
+        (self.to + x(t), (x(t + H) - x(lo)) / (t + H - lo))
     }
 
-    /// The value `t` seconds in, the target once it has come to rest.
     pub fn value(&self, t: f64) -> f64 {
         if self.done(t) { self.to } else { self.at(t).0 }
     }
@@ -127,7 +121,7 @@ impl SpringRun {
     }
 }
 
-/// A value springing toward its latest target, each new target taken from where it is and how fast it moves.
+/// A value springing toward its latest target, preserving position and velocity on retarget.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated {
     run: SpringRun,
@@ -135,7 +129,6 @@ pub struct Animated {
 }
 
 impl Animated {
-    /// Still at `value`.
     pub fn at_rest(value: f64) -> Self {
         Self {
             run: SpringRun::new(Spring::response(1., 1.), value, value, 0.),
@@ -143,7 +136,6 @@ impl Animated {
         }
     }
 
-    /// Springs to `to` from now (`now` in seconds); the same target again changes nothing.
     pub fn spring_to(&mut self, to: f64, spring: Spring, now: f64) {
         if to == self.run.to && spring == self.run.spring {
             return;
@@ -153,7 +145,6 @@ impl Animated {
         self.start = now;
     }
 
-    /// Jumps to `value`, still.
     pub fn set(&mut self, value: f64) {
         *self = Self::at_rest(value);
     }
@@ -170,42 +161,366 @@ impl Animated {
     pub fn value(&self, now: f64) -> f64 {
         self.sample(now).0
     }
-
     pub fn target(&self) -> f64 {
         self.run.to
     }
-
     pub fn moving(&self, now: f64) -> bool {
         !self.run.done(now - self.start)
     }
 }
 
-/// CSS's cubic-bezier(x1, y1, x2, y2) at `t` in 0…1 (Reanimated's Easing.bezier).
+/// Unified easing/spring curve for all motion tracks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve {
+    InQuad,
+    OutQuad,
+    InOutQuad,
+    InCubic,
+    OutCubic,
+    InOutCubic,
+    OutBack(f64),
+    Bezier([f64; 4]),
+    Spring(Spring),
+}
+
+impl Curve {
+    pub fn eval(self, t: f64) -> f64 {
+        let t = t.clamp(0., 1.);
+        match self {
+            Self::InQuad => t * t,
+            Self::OutQuad => 1. - (1. - t).powi(2),
+            Self::InOutQuad => {
+                if t < 0.5 {
+                    2. * t * t
+                } else {
+                    1. - (-2. * t + 2.).powi(2) / 2.
+                }
+            }
+            Self::InCubic => t.powi(3),
+            Self::OutCubic => 1. - (1. - t).powi(3),
+            Self::InOutCubic => {
+                if t < 0.5 {
+                    4. * t.powi(3)
+                } else {
+                    1. - (-2. * t + 2.).powi(3) / 2.
+                }
+            }
+            Self::OutBack(s) => {
+                let u = t - 1.;
+                1. + u * u * ((s + 1.) * u + s)
+            }
+            Self::Bezier([a, b, c, d]) => cubic_bezier(a, b, c, d, t),
+            Self::Spring(s) => s.progress(t),
+        }
+    }
+}
+
+/// One segment of a [`Track`]: either a timed curve or a physics spring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub from: f64,
+    pub to: f64,
+    pub at: f64,
+    pub duration: f64,
+    pub curve: Curve,
+    pub velocity: f64,
+    pub rest_displacement: f64,
+}
+
+impl Segment {
+    fn spring_run(self, spring: Spring) -> SpringRun {
+        let mut run = SpringRun::new(spring, self.from, self.to, self.velocity);
+        run.rest_displacement = self.rest_displacement;
+        run
+    }
+
+    pub fn value(self, now: f64) -> f64 {
+        if now <= self.at {
+            return self.from;
+        }
+        if let Curve::Spring(spring) = self.curve {
+            return self.spring_run(spring).value(now - self.at);
+        }
+        if self.duration <= 0. || now >= self.at + self.duration {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * self.curve.eval((now - self.at) / self.duration)
+    }
+
+    pub fn moving(self, now: f64) -> bool {
+        if self.from == self.to && self.velocity == 0. {
+            return false;
+        }
+        if let Curve::Spring(spring) = self.curve {
+            !self.spring_run(spring).done(now - self.at)
+        } else {
+            now < self.at + self.duration
+        }
+    }
+}
+
+/// A reversible, optionally chained (`then`) animated value supporting both curves and springs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Track {
+    first: Segment,
+    next: Option<Segment>,
+}
+
+impl Track {
+    pub fn rest(value: f64) -> Self {
+        Self {
+            first: Segment {
+                from: value,
+                to: value,
+                at: 0.,
+                duration: 0.,
+                curve: Curve::OutCubic,
+                velocity: 0.,
+                rest_displacement: 0.01,
+            },
+            next: None,
+        }
+    }
+
+    pub fn target(&self) -> f64 {
+        self.next.unwrap_or(self.first).to
+    }
+
+    pub fn set(&mut self, value: f64) {
+        *self = Self::rest(value);
+    }
+
+    pub fn value(&self, now: f64) -> f64 {
+        self.next
+            .filter(|s| now >= s.at)
+            .unwrap_or(self.first)
+            .value(now)
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        self.next.unwrap_or(self.first).moving(now)
+    }
+
+    pub fn done(&self, now: f64) -> bool {
+        !self.moving(now)
+    }
+
+    pub fn to(&mut self, to: f64, now: f64, duration: f64, curve: Curve, delay: f64) {
+        self.to_with_rest(to, now, duration, curve, delay, 0.01);
+    }
+
+    pub fn to_with_rest(
+        &mut self,
+        to: f64,
+        now: f64,
+        duration: f64,
+        curve: Curve,
+        delay: f64,
+        rest_displacement: f64,
+    ) {
+        let from = self.value(now);
+        let velocity = if matches!(curve, Curve::Spring(_)) {
+            (self.value(now + 1e-4) - self.value(now - 1e-4)) / 2e-4
+        } else {
+            0.
+        };
+        self.first = Segment {
+            from,
+            to,
+            at: now + delay,
+            duration,
+            curve,
+            velocity,
+            rest_displacement,
+        };
+        self.next = None;
+    }
+
+    pub fn to_reduced(&mut self, to: f64, now: f64, duration: f64, curve: Curve, reduced: bool) {
+        if reduced {
+            self.set(to);
+        } else {
+            self.to(to, now, duration, curve, 0.);
+        }
+    }
+
+    pub fn spring_to(
+        &mut self,
+        to: f64,
+        spring: Spring,
+        rest_displacement: f64,
+        now: f64,
+        reduced: bool,
+    ) {
+        if reduced {
+            self.set(to);
+        } else if self.target() != to {
+            self.to_with_rest(to, now, 1., Curve::Spring(spring), 0., rest_displacement);
+        }
+    }
+
+    pub fn then(&mut self, to: f64, duration: f64, curve: Curve) {
+        self.next = Some(Segment {
+            from: self.first.to,
+            to,
+            at: self.first.at + self.first.duration,
+            duration,
+            curve,
+            velocity: 0.,
+            rest_displacement: self.first.rest_displacement,
+        });
+    }
+}
+
+/// Spring entrance + retained eased exit (toasts, peek cards, overlays).
+#[derive(Clone, Copy, Debug)]
+pub struct EnterExit {
+    entered: f64,
+    leaving: Option<(f64, f64)>,
+    enter: Spring,
+    enter_duration: Option<f64>,
+    exit_duration: f64,
+    exit_curve: Curve,
+}
+
+impl EnterExit {
+    pub fn new(
+        now: f64,
+        enter: Spring,
+        enter_duration: Option<f64>,
+        exit_duration: f64,
+        exit_curve: Curve,
+    ) -> Self {
+        Self {
+            entered: now,
+            leaving: None,
+            enter,
+            enter_duration,
+            exit_duration,
+            exit_curve,
+        }
+    }
+
+    pub fn value(&self, now: f64, reduced: bool) -> f64 {
+        if let Some((at, from)) = self.leaving {
+            if reduced {
+                return 0.;
+            }
+            return from * (1. - self.exit_curve.eval((now - at) / self.exit_duration));
+        }
+        if reduced {
+            return 1.;
+        }
+        let elapsed = (now - self.entered).max(0.);
+        if let Some(dur) = self.enter_duration {
+            if elapsed >= dur {
+                return 1.;
+            }
+            return 1. + self.enter.displacement(-1., 0., elapsed);
+        }
+        SpringRun::new(self.enter, 0., 1., 0.).value(elapsed)
+    }
+
+    pub fn dismiss(&mut self, now: f64, reduced: bool) {
+        if self.leaving.is_none() {
+            self.leaving = Some((now, self.value(now, reduced)));
+        }
+    }
+
+    pub fn gone(&self, now: f64, reduced: bool) -> bool {
+        self.leaving
+            .is_some_and(|(at, _)| reduced || now - at >= self.exit_duration)
+    }
+
+    pub fn moving(&self, now: f64, reduced: bool) -> bool {
+        if reduced {
+            return false;
+        }
+        if self.leaving.is_some() {
+            return !self.gone(now, false);
+        }
+        let elapsed = now - self.entered;
+        self.enter_duration.map_or_else(
+            || !SpringRun::new(self.enter, 0., 1., 0.).done(elapsed),
+            |dur| elapsed < dur,
+        )
+    }
+}
+
+/// Elastic drag range with exponential rubber-banding, inverse unstretch, and back-out settle.
+#[derive(Clone, Copy, Debug)]
+pub struct ElasticRange {
+    pub min: f64,
+    pub max: f64,
+    pub band: f64,
+    pub scale: f64,
+}
+
+impl ElasticRange {
+    pub const fn new(min: f64, max: f64, band: f64, scale: f64) -> Self {
+        Self {
+            min,
+            max,
+            band,
+            scale,
+        }
+    }
+
+    pub fn clamp(self, value: f64) -> f64 {
+        value.clamp(self.min, self.max)
+    }
+
+    pub fn stretch(self, value: f64) -> f64 {
+        let band = |over: f64| self.band * (1. - (-over / self.scale).exp());
+        if value > self.max {
+            self.max + band(value - self.max)
+        } else if value < self.min {
+            self.min - band(self.min - value)
+        } else {
+            value
+        }
+    }
+
+    pub fn unstretch(self, value: f64) -> f64 {
+        let undo = |s: f64| -self.scale * (1. - s.min(self.band - 0.01) / self.band).ln();
+        if value > self.max {
+            self.max + undo(value - self.max)
+        } else if value < self.min {
+            self.min - undo(self.min - value)
+        } else {
+            value
+        }
+    }
+
+    pub fn settle(from: f64, to: f64, elapsed: f64, duration: f64) -> f64 {
+        from + (to - from) * Curve::OutBack(1.2).eval(elapsed / duration)
+    }
+}
+
+/// CSS's cubic-bezier(x1, y1, x2, y2) at `t` in 0…1.
 pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
     let t = t.clamp(0., 1.);
-    let curve = |a: f64, b: f64, s: f64| {
+    let bez = |a: f64, b: f64, s: f64| {
         let u = 1. - s;
         3. * u * u * s * a + 3. * u * s * s * b + s * s * s
     };
-    // The curve's parameter for x = t, by bisection (monotonic in x for 0 ≤ x1, x2 ≤ 1).
     let (mut lo, mut hi) = (0., 1.);
     for _ in 0..40 {
         let mid = (lo + hi) / 2.;
-        if curve(x1, x2, mid) < t {
+        if bez(x1, x2, mid) < t {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    curve(y1, y2, (lo + hi) / 2.)
+    bez(y1, y2, (lo + hi) / 2.)
 }
 
-/// Easing.out(Easing.cubic), as the drag preview's grow uses (Windows.swift DragPreview.animate).
 pub fn ease_out_cubic(t: f64) -> f64 {
-    1. - (1. - t.clamp(0., 1.)).powi(3)
+    Curve::OutCubic.eval(t)
 }
 
-/// Reanimated's interpolate with clamping: `x` along `input`'s stops to `output`'s.
+/// Reanimated's clamped piecewise-linear interpolate.
 pub fn interpolate(x: f64, input: &[f64], output: &[f64]) -> f64 {
     let n = input.len().min(output.len());
     if n == 0 {
@@ -213,9 +528,6 @@ pub fn interpolate(x: f64, input: &[f64], output: &[f64]) -> f64 {
     }
     if x <= input[0] {
         return output[0];
-    }
-    if x >= input[n - 1] {
-        return output[n - 1];
     }
     for i in 1..n {
         if x <= input[i] {
@@ -231,7 +543,7 @@ pub fn interpolate(x: f64, input: &[f64], output: &[f64]) -> f64 {
     output[n - 1]
 }
 
-/// Past `limit`, a value gives less and less (swipeMotion.ts rubberBand).
+/// Past `limit`, a value gives less and less.
 pub fn rubber_band(value: f64, limit: f64, dimension: f64, coefficient: f64) -> f64 {
     if value <= limit {
         return value;
@@ -239,18 +551,15 @@ pub fn rubber_band(value: f64, limit: f64, dimension: f64, coefficient: f64) -> 
     limit + (1. - 1. / ((value - limit) * coefficient / dimension + 1.)) * dimension
 }
 
-/// Where the swipe capsule's edge sits, `progress` steps in, for a capsule `width` wide (swipeMotion.ts
-/// capsuleOffset).
+/// Where the swipe capsule's edge sits, `progress` steps in, for a capsule `width` wide.
 pub fn capsule_offset(progress: f64, width: f64) -> f64 {
-    const INSET: f64 = 14.;
-    let limit = width + INSET;
+    let limit = width + CAPSULE_INSET;
     rubber_band(progress * limit, limit, limit, 0.15) - width
 }
 
-/// The swipe list's nudge past its first or last row (swipeMotion.ts listSelection's nudge).
+/// The swipe list's nudge past its first or last row.
 pub fn list_nudge(dy: f64, count: usize) -> f64 {
     const UNIT: f64 = 75.;
-    const ROW: f64 = 38.;
     if count == 0 {
         return 0.;
     }
@@ -261,35 +570,21 @@ pub fn list_nudge(dy: f64, count: usize) -> f64 {
     } else if rows > last {
         rows - last
     } else {
-        0.
-    };
-    if past == 0. {
         return 0.;
-    }
-    let overshoot = past.abs() * UNIT;
-    past.signum() * ROW * (1. - 1. / (0.1 * overshoot + 1.)) * 0.5
+    };
+    past.signum() * SWIPE_LIST_ROW * (1. - 1. / (0.1 * past.abs() * UNIT + 1.)) * 0.5
 }
 
-/// A download caught by the Library button, as Arc has it: the file's icon pops up over the page with a little
-/// overshoot, hangs a beat, then swoops on a curve into the button, gathering speed like a magnet's pull and shrinking
-/// to the glyph's size; the button then squashes, springs back and throws a few sparks.
+// MARK: Download flight
+
 pub const DOWNLOAD_POP_SECONDS: f64 = 0.22;
 pub const DOWNLOAD_HANG_SECONDS: f64 = 0.1;
 pub const DOWNLOAD_SWOOP_SECONDS: f64 = 0.46;
 pub const DOWNLOAD_LAND_SECONDS: f64 = 0.6;
-/// When the icon reaches the button, from the download's start.
 pub const DOWNLOAD_ARRIVAL_SECONDS: f64 =
     DOWNLOAD_POP_SECONDS + DOWNLOAD_HANG_SECONDS + DOWNLOAD_SWOOP_SECONDS;
-/// The whole run, landing included.
 pub const DOWNLOAD_FLIGHT_SECONDS: f64 = DOWNLOAD_ARRIVAL_SECONDS + DOWNLOAD_LAND_SECONDS;
 
-/// How far the icon rises as it pops up, in points.
-const DOWNLOAD_POP_RISE: f64 = 14.;
-/// How far over the straight line the swoop's curve bows, in points.
-const DOWNLOAD_SWOOP_BOW: f64 = 120.;
-
-/// The icon `elapsed` seconds after the download started, flying from `start` to `target` and ending `end_scale` of
-/// its size; none once it has arrived.
 pub fn download_flight(
     elapsed: f64,
     start: (f64, f64),
@@ -301,18 +596,16 @@ pub fn download_flight(
     }
     let pop = Spring::response(0.32, 0.55);
     let popped = |t: f64| 0.35 + 0.65 * pop.progress(t);
-    let lifted = (start.0, start.1 - DOWNLOAD_POP_RISE);
+    let lifted = (start.0, start.1 - 14.);
     let swoop_at = DOWNLOAD_POP_SECONDS + DOWNLOAD_HANG_SECONDS;
     if elapsed < swoop_at {
-        let rise = ease_out_cubic(elapsed / DOWNLOAD_POP_SECONDS);
         return Some(FlightFrame {
             x: start.0,
-            y: start.1 - DOWNLOAD_POP_RISE * rise,
+            y: start.1 - 14. * ease_out_cubic(elapsed / DOWNLOAD_POP_SECONDS),
             scale: popped(elapsed),
             opacity: (elapsed / 0.08).min(1.),
         });
     }
-    // Slow off the mark, fastest as it lands: the button pulls it in.
     let u = cubic_bezier(
         0.5,
         0.,
@@ -320,15 +613,11 @@ pub fn download_flight(
         0.45,
         (elapsed - swoop_at) / DOWNLOAD_SWOOP_SECONDS,
     );
-    // A quadratic curve bowed up from the line between them, its top over the start's side.
     let control = (
         lifted.0 + (target.0 - lifted.0) * 0.25,
-        lifted.1.min(target.1) - DOWNLOAD_SWOOP_BOW,
+        lifted.1.min(target.1) - 120.,
     );
-    let quad = |a: f64, c: f64, b: f64| {
-        let v = 1. - u;
-        v * v * a + 2. * v * u * c + u * u * b
-    };
+    let quad = |a: f64, c: f64, b: f64| (1. - u).powi(2) * a + 2. * (1. - u) * u * c + u * u * b;
     let from_scale = popped(swoop_at);
     Some(FlightFrame {
         x: quad(lifted.0, control.0, target.0),
@@ -338,7 +627,6 @@ pub fn download_flight(
     })
 }
 
-/// The button catching it, `since` seconds after the icon arrived; none once it has settled.
 pub fn download_landing(since: f64) -> Option<Landing> {
     if !(0. ..DOWNLOAD_LAND_SECONDS).contains(&since) {
         return None;
@@ -350,10 +638,9 @@ pub fn download_landing(since: f64) -> Option<Landing> {
     } else {
         SpringRun::new(Spring::response(0.36, 0.38), SQUASHED, 1., 0.).value(since - SQUASH)
     };
-    const SPARKS: f64 = 0.42;
     Some(Landing {
         glyph_scale,
-        sparks: (since < SPARKS).then(|| ease_out_cubic(since / SPARKS)),
+        sparks: (since < 0.42).then(|| ease_out_cubic(since / 0.42)),
         glow: (1. - since / 0.4).max(0.).powi(2),
     })
 }
@@ -366,34 +653,26 @@ pub struct FlightFrame {
     pub opacity: f64,
 }
 
-/// The Library button as it catches a download.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
-    /// The glyph's size against its own.
     pub glyph_scale: f64,
-    /// How far the sparks have flown out (0…1), while they show.
     pub sparks: Option<f64>,
-    /// The soft light behind the button (0…1).
     pub glow: f64,
 }
 
-/// The card a dragged tab shows as (Dia's, Windows.swift DragPreview.card).
 pub const DRAG_CARD: (f64, f64) = (209., 110.);
 
-/// A value eased from `from` to `to` over `duration` seconds after `delay` (Reanimated's withTiming, withDelay).
+/// A value eased from `from` to `to` over `duration` seconds after `delay`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tween {
     pub from: f64,
     pub to: f64,
     pub start: f64,
     pub duration: f64,
-    /// The curve's cubic-bezier points.
     pub curve: [f64; 4],
 }
 
-/// SwipeOverlay.tsx's EASE.
 pub const SWIPE_EASE: [f64; 4] = [0.25, 0.46, 0.45, 0.94];
-/// Easing.in(Easing.ease).
 pub const EASE_IN: [f64; 4] = [0.42, 0., 1., 1.];
 
 impl Tween {
@@ -407,11 +686,9 @@ impl Tween {
         }
     }
 
-    /// Eases to `to` from wherever it is at `now`, starting `delay` seconds later.
     pub fn to(&mut self, to: f64, duration: f64, curve: [f64; 4], now: f64, delay: f64) {
-        let from = self.value(now);
         *self = Self {
-            from,
+            from: self.value(now),
             to,
             start: now + delay,
             duration,
@@ -427,8 +704,7 @@ impl Tween {
         if t >= self.duration {
             return self.to;
         }
-        let [a, b, c, d] = self.curve;
-        self.from + (self.to - self.from) * cubic_bezier(a, b, c, d, t / self.duration)
+        self.from + (self.to - self.from) * Curve::Bezier(self.curve).eval(t / self.duration)
     }
 
     pub fn done(&self, now: f64) -> bool {
@@ -448,9 +724,6 @@ pub const SWIPE_LIST_WIDTH: f64 = 200.;
 pub const SWIPE_LIST_PAD: f64 = 8.;
 pub const SWIPE_LIST_RADIUS: f64 = 18.;
 
-/// The capsule a swipe across the page pulls in (SwipeOverlay.tsx's capsule values): its frame springs as it is
-/// confirmed and as its history list opens, the list's pill springs to the row picked, and letting go fades and
-/// shrinks it. `top` is from the page's middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capsule {
     pub x: f64,
@@ -472,7 +745,6 @@ pub struct Capsule {
     dismissed: bool,
 }
 
-/// One frame of the capsule.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CapsuleFrame {
     pub x: f64,
@@ -480,11 +752,9 @@ pub struct CapsuleFrame {
     pub width: f64,
     pub height: f64,
     pub radius: f64,
-    /// The arrow's scale, its opacity, and the light wash a confirmed capsule takes.
     pub icon_scale: f64,
     pub icon_opacity: f64,
     pub confirm: f64,
-    /// The list's appearance (0…1) and its pill's place from the first row.
     pub list: f64,
     pub pill: f64,
     pub opacity: f64,
@@ -522,21 +792,22 @@ impl Capsule {
 
     fn layout_to(&mut self, w: f64, h: f64, top: f64, radius: f64, spring: Spring, now: f64) {
         self.width = w;
-        self.w.spring_to(w, spring, now);
-        self.h.spring_to(h, spring, now);
-        self.top.spring_to(top, spring, now);
-        self.radius.spring_to(radius, spring, now);
+        for (a, to) in [
+            (&mut self.w, w),
+            (&mut self.h, h),
+            (&mut self.top, top),
+            (&mut self.radius, radius),
+        ] {
+            a.spring_to(to, spring, now);
+        }
     }
 
-    /// The fingers `progress` steps in: the capsule's edge follows, and it confirms at one step. True when it just
-    /// confirmed (a level-change tap).
     pub fn follow(&mut self, progress: f64, now: f64) -> bool {
         let tapped = !self.listed && self.set_confirmed(progress >= 1., now);
         self.x = capsule_offset(progress, self.width);
         tapped
     }
 
-    /// True when it became confirmed.
     pub fn set_confirmed(&mut self, confirmed: bool, now: f64) -> bool {
         if self.confirmed == confirmed {
             return false;
@@ -562,7 +833,6 @@ impl Capsule {
         confirmed
     }
 
-    /// The history list opens in the capsule's place, `rows` long.
     pub fn show_list(&mut self, rows: usize, now: f64) {
         self.listed = true;
         self.selected = 0;
@@ -577,7 +847,6 @@ impl Capsule {
         self.list.to(1., 0.22, SWIPE_EASE, now, 0.);
     }
 
-    /// The list's row picked, and its nudge past an end; true when the pick moved (an alignment tap).
     pub fn select(&mut self, index: usize, nudge: f64, now: f64) -> bool {
         self.nudge = nudge;
         if index == self.selected {
@@ -592,14 +861,12 @@ impl Capsule {
         true
     }
 
-    /// A quick flick: in at once, confirmed, and gone a moment later.
     pub fn flick(&mut self, now: f64) {
         self.x = CAPSULE_INSET;
         self.set_confirmed(true, now);
         self.dismiss(now, 0.12);
     }
 
-    /// Let go: it fades and shrinks away after `delay` seconds.
     pub fn dismiss(&mut self, now: f64, delay: f64) {
         self.dismissed = true;
         self.fade.to(0., 0.2, EASE_IN, now, delay);
@@ -609,13 +876,10 @@ impl Capsule {
     pub fn dismissed(&self) -> bool {
         self.dismissed
     }
-
-    /// Gone: dismissed and faded out.
     pub fn gone(&self, now: f64) -> bool {
         self.dismissed && self.fade.done(now)
     }
 
-    /// Anything still moving at `now`.
     pub fn moving(&self, now: f64) -> bool {
         [self.w, self.h, self.top, self.radius, self.icon, self.pill]
             .iter()
@@ -626,8 +890,7 @@ impl Capsule {
     }
 
     pub fn frame(&self, now: f64) -> CapsuleFrame {
-        let confirm = self.confirm.value(now);
-        let list = self.list.value(now);
+        let (confirm, list) = (self.confirm.value(now), self.list.value(now));
         CapsuleFrame {
             x: self.x,
             top: self.top.value(now) + self.nudge,
@@ -654,10 +917,6 @@ const FLICK_VELOCITY: f64 = 5.;
 const SETTLE_RESPONSE: f64 = 0.16;
 const HISTORY_WINDOW: f64 = 0.1;
 
-fn pager_band(value: f64) -> f64 {
-    (1. - 1. / (value * RUBBER_COEFFICIENT / RUBBER_DIMENSION + 1.)) * RUBBER_DIMENSION
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct Drag {
     start: f64,
@@ -669,8 +928,6 @@ struct Drag {
     width: f64,
 }
 
-/// The spaces a window pages between (NNPager), in absolute space indexes: `position` follows two fingers and then
-/// settles on `selected`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pager {
     pub position: f64,
@@ -693,7 +950,6 @@ impl Pager {
         }
     }
 
-    /// The store's space, chosen elsewhere (a click, a key): the pager jumps there once it isn't moving.
     pub fn sync(&mut self, selected: usize, count: usize) {
         let count = count.max(1);
         if count != self.count {
@@ -701,13 +957,11 @@ impl Pager {
             self.drag = None;
             self.settle = None;
             self.jump(selected.min(count - 1));
-        } else if self.drag.is_none() && self.settle.is_none() && selected != self.selected {
+        } else if !self.moving() && selected != self.selected {
             self.jump(selected);
         }
     }
 
-    /// The window switched spaces elsewhere (⌃1…9, a menu, a tab in another space): the pages slide over to it,
-    /// passing any spaces between, unless fingers or a settle already carry them, or the spaces changed.
     pub fn follow(&mut self, selected: usize, count: usize, now: f64) {
         if count.max(1) != self.count || self.moving() {
             return self.sync(selected, count);
@@ -725,28 +979,22 @@ impl Pager {
     pub fn tracking(&self) -> bool {
         self.drag.is_some()
     }
-
-    /// Following fingers or settling.
     pub fn moving(&self) -> bool {
         self.drag.is_some() || self.settle.is_some()
     }
 
-    /// Fingers down to drag across `width` points: a settle is caught where it is.
     pub fn begin(&mut self, width: f64) {
         self.settle = None;
-        let home = self.selected;
-        let x = self.position;
-        let last = self.count - 1;
+        let (home, x, last) = (self.selected, self.position, self.count - 1);
         let lo = home.saturating_sub(1).min(x.floor().max(0.) as usize);
         let hi = (home + 1).max(x.ceil().max(0.) as usize).min(last);
-        let detent = (x.round() as usize).clamp(lo, hi);
         self.drag = Some(Drag {
             start: x,
             travel: 0.,
             lo,
             hi,
             home,
-            detent,
+            detent: (x.round() as usize).clamp(lo, hi),
             width: width.max(1.),
         });
         self.history.clear();
@@ -762,8 +1010,6 @@ impl Pager {
         }
     }
 
-    /// The fingers `travel` points from where they began (positive toward the space before) at `now` seconds; true
-    /// when the nearest space changed (a haptic tick).
     pub fn track(&mut self, travel: f64, now: f64) -> bool {
         let Some(drag) = self.drag.as_mut() else {
             return false;
@@ -772,14 +1018,16 @@ impl Pager {
         drag.travel = travel;
         let raw = drag.start - travel / width;
         let (lo, hi) = (drag.lo as f64, drag.hi as f64);
+        let band =
+            |over: f64| rubber_band(over * width, 0., RUBBER_DIMENSION, RUBBER_COEFFICIENT) / width;
         let x = if raw > hi && drag.home < drag.hi {
             hi
         } else if raw < lo && drag.home > drag.lo {
             lo
         } else if raw > hi {
-            hi + pager_band((raw - hi) * width) / width
+            hi + band(raw - hi)
         } else if raw < lo {
-            lo - pager_band((lo - raw) * width) / width
+            lo - band(lo - raw)
         } else {
             raw
         };
@@ -788,14 +1036,11 @@ impl Pager {
         self.history.push((time, x));
         self.history.retain(|(t, _)| time - t <= HISTORY_WINDOW);
         let nearest = (x.round() as usize).clamp(drag.lo, drag.hi);
-        if nearest != drag.detent {
-            drag.detent = nearest;
-            return true;
-        }
-        false
+        let ticked = nearest != drag.detent;
+        drag.detent = nearest;
+        ticked
     }
 
-    /// Spaces a second over the last tenth of a second.
     fn release_velocity(&self, now: f64) -> f64 {
         let mut recent = self
             .history
@@ -807,8 +1052,6 @@ impl Pager {
         }
     }
 
-    /// The fingers lift at `now`: a flick goes on to the next space its way, else the nearest one; the space it
-    /// settles on is `selected` at once.
     pub fn release(&mut self, now: f64, cancelled: bool) {
         self.release_at(now, now, cancelled)
     }
@@ -822,8 +1065,7 @@ impl Pager {
         let v = self.release_velocity(sample);
         let mut target = drag.home as f64;
         if !cancelled {
-            let flick = (v * drag.width).abs() >= FLICK_VELOCITY;
-            target = if !flick {
+            target = if (v * drag.width).abs() < FLICK_VELOCITY {
                 // A new gesture can catch a spring between pages. Measure from
                 // the selected space, independent of any unfinished animation.
                 drag.home as f64 - (drag.travel / drag.width).round()
@@ -834,15 +1076,15 @@ impl Pager {
                 self.position.floor() + 1.
             } else {
                 self.position.ceil() - 1.
-            };
-            let lo = drag.home.saturating_sub(1).max(drag.lo) as f64;
-            let hi = (drag.home + 1).min(drag.hi) as f64;
-            target = target.clamp(lo, hi);
+            }
+            .clamp(
+                drag.home.saturating_sub(1).max(drag.lo) as f64,
+                (drag.home + 1).min(drag.hi) as f64,
+            );
         }
         self.settle_to(target as usize, v, now);
     }
 
-    /// Settles on `index` from wherever it is (a wheel's step, a switch).
     pub fn step_to(&mut self, index: usize, now: f64) {
         self.drag = None;
         let v = self
@@ -872,7 +1114,6 @@ impl Pager {
         self.settle = Some((run, now));
     }
 
-    /// The settle's frame at `now`; false once it has landed.
     pub fn frame(&mut self, now: f64) -> bool {
         let Some((run, start)) = self.settle else {
             return self.drag.is_some();
@@ -917,7 +1158,6 @@ mod tests {
         let mut p = Pager::new(1, 3);
         p.begin(250.);
         assert!(!p.track(-20., 0.));
-        // Held still a while before lifting: no flick.
         p.release(1., false);
         assert_eq!(p.selected, 1);
         assert!(p.moving());
@@ -930,12 +1170,10 @@ mod tests {
     fn a_flick_goes_on_to_the_next_space_with_one_tick() {
         let mut p = Pager::new(1, 3);
         p.begin(250.);
-        let mut ticks = 0;
-        for i in 1..=10 {
-            ticks += p.track(-30. * i as f64, i as f64 * 0.01) as usize;
-        }
-        assert!(p.position > 1.5);
-        assert_eq!(ticks, 1);
+        let ticks: usize = (1..=10)
+            .map(|i| p.track(-30. * i as f64, i as f64 * 0.01) as usize)
+            .sum();
+        assert!(p.position > 1.5 && ticks == 1);
         p.release(0.1, false);
         assert_eq!(p.selected, 2);
         let mut t = 0.1;
@@ -1037,8 +1275,7 @@ mod tests {
     fn a_download_pops_swoops_and_lands() {
         let (start, target) = ((600., 400.), (20., 780.));
         let pop = download_flight(DOWNLOAD_POP_SECONDS, start, target, 0.36).unwrap();
-        assert_eq!(pop.x, 600.);
-        assert!(pop.y < 400. && pop.scale > 0.9 && pop.opacity == 1.);
+        assert!(pop.x == 600. && pop.y < 400. && pop.scale > 0.9 && pop.opacity == 1.);
         let mid = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 0.2, start, target, 0.36).unwrap();
         assert!(mid.x < 600. && mid.x > 20.);
         let end = download_flight(DOWNLOAD_ARRIVAL_SECONDS - 1e-4, start, target, 0.36).unwrap();
@@ -1068,7 +1305,6 @@ mod tests {
         assert_eq!(p.selected, 0);
         assert!(p.frame(0.21));
         p.sync(2, 3);
-        // Moving: a selection made elsewhere waits.
         assert_eq!(p.selected, 0);
         while p.frame(1.) {}
         p.sync(2, 3);
@@ -1087,7 +1323,6 @@ mod tests {
             assert!((0. ..=2.0001).contains(&p.position));
         }
         assert_eq!(p.position, 2.);
-        // A changed count jumps: a new or deleted space isn't a slide.
         p.follow(0, 4, t);
         assert_eq!((p.selected, p.position), (0, 0.));
         assert!(!p.moving());

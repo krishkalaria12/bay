@@ -75,21 +75,28 @@ fn method_name(method: &str) -> &'static str {
         .expect("checked SDK method catalog")
     });
     // These storage and settings methods do not require an explicit grant.
-    match method {
-        "settings.get" => "settings.get",
-        "storage.get" => "storage.get",
-        "storage.set" => "storage.set",
-        "storage.delete" => "storage.delete",
-        "storage.log" => "storage.log",
-        "storage.version" => "storage.version",
-        "storage.migrate" => "storage.migrate",
-        "storage.rollback" => "storage.rollback",
-        "storage.append" => "storage.append",
-        _ => METHODS
-            .iter()
-            .find(|e| e.method == method)
-            .map_or("unknown", |e| e.method),
-    }
+    const BUILTIN: &[&str] = &[
+        "settings.get",
+        "storage.get",
+        "storage.set",
+        "storage.delete",
+        "storage.log",
+        "storage.version",
+        "storage.migrate",
+        "storage.rollback",
+        "storage.append",
+    ];
+    BUILTIN
+        .iter()
+        .copied()
+        .find(|m| *m == method)
+        .or_else(|| {
+            METHODS
+                .iter()
+                .find(|e| e.method == method)
+                .map(|e| e.method)
+        })
+        .unwrap_or("unknown")
 }
 
 struct Access {

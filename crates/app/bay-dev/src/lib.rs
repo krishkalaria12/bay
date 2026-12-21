@@ -1,95 +1,96 @@
-//! The dev harness: a test script (scripts/lib/instance.mjs) asks a running app about its store, or runs one of its
-//! commands, through two files in the app's data folder. The script writes `dev-eval.js`: a first line `// <id>`, then
-//! a JSON command; the app answers in `dev-eval-result.json` with `{"id", "result"}` or `{"id", "error"}`. The GPUI app
-//! runs no JavaScript, so the body is a command, not a script:
-//!
-//! - `{"get": "session"}`: the session it would save; `{"get": "windows"}`: each window's space, shown tab and list;
-//!   `{"get": "ui"}`: each window's peek, Find, command bar and split;
-//!   `{"get": "tab", "id"}`; `{"get": "settings"}`; `{"get": "effects"}`: what the store asked of the engine since.
-//! - `{"run": "<command>", "args": {…}}`: `createWindow`, `closeWindow`, `newTab`, `closeTab`, `activate`, `navigate`,
-//!   `switchSpace`, `createSpace`, `pinTabs`, `cleanUpTabs`, `undo`, `updateSettings`, `createSplit`, `openPanel`,
-//!   `closePanel`, `find`, `openPeek`, `toggleSidebar`.
+//! The dev harness: a test script (scripts/lib/instance.mjs) asks a running app about its store,
+//! or runs one of its commands, through `dev-eval.js` and `dev-eval-result.json` in the data folder.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use bay_state::Browser;
-use bay_state::store::{CreateWindow, NewTab};
+use bay_state::store::{BookmarkNode, CreateWindow, NewTab};
 use serde_json::{Map, Value, json};
 
 pub const REQUEST: &str = "dev-eval.js";
 pub const ANSWER: &str = "dev-eval-result.json";
+const RECHECK: Duration = Duration::from_secs(1);
 
-fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-    args.get(key)
+fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    v.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("\"{key}\" is missing"))
 }
-
-fn optional<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(Value::as_str)
+fn opt<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
 }
-
-fn flag(args: &Value, key: &str) -> bool {
-    args.get(key).and_then(Value::as_bool).unwrap_or(false)
+fn flag(v: &Value, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
-
-fn strings(args: &Value, key: &str) -> Vec<String> {
-    args.get(key)
+fn strings(v: &Value, key: &str) -> Vec<String> {
+    v.get(key)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect()
 }
-
-/// Each window: its space, the tab it shows, and its list's tabs (id, address, title, pinned).
-fn windows(b: &Browser) -> Value {
-    let windows: Vec<Value> = b
-        .window_order
-        .iter()
-        .filter_map(|id| b.windows.get(id))
-        .map(|w| {
-            let tabs: Vec<Value> = b
-                .view_tab_ids(&w.id, None)
-                .iter()
-                .map(|t| {
-                    let tab = &b.tabs[t];
-                    json!({ "id": tab.id, "url": tab.url, "title": tab.title, "pinned": tab.pinned_page(), "unloaded": tab.is_unloaded() })
-                })
-                .collect();
-            json!({
-                "id": w.id,
-                "spaceId": w.space_id,
-                "incognito": w.incognito,
-                "shown": b.active_tab_id(&w.id, None),
-                "focused": b.ui.focused_window_id.as_deref() == Some(w.id.as_str()),
-                "tabs": tabs,
-            })
+fn space_for(b: &Browser, v: &Value, window: Option<&str>) -> Result<String, String> {
+    opt(v, "space")
+        .map(str::to_owned)
+        .or_else(|| {
+            let w = window
+                .map(str::to_owned)
+                .or_else(|| b.resolve_window_id(None))?;
+            b.windows.get(&w).map(|w| w.space_id.clone())
         })
-        .collect();
-    Value::Array(windows)
+        .ok_or_else(|| "no space".into())
+}
+
+fn windows(b: &Browser) -> Value {
+    Value::Array(
+        b.window_order
+            .iter()
+            .filter_map(|id| b.windows.get(id))
+            .map(|w| {
+                let tabs: Vec<Value> = b
+                    .view_tab_ids(&w.id, None)
+                    .iter()
+                    .map(|t| {
+                        let tab = &b.tabs[t];
+                        json!({ "id": tab.id, "url": tab.url, "title": tab.title, "pinned": tab.pinned_page(), "unloaded": tab.is_unloaded() })
+                    })
+                    .collect();
+                json!({
+                    "id": w.id, "spaceId": w.space_id, "incognito": w.incognito,
+                    "shown": b.active_tab_id(&w.id, None),
+                    "focused": b.ui.focused_window_id.as_deref() == Some(w.id.as_str()),
+                    "tabs": tabs,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn walk_bookmarks(b: &Browser, id: &str) -> Value {
+    match b.bookmarks.nodes.get(id) {
+        Some(n @ BookmarkNode::Folder { title, .. }) => {
+            json!({ title.clone(): n.children().iter().map(|c| walk_bookmarks(b, c)).collect::<Vec<_>>() })
+        }
+        Some(BookmarkNode::Url { title, url, .. }) => json!(format!("{title}={url}")),
+        None => Value::Null,
+    }
 }
 
 /// The answer to one command.
-pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
-    if let Some(what) = command.get("get").and_then(Value::as_str) {
+pub fn answer(b: &mut Browser, cmd: &Value) -> Result<Value, String> {
+    if let Some(what) = opt(cmd, "get") {
         return match what {
             "session" => serde_json::to_value(b.to_session()).map_err(|e| e.to_string()),
             "windows" => Ok(windows(b)),
             "settings" => Ok(Value::Object(b.settings.0.clone())),
             "downloads" => serde_json::to_value(&b.downloads).map_err(|e| e.to_string()),
-            "tab" => {
-                let id = text(command, "id")?;
-                serde_json::to_value(b.tabs.get(id).ok_or("no such tab")?)
-                    .map_err(|e| e.to_string())
-            }
+            "tab" => serde_json::to_value(b.tabs.get(text(cmd, "id")?).ok_or("no such tab")?)
+                .map_err(|e| e.to_string()),
             "effects" => Ok(Value::Array(
-                b.take_effects()
-                    .iter()
-                    .map(|e| json!(format!("{e:?}")))
-                    .collect(),
+                b.take_effects().iter().map(|e| json!(format!("{e:?}"))).collect(),
             )),
-            // Each window's peek, the one it shows, and its Find and command bar state.
             "ui" => Ok(Value::Object(
                 b.windows
                     .keys()
@@ -97,184 +98,152 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
                         let active = b.active_tab_id(id, None);
                         let find = active.as_ref().and_then(|t| b.find.get(t));
                         let panel = b.window_ui.get(id).map(|ui| ui.panel.clone()).unwrap_or_default();
-                        let value = json!({
+                        let val = json!({
                             "peek": b.peeks.get(id).map(|p| json!({ "tab": p.tab_id, "from": p.from_id })),
                             "shownPeek": b.shown_peek(id).map(|p| p.tab_id.clone()),
                             "find": find.map(|f| json!({ "open": f.open, "query": f.query, "count": f.count, "active": f.active })),
-                            "panel": json!({ "open": panel.open, "mode": panel.mode, "text": panel.initial_text }),
+                            "panel": { "open": panel.open, "mode": panel.mode, "text": panel.initial_text },
                             "split": active.as_ref().and_then(|t| b.split_of(t)).map(|s| json!({ "tabs": s.tab_ids, "sizes": s.sizes.iter().map(|v| v.0).collect::<Vec<_>>() })),
                         });
-                        (id.clone(), value)
+                        (id.clone(), val)
                     })
                     .collect(),
             )),
-            // The space's bookmark tree (its window's when no space is named), as {title: [...]} and "title=url".
             "bookmarks" => {
-                let space = optional(command, "space")
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        let w = b.resolve_window_id(None)?;
-                        b.windows.get(&w).map(|w| w.space_id.clone())
-                    })
-                    .ok_or("no space")?;
+                let space = space_for(b, cmd, None)?;
                 let roots = b.bookmarks.roots.get(&space).ok_or("no bookmarks for the space")?;
-                fn walk(b: &Browser, id: &str) -> Value {
-                    match b.bookmarks.nodes.get(id) {
-                        Some(n @ bay_state::store::BookmarkNode::Folder { title, .. }) => {
-                            json!({ title.clone(): n.children().iter().map(|c| walk(b, c)).collect::<Vec<_>>() })
-                        }
-                        Some(bay_state::store::BookmarkNode::Url { title, url, .. }) => json!(format!("{title}={url}")),
-                        None => Value::Null,
-                    }
-                }
-                Ok(json!({ "bar": walk(b, &roots.bar), "other": walk(b, &roots.other), "ready": b.bookmarks_ready.contains(&space) }))
+                Ok(json!({ "bar": walk_bookmarks(b, &roots.bar), "other": walk_bookmarks(b, &roots.other), "ready": b.bookmarks_ready.contains(&space) }))
             }
             other => Err(format!("nothing to get called {other}")),
         };
     }
-    let run = command
-        .get("run")
-        .and_then(Value::as_str)
-        .ok_or("a command has \"get\" or \"run\"")?;
-    let args = command.get("args").cloned().unwrap_or_else(|| json!({}));
-    let window = optional(&args, "window")
+    let run = opt(cmd, "run").ok_or("a command has \"get\" or \"run\"")?;
+    let a = cmd.get("args").cloned().unwrap_or_else(|| json!({}));
+    let win = opt(&a, "window")
         .map(str::to_owned)
         .or_else(|| b.resolve_window_id(None));
+    let w = || win.as_deref().ok_or_else(|| "no window".to_owned());
+    let null = || Ok(Value::Null);
     match run {
         "createWindow" => Ok(json!(b.create_window(CreateWindow {
-            url: optional(&args, "url").map(str::to_owned),
-            space_id: optional(&args, "space").map(str::to_owned),
-            incognito: flag(&args, "incognito"),
-            small: flag(&args, "small"),
+            url: opt(&a, "url").map(str::to_owned),
+            space_id: opt(&a, "space").map(str::to_owned),
+            incognito: flag(&a, "incognito"),
+            small: flag(&a, "small"),
             ..Default::default()
         }))),
-        "addBookmark" | "addBookmarkFolder" => {
-            let space = match optional(&args, "space") {
-                Some(space) => space.to_owned(),
-                None => window
-                    .as_ref()
-                    .and_then(|w| b.windows.get(w))
-                    .map(|w| w.space_id.clone())
-                    .ok_or("no space")?,
-            };
-            let parent = optional(&args, "parent");
-            Ok(json!(if run == "addBookmark" {
-                b.add_bookmark(
-                    &space,
-                    text(&args, "url")?,
-                    text(&args, "title")?,
-                    None,
-                    parent,
-                    None,
-                )
-            } else {
-                b.add_bookmark_folder(&space, text(&args, "title")?, parent, None)
-            }))
-        }
+        "addBookmark" => Ok(json!(b.add_bookmark(
+            &space_for(b, &a, win.as_deref())?,
+            text(&a, "url")?,
+            text(&a, "title")?,
+            None,
+            opt(&a, "parent"),
+            None
+        ))),
+        "addBookmarkFolder" => Ok(json!(b.add_bookmark_folder(
+            &space_for(b, &a, win.as_deref())?,
+            text(&a, "title")?,
+            opt(&a, "parent"),
+            None
+        ))),
         "closeWindow" => {
-            b.close_window(text(&args, "id")?);
-            Ok(Value::Null)
+            b.close_window(text(&a, "id")?);
+            null()
         }
-        "newTab" => {
-            let window = window.ok_or("no window")?;
-            let options = NewTab {
-                url: optional(&args, "url").map(str::to_owned),
-                background: flag(&args, "background"),
-                opener_id: optional(&args, "opener").map(str::to_owned),
+        "newTab" => Ok(json!(b.new_tab(
+            w()?,
+            NewTab {
+                url: opt(&a, "url").map(str::to_owned),
+                background: flag(&a, "background"),
+                opener_id: opt(&a, "opener").map(str::to_owned),
                 ..Default::default()
-            };
-            Ok(json!(b.new_tab(&window, options)))
-        }
+            }
+        ))),
         "closeTab" => {
-            b.close_tab(text(&args, "id")?);
-            Ok(Value::Null)
+            b.close_tab(text(&a, "id")?);
+            null()
         }
         "activate" => {
-            b.activate(text(&args, "id")?, optional(&args, "window"));
-            Ok(Value::Null)
+            b.activate(text(&a, "id")?, opt(&a, "window"));
+            null()
         }
         "navigate" => {
-            b.navigate(text(&args, "id")?, text(&args, "url")?, true);
-            Ok(Value::Null)
+            b.navigate(text(&a, "id")?, text(&a, "url")?, true);
+            null()
         }
-        // The page's own report that it went to an address, as the engine sends it: nothing loads.
         "navigated" => {
             b.navigated(
-                text(&args, "id")?,
-                text(&args, "url")?,
-                optional(&args, "title").unwrap_or_default(),
+                text(&a, "id")?,
+                text(&a, "url")?,
+                opt(&a, "title").unwrap_or_default(),
                 Default::default(),
             );
-            Ok(Value::Null)
+            null()
         }
         "switchSpace" => {
-            b.switch_space(&window.ok_or("no window")?, text(&args, "space")?);
-            Ok(Value::Null)
+            b.switch_space(w()?, text(&a, "space")?);
+            null()
         }
         "createSpace" => Ok(json!(b.create_space(
-            text(&args, "name")?,
+            text(&a, "name")?,
             None,
             None,
             None,
-            optional(&args, "shareWith")
+            opt(&a, "shareWith")
         ))),
         "pinTabs" => {
             b.pin_tabs(
-                &strings(&args, "ids"),
-                args.get("pinned").and_then(Value::as_bool).unwrap_or(true),
+                &strings(&a, "ids"),
+                a.get("pinned").and_then(Value::as_bool).unwrap_or(true),
             );
-            Ok(Value::Null)
+            null()
         }
         "cleanUpTabs" => Ok(json!(b.clean_up_tabs(
-            &window.ok_or("no window")?,
-            args.get("inactiveForMs").and_then(Value::as_f64),
+            w()?,
+            a.get("inactiveForMs").and_then(Value::as_f64),
             None
         ))),
-        "undo" => Ok(json!(
-            b.undo_sidebar_edit(&window.ok_or("no window")?).is_some()
-        )),
+        "undo" => Ok(json!(b.undo_sidebar_edit(w()?).is_some())),
         "updateSettings" => {
-            let patch = args.as_object().cloned().unwrap_or_else(Map::new);
-            b.update_settings(patch);
-            Ok(Value::Null)
+            b.update_settings(a.as_object().cloned().unwrap_or_else(Map::new));
+            null()
         }
         "createSplit" => Ok(json!(b.create_split(
-            &strings(&args, "tabs"),
-            optional(&args, "orientation").unwrap_or("horizontal")
+            &strings(&a, "tabs"),
+            opt(&a, "orientation").unwrap_or("horizontal")
         ))),
         "openPanel" => {
-            b.open_panel(
-                &window.ok_or("no window")?,
-                optional(&args, "text").unwrap_or_default(),
-            );
-            Ok(Value::Null)
+            b.open_panel(w()?, opt(&a, "text").unwrap_or_default());
+            null()
         }
         "closePanel" => {
-            b.close_panel(&window.ok_or("no window")?);
-            Ok(Value::Null)
+            b.close_panel(w()?);
+            null()
         }
         "find" => {
-            let query = optional(&args, "query").unwrap_or_default().to_owned();
-            let at = b.now() as u64;
-            b.set_find(text(&args, "id")?, |find| {
-                find.open = !flag(&args, "close");
-                find.query = query;
-                find.focus_request = Some(at);
+            let (query, at) = (
+                opt(&a, "query").unwrap_or_default().to_owned(),
+                b.now() as u64,
+            );
+            b.set_find(text(&a, "id")?, |f| {
+                f.open = !flag(&a, "close");
+                f.query = query;
+                f.focus_request = Some(at);
             });
-            Ok(Value::Null)
+            null()
         }
         "openPeek" => Ok(json!(
             b.open_peek(
-                text(&args, "from")?,
-                text(&args, "url")?,
+                text(&a, "from")?,
+                text(&a, "url")?,
                 None,
-                args.get("point")
-                    .and_then(|point| serde_json::from_value(point.clone()).ok())
+                a.get("point")
+                    .and_then(|p| serde_json::from_value(p.clone()).ok())
             )
         )),
         "toggleSidebar" => {
-            b.toggle_sidebar(&window.ok_or("no window")?);
-            Ok(Value::Null)
+            b.toggle_sidebar(w()?);
+            null()
         }
         other => Err(format!("no command called {other}")),
     }
@@ -284,12 +253,8 @@ pub fn answer(b: &mut Browser, command: &Value) -> Result<Value, String> {
 pub struct Harness {
     dir: PathBuf,
     last: Option<String>,
-    /// The request file as last read with nothing new in it (modified, length), and when, so an idle poll is a stat.
-    seen: Option<(std::time::SystemTime, u64, std::time::Instant)>,
+    seen: Option<(SystemTime, u64, Instant)>,
 }
-
-/// How long an unchanged request file goes unread: past it, it's read again (a coarse clock can hide a rewrite).
-const RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn request_id(source: &str) -> Option<&str> {
     source
@@ -332,10 +297,8 @@ impl Harness {
             .ok()
             .and_then(|s| request_id(&s).map(str::to_owned))
             .is_some_and(|id| self.last.as_deref() != Some(id.as_str()));
-        // A file written within a tick of the clock can be rewritten with the same time and length (Windows' clock is
-        // coarse), so it's trusted unread only once it's older than that.
         let settled = modified.elapsed().is_ok_and(|age| age >= RECHECK);
-        self.seen = (!fresh && settled).then(|| (modified, meta.len(), std::time::Instant::now()));
+        self.seen = (!fresh && settled).then(|| (modified, meta.len(), Instant::now()));
         fresh
     }
 
@@ -343,7 +306,6 @@ impl Harness {
         &self.dir
     }
 
-    /// Answers the request if there's a new one; whether there was.
     pub fn poll(&mut self, b: &mut Browser) -> bool {
         self.poll_with(b, |_| None)
     }
@@ -372,7 +334,6 @@ impl Harness {
             Ok(result) => json!({ "id": id, "result": result }),
             Err(error) => json!({ "id": id, "error": error }),
         };
-        // Written whole, then moved into place, so a script never reads half an answer.
         let temp = self.dir.join(format!(".{ANSWER}.{}", std::process::id()));
         if std::fs::write(&temp, reply.to_string()).is_ok() {
             let _ = std::fs::rename(&temp, self.dir.join(ANSWER));

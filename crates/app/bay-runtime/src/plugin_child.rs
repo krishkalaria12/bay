@@ -7,8 +7,7 @@ mod platform;
 #[path = "plugin_child/windows.rs"]
 mod platform;
 
-use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
@@ -23,19 +22,14 @@ use bay_plugins::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::plugin_resources::pipe::{HandleRegistry, spawn_writer};
+
 type Answer = Result<Value, String>;
 const CHUNK: usize = 16 * 1024;
 const LIMIT: usize = 4;
 
 #[derive(Default)]
-pub struct Processes(Mutex<Registry>);
-
-#[derive(Default)]
-struct Registry {
-    stopped: bool,
-    next: u64,
-    tools: BTreeMap<u64, Option<Arc<Tool>>>,
-}
+pub struct Processes(Mutex<HandleRegistry<Arc<Tool>>>);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,13 +65,13 @@ fn approved(manifest: &Manifest, path: &str) -> bool {
 
 impl Processes {
     pub fn count(&self) -> usize {
-        self.0.lock().unwrap().tools.len()
+        self.0.lock().unwrap().slots.len()
     }
     pub(crate) fn diagnostics(&self) -> Vec<String> {
         self.0
             .lock()
             .unwrap()
-            .tools
+            .slots
             .iter()
             .map(|(id, tool)| {
                 let Some(tool) = tool else {
@@ -98,9 +92,7 @@ impl Processes {
             .collect()
     }
     pub fn stop(&self) {
-        let mut state = self.0.lock().unwrap();
-        state.stopped = true;
-        for tool in std::mem::take(&mut state.tools).into_values().flatten() {
+        for tool in self.0.lock().unwrap().stop() {
             tool.tree.kill();
         }
     }
@@ -112,13 +104,13 @@ impl Processes {
         let mut state = self.0.lock().unwrap();
         if let Ok(tool) = prepared
             && !state.stopped
-            && let Some(slot @ None) = state.tools.get_mut(&id)
+            && let Some(slot @ None) = state.slots.get_mut(&id)
             && tool.tree.release().is_ok()
         {
             *slot = Some(Arc::new(tool));
             return Ok(json!({"id":id}));
         }
-        state.tools.remove(&id);
+        state.remove(id);
         Err("Cannot start trusted tool".into())
     }
 
@@ -138,16 +130,11 @@ impl Processes {
             }
             // Reserve before spawning. Never hold the registry across a potentially
             // slow executable lookup, a pipe operation or a wait.
-            let id = {
-                let mut state = self.0.lock().unwrap();
-                if state.stopped || state.tools.len() >= LIMIT {
-                    return Err("Tool limit reached or plugin stopped".into());
-                }
-                state.next += 1;
-                let id = state.next;
-                state.tools.insert(id, None);
-                id
-            };
+            let id = self
+                .0
+                .lock()
+                .unwrap()
+                .reserve(LIMIT, "Tool limit reached or plugin stopped")?;
             let prepared = Tool::prepare(launch);
             self.commit(id, prepared)
         } else {
@@ -156,9 +143,8 @@ impl Processes {
                 .0
                 .lock()
                 .unwrap()
-                .tools
-                .get(&id)
-                .and_then(Clone::clone)
+                .get(id)
+                .cloned()
                 .ok_or("Unknown tool handle")?;
             if !approved(manifest, &tool.path) {
                 return Err("Tool grant revoked".into());
@@ -172,7 +158,7 @@ impl Processes {
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => Ok(Value::Null),
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            self.0.lock().unwrap().tools.remove(&id);
+                            self.0.lock().unwrap().remove(id);
                             Ok(json!({"exit":*tool.exit.lock().unwrap()}))
                         }
                     };
@@ -202,7 +188,7 @@ impl Processes {
                 }
                 "process.kill" => {
                     tool.tree.kill();
-                    self.0.lock().unwrap().tools.remove(&id);
+                    self.0.lock().unwrap().remove(id);
                 }
                 "process.resize" => {
                     let size: Size =
@@ -244,7 +230,7 @@ impl Drop for Tool {
 }
 
 struct Pipes {
-    input: Box<dyn Write + Send>,
+    input: Box<dyn std::io::Write + Send>,
     output: Box<dyn Read + Send>,
     error: Option<Box<dyn Read + Send>>,
     terminal: Option<platform::Terminal>,
@@ -301,16 +287,7 @@ impl Tool {
             let _ = child.wait();
             return Err(e);
         }
-        thread::Builder::new()
-            .name("plugin-tool-input".into())
-            .spawn(move || {
-                let mut input = pipes.input;
-                for data in recv {
-                    if input.write_all(&data).is_err() {
-                        break;
-                    }
-                }
-            })?;
+        spawn_writer("plugin-tool-input", pipes.input, recv, false, |_| {})?;
         for (name, stream) in [("stdout", Some(pipes.output)), ("stderr", pipes.error)] {
             let Some(mut stream) = stream else { continue };
             let tx = events.clone();
@@ -450,7 +427,7 @@ mod tests {
             .trim()
             .parse::<i32>()
             .unwrap();
-        let tool = p.0.lock().unwrap().tools[&id["id"].as_u64().unwrap()]
+        let tool = p.0.lock().unwrap().slots[&id["id"].as_u64().unwrap()]
             .clone()
             .unwrap();
         // SAFETY: signal zero only tests PID existence.
@@ -493,7 +470,7 @@ mod tests {
     fn stopping_during_preparation_never_executes_the_program() {
         for pty in [None, Some(Size { cols: 80, rows: 24 })] {
             let processes = Processes::default();
-            processes.0.lock().unwrap().tools.insert(1, None);
+            processes.0.lock().unwrap().slots.insert(1, None);
             let tool = Tool::prepare(Launch {
                 path: "/bin/sh".into(),
                 args: vec!["-c".into(), "echo started".into()],

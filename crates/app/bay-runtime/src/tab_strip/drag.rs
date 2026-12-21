@@ -1,15 +1,15 @@
 //! TabStrip.tsx stripDrag and tabStripReorder.ts, sampled by the host's frame clock.
 
-use crate::motion::{Spring, SpringRun, Tween};
+use crate::motion::{Curve, Spring, Track};
 
 const SLIDE: Spring = Spring {
     stiffness: 8100.,
     damping: 180.,
     mass: 1.,
 };
-const OUT_CUBIC: [f64; 4] = [1. / 3., 1., 2. / 3., 1.];
+const OUT_CUBIC: Curve = Curve::Bezier([1. / 3., 1., 2. / 3., 1.]);
 
-/// TabStrip.tsx incomingIndex keeps a foreign drop after pinned groups, with24pt slack below the strip.
+/// Keeps a foreign drop after pinned groups, with 24pt slack below the strip.
 pub fn incoming_index(slots: &[(f64, f64, bool)], x: f64, y: f64) -> Option<usize> {
     if !(0. ..=66.).contains(&y) {
         return None;
@@ -54,52 +54,15 @@ pub fn offsets(slots: &[Slot], from: usize, to: usize) -> Vec<f64> {
     result
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Slide {
-    run: SpringRun,
-    at: f64,
-}
-impl Slide {
-    fn still(value: f64) -> Self {
-        Self {
-            run: SpringRun::new(SLIDE, value, value, 0.),
-            at: 0.,
-        }
-    }
-    fn value(&self, now: f64) -> f64 {
-        self.run.value(now - self.at)
-    }
-    fn done(&self, now: f64) -> bool {
-        self.run.done(now - self.at)
-    }
-    fn to(&mut self, value: f64, now: f64, reduced: bool) {
-        if reduced {
-            *self = Self::still(value);
-            return;
-        }
-        if self.run.to == value {
-            return;
-        }
-        let (from, velocity) = if self.done(now) {
-            (self.run.to, 0.)
-        } else {
-            self.run.at(now - self.at)
-        };
-        let mut run = SpringRun::new(SLIDE, from, value, velocity);
-        run.rest_displacement = 0.25;
-        *self = Self { run, at: now };
-    }
-}
-
 pub struct Reorder {
     pub slots: Vec<Slot>,
     pub from: usize,
     pub to: usize,
     pub settling: bool,
     pub cancelled: bool,
-    shifts: Vec<Slide>,
-    dx: Slide,
-    lift: Tween,
+    shifts: Vec<Track>,
+    dx: Track,
+    lift: Track,
     lifted: bool,
 }
 
@@ -112,7 +75,7 @@ pub struct Frame {
 
 impl Reorder {
     pub fn new(slots: Vec<Slot>, from: usize) -> Self {
-        let shifts = vec![Slide::still(0.); slots.len()];
+        let shifts = vec![Track::rest(0.); slots.len()];
         Self {
             slots,
             from,
@@ -120,11 +83,12 @@ impl Reorder {
             settling: false,
             cancelled: false,
             shifts,
-            dx: Slide::still(0.),
-            lift: Tween::still(0.),
+            dx: Track::rest(0.),
+            lift: Track::rest(0.),
             lifted: false,
         }
     }
+
     pub fn travel_bounded(
         &mut self,
         dx: f64,
@@ -138,22 +102,20 @@ impl Reorder {
         }
         if lifted != self.lifted {
             self.lifted = lifted;
-            if reduced {
-                self.lift = Tween::still(if lifted { 1. } else { 0. });
-            } else {
-                self.lift
-                    .to(if lifted { 1. } else { 0. }, 0.15, OUT_CUBIC, now, 0.);
-            }
+            self.lift
+                .to_reduced(if lifted { 1. } else { 0. }, now, 0.15, OUT_CUBIC, reduced);
         }
-        let first = &self.slots[0];
-        let last = &self.slots[self.slots.len() - 1];
-        let dragged = &self.slots[self.from];
+        let (first, last, dragged) = (
+            &self.slots[0],
+            &self.slots[self.slots.len() - 1],
+            &self.slots[self.from],
+        );
         if !lifted {
             let (min, max) = range.unwrap_or((
                 first.left - dragged.left,
                 last.left + last.width - dragged.left - dragged.width,
             ));
-            self.dx = Slide::still(dx.clamp(min, max));
+            self.dx.set(dx.clamp(min, max));
         }
         let lefts: Vec<f64> = self.slots.iter().map(|s| s.left).collect();
         let widths: Vec<f64> = self.slots.iter().map(|s| s.width).collect();
@@ -164,13 +126,15 @@ impl Reorder {
         };
         self.room(self.to, now, reduced);
     }
+
     fn room(&mut self, to: usize, now: f64, reduced: bool) {
-        for (index, offset) in offsets(&self.slots, self.from, to).into_iter().enumerate() {
-            if index != self.from {
-                self.shifts[index].to(offset, now, reduced);
+        for (i, offset) in offsets(&self.slots, self.from, to).into_iter().enumerate() {
+            if i != self.from {
+                self.shifts[i].spring_to(offset, SLIDE, 0.25, now, reduced);
             }
         }
     }
+
     pub fn release(&mut self, cancel: bool, now: f64, reduced: bool) {
         if self.settling {
             return;
@@ -181,28 +145,24 @@ impl Reorder {
             self.room(self.from, now, reduced);
         }
         self.lifted = false;
-        if reduced {
-            self.lift = Tween::still(0.);
-        } else {
-            self.lift.to(0., 0.15, OUT_CUBIC, now, 0.);
-        }
+        self.lift.to_reduced(0., now, 0.15, OUT_CUBIC, reduced);
         let target = offsets(&self.slots, self.from, self.to)
             .get(self.from)
             .copied()
             .unwrap_or(0.);
-        self.dx.to(target, now, reduced);
+        self.dx.spring_to(target, SLIDE, 0.25, now, reduced);
         self.settling = true;
     }
+
     pub fn frame(&self, key: &str, now: f64) -> Frame {
-        let index = self.slots.iter().position(|s| s.key == key);
-        match index {
-            Some(index) if index == self.from => Frame {
+        match self.slots.iter().position(|s| s.key == key) {
+            Some(i) if i == self.from => Frame {
                 offset: self.dx.value(now),
                 lift: self.lift.value(now),
                 raised: true,
             },
-            Some(index) => Frame {
-                offset: self.shifts[index].value(now),
+            Some(i) => Frame {
+                offset: self.shifts[i].value(now),
                 lift: 0.,
                 raised: false,
             },
@@ -213,13 +173,12 @@ impl Reorder {
             },
         }
     }
+
     pub fn done(&self, now: f64) -> bool {
-        self.settling
-            && self.dx.done(now)
-            && self.lift.done(now)
-            && self.shifts.iter().all(|s| s.done(now))
+        self.settling && !self.moving(now)
     }
+
     pub fn moving(&self, now: f64) -> bool {
-        !self.dx.done(now) || !self.lift.done(now) || self.shifts.iter().any(|s| !s.done(now))
+        self.dx.moving(now) || self.lift.moving(now) || self.shifts.iter().any(|s| s.moving(now))
     }
 }

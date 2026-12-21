@@ -1,5 +1,7 @@
 //! Settings Toggle's retained shared value and 160 ms cubic ease-out.
 
+use crate::motion::Curve;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Toggle {
     pub from: f64,
@@ -12,19 +14,17 @@ impl Toggle {
     pub const SECONDS: f64 = 0.16;
 
     pub fn new(on: bool) -> Self {
-        let value = if on { 1. } else { 0. };
+        let v = if on { 1. } else { 0. };
         Self {
-            from: value,
-            to: value,
+            from: v,
+            to: v,
             start: 0.,
             generation: 0,
         }
     }
 
     pub fn value(&self, now: f64) -> f64 {
-        self.from
-            + (self.to - self.from)
-                * crate::motion::ease_out_cubic((now - self.start) / Self::SECONDS)
+        self.from + (self.to - self.from) * Curve::OutCubic.eval((now - self.start) / Self::SECONDS)
     }
 
     pub fn update(&mut self, on: bool, reduced: bool, now: f64) {

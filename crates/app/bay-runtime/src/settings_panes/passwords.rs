@@ -1,9 +1,10 @@
 //! Settings › Passwords (Passwords.tsx, secretStorage.ts, workflows.ts): the saved logins as the pane lists them and
 //! the words around them. Never a password itself: those stay in the engine until a sheet reveals one.
 
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::{plural, text, texts};
+use super::{lossy_string, parse_array, plural};
 use crate::history_page::matches_query;
 
 /// How long an unlock lasts, as Chrome's password page (kPasswordManagerAuthValidity).
@@ -14,28 +15,23 @@ pub const STORAGE: &str =
     "Saved on this Mac, separately for each space, and encrypted with a key in your Keychain.";
 
 /// A saved login, by site and username (SavedPassword).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Login {
+    #[serde(deserialize_with = "lossy_string")]
     pub origin: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub username: String,
 }
 
 /// The logins nn_passwords_list answers.
 pub fn logins(answer: &Value) -> Option<Vec<Login>> {
-    let list = answer.get("passwords")?.as_array()?;
-    Some(
-        list.iter()
-            .map(|p| Login {
-                origin: text(p, "origin"),
-                username: text(p, "username"),
-            })
-            .collect(),
-    )
+    parse_array(answer, "passwords")
 }
 
 /// The sites never saved for (nn_passwords_exceptions).
 pub fn never_saved(answer: &Value) -> Vec<String> {
-    texts(answer, "origins")
+    super::privacy::origins(answer)
 }
 
 /// The logins a search finds, by site or username.
@@ -205,38 +201,36 @@ pub fn imported_text(saved: usize) -> String {
     format!("Imported {}.", plural(saved, "password"))
 }
 
-/// The site a password belongs to, as the engine keeps it: scheme and host (originOf).
-pub fn origin_of(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
-    };
-    let ok = scheme
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic())
+pub(crate) fn origin_prefix(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if !ok || host.is_empty() {
-        return url.to_owned();
-    }
-    format!("{scheme}://{host}")
+    let host = rest.split(['/', '?', '#']).next()?;
+    (ok && !host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+/// The site a password belongs to, as the engine keeps it: scheme and host (originOf).
+pub fn origin_of(url: &str) -> String {
+    origin_prefix(url).unwrap_or_else(|| url.to_owned())
 }
 
 /// The logins of an imported CSV (bay-import's rows) the engine is asked to save: those with an address and password.
 pub fn importable(rows: &Value) -> Vec<(String, String, String)> {
-    rows.as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| {
-                    let (url, password) = (text(r, "url"), text(r, "password"));
-                    (!url.is_empty() && !password.is_empty())
-                        .then(|| (origin_of(&url), text(r, "username"), password))
-                })
-                .collect()
-        })
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Row {
+        url: String,
+        username: String,
+        password: String,
+    }
+    serde_json::from_value::<Vec<Row>>(rows.clone())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !r.url.is_empty() && !r.password.is_empty())
+        .map(|r| (origin_of(&r.url), r.username, r.password))
+        .collect()
 }
 
 /// A hidden password's dots: one each, at most twelve.

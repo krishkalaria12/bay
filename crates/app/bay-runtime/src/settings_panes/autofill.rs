@@ -1,25 +1,37 @@
 //! Settings › Autofill (Autofill.tsx, @bay/chromium autofill.ts): saved addresses and cards as the pane lists them,
 //! and the sheets' fields.
 
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 
-use super::{optional_text, text};
+use super::{lossy_string, non_empty_opt, parse_array};
 
 /// Where card numbers are kept (CARD_STORE, macOS).
 pub const CARD_STORE: &str = "your macOS Keychain";
 
 /// A saved address (SavedAddress).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Address {
+    #[serde(deserialize_with = "lossy_string")]
     pub id: String,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub name: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub organization: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub street: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub city: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub state: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub postal_code: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub country: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub phone: Option<String>,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub email: Option<String>,
 }
 
@@ -44,23 +56,7 @@ fn first_line(street: Option<&str>) -> &str {
 impl Address {
     /// The addresses nn_autofill_addresses answers.
     pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
-        let list = answer.get("addresses")?.as_array()?;
-        Some(
-            list.iter()
-                .map(|a| Self {
-                    id: text(a, "id"),
-                    name: optional_text(a, "name"),
-                    organization: optional_text(a, "organization"),
-                    street: optional_text(a, "street"),
-                    city: optional_text(a, "city"),
-                    state: optional_text(a, "state"),
-                    postal_code: optional_text(a, "postalCode"),
-                    country: optional_text(a, "country"),
-                    phone: optional_text(a, "phone"),
-                    email: optional_text(a, "email"),
-                })
-                .collect(),
-        )
+        parse_array(answer, "addresses")
     }
 
     /// The row's title: the name, else the street's first line, else the email.
@@ -143,14 +139,40 @@ pub fn address_to_save(values: &[(&str, String)], id: Option<&str>) -> Option<Va
     Some(Value::Object(out))
 }
 
+fn pos_num<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    let v = Value::deserialize(d).unwrap_or(Value::Null);
+    Ok(v.as_f64()
+        .or_else(|| v.as_str()?.parse().ok())
+        .filter(|n| *n > 0.))
+}
+fn pos_u32<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    Ok(pos_num(d)?.map(|n| n as u32))
+}
+fn pos_i32<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
+    Ok(pos_num(d)?.map(|n| n as i32))
+}
+fn default_network<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(non_empty_opt(d)?.unwrap_or_else(|| "card".to_owned()))
+}
+fn card_str() -> String {
+    "card".to_owned()
+}
+
 /// A saved card, its number kept by the engine (SavedCard).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Card {
+    #[serde(deserialize_with = "lossy_string")]
     pub id: String,
+    #[serde(deserialize_with = "non_empty_opt")]
     pub name: Option<String>,
+    #[serde(default = "card_str", deserialize_with = "default_network")]
     pub network: String,
+    #[serde(deserialize_with = "lossy_string")]
     pub last4: String,
+    #[serde(deserialize_with = "pos_u32")]
     pub exp_month: Option<u32>,
+    #[serde(deserialize_with = "pos_i32")]
     pub exp_year: Option<i32>,
 }
 
@@ -168,28 +190,10 @@ pub fn network_name(network: &str) -> &'static str {
     }
 }
 
-fn number(v: &Value, key: &str) -> Option<f64> {
-    v.get(key)
-        .and_then(|n| n.as_f64().or_else(|| n.as_str()?.parse().ok()))
-        .filter(|n| *n > 0.)
-}
-
 impl Card {
     /// The cards nn_autofill_cards answers.
     pub fn parse_list(answer: &Value) -> Option<Vec<Self>> {
-        let list = answer.get("cards")?.as_array()?;
-        Some(
-            list.iter()
-                .map(|c| Self {
-                    id: text(c, "id"),
-                    name: optional_text(c, "name"),
-                    network: optional_text(c, "network").unwrap_or_else(|| "card".to_owned()),
-                    last4: text(c, "last4"),
-                    exp_month: number(c, "expMonth").map(|n| n as u32),
-                    exp_year: number(c, "expYear").map(|n| n as i32),
-                })
-                .collect(),
-        )
+        parse_array(answer, "cards")
     }
 
     /// "Visa •••• 4242".

@@ -140,12 +140,7 @@ pub fn wrapper(manifest: &Manifest, address: &str) -> Option<String> {
     }
     let url = Url::parse(address).ok()?;
     let origin = url.origin().ascii_serialization();
-    let src = url
-        .as_str()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let src = html_escape::encode_double_quoted_attribute(url.as_str());
     let html = format!(
         r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src {origin}; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'"><style>body{{margin:0}}iframe{{display:block;border:0;width:100%;height:100vh}}</style><iframe sandbox="allow-scripts" title="{origin}" referrerpolicy="no-referrer" src="{src}"></iframe>"#
     );

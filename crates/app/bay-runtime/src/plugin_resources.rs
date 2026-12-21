@@ -1,6 +1,7 @@
 //! A plugin generation owns all its resource handles. No plugin can select a
 //! different owner, storage base or profile through the request payload.
 pub mod inspector;
+pub(crate) mod pipe;
 use crate::{plugin_child::Processes, plugin_net::Network, plugin_policy, plugin_tasks::Tasks};
 use bay_plugins::{
     capabilities::{CapabilityKind as Kind, ClipboardAccess, Scope},

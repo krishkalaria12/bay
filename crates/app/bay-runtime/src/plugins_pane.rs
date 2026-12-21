@@ -1,7 +1,30 @@
 //! What a plugin may do and adds, as sentences for the person (lib/plugins/pluginActions.ts pluginSummary): Settings ›
 //! Plugins' details and Add Plugin…'s question.
 
+use serde::Deserialize;
 use serde_json::Value;
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SummaryManifest {
+    manifest_version: u64,
+    capabilities: Vec<Value>,
+    permissions: SummaryPermissions,
+    settings: Vec<SummarySetting>,
+    contributes: std::collections::HashMap<String, Vec<Value>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SummaryPermissions {
+    hosts: Vec<String>,
+    tabs: bool,
+    links: bool,
+}
+#[derive(Deserialize)]
+struct SummarySetting {
+    #[serde(default, rename = "type")]
+    kind: String,
+}
 
 fn count(n: usize, one: &str) -> String {
     if n == 1 {
@@ -13,28 +36,23 @@ fn count(n: usize, one: &str) -> String {
 
 /// What a plugin may do and adds, as sentences for the person (pluginSummary).
 pub fn summary(manifest: &Value) -> Vec<String> {
-    let list = |v: Option<&Value>| v.and_then(Value::as_array).map_or(0, Vec::len);
-    let permissions = manifest.get("permissions");
-    let contributes = manifest.get("contributes");
+    let m: SummaryManifest = serde_json::from_value(manifest.clone()).unwrap_or_default();
     let mut lines = Vec::new();
-    if manifest.get("manifestVersion").and_then(Value::as_u64) == Some(2) {
+    if m.manifest_version == 2 {
         lines.push("Run JavaScript in a separate plugin process".into());
-        if let Some(capabilities) = manifest.get("capabilities").and_then(Value::as_array) {
-            for capability in capabilities {
-                lines.push(format!("Request {}", access_line(&capability.to_string())));
-            }
-        }
+        lines.extend(
+            m.capabilities
+                .iter()
+                .map(|c| format!("Request {}", access_line(&c.to_string()))),
+        );
     }
-    let hosts: Vec<String> = permissions
-        .and_then(|p| p.get("hosts"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
+    let hosts: Vec<_> = m
+        .permissions
+        .hosts
+        .iter()
         .map(|h| {
             h.trim_start_matches("https://")
                 .trim_start_matches("http://")
-                .to_owned()
         })
         .collect();
     if !hosts.is_empty() {
@@ -43,24 +61,16 @@ pub fn summary(manifest: &Value) -> Vec<String> {
             hosts.join(", ")
         ));
     }
-    let flag = |k: &str| permissions.and_then(|p| p.get(k)).and_then(Value::as_bool) == Some(true);
-    if flag("tabs") {
-        lines.push("See the address and title of the page you run its commands on (never a private window's)".to_owned());
+    if m.permissions.tabs {
+        lines.push("See the address and title of the page you run its commands on (never a private window's)".into());
     }
-    if flag("links") {
-        lines.push("Choose where links from other apps open".to_owned());
+    if m.permissions.links {
+        lines.push("Choose where links from other apps open".into());
     }
-    let secret = manifest
-        .get("settings")
-        .and_then(Value::as_array)
-        .is_some_and(|s| {
-            s.iter()
-                .any(|s| s.get("type").and_then(Value::as_str) == Some("secret"))
-        });
-    if secret {
-        lines.push("Keep what you give it in the Keychain".to_owned());
+    if m.settings.iter().any(|s| s.kind == "secret") {
+        lines.push("Keep what you give it in the Keychain".into());
     }
-    let adds: Vec<String> = [
+    let adds: Vec<_> = [
         ("commands", "command"),
         ("toolbar", "toolbar button"),
         ("tabMenu", "tab menu item"),
@@ -69,8 +79,8 @@ pub fn summary(manifest: &Value) -> Vec<String> {
         ("themes", "theme"),
     ]
     .iter()
-    .filter_map(|(key, one)| {
-        let n = list(contributes.and_then(|c| c.get(*key)));
+    .filter_map(|(k, one)| {
+        let n = m.contributes.get(*k).map_or(0, Vec::len);
         (n > 0).then(|| count(n, one))
     })
     .collect();
@@ -79,7 +89,7 @@ pub fn summary(manifest: &Value) -> Vec<String> {
     }
     if lines.is_empty() {
         lines.push(
-            "Nothing beyond its own page: it asks for no permissions and adds nothing".to_owned(),
+            "Nothing beyond its own page: it asks for no permissions and adds nothing".into(),
         );
     }
     lines
