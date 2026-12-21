@@ -2304,6 +2304,7 @@ impl Shell {
                 }
             }
             Inbound::App(AppEvent::AdoptPage(offer)) => {
+                let windows = self.store.windows.len();
                 if !host::adoption::accept(
                     &mut self.store,
                     host::adoption::Offer {
@@ -2323,6 +2324,13 @@ impl Shell {
                     host::release_page_offer(&offer.adopt_id);
                 } else {
                     self.pending_offers.track(&self.store, &offer.adopt_id);
+                    if offer.source_offer.is_some() && !offer.incognito {
+                        crate::diagnostics::hit(if self.store.windows.len() > windows {
+                            "chromium_sibling_windows_opened"
+                        } else {
+                            "chromium_tabs_grouped"
+                        });
+                    }
                 }
             }
             Inbound::App(AppEvent::LittleBay) => {
