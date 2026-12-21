@@ -503,6 +503,13 @@
         "kind": ["script", "promise"]
       }
     },
+    "site_interaction": {
+      "group": "Even with sharing off",
+      "line": "The website counts which of its demos you use, such as switching a space or copying a command.",
+      "fields": {
+        "kind": ["space_switch", "tour_slide", "tour_inspect", "bench_metric", "cli_example", "cli_copy", "mcp_agent"]
+      }
+    },
     "split_view_opened": {
       "group": "Usage",
       "line": "How you opened Split View.",

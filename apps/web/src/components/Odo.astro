@@ -1,0 +1,33 @@
+---
+/**
+ * Odometer: each digit is a reel 0–9 in a 1em window. The final value is rendered on the server; under html.motion
+ * the reels start at 0 and roll to it when the closest [data-reveal] group comes into view. setOdo() in
+ * scripts/odo.ts changes it later.
+ */
+interface Props {
+  value: string;
+  class?: string;
+  label?: string;
+}
+
+const { value, class: className, label } = Astro.props;
+const cols = [...value];
+---
+
+<span class:list={["odo", className]} data-odo={value} aria-label={label ?? value} role="img">
+  {
+    cols.map((c, i) =>
+      /\d/.test(c) ? (
+        <span class="odo__col" aria-hidden="true">
+          <span class="odo__reel" style={`--n:${c};--i:${i}`}>
+            {Array.from({ length: 10 }, (_, d) => (
+              <span>{d}</span>
+            ))}
+          </span>
+        </span>
+      ) : (
+        <span aria-hidden="true">{c}</span>
+      ),
+    )
+  }
+</span>

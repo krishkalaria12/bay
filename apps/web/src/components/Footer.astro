@@ -1,93 +1,169 @@
 ---
+import RollText from "./RollText.astro";
+import Sun from "./Sun.astro";
+import Bars from "./Bars.astro";
 import { downloadLink, site } from "../site";
 
-const featured = [
+const columns = [
   {
-    href: "https://macbase.app/apps/bay?ref=badge",
-    src: "https://macbase.app/badge/featured-on-macbase.svg",
-    alt: "Bay is featured on MacBase",
-    width: 313,
-    height: 100,
+    title: "Explore",
+    links: [
+      { label: "Spaces", href: "/#spaces" },
+      { label: "Tour", href: "/#tour" },
+      { label: "Benchmarks", href: "/#benchmarks" },
+      { label: "CLI", href: "/#cli" },
+      { label: "Questions", href: "/#faq" },
+    ],
   },
   {
-    href: "https://lemonlaunch.dev/productivity/bay",
-    src: "https://lemonlaunch.dev/badge/lemonlaunch-badge-light.svg",
-    alt: "Featured on LemonLaunch",
-    width: 188,
-    height: 56,
+    title: "Get Bay",
+    links: [
+      { label: "Downloads", href: "/downloads/" },
+      { label: "Nightly", href: site.nightlyDownloadUrl, nightly: true },
+      { label: "Switch from Arc", href: "/switch-from-arc/" },
+      { label: "What’s new", href: "/mac/release-notes/", osNotes: true },
+    ],
   },
   {
-    href: "https://uno.directory",
-    src: "https://uno.directory/uno-directory.svg",
-    alt: "Listed on Uno Directory",
-    width: 146,
-    height: 44,
+    title: "Project",
+    links: [
+      { label: "GitHub", href: site.github },
+      { label: "Report an issue", href: `${site.github}/issues` },
+      { label: "Privacy", href: "/privacy/" },
+    ],
   },
 ];
 
-// The strip is two identical halves and slides by exactly one, so each half has to outrun the
-// 260px window or a hole shows at the seam. The duration scales with the count to hold the speed.
-const repeats = Math.ceil(4 / featured.length);
-const half = Array.from({ length: repeats }, () => featured).flat();
-const strip = [...half, ...half];
 ---
 
-<footer class="mx-auto max-w-6xl border-t border-line px-5 py-10">
-  <div class="flex flex-col gap-4 text-[13px] text-muted sm:flex-row sm:items-center sm:justify-between">
-    <p>Bay © {new Date().getFullYear()}</p>
-    <ul class="flex flex-wrap gap-x-5 gap-y-2">
-      <li><a class="hover:text-ink" href="/#inside">Features</a></li>
-      <li><a class="hover:text-ink" href="/#speed">Speed</a></li>
-      <li><a class="hover:text-ink" href="/#cli">CLI</a></li>
-      <li><a class="hover:text-ink" href="/#more">Extras</a></li>
-      <li><a class="hover:text-ink" href="/switch-from-arc/">Switch from Arc</a></li>
-      <li><a class="hover:text-ink" href="/#faq">FAQ</a></li>
-      <li><a class="hover:text-ink" href="/mac/release-notes/">What’s New</a></li>
-      <li><a class="hover:text-ink" href="/privacy/">Privacy</a></li>
-      <li><a class="hover:text-ink" href={site.github}>GitHub</a></li>
-      <li><a class="hover:text-ink" href="/downloads/">Downloads</a></li>
-      <li><a class="hover:text-ink" href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="footer-nightly">Download Nightly</a></li>
-    </ul>
-  </div>
-  <div class="mt-7 flex flex-col gap-x-6 gap-y-4 sm:flex-row sm:items-end sm:justify-between">
-    <p class="text-[12px] text-faint sm:max-w-xs">
-      Bay is an independent browser for the Mac, built on Chrome’s own engine.
-    </p>
-    <div class="min-w-0 sm:w-[260px]">
-      <h3 class="font-mono text-[13px] leading-[17px] tracking-[.1em] text-ink uppercase">Featured on</h3>
-      <div class="mt-[10px] flex w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_12%,black_88%,transparent)] [&:hover_.animate-marquee]:[animation-play-state:paused]">
-        <div
-          class="flex w-max shrink-0 animate-marquee motion-reduce:animate-none"
-          style={`animation-duration: ${half.length * 4.5}s`}
-        >
+<footer data-site-footer class="site-footer bg-night text-night-ink">
+  <div class="site-footer__inner">
+    <div class="bay-container pt-20 sm:pt-24">
+      <div class="bay-grid gap-y-12">
+        <div class="lg:col-span-5">
+          <p class="max-w-[20ch] text-[clamp(26px,2.6vw,34px)] leading-[1.12] font-semibold tracking-[-0.035em] text-night-ink">
+            A calmer browser for Mac and Linux, on Chrome’s own engine.
+          </p>
+          <a
+            href={site.downloadUrl}
+            {...downloadLink}
+            data-download-location="footer"
+            data-os-download
+            class="btn-sun btn-sun--night mt-8"
+          >
+            <RollText text="Download for Mac" os />
+          </a>
+        </div>
+
+        <!-- Three short columns, side by side on every screen. -->
+        <div class="grid grid-cols-3 gap-x-4 sm:gap-x-8 lg:col-span-6 lg:col-start-7">
           {
-            strip.map((badge, i) => {
-              // Only the first run is real content; the repeats exist for the loop.
-              const repeat = i >= featured.length;
-              return (
-                <a
-                  href={badge.href}
-                  target="_blank"
-                  rel="noopener"
-                  class="mr-[24px] flex h-[44px] shrink-0 items-center opacity-80 transition-opacity duration-200 hover:opacity-100"
-                  aria-hidden={repeat ? "true" : undefined}
-                  tabindex={repeat ? -1 : undefined}
-                >
-                  <img
-                    src={badge.src}
-                    alt={repeat ? "" : badge.alt}
-                    width={badge.width}
-                    height={badge.height}
-                    class="h-[32px] w-auto max-w-none object-contain"
-                    loading="lazy"
-                    draggable="false"
-                  />
-                </a>
-              );
-            })
+            columns.map((col) => (
+              <nav aria-label={col.title}>
+                <p class="eyebrow text-[10.5px] text-night-muted sm:text-[12px]">{col.title}</p>
+                <ul class="mt-5 grid gap-2.5 text-[14px] sm:text-[16px]">
+                  {col.links.map((l) => (
+                    <li>
+                      {"nightly" in l ? (
+                        <a href={l.href} {...downloadLink} data-download-location="footer-nightly" class="text-night-ink/80 transition-colors hover:text-white">
+                          <RollText text={l.label} />
+                        </a>
+                      ) : (
+                        <a
+                          href={l.href}
+                          data-os-notes={"osNotes" in l ? "" : undefined}
+                          class="text-night-ink/80 transition-colors hover:text-white"
+                        >
+                          <RollText text={l.label} />
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            ))
           }
         </div>
       </div>
     </div>
+
+    <!-- The icon at the scale of the night: the wordmark on the horizon with the sun rising behind it. -->
+    <div class="relative mt-16 overflow-hidden sm:mt-20" aria-hidden="true">
+      <div class="bay-container relative">
+        <div class="site-footer__sun absolute right-[clamp(16px,4vw,56px)] bottom-0 w-[clamp(140px,26vw,380px)]">
+          <Sun id="footer-sun" class="block h-auto w-full" />
+        </div>
+        <p class="site-footer__mark relative -mb-[0.06em] select-none">
+          {[..."bay"].map((c, i) => <span style={`--i:${i}`}>{c}</span>)}
+        </p>
+      </div>
+      <div class="absolute inset-x-0 bottom-0 h-px bg-white/14"></div>
+    </div>
+
+    <div class="bay-container">
+      <div class="flex justify-end pt-3">
+        <div class="w-[clamp(140px,26vw,380px)]">
+          <Bars id="footer-bars" class="block h-auto w-full opacity-80" />
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-4 py-8 text-[13px] text-night-muted sm:flex-row sm:items-center sm:justify-between">
+        <p>© {new Date().getFullYear()} Bay. Made independently, and not affiliated with The Browser Company.</p>
+      </div>
+    </div>
   </div>
 </footer>
+
+<style is:global>
+  .site-footer {
+    position: relative;
+    z-index: 0;
+  }
+
+  /* Where the whole footer fits on screen, it waits underneath and the sheet slides off it. */
+  @media (min-width: 1024px) and (min-height: 820px) {
+    .site-footer {
+      position: sticky;
+      bottom: 0;
+    }
+
+    .site-footer__inner {
+      transform: translateY(calc((1 - var(--p, 1)) * 64px));
+      opacity: calc(0.35 + var(--p, 1) * 0.65);
+    }
+  }
+
+  /* The wordmark: each letter hops when the pointer passes over it. */
+  .site-footer__mark {
+    display: flex;
+    font-family: var(--font-display);
+    font-size: clamp(9rem, 38vw, 34rem);
+    line-height: 0.78;
+    letter-spacing: -0.02em;
+    color: var(--color-night-ink);
+  }
+
+  .site-footer__mark span {
+    display: inline-block;
+    transition: transform 700ms var(--ease-jelly);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .site-footer__mark span:hover {
+      transform: translateY(-6%);
+    }
+  }
+
+  /* The sun rises out of the horizon as the night is revealed. */
+  .site-footer__sun {
+    transform: translateY(calc((1 - var(--p, 1)) * 100%));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .site-footer__inner,
+    .site-footer__sun {
+      transform: none !important;
+      opacity: 1 !important;
+    }
+  }
+</style>

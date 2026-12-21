@@ -1,196 +1,937 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --font-hand: "Caveat", "Bradley Hand", "Segoe Print", cursive;
+/*
+ * Bay's site. A light page, the app shown for real on a dusk sky, and one loud typeface. The sun from Bay's icon
+ * and its three reflection bars (7 : 4.5 : 2 at 100% / 70% / 40%) are the only illustration.
+ *
+ * Fonts are Latin subsets (pyftsubset --flavor=woff2): Vina Sans for display (OFL, nguyentype), Inter for text
+ * (OFL, rsms, variable wght + opsz) and Geist Mono for code and labels (OFL). Licences sit beside the files.
+ */
 
-  --color-paper: #edeef1;
-  --color-ink: #1c1e23;
-  --color-ink-soft: #2a2d34;
-  --color-muted: #5c616d;
-  --color-faint: #8b909b;
-  --color-line: #dfe1e6;
-
-  /* Sticky notes, and the highlighters drawn from them. */
-  --color-note-yellow: #ffd84d;
-  --color-note-pink: #ffb3c8;
-  --color-note-green: #b8e6a0;
-  --color-note-blue: #a8d5fb;
-
-  /* The handwriting's ink; in a chart, Bay's bar, with every other browser's in gray. */
-  --color-pen: #1f5fe0;
-  --color-bar: #b4b9c4;
-
-  --animate-rise: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  --animate-marquee: marquee 38s linear infinite;
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(14px);
-    }
-  }
-
-  @keyframes marquee {
-    to {
-      transform: translate(-50%);
-    }
-  }
+@font-face {
+  font-family: "Vina Sans";
+  src: url("../assets/fonts/vina-sans-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
 }
 
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/geist-mono-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Metric-matched fallbacks so the swap to the web fonts doesn't move the layout. */
+@font-face {
+  font-family: "Vina Sans Fallback";
+  src: local("Impact"), local("Arial Narrow Bold"), local("Arial Narrow");
+  size-adjust: 92%;
+  ascent-override: 113%;
+  descent-override: 18%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Helvetica Neue"), local("Arial");
+  size-adjust: 107%;
+  ascent-override: 90%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+}
+
+@theme {
+  --font-display: "Vina Sans", "Vina Sans Fallback", Impact, "Arial Narrow", sans-serif;
+  --font-sans: "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Paper: near-white with a little of the icon's warmth */
+  --color-paper: #f4f2ee;
+  --color-paper-raised: #fbfaf8;
+  --color-paper-sunk: #e9e6e0;
+
+  /* Ink */
+  --color-ink: #141311;
+  --color-ink-2: #34312c;
+  --color-muted: #6b665e;
+  --color-faint: #a29d94;
+  --color-hairline: #e3dfd8;
+  --color-hairline-strong: #cfc9be;
+
+  /* The sun. Full saturation only on graphics and display text of 24px or more. */
+  --color-dusk-1: #f47b4c;
+  --color-dusk-2: #e5582f;
+  --color-dusk-ink: #b8431f;
+  --color-dusk-wash: #fbe3d6;
+
+  /* Night water: footer, CLI band, page-transition backdrop */
+  --color-night: #0f1115;
+  --color-night-2: #171a20;
+  --color-night-3: #20242c;
+  --color-night-ink: #ede6da;
+  --color-night-muted: #8c877f;
+
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-quart: cubic-bezier(0.76, 0, 0.24, 1);
+  /* A spring with about 5% overshoot that settles by 520ms */
+  --ease-jelly: linear(
+    0,
+    0.0874 3.2%,
+    0.3246 7.5%,
+    0.6383 12.6%,
+    0.8656 17.1%,
+    1.0072 21.6%,
+    1.0498 25%,
+    1.0583 28.6%,
+    1.0418 34.6%,
+    1.0067 44.5%,
+    0.9966 53.8%,
+    1.0004 72.4%,
+    1
+  );
+
+  --shadow-warm: 0 40px 80px -30px rgb(60 30 10 / 0.28), 0 2px 6px rgb(60 30 10 / 0.06);
 }
 
 @layer base {
   html {
+    background-color: var(--color-night);
+    color: var(--color-ink);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
   }
+
   body {
-    @apply bg-paper font-sans text-ink;
-  }
-  ::selection {
-    background: var(--color-note-yellow);
+    background-color: var(--color-night);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    font-size: 17px;
+    line-height: 1.6;
+    letter-spacing: -0.011em;
     color: var(--color-ink);
   }
+
+  ::selection {
+    background: var(--color-dusk-wash);
+    color: var(--color-ink);
+  }
+
   :focus-visible {
-    outline: 2px solid var(--color-pen);
+    outline: 2px solid var(--color-dusk-ink);
     outline-offset: 3px;
     border-radius: 6px;
+  }
+
+  /* Lenis: native scroll stays the source of truth; it only smooths the wheel. */
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+  .lenis:not(.lenis-autoToggle).lenis-stopped {
+    overflow: clip;
+  }
+  .lenis [data-lenis-prevent] {
+    overscroll-behavior: contain;
+  }
+  html:not(.lenis) {
+    scroll-behavior: smooth;
+  }
+}
+
+/* ==========================================================================
+   The sheet over the night. The footer sits underneath (sticky, z 0) and the paper slides off it; the sheet's bottom
+   corners round 0 → 28px as it goes.
+   ========================================================================== */
+[data-page-sheet] {
+  position: relative;
+  z-index: 1;
+  background-color: var(--sheet-bg, var(--color-paper));
+  border-bottom-left-radius: var(--sheet-radius, 0px);
+  border-bottom-right-radius: var(--sheet-radius, 0px);
+  box-shadow: 0 40px 80px -30px rgb(0 0 0 / 0.5);
+  overflow-x: clip;
+  transition: background-color 700ms var(--ease-expo);
+}
+
+header[data-site-header] {
+  view-transition-name: site-header;
+}
+
+/* Page transition: the old page softens and fades as the new one comes into focus, on paper (never the night
+   behind the sheet). Both run the same curve, so their opacities always add up and nothing shows through. */
+::view-transition {
+  background-color: var(--color-paper);
+}
+
+::view-transition-group(root) {
+  animation-duration: 560ms;
+}
+
+::view-transition-old(root) {
+  animation: bay-page-out 560ms var(--ease-quart) both;
+}
+
+::view-transition-new(root) {
+  animation: bay-page-in 560ms var(--ease-quart) both;
+}
+
+::view-transition-group(site-header) {
+  z-index: 50;
+  animation-duration: 0s;
+}
+
+/* Things that are the same on both pages (a title, a switch) hold still while the rest changes around them. */
+::view-transition-group(page-title),
+::view-transition-group(page-switch) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(page-title),
+::view-transition-old(page-switch) {
+  animation: none;
+  opacity: 0;
+}
+
+::view-transition-new(page-title),
+::view-transition-new(page-switch) {
+  animation: none;
+}
+
+@keyframes bay-page-out {
+  to {
+    opacity: 0;
+    filter: blur(12px);
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes bay-page-in {
+  from {
+    opacity: 0;
+    filter: blur(12px);
+    transform: translateY(14px);
+  }
+}
+
+/* Switching platform on the changelog: the heading and switch stay; only what's under them blurs across. */
+html[data-quiet-hero] [data-page-hero] .rise > span,
+html[data-quiet-hero] [data-page-hero] [data-fade] {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+@keyframes bay-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
   }
 }
 
 @layer components {
-  /* A highlighter stroke behind a word, a touch crooked. */
-  .marker {
-    position: relative;
-    isolation: isolate;
-    white-space: nowrap;
-  }
-  .marker::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    left: -0.06em;
-    right: -0.06em;
-    bottom: 0.02em;
-    height: 0.36em;
-    background: var(--marker, var(--color-note-yellow));
-    border-radius: 0.08em;
-    transform: rotate(-1deg);
+  /* 12 columns, max 1320, 24px gutters. The first two columns are the rail: about the width of Bay's own sidebar
+     in the hero window, so section indices sit where the sidebar does. */
+  .bay-container {
+    width: 100%;
+    max-width: 1320px;
+    margin-inline: auto;
+    padding-inline: clamp(16px, 4vw, 56px);
   }
 
-  /* A rounded felt-tip line under a short heading. */
-  .underline-note {
-    background-image: linear-gradient(var(--marker, var(--color-note-yellow)), var(--marker, var(--color-note-yellow)));
-    background-repeat: no-repeat;
-    background-size: 100% 0.24em;
-    background-position: 0 100%;
-    padding-bottom: 0.12em;
+  .bay-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
 
-  /*
-    A <details> that eases open and closed. Height animates where the browser can size to `auto`
-    (::details-content + interpolate-size); everywhere else what it reveals still fades in.
-  */
-  .reveal {
-    interpolate-size: allow-keywords;
-  }
-  .reveal::details-content {
-    block-size: 0;
-    overflow: clip;
-    transition:
-      block-size 360ms cubic-bezier(0.2, 0.8, 0.2, 1),
-      content-visibility 360ms allow-discrete;
-  }
-  .reveal[open]::details-content {
-    block-size: auto;
-  }
-  .reveal > :not(summary) {
-    opacity: 0;
-    transform: translateY(-4px);
-    transition:
-      opacity 260ms ease,
-      transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .reveal[open] > :not(summary) {
-    opacity: 1;
-    transform: none;
-    @starting-style {
-      opacity: 0;
-      transform: translateY(-4px);
+  @media (min-width: 1024px) {
+    .bay-grid {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
     }
   }
 
-  /* An FAQ card lifts a little while it's open. */
-  .faq {
-    transition: box-shadow 300ms ease;
-  }
-  .faq[open] {
-    box-shadow: 0 12px 28px -18px rgba(30, 32, 60, 0.25);
-  }
-
-  /* The rest of what's inside: chips that come in one after another. */
-  .chip {
-    @apply inline-flex items-center gap-2 rounded-full bg-white py-2 pr-4 pl-3 text-[14.5px] text-ink-soft shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.04)] transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-[0_0_0_1px_#d3d6dc,0_8px_18px_-10px_rgba(30,32,60,0.35)];
-  }
-  .reveal[open] .chip {
-    animation: rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-    animation-delay: calc(var(--i) * 22ms);
+  /* Type scale. Vina Sans is condensed and heavy at its one weight, and set in lowercase its unicase letters mix
+     big and small forms. It needs size and air: never bold, never italic, never long sentences. */
+  .display-xl,
+  .display-l,
+  .display-m {
+    font-family: var(--font-display);
+    font-weight: 400;
+    text-transform: lowercase;
+    text-wrap: balance;
   }
 
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-5 py-3 text-[15px] font-semibold text-white shadow-[0_1px_0_rgba(255,255,255,0.12)_inset,0_6px_16px_-6px_rgba(20,22,28,0.5)] transition hover:-translate-y-px hover:bg-ink-soft active:translate-y-0;
-  }
-  .btn-ghost {
-    @apply inline-flex items-center gap-1 rounded-xl px-3 py-3 text-[15px] font-semibold text-ink transition hover:bg-black/5;
-  }
-
-  .card {
-    @apply rounded-2xl border border-line bg-white;
+  .display-xl {
+    font-size: clamp(4rem, 11vw, 11rem);
+    line-height: 0.8;
+    letter-spacing: -0.02em;
   }
 
-  .hand {
-    @apply font-hand text-pen;
+  .display-l {
+    font-size: clamp(3.25rem, 7.6vw, 7.5rem);
+    line-height: 0.82;
+    letter-spacing: -0.015em;
+  }
+
+  .display-m {
+    font-size: clamp(2.6rem, 5vw, 4.75rem);
+    line-height: 0.86;
+    letter-spacing: -0.01em;
+  }
+
+  .title {
+    font-family: var(--font-sans);
     font-weight: 600;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+  }
+
+  .numeral {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: clamp(6rem, 14vw, 13.75rem);
+    line-height: 0.82;
+    letter-spacing: -0.01em;
+    font-feature-settings: "tnum", "lnum";
+  }
+
+  .lead {
+    font-size: clamp(18px, 1.6vw, 22px);
+    line-height: 1.45;
+    letter-spacing: -0.01em;
+    text-wrap: pretty;
   }
 
   .eyebrow {
-    @apply text-sm font-semibold text-muted;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
-  /* A key in the release notes (⌘L), as yab's. */
+  /* Word mask rise. Words are split on the server; the hidden start state only exists under html.motion, which an
+     inline head script sets when motion isn't reduced, so without JS the text is simply there. */
+  .rise {
+    display: inline-block;
+    overflow: clip;
+    vertical-align: top;
+    padding-block: 0.1em 0.14em;
+    margin-block: -0.1em -0.14em;
+  }
+
+  .rise > span {
+    display: inline-block;
+    transform-origin: 0 100%;
+  }
+
+  html.motion .rise > span {
+    transform: translateY(120%) rotate(3deg);
+  }
+
+  html.motion .rise.is-in > span {
+    transform: none;
+    transition: transform 1100ms var(--ease-expo);
+    transition-delay: calc(var(--i, 0) * 70ms + var(--d, 0ms));
+  }
+
+  html.motion [data-fade] {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+
+  html.motion [data-fade].is-in {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 800ms var(--ease-expo),
+      transform 900ms var(--ease-expo);
+    transition-delay: var(--d, 0ms);
+  }
+
+  /* Slot-machine roll: two stacked copies in a one-line clip box, the second hidden from assistive tech. Each
+     character is its own span so the roll ripples left to right. No JS. */
+  .roll {
+    position: relative;
+    display: inline-flex;
+    overflow: clip;
+    height: 1.3em;
+    line-height: 1.3em;
+    vertical-align: middle;
+  }
+
+  .roll__line {
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+    white-space: pre;
+  }
+
+  .roll__line + .roll__line {
+    position: absolute;
+    inset: 100% 0 auto 0;
+  }
+
+  .roll__c {
+    display: inline-block;
+    transition: transform 420ms var(--ease-expo);
+    transition-delay: calc(var(--i, 0) * 12ms);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(a, button, .roll-host):hover > .roll .roll__c,
+    :is(a, button, .roll-host):hover .roll .roll__c,
+    :is(a, button):focus-visible .roll .roll__c {
+      transform: translateY(-100%);
+    }
+  }
+
+  /* Primary: a flat block of the sun's colour with ink type. On hover night rises from the bottom edge while the
+     label rolls and turns to paper. */
+  .btn-sun {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    min-height: 50px;
+    border-radius: 12px;
+    background-color: var(--color-dusk-1);
+    color: var(--color-ink);
+    padding: 0 1.5rem;
+    font-size: 15.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    transition:
+      transform 160ms var(--ease-expo),
+      color 260ms ease;
+  }
+
+  .btn-sun::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--color-ink);
+    clip-path: circle(0 at 50% 100%);
+    transition: clip-path 640ms var(--ease-expo);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-sun:hover {
+      color: var(--color-paper-raised);
+    }
+
+    .btn-sun:hover::before {
+      clip-path: circle(80% at 50% 100%);
+    }
+  }
+
+  .btn-sun:active {
+    transform: scale(0.97);
+  }
+
+  .btn-sun--sm {
+    min-height: 38px;
+    border-radius: 10px;
+    padding: 0 1rem;
+    font-size: 14px;
+  }
+
+  .btn-sun--lg {
+    min-height: 58px;
+    border-radius: 14px;
+    padding: 0 2rem;
+    font-size: 17px;
+  }
+
+  /* On night the rising fill is paper instead. */
+  .btn-sun--night::before {
+    background: var(--color-paper-raised);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-sun--night:hover {
+      color: var(--color-ink);
+    }
+  }
+
+  .btn-line {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    min-height: 50px;
+    border-radius: 12px;
+    border: 1px solid var(--color-hairline-strong);
+    background-color: transparent;
+    color: var(--color-ink);
+    padding: 0 1.35rem;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    transition:
+      transform 160ms var(--ease-expo),
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+
+  .btn-line:hover {
+    background-color: var(--color-paper-raised);
+    border-color: var(--color-ink);
+  }
+
+  .btn-line:active {
+    transform: scale(0.97);
+  }
+
+  .btn-line--night {
+    border-color: rgb(255 255 255 / 0.18);
+    color: var(--color-night-ink);
+  }
+
+  .btn-line--night:hover {
+    background-color: rgb(255 255 255 / 0.06);
+    border-color: rgb(255 255 255 / 0.5);
+  }
+
+  /* Underlined text link that draws its rule on hover */
+  .link {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 100% 1px;
+    background-position: 0 100%;
+    background-repeat: no-repeat;
+    padding-bottom: 1px;
+    transition: background-size 420ms var(--ease-expo);
+  }
+
+  @media (hover: hover) {
+    .link:hover {
+      animation: bay-link-redraw 620ms var(--ease-expo);
+    }
+  }
+
+  @keyframes bay-link-redraw {
+    0% {
+      background-size: 100% 1px;
+      background-position: 100% 100%;
+    }
+    45% {
+      background-size: 0% 1px;
+      background-position: 100% 100%;
+    }
+    46% {
+      background-position: 0 100%;
+    }
+    100% {
+      background-size: 100% 1px;
+      background-position: 0 100%;
+    }
+  }
+
+  /* [01] Spaces. The number odometer-rolls in when its section arrives. */
+  .index-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border: 1px solid var(--color-hairline);
+    border-radius: 999px;
+    padding: 0 12px 0 4px;
+    gap: 8px;
+    background: var(--color-paper-raised);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    white-space: nowrap;
+  }
+
+  .index-pill__n {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--color-dusk-wash);
+    color: var(--color-dusk-ink);
+    font-feature-settings: "tnum";
+  }
+
+  .index-pill--night {
+    border-color: rgb(255 255 255 / 0.12);
+    background: rgb(255 255 255 / 0.04);
+    color: var(--color-night-muted);
+  }
+
+  .index-pill--night .index-pill__n {
+    background: rgb(244 123 76 / 0.16);
+    color: var(--color-dusk-1);
+  }
+
+  /* Odometer: one reel of digits per column. Reels sit in a 1em window and move in em. */
+  .odo {
+    display: inline-flex;
+    font-feature-settings: "tnum", "lnum";
+  }
+
+  .odo__col {
+    display: inline-block;
+    height: 1em;
+    line-height: 1;
+    overflow: clip;
+  }
+
+  .odo__reel {
+    display: flex;
+    flex-direction: column;
+    transition: transform 900ms var(--ease-expo);
+    transition-delay: calc(var(--i, 0) * 60ms);
+  }
+
+  .odo__reel > span {
+    display: block;
+    height: 1em;
+  }
+
+  .odo__reel {
+    transform: translateY(calc(var(--n, 0) * -1em));
+  }
+
+  html.motion .odo:not(.is-in) .odo__reel {
+    transform: none;
+  }
+
+  /* Jelly segmented control: the thumb travels on a spring and squashes mid-flight. */
+  .jelly {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    background-color: var(--color-paper-sunk);
+    border: 1px solid var(--color-hairline);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .jelly::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jelly--night {
+    background-color: rgb(255 255 255 / 0.05);
+    border-color: rgb(255 255 255 / 0.1);
+  }
+
+  .jelly__thumb {
+    position: absolute;
+    top: 4px;
+    left: 0;
+    bottom: 4px;
+    width: var(--w, 0px);
+    transform: translateX(var(--x, 0px));
+    border-radius: 999px;
+    background-color: var(--color-ink);
+    pointer-events: none;
+    transition:
+      transform 520ms var(--ease-jelly),
+      width 520ms var(--ease-jelly);
+  }
+
+  .jelly__thumb.is-moving {
+    animation: bay-jelly-squash 520ms var(--ease-expo);
+  }
+
+  @keyframes bay-jelly-squash {
+    40% {
+      scale: 1.12 0.9;
+    }
+  }
+
+  .jelly--night .jelly__thumb {
+    background-color: var(--color-paper-raised);
+  }
+
+  .jelly__btn {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 36px;
+    border-radius: 999px;
+    padding: 0 1rem;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--color-muted);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color 260ms ease,
+      transform 120ms var(--ease-expo);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .jelly__btn:hover {
+    color: var(--color-ink);
+  }
+
+  .jelly__btn:active {
+    transform: scale(0.95);
+  }
+
+  .jelly__btn[aria-selected="true"],
+  .jelly__btn[aria-pressed="true"],
+  .jelly__btn[aria-current="page"] {
+    color: var(--color-paper-raised);
+  }
+
+  .jelly--night .jelly__btn {
+    color: var(--color-night-muted);
+  }
+
+  .jelly--night .jelly__btn:hover {
+    color: var(--color-night-ink);
+  }
+
+  .jelly--night .jelly__btn:is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+    color: var(--color-ink);
+  }
+
+  /* Before the script measures, the selected button carries the thumb's color itself. */
+  .jelly:not(.is-ready) .jelly__btn:is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+    background-color: var(--color-ink);
+  }
+
+  .jelly--night:not(.is-ready) .jelly__btn:is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+    background-color: var(--color-paper-raised);
+  }
+
+  .shot {
+    box-shadow:
+      var(--shadow-warm),
+      0 0 0 1px rgb(27 24 20 / 0.06);
+  }
+
+  /* Native <details>: height animates where ::details-content is supported, otherwise it simply opens. */
+  .disclose {
+    interpolate-size: allow-keywords;
+  }
+
+  .disclose::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 480ms var(--ease-expo),
+      content-visibility 480ms allow-discrete;
+  }
+
+  .disclose[open]::details-content {
+    block-size: auto;
+  }
+
+  .disclose > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .disclose > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  /* + that turns into × */
+  .plus {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 1px solid var(--color-hairline);
+    transition:
+      transform 420ms var(--ease-expo),
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+
+  .plus::before,
+  .plus::after {
+    content: "";
+    position: absolute;
+    width: 12px;
+    height: 1.5px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+
+  .plus::after {
+    transform: rotate(90deg);
+  }
+
+  .disclose[open] > summary .plus {
+    transform: rotate(135deg);
+    background-color: var(--color-ink);
+    border-color: var(--color-ink);
+  }
+
+  /* Drawn in paper on the ink disc; set on the strokes so a text colour utility on .plus can't hide them. */
+  .disclose[open] > summary .plus::before,
+  .disclose[open] > summary .plus::after {
+    background: var(--color-paper-raised);
+  }
+
   .kbd {
-    @apply mx-px inline-flex min-w-[1.5em] items-center justify-center rounded-md border border-line bg-white px-1 py-px font-sans text-[0.85em] font-medium text-ink-soft shadow-[0_1px_0_var(--color-line)];
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5em;
+    margin-inline: 1px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    border: 1px solid var(--color-hairline-strong);
+    background-color: var(--color-paper-raised);
+    font-family: var(--font-mono);
+    font-size: 0.82em;
+    font-weight: 500;
+    color: var(--color-ink-2);
+    box-shadow: 0 1px 0 var(--color-hairline);
   }
 
-  /*
-    A release's card: the sticky notes' colors glowing through fine vertical stripes (yab's, on paper), with the
-    left side kept white for the words.
-  */
-  .release-glow {
-    background:
-      linear-gradient(90deg, #fff 0%, rgba(255, 255, 255, 0.92) 34%, rgba(255, 255, 255, 0) 68%),
-      repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.7) 0 2px, transparent 2px 7px),
-      radial-gradient(38% 70% at 66% 28%, color-mix(in srgb, var(--color-note-yellow) 90%, transparent), transparent 70%),
-      radial-gradient(30% 60% at 86% 62%, color-mix(in srgb, var(--color-note-pink) 85%, transparent), transparent 70%),
-      radial-gradient(34% 70% at 98% 18%, color-mix(in srgb, var(--color-note-blue) 85%, transparent), transparent 70%),
-      radial-gradient(30% 60% at 58% 96%, color-mix(in srgb, var(--color-note-green) 80%, transparent), transparent 70%), #fff;
+  /* Reflection bars. pathLength=1 so they draw with a dash offset. */
+  .bars path {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+  }
+
+  html.motion .bars[data-draw] path {
+    stroke-dashoffset: 1;
+  }
+
+  html.motion .bars[data-draw].is-in path {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 500ms var(--ease-expo);
+  }
+
+  .bars path:nth-of-type(2) {
+    transition-delay: 90ms;
+  }
+
+  .bars path:nth-of-type(3) {
+    transition-delay: 180ms;
+  }
+
+  /* A hand-drawn brush stroke under a headline's last words. It draws itself left to right once the words are up,
+     and hovering the words draws the next stroke. */
+  .horizon-line {
+    position: absolute;
+    left: -2%;
+    right: -3%;
+    top: 96%;
+    height: 0.16em;
+    pointer-events: none;
+  }
+
+  .horizon-line svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  .horizon-line svg:not(.is-current) {
+    visibility: hidden;
+  }
+
+  .horizon-line path {
+    fill: none;
+    stroke: var(--color-dusk-1);
+    stroke-width: max(4px, 0.05em);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    stroke-dasharray: 1 1;
+  }
+
+  .horizon-line svg.is-current path {
+    animation: bay-brush 900ms var(--ease-expo) var(--d, 0ms) both;
+  }
+
+  html.motion .horizon-line:not(.is-in) path {
+    stroke-dashoffset: 1;
+    animation: none;
+  }
+
+  @keyframes bay-brush {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+  html.motion .rise > span,
+  html.motion [data-fade] {
+    opacity: 1 !important;
+    transform: none !important;
   }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-name: bay-crossfade !important;
+    animation-duration: 180ms !important;
+  }
+
+  ::view-transition-old(root) {
+    animation-direction: reverse !important;
+  }
+
+  @keyframes bay-crossfade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .roll__c {
+    transition: none !important;
+    transform: none !important;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }

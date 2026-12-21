@@ -1,0 +1,240 @@
+---
+import { Image } from "astro:assets";
+import Rise from "./Rise.astro";
+import RollText from "./RollText.astro";
+import heroShot from "../assets/shots/bay-browser-for-mac.webp";
+import sky from "../assets/dusk-sky.webp";
+import { downloadLink, heroShotAlt, site } from "../site";
+
+// Hand-drawn strokes under "in order": a quick brush line with a kink in it. Hovering the words draws the next one.
+const strokes = [
+  "M3 13C46 7 96 5 150 8C178 9.5 196 13 206 15C214 16.5 214 9 222 8.5C252 6.5 300 9 397 14",
+  "M4 10C60 15 120 15 178 11C210 9 230 6 248 9C258 11 252 17 262 16C300 12 352 10 396 12",
+  "M2 14C40 9 88 6 140 7C190 8 232 13 268 12C290 11 296 6 306 9C320 13 360 13 398 9",
+];
+---
+
+<section data-hero data-reveal class="relative isolate pt-[128px] text-center sm:pt-[164px]">
+  <!-- First light: a warm glow low behind the headline, a cooler one off to the side, and paper grain over both. -->
+  <div class="hero-dawn" aria-hidden="true">
+    <span class="hero-dawn__warm"></span>
+    <span class="hero-dawn__cool"></span>
+    <span class="hero-dawn__grain"></span>
+  </div>
+  <div class="bay-container">
+    <h1 class="hero-title mx-auto text-ink">
+      <span class="sr-only">Bay: your tabs, finally in order.</span>
+      <span aria-hidden="true" class="block">
+        <Rise text="Your tabs, finally" />
+        <br />
+        <span data-horizon-host class="relative inline-block whitespace-nowrap">
+          <Rise text="in order." start={3} />
+          <span class="horizon-line" style="--d:750ms">
+            {
+              strokes.map((d, i) => (
+                <svg viewBox="0 0 400 22" preserveAspectRatio="none" class={i === 0 ? "is-current" : undefined}>
+                  <path d={d} pathLength="1" />
+                </svg>
+              ))
+            }
+          </span>
+        </span>
+      </span>
+    </h1>
+
+    <div data-fade style="--d:450ms" class="mt-12 flex justify-center sm:mt-14">
+      <a href={site.downloadUrl} {...downloadLink} data-download-location="hero" data-os-download class="btn-sun btn-sun--lg">
+        <RollText text="Download for Mac" os />
+      </a>
+    </div>
+  </div>
+
+  <!-- The real window on a dusk sky. As the page scrolls the window rises and the sky settles behind it. -->
+  <div data-progress="scroll" class="hero-stage mt-16 px-[clamp(8px,1.4vw,20px)] sm:mt-20">
+    <figure data-fade style="--d:350ms" class="hero-panel relative mx-auto max-w-[1480px] overflow-hidden">
+      <Image
+        src={sky}
+        alt=""
+        widths={[960, 1600, 2400]}
+        sizes="100vw"
+        class="hero-sky absolute inset-0 size-full object-cover"
+        loading="eager"
+        decoding="async"
+        draggable="false"
+      />
+      <div class="hero-window relative mx-auto">
+        <div class="hero-frame relative overflow-hidden">
+          <Image
+            src={heroShot}
+            alt={heroShotAlt}
+            widths={[640, 960, 1280, 1600, 2240]}
+            sizes="(min-width: 1440px) 1180px, (min-width: 640px) 84vw, 175vw"
+            class="hero-img block h-auto select-none"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
+            draggable="false"
+          />
+          <button
+            type="button"
+            data-hero-inspect
+            class="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full bg-night/80 px-3 py-1.5 text-[12px] font-medium text-night-ink backdrop-blur sm:hidden"
+          >
+            See the whole window
+          </button>
+        </div>
+      </div>
+    </figure>
+
+    <dialog
+      data-hero-dialog
+      class="m-auto max-h-[92dvh] w-[96vw] rounded-[18px] bg-night p-2 backdrop:bg-night/80 backdrop:backdrop-blur"
+      aria-label="The whole Bay window"
+    >
+      <form method="dialog" class="flex justify-end p-1">
+        <button class="rounded-full border border-white/15 px-3 py-1 text-[12px] text-night-ink">Close</button>
+      </form>
+      <div class="overflow-x-auto" data-lenis-prevent>
+        <Image src={heroShot} alt="" widths={[1600]} sizes="1600px" class="block h-auto w-[1600px] max-w-none" loading="lazy" />
+      </div>
+    </dialog>
+  </div>
+</section>
+
+<style>
+  .hero-title {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: clamp(3.9rem, 10.6vw, 10.25rem);
+    line-height: 0.8;
+    letter-spacing: -0.02em;
+    text-transform: lowercase;
+  }
+
+  .hero-dawn {
+    position: absolute;
+    inset: 0 0 auto;
+    height: min(1100px, 130vh);
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  }
+
+  .hero-dawn__warm,
+  .hero-dawn__cool {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(60px);
+  }
+
+  /* The warm one breathes, slowly, like light coming up. */
+  .hero-dawn__warm {
+    left: 50%;
+    top: clamp(180px, 26vw, 360px);
+    width: min(1100px, 120vw);
+    height: min(560px, 62vw);
+    translate: -50% 0;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in oklab, var(--color-dusk-1) 34%, transparent),
+      color-mix(in oklab, #f6b48a 22%, transparent) 55%,
+      transparent
+    );
+    animation: bay-dawn 14s ease-in-out infinite alternate;
+  }
+
+  .hero-dawn__cool {
+    right: -14vw;
+    top: -10vw;
+    width: min(720px, 70vw);
+    height: min(620px, 60vw);
+    background: radial-gradient(closest-side, rgb(186 176 236 / 0.32), transparent);
+  }
+
+  .hero-dawn__grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0.32;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .3 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  @keyframes bay-dawn {
+    from {
+      opacity: 0.75;
+      scale: 0.94 0.9;
+    }
+    to {
+      opacity: 1;
+      scale: 1.04 1.06;
+    }
+  }
+
+  .hero-panel {
+    border-radius: clamp(18px, 2vw, 28px);
+    padding: clamp(28px, 5.5vw, 88px) 0;
+  }
+
+  .hero-sky {
+    transform: scale(calc(1.12 - var(--p, 0) * 0.12));
+    transform-origin: 50% 100%;
+  }
+
+  .hero-window {
+    width: min(84%, 1180px);
+    transform: translateY(calc(var(--p, 0) * -3vh));
+  }
+
+  .hero-frame {
+    border-radius: clamp(10px, 1.2vw, 16px);
+    box-shadow:
+      0 60px 120px -40px rgb(28 18 52 / 0.6),
+      0 0 0 1px rgb(255 255 255 / 0.18);
+  }
+
+  .hero-img {
+    width: 100%;
+  }
+
+  /* Phones: a full window at 340px is unreadable, so show the sidebar and some of the page, larger. */
+  @media (max-width: 639px) {
+    .hero-window {
+      width: 90%;
+    }
+
+    .hero-frame {
+      aspect-ratio: 1 / 1.08;
+    }
+
+    .hero-img {
+      width: 175%;
+      max-width: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-dawn__warm {
+      animation: none;
+    }
+
+    .hero-sky,
+    .hero-window {
+      transform: none;
+    }
+  }
+</style>
+
+<script>
+  function initHeroDialog() {
+    const button = document.querySelector<HTMLButtonElement>("[data-hero-inspect]");
+    const dialog = document.querySelector<HTMLDialogElement>("[data-hero-dialog]");
+    if (!button || !dialog || button.dataset.bound) return;
+    button.dataset.bound = "true";
+    button.addEventListener("click", () => dialog.showModal());
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  }
+  document.addEventListener("astro:page-load", initHeroDialog);
+</script>

@@ -1,25 +1,36 @@
 ---
 import Layout from "../../../layouts/Layout.astro";
-import Header from "../../../components/Header.astro";
-import Footer from "../../../components/Footer.astro";
-import Circled from "../../../components/Circled.astro";
 import Day from "../../../components/Day.astro";
+import RollText from "../../../components/RollText.astro";
+import Rise from "../../../components/Rise.astro";
 import { inline, longDate, notesPath, platformIds, platforms, releases, type Platform, type Release } from "../../../releases";
-import { ids, downloadLink, site } from "../../../site";
+import { downloadLink, ids, site } from "../../../site";
 
 export function getStaticPaths() {
-  return platformIds.flatMap((platform) =>
-    releases(platform).map((release, i) => ({ params: { platform, version: release.version }, props: { platform, release, latest: i === 0 } })),
-  );
+  return platformIds.flatMap((platform) => {
+    const list = releases(platform);
+    return list.map((release, i) => ({
+      params: { platform, version: release.version },
+      props: {
+        platform,
+        release,
+        latest: i === 0,
+        newerRelease: i > 0 ? list[i - 1] : null,
+        olderRelease: i < list.length - 1 ? list[i + 1] : null,
+      },
+    }));
+  });
 }
 
 interface Props {
   platform: Platform;
   release: Release;
   latest: boolean;
+  newerRelease: Release | null;
+  olderRelease: Release | null;
 }
 
-const { platform, release, latest } = Astro.props;
+const { platform, release, latest, newerRelease, olderRelease } = Astro.props;
 const { name } = platforms[platform];
 const url = `${site.url}${notesPath(platform, release.version)}`;
 const title = `Bay ${release.version} for ${name}: what’s new`;
@@ -41,50 +52,121 @@ const schema = [
 ---
 
 <Layout title={title} description={description} type="article" schema={schema}>
-  <Header />
+  <main class="pb-28 sm:pb-40">
+    <div class="bay-container pt-[clamp(120px,14vw,184px)]">
+      <div class="bay-grid items-start gap-y-10">
+        <!-- The rail: the version, huge, holds still while the notes scroll past. -->
+        <aside class="rail lg:col-span-4" data-reveal>
+          <a href={notesPath(platform)} class="link font-mono text-[12px] tracking-[0.06em] text-muted uppercase">
+            <span aria-hidden="true">←</span> All {name} versions
+          </a>
+          <h1 class="mt-8">
+            <span class="sr-only">Bay {release.version} for {name}</span>
+            <span aria-hidden="true" class="eyebrow block text-muted">Bay for {name}</span>
+            <span aria-hidden="true" transition:name={`release-title-${release.version}`} class="numeral rail__n mt-3 block w-fit text-ink">
+              {release.version}
+            </span>
+          </h1>
+          <p data-fade class="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[12.5px] text-muted">
+            {latest && <span class="rounded-full bg-dusk-wash px-2.5 py-1 text-[11px] tracking-[0.06em] text-dusk-ink uppercase">Latest</span>}
+            <time datetime={release.date}>{longDate(release.date)}</time>
+            <span aria-hidden="true">·</span>
+            <Day date={release.date} />
+          </p>
+        </aside>
 
-  <main class="mx-auto max-w-4xl px-5 pt-10 pb-24 sm:pt-14">
-    <a href={notesPath(platform)} class="inline-flex items-center gap-1.5 text-[14px] font-medium text-muted hover:text-ink">
-      <span aria-hidden="true">‹</span> All versions
-    </a>
+        <article class="lg:col-span-7 lg:col-start-6 lg:pt-14">
+          <p class="font-semibold text-[clamp(26px,3vw,40px)] leading-[1.18] tracking-[-0.025em] text-ink text-pretty" data-reveal>
+            <Rise text={release.headline} />
+          </p>
 
-    <header transition:name={latest ? `release-card-${release.version}` : undefined} class="release-glow mt-5 animate-rise rounded-3xl border border-line px-7 py-9 shadow-[0_24px_48px_-32px_rgba(30,32,60,0.35)] sm:px-10 sm:py-12">
-      {latest && <p class="hand text-[24px]">the latest</p>}
-      <div class="mt-1 flex items-baseline gap-4">
-        <h1 transition:name={`release-title-${release.version}`} class="w-fit text-[44px] leading-tight font-bold tracking-[-0.04em] sm:text-[56px]">
-          Bay <Circled>{release.version}</Circled>
-        </h1>
-        <Day date={release.date} class="hand hidden text-[22px] sm:inline" />
+          {
+            release.sections.map((section) => (
+              <section aria-label={section.title || "What’s in it"} class="mt-16" data-reveal>
+                <h2 class="eyebrow flex items-center gap-3 border-b border-ink pb-4 text-ink">
+                  {section.title || "What’s in it"}
+                  <span class="font-normal text-faint">{String(section.items.length).padStart(2, "0")}</span>
+                </h2>
+                <ul>
+                  {section.items.map((item, i) => (
+                    <li data-fade style={`--d:${Math.min(i, 6) * 40}ms`} class="border-b border-hairline py-6">
+                      {item.title && <p class="text-[17px] font-medium tracking-[-0.01em] text-ink" set:html={inline(item.title)} />}
+                      <p class="mt-1.5 max-w-[62ch] text-[15.5px] leading-[1.65] text-muted text-pretty" set:html={inline(item.body)} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          }
+
+          {
+            platform === "mac" && (
+              <div class="mt-16 flex flex-wrap items-center gap-x-6 gap-y-4">
+                <a href={site.downloadUrl} {...downloadLink} data-download-location="release-notes" class="btn-sun">
+                  <RollText text={latest ? `Download Bay ${release.version}` : "Download the latest Bay"} />
+                </a>
+                <p class="text-[14px] text-muted">For {site.requirement}. Already have Bay? It updates itself.</p>
+              </div>
+            )
+          }
+
+          {
+            (newerRelease || olderRelease) && (
+              <nav aria-label="Other versions" class="mt-20 grid border-t border-hairline sm:grid-cols-2">
+                {newerRelease ? (
+                  <a href={notesPath(platform, newerRelease.version)} class="adjacent group">
+                    <span class="eyebrow text-faint">← Newer</span>
+                    <span class="adjacent__n">{newerRelease.version}</span>
+                  </a>
+                ) : (
+                  <span />
+                )}
+                {olderRelease && (
+                  <a href={notesPath(platform, olderRelease.version)} class="adjacent group sm:items-end sm:text-right">
+                    <span class="eyebrow text-faint">Older →</span>
+                    <span class="adjacent__n">{olderRelease.version}</span>
+                  </a>
+                )}
+              </nav>
+            )
+          }
+        </article>
       </div>
-      <p class="mt-2 text-[14px] text-muted"><time datetime={release.date}>{longDate(release.date)}</time></p>
-      <h2 class="mt-6 max-w-xl text-[22px] leading-snug font-semibold tracking-[-0.01em] text-pretty sm:text-[26px]">{release.headline}</h2>
-    </header>
-
-    {
-      release.sections.map((section) => (
-        <section class="mt-14" aria-label={section.title || "What’s in it"}>
-          <h3 class="hand text-[32px]">{section.title || "What’s in it"}</h3>
-          <ul class="mt-6 grid gap-x-12 gap-y-9 sm:grid-cols-2">
-            {section.items.map((item) => (
-              <li>
-                {item.title && <p class="text-[17px] font-semibold" set:html={inline(item.title)} />}
-                <p class="mt-1.5 text-[15px] leading-relaxed text-muted text-pretty" set:html={inline(item.body)} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))
-    }
-
-    {
-      platform === "mac" && (
-        <div class="mt-16 flex flex-wrap items-center gap-3 border-t border-line pt-8">
-          <a href={site.downloadUrl} {...downloadLink} data-download-location="release-notes" class="btn">Download Bay {release.version}</a>
-          <p class="text-[13px] text-muted">For {site.requirement}. Already have Bay? It updates itself.</p>
-        </div>
-      )
-    }
+    </div>
   </main>
-
-  <Footer />
 </Layout>
+
+<style>
+  .rail__n {
+    font-size: clamp(5rem, 11vw, 10rem);
+  }
+
+  @media (min-width: 1024px) {
+    .rail {
+      position: sticky;
+      top: 112px;
+    }
+  }
+
+  .adjacent {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-block: 28px;
+  }
+
+  .adjacent__n {
+    font-family: var(--font-display);
+    font-size: clamp(44px, 5vw, 72px);
+    line-height: 0.85;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+    transition: color 400ms var(--ease-expo);
+  }
+
+  @media (hover: hover) {
+    .adjacent:hover .adjacent__n {
+      color: var(--color-dusk-2);
+    }
+  }
+</style>
