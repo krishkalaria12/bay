@@ -518,10 +518,9 @@ impl Browser {
             .and_then(|h| h.iter().find(|e| same_page(&e.url, &home)));
         if let Some(entry) = visited {
             t.title.clone_from(&entry.title);
-            if entry.favicon.is_some() {
-                t.favicon.clone_from(&entry.favicon);
-            }
         }
+        // Never prefer the departed page's icon over Chrome's cached icon for the pin.
+        t.favicon = visited.and_then(|entry| entry.favicon.clone());
         t.url = home;
         t
     }
