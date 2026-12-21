@@ -131,6 +131,7 @@ jobs:
         run: |
           pnpm turbo run test --filter=@bay/mobile-pagescripts
           node --test "apps/android/scripts/*.test.ts"
+          node --test packages/chromium/macos/theme_sampler.test.mjs
       - name: Shell script syntax
         run: |
           for script in scripts/gpui/build-app.sh scripts/gpui/test-start.sh scripts/release/gpui-archive.sh scripts/release.sh; do

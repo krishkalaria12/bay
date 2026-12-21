@@ -1676,13 +1676,21 @@
       c.a >= 1 ? c : { r: c.r * c.a + under.r * (1 - c.a), g: c.g * c.a + under.g * (1 - c.a), b: c.b * c.a + under.b * (1 - c.a), a: 1 };
 
     const headerColor = (page) => {
-      const scrolled = window.scrollY > 4;
+      // A body that scrolls by itself (the root clips) leaves window.scrollY at 0.
+      const scrolled = window.scrollY > 4 || document.body.scrollTop > 4;
 
       for (const x of [innerWidth / 2, innerWidth * 0.2, innerWidth * 0.8]) {
         let pinned = false;
         let color = null;
 
         for (let el = document.elementFromPoint(x, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+          // A colour inside a scrolled box (a chat's transcript) is content passing the edge, not a header, unless
+          // something between them holds it there. A fixed shell further out doesn't: the box scrolls inside it.
+          if (color && !pinned && el.scrollTop > 4) {
+            color = null;
+            break;
+          }
+
           const cs = getComputedStyle(el);
 
           if (cs.position === "fixed" || cs.position === "sticky") pinned = true;
