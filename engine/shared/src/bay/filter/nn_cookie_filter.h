@@ -17,8 +17,8 @@ namespace nncore {
 using ResponseCookiePolicy = base::RepeatingCallback<bool(const GURL&)>;
 
 // Called after Chrome installs its extension/enterprise header client. The
-// policy and all proxy callbacks run on task_runner. Intercepted loads must use
-// kURLLoadOptionUseHeaderClient so Set-Cookie is removed before cookie storage.
+// policy and all proxy callbacks run on task_runner. Covered hops opt in
+// before sending the request so Set-Cookie is removed before storage.
 void WrapResponseCookieFilter(
     mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
         header_client,

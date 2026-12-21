@@ -182,6 +182,12 @@ inline bool Filter(const char* url, const char* source, const char* top, const c
   return Match(nullptr, url, source, top, type, method, redirect, any_origin);
 }
 
+// The trusted header client uses the factory's top page (or its source when opaque).
+inline bool DiscardsResponseCookies(const char* host, const char* top) {
+  auto live = Filtering(top, nullptr);
+  return live && bay_blocker_discards_response_cookies(live->engine->blocker(), host);
+}
+
 // $header, $ipaddress, $permissions and ##^responseheader: the response's verdict as JSON, or null.
 inline char* Response(const char* url, const char* source, const char* top, const char* type, const char* method,
                       const char* ip, const char* headers) {

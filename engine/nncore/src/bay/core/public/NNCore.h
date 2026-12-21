@@ -54,6 +54,9 @@ typedef char* _Nullable (*NNCoreContentSecurityPolicySource)(const char* url,
                                                              const char* top,
                                                              const char* type);
 
+// Whether a canonical request host needs Set-Cookie filtering on this page.
+typedef bool (*NNCoreResponseCookieGate)(const char* host, const char* top);
+
 // The response rules for a request ($header, $ipaddress, $permissions, ##^responseheader): malloc-allocated JSON
 // {"blocked": bool, "redirect": data URL answered in a blocked response's place, "add": [[name, value]],
 // "remove": [name]}, freed by the engine; NULL for no change. headersJSON is
@@ -255,6 +258,7 @@ NNCORE_EXPORT
 + (void)setContentSecurityPolicySource:(nullable NNCoreContentSecurityPolicySource)source;
 // Optional, process-lifetime desktop callbacks sharing one request per loader hop.
 + (void)setFilterHooks:(const struct NNFilterHooks*)hooks;
++ (void)setResponseCookieGate:(nullable NNCoreResponseCookieGate)gate;
 // The content blocker's response rules (NNCoreResponseFilter); NULL (the default) changes none.
 + (void)setResponseFilter:(nullable NNCoreResponseFilter)filter;
 // The content blocker's body rules; NULL (the default) rewrites no body.

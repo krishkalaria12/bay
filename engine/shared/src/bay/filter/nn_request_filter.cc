@@ -88,6 +88,7 @@ namespace {
 std::atomic<const NNFilterHooks*> g_hooks{nullptr};
 std::atomic<RequestFilter> g_filter{nullptr};
 std::atomic<ContentSecurityPolicySource> g_csp_source{nullptr};
+std::atomic<ResponseCookieGate> g_cookie_gate{nullptr};
 std::atomic<ResponseFilter> g_response_filter{nullptr};
 std::atomic<BodyFilterGate> g_body_filter_gate{nullptr};
 std::atomic<BodyFilter> g_body_filter{nullptr};
@@ -611,7 +612,8 @@ class FilteringLoader : public network::mojom::URLLoader,
                   std::string source,
                   std::string top,
                   std::optional<content::GlobalRenderFrameHostId> frame,
-                  bool navigation)
+                  bool navigation,
+                  bool main_frame)
       : factory_(std::move(factory)),
         receiver_(this, std::move(loader)),
         client_(std::move(client)),
@@ -622,7 +624,8 @@ class FilteringLoader : public network::mojom::URLLoader,
         source_(std::move(source)),
         top_(std::move(top)),
         frame_(frame),
-        navigation_(navigation) {
+        navigation_(navigation),
+        main_frame_(main_frame) {
     receiver_.set_disconnect_handler(
         base::BindOnce(&FilteringLoader::Destroy, base::Unretained(this)));
     client_.set_disconnect_handler(
@@ -807,8 +810,25 @@ class FilteringLoader : public network::mojom::URLLoader,
     request_.UpdateOnRedirect(info);
   }
 
+  bool NeedsCookieClient() const {
+    if (!request_.url.SchemeIsHTTPOrHTTPS() ||
+        !g_response_filter.load(std::memory_order_acquire)) {
+      return false;
+    }
+    ResponseCookieGate gate = g_cookie_gate.load(std::memory_order_acquire);
+    // Use the same page as the factory's header client, even for opaque initiators.
+    const std::string& page = main_frame_ ? request_.url.spec()
+                                          : (top_.empty() ? source_ : top_);
+    return !gate || gate(request_.url.HostNoBrackets().c_str(), page.c_str());
+  }
+
   void FollowTargetRedirect(network::HttpRequestHeadersUpdateParams headers,
                             const std::optional<GURL>& new_url) {
+#if !BUILDFLAG(IS_ANDROID)
+    // FollowRedirect has applied any client URL override. Keep Chromium's
+    // redirect checks, CORS state and upload stream on the existing loader.
+    headers.use_header_client_for_hop = NeedsCookieClient();
+#endif
     target_->FollowRedirect(std::move(headers), new_url);
   }
 
@@ -1167,6 +1187,7 @@ class FilteringLoader : public network::mojom::URLLoader,
   const std::string top_;
   const std::optional<content::GlobalRenderFrameHostId> frame_;
   const bool navigation_;
+  const bool main_frame_;
   bool restart_pending_ = false;
   int rewrites_ = 0;
   int server_redirects_ = 0;
@@ -1202,9 +1223,9 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
                      mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
                      std::string source, std::string top,
                      std::optional<content::GlobalRenderFrameHostId> frame, bool navigation,
-                     int64_t navigation_id) {
+                     bool main_frame, int64_t navigation_id) {
     new FilteringFactory(std::move(receiver), std::move(target), std::move(source), std::move(top),
-                         frame, navigation, navigation_id);
+                         frame, navigation, main_frame, navigation_id);
   }
 
   FilteringFactory(const FilteringFactory&) = delete;
@@ -1227,7 +1248,7 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
     }
     auto* proxy = new FilteringLoader(weak_factory_.GetWeakPtr(), std::move(loader),
                                       std::move(client), request, request_id, options,
-                                      annotation, source_, top_, frame_, navigation_);
+                                      annotation, source_, top_, frame_, navigation_, main_frame_);
     proxy->Start(RewriteOf(decision, request.url), std::move(hop));
   }
 
@@ -1240,12 +1261,13 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
   FilteringFactory(mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
                    mojo::PendingRemote<network::mojom::URLLoaderFactory> target, std::string source,
                    std::string top, std::optional<content::GlobalRenderFrameHostId> frame,
-                   bool navigation, int64_t navigation_id)
+                   bool navigation, bool main_frame, int64_t navigation_id)
       : target_(std::move(target)),
         source_(std::move(source)),
         top_(std::move(top)),
         frame_(frame),
         navigation_(navigation),
+        main_frame_(main_frame),
         navigation_id_(navigation_id) {
     receivers_.Add(this, std::move(receiver));
     receivers_.set_disconnect_handler(base::BindRepeating(
@@ -1271,6 +1293,7 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
   const std::string top_;
   const std::optional<content::GlobalRenderFrameHostId> frame_;
   const bool navigation_;
+  const bool main_frame_;
   const int64_t navigation_id_;
   base::WeakPtrFactory<FilteringFactory> weak_factory_{this};
 };
@@ -1287,9 +1310,18 @@ void FilteringLoader::StartNetwork() {
     credentialless_request = request_;
     credentialless_request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   }
+  uint32_t options = options_;
+#if BUILDFLAG(IS_ANDROID)
+  // Android uses upstream Chromium without the per-hop option.
+  options |= network::mojom::kURLLoadOptionUseHeaderClient;
+#else
+  // Chrome's kURLLoadOptionUseHeaderClient applies to the whole chain.
+  if (NeedsCookieClient()) {
+    options |= network::mojom::kURLLoadOptionUseHeaderClientForHop;
+  }
+#endif
   factory_->target()->CreateLoaderAndStart(
-      target_.BindNewPipeAndPassReceiver(), request_id_,
-      options_ | network::mojom::kURLLoadOptionUseHeaderClient,
+      target_.BindNewPipeAndPassReceiver(), request_id_, options,
       credentialless_request ? *credentialless_request : request_,
       network_client_.BindNewPipeAndPassRemote(), annotation_);
   network_client_.set_disconnect_handler(
@@ -1463,6 +1495,10 @@ void SetScriptletSource(ScriptletSource source) {
   g_scriptlet_source.store(source, std::memory_order_release);
 }
 
+void SetResponseCookieGate(ResponseCookieGate gate) {
+  g_cookie_gate.store(gate, std::memory_order_release);
+}
+
 void SetResponseFilter(ResponseFilter filter) {
   g_response_filter.store(filter, std::memory_order_release);
 }
@@ -1567,7 +1603,7 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
       FROM_HERE, base::BindOnce(&FilteringFactory::Create, std::move(receiver), std::move(target),
                                 OriginURL(request_initiator), std::move(top),
                                 frame ? std::make_optional(frame->GetGlobalId()) : std::nullopt,
-                                navigation, navigation ? navigation_id : 0));
+                                navigation, main_frame, navigation ? navigation_id : 0));
   return base::BindOnce(
       [](ResponseCookiePolicy policy, scoped_refptr<base::SequencedTaskRunner> runner,
          mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>* client) {

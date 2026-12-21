@@ -1048,6 +1048,10 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
   nncore::SetFilterHooks(hooks);
 }
 
++ (void)setResponseCookieGate:(NNCoreResponseCookieGate)gate {
+  nncore::SetResponseCookieGate(gate);
+}
+
 + (void)setResponseFilter:(NNCoreResponseFilter)filter {
   nncore::SetResponseFilter(filter);
 }

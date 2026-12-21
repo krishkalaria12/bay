@@ -215,6 +215,7 @@ void ContentBlocker::Opened(BayLists* lists) {
   PublishLive();
   nncore::SetFilterHooks(&bay_blocker::kFilterHooks);
   nncore::SetRequestFilter(&Filter);
+  nncore::SetResponseCookieGate(&bay_blocker::DiscardsResponseCookies);
   nncore::SetContentSecurityPolicySource(&ContentSecurityPolicy);
   nncore::SetScriptletSource(&Scriptlets);
   Rebuild(true, base::DoNothing());

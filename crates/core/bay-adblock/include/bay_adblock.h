@@ -75,6 +75,8 @@ char *bay_blocker_content_security_policy(const BayBlocker *blocker, const char 
                                           const char *type);
 // Whether bay_blocker_response can change a response ($header, $ipaddress, $permissions, ##^responseheader).
 bool bay_blocker_has_response_modifiers(const BayBlocker *blocker);
+// Whether a canonical lowercase request host matches a Set-Cookie removal rule.
+bool bay_blocker_discards_response_cookies(const BayBlocker *blocker, const char *host);
 // The response rules for a request. headers_json is [["Name","value"], ...]; ip is the response's remote address or
 // NULL. Returns {"blocked": bool, "add": [[name, value]], "remove": [name]} as JSON, or NULL when there is nothing.
 // Free with bay_string_free.
