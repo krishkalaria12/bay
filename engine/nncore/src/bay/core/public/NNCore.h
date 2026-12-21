@@ -14,6 +14,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+struct NNFilterHooks;
 @class NNCoreEngine;
 @class NNCoreProfile;
 @class NNCoreTab;
@@ -252,6 +253,8 @@ NNCORE_EXPORT
 // The content blocker's Content-Security-Policy (NNCoreContentSecurityPolicySource); NULL (the
 // default) adds none.
 + (void)setContentSecurityPolicySource:(nullable NNCoreContentSecurityPolicySource)source;
+// Optional, process-lifetime desktop callbacks sharing one request per loader hop.
++ (void)setFilterHooks:(const struct NNFilterHooks*)hooks;
 // The content blocker's response rules (NNCoreResponseFilter); NULL (the default) changes none.
 + (void)setResponseFilter:(nullable NNCoreResponseFilter)filter;
 // The content blocker's body rules; NULL (the default) rewrites no body.

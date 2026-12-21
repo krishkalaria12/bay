@@ -832,6 +832,7 @@ if (is_win || is_linux) {
     deps = [
       "//base",
       "//base/test:run_all_unittests",
+      "//bay/filter:hooks",
       "//testing/gtest",
       "//third_party/re2",
     ]

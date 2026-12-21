@@ -18,7 +18,7 @@
 //! - `##^responseheader(name)` removes a header from a response for the matching site, and generic cosmetic
 //!   exceptions (`#@#selector`) un-hide a selector on every site.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
@@ -125,6 +125,51 @@ impl RuleMatcher {
                 .check_network_request(request)
                 .should_block(),
         }
+    }
+}
+
+/// Immutable inputs for one loader hop. No engine or verdict is cached: a list
+/// update or pause between callbacks still takes effect. The body worker can
+/// take ownership after the network callbacks finish.
+pub struct BayFilterRequest {
+    pub(crate) url: String,
+    pub(crate) source: String,
+    pub(crate) kind: String,
+    pub(crate) method: String,
+    lower: String,
+    source_host: String,
+    pub(crate) host: String,
+    pub(crate) navigation_id: i64,
+    pub(crate) period: u64,
+    parsed: OnceLock<Option<Request>>,
+}
+
+impl BayFilterRequest {
+    pub(crate) fn new(url: &str, source: &str, kind: &str, method: &str) -> Self {
+        Self {
+            url: url.into(),
+            source: source.into(),
+            kind: kind.into(),
+            method: method.into(),
+            lower: url.to_ascii_lowercase(),
+            source_host: host_of(source),
+            host: host_of(url),
+            navigation_id: 0,
+            period: crate::metrics::period(),
+            parsed: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn parsed(&self) -> Option<&Request> {
+        self.parsed
+            .get_or_init(|| Request::new(&self.url, &self.source, &self.kind, &self.method).ok())
+            .as_ref()
+    }
+
+    fn matches(&self, rule: &Rule) -> bool {
+        rule.types.allows(&self.kind)
+            && rule.prefilter.matches(&self.lower)
+            && matches_rule(rule, self.parsed(), &self.source_host, &self.host)
     }
 }
 
@@ -857,20 +902,17 @@ impl Modifiers {
 
     /// Whether [`Modifiers::filter_body`] should see this response: uBO's body-filter gates plus a matching
     /// `$replace` or HTML rule. `status` is 0 when there is no response, and a partial response isn't a whole body.
-    #[allow(clippy::too_many_arguments)]
     pub fn body_filter_applies(
         &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
+        hop: &BayFilterRequest,
         status: i32,
         content_type: &str,
         content_disposition: &str,
     ) -> bool {
+        let kind = hop.kind.as_str();
         if matches!(status, 0 | 206)
-            || host_of(url).is_empty()
-            || !matches!(method, "GET" | "POST")
+            || hop.host.is_empty()
+            || !matches!(hop.method.as_str(), "GET" | "POST")
             || matches!(kind, "font" | "image" | "media" | "websocket")
             || !content_disposition.is_empty()
                 && !content_disposition
@@ -883,21 +925,17 @@ impl Modifiers {
         if !filterable_mime(&mime) {
             return false;
         }
-        !self.replaces_for(url, source, kind, method).is_empty()
-            || (is_html(&mime) && self.html.applies(&host_of(url)))
+        !self.replaces_for(hop).is_empty() || (is_html(&mime) && self.html.applies(&hop.host))
     }
 
     /// The response body after `$replace` and HTML `##^` filtering, or `None` when neither changed it.
     pub fn filter_body(
         &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
+        hop: &BayFilterRequest,
         content_type: &str,
         body: &[u8],
     ) -> Option<Vec<u8>> {
-        let mime = body_mime(content_type, kind);
+        let mime = body_mime(content_type, &hop.kind);
         if !filterable_mime(&mime) || body.len() > body::MAX_BODY {
             return None;
         }
@@ -909,17 +947,17 @@ impl Modifiers {
         }
         let mut text = decoded.into_owned();
         let mut changed = false;
-        for replace in self.replaces_for(url, source, kind, method) {
+        for replace in self.replaces_for(hop) {
             if let Some(replaced) = replace.apply(&text) {
                 text = replaced;
                 changed = true;
             }
         }
         if is_html(&mime) {
-            let host = host_of(url);
-            if self.html.applies(&host) {
+            let host = &hop.host;
+            if self.html.applies(host) {
                 let mut document = scraper::Html::parse_document(&text);
-                if html::filter(&mut document, &self.html.for_host(&host)) {
+                if html::filter(&mut document, &self.html.for_host(host)) {
                     text = document.html();
                     changed = true;
                 }
@@ -931,28 +969,13 @@ impl Modifiers {
     /// The `$replace` directives this request matches, in list order, less what exceptions cancel: one with no value
     /// cancels them all, one with a value its own directive, and neither an `$important` rule (uBO's
     /// `matchAndFetchModifiers`).
-    fn replaces_for<'a>(
-        &'a self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
-    ) -> Vec<&'a TextReplace> {
+    fn replaces_for<'a>(&'a self, hop: &BayFilterRequest) -> Vec<&'a TextReplace> {
         if self.index.replaces.is_empty() {
             return Vec::new();
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
         let matched: Vec<&Rule> = self
             .rules_at(&self.index.replaces)
-            .filter(|rule| {
-                rule.replaces
-                    && rule.types.allows(kind)
-                    && rule.prefilter.matches(&lower)
-                    && matches_rule(rule, request.as_ref(), &source_host, &request_host)
-            })
+            .filter(|rule| hop.matches(rule))
             .collect();
         let excepted: Vec<&str> = matched
             .iter()
@@ -973,15 +996,9 @@ impl Modifiers {
     }
 
     /// The headers (lowercased) `$requestheader` rules would look at for this request; none for most requests.
-    pub fn request_header_names(
-        &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
-    ) -> Vec<String> {
+    pub fn request_header_names(&self, hop: &BayFilterRequest) -> Vec<String> {
         let mut names: Vec<String> = self
-            .request_header_rules_for(url, source, kind, method)
+            .request_header_rules_for(hop)
             .into_iter()
             .filter_map(|rule| Some(rule.request_header.as_ref()?.name.clone()))
             .collect();
@@ -994,14 +1011,11 @@ impl Modifiers {
     /// one matching the request cancels the block, as for `$header`.
     pub fn request_headers_blocked(
         &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
+        hop: &BayFilterRequest,
         headers: &[(String, String)],
     ) -> bool {
         let mut blocked = false;
-        for rule in self.request_header_rules_for(url, source, kind, method) {
+        for rule in self.request_header_rules_for(hop) {
             if !rule
                 .request_header
                 .as_ref()
@@ -1015,35 +1029,21 @@ impl Modifiers {
             blocked = true;
         }
         blocked
-            && !Request::new(url, source, kind, method).is_ok_and(|request| {
+            && !hop.parsed().is_some_and(|request| {
                 self.exceptions
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .check_network_request(&request)
+                    .check_network_request(request)
                     .should_block()
             })
     }
 
-    fn request_header_rules_for(
-        &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
-    ) -> Vec<&Rule> {
+    fn request_header_rules_for(&self, hop: &BayFilterRequest) -> Vec<&Rule> {
         if self.index.request_headers.is_empty() {
             return Vec::new();
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
         self.rules_at(&self.index.request_headers)
-            .filter(|rule| {
-                rule.types.allows(kind)
-                    && rule.prefilter.matches(&lower)
-                    && matches_rule(rule, request.as_ref(), &source_host, &request_host)
-            })
+            .filter(|rule| hop.matches(rule))
             .collect()
     }
 
@@ -1075,31 +1075,23 @@ impl Modifiers {
     /// whether the replacement may cross origins.
     pub fn request(
         &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
+        hop: &BayFilterRequest,
         mut blocked: bool,
         rewrite: Option<String>,
     ) -> (bool, Option<String>, bool) {
         if !self.index.has_request_rules() {
             return (blocked, rewrite, false);
         }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let request = Request::new(url, source, kind, method).ok();
+        let url = hop.url.as_str();
+        let kind = hop.kind.as_str();
 
         // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
             for rule in self.rules_at(&self.index.transforms) {
-                if rule.exception || !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
-                    continue;
-                }
                 let Some(transform) = &rule.transform else {
                     continue;
                 };
-                if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
+                if !hop.matches(rule) {
                     continue;
                 }
                 if let Some(rewritten) = transform.apply(url) {
@@ -1112,16 +1104,7 @@ impl Modifiers {
             if url.contains('?') || rewrite.is_some() {
                 let mut excepted: Vec<&str> = Vec::new();
                 for rule in self.rules_at(&self.index.removeparams) {
-                    if !rule.exception
-                        || !rule.types.allows(kind)
-                        || !rule.prefilter.matches(&lower)
-                    {
-                        continue;
-                    }
-                    if rule.removeparam.is_none() {
-                        continue;
-                    }
-                    if matches_rule(rule, request.as_ref(), &source_host, &request_host) {
+                    if rule.exception && hop.matches(rule) {
                         excepted.push(&rule.value_key);
                     }
                 }
@@ -1131,16 +1114,13 @@ impl Modifiers {
                 if !excepted.contains(&"") {
                     let mut next = rewrite.clone();
                     for rule in self.rules_at(&self.index.removeparams) {
-                        if rule.exception
-                            || !rule.types.allows(kind)
-                            || !rule.prefilter.matches(&lower)
-                        {
+                        if rule.exception {
                             continue;
                         }
                         let Some(prune) = &rule.removeparam else {
                             continue;
                         };
-                        if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
+                        if !hop.matches(rule) {
                             continue;
                         }
                         if excepted.contains(&rule.value_key.as_str()) {
@@ -1168,11 +1148,7 @@ impl Modifiers {
             "document" | "subdocument" | "image" | "media" | "object" | "other"
         );
         for rule in self.rules_at(&self.index.urlskips) {
-            if !skippable
-                || rule.exception
-                || !rule.types.allows(kind)
-                || !rule.prefilter.matches(&lower)
-            {
+            if !skippable {
                 continue;
             }
             let Some(skip) = &rule.urlskip else {
@@ -1181,7 +1157,7 @@ impl Modifiers {
             if blocked && !skip.allow_blocked {
                 continue;
             }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
+            if !hop.matches(rule) {
                 continue;
             }
             let excepted = !rule.important
@@ -1191,14 +1167,7 @@ impl Modifiers {
                         exception.urlskip_exception
                             && (exception.value_key.is_empty()
                                 || exception.value_key == rule.value_key)
-                            && exception.types.allows(kind)
-                            && exception.prefilter.matches(&lower)
-                            && matches_rule(
-                                exception,
-                                request.as_ref(),
-                                &source_host,
-                                &request_host,
-                            )
+                            && hop.matches(exception)
                     });
             if excepted {
                 continue;
@@ -1213,10 +1182,7 @@ impl Modifiers {
         let mut strict_blocked = false;
         let mut strict_excepted = false;
         for rule in self.rules_at(&self.index.blocks) {
-            if !rule.block || !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
-                continue;
-            }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
+            if !hop.matches(rule) {
                 continue;
             }
             if rule.exception {
@@ -1233,38 +1199,17 @@ impl Modifiers {
         (blocked, rewrite, false)
     }
 
-    /// Applies response rules: `$header=`, `$ipaddress=`, `$permissions=` and `##^responseheader(...)`.
-    /// A plain exception matching the request cancels `$header`/`$ipaddress` blocks, as uBO's `matchHeaders` does;
-    /// a `$permissions` exception only omits its own value.
-    pub fn response(
-        &self,
-        url: &str,
-        source: &str,
-        kind: &str,
-        method: &str,
-        ip: Option<&str>,
-        headers: &[(String, String)],
-    ) -> ResponseMatch {
-        let mut matched = ResponseMatch::default();
-        if self.index.responses.is_empty() && self.spec.response_headers.is_empty() {
-            return matched;
-        }
-        let lower = url.to_ascii_lowercase();
-        let source_host = host_of(source);
-        let request_host = host_of(url);
-        let host = request_host.clone();
-        let request = Request::new(url, source, kind, method).ok();
+    pub(crate) fn removed_headers(&self, host: &str) -> Vec<String> {
         // ##^responseheader(name): a removable set, less the names (or the whole site) an exception keeps.
         let mut removed: Vec<String> = Vec::new();
         let mut header_exceptions: Vec<String> = Vec::new();
-        let mut everything_excepted = false;
         for rule in &self.spec.response_headers {
-            if !domain_list_matches(&rule.domains, &host) {
+            if !domain_list_matches(&rule.domains, host) {
                 continue;
             }
             if rule.exception {
                 if rule.names.is_empty() {
-                    everything_excepted = true;
+                    return Vec::new();
                 } else {
                     header_exceptions.extend(rule.names.iter().cloned());
                 }
@@ -1272,13 +1217,28 @@ impl Modifiers {
                 removed.extend(rule.names.iter().cloned());
             }
         }
-        if !everything_excepted {
-            removed.retain(|name| !name.is_empty() && !header_exceptions.contains(name));
-            removed.sort();
-            removed.dedup();
-            matched.removed_headers = removed;
-        }
+        removed.retain(|name| !name.is_empty() && !header_exceptions.contains(name));
+        removed.sort();
+        removed.dedup();
+        removed
+    }
 
+    /// Applies response rules: `$header=`, `$ipaddress=`, `$permissions=` and `##^responseheader(...)`.
+    /// A plain exception matching the request cancels `$header`/`$ipaddress` blocks, as uBO's `matchHeaders` does;
+    /// a `$permissions` exception only omits its own value.
+    pub fn response<'a>(
+        &self,
+        hop: &BayFilterRequest,
+        ip: Option<&str>,
+        headers: impl FnOnce() -> std::borrow::Cow<'a, [(String, String)]>,
+    ) -> ResponseMatch {
+        let mut matched = ResponseMatch {
+            removed_headers: self.removed_headers(&hop.host),
+            ..Default::default()
+        };
+        // An IP or permissions rule (including generic ones) never needs headers.
+        // Materialize them once, only after a $header rule matches this request.
+        let headers = std::cell::LazyCell::new(headers);
         let mut permissions: Vec<String> = Vec::new();
         let mut header_blocked = false;
         let mut header_excepted = false;
@@ -1286,27 +1246,16 @@ impl Modifiers {
         let mut ip_excepted = false;
         let mut stand_in = None;
         for rule in self.rules_at(&self.index.responses) {
-            if !rule.types.allows(kind) || !rule.prefilter.matches(&lower) {
-                continue;
-            }
-            if rule.header.is_none() && rule.ip.is_none() && rule.permissions.is_none() {
-                continue;
-            }
-            if !matches_rule(rule, request.as_ref(), &source_host, &request_host) {
-                continue;
-            }
-            // Every condition on the rule must hold: $header, $ipaddress and both together.
-            let header_matched = rule
-                .header
-                .as_ref()
-                .is_none_or(|check| check.matches(headers));
-            let ip_matched = match (&rule.ip, ip) {
-                (None, _) => true,
-                // No address (an in-process or cached response): an address rule can't decide it.
-                (Some(_), None) => false,
-                (Some(check), Some(ip)) => check.matches(ip),
-            };
-            if !header_matched || !ip_matched {
+            if !hop.matches(rule)
+                || rule
+                    .ip
+                    .as_ref()
+                    .is_some_and(|check| !ip.is_some_and(|ip| check.matches(ip)))
+                || rule
+                    .header
+                    .as_ref()
+                    .is_some_and(|check| !check.matches(&headers))
+            {
                 continue;
             }
             if !rule.exception && rule.stand_in.is_some() {
@@ -1336,7 +1285,7 @@ impl Modifiers {
             // Plain exceptions only affect a response that would be blocked.
             // Most responses only need permissions or header edits, so don't
             // run them through the full exception engine preemptively.
-            let excepted = request.as_ref().is_some_and(|request| {
+            let excepted = hop.parsed().is_some_and(|request| {
                 self.exceptions
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2155,7 +2104,10 @@ fn domain_matches(domain: &str, host: &str) -> bool {
             .build()
             .is_ok_and(|re| re.is_match(host));
     }
-    host == domain || host.ends_with(&format!(".{domain}"))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// A hostname less its public suffix, which `example.*` in a list names: `www.example` for `www.example.co.uk`.
@@ -2168,12 +2120,27 @@ pub(crate) fn entity_stem(host: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
+    impl Modifiers {
+        fn test_response(
+            &self,
+            hop: &BayFilterRequest,
+            ip: Option<&str>,
+            headers: &[(String, String)],
+        ) -> ResponseMatch {
+            self.response(hop, ip, || std::borrow::Cow::Borrowed(headers))
+        }
+    }
+
     fn modifiers(lines: &str) -> Modifiers {
         Modifiers::new(extract(lines, true).spec)
     }
 
     fn request(blocker: &Modifiers, url: &str, kind: &str) -> (bool, Option<String>, bool) {
-        blocker.request(url, "https://site.example/", kind, "GET", false, None)
+        blocker.request(
+            &BayFilterRequest::new(url, "https://site.example/", kind, "GET"),
+            false,
+            None,
+        )
     }
 
     #[test]
@@ -2243,11 +2210,13 @@ mod tests {
         let rules = modifiers("||cdn.*.example^$script,header=server:nginx\n");
         assert!(
             rules
-                .response(
-                    "https://cdn.shop.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://cdn.shop.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     None,
                     &[("server".to_owned(), "nginx".to_owned())],
                 )
@@ -2315,10 +2284,12 @@ mod tests {
         let untrusted = Modifiers::new(spec);
         assert_eq!(
             untrusted.request(
-                "https://track.example/?url=https%3A%2F%2Fnews.example%2F",
-                "https://site.example/",
-                "document",
-                "GET",
+                &BayFilterRequest::new(
+                    "https://track.example/?url=https%3A%2F%2Fnews.example%2F",
+                    "https://site.example/",
+                    "document",
+                    "GET"
+                ),
                 false,
                 None
             ),
@@ -2326,10 +2297,12 @@ mod tests {
         );
         let blocked = modifiers("||track.example^$doc,urlskip=?url -blocked\n");
         let (blocked, rewrite, any_origin) = blocked.request(
-            "https://track.example/?url=https%3A%2F%2Fnews.example%2F",
-            "https://track.example/",
-            "document",
-            "GET",
+            &BayFilterRequest::new(
+                "https://track.example/?url=https%3A%2F%2Fnews.example%2F",
+                "https://track.example/",
+                "document",
+                "GET",
+            ),
             true,
             None,
         );
@@ -2498,38 +2471,46 @@ mod tests {
              stream.example##^responseheader(set-cookie)\n",
         );
         let headers = vec![("Server".to_owned(), "openresty/1.2".to_owned())];
-        let response = rules.response(
-            "https://cdn.example/script.js",
-            "https://site.example/",
-            "script",
-            "GET",
+        let response = rules.test_response(
+            &BayFilterRequest::new(
+                "https://cdn.example/script.js",
+                "https://site.example/",
+                "script",
+                "GET",
+            ),
             None,
             &headers,
         );
         assert!(response.blocked);
-        let response = rules.response(
-            "https://cdn.example/script.js",
-            "https://site.example/",
-            "script",
-            "GET",
+        let response = rules.test_response(
+            &BayFilterRequest::new(
+                "https://cdn.example/script.js",
+                "https://site.example/",
+                "script",
+                "GET",
+            ),
             None,
             &[("Server".to_owned(), "nginx".to_owned())],
         );
         assert!(!response.blocked);
-        let response = rules.response(
-            "https://bad.example/",
-            "https://bad.example/",
-            "document",
-            "GET",
+        let response = rules.test_response(
+            &BayFilterRequest::new(
+                "https://bad.example/",
+                "https://bad.example/",
+                "document",
+                "GET",
+            ),
             Some("185.100.85.248"),
             &[],
         );
         assert!(response.blocked);
-        let response = rules.response(
-            "https://ok.example/",
-            "https://ok.example/",
-            "document",
-            "GET",
+        let response = rules.test_response(
+            &BayFilterRequest::new(
+                "https://ok.example/",
+                "https://ok.example/",
+                "document",
+                "GET",
+            ),
             Some("1.1.1.1"),
             &[],
         );
@@ -2541,11 +2522,13 @@ mod tests {
                 "compute-pressure=(), idle-detection=()".to_owned()
             )]
         );
-        let response = rules.response(
-            "https://stream.example/",
-            "https://stream.example/",
-            "document",
-            "GET",
+        let response = rules.test_response(
+            &BayFilterRequest::new(
+                "https://stream.example/",
+                "https://stream.example/",
+                "document",
+                "GET",
+            ),
             None,
             &[],
         );
@@ -2561,30 +2544,36 @@ mod tests {
         let headers = [("Server".to_owned(), "nginx".to_owned())];
         assert!(
             !rules
-                .response(
-                    "https://cdn.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://cdn.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     None,
                     &headers,
                 )
                 .blocked
         );
-        let allowed = rules.response(
-            "https://cdn.example/a.js",
-            "https://site.example/",
-            "script",
-            "GET",
+        let allowed = rules.test_response(
+            &BayFilterRequest::new(
+                "https://cdn.example/a.js",
+                "https://site.example/",
+                "script",
+                "GET",
+            ),
             None,
             &headers,
         );
         assert!(!allowed.blocked);
-        let page = rules.response(
-            "https://page.example/",
-            "https://page.example/",
-            "document",
-            "GET",
+        let page = rules.test_response(
+            &BayFilterRequest::new(
+                "https://page.example/",
+                "https://page.example/",
+                "document",
+                "GET",
+            ),
             None,
             &[],
         );
@@ -2602,11 +2591,13 @@ mod tests {
         );
         assert!(
             realm
-                .response(
-                    "https://cdn.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://cdn.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     None,
                     &headers,
                 )
@@ -2628,11 +2619,13 @@ mod tests {
         ];
         assert!(
             rules
-                .response(
-                    "https://cdn.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://cdn.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     None,
                     &headers,
                 )
@@ -2641,11 +2634,13 @@ mod tests {
         // uBO only reads the first header of that name, even when a later one would match.
         assert!(
             !rules
-                .response(
-                    "https://later.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://later.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     None,
                     &headers,
                 )
@@ -2654,11 +2649,13 @@ mod tests {
         let headers = vec![("Server".to_owned(), "nginx".to_owned())];
         assert!(
             !rules
-                .response(
-                    "https://both.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://both.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     Some("5.6.7.8"),
                     &headers,
                 )
@@ -2666,11 +2663,13 @@ mod tests {
         );
         assert!(
             rules
-                .response(
-                    "https://both.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://both.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     Some("1.2.3.4"),
                     &headers,
                 )
@@ -2678,11 +2677,13 @@ mod tests {
         );
         assert!(
             rules
-                .response(
-                    "https://prefix.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://prefix.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     Some("10.0.0.7"),
                     &[],
                 )
@@ -2690,11 +2691,13 @@ mod tests {
         );
         assert!(
             !rules
-                .response(
-                    "https://prefix.example/a.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                .test_response(
+                    &BayFilterRequest::new(
+                        "https://prefix.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     Some("110.0.0.7"),
                     &[],
                 )
@@ -2727,10 +2730,12 @@ mod tests {
         let blocked = modifiers("||api.example/y$script,strict3p\n");
         assert_eq!(
             blocked.request(
-                "https://api.example/y",
-                "https://www.api.example/",
-                "script",
-                "GET",
+                &BayFilterRequest::new(
+                    "https://api.example/y",
+                    "https://www.api.example/",
+                    "script",
+                    "GET"
+                ),
                 false,
                 None
             ),
@@ -2739,10 +2744,12 @@ mod tests {
         let wildcard = modifiers("*$strict3p,ipaddress=0.0.0.0,domain=~0.0.0.0\n");
         assert_eq!(
             wildcard.request(
-                "https://site.example/",
-                "https://site.example/",
-                "document",
-                "GET",
+                &BayFilterRequest::new(
+                    "https://site.example/",
+                    "https://site.example/",
+                    "document",
+                    "GET"
+                ),
                 false,
                 None
             ),
@@ -2766,19 +2773,23 @@ mod tests {
         let rules = modifiers("||site.example^$replace=/openNewTab\\(\".*?\"\\)/null/g\n");
         assert!(rules.has_body_rules());
         assert!(rules.body_filter_applies(
-            "https://site.example/app.js",
-            "https://site.example/",
-            "script",
-            "GET",
+            &BayFilterRequest::new(
+                "https://site.example/app.js",
+                "https://site.example/",
+                "script",
+                "GET"
+            ),
             200,
             "application/javascript",
             "",
         ));
         assert!(!rules.body_filter_applies(
-            "https://other.example/app.js",
-            "https://other.example/",
-            "script",
-            "GET",
+            &BayFilterRequest::new(
+                "https://other.example/app.js",
+                "https://other.example/",
+                "script",
+                "GET"
+            ),
             200,
             "application/javascript",
             "",
@@ -2787,10 +2798,12 @@ mod tests {
         assert_eq!(
             rules
                 .filter_body(
-                    "https://site.example/app.js",
-                    "https://site.example/",
-                    "script",
-                    "GET",
+                    &BayFilterRequest::new(
+                        "https://site.example/app.js",
+                        "https://site.example/",
+                        "script",
+                        "GET"
+                    ),
                     "application/javascript",
                     body,
                 )
@@ -2807,19 +2820,23 @@ mod tests {
         );
         assert!(rules.has_body_rules());
         assert!(rules.body_filter_applies(
-            "https://site.example/",
-            "https://site.example/",
-            "document",
-            "GET",
+            &BayFilterRequest::new(
+                "https://site.example/",
+                "https://site.example/",
+                "document",
+                "GET"
+            ),
             200,
             "text/html; charset=utf-8",
             "",
         ));
         assert!(!rules.body_filter_applies(
-            "https://site.example/",
-            "https://site.example/",
-            "image",
-            "GET",
+            &BayFilterRequest::new(
+                "https://site.example/",
+                "https://site.example/",
+                "image",
+                "GET"
+            ),
             200,
             "text/html",
             "",
@@ -2828,10 +2845,12 @@ mod tests {
                      <script data-cfasync>x()</script><script>keep()</script></head></html>";
         let filtered = rules
             .filter_body(
-                "https://site.example/",
-                "https://site.example/",
-                "document",
-                "GET",
+                &BayFilterRequest::new(
+                    "https://site.example/",
+                    "https://site.example/",
+                    "document",
+                    "GET",
+                ),
                 "text/html; charset=utf-8",
                 body,
             )
@@ -2847,10 +2866,12 @@ mod tests {
         let rules = modifiers("site.example##^script:has-text(ad)\n");
         let applies = |method: &str, status: i32, content_type: &str, disposition: &str| {
             rules.body_filter_applies(
-                "https://site.example/",
-                "https://site.example/",
-                "document",
-                method,
+                &BayFilterRequest::new(
+                    "https://site.example/",
+                    "https://site.example/",
+                    "document",
+                    method,
+                ),
                 status,
                 content_type,
                 disposition,
@@ -2867,10 +2888,12 @@ mod tests {
         assert!(
             rules
                 .filter_body(
-                    "https://site.example/",
-                    "https://site.example/",
-                    "document",
-                    "GET",
+                    &BayFilterRequest::new(
+                        "https://site.example/",
+                        "https://site.example/",
+                        "document",
+                        "GET"
+                    ),
                     "text/html; charset=made-up",
                     b"<script>ad</script>",
                 )
@@ -2890,10 +2913,7 @@ mod tests {
             let url = format!("https://{host}/");
             rules
                 .filter_body(
-                    &url,
-                    &url,
-                    "xmlhttprequest",
-                    "GET",
+                    &BayFilterRequest::new(&url, &url, "xmlhttprequest", "GET"),
                     "text/plain",
                     body.as_bytes(),
                 )
@@ -2918,7 +2938,11 @@ mod tests {
         ));
         let filter = |url: &str, body: &[u8]| {
             rules
-                .filter_body(url, url, "xmlhttprequest", "GET", "text/plain", body)
+                .filter_body(
+                    &BayFilterRequest::new(url, url, "xmlhttprequest", "GET"),
+                    "text/plain",
+                    body,
+                )
                 .map(|out| String::from_utf8(out).unwrap())
         };
         assert_eq!(filter("https://a.example/", b"xk").as_deref(), Some("xl"));
@@ -2933,30 +2957,27 @@ mod tests {
         ));
         let check = |url: &str, cookie: &str| {
             rules.request_headers_blocked(
-                url,
-                "https://site.example/",
-                "script",
-                "GET",
+                &BayFilterRequest::new(url, "https://site.example/", "script", "GET"),
                 &[("Cookie".to_owned(), cookie.to_owned())],
             )
         };
         assert_eq!(
-            rules.request_header_names(
+            rules.request_header_names(&BayFilterRequest::new(
                 "https://a.workers.dev/index.js",
                 "https://site.example/",
                 "script",
                 "GET"
-            ),
+            )),
             ["cookie"]
         );
         assert!(
             rules
-                .request_header_names(
+                .request_header_names(&BayFilterRequest::new(
                     "https://a.workers.dev/other.js",
                     "https://site.example/",
                     "script",
                     "GET"
-                )
+                ))
                 .is_empty()
         );
         assert!(check("https://a.workers.dev/index.js", "x=doubleclick.net"));
@@ -3008,11 +3029,13 @@ mod tests {
         let rules = modifiers("||site.example/a.js$script,redirect=noopjs:5,ipaddress=10.0.0.1\n");
         assert_eq!(rules.stand_ins().collect::<Vec<_>>(), ["noopjs"]);
         let answer = |ip: &str| {
-            rules.response(
-                "https://site.example/a.js",
-                "https://site.example/",
-                "script",
-                "GET",
+            rules.test_response(
+                &BayFilterRequest::new(
+                    "https://site.example/a.js",
+                    "https://site.example/",
+                    "script",
+                    "GET",
+                ),
                 Some(ip),
                 &[],
             )

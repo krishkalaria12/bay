@@ -332,6 +332,7 @@ namespace nncore_host {
 void PrepareContentBlocker() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    if ([NNCoreEngine respondsToSelector:@selector(setFilterHooks:)]) [NNCoreEngine setFilterHooks:&bay_blocker::kFilterHooks];
     if ([NNCoreEngine respondsToSelector:@selector(setRequestFilter:)]) [NNCoreEngine setRequestFilter:Filter];
     else NSLog(@"[blocker] this engine has no request filter: nothing is blocked");
     if ([NNCoreEngine respondsToSelector:@selector(setContentSecurityPolicySource:)])

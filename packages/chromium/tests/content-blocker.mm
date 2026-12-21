@@ -240,6 +240,27 @@ int main(int argc, char **argv) {
     answer = gResponseFilter(stream, stream, stream, "document", "GET", nullptr, "[[\"Set-Cookie\",\"a=b\"]]");
     Require(answer && strstr(answer, "\"remove\":[\"set-cookie\"]"), "a response header is removed");
     free(answer);
+    const auto &hooks = bay_blocker::kFilterHooks;
+    const char *site = "https://site.example/";
+    int reads = 0;
+    auto headers = [](void *context) {
+      ++*static_cast<int *>(context);
+      return "[[\"Server\",\"nginx\"]]";
+    };
+    auto *hop = hooks.prepare("https://other.example/app.js", site, "script", "GET", 0);
+    Require(!hooks.response(hop, site, nullptr, &reads, headers) && reads == 0,
+            "an unrelated response never asks Chromium to serialize its headers");
+    hooks.release(hop);
+    hop = hooks.prepare(asset, site, "script", "GET", 0);
+    answer = hooks.response(hop, site, nullptr, &reads, headers);
+    Require(answer && strstr(answer, "\"blocked\":true") && reads == 1, "the redirect target reads headers once");
+    free(answer);
+    Require(!hooks.response(hop, "https://policy.example/", nullptr, &reads, headers) && reads == 1,
+            "a paused site skips headers even with an existing hop");
+    hooks.release(hop);
+    Require(hooks.discards_cookies(stream, site) && !hooks.discards_cookies(asset, site), "cookie policy is host specific");
+    puts("PASS: desktop hooks skip unrelated headers and read matching headers once");
+    puts("PASS: cookie policy checks the host without a response JSON round trip");
     const char *plain = "||ads.example^\n";
     gEngine = std::make_shared<Engine>(bay_blocker_new(&plain, nullptr, 1));
     PublishLive();
