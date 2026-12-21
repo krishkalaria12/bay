@@ -69,7 +69,6 @@ function initLenis(): Cleanup {
     lerp: 0.1,
     syncTouch: false,
     autoRaf: true,
-    anchors: { offset: -88 },
   });
   const instance = lenis;
   return () => {
@@ -336,6 +335,9 @@ function bindCopyOnce() {
   });
 }
 
+/** A primary click with no modifier keys: the ones that open a link somewhere else are left to the browser. */
+const plainClick = (event: MouseEvent) => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
 /** Mac ↔ Linux on the changelog, which keeps its heading in place instead of rising again. */
 const notesIndex = /^\/(mac|linux|windows)\/release-notes\/$/;
 const platformSwitch = (from: URL, to: URL) => from.pathname !== to.pathname && notesIndex.test(from.pathname) && notesIndex.test(to.pathname);
@@ -378,10 +380,28 @@ if (!flag[BOUND]) {
       hold(swap.newDocument);
     }
   });
+  // Links to a section of this page (the header's Spaces, Tour, Benchmarks…) scroll there smoothly. Capture phase, so
+  // the router doesn't also handle the click and jump the page somewhere else first.
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (event.defaultPrevented || !plainClick(event)) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href*='#']") : null;
+      if (!link || (link.target && link.target !== "_self")) return;
+      const url = new URL(link.href);
+      if (url.origin !== location.origin || url.pathname !== location.pathname || url.hash.length < 2) return;
+      const section = document.getElementById(decodeURIComponent(url.hash.slice(1)));
+      if (!section) return;
+      event.preventDefault();
+      history.replaceState(history.state, "", url.hash);
+      scrollToTarget(section, -(parseFloat(getComputedStyle(section).scrollMarginTop) || 0));
+    },
+    { capture: true },
+  );
   // The logo on the home page goes back to the top instead of reloading the page.
   document.addEventListener("click", (event) => {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("[data-home-link]") : null;
-    if (!link || location.pathname !== "/" || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+    if (!link || location.pathname !== "/" || !plainClick(event)) return;
     event.preventDefault();
     if (location.hash) history.replaceState(history.state, "", "/");
     scrollToTarget(0);
