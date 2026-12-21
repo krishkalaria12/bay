@@ -107,6 +107,7 @@ pub struct BrowserWindow {
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
+    layout_timing: bay_widgets::frames::LayoutTiming,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     last_placeholder: Option<gpui::Rgba>,
     /// The only bands outside the page area a masked report may show.
@@ -156,7 +157,8 @@ impl BrowserWindow {
             .windows
             .get(&id)
             .is_some_and(|w| w.is_small());
-        crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
+        let layout_timing =
+            crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
         let frame_pending = Rc::new(std::cell::Cell::new(None));
         let submitted = frame_pending.clone();
         window
@@ -272,6 +274,7 @@ impl BrowserWindow {
             motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
+            layout_timing,
             frame_pending,
             last_placeholder: None,
             report_bands: (0., 0., false),
@@ -1091,6 +1094,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
         let period = crate::telemetry::epoch();
         if self
@@ -1401,7 +1405,7 @@ impl Render for BrowserWindow {
             }
         };
         let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
-            let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+            let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
             let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
             self.sidebar_swipe_area(slide, cx)
         });
@@ -1410,7 +1414,7 @@ impl Render for BrowserWindow {
                 let width = (f32::from(viewport.width) - 13.).max(0.);
                 crate::tab_strip::render_floating(self, &theme, width, window, cx)
             } else {
-                let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
                 self.sidebar_swipe_area(slide, cx)
             }
@@ -1426,8 +1430,10 @@ impl Render for BrowserWindow {
         if crate::little_bay::moving(&self.id) {
             window.request_animation_frame();
         }
-        self.make_pages(window, cx);
-        let card = card::render(self, &theme, &card_layout, window, cx);
+        let card = timing.content(|| {
+            self.make_pages(window, cx);
+            card::render(self, &theme, &card_layout, window, cx)
+        });
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
         let hover_card = if sidebar_open || (can_peek && self.peek_out) {

@@ -1,6 +1,6 @@
-//! During horizontal trackpad gestures, prepare at most one Metal drawable
+//! During trackpad scroll gestures, prepare at most one Metal drawable
 //! off the main thread. Draw the latest input when it arrives, then submit
-//! it to the GPU without waiting for the command buffer. Other gestures
+//! it to the GPU without waiting for the command buffer. Unphased wheel events
 //! stay on the display link, as do all events with ARDIA_GPUI_GESTURE_PRESENT=0.
 
 use super::{FrameSource, MacWindowState, frame_drawable, native_views};
@@ -26,15 +26,7 @@ pub(super) fn gesture_phase(native_event: *mut AnyObject) -> Option<GesturePhase
         _ => return None,
     };
     let phase: NSEventPhase = unsafe { msg_send![native_event, phase] };
-    let phase = GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64);
-    if phase == GesturePhase::Moving {
-        let dx: f64 = unsafe { msg_send![native_event, scrollingDeltaX] };
-        let dy: f64 = unsafe { msg_send![native_event, scrollingDeltaY] };
-        if dx.abs() <= dy.abs() {
-            return None;
-        }
-    }
-    Some(phase)
+    Some(GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64))
 }
 
 fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
@@ -57,7 +49,8 @@ pub(super) fn after_dispatch(window_state: &Rc<Mutex<MacWindowState>>, phase: Ge
     if metal_frames.gesture_after_event(phase) == GestureTransition::Enter {
         let mut lock = window_state.lock();
         let refresh_interval = refresh_interval(&lock);
-        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval);
+        let windowed = !lock.is_fullscreen() && lock.simple_fullscreen_state.is_none();
+        metal_frames.enter_gesture_mode(&mut lock.renderer, refresh_interval, windowed);
     }
     present_if_due(window_state, &metal_frames);
 }

@@ -1015,6 +1015,9 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
           CGEventSetIntegerValueField(wheel, kCGScrollWheelEventIsContinuous, 1);
           CGEventSetIntegerValueField(wheel, kCGScrollWheelEventScrollPhase, phase.longLongValue);
         }
+        // Synthetic wheel events can have a zero timestamp. Use the same uptime clock
+        // as NSEvent so the dev harness measures event-to-presentation latency.
+        CGEventSetTimestamp(wheel, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         CGEventSetLocation(wheel, CGPointMake(screen.x, top - screen.y));
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
