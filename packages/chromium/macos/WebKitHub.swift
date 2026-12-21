@@ -579,7 +579,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     let identifier = Self.storeIdentifier(profile)
     // WebKit refuses to remove a store while anything holds it: the removal waits until this one has been let go.
     let remove = {
-      WKWebsiteDataStore.remove(forIdentifier: identifier) { error in
+      removeWebKitProfileStore(identifier) { error in
         if let error { NSLog("[Bay] WebKit kept profile %@'s data: %@", profile, error.localizedDescription) }
         completion(error == nil)
       }
