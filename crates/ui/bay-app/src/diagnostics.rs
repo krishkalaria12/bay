@@ -278,6 +278,9 @@ pub fn performance() -> Value {
             out["blocker_cookie_checks"] = json!(cookies.checks);
             out["blocker_cookie_matches"] = json!(cookies.matches);
         }
+        if let Some(max) = bay_adblock::take_max_prune_candidates() {
+            out["blocker_max_prune_candidates"] = json!(max);
+        }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);
         }
@@ -367,6 +370,7 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
     });
     bay_adblock::metrics::set_period(epoch);
     bay_adblock::cookie_metrics::set_enabled(epoch.is_some());
+    bay_adblock::set_prune_diagnostics(epoch.is_some());
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;

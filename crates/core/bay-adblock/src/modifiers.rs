@@ -18,11 +18,15 @@
 //! - `##^responseheader(name)` removes a header from a response for the matching site, and generic cosmetic
 //!   exceptions (`#@#selector`) un-hide a selector on every site.
 
-use std::sync::{Mutex, OnceLock};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
+use aho_corasick::AhoCorasick;
 use base64::Engine as _;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -182,12 +186,107 @@ pub struct Modifiers {
     index: RuleIndex,
 }
 
+// Each consent period owns a distinct counter. A late request can only
+// update the period in which it started, even after an identity reset.
+static PRUNE_PEAK: Mutex<Option<Arc<AtomicUsize>>> = Mutex::new(None);
+
+/// Start a fresh diagnostics period, or discard the counter when sharing is off.
+pub fn set_prune_diagnostics(enabled: bool) {
+    *PRUNE_PEAK.lock().unwrap_or_else(|e| e.into_inner()) = enabled.then(Arc::default);
+}
+
+fn prune_peak() -> Option<Arc<AtomicUsize>> {
+    PRUNE_PEAK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Largest number of candidate removeparam rules since the previous summary.
+pub fn take_max_prune_candidates() -> Option<usize> {
+    prune_peak().map(|peak| peak.swap(0, Ordering::Relaxed))
+}
+
+/// Exact prunes need a raw, case-sensitive query key. For other rules, search all
+/// mandatory literals together. A host prefilter can be a partial host (`||www.google.*`),
+/// so a suffix lookup alone would miss rules the engine accepts.
+#[derive(Default)]
+struct UrlIndex {
+    names: HashMap<String, Vec<usize>>,
+    literals: Option<AhoCorasick>,
+    literal_rules: Vec<usize>,
+    fallback: Vec<usize>,
+}
+
+impl UrlIndex {
+    fn new(rules: &[Rule], selected: Vec<usize>) -> Self {
+        let mut index = Self::default();
+        let mut literals = Vec::new();
+        for at in selected {
+            let rule = &rules[at];
+            if let Some(Prune::Name { name, not: false }) = &rule.removeparam {
+                index.names.entry(name.clone()).or_default().push(at);
+                continue;
+            }
+            match &rule.prefilter {
+                Prefilter::Always => index.fallback.push(at),
+                Prefilter::Host(text) | Prefilter::Contains(text) => {
+                    literals.push(text);
+                    index.literal_rules.push(at);
+                }
+            }
+        }
+        if !literals.is_empty() {
+            match AhoCorasick::new(literals) {
+                Ok(matcher) => index.literals = Some(matcher),
+                // An oversized custom list must still apply in list order.
+                Err(_) => {
+                    index.fallback.append(&mut index.literal_rules);
+                    index.fallback.sort_unstable();
+                }
+            }
+        }
+        index
+    }
+
+    fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.literals.is_none() && self.fallback.is_empty()
+    }
+
+    fn candidates(&self, lower: &str, prune_url: Option<&str>) -> Cow<'_, [usize]> {
+        // Overlapping hosts and repeated keys can select the same rule more than once.
+        let mut hits = BTreeSet::new();
+        if let Some(matcher) = &self.literals {
+            for found in matcher.find_overlapping_iter(lower) {
+                hits.insert(self.literal_rules[found.pattern().as_usize()]);
+            }
+        }
+        if let Some(url) = prune_url {
+            // Prune::apply only removes keys. If it removes the entire query, a
+            // following fragment containing '?' can become the next prune's input.
+            for query in url
+                .split('#')
+                .filter_map(|part| part.split_once('?').map(|(_, q)| q))
+            {
+                for part in query.split('&') {
+                    let key = part.split_once('=').map_or(part, |(key, _)| key);
+                    if let Some(indices) = self.names.get(key) {
+                        hits.extend(indices);
+                    }
+                }
+            }
+        }
+        if hits.is_empty() {
+            return Cow::Borrowed(&self.fallback);
+        }
+        hits.extend(&self.fallback);
+        Cow::Owned(hits.into_iter().collect())
+    }
+}
+
 /// Keep list order within each stage without scanning unrelated actions on every request and response.
 struct RuleIndex {
-    transforms: Vec<usize>,
-    removeparams: Vec<usize>,
-    urlskips: Vec<usize>,
-    urlskip_exceptions: Vec<usize>,
+    transforms: UrlIndex,
+    removeparams: UrlIndex,
+    urlskips: UrlIndex,
+    urlskip_exceptions: UrlIndex,
     blocks: Vec<usize>,
     responses: Vec<usize>,
     replaces: Vec<usize>,
@@ -206,10 +305,16 @@ impl RuleIndex {
                 .collect()
         };
         Self {
-            transforms: select(|rule| rule.transform.is_some() && !rule.exception),
-            removeparams: select(|rule| rule.removeparam.is_some()),
-            urlskips: select(|rule| rule.urlskip.is_some() && !rule.exception),
-            urlskip_exceptions: select(|rule| rule.urlskip_exception),
+            transforms: UrlIndex::new(
+                rules,
+                select(|rule| rule.transform.is_some() && !rule.exception),
+            ),
+            removeparams: UrlIndex::new(rules, select(|rule| rule.removeparam.is_some())),
+            urlskips: UrlIndex::new(
+                rules,
+                select(|rule| rule.urlskip.is_some() && !rule.exception),
+            ),
+            urlskip_exceptions: UrlIndex::new(rules, select(|rule| rule.urlskip_exception)),
             blocks: select(|rule| rule.block),
             responses: select(|rule| {
                 rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some()
@@ -1105,7 +1210,7 @@ impl Modifiers {
 
         // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
-            for rule in self.rules_at(&self.index.transforms) {
+            for rule in self.rules_at(&self.index.transforms.candidates(&hop.lower, None)) {
                 let Some(transform) = &rule.transform else {
                     continue;
                 };
@@ -1120,8 +1225,16 @@ impl Modifiers {
             // A URL with no query has nothing to prune. Avoid hundreds of global
             // $removeparam lookups for ordinary scripts, stylesheets and images.
             if url.contains('?') || rewrite.is_some() {
+                let peak = prune_peak();
+                let candidates = self
+                    .index
+                    .removeparams
+                    .candidates(&hop.lower, Some(rewrite.as_deref().unwrap_or(url)));
+                if let Some(peak) = peak {
+                    peak.fetch_max(candidates.len(), Ordering::Relaxed);
+                }
                 let mut excepted: Vec<&str> = Vec::new();
-                for rule in self.rules_at(&self.index.removeparams) {
+                for rule in self.rules_at(&candidates) {
                     if rule.exception && hop.matches(rule) {
                         excepted.push(&rule.value_key);
                     }
@@ -1131,7 +1244,7 @@ impl Modifiers {
                 // when an exception names one parameter.
                 if !excepted.contains(&"") {
                     let mut next = rewrite.clone();
-                    for rule in self.rules_at(&self.index.removeparams) {
+                    for rule in self.rules_at(&candidates) {
                         if rule.exception {
                             continue;
                         }
@@ -1165,8 +1278,14 @@ impl Modifiers {
             kind,
             "document" | "subdocument" | "image" | "media" | "object" | "other"
         );
-        for rule in self.rules_at(&self.index.urlskips) {
-            if !skippable {
+        let skips = if skippable {
+            self.index.urlskips.candidates(&hop.lower, None)
+        } else {
+            Cow::default()
+        };
+        let mut skip_exceptions = None;
+        for rule in self.rules_at(&skips) {
+            if rule.exception {
                 continue;
             }
             let Some(skip) = &rule.urlskip else {
@@ -1180,7 +1299,9 @@ impl Modifiers {
             }
             let excepted = !rule.important
                 && self
-                    .rules_at(&self.index.urlskip_exceptions)
+                    .rules_at(skip_exceptions.get_or_insert_with(|| {
+                        self.index.urlskip_exceptions.candidates(&hop.lower, None)
+                    }))
                     .any(|exception| {
                         exception.urlskip_exception
                             && (exception.value_key.is_empty()
@@ -2391,6 +2512,91 @@ mod tests {
         assert_eq!(
             request(&rules, "https://all.example/?a=1&b=2", "document").1,
             Some("https://all.example/".to_owned())
+        );
+    }
+
+    #[test]
+    fn prune_diagnostics_discard_late_updates_from_a_previous_period() {
+        set_prune_diagnostics(true);
+        let old = prune_peak().unwrap();
+        set_prune_diagnostics(true);
+        let current = prune_peak().unwrap();
+        old.store(usize::MAX, Ordering::Relaxed);
+        assert_ne!(current.load(Ordering::Relaxed), usize::MAX);
+        set_prune_diagnostics(false);
+        assert!(take_max_prune_candidates().is_none());
+    }
+
+    #[test]
+    fn unrelated_query_keys_and_hosts_do_not_visit_the_full_list() {
+        use std::fmt::Write;
+        let mut lines = String::new();
+        for i in 0..100 {
+            writeln!(lines, "$removeparam=key{i}").unwrap();
+            writeln!(lines, "||skip{i}.example^$urlskip=?dest").unwrap();
+            writeln!(lines, "||edit{i}.example^$uritransform=/old/new/").unwrap();
+        }
+        let rules = modifiers(&lines);
+        let index = &rules.index;
+        let url = "https://skip42.example/old?key99=1&key2=2&key2=3&Key1=4&other=key4";
+        assert_eq!(&*index.removeparams.candidates(url, Some(url)), &[6, 297]);
+        assert_eq!(&*index.urlskips.candidates(url, None), &[127]);
+        assert!(index.transforms.candidates(url, None).is_empty());
+    }
+
+    #[test]
+    fn prunes_use_raw_keys_from_the_engine_rewrite_and_match_the_original_url() {
+        let rules = modifiers(concat!(
+            "||site.example/original$removeparam=Case\n",
+            "$removeparam=other\n",
+            "@@||site.example^$removeparam=other\n",
+            "$removeparam=/^utm_/\n",
+        ));
+        let rewritten = rules.request(
+            &BayFilterRequest::new(
+                "https://site.example/original",
+                "https://site.example/",
+                "document",
+                "GET",
+            ),
+            false,
+            Some("https://site.example/new?Case&case&%43ase&other&Case=2&utm_x=3#frag".into()),
+        );
+        assert_eq!(
+            rewritten.1.as_deref(),
+            Some("https://site.example/new?case&%43ase&other#frag")
+        );
+    }
+
+    #[test]
+    fn overlapping_literals_and_unanchored_rules_keep_list_order() {
+        let rules = modifiers(concat!(
+            "||shop.example/old$uritransform=/old/first/\n",
+            "$uritransform=/old/second/\n",
+            "||sub.shop.example/old$uritransform=/old/third/\n",
+            "||shop.example/old$uritransform=/old/fourth/\n",
+        ));
+        let url = "https://sub.shop.example/old";
+        assert_eq!(
+            &*rules.index.transforms.candidates(url, None),
+            &[0, 1, 2, 3]
+        );
+        assert_eq!(
+            request(&rules, url, "document").1.as_deref(),
+            Some("https://sub.shop.example/first")
+        );
+    }
+
+    #[test]
+    fn important_urlskip_survives_a_blanket_exception() {
+        let rules = modifiers(concat!(
+            "||skip.example/out$doc,urlskip=?url,important\n",
+            "@@||skip.example^$doc,urlskip\n",
+        ));
+        let url = "https://skip.example/out?url=https%3A%2F%2Fgo.example%2F";
+        assert_eq!(
+            request(&rules, url, "document").1.as_deref(),
+            Some("https://go.example/")
         );
     }
 

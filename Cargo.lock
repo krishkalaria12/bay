@@ -767,6 +767,7 @@ name = "bay-adblock"
 version = "0.1.0"
 dependencies = [
  "adblock",
+ "aho-corasick",
  "base64 0.22.1",
  "ego-tree",
  "encoding_rs",

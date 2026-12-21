@@ -14,6 +14,7 @@ crate-type = ["lib"]
 
 [dependencies]
 adblock = { version = "0.13.5", features = ["content-blocking", "debug-info", "css-validation"] }
+aho-corasick = "1"
 base64.workspace = true
 ego-tree = "0.11"
 encoding_rs = "0.8"
