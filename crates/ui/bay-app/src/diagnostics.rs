@@ -218,6 +218,8 @@ pub fn page_event(
         }),
         PageEvent::ContentBlocked { count } if *count > 0 => hit("pages_blocked"),
         PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
+        PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
+        PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
         PageEvent::FullscreenReturn(true) => hit("fullscreen_restored"),
         PageEvent::FullscreenReturn(false) => hit("fullscreen_restore_failed"),
         PageEvent::PeekLink { .. } => hit("peeks_opened"),

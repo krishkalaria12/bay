@@ -8,6 +8,7 @@
 #import "NNCoreWebViewInternal.h"
 #import "NNCoreServices.h"
 
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -370,6 +371,9 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
 @implementation NNWindowFullScreen {
   __weak NNCoreWindow *_coreWindow;
   __weak NNCoreTab *_tab;  // The page in full screen.
+  __weak NNCoreTab *_pipTab; // Still presented full screen, even while Chrome has the video in Picture in Picture.
+  NSImageView *_still;
+  dispatch_group_t _capture;
   BOOL _entered;           // The window is in full screen (or going) for it.
   NSInteger _asked;        // The transition the app asked for and AppKit hasn't started: 1 in, -1 out.
   BOOL _transitioning;
@@ -403,7 +407,7 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     for (NSNotificationName name in @[
            NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification, NSWindowDidEnterFullScreenNotification,
            NSWindowDidExitFullScreenNotification, NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
-           NSWindowWillCloseNotification
+           NSWindowDidResignKeyNotification, NSWindowWillCloseNotification
          ]) {
       [observers addObject:[center addObserverForName:name
                                                object:coreWindow.window
@@ -433,12 +437,67 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   return (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 
+// Start the copy before occlusion, while Chrome can still copy the surface.
+// Only the composited page is kept, in memory, for this departure. Protected video may yield no image.
+- (void)prepareStill {
+  NNCoreTab *tab = _tab;
+  NNCoreWebView *view = tab ? [NNCoreTabs viewForTab:tab] : nil;
+  if (_still || !view.visible || ![view wantsAutoPictureInPicture:nullptr]) return;
+  _still = [[NSImageView alloc] initWithFrame:_coreWindow.hostView.bounds];
+  _still.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _still.imageScaling = NSImageScaleProportionallyUpOrDown;
+  _still.wantsLayer = YES;
+  _still.layer.backgroundColor = NSColor.blackColor.CGColor;
+  dispatch_group_t capture = _capture = dispatch_group_create();
+  dispatch_group_enter(capture);
+  __weak NSImageView *still = _still;
+  [view capturePicture:0.5 completion:^(NSDictionary *picture) {
+    NSString *data = picture[@"data"];
+    if (still && data.length) {
+      NSData *jpeg = [[NSData alloc] initWithBase64EncodedString:data options:0];
+      still.image = [[NSImage alloc] initWithData:jpeg];
+    }
+    dispatch_group_leave(capture);
+  }];
+}
+
+- (void)dropStill {
+  [_still removeFromSuperview];
+  _still = nil;
+  _capture = nil;
+}
+
+- (dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab {
+  if (_seen || !tab || (_tab != tab && _pipTab != tab) || ![NNCoreTabs viewForTab:tab].visible) return nil;
+  [self prepareStill];
+  if (_capture) _pipTab = tab;
+  return _capture;
+}
+
+- (BOOL)needsFullScreenRestore:(NNCoreTab *)tab {
+  return _pipTab == tab && _tab != tab;
+}
+
+- (void)endFullScreenReturn:(NNCoreTab *)tab {
+  if (!tab || _pipTab != tab) return;
+  _pipTab = nil;
+  if (_tab != tab) [[NNCoreTabs viewForTab:tab] emit:@"fullscreen" payload:@{@"fullscreen" : @NO}];
+  // When another tab took over, keep the departing Space covered until AppKit finishes leaving it.
+  if (_tab || !_entered) [self dropStill];
+  [self sync];
+}
+
 - (void)windowDid:(NSNotificationName)name {
   if ([name isEqualToString:NSWindowWillCloseNotification]) {
     _closed = YES;
+    [self dropStill];
     return;
   }
-  if ([name isEqualToString:NSWindowDidBecomeKeyNotification]) return [self arrived];
+  if ([name isEqualToString:NSWindowDidResignKeyNotification]) return [self prepareStill];
+  if ([name isEqualToString:NSWindowDidBecomeKeyNotification]) {
+    if (!_pipTab && _tab) [self dropStill];
+    return [self arrived];
+  }
   const BOOL will = [name isEqualToString:NSWindowWillEnterFullScreenNotification] || [name isEqualToString:NSWindowWillExitFullScreenNotification];
   const BOOL did = [name isEqualToString:NSWindowDidEnterFullScreenNotification] || [name isEqualToString:NSWindowDidExitFullScreenNotification];
   const BOOL entering = [name isEqualToString:NSWindowWillEnterFullScreenNotification] || [name isEqualToString:NSWindowDidEnterFullScreenNotification];
@@ -446,6 +505,10 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     _transitioning = _settling = YES;
     _ours = _asked == (entering ? 1 : -1);
     _asked = 0;
+  }
+  if (did && !entering) {
+    [self dropStill];
+    if (_pipTab) [[NNCoreTabs viewForTab:_pipTab] cancelFullScreenReturn];
   }
   if (did) _transitioning = NO;
   if (!_transitioning && [self windowVisible]) _settling = NO;
@@ -465,8 +528,9 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     NSLog(@"[nncore-vis] window %ld seen=%d (transitioning=%d settling=%d)", (long)_coreWindow.window.windowNumber, seen, _transitioning, _settling);
   if (seen == _seen) return;
   _seen = seen;
-  if (NSWindow *window = _coreWindow.window) [NSNotificationCenter.defaultCenter postNotificationName:NNCoreWindowSeenDidChange object:window];
   _arriving = seen;
+  ++_returns;
+  if (NSWindow *window = _coreWindow.window) [NSNotificationCenter.defaultCenter postNotificationName:NNCoreWindowSeenDidChange object:window];
   [self arrived];
 }
 
@@ -476,11 +540,14 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
 - (void)arrived {
   if (!_arriving || !_coreWindow.window.isKeyWindow) return;
   _arriving = NO;
-  const NSUInteger turn = ++_returns;
+  // Leave page-owned full screen immediately if a link or tab switch cancelled the return.
+  if (!_pipTab) return [self sync];
+  const NSUInteger turn = _returns;
   __weak NNWindowFullScreen *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     NNWindowFullScreen *state = weakSelf;
-    if (state && state->_returns == turn && state->_seen) [state sync];
+    if (state && state->_returns == turn && state->_seen && state->_pipTab)
+      [[NNCoreTabs viewForTab:state->_pipTab] cancelFullScreenReturn];
   });
 }
 
@@ -499,8 +566,19 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
 }
 
 - (void)tab:(NNCoreTab *)tab fullScreen:(BOOL)fullScreen {
+  if (fullScreen && _pipTab && _pipTab != tab) [[NNCoreTabs viewForTab:_pipTab] cancelFullScreenReturn];
   if (fullScreen) _tab = tab;
-  else if (_tab == tab || !_tab) _tab = nil;
+  else if (_tab == tab) _tab = nil;
+  if (_pipTab == tab && !fullScreen && _still && !_still.superview) {
+    NSView *host = _coreWindow.hostView;
+    _still.frame = host.bounds;
+    [host addSubview:_still positioned:NSWindowAbove relativeTo:nil];
+    [[NNCoreTabs viewForTab:tab] emit:@"fullscreenPip" payload:@{@"frame" : @(_still.image != nil)}];
+  }
+  if (_pipTab != tab) {
+    if (fullScreen || !_entered || !_still.superview) [self dropStill];
+    [[NNCoreTabs viewForTab:tab] emit:@"fullscreen" payload:@{@"fullscreen" : @(fullScreen)}];
+  }
   [self sync];
 }
 
@@ -518,7 +596,7 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
     // which takes the page out of full screen) keeps the window's: leaving it would bring the window onto the
     // Space the user is on, where it counts as seen and takes the video back out of Picture in Picture. One the user
     // is still arriving at waits for its page (-arrived).
-    if (!_seen || _arriving) return;
+    if (!_seen || _arriving || _pipTab) return;
     _entered = NO;
     _asked = -1;
     ToggleWindowFullScreen(coreWindow);
@@ -532,6 +610,9 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   NNCoreTab *tab = _tab;
   return @{
     @"page" : tab ? @(nncore_host::BrowserId(tab)) : NSNull.null,
+    @"returning" : @(_pipTab != nil),
+    @"covered" : @(_still.superview != nil),
+    @"hasFrame" : @(_still.image != nil),
     @"entered" : @(_entered),
     @"asked" : @(_asked),
     @"transitioning" : @(_transitioning),
@@ -579,6 +660,18 @@ void AnnounceStrayTab(NNCoreTab *tab, BOOL active, int tries) {
   NNCoreWindowController *controller = [self forNSWindow:window];
   if (!controller || controller.stray || controller.standalone) return YES;
   return [[NNWindowFullScreen ofWindow:controller.coreWindow create:YES] seen];
+}
+
+- (dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab {
+  return [[NNWindowFullScreen ofWindow:_coreWindow create:NO] beginFullScreenReturn:tab];
+}
+
+- (BOOL)needsFullScreenRestore:(NNCoreTab *)tab {
+  return [[NNWindowFullScreen ofWindow:_coreWindow create:NO] needsFullScreenRestore:tab];
+}
+
+- (void)endFullScreenReturn:(NNCoreTab *)tab {
+  [[NNWindowFullScreen ofWindow:_coreWindow create:NO] endFullScreenReturn:tab];
 }
 
 + (instancetype)strayWindowForProfile:(NNCoreProfile *)profile {
@@ -820,9 +913,9 @@ NSMapTable<NNCoreProfile *, NNCoreWindowController *> *StandaloneWindows() {
 }
 
 - (void)window:(NNCoreWindow *)window tab:(NNCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
-  [[self viewFor:tab] emit:@"fullscreen" payload:@{@"fullscreen" : @(fullscreen)}];
   // The app's windows only: a hidden one (a stray tab's, extension pages') shows nothing to fill the screen with.
   if (!_stray && !_standalone) [[NNWindowFullScreen ofWindow:window create:YES] tab:tab fullScreen:fullscreen];
+  else [[self viewFor:tab] emit:@"fullscreen" payload:@{@"fullscreen" : @(fullscreen)}];
 }
 
 // Chrome's password bubble, already in packages/cefPatches's PasswordPrompt shape (save, update or saved; usernames,
