@@ -192,6 +192,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
 }
 
 - (void)engineWillShutDown {
+  nncore_host::FinishClosingTabs();
   gStarted = NO;
 }
 

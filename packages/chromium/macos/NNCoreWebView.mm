@@ -65,7 +65,74 @@ NSView *ParkingView() {
 
 const void *kStagingViewKey = &kStagingViewKey;
 
+// Tabs whose views closed (closeBrowser), oldest first. Chrome tears a tab down (its WebContents and tab features)
+// on the main thread, which takes hundreds of ms for a page swapped out under memory pressure. Each one waits until
+// the app has drawn the window without it, then closes on its own turn, so input and frames run between closes.
+NSMutableArray<NNCoreTab *> *ClosingTabs() {
+  static NSMutableArray *tabs = [NSMutableArray array];
+  return tabs;
+}
+bool gClosingScheduled = false;
+// Long enough for the app to draw and present a frame or two after a close (60 Hz, a slow frame).
+constexpr int64_t kCloseDelay = 50 * NSEC_PER_MSEC;
+// Between two closes: about a frame, counted after the last close finished.
+constexpr int64_t kBetweenCloses = 16 * NSEC_PER_MSEC;
+
+// As CEF's CloseBrowser(true): the app already dropped the tab, so no beforeunload keeps it alive unseen.
+void CloseTabNow(NNCoreTab *tab) {
+  if (tab.closed) return;
+  if ([tab respondsToSelector:@selector(closeNow)]) [tab closeNow];
+  else [tab close];
+}
+
+void CloseNextTab();
+
+void ScheduleClosingTabs(int64_t delay) {
+  if (gClosingScheduled || !ClosingTabs().count) return;
+  gClosingScheduled = true;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), dispatch_get_main_queue(), ^{ CloseNextTab(); });
+}
+
+void CloseNextTab() {
+  gClosingScheduled = false;
+  NSMutableArray<NNCoreTab *> *tabs = ClosingTabs();
+  if (!tabs.count) return;
+  NNCoreTab *tab = tabs.firstObject;
+  [tabs removeObjectAtIndex:0];
+  if (!tab.closed) {
+    // Still the app's close: the tab Chrome makes active after it isn't a switch, however long the queue took.
+    [[NNCoreWindowController holding:tab] noteClosing:tab];
+    CloseTabNow(tab);
+  }
+  ScheduleClosingTabs(kBetweenCloses);
+}
+
+// Out of sight and silent now, torn down after the app's next frame.
+void CloseTabLater(NNCoreTab *tab) {
+  if (tab.closed || nncore_host::IsClosingTab(tab)) return;
+  if ([tab respondsToSelector:@selector(setMuted:)]) tab.muted = YES;
+  [ClosingTabs() addObject:tab];
+  ScheduleClosingTabs(kCloseDelay);
+}
+
 }  // namespace
+
+namespace nncore_host {
+
+bool IsClosingTab(NNCoreTab *tab) {
+  return tab && [ClosingTabs() indexOfObjectIdenticalTo:tab] != NSNotFound;
+}
+
+void FinishClosingTabs() {
+  NSMutableArray<NNCoreTab *> *tabs = ClosingTabs();
+  while (tabs.count) {
+    NNCoreTab *tab = tabs.firstObject;
+    [tabs removeObjectAtIndex:0];
+    CloseTabNow(tab);
+  }
+}
+
+}  // namespace nncore_host
 
 // Transparent, non-hit-testing container placed behind the active pane to host a newly created foreground tab's
 // WebContentsViewCocoa during the ~10-40 ms between Chromium's didInsertTab: and the Rust store mounting its
@@ -447,10 +514,9 @@ const char kPageReportsKey = 0;
     NNCoreTab *tab = Parked()[key];
     if (!tab) return;
     [Parked() removeObjectForKey:key];
-    // At once, as a closed view's tab: a beforeunload prompt nobody sees would keep it (and the hidden window
+    // As a closed view's tab: a beforeunload prompt nobody sees would keep it (and the hidden window
     // keepTransfersOfWindow: put it in) alive.
-    if ([tab respondsToSelector:@selector(closeNow)]) [tab closeNow];
-    else [tab close];
+    CloseTabLater(tab);
   });
 }
 
@@ -611,6 +677,8 @@ const char kPageReportsKey = 0;
       // with the tab's id; on disk, so it survives a relaunch). Without one, the page loads. The view stays
       // "creating" meanwhile, so a load asked for in between waits for the tab (attach loads it).
       view->_creating = YES;
+      // A tab closed a moment ago is in Chrome's closed tabs once its close has run (closeNow).
+      nncore_host::FinishClosingTabs();
       [NNCoreServices call:@"nn_tab_restore_take" profile:view->_profile args:@{@"key" : key}
                 completion:^(NSDictionary *result) {
                   NNCoreWebView *later = weakSelf;
@@ -878,9 +946,7 @@ const char kPageReportsKey = 0;
               completion:^(NSDictionary *) {}];
   [[NNCoreWindowController holding:tab] noteClosing:tab];
   [self detach];
-  // As CEF's CloseBrowser(true): the app already dropped the tab, so no beforeunload keeps it alive unseen.
-  if ([tab respondsToSelector:@selector(closeNow)]) [tab closeNow];
-  else [tab close];
+  CloseTabLater(tab);
 }
 
 - (void)placeTab {

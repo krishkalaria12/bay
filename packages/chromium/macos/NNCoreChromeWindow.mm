@@ -1142,6 +1142,8 @@ NSView *NNWindowRootView(NSWindow *window) {
 
 + (void)closeWindow:(NSWindow *)window {
   NNCoreWindowController *controller = [NNCoreWindowController forNSWindow:window];
+  // Tabs the app closed go first, without beforeunload, not with the Browser.
+  nncore_host::FinishClosingTabs();
   [NNCoreWebView keepTransfersOfWindow:window];
   if (controller) [controller.coreWindow close];
   else [window close];

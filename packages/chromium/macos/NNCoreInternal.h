@@ -27,6 +27,11 @@ bool IsIncognito(NSString *name);
 int BrowserId(NNCoreTab *tab);
 NNCoreTab *_Nullable TabWithBrowserId(int browserId);
 
+// A tab whose view closed, still in Chrome's strip until the app has drawn without it (NNCoreWebView.mm).
+bool IsClosingTab(NNCoreTab *_Nullable tab);
+// Closes those tabs now: before a window or the engine goes, or a restore reads Chrome's closed tabs.
+void FinishClosingTabs();
+
 // What the engine's dispositions mean to the app (OpenWindowRequest.disposition).
 NSString *AppDisposition(NSString *chromeDisposition);
 
