@@ -93,6 +93,8 @@ fn neighbour_rows(
             let next = rows.get(i + 1).map_or(r.y + r.height, |n| n.y);
             div()
                 .flex_none()
+                // Match the active list's top spacer when a space slides in or out.
+                .when(i == 0, |row| row.mt(px(r.y as f32)))
                 .h(px((next - r.y) as f32))
                 .child(ctx.row(r, window, cx))
                 .into_any_element()
