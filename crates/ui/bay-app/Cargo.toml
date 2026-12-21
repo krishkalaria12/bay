@@ -23,6 +23,7 @@ test = false
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"
+bay-adblock.workspace = true
 bay-calendar.workspace = true
 bay-capture.workspace = true
 bay-command-bar.workspace = true

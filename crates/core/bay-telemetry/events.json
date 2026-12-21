@@ -176,8 +176,9 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, scroll and pinch latency, counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, scroll and pinch latency, counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, maximum number of parameter removal rules considered per request, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
+        "blocker_max_prune_candidates": "number",
         "stall_250_500": "number",
         "stall_500_1000": "number",
         "stall_1000_2000": "number",

@@ -246,6 +246,9 @@ pub fn counts() -> Value {
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
         let mut out = s.performance.take();
+        if let Some(max) = bay_adblock::take_max_prune_candidates() {
+            out["blocker_max_prune_candidates"] = json!(max);
+        }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);
         }
@@ -333,6 +336,7 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
             ..Default::default()
         };
     });
+    bay_adblock::set_prune_diagnostics(epoch.is_some());
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;
