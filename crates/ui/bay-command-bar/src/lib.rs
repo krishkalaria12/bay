@@ -1,4 +1,5 @@
 //! The command bar (components/commandBar/CommandBar.tsx, open.ts): ⌘L navigates the shown tab, ⌘T opens a new one.
+//! Open-tab results switch in place in either panel unless a modifier requests a new tab or window.
 //! Rows come from bay-core's suggestions over the space's tabs, history, bookmarks and cleaned-up tabs, with the search
 //! engine's own. The field completes addresses and previous searches. ↑↓ (and ⌃N/⌃P) move through the rows,
 //! ⇥ fills in the completion or searches the site the text names, ↩ opens the row, ⌘↩ and ⌥↩ in a new tab, ⇧↩ in a new
@@ -12,9 +13,9 @@ use bay_core::input::url::resolve_input;
 use bay_platform::net;
 use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
-    ACTION, CommandBarSource, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row, fill_text,
-    forgettable, page_address, row_markdown_link, row_url, same_destination, scoped_rows,
-    strip_scheme, suggestion_source, title_of, top_result_url,
+    ACTION, CommandBarSource, Disposition, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row,
+    fill_text, forgettable, page_address, row_markdown_link, row_url, same_destination,
+    scoped_rows, strip_scheme, suggestion_source, switch_to_tab, title_of, top_result_url,
 };
 use bay_state::store::{CreateWindow, NewTab};
 use bay_widgets::text_input::{CompositionCommitted, TextChanged, TextInput};
@@ -54,6 +55,7 @@ pub trait CommandBarHost: AppHost {
     fn completion_rejected(&self);
     fn row_chosen(&self, kind: RowKind, rank: usize);
     fn history_search_opened(&self);
+    fn new_tab_panel_switched(&self);
     fn revision(&self, cx: &App) -> u64;
     fn runs(&self, command: &str) -> bool;
     fn plugin_provider(&self, window: &str, query: &str, cx: &App)
@@ -142,13 +144,6 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
         ]);
     }
     keys
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Disposition {
-    Current,
-    NewTab,
-    NewWindow,
 }
 
 pub struct CommandBar {
@@ -1156,30 +1151,19 @@ impl CommandBar {
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
         }
+        if let Some(target) = disposition.tab_target(&row) {
+            let switched = self
+                .host
+                .edit(cx, |b| switch_to_tab(b, &self.window_id, target));
+            if switched && self.new_tab && self.regular_window(cx) {
+                self.host.new_tab_panel_switched();
+            }
+            return;
+        }
         match row {
             Suggestion::Page {
-                url,
-                tab_id,
-                cleaned_id,
-                ..
+                url, cleaned_id, ..
             } => {
-                if let Some(target) = tab_id
-                    .filter(|_| disposition == Disposition::Current && !background && !self.new_tab)
-                {
-                    let w = self.window_id.clone();
-                    return self.host.edit(cx, |b| {
-                        b.close_panel(&w);
-                        let window = b
-                            .tabs
-                            .get(&target)
-                            .map(|t| t.window_id.clone())
-                            .filter(|w| !w.is_empty());
-                        b.activate(&target, window.as_deref());
-                        if let Some(shown) = b.tabs.get(&target).map(|t| t.window_id.clone()) {
-                            b.set_focused_window(&shown);
-                        }
-                    });
-                }
                 if let Some(entry) =
                     cleaned_id.filter(|_| disposition == Disposition::Current && !background)
                 {
@@ -1386,15 +1370,7 @@ impl CommandBar {
             && !self.search_tabs
             && !self.page_context
             && (!self.edited || self.typed.trim().is_empty());
-        let start_tab = start_state
-            && matches!(
-                s,
-                Suggestion::Page {
-                    tab_id: Some(_),
-                    ..
-                }
-            )
-            && !self.new_tab;
+        let start_tab = start_state && Disposition::Current.tab_target(s).is_some();
         let icon: AnyElement = match s {
             _ if action.is_some() => Icon::new(action.map_or("command", |a| a.icon.as_str()))
                 .size(12.)
@@ -1733,10 +1709,10 @@ impl CommandBar {
 
     /// What ↩ does to a row, shown on the selection.
     fn submit_label(&self, row: &Suggestion) -> String {
+        if Disposition::Current.tab_target(row).is_some() {
+            return "Switch to Tab".to_owned();
+        }
         match row {
-            Suggestion::Page {
-                tab_id: Some(_), ..
-            } if !self.new_tab => "Switch to Tab".to_owned(),
             Suggestion::Page {
                 cleaned_id: Some(_),
                 ..

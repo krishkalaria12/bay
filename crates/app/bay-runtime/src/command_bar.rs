@@ -17,6 +17,38 @@ use std::collections::{HashMap, HashSet};
 /// Maximum rows in the command bar, including matched actions.
 pub const ROW_LIMIT: u32 = 20;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Disposition {
+    Current,
+    NewTab,
+    NewWindow,
+}
+
+impl Disposition {
+    /// A plain click or Enter follows the row's tab ID even in the New Tab panel.
+    /// Explicit new-tab and new-window actions use the address instead.
+    pub fn tab_target(self, row: &Suggestion) -> Option<&str> {
+        match (self, row) {
+            (Self::Current, Suggestion::Page { tab_id, .. }) => tab_id.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Activate the existing page in its owning window, waking it if necessary.
+pub fn switch_to_tab(b: &mut Browser, window: &str, target: &str) -> bool {
+    b.close_panel(window);
+    let Some(tab) = b.tabs.get(target) else {
+        return false;
+    };
+    let Some(owner) = b.window_for(tab, Some(&tab.window_id)) else {
+        return false;
+    };
+    b.activate(target, Some(&owner));
+    b.set_focused_window(&owner);
+    b.active_tab_id_ref(&owner, None) == Some(target)
+}
+
 #[derive(Default, PartialEq)]
 struct Context {
     session: Option<String>,
@@ -769,6 +801,73 @@ mod tests {
                 .history
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn new_tab_panel_switches_to_a_folder_pin_in_place() {
+        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let window = b.create_window(CreateWindow {
+            url: Some("https://example.org/tools".into()),
+            ..Default::default()
+        });
+        let pin = b.active_tab_id(&window, None).unwrap();
+        let folder = b
+            .new_pinned_folder(
+                &window,
+                std::slice::from_ref(&pin),
+                "Tools",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        b.tabs[&pin].title = "Karabiner Elements".into();
+        b.tabs[&pin].custom_title = Some("Keyboard".into());
+        let other = b.new_tab(&window, Default::default()).unwrap();
+        let order = b.view_tab_ids(&window, None);
+        let opts = SuggestOptions {
+            current_tab_id: Some(other.clone()),
+            ..options()
+        };
+
+        let switch = |b: &mut Browser, query: &str| {
+            b.open_new_tab_panel(&window, None);
+            let rows = suggestion_source(b, &window).suggest(query, &opts).items;
+            let (row, target) = rows
+                .iter()
+                .find_map(|row| Disposition::Current.tab_target(row).map(|id| (row, id)))
+                .expect("Switch to Tab result");
+            assert_eq!(target, pin);
+            assert_eq!(Disposition::NewTab.tab_target(row), None);
+            assert_eq!(Disposition::NewWindow.tab_target(row), None);
+            assert!(switch_to_tab(b, &window, target));
+
+            assert!(!b.window_ui[&window].panel.open);
+            assert_eq!(b.active_tab_id_ref(&window, None), Some(pin.as_str()));
+            assert_eq!(b.tabs.len(), 2);
+            assert_eq!(b.view_tab_ids(&window, None), order);
+            let tab = &b.tabs[&pin];
+            assert!(tab.is_loaded() && !tab.is_unloaded() && tab.is_row());
+            assert_eq!(tab.folder_id.as_ref(), Some(&folder));
+            assert_eq!(tab.custom_title.as_deref(), Some("Keyboard"));
+        };
+
+        let original = b.tabs[&pin].navigation.clone();
+        switch(&mut b, "karabiner");
+        assert_eq!(b.tabs[&pin].navigation, original);
+
+        b.activate(&other, Some(&window));
+        b.close_tab(&pin);
+        assert!(b.tabs[&pin].is_unloaded());
+        switch(&mut b, "https://example.org/tools");
+        let tab = &b.tabs[&pin];
+        assert_eq!(tab.navigation.as_ref().unwrap().url, tab.url);
+
+        b.activate(&other, Some(&window));
+        b.close_tab(&pin);
+        b.tabs[&pin].wake_adopt_id = Some("restore:page".into());
+        switch(&mut b, "example.org");
+        assert_eq!(b.tabs[&pin].adopt_id.as_deref(), Some("restore:page"));
     }
 
     #[test]
