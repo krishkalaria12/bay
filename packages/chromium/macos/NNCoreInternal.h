@@ -81,6 +81,10 @@ NSUInteger PopupWindowCount();
 // Whether the user sees `window`: not covered or left for another app; its own full-screen transitions never count
 // (NNWindowFullScreen, NNCoreChromeWindow.mm). NNCoreWindowSeenDidChange (object: the window) tells of each change.
 + (BOOL)userSees:(nullable NSWindow *)window;
+// Keep this tab's presentation while automatic Picture in Picture temporarily exits element full screen.
+- (nullable dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab;
+- (BOOL)needsFullScreenRestore:(NNCoreTab *)tab;
+- (void)endFullScreenReturn:(NNCoreTab *)tab;
 @end
 extern NSNotificationName const NNCoreWindowSeenDidChange;
 
