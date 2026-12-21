@@ -173,36 +173,32 @@ impl Element for TextElement {
             .map_or(px(0.), |line| input.x_in(line, cursor));
 
         // Scroll so the caret shows, unless the person scrolled away from it.
-        let mut scroll_x = input.scroll_x;
-        let mut scroll_y = input.scroll_y;
-        if input.rows == 1 {
+        let (scroll_x, scroll_y) = if input.rows == 1 {
             let width = lines.first().map_or(px(0.), |line| line.line.width);
-            let room = bounds.size.width - px(2.);
-            if input.reveal_cursor {
-                if cursor_x < scroll_x {
-                    scroll_x = cursor_x;
-                }
-                if cursor_x - scroll_x > room {
-                    scroll_x = cursor_x - room;
-                }
-            }
-            scroll_x = scroll_x.min((width - room).max(px(0.))).max(px(0.));
-            scroll_y = px(0.);
+            (
+                scroll_axis(
+                    input.scroll_x,
+                    cursor_x,
+                    px(0.),
+                    width,
+                    bounds.size.width - px(2.),
+                    input.reveal_cursor,
+                ),
+                px(0.),
+            )
         } else {
-            let height = bounds.size.height;
-            let top = line_height * cursor_row as f32;
-            if input.reveal_cursor {
-                if top < scroll_y {
-                    scroll_y = top;
-                }
-                if top + line_height > scroll_y + height {
-                    scroll_y = top + line_height - height;
-                }
-            }
-            let most = (line_height * lines.len() as f32 - height).max(px(0.));
-            scroll_y = scroll_y.min(most).max(px(0.));
-            scroll_x = px(0.);
-        }
+            (
+                px(0.),
+                scroll_axis(
+                    input.scroll_y,
+                    line_height * cursor_row as f32,
+                    line_height,
+                    line_height * lines.len() as f32,
+                    bounds.size.height,
+                    input.reveal_cursor,
+                ),
+            )
+        };
         let origin = point(bounds.left() - scroll_x, bounds.top() - scroll_y);
 
         let selected = &input.selected_range;
@@ -323,6 +319,25 @@ impl Element for TextElement {
             }
         });
     }
+}
+
+fn scroll_axis(
+    mut scroll: Pixels,
+    pos: Pixels,
+    span: Pixels,
+    content: Pixels,
+    viewport: Pixels,
+    reveal: bool,
+) -> Pixels {
+    if reveal {
+        if pos < scroll {
+            scroll = pos;
+        }
+        if pos + span > scroll + viewport {
+            scroll = pos + span - viewport;
+        }
+    }
+    scroll.min((content - viewport).max(px(0.))).max(px(0.))
 }
 
 /// Keeps the text system's cached layout intact while spacing this field's glyphs and caret positions.

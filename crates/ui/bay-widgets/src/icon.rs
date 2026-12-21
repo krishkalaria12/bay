@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, img, px,
+    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, SharedString, Styled, Window,
+    img, px,
 };
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -148,39 +149,10 @@ fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<Render
     drawn
 }
 
-enum IconName {
-    Inline { buf: [u8; 40], len: u8 },
-    Heap(String),
-}
-
-impl IconName {
-    fn from_str(name: &str) -> Self {
-        if name.len() <= 40 {
-            let mut buf = [0u8; 40];
-            buf[..name.len()].copy_from_slice(name.as_bytes());
-            Self::Inline {
-                buf,
-                len: name.len() as u8,
-            }
-        } else {
-            Self::Heap(name.to_owned())
-        }
-    }
-
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Inline { buf, len } => {
-                std::str::from_utf8(&buf[..usize::from(*len)]).unwrap_or("")
-            }
-            Self::Heap(s) => s.as_str(),
-        }
-    }
-}
-
 /// A symbol at `size` points, in a colour.
 #[derive(IntoElement)]
 pub struct Icon {
-    name: IconName,
+    name: SharedString,
     size: f32,
     weight: u16,
     color: Rgba,
@@ -192,7 +164,7 @@ pub struct Icon {
 impl Icon {
     pub fn new(name: impl AsRef<str>) -> Self {
         Self {
-            name: IconName::from_str(name.as_ref()),
+            name: SharedString::from(name.as_ref().to_owned()),
             size: 14.0,
             weight: 400,
             color: gpui::rgba(0xffffffc7),
@@ -240,18 +212,13 @@ impl Icon {
 
 impl RenderOnce for Icon {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let frame = div()
-            .flex_none()
-            .size(px(self.size))
-            .flex()
-            .items_center()
-            .justify_center();
+        let frame = crate::centered().flex_none().size(px(self.size));
         let raster_color = if self.spinning || self.rotation != 0. {
             gpui::white().into()
         } else {
             self.color
         };
-        match image(self.name.as_str(), self.size, self.weight, raster_color) {
+        match image(&self.name, self.size, self.weight, raster_color) {
             Some(symbol) => {
                 // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point. A symbol's image is
                 // usually larger than its point size; it stays whole, centred on the frame (SymbolView's scaleNone).

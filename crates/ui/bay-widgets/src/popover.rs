@@ -1,7 +1,8 @@
 //! The address's popovers and their parts (components/toolbar/buttons.tsx Popover, PopoverRow, PopoverSeparator,
 //! Toggle, PromptButton), as Site Controls and the zoom bubble draw them.
 
-use crate::{Icon, color};
+use crate::controls::ToggleFace;
+use crate::{Icon, centered, color, h_gap, icon_box, txt};
 use bay_theme::Theme;
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Rgba, Role, SharedString, Stateful, div, prelude::*, px,
@@ -71,7 +72,7 @@ fn layer(fill: &str) -> Div {
 }
 
 /// A row's hover and press fill.
-pub fn row_fill(theme: &Theme, pressed: bool) -> gpui::Rgba {
+pub fn row_fill(theme: &Theme, pressed: bool) -> Rgba {
     color(match (theme.dark, pressed) {
         (true, true) => "rgba(255,255,255,0.12)",
         (true, false) => "rgba(255,255,255,0.07)",
@@ -132,55 +133,36 @@ impl<'a> Row<'a> {
     pub fn build(self, theme: &Theme) -> Stateful<Div> {
         let (fill, press) = (row_fill(theme, false), row_fill(theme, true));
         let tint = self.tint.unwrap_or_else(|| color(&theme.icon));
-        div()
+        h_gap(9.)
             .id(self.id)
             .flex_none()
             .min_h(px(32.))
             .mx(px(5.))
             .px(px(8.))
             .rounded(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(9.))
             .when(self.acts, |d| {
                 d.role(Role::Button)
                     .hover(move |s| s.bg(fill))
                     .active(move |s| s.bg(press))
             })
             .aria_label(SharedString::from(self.title.to_owned()))
-            .when_some(self.icon, |d, icon| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .size(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(icon).size(13.).color(tint)),
-                )
-            })
+            .when_some(self.icon, |d, icon| d.child(icon_box(icon, 13., 18., tint)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .py(px(6.))
                     .child(
-                        div()
-                            .text_size(px(13.))
+                        txt(self.title.to_owned(), 13., color(&theme.text_primary))
                             .line_height(px(16.))
-                            .text_color(color(&theme.text_primary))
-                            .truncate()
-                            .child(SharedString::from(self.title.to_owned())),
+                            .truncate(),
                     )
                     .when_some(self.detail, |d, detail| {
                         d.child(
-                            div()
+                            txt(detail.to_owned(), 11., color(&theme.text_secondary))
                                 .mt(px(1.))
-                                .text_size(px(11.))
                                 .line_height(px(13.))
-                                .text_color(color(&theme.text_secondary))
-                                .line_clamp(2)
-                                .child(SharedString::from(detail.to_owned())),
+                                .line_clamp(2),
                         )
                     }),
             )
@@ -204,19 +186,16 @@ pub fn separator(theme: &Theme) -> Div {
 
 /// A section's heading ("This site", "Boosts").
 pub fn heading(theme: &Theme, title: &str, top: f32) -> Div {
-    div()
+    txt(title.to_owned(), 13., color(&theme.text_primary))
         .px(px(14.))
         .pt(px(top))
         .pb(px(5.))
-        .text_size(px(13.))
         .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_primary))
-        .child(SharedString::from(title.to_owned()))
 }
 
 /// The popover's switch (Toggle): blue when on.
-pub fn toggle(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
     let id: ElementId = id.into();
     div()
         .id(id.clone())
@@ -237,116 +216,58 @@ pub fn toggle(id: impl Into<gpui::ElementId>, on: bool, theme: &Theme) -> Statef
         .child(ToggleFace {
             key: SharedString::from(format!("{id}-face")),
             on,
-            dark: theme.dark,
+            off_color: color(if theme.dark {
+                "rgba(255,255,255,0.16)"
+            } else {
+                "rgba(0,0,0,0.12)"
+            }),
+            on_color: color("#3478F6"),
+            knob: 14.,
+            travel: 13.,
+            knob_border: false,
         })
 }
 
-#[derive(gpui::IntoElement)]
-struct ToggleFace {
-    key: SharedString,
-    on: bool,
-    dark: bool,
-}
-
-impl gpui::RenderOnce for ToggleFace {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
-        use bay_runtime::overlay_motion::{Curve, Presence};
-        let reduced = cx.reduce_motion();
-        let motion = window.use_keyed_state(self.key, cx, |_, _| Presence::at_rest(self.on));
-        let now = crate::clock::now();
-        let (progress, moving) = motion.update(cx, |motion, _| {
-            if reduced {
-                *motion = Presence::at_rest(self.on);
-            } else {
-                motion.set(self.on, 0.150, Curve::OutQuad, now);
-            }
-            (motion.value(now, reduced), motion.moving(now, reduced))
-        });
-        if moving {
-            window.request_animation_frame();
-        }
-        let off = color(if self.dark {
-            "rgba(255,255,255,0.16)"
-        } else {
-            "rgba(0,0,0,0.12)"
-        });
-        let on = color("#3478F6");
-        let channel = |from: f32, to: f32| {
-            ((from.powf(2.2) + (to.powf(2.2) - from.powf(2.2)) * progress)
-                .max(0.)
-                .powf(1. / 2.2)
-                * 255.)
-                .round()
-                / 255.
-        };
-        let fill = gpui::Rgba {
-            r: channel(off.r, on.r),
-            g: channel(off.g, on.g),
-            b: channel(off.b, on.b),
-            a: off.a + (on.a - off.a) * progress,
-        };
-        div().size_full().p(px(1.5)).rounded(px(9.)).bg(fill).child(
-            div()
-                .ml(px(13. * progress))
-                .size(px(14.))
-                .rounded(px(7.))
-                .bg(gpui::white()),
-        )
-    }
-}
-
 /// A permission's value with its pop-up chevrons (ValueButton).
-pub fn value_button(id: impl Into<gpui::ElementId>, theme: &Theme, title: &str) -> Stateful<Div> {
-    div()
+pub fn value_button(id: impl Into<ElementId>, theme: &Theme, title: &str) -> Stateful<Div> {
+    let ink = color(&theme.text_secondary);
+    h_gap(3.)
         .id(id.into())
         .flex_none()
         .h(px(22.))
         .pl(px(8.))
         .pr(px(5.))
         .rounded(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(3.))
         .role(Role::Button)
         .hover(|s| s.bg(color(&theme.toolbar_hover)))
         .text_size(px(12.))
         .line_height(px(15.))
-        .text_color(color(&theme.text_secondary))
+        .text_color(ink)
         .child(SharedString::from(title.to_owned()))
-        .child(
-            Icon::new("chevron.up.chevron.down")
-                .size(9.)
-                .color(color(&theme.text_secondary)),
-        )
+        .child(Icon::new("chevron.up.chevron.down").size(9.).color(ink))
 }
 
 /// A plain button with words (PromptButton).
-pub fn prompt_button(id: impl Into<gpui::ElementId>, theme: &Theme, title: &str) -> Stateful<Div> {
-    let tint = |a: f32| {
-        if theme.dark {
-            format!("rgba(255,255,255,{a})")
-        } else {
-            format!("rgba(0,0,0,{a})")
-        }
-    };
+pub fn prompt_button(id: impl Into<ElementId>, theme: &Theme, title: &str) -> Stateful<Div> {
     let (rest, hover, press) = if theme.dark {
-        (tint(0.1), tint(0.14), tint(0.18))
+        (
+            "rgba(255,255,255,0.1)",
+            "rgba(255,255,255,0.14)",
+            "rgba(255,255,255,0.18)",
+        )
     } else {
-        (tint(0.06), tint(0.09), tint(0.12))
+        ("rgba(0,0,0,0.06)", "rgba(0,0,0,0.09)", "rgba(0,0,0,0.12)")
     };
-    div()
+    centered()
         .id(id.into())
         .flex_none()
         .h(px(28.))
         .px(px(12.))
         .rounded(px(8.))
-        .flex()
-        .items_center()
-        .justify_center()
         .role(Role::Button)
-        .bg(color(&rest))
-        .hover(move |s| s.bg(color(&hover)))
-        .active(move |s| s.bg(color(&press)))
+        .bg(color(rest))
+        .hover(move |s| s.bg(color(hover)))
+        .active(move |s| s.bg(color(press)))
         .text_size(px(13.))
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
@@ -356,7 +277,7 @@ pub fn prompt_button(id: impl Into<gpui::ElementId>, theme: &Theme, title: &str)
 
 /// A tile of the panel's top row (ActionTile): a symbol (or what's given) on a rounded fill.
 pub fn tile(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     theme: &Theme,
     title: &str,
     width: Option<f32>,
@@ -367,8 +288,8 @@ pub fn tile(
     } else {
         "rgba(0,0,0,0.05)"
     };
-    let (hover, press) = (theme.toolbar_hover.clone(), theme.toolbar_pressed.clone());
-    div()
+    let (hover, press) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
+    centered()
         .id(id.into())
         .h(px(40.))
         .map(|d| match width {
@@ -376,17 +297,13 @@ pub fn tile(
             None => d.flex_1().min_w_0(),
         })
         .rounded(px(12.))
-        .flex()
-        .items_center()
-        .justify_center()
         .relative()
         .bg(color(rest))
         .role(Role::Button)
         .aria_label(SharedString::from(title.to_owned()))
         .when(disabled, |d| d.opacity(0.4))
         .when(!disabled, |d| {
-            d.hover(move |s| s.bg(color(&hover)))
-                .active(move |s| s.bg(color(&press)))
+            d.hover(move |s| s.bg(hover)).active(move |s| s.bg(press))
         })
         .tooltip(crate::tooltip(title.to_owned()))
 }
@@ -397,26 +314,23 @@ pub fn tile_icon(theme: &Theme, icon: &str) -> Icon {
 }
 
 /// A small square stepper button (StepButton).
-pub fn step_button(id: impl Into<gpui::ElementId>, theme: &Theme, icon: &str) -> Stateful<Div> {
+pub fn step_button(id: impl Into<ElementId>, theme: &Theme, icon: &str) -> Stateful<Div> {
     let rest = if theme.dark {
         "rgba(255,255,255,0.06)"
     } else {
         "rgba(0,0,0,0.05)"
     };
-    let (hover, press) = (theme.toolbar_hover.clone(), theme.toolbar_pressed.clone());
-    div()
+    let (hover, press) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
+    centered()
         .id(id.into())
         .flex_none()
         .w(px(24.))
         .h(px(22.))
         .rounded(px(6.))
-        .flex()
-        .items_center()
-        .justify_center()
         .role(Role::Button)
         .bg(color(rest))
-        .hover(move |s| s.bg(color(&hover)))
-        .active(move |s| s.bg(color(&press)))
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(press))
         .child(
             Icon::new(icon)
                 .size(10.)

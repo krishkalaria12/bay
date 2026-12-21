@@ -24,42 +24,47 @@ static ASSETS: LazyLock<Assets> = LazyLock::new(|| {
 
 static RENDERER: LazyLock<SvgRenderer> = LazyLock::new(|| SvgRenderer::new(Arc::new(())));
 
+const ALIASES: &[(&str, &str)] = &[
+    ("arrow.up.forward", "arrow.up.right"),
+    ("arrow.triangle.pull", "arrow.triangle.2.circlepath"),
+    ("arrow.triangle.swap", "arrow.triangle.2.circlepath"),
+    ("square.stack.3d.up", "square.stack"),
+    ("macbook.and.iphone", "laptopcomputer"),
+    ("doc.plaintext", "doc"),
+    ("clear", "xmark.square"),
+    ("globe.americas", "globe"),
+    ("puzzlepiece", "puzzlepiece.extension"),
+    ("lock.open.trianglebadge.exclamationmark", "lock.open"),
+    ("circle.slash", "nosign"),
+    ("circle.dotted", "circle.dashed"),
+    ("doc.text.magnifyingglass", "text.magnifyingglass"),
+    ("magnifyingglass.circle", "magnifyingglass"),
+    ("1.magnifyingglass", "magnifyingglass"),
+    ("plus.square", "macwindow.badge.plus"),
+    ("hifispeaker", "speaker.wave.2"),
+    ("hifispeaker.2", "speaker.wave.2"),
+    ("cable.connector", "link"),
+    ("questionmark", "questionmark.circle"),
+];
+
+fn is_step(name: &str, prefix: &str) -> bool {
+    name == prefix
+        || name
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_prefix('.'))
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
 fn symbol_name(name: &str) -> &str {
-    match name {
-        "arrow.up.forward" => "arrow.up.right",
-        "arrow.triangle.pull" | "arrow.triangle.swap" => "arrow.triangle.2.circlepath",
-        "square.stack.3d.up" => "square.stack",
-        "macbook.and.iphone" => "laptopcomputer",
-        "doc.plaintext" => "doc",
-        "clear" => "xmark.square",
-        "globe.americas" => "globe",
-        "puzzlepiece" => "puzzlepiece.extension",
-        "lock.open.trianglebadge.exclamationmark" => "lock.open",
-        "circle.slash" => "nosign",
-        "circle.dotted" => "circle.dashed",
-        "doc.text.magnifyingglass" => "text.magnifyingglass",
-        "magnifyingglass.circle" | "1.magnifyingglass" => "magnifyingglass",
-        "plus.square" => "macwindow.badge.plus",
-        "hifispeaker" | "hifispeaker.2" => "speaker.wave.2",
-        "cable.connector" => "link",
-        "questionmark" => "questionmark.circle",
-        _ => {
-            for (prefix, mapped) in [
-                ("gobackward", "arrow.counterclockwise"),
-                ("goforward", "arrow.clockwise"),
-            ] {
-                if name == prefix
-                    || name.strip_prefix(prefix).is_some_and(|suffix| {
-                        suffix.strip_prefix('.').is_some_and(|digits| {
-                            !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
-                        })
-                    })
-                {
-                    return mapped;
-                }
-            }
-            name
-        }
+    if let Some(&(_, mapped)) = ALIASES.iter().find(|&&(a, _)| a == name) {
+        return mapped;
+    }
+    if is_step(name, "gobackward") {
+        "arrow.counterclockwise"
+    } else if is_step(name, "goforward") {
+        "arrow.clockwise"
+    } else {
+        name
     }
 }
 
@@ -69,7 +74,21 @@ enum Fill {
     Knockout(usize),
 }
 
+fn listed(list: &str, name: &str) -> bool {
+    list.split(' ').any(|s| s == name)
+}
+
 fn fill(name: &str, filled: bool) -> Fill {
+    const KNOCKOUT_0: &str = "arrow.down.circle arrow.right.circle arrow.uturn.backward.circle \
+        checkmark.circle checkmark.seal dollarsign.circle ellipsis.circle equal.circle \
+        exclamationmark.circle exclamationmark.triangle info.circle minus.circle \
+        person.crop.circle questionmark.circle stop.circle xmark.circle camera creditcard \
+        key photo tag gearshape";
+    const SOLID_0: &str =
+        "backward.end speaker.slash speaker.wave.2 speaker.wave.3 crown leaf lock";
+    const SOLID_ALL: &str = "backward bolt bookmark cloud drop flag flame folder forward heart \
+        moon pause person play puzzlepiece.extension shield star video";
+
     if name == "circle" {
         return Fill::Solid(&[]);
     }
@@ -77,71 +96,32 @@ fn fill(name: &str, filled: bool) -> Fill {
         return Fill::Outline;
     }
     match name {
-        "arrow.down.circle"
-        | "arrow.right.circle"
-        | "arrow.uturn.backward.circle"
-        | "checkmark.circle"
-        | "checkmark.seal"
-        | "dollarsign.circle"
-        | "ellipsis.circle"
-        | "equal.circle"
-        | "exclamationmark.circle"
-        | "exclamationmark.triangle"
-        | "info.circle"
-        | "minus.circle"
-        | "person.crop.circle"
-        | "questionmark.circle"
-        | "stop.circle"
-        | "xmark.circle"
-        | "camera"
-        | "creditcard"
-        | "key"
-        | "photo"
-        | "tag"
-        | "gearshape" => Fill::Knockout(0),
         "play.circle" | "house" | "tv" => Fill::Knockout(1),
         "terminal" => Fill::Knockout(2),
-        "backward.end" | "speaker.slash" | "speaker.wave.2" | "speaker.wave.3" | "crown"
-        | "leaf" | "lock" => Fill::Solid(&[0]),
         "forward.end" | "pin" => Fill::Solid(&[1]),
         "moon.stars" | "mic" => Fill::Solid(&[2]),
         "person.2" => Fill::Solid(&[0, 3]),
-        "backward"
-        | "bolt"
-        | "bookmark"
-        | "cloud"
-        | "drop"
-        | "flag"
-        | "flame"
-        | "folder"
-        | "forward"
-        | "heart"
-        | "moon"
-        | "pause"
-        | "person"
-        | "play"
-        | "puzzlepiece.extension"
-        | "shield"
-        | "star"
-        | "video" => Fill::Solid(&[]),
+        _ if listed(KNOCKOUT_0, name) => Fill::Knockout(0),
+        _ if listed(SOLID_0, name) => Fill::Solid(&[0]),
+        _ if listed(SOLID_ALL, name) => Fill::Solid(&[]),
         _ => Fill::Outline,
     }
 }
 
-fn node(svg: &mut String, (tag, attributes): &Node, paint: &str) {
+fn write_node(svg: &mut String, (tag, attrs): &Node, paint: &str) {
     // The generator's SVG nodes are bundled, not user input. Symbol names are used only as lookup keys.
     let _ = write!(svg, "<{tag}");
-    for (name, value) in attributes {
-        if (name == "fill" && paint.contains(" fill="))
-            || (name == "stroke" && paint.contains(" stroke="))
+    for (k, v) in attrs {
+        if (k == "fill" && paint.contains(" fill="))
+            || (k == "stroke" && paint.contains(" stroke="))
         {
             continue;
         }
-        let escaped = value
+        let escaped = v
             .replace('&', "&amp;")
             .replace('"', "&quot;")
             .replace('<', "&lt;");
-        let _ = write!(svg, " {name}=\"{escaped}\"");
+        let _ = write!(svg, " {k}=\"{escaped}\"");
     }
     let _ = write!(svg, "{paint}/>");
 }
@@ -159,57 +139,48 @@ pub(super) fn draw(
         || !pixel_scale.is_finite()
         || points <= 0.
         || pixel_scale <= 0.
-        || !pixels.is_finite()
         || !(1. ..=4096.).contains(&pixels)
         || color.iter().any(|c| !c.is_finite())
     {
         return None;
     }
     let side = pixels.round() as i32;
-    let base = name.strip_suffix(".fill").unwrap_or(name);
-    let key = symbol_name(base);
+    let key = symbol_name(name.strip_suffix(".fill").unwrap_or(name));
     let nodes = ASSETS
         .symbols
         .get(key)
         .or_else(|| ASSETS.symbols.get("exclamationmark.circle"))?;
-    let [r, g, b, a] = color.map(|c| c.clamp(0., 1.));
     let stroke = match weight {
-        0..=300 => 1.6,
+        0..=300 => 1.6_f32,
         301..=400 => 1.9,
         401..=500 => 2.1,
         501..=600 => 2.3,
         _ => 2.5,
-    };
-    let stroke = f32::max(stroke, 1.1 * 24. / pixels);
+    }
+    .max(1.1 * 24. / pixels);
     let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" color=\"white\"><g>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" color=\"white\"><g>"
     );
     match fill(key, name.ends_with(".fill")) {
-        Fill::Outline => {
-            for part in nodes {
-                node(&mut svg, part, "");
-            }
-        }
+        Fill::Outline => nodes.iter().for_each(|n| write_node(&mut svg, n, "")),
         Fill::Solid(indices) => {
-            for (index, part) in nodes.iter().enumerate() {
-                node(
-                    &mut svg,
-                    part,
-                    if indices.is_empty() || indices.contains(&index) {
-                        " fill=\"currentColor\""
-                    } else {
-                        ""
-                    },
-                );
+            for (i, n) in nodes.iter().enumerate() {
+                let paint = if indices.is_empty() || indices.contains(&i) {
+                    " fill=\"currentColor\""
+                } else {
+                    ""
+                };
+                write_node(&mut svg, n, paint);
             }
         }
         Fill::Knockout(solid) => {
             svg.push_str("<mask id=\"holes\" maskUnits=\"userSpaceOnUse\" x=\"-4\" y=\"-4\" width=\"32\" height=\"32\"><rect x=\"-4\" y=\"-4\" width=\"32\" height=\"32\" fill=\"white\" stroke=\"none\"/>");
-            for (_, part) in nodes.iter().enumerate().filter(|(i, _)| *i != solid) {
-                node(&mut svg, part, " fill=\"none\" stroke=\"black\"");
+            for (i, n) in nodes.iter().enumerate().filter(|(i, _)| *i != solid) {
+                let _ = i;
+                write_node(&mut svg, n, " fill=\"none\" stroke=\"black\"");
             }
             svg.push_str("</mask><g mask=\"url(#holes)\">");
-            node(&mut svg, nodes.get(solid)?, " fill=\"currentColor\"");
+            write_node(&mut svg, nodes.get(solid)?, " fill=\"currentColor\"");
             svg.push_str("</g>");
         }
     }
@@ -223,15 +194,16 @@ pub(super) fn draw(
         .ok()?;
     // Rasterize coverage first, then apply one ink colour in straight alpha. This avoids quantization from
     // premultiplying translucent coloured strokes and unpremultiplying tiny edge alphas in the SVG renderer.
+    let [r, g, b, a] = color.map(|c| c.clamp(0., 1.));
     let ink = [b, g, r].map(|c| (c * 255.).round() as u8);
     let mut bgra = image.as_bytes(0)?.to_owned();
     for pixel in bgra.as_chunks_mut::<4>().0 {
         let alpha = (f32::from(pixel[3]) * a).round() as u8;
-        if alpha == 0 {
-            *pixel = [0; 4];
+        *pixel = if alpha == 0 {
+            [0; 4]
         } else {
-            *pixel = [ink[0], ink[1], ink[2], alpha];
-        }
+            [ink[0], ink[1], ink[2], alpha]
+        };
     }
     Some(SymbolPixels {
         width: side as u32,

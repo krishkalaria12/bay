@@ -23,7 +23,10 @@ pub mod palette;
 pub mod text_input;
 pub mod tokens;
 mod tooltip;
+pub mod ui;
 mod virtual_list;
+
+pub use ui::{centered, h_gap, h_stack, icon_box, spacer, txt, v_gap, v_stack};
 
 pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
 pub use browser::{NoPreview, layout, space_glyph};

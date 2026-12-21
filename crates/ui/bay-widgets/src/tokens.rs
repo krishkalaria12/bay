@@ -113,3 +113,150 @@ pub const fn key_spec(mac: &'static str, desktop: &'static str) -> &'static str 
         desktop
     }
 }
+
+/// Builds a `KeyBinding`, expanding `"primary-"` (`"cmd-"`/`"ctrl-"`) and `"word-"` (`"alt-"`/`"ctrl-"`).
+pub fn key_binding(
+    spec: &'static str,
+    action: impl gpui::Action,
+    context: Option<&str>,
+    macos: bool,
+) -> gpui::KeyBinding {
+    let resolved: &'static str = if spec.contains("primary-") || spec.contains("word-") {
+        static CACHE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<(&'static str, bool), &'static str>>,
+        > = std::sync::OnceLock::new();
+        let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+        cache.entry((spec, macos)).or_insert_with(|| {
+            let expanded = spec
+                .replace("primary-", if macos { "cmd-" } else { "ctrl-" })
+                .replace("word-", if macos { "alt-" } else { "ctrl-" });
+            Box::leak(expanded.into_boxed_str())
+        })
+    } else {
+        spec
+    };
+    gpui::KeyBinding::new(resolved, action, context)
+}
+
+#[doc(hidden)]
+#[inline]
+pub fn new_key_bindings() -> Vec<gpui::KeyBinding> {
+    Vec::new()
+}
+
+/// Builds `Vec<gpui::KeyBinding>` from concise specs, expanding `"primary-"` to `"cmd-"` on macOS
+/// and `"ctrl-"` on Windows/Linux.
+///
+/// Forms:
+/// - `bay_key_bindings!([ ... ])` — current platform, global (`None`) context
+/// - `bay_key_bindings!(macos, [ ... ])` — explicit `macos: bool`, global (`None`) context
+/// - `bay_key_bindings!("Context": [ ... ])` — current platform, literal context
+/// - `bay_key_bindings!(macos, "Context": [ ... ])` — explicit `macos: bool`, literal context
+/// - `bay_key_bindings!(ctx_expr => [ ... ])` — current platform, `&str` expression context
+/// - `bay_key_bindings!(macos, ctx_expr => [ ... ])` — explicit `macos: bool`, `&str` expression context
+///
+/// Entries inside `[ ... ]`:
+/// - `"key" => Action` or `"k1" | "k2" => Action` (expands `"primary-"` per platform)
+/// - `mac "key" => Action` (macOS only)
+/// - `desktop "key" => Action` (Windows/Linux only)
+/// - `context("Other") { ... }` (overrides the context for nested entries)
+#[macro_export]
+macro_rules! bay_key_bindings {
+    ([ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build cfg!(target_os = "macos"), ::core::option::Option::<&str>::None, $($body)*)
+    };
+    ($ctx:literal : [ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build cfg!(target_os = "macos"), ::core::option::Option::Some($ctx), $($body)*)
+    };
+    ($ctx:expr => [ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build cfg!(target_os = "macos"), ::core::option::Option::Some($ctx), $($body)*)
+    };
+    ($macos:expr, [ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build $macos, ::core::option::Option::<&str>::None, $($body)*)
+    };
+    ($macos:expr, $ctx:literal : [ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build $macos, ::core::option::Option::Some($ctx), $($body)*)
+    };
+    ($macos:expr, $ctx:expr => [ $($body:tt)* ]) => {
+        $crate::bay_key_bindings!(@build $macos, ::core::option::Option::Some($ctx), $($body)*)
+    };
+
+    (@build $macos:expr, $ctx:expr, $($body:tt)*) => {{
+        let __macos: bool = $macos;
+        let __ctx: ::core::option::Option<&str> = $ctx;
+        let mut __keys = $crate::tokens::new_key_bindings();
+        $crate::bay_key_bindings!(@push __keys, __macos, __ctx; $($body)*);
+        __keys
+    }};
+
+    (@push $keys:ident, $macos:ident, $ctx:ident;) => {};
+
+    (@push $keys:ident, $macos:ident, $ctx:ident; context($sub:expr) { $($inner:tt)* } $(, $($rest:tt)*)?) => {{
+        let __sub: ::core::option::Option<&str> = ::core::option::Option::Some($sub);
+        $crate::bay_key_bindings!(@push $keys, $macos, __sub; $($inner)*);
+        $crate::bay_key_bindings!(@push $keys, $macos, $ctx; $($($rest)*)?);
+    }};
+
+    (@push $keys:ident, $macos:ident, $ctx:ident; mac $($spec:literal)|+ => $action:expr $(, $($rest:tt)*)?) => {
+        if $macos {
+            $(
+                $keys.push($crate::tokens::key_binding($spec, $action, $ctx, true));
+            )+
+        }
+        $crate::bay_key_bindings!(@push $keys, $macos, $ctx; $($($rest)*)?);
+    };
+
+    (@push $keys:ident, $macos:ident, $ctx:ident; desktop $($spec:literal)|+ => $action:expr $(, $($rest:tt)*)?) => {
+        if !$macos {
+            $(
+                $keys.push($crate::tokens::key_binding($spec, $action, $ctx, false));
+            )+
+        }
+        $crate::bay_key_bindings!(@push $keys, $macos, $ctx; $($($rest)*)?);
+    };
+
+    (@push $keys:ident, $macos:ident, $ctx:ident; $($spec:literal)|+ => $action:expr $(, $($rest:tt)*)?) => {
+        $(
+            $keys.push($crate::tokens::key_binding($spec, $action, $ctx, $macos));
+        )+
+        $crate::bay_key_bindings!(@push $keys, $macos, $ctx; $($($rest)*)?);
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    gpui::actions!(key_binding_test, [Copy, Redo, Submit, MacOnly, DesktopOnly]);
+
+    #[test]
+    fn bay_key_bindings_expands_primary_and_platform_guards() {
+        let mac = crate::bay_key_bindings!(true, "Test": [
+            context("Sub") {
+                "primary-enter" => Submit,
+            },
+            "primary-c" => Copy,
+            "shift-primary-z" => Redo,
+            mac "cmd-k" => MacOnly,
+            desktop "ctrl-y" => DesktopOnly,
+        ]);
+        let win = crate::bay_key_bindings!(false, "Test": [
+            context("Sub") {
+                "primary-enter" => Submit,
+            },
+            "primary-c" => Copy,
+            "shift-primary-z" => Redo,
+            mac "cmd-k" => MacOnly,
+            desktop "ctrl-y" => DesktopOnly,
+        ]);
+        let key = |b: &gpui::KeyBinding| b.keystrokes()[0].unparse(gpui::OperatingSystem::Mac);
+        assert_eq!(mac.len(), 4);
+        assert_eq!(key(&mac[0]), "cmd-enter");
+        assert_eq!(key(&mac[1]), "cmd-c");
+        assert_eq!(key(&mac[2]), "cmd-shift-z");
+        assert_eq!(key(&mac[3]), "cmd-k");
+        assert_eq!(win.len(), 4);
+        assert_eq!(key(&win[0]), "ctrl-enter");
+        assert_eq!(key(&win[1]), "ctrl-c");
+        assert_eq!(key(&win[2]), "ctrl-shift-z");
+        assert_eq!(key(&win[3]), "ctrl-y");
+    }
+}
