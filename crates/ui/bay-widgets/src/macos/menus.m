@@ -52,7 +52,7 @@ static NSImage *Emoji(NSString *emoji) {
                  }];
 }
 
-// A swatch or emoji tells items apart, so it stays shown: macOS 27 hides menu images unless an item asks
+// A favicon, swatch or emoji tells items apart, so it stays shown: macOS 27 hides menu images unless an item asks
 // (preferredImageVisibility, which older SDKs lack).
 static void KeepImageVisible(NSMenuItem *item) {
   if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")])
@@ -97,12 +97,15 @@ static NSMenu *Build(NSArray *items, BayMenuChoice *target) {
     entry.enabled = item[@"enabled"] ? [item[@"enabled"] boolValue] : YES;
     entry.state = [item[@"checked"] isEqual:@YES] ? NSControlStateValueOn : NSControlStateValueOff;
     NSURL *picture = [item[@"image"] isKindOfClass:NSString.class] ? [NSURL URLWithString:item[@"image"]] : nil;
-    NSData *pictureData = picture ? [NSData dataWithContentsOfURL:picture] : nil;
+    NSData *pictureData = [picture.scheme.lowercaseString isEqualToString:@"data"]
+                              ? [NSData dataWithContentsOfURL:picture]
+                              : nil;
     NSImage *pictureImage = pictureData ? [[NSImage alloc] initWithData:pictureData] : nil;
-    if (pictureImage) {
+    if (pictureImage && pictureImage.representations.count > 0) {
       // A favicon, at the menu's 16 points.
       pictureImage.size = NSMakeSize(16, 16);
       entry.image = pictureImage;
+      KeepImageVisible(entry);
     } else if ([item[@"symbol"] isKindOfClass:NSString.class]) {
       entry.image = [NSImage imageWithSystemSymbolName:item[@"symbol"] accessibilityDescription:nil];
     } else if ([item[@"emoji"] isKindOfClass:NSString.class]) {

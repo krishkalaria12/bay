@@ -56,6 +56,9 @@ pub enum Answer {
 /// A page's icon as the app shows it: Chrome's, decoded once.
 pub type Favicon = Arc<Image>;
 
+/// The cross-platform native menu payload limit per image data URL (`shell_ui_options.cc`).
+const MAX_MENU_IMAGE_BYTES: usize = 350_000;
+
 /// A favicon as a data URL, for a native menu's item.
 pub fn data_url(image: &Image) -> String {
     let kind = match image.format() {
@@ -68,6 +71,12 @@ pub fn data_url(image: &Image) -> String {
     };
     let data = base64::engine::general_purpose::STANDARD.encode(image.bytes());
     format!("data:image/{kind};base64,{data}")
+}
+
+/// A favicon data URL bounded for native popup menus on every desktop host.
+pub fn menu_image_url(image: &Image) -> Option<String> {
+    let url = data_url(image);
+    (url.len() <= MAX_MENU_IMAGE_BYTES).then_some(url)
 }
 
 pub struct EngineLink {
@@ -617,6 +626,16 @@ impl EngineLink {
         for icon in self.let_go.drain(..) {
             icon.remove_asset(cx);
         }
+    }
+
+    /// Whether a favicon request for this page or icon URL is still waiting on the engine.
+    pub fn has_pending_favicon(&self, profile: &str, page: &str, icon: Option<&str>) -> bool {
+        icon.is_some_and(|u| {
+            !u.is_empty() && self.asking.contains(&(profile.to_owned(), u.to_owned()))
+        }) || (!page.is_empty()
+            && self
+                .asking
+                .contains(&(profile.to_owned(), page_key(page).to_owned())))
     }
 
     /// Icons wait for the next batch.

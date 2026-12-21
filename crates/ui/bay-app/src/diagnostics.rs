@@ -80,9 +80,12 @@ pub fn launch() -> Value {
     STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows}))
 }
 pub fn hit(field: &'static str) {
+    add(field, 1);
+}
+pub fn add(field: &'static str, count: u64) {
     STATE.with_borrow_mut(|s| {
         if s.epoch.is_some() {
-            s.counts.hit(field);
+            s.counts.add(field, count);
         }
     });
 }
