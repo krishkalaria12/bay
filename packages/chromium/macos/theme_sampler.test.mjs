@@ -4,6 +4,7 @@
 //   node --test packages/chromium/macos/theme_sampler.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,19 +52,40 @@ before(async () => {
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
+  let stderr = "";
+  chrome.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-4096);
+  });
+  await once(chrome, "spawn");
   const portFile = join(dir, "profile", "DevToolsActivePort");
 
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-  port = Number(readFileSync(portFile, "utf8").split("\n")[0]);
+  // A cold CI runner can take more than ten seconds to start Chrome.
+  const deadline = performance.now() + 60_000;
+  while (performance.now() < deadline) {
+    if (chrome.exitCode !== null || chrome.signalCode !== null) {
+      throw new Error(`Chrome exited before DevTools was ready (${chrome.signalCode ?? chrome.exitCode})\n${stderr}`);
+    }
+    if (existsSync(portFile)) {
+      const [number, endpoint] = readFileSync(portFile, "utf8").split("\n");
+      if (endpoint && Number(number) > 0) {
+        port = Number(number);
+        return;
+      }
+    }
+    await sleep(100);
+  }
+  throw new Error(`Timed out after 60s waiting for Chrome DevTools\n${stderr}`);
 });
 
 after(async () => {
-  if (chrome && chrome.exitCode === null) {
-    const exited = new Promise((resolve) => chrome.once("exit", resolve));
+  if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = once(chrome, "exit");
+    const forceKill = setTimeout(() => chrome.kill("SIGKILL"), 5000);
     chrome.kill();
     await exited;
+    clearTimeout(forceKill);
   }
 
   if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
