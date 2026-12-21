@@ -373,19 +373,14 @@ fn header_tools(
         (live, has_page, tab, history)
     };
     let top = LIGHTS_Y - BUTTON / 2.;
-    let room = crate::platform::caption::room();
-    // On the right, macOS centres the traffic lights in this header (window.rs's lights), so the toggle clears them
-    // as it does on the left; other desktops keep their caption buttons at the window's own edges.
-    let leading = if right && cfg!(target_os = "macos") {
+    // macOS draws its traffic lights inside this header (window.rs's lights), so the toggle clears them;
+    // Windows and Linux place window buttons in their own top caption strip above any same-side sidebar.
+    let leading = if cfg!(target_os = "macos") {
         crate::platform::caption::LIGHTS_WIDTH + 27.
-    } else if right {
-        EDGE + BUTTON / 2.
-    } else if room.left > 0. {
-        room.left + 27.
     } else {
         EDGE + BUTTON / 2.
     };
-    let trailing_room = if right { room.right } else { 0. };
+    let trailing_room = 0.;
     let toggle_x = leading;
     let nav_width = 3. * BUTTON + 2. * NAV_GAP;
     let mut out = Vec::new();

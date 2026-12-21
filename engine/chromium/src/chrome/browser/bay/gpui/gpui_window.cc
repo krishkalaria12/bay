@@ -820,6 +820,15 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
   RemoveMenuBar();
   menu_generation_ = generation;
   auto weak = weak_factory_.GetWeakPtr();
+  // On Windows, keep the classic menu bar hidden until Alt / F10 / mnemonic
+  // activation so GPUI owns y = 0 and the caption controls sit at the window's
+  // top-right corner (matching Arc for Windows and Zen Browser).
+  const bool auto_hide =
+#if BUILDFLAG(IS_WIN)
+      true;
+#else
+      false;
+#endif
   menu_bar_ = widget_->GetClientContentsView()->AddChildView(
       std::make_unique<NativeMenuBar>(
           items,
@@ -838,6 +847,16 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
               [](base::WeakPtr<HostWindow> self) {
                 if (self)
                   self->FlushPendingMenuBar();
+              },
+              weak),
+          auto_hide,
+          base::BindRepeating(
+              [](base::WeakPtr<HostWindow> self) {
+                if (!self || self->detached_)
+                  return;
+                self->LayoutContent();
+                self->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE |
+                             NNCORE_GPUI_WINDOW_EVENT_FRAME);
               },
               weak)));
   menu_bar_->SetFullscreen(widget_->IsFullscreen());
