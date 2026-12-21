@@ -105,8 +105,11 @@ NSDictionary *Strip(NNCoreWindowController *controller, NNCoreProfile *profile) 
   const bool reportsGroups = ReportsGroups();
   NSDictionary *groupState = reportsGroups ? Groups()[@(strip)] : nil;
   NSDictionary *tabGroups = groupState[@"tabs"];
-  for (NSUInteger i = 0; i < live.count; i++) {
-    NNCoreTab *tab = live[i];
+  NSUInteger index = 0;
+  for (NNCoreTab *tab in live) {
+    // Closed by the app, still in Chrome's strip until its teardown runs.
+    if (nncore_host::IsClosingTab(tab)) continue;
+    const NSUInteger i = index++;
     NSString *key = [NNCoreTabs viewForTab:tab].transferKey;
     NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithCapacity:reportsGroups ? 6 : 5];
     entry[@"key"] = key.length ? key : NSNull.null;
