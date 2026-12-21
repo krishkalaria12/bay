@@ -378,6 +378,11 @@ impl Blocker {
         self.modifiers.has_response_rules()
     }
 
+    /// Whether a canonical lowercase request host suppresses Set-Cookie.
+    pub fn discards_response_cookies(&self, host: &str) -> bool {
+        self.modifiers.discards_response_cookies(host)
+    }
+
     /// Whether a response body can be rewritten: `$replace` or HTML `##^` filtering.
     pub fn has_body_modifiers(&self) -> bool {
         self.modifiers.has_body_rules()
@@ -1090,6 +1095,37 @@ mod tests {
             let allowed = blocker.match_request(url, "https://site.example/", "script", "GET");
             assert!(!allowed.blocked);
             assert!(allowed.redirect.is_none());
+        }
+    }
+
+    #[test]
+    fn cookie_gate_agrees_with_response_rules() {
+        let blocker = Blocker::new(
+            "example.com,~skip.example.com##^responseheader(refresh,Set-Cookie)\n\
+             allow.example.com#@#^responseheader(set-cookie)\n\
+             example.com#@#^responseheader(refresh)\n\
+             safe.org##^responseheader(location)\n\
+             @@||safe.org^$script\n",
+        );
+        for (host, expected) in [
+            ("example.com", true),
+            ("sub.example.com", true),
+            ("notexample.com", false),
+            ("skip.example.com", false),
+            ("sub.allow.example.com", false),
+            ("safe.org", false),
+        ] {
+            let url = format!("https://{host}/");
+            assert_eq!(blocker.discards_response_cookies(host), expected, "{host}");
+            assert_eq!(
+                blocker
+                    .response(&url, &url, "script", "GET", None, &[])
+                    .removed_headers
+                    .iter()
+                    .any(|name| name == "set-cookie"),
+                expected,
+                "{host}"
+            );
         }
     }
 

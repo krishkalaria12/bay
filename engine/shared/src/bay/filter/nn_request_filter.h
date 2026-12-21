@@ -80,6 +80,10 @@ using ContentSecurityPolicySource = char* (*)(const char* url,
                                               const char* type);
 void SetContentSecurityPolicySource(ContentSecurityPolicySource source);
 
+// Whether the current host needs the trusted header client for Set-Cookie removal.
+using ResponseCookieGate = bool (*)(const char* host, const char* top);
+void SetResponseCookieGate(ResponseCookieGate gate);
+
 // The response rules for a request ($header, $ipaddress, $permissions, ##^responseheader). `headers_json` is
 // [["Name","value"], ...]; `ip` is the remote address or null. Returns malloc-allocated JSON
 // {"blocked": bool, "redirect": data URL answered in a blocked response's place, "add": [[name, value]],

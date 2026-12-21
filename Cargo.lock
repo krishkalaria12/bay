@@ -787,6 +787,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "bay-adblock",
  "bay-calendar",
  "bay-capture",
  "bay-command-bar",

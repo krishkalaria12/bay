@@ -124,6 +124,8 @@ void PublishLive() {
   live->enabled = [settings[@"enabled"] boolValue];
   for (NSString *host in settings[@"allowed"]) live->allowed.emplace_back(host.UTF8String);
   for (NSString *host in settings[@"pages"]) live->pages.emplace_back(host.UTF8String);
+  if ([NNCoreEngine respondsToSelector:@selector(setResponseCookieGate:)])
+    [NNCoreEngine setResponseCookieGate:bay_blocker::DiscardsResponseCookies];
   // Only engines with response rules need every response's headers marshalled to the host.
   if ([NNCoreEngine respondsToSelector:@selector(setResponseFilter:)])
     [NNCoreEngine setResponseFilter:live->enabled && live->engine && bay_blocker_has_response_modifiers(live->engine->blocker())

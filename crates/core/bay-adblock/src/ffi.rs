@@ -317,6 +317,22 @@ pub unsafe extern "C" fn bay_blocker_has_response_modifiers(blocker: *const Bloc
     unsafe { (*blocker).has_response_modifiers() }
 }
 
+/// Checks a canonical lowercase hostname before the network loader starts.
+///
+/// # Safety
+/// `blocker` must be live and `host` a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_discards_response_cookies(
+    blocker: *const Blocker,
+    host: *const c_char,
+) -> bool {
+    let host = unsafe { CStr::from_ptr(host) }.to_bytes();
+    let discard = std::str::from_utf8(host)
+        .is_ok_and(|host| unsafe { (*blocker).discards_response_cookies(host) });
+    crate::cookie_metrics::record(discard);
+    discard
+}
+
 /// Applies response rules. `headers_json` is `[["Name","value"], ...]`; `ip` is the remote address or null. Returns
 /// `{"blocked": bool, "add": [[name, value]], "remove": [name]}` as JSON, or null when nothing applies. Free with
 /// `bay_string_free`.

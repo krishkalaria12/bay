@@ -101,6 +101,7 @@ chromium win,linux chromium-bay-gpui-window.patch
 # GPUI's composition host asks for the shared GPU context. With no usable GPU, Chrome switches to software
 # compositing while that context is being made; stop then rather than trip Chrome's check.
 chromium win,linux chromium-gpu-compositing-fallback.patch
+chromium all chromium-per-hop-header-client.patch
 chromium all chromium-injected-author-sheet-order.patch
 
 chromium all chromium-devtools-control-token.patch

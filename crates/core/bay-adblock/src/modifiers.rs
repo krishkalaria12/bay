@@ -835,6 +835,24 @@ impl Modifiers {
         !self.spec.response_headers.is_empty() || !self.index.responses.is_empty()
     }
 
+    /// Match just the host rule before the request starts. No request parsing, header
+    /// lists or network-rule matching on the common (uncovered) path.
+    pub fn discards_response_cookies(&self, host: &str) -> bool {
+        let mut discard = false;
+        for rule in &self.spec.response_headers {
+            if (rule.names.iter().any(|name| name == "set-cookie")
+                || (rule.exception && rule.names.is_empty()))
+                && domain_list_matches(&rule.domains, host)
+            {
+                if rule.exception {
+                    return false;
+                }
+                discard = true;
+            }
+        }
+        discard
+    }
+
     /// The resources `$redirect=` names on rules with a response condition.
     pub fn stand_ins(&self) -> impl Iterator<Item = &str> {
         self.rules
@@ -2155,7 +2173,10 @@ fn domain_matches(domain: &str, host: &str) -> bool {
             .build()
             .is_ok_and(|re| re.is_match(host));
     }
-    host == domain || host.ends_with(&format!(".{domain}"))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// A hostname less its public suffix, which `example.*` in a list names: `www.example` for `www.example.co.uk`.
