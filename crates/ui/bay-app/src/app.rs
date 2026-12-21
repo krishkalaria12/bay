@@ -2042,14 +2042,8 @@ impl Shell {
                 {
                     live.page.set_muted(true);
                 }
-                match &event {
-                    PageEvent::Discarded { .. } => {
-                        self.lifecycle.discarded.insert(tab_id.clone());
-                    }
-                    PageEvent::Ready { .. } => {
-                        self.lifecycle.discarded.remove(&tab_id);
-                    }
-                    _ => {}
+                if !self.lifecycle.accept_page_event(&tab_id, &event) {
+                    return;
                 }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"

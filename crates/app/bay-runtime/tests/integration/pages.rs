@@ -127,6 +127,47 @@ fn forbidden_recovery_tracks_only_the_current_chromium_document() {
 }
 
 #[test]
+fn a_discarded_tab_keeps_its_icon_through_restore_without_loading() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.example/");
+    b.new_tab(
+        &w,
+        NewTab {
+            url: Some("https://b.example/".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    let mut life = bay_runtime::lifecycle::Lifecycle::default();
+    let icon = "https://a.example/icon.png";
+    for report in [
+        PageEvent::Favicon(icon.into()),
+        PageEvent::Discarded {
+            url: b.tabs[&tab].url.clone(),
+        },
+        PageEvent::Favicon(String::new()),
+    ] {
+        if life.accept_page_event(&tab, &report) {
+            pages.apply(&mut b, &tab, report, false);
+        }
+    }
+    assert!(life.discarded.contains(&tab));
+    assert_eq!(b.tabs[&tab].favicon.as_deref(), Some(icon));
+    assert!(pages.plan(&b, false, &|_| true).is_empty());
+
+    let mut restored = browser();
+    let session = b.to_session_json().unwrap();
+    restored.hydrate(serde_json::from_str(&session).unwrap(), true);
+    assert_eq!(restored.tabs[&tab].favicon.as_deref(), Some(icon));
+    assert!(!restored.tabs[&tab].wants_page());
+
+    assert!(life.accept_page_event(&tab, &event("ready", json!({}))));
+    assert!(life.accept_page_event(&tab, &PageEvent::Favicon(String::new())));
+}
+
+#[test]
 fn favicons_follow_the_current_document_and_accept_removal_reports() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.example/");
