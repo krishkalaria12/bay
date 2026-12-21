@@ -38,6 +38,9 @@ impl CommandBarHost for ShellHost {
             _ => crate::diagnostics::hit("command_bar_rank_low"),
         }
     }
+    fn new_tab_panel_switched(&self) {
+        crate::diagnostics::hit("command_bar_new_tab_switches");
+    }
     fn history_search_opened(&self) {
         crate::diagnostics::hit("command_bar_history_searches_opened");
     }

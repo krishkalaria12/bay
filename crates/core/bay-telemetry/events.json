@@ -34,7 +34,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs, spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -60,6 +60,7 @@
         "command_bar_chosen_page": "number",
         "command_bar_chosen_history": "number",
         "command_bar_chosen_tab": "number",
+        "command_bar_new_tab_switches": "number",
         "command_bar_chosen_archived": "number",
         "command_bar_chosen_bookmark": "number",
         "command_bar_chosen_past_search": "number",
