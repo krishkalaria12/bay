@@ -44,6 +44,7 @@ pub fn bind_keys(cx: &mut App) {
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
+    layout_timing: bay_widgets::frames::LayoutTiming,
     _closed: gpui::Subscription,
     _observing: gpui::Subscription,
     pub host: Host,
@@ -315,7 +316,7 @@ impl SettingsWindow {
     }
 
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        host.observe_settings_frames(window, cx);
+        let layout_timing = host.observe_settings_frames(window, cx);
         cx.on_release(|view, cx| {
             view.host.clone().closing(view, cx);
         })
@@ -388,6 +389,7 @@ impl SettingsWindow {
             }
         });
         Self {
+            layout_timing,
             _closed: closed,
             _observing: observing,
             host,
@@ -1094,6 +1096,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut timing = self.layout_timing.begin();
         let pane_key = format!("{}:{:?}", self.nav.pane, self.nav.space_id);
         if self.rendered_pane != pane_key {
             self.space_reorder.cancel_on_exit(bay_widgets::clock::now());
@@ -1174,7 +1177,7 @@ impl Render for SettingsWindow {
         );
         self.ask_engine(cx);
         let data_sheet = panes::data::sheet(self, &theme, cx);
-        let body = panes::pane(self, &theme, cx);
+        let body = timing.content(|| panes::pane(self, &theme, cx));
         controls::style_fields(&theme, cx);
         let drag_listeners = panes::space_drag_events(self, window, cx);
         let sheet = self.engine_sheet_view(&theme, cx);
@@ -1261,7 +1264,7 @@ impl Render for SettingsWindow {
                 panes::sheet_key(this, e, window, cx)
             }))
             .children(drag_listeners)
-            .child(self.sidebar(&theme, cx))
+            .child(timing.sidebar(|| self.sidebar(&theme, cx)))
             .child(
                 div()
                     .flex_1()

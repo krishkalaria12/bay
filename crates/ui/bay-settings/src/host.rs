@@ -41,8 +41,12 @@ pub trait SettingsHost: bay_host::AppHost {
     fn delete_space(&self, space: &str, cx: &mut App);
     /// The app's dialog over Settings, while one is asking.
     fn dialog(&self, cx: &mut App) -> Option<AnyView>;
+    fn observe_settings_frames(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bay_widgets::frames::LayoutTiming;
     /// The Settings window closed: what asked over it is answered as cancelled.
-    fn observe_settings_frames(&self, window: &Window, cx: &App);
     fn window_closed(&self, cx: &mut App);
     /// The space icon picker; `chosen` gets each icon picked.
     fn icon_picker(

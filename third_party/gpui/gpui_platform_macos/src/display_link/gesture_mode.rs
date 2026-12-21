@@ -48,7 +48,7 @@ pub enum GestureTransition {
     Stay,
 }
 
-/// Decides when to request a frame during a horizontal trackpad gesture.
+/// Decides when to request a frame during a trackpad scroll gesture.
 ///
 /// A gesture that dirties the window enters gesture mode. While in it the
 /// window requests drawables as events dirty it, at most once per
@@ -91,6 +91,7 @@ impl GesturePresenter {
                     self.last_event = now;
                     self.last_present = None;
                     self.last_commit = None;
+                    self.clock = VsyncClock::default();
                     GestureTransition::Enter
                 } else {
                     GestureTransition::Stay
@@ -183,4 +184,22 @@ fn a_settling_gesture_keeps_its_frame_source_until_idle_or_the_limit() {
     assert_eq!(presenter.tick(1.36, true), GestureTransition::Exit);
     presenter.after_event(2., GesturePhase::Moving, true);
     assert_eq!(presenter.tick(2.11, true), GestureTransition::Exit);
+}
+
+#[test]
+fn a_new_gesture_starts_without_the_previous_display_clock() {
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(0., GesturePhase::Moving, true);
+    presenter.observe_display(0.005, 0.016);
+    presenter.abandon();
+
+    assert_eq!(
+        presenter.after_event(1., GesturePhase::Moving, true),
+        GestureTransition::Enter
+    );
+    assert!(presenter.may_present(1., 0.016));
+    presenter.presented(1., 1.002);
+    assert!(!presenter.may_present(1.008, 0.016));
+    assert_eq!(presenter.next_present_at(1.008, 0.016), 1.016);
+    assert!(presenter.may_present(1.016, 0.016));
 }

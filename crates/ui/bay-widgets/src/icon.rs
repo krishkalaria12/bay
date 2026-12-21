@@ -1,5 +1,5 @@
 //! `Icon`: a symbol by the name the app uses today (SF Symbols' names; decision D16). On macOS the system draws it, at
-//! the size, weight and colour asked, cached as an image; Windows and Linux rasterize the bundled Lucide vectors.
+//! the requested size and weight, cached as an alpha mask; Windows and Linux rasterize the bundled Lucide vectors.
 //! Unmapped saved names use Lucide's warning icon without changing the identifier.
 
 use std::cell::RefCell;
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, img, px,
+    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, px,
 };
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -108,7 +108,7 @@ pub fn draw_symbol(
     lucide::draw(name, points, weight, pixel_scale, color)
 }
 
-type StyleKey = (u32, u16, [u8; 4]);
+type StyleKey = (u32, u16);
 type StyleImages = HashMap<StyleKey, Option<Arc<RenderImage>>>;
 
 thread_local! {
@@ -118,13 +118,10 @@ thread_local! {
 /// Symbols are drawn at twice their size and shown at it, sharp on a Retina display.
 const PIXEL_SCALE: f32 = 2.0;
 
-fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<RenderImage>> {
-    let rgba = [color.r, color.g, color.b, color.a];
-    let style_key: StyleKey = (
-        (points * 100.0) as u32,
-        weight,
-        rgba.map(|c| (c * 255.0).round() as u8),
-    );
+// Tint at paint time. A Space transition may use a different colour on every
+// frame, but the symbol coverage only depends on size and weight.
+fn image(name: &str, points: f32, weight: u16) -> Option<Arc<RenderImage>> {
+    let style_key = ((points * 100.0) as u32, weight);
     if let Some(cached) = IMAGES.with(|c| {
         c.borrow()
             .get(name)
@@ -133,7 +130,7 @@ fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<Render
     }) {
         return cached;
     }
-    let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, rgba).and_then(|p| {
+    let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]).and_then(|p| {
         let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
         Some(Arc::new(RenderImage::new(smallvec::smallvec![
             image::Frame::new(buffer)
@@ -246,51 +243,46 @@ impl RenderOnce for Icon {
             .flex()
             .items_center()
             .justify_center();
-        let raster_color = if self.spinning || self.rotation != 0. {
-            gpui::white().into()
-        } else {
-            self.color
-        };
-        match image(self.name.as_str(), self.size, self.weight, raster_color) {
+        match image(self.name.as_str(), self.size, self.weight) {
             Some(symbol) => {
                 // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point. A symbol's image is
                 // usually larger than its point size; it stays whole, centred on the frame (SymbolView's scaleNone).
                 let pixels = symbol.size(0);
                 let width = px(pixels.width.0 as f32 / PIXEL_SCALE);
                 let height = px(pixels.height.0 as f32 / PIXEL_SCALE);
-                if self.spinning || self.rotation != 0. {
-                    let pose = gpui::Transformation::rotate(gpui::radians(self.rotation));
-                    let animation = if self.spinning {
-                        gpui::TimedTransformation::rotation(self.spin_duration, pose)
-                    } else {
-                        gpui::TimedTransformation::new(std::time::Duration::ZERO)
-                            .from(pose)
-                            .to(pose)
-                    };
-                    let tint = self.color.into();
-                    frame.child(
-                        gpui::canvas(
-                            |bounds, _, _| bounds,
-                            move |_, bounds, window, cx| {
+                let tint = self.color.into();
+                frame.child(
+                    gpui::canvas(
+                        |bounds, _, _| bounds,
+                        move |_, bounds, window, cx| {
+                            if self.spinning || self.rotation != 0. {
+                                let pose =
+                                    gpui::Transformation::rotate(gpui::radians(self.rotation));
+                                let animation = if self.spinning {
+                                    gpui::TimedTransformation::rotation(self.spin_duration, pose)
+                                } else {
+                                    gpui::TimedTransformation::new(std::time::Duration::ZERO)
+                                        .from(pose)
+                                        .to(pose)
+                                };
                                 let _ = window.paint_animated_image_mask(
-                                    bounds,
-                                    symbol.clone(),
-                                    0,
-                                    animation,
-                                    tint,
-                                    cx,
+                                    bounds, symbol, 0, animation, tint, cx,
                                 );
-                            },
-                        )
-                        .flex_none()
-                        .w(width)
-                        .h(height),
+                            } else {
+                                let _ = window.paint_image_mask(
+                                    bounds,
+                                    symbol,
+                                    0,
+                                    Default::default(),
+                                    tint,
+                                );
+                            }
+                        },
                     )
-                } else {
-                    // At its own size even when it's wider or taller than the frame: shrunk to the frame, a
-                    // symbol drew at about four fifths of its point size.
-                    frame.child(img(symbol).flex_none().w(width).h(height))
-                }
+                    .flex_none()
+                    .w(width)
+                    .h(height),
+                )
             }
             None => frame,
         }

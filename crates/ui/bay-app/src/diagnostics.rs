@@ -114,9 +114,16 @@ pub fn omnibox(start: bool) {
 }
 /// GPUI reports a frame after it is submitted to the platform. A draw
 /// superseded before submission has no callback, so track it at render entry.
-pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(String, bool)>) {
+pub fn observe_frames(
+    window: &gpui::Window,
+    cx: &gpui::App,
+    browser: Option<(String, bool)>,
+) -> bay_widgets::frames::LayoutTiming {
+    let layout = bay_widgets::frames::LayoutTiming::default();
+    let submitted = layout.clone();
     window
         .on_frame_presented(move |timing, _, cx| {
+            let render = submitted.take();
             let kind = match &browser {
                 None => "settings",
                 Some((_, true)) => "little",
@@ -147,7 +154,7 @@ pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(St
                     .target_presented_at
                     .is_some_and(|target| timing.submitted_at > target);
                 s.performance
-                    .frame(kind, duration.as_millis() as u64, stages, late);
+                    .frame(kind, duration.as_millis() as u64, stages, render, late);
                 if browser.is_some() {
                     for kind in [Journey::Switch, Journey::NewTab] {
                         s.performance.finish(kind, elapsed());
@@ -163,11 +170,24 @@ pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(St
                     s.performance.input(
                         sample.latency().as_millis() as u64,
                         sample.kind == gpui::InputLatencyKind::Magnify,
+                        [
+                            sample
+                                .received_time
+                                .saturating_duration_since(sample.event_time),
+                            sample
+                                .frame_start
+                                .saturating_duration_since(sample.received_time),
+                            sample
+                                .presented_time
+                                .saturating_duration_since(sample.frame_start),
+                        ]
+                        .map(|d| d.as_micros() as u64),
                     );
                 }
             });
         })
         .detach();
+    layout
 }
 pub fn replaced_frame() {
     STATE.with_borrow_mut(|s| {

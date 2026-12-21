@@ -332,7 +332,7 @@ const FALLBACK_REFRESH_INTERVAL: f64 = 1.0 / 60.0;
 // Resume display-link rendering before a slow pool request can stall the gesture.
 const DRAWABLE_REQUEST_TIMEOUT: f64 = 0.04;
 
-/// Frame requests during horizontal trackpad gestures. See [`GesturePresenter`].
+/// Frame requests during trackpad scroll gestures. See [`GesturePresenter`].
 #[derive(Default)]
 struct GestureFrames {
     presenter: RefCell<GesturePresenter>,
@@ -342,6 +342,7 @@ struct GestureFrames {
     /// Kept until completion, even if a resize or timeout cancelled this gesture.
     acquiring: Cell<Option<f64>>,
     old_timeout: Cell<Option<bool>>,
+    old_display_sync: Cell<Option<bool>>,
     refresh_interval: Cell<f64>,
     frame_started: Cell<f64>,
     /// When the current frame committed, for its presented handler.
@@ -352,6 +353,9 @@ struct GestureFrames {
 
 impl GestureFrames {
     fn observe_displayed_frames(&self) {
+        if self.old_display_sync.get().is_some() {
+            return;
+        }
         let displayed = std::mem::take(
             &mut *self
                 .displayed
@@ -438,6 +442,7 @@ impl MetalFrames {
         &self,
         renderer: &mut crate::renderer::Renderer,
         refresh_interval: f64,
+        windowed: bool,
     ) {
         self.replace(None);
         // The gesture supplies drawables too. Keep normal asynchronous
@@ -449,6 +454,13 @@ impl MetalFrames {
                     .old_timeout
                     .set(Some(layer.allowsNextDrawableTimeout()));
                 layer.setAllowsNextDrawableTimeout(true);
+                // The presenter already paces windowed gestures. Waiting for
+                // another vsync in Metal queues input behind older frames.
+                // Keep sync for fullscreen layers that may scan out directly.
+                if windowed {
+                    gesture.old_display_sync.set(Some(layer.displaySyncEnabled()));
+                    layer.setDisplaySyncEnabled(false);
+                }
             }
             let interval = if refresh_interval.is_finite() && refresh_interval > 0.0 {
                 refresh_interval
@@ -465,6 +477,9 @@ impl MetalFrames {
             gesture.presenter.borrow_mut().abandon();
             if let (Some(layer), Some(timeout)) = (renderer.layer(), gesture.old_timeout.take()) {
                 layer.setAllowsNextDrawableTimeout(timeout);
+                if let Some(sync) = gesture.old_display_sync.take() {
+                    layer.setDisplaySyncEnabled(sync);
+                }
             }
         }
         renderer.set_display_link_attached(false);
@@ -506,7 +521,11 @@ impl MetalFrames {
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(false);
             gesture.frame_started.set(now);
-            gesture.watch_display(drawable);
+            // Unsynced presentation times do not mark refresh boundaries.
+            // Use the presenter's refresh-interval timer for these frames.
+            if gesture.old_display_sync.get().is_none() {
+                gesture.watch_display(drawable);
+            }
         }
         if let Some(log) = &*self.latency_log.borrow() {
             let frame = FrameTimes {
