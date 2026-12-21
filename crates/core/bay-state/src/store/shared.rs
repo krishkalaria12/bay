@@ -2,8 +2,7 @@
 //! links, and a shared folder's links kept up to date. The links come in unloaded: opening a folder doesn't load
 //! every site. The share-link codec (@bay/core sharedCollection.ts, LZ-compressed JSON) is the sharing feature's.
 
-use super::groups::order_sections;
-use super::model::{TabList, is_incognito_space};
+use super::model::is_incognito_space;
 use super::{Browser, MAX_FOLDER_DEPTH, TabLive};
 use crate::model::{PinnedFolder, TabSnapshot};
 use crate::number::JsNumber;
@@ -55,18 +54,11 @@ impl Browser {
         let snapshot = TabSnapshot {
             url: url.to_owned(),
             title: title.to_owned(),
-            favicon: None,
-            pinned: false,
-            muted: false,
-            zoom: JsNumber(1.0),
             custom_title,
-            custom_icon: None,
             space_id: space_id.to_owned(),
             pinned_url: Some(Some(url.to_owned())),
             pinned_row: Some(true),
-            engine: None,
-            engine_pick: None,
-            extra: Default::default(),
+            ..Default::default()
         };
         let mut tab = self.make_tab(window_id, space_id, url, Some(&snapshot), false);
         tab.folder_id = Some(folder_id.to_owned());
@@ -91,13 +83,10 @@ impl Browser {
         let folder = PinnedFolder {
             id: id.clone(),
             parent_id: parent.map(str::to_owned),
-            before_id: None,
             space_id: space_id.to_owned(),
             name: title.to_owned(),
-            icon: None,
-            collapsed: false,
             created_at: JsNumber(self.now()),
-            extra: Default::default(),
+            ..Default::default()
         };
         self.pinned_folders.insert(id.clone(), folder);
         let entries: Vec<String> = children
@@ -157,8 +146,7 @@ impl Browser {
         let key = self.space_list_key(&space);
         let mut ids = self.list_ids(&key).to_vec();
         ids.extend(added);
-        let tab_ids = order_sections(&ids, &self.tabs, &self.groups, &self.pinned_folders);
-        self.set_list(TabList { key, tab_ids });
+        self.commit_list(key, ids);
         Ok(root)
     }
 
@@ -223,8 +211,7 @@ impl Browser {
         let key = self.space_list_key(&folder.space_id);
         let mut ids = self.list_ids(&key).to_vec();
         ids.extend(added.iter().cloned());
-        let tab_ids = order_sections(&ids, &self.tabs, &self.groups, &self.pinned_folders);
-        self.set_list(TabList { key, tab_ids });
+        self.commit_list(key, ids);
         added
     }
 }

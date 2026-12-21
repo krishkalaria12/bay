@@ -8,8 +8,7 @@ use indexmap::IndexMap;
 
 use super::Browser;
 use super::folders::normalize_pinned_folders;
-use super::groups::{order_sections, sync_group_order};
-use super::model::{TabList, pinned_first};
+use super::model::pinned_first;
 use crate::model::{PinnedFolder, TabGroup};
 use crate::number::JsNumber;
 
@@ -181,32 +180,11 @@ impl Browser {
         for (slot, id) in slots.into_iter().zip(sorted) {
             ids[slot] = id;
         }
-        let list = TabList {
-            key,
-            tab_ids: order_sections(
-                &pinned_first(&ids, &self.tabs),
-                &self.tabs,
-                &self.groups,
-                &self.pinned_folders,
-            ),
-        };
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        let ordered = pinned_first(&ids, &self.tabs);
+        self.commit_list(key, ordered);
         self.prune_pinned_folders();
         // The window stays in its source space. Its replacement page may be another saved pin.
-        for window_id in moved_windows {
-            let Some(w) = self.windows.get(&window_id) else {
-                continue;
-            };
-            let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
-                continue;
-            };
-            if self.tabs.get(&id).is_some_and(|t| {
-                !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none()
-            }) {
-                self.activate_in(&id, Some(&window_id));
-            }
-        }
+        self.wake_shown_tabs(&moved_windows);
         true
     }
 
@@ -259,16 +237,9 @@ impl Browser {
             let group = self.groups.entry(id.clone()).or_insert_with(|| TabGroup {
                 id: id.clone(),
                 space_id: space_id.to_owned(),
-                name: String::new(),
-                icon: None,
-                color: None,
-                collapsed: false,
                 pinned: true,
-                tab_ids: Vec::new(),
                 created_at: now,
-                auto_ungroup: None,
-                pinned_opener_id: None,
-                extra: Default::default(),
+                ..Default::default()
             });
             group.space_id = space_id.to_owned();
             group.name.clone_from(&value.name);

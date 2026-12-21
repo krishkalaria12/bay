@@ -4,11 +4,11 @@
 //! checked: sizes, depth, HTTP(S) addresses that don't reach the local network, and a token that is the canonical
 //! compression of its contents.
 
+use std::net::Ipv6Addr;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::input::idn::punycode_decode;
@@ -24,9 +24,8 @@ const MAX_URL_LENGTH: usize = 8_192;
 const WEBSITE_ORIGIN: &str = "https://baybrowser.in";
 /// The site's old host: links shared before the move still open.
 const WEBSITE_ORIGINS: [&str; 2] = [WEBSITE_ORIGIN, "https://bay.krishkalaria.in"];
-const URI_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SharedItem {
     Link {
@@ -39,7 +38,7 @@ pub enum SharedItem {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CollectionKind {
     Folder,
@@ -47,7 +46,7 @@ pub enum CollectionKind {
     Selection,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedCollection {
     pub version: u8,
     pub kind: CollectionKind,
@@ -71,10 +70,19 @@ fn js_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+fn sextet(byte: u8) -> Option<u32> {
+    Some(match byte {
+        b'A'..=b'Z' => u32::from(byte - b'A'),
+        b'a'..=b'z' => u32::from(byte - b'a') + 26,
+        b'0'..=b'9' => u32::from(byte - b'0') + 52,
+        b'+' => 62,
+        b'-' => 63,
+        _ => return None,
+    })
+}
+
 fn token_chars_valid(token: &str) -> bool {
-    token
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-')
+    token.bytes().all(|b| sextet(b).is_some())
 }
 
 fn validate_token(token: &str) -> Result<()> {
@@ -90,13 +98,6 @@ fn validate_token(token: &str) -> Result<()> {
     Ok(())
 }
 
-fn sextet(token: &[u8], index: usize) -> u32 {
-    token
-        .get(index)
-        .and_then(|c| URI_ALPHABET.iter().position(|a| a == c))
-        .map_or(u32::MAX, |p| p as u32)
-}
-
 /// lz-string has no limit on what it decompresses to: its codes are read here by their dictionary entries' lengths
 /// alone, refusing oversized output before anything is built (checkDecompressedLength).
 fn check_decompressed_length(token: &str) -> Result<()> {
@@ -108,9 +109,11 @@ fn check_decompressed_length(token: &str) -> Result<()> {
         }
         let mut value = 0u64;
         for bit in 0..width {
-            let s = sextet(bytes, offset / 6);
-            // JS's indexOf gives -1 for a character outside the alphabet; validate_token ran first.
-            let s = if s == u32::MAX { 0xffff_ffff } else { s };
+            let s = bytes
+                .get(offset / 6)
+                .copied()
+                .and_then(sextet)
+                .unwrap_or(u32::MAX);
             value += u64::from((s >> (5 - (offset % 6))) & 1) << bit;
             offset += 1;
         }
@@ -168,218 +171,6 @@ fn check_decompressed_length(token: &str) -> Result<()> {
     }
 }
 
-// MARK: lz-string (compressToEncodedURIComponent, decompressFromEncodedURIComponent), over UTF-16 code units as JS's
-
-/// Six bits a character, written low bit first as lz-string's `_compress` does.
-struct Bits {
-    out: Vec<u8>,
-    value: u32,
-    position: u32,
-}
-
-impl Bits {
-    fn bit(&mut self, bit: u32) {
-        self.value = (self.value << 1) | bit;
-        if self.position == 5 {
-            self.position = 0;
-            self.out.push(URI_ALPHABET[self.value as usize]);
-            self.value = 0;
-        } else {
-            self.position += 1;
-        }
-    }
-
-    fn bits(&mut self, mut value: u32, count: u32) {
-        for _ in 0..count {
-            self.bit(value & 1);
-            value >>= 1;
-        }
-    }
-
-    fn finish(mut self) -> String {
-        loop {
-            self.value <<= 1;
-            if self.position == 5 {
-                self.out.push(URI_ALPHABET[self.value as usize]);
-                break;
-            }
-            self.position += 1;
-        }
-        String::from_utf8(self.out).unwrap_or_default()
-    }
-}
-
-struct Compressor {
-    bits: Bits,
-    dictionary: std::collections::HashMap<Vec<u16>, u32>,
-    to_create: std::collections::HashSet<Vec<u16>>,
-    enlarge_in: u32,
-    dict_size: u32,
-    num_bits: u32,
-}
-
-impl Compressor {
-    fn grow(&mut self) {
-        self.enlarge_in -= 1;
-        if self.enlarge_in == 0 {
-            self.enlarge_in = 1 << self.num_bits;
-            self.num_bits += 1;
-        }
-    }
-
-    fn emit(&mut self, w: &[u16]) {
-        if self.to_create.remove(w) {
-            let c = u32::from(w[0]);
-            if c < 256 {
-                self.bits.bits(0, self.num_bits);
-                self.bits.bits(c, 8);
-            } else {
-                self.bits.bits(1, self.num_bits);
-                self.bits.bits(c, 16);
-            }
-            self.grow();
-        } else {
-            let code = self.dictionary[w];
-            self.bits.bits(code, self.num_bits);
-        }
-        self.grow();
-    }
-}
-
-fn compress(input: &[u16]) -> String {
-    let mut z = Compressor {
-        bits: Bits {
-            out: Vec::new(),
-            value: 0,
-            position: 0,
-        },
-        dictionary: Default::default(),
-        to_create: Default::default(),
-        enlarge_in: 2,
-        dict_size: 3,
-        num_bits: 2,
-    };
-    let mut w: Vec<u16> = Vec::new();
-    for &c in input {
-        let key = vec![c];
-        if !z.dictionary.contains_key(&key) {
-            z.dictionary.insert(key.clone(), z.dict_size);
-            z.dict_size += 1;
-            z.to_create.insert(key);
-        }
-        let mut wc = w.clone();
-        wc.push(c);
-        if z.dictionary.contains_key(&wc) {
-            w = wc;
-        } else {
-            z.emit(&w);
-            z.dictionary.insert(wc, z.dict_size);
-            z.dict_size += 1;
-            w = vec![c];
-        }
-    }
-    if !w.is_empty() {
-        z.emit(&w);
-    }
-    let num_bits = z.num_bits;
-    z.bits.bits(2, num_bits);
-    z.bits.finish()
-}
-
-/// lz-string's `_decompress` reading six bits a character (reset value 32).
-struct Reader<'a> {
-    bytes: &'a [u8],
-    value: u32,
-    position: u32,
-    index: usize,
-}
-
-impl Reader<'_> {
-    fn bits(&mut self, count: u32) -> u32 {
-        let mut bits = 0u32;
-        let mut power = 1u32;
-        for _ in 0..count {
-            let set = self.value & self.position;
-            self.position >>= 1;
-            if self.position == 0 {
-                self.position = 32;
-                let next = sextet(self.bytes, self.index);
-                self.value = if next == u32::MAX { 0 } else { next };
-                self.index += 1;
-            }
-            if set > 0 {
-                bits |= power;
-            }
-            power = power.wrapping_shl(1);
-        }
-        bits
-    }
-}
-
-fn decompress(token: &str) -> Option<Vec<u16>> {
-    let bytes = token.as_bytes();
-    let first = sextet(bytes, 0);
-    if first == u32::MAX {
-        return None;
-    }
-    let mut r = Reader {
-        bytes,
-        value: first,
-        position: 32,
-        index: 1,
-    };
-    let mut dictionary: Vec<Vec<u16>> = vec![vec![0], vec![1], vec![2]];
-    let mut enlarge_in = 4u32;
-    let mut num_bits = 3u32;
-    let c = match r.bits(2) {
-        0 => r.bits(8) as u16,
-        1 => r.bits(16) as u16,
-        _ => return Some(Vec::new()),
-    };
-    dictionary.push(vec![c]);
-    let mut w = vec![c];
-    let mut result = vec![c];
-    loop {
-        if r.index > bytes.len() {
-            return None;
-        }
-        let mut code = r.bits(num_bits) as usize;
-        match code {
-            0 | 1 => {
-                let c = r.bits(if code == 0 { 8 } else { 16 }) as u16;
-                dictionary.push(vec![c]);
-                code = dictionary.len() - 1;
-                enlarge_in -= 1;
-            }
-            2 => return Some(result),
-            _ => {}
-        }
-        if enlarge_in == 0 {
-            enlarge_in = 1 << num_bits;
-            num_bits += 1;
-        }
-        let entry = if code < dictionary.len() {
-            dictionary[code].clone()
-        } else if code == dictionary.len() {
-            let mut e = w.clone();
-            e.push(w[0]);
-            e
-        } else {
-            return None;
-        };
-        result.extend_from_slice(&entry);
-        let mut next = w.clone();
-        next.push(entry[0]);
-        dictionary.push(next);
-        enlarge_in -= 1;
-        w = entry;
-        if enlarge_in == 0 {
-            enlarge_in = 1 << num_bits;
-            num_bits += 1;
-        }
-    }
-}
-
 // MARK: Addresses
 
 fn is_private_ipv4([a, b, c, _]: [u32; 4]) -> bool {
@@ -394,37 +185,48 @@ fn is_private_ipv4([a, b, c, _]: [u32; 4]) -> bool {
         || a >= 224
 }
 
+fn parse_ipv4_part(part: &str) -> Option<u128> {
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() {
+            return Some(0);
+        }
+        hex.bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then(|| u128::from_str_radix(hex, 16).ok())?
+    } else if part.starts_with('0') {
+        part.bytes()
+            .all(|b| matches!(b, b'0'..=b'7'))
+            .then(|| u128::from_str_radix(part, 8).ok())?
+    } else if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+        part.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// The browser's numeric IPv4 forms (the URL standard's IPv4 parser), or None for a name.
 fn ipv4(host: &str, path: &str) -> Result<Option<[u32; 4]>> {
-    static LAST: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^(?:[0-9]+|0x[0-9a-f]*)$").unwrap());
-    static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^0x[0-9a-f]*$").unwrap());
-    static OCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0[0-7]*$").unwrap());
-    static DEC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:0|[1-9][0-9]*)$").unwrap());
     let parts: Vec<&str> = host.split('.').collect();
-    if !LAST.is_match(parts.last().copied().unwrap_or_default()) {
+    let last_part = parts.last().copied().unwrap_or_default();
+    let numeric_tail = (!last_part.is_empty() && last_part.bytes().all(|b| b.is_ascii_digit()))
+        || last_part
+            .strip_prefix("0x")
+            .or_else(|| last_part.strip_prefix("0X"))
+            .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !numeric_tail {
         return Ok(None);
     }
     let bad = || invalid(format!("{path} has an invalid HTTP(S) IPv4 address"));
     if parts.len() > 4 {
         return bad();
     }
-    let mut numbers = Vec::new();
-    for part in &parts {
-        let n = if HEX.is_match(part) {
-            u128::from_str_radix(if part.len() > 2 { &part[2..] } else { "0" }, 16).ok()
-        } else if OCT.is_match(part) {
-            u128::from_str_radix(part, 8).ok()
-        } else if DEC.is_match(part) {
-            part.parse::<u128>().ok()
-        } else {
-            None
-        };
-        match n {
-            Some(n) => numbers.push(n),
-            None => return bad(),
-        }
-    }
+    let Some(mut numbers) = parts
+        .iter()
+        .map(|p| parse_ipv4_part(p))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return bad();
+    };
     let last = numbers.pop().unwrap_or(0);
     if numbers.iter().any(|&p| p > 255) || last >= 256u128.pow(4 - numbers.len() as u32) {
         return bad();
@@ -442,58 +244,12 @@ fn ipv4(host: &str, path: &str) -> Result<Option<[u32; 4]>> {
     ]))
 }
 
-fn ipv6(host: &str, path: &str) -> Result<[u32; 8]> {
-    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{1,4}$").unwrap());
-    static DOTTED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:0|[1-9][0-9]{0,2})$").unwrap());
-    let bad = || invalid(format!("{path} has an invalid HTTP(S) IPv6 address"));
-    let mut address = host[1..host.len() - 1].to_owned();
-    if address.contains('.') {
-        let colon = address.rfind(':').map_or(0, |c| c + 1);
-        let parts: Vec<&str> = address[colon..].split('.').collect();
-        if parts.len() != 4
-            || parts
-                .iter()
-                .any(|p| !DOTTED.is_match(p) || p.parse::<u32>().unwrap_or(256) > 255)
-        {
-            return bad();
-        }
-        let n: Vec<u32> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
-        address = format!(
-            "{}{:x}:{:x}",
-            &address[..colon],
-            n[0] * 256 + n[1],
-            n[2] * 256 + n[3]
-        );
-    }
-    let halves: Vec<&str> = address.split("::").collect();
-    let split = |s: &str| -> Vec<String> {
-        if s.is_empty() {
-            Vec::new()
-        } else {
-            s.split(':').map(str::to_owned).collect()
-        }
-    };
-    let head = split(halves[0]);
-    let tail = halves.get(1).map(|t| split(t)).unwrap_or_default();
-    if halves.len() > 2
-        || head.iter().chain(&tail).any(|p| !PART.is_match(p))
-        || if halves.len() == 1 {
-            head.len() != 8
-        } else {
-            head.len() + tail.len() >= 8
-        }
-    {
-        return bad();
-    }
-    let mut words = [0u32; 8];
-    for (i, p) in head.iter().enumerate() {
-        words[i] = u32::from_str_radix(p, 16).unwrap_or(0);
-    }
-    for (i, p) in tail.iter().enumerate() {
-        words[8 - tail.len() + i] = u32::from_str_radix(p, 16).unwrap_or(0);
-    }
-    Ok(words)
+fn ipv6(host: &str, path: &str) -> Result<[u16; 8]> {
+    host.strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .and_then(|s| s.parse::<Ipv6Addr>().ok())
+        .map(|addr| addr.segments())
+        .ok_or_else(|| Invalid(format!("{path} has an invalid HTTP(S) IPv6 address")))
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -502,8 +258,7 @@ fn percent_decode(text: &str) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            out.push(u8::from_str_radix(text.get(i + 1..i + 3)?, 16).ok()?);
             i += 3;
         } else {
             out.push(bytes[i]);
@@ -516,12 +271,12 @@ fn percent_decode(text: &str) -> Option<String> {
 fn is_private_host(hostname: &str, path: &str) -> Result<bool> {
     if hostname.starts_with('[') {
         let w = ipv6(hostname, path)?;
-        if w[..5].iter().all(|&x| x == 0) && w[5] == 0xffff {
+        if w[..5] == [0; 5] && w[5] == 0xffff {
             return Ok(is_private_ipv4([
-                w[6] >> 8,
-                w[6] & 255,
-                w[7] >> 8,
-                w[7] & 255,
+                u32::from(w[6] >> 8),
+                u32::from(w[6] & 255),
+                u32::from(w[7] >> 8),
+                u32::from(w[7] & 255),
             ]));
         }
         // Native global unicast only: transition ranges can embed local IPv4 addresses, and 2001::/23 is special-use.
@@ -581,10 +336,10 @@ fn is_private_host(hostname: &str, path: &str) -> Result<bool> {
     Ok(!host.contains('.') || LOCAL.is_match(&host))
 }
 
-fn validate_url(value: Option<&Value>, path: &str) -> Result<String> {
-    let Some(value) = value.and_then(Value::as_str).filter(|v| !v.is_empty()) else {
+fn validate_url(value: &str, path: &str) -> Result<()> {
+    if value.is_empty() {
         return invalid(format!("{path} must be a nonempty HTTP(S) URL"));
-    };
+    }
     if js_len(value) > MAX_URL_LENGTH {
         return invalid(format!("{path} exceeds {MAX_URL_LENGTH} characters"));
     }
@@ -608,7 +363,7 @@ fn validate_url(value: Option<&Value>, path: &str) -> Result<String> {
     };
     if parts
         .get(2)
-        .is_some_and(|port| port.as_str().parse::<u64>().map_or(true, |p| p > 65535))
+        .is_some_and(|port| port.as_str().parse::<u16>().is_err())
     {
         return invalid(format!("{path} must be a valid absolute HTTP(S) URL"));
     }
@@ -617,110 +372,85 @@ fn validate_url(value: Option<&Value>, path: &str) -> Result<String> {
             "{path} must not target localhost, a private network, or a local hostname"
         ));
     }
-    Ok(value.to_owned())
+    Ok(())
 }
 
-fn title(value: Option<&Value>, path: &str) -> Result<String> {
-    let Some(value) = value.and_then(Value::as_str) else {
-        return invalid(format!("{path} must be a string"));
-    };
+fn check_title(value: &str, path: &str) -> Result<()> {
     if js_len(value) > MAX_TITLE_LENGTH {
         return invalid(format!("{path} exceeds {MAX_TITLE_LENGTH} characters"));
     }
-    Ok(value.to_owned())
+    Ok(())
 }
 
-/// The collection rebuilt from what it says, so no ids, icons, histories or other data reach a token or a decoded
-/// collection (validateCollection).
-fn validate(value: &Value) -> Result<SharedCollection> {
-    let Some(root) = value.as_object() else {
-        return invalid("collection must be an object");
-    };
-    if root.get("version").and_then(Value::as_f64) != Some(1.) {
+/// Validates a collection's bounds and addresses, returning its total link count.
+fn validate(collection: &SharedCollection) -> Result<usize> {
+    if collection.version != 1 {
         return invalid("unsupported version; expected version 1");
     }
-    let kind = match root.get("kind").and_then(Value::as_str) {
-        Some("folder") => CollectionKind::Folder,
-        Some("split") => CollectionKind::Split,
-        Some("selection") => CollectionKind::Selection,
-        _ => return invalid("collection.kind must be folder, split, or selection"),
-    };
-    struct Count {
-        items: usize,
-        links: usize,
-    }
-    fn children(
-        value: Option<&Value>,
+    check_title(&collection.title, "collection.title")?;
+    let (mut items, mut links) = (0usize, 0usize);
+    fn walk(
+        list: &[SharedItem],
         depth: usize,
         path: &str,
-        count: &mut Count,
-    ) -> Result<Vec<SharedItem>> {
-        let Some(list) = value.and_then(Value::as_array) else {
-            return invalid(format!("{path} must be an array"));
-        };
-        if count.items + list.len() > MAX_ITEMS {
+        items: &mut usize,
+        links: &mut usize,
+    ) -> Result<()> {
+        if *items + list.len() > MAX_ITEMS {
             return invalid(format!("collection exceeds {MAX_ITEMS} items"));
         }
-        let mut out = Vec::with_capacity(list.len());
-        for (index, value) in list.iter().enumerate() {
+        for (index, item) in list.iter().enumerate() {
             if depth > MAX_DEPTH {
                 return invalid(format!("collection exceeds depth {MAX_DEPTH}"));
             }
-            count.items += 1;
-            if count.items > MAX_ITEMS {
+            *items += 1;
+            if *items > MAX_ITEMS {
                 return invalid(format!("collection exceeds {MAX_ITEMS} items"));
             }
             let item_path = format!("{path}[{index}]");
-            let Some(item) = value.as_object() else {
-                return invalid(format!("{item_path} must be an object"));
-            };
-            let item_title = title(item.get("title"), &format!("{item_path}.title"))?;
-            match item.get("kind").and_then(Value::as_str) {
-                Some("link") => {
-                    count.links += 1;
-                    if count.links > MAX_LINKS {
+            match item {
+                SharedItem::Link { title, url } => {
+                    check_title(title, &format!("{item_path}.title"))?;
+                    *links += 1;
+                    if *links > MAX_LINKS {
                         return invalid(format!("collection exceeds {MAX_LINKS} links"));
                     }
-                    out.push(SharedItem::Link {
-                        title: item_title,
-                        url: validate_url(item.get("url"), &format!("{item_path}.url"))?,
-                    });
+                    validate_url(url, &format!("{item_path}.url"))?;
                 }
-                Some("folder") => out.push(SharedItem::Folder {
-                    title: item_title,
-                    children: children(
-                        item.get("children"),
+                SharedItem::Folder { title, children } => {
+                    check_title(title, &format!("{item_path}.title"))?;
+                    walk(
+                        children,
                         depth + 1,
                         &format!("{item_path}.children"),
-                        count,
-                    )?,
-                }),
-                _ => return invalid(format!("{item_path}.kind must be link or folder")),
+                        items,
+                        links,
+                    )?;
+                }
             }
         }
-        Ok(out)
+        Ok(())
     }
-    let title = title(root.get("title"), "collection.title")?;
-    let mut count = Count { items: 0, links: 0 };
-    Ok(SharedCollection {
-        version: 1,
-        kind,
-        title,
-        children: children(root.get("children"), 1, "collection.children", &mut count)?,
-    })
+    walk(
+        &collection.children,
+        1,
+        "collection.children",
+        &mut items,
+        &mut links,
+    )?;
+    Ok(links)
 }
 
 /// The collection as a share token (encodeSharedCollection).
 pub fn encode(collection: &SharedCollection) -> Result<String> {
-    let value = serde_json::to_value(collection).map_err(|e| Invalid(e.to_string()))?;
-    let raw = serde_json::to_string(&validate(&value)?).map_err(|e| Invalid(e.to_string()))?;
-    let units: Vec<u16> = raw.encode_utf16().collect();
-    if units.len() > MAX_RAW_LENGTH {
+    validate(collection)?;
+    let raw = serde_json::to_string(collection).map_err(|e| Invalid(e.to_string()))?;
+    if js_len(&raw) > MAX_RAW_LENGTH {
         return invalid(format!(
             "serialized data exceeds {MAX_RAW_LENGTH} characters"
         ));
     }
-    let token = compress(&units);
+    let token = lz_str::compress_to_encoded_uri_component(raw.as_str());
     if token.len() > MAX_TOKEN_LENGTH {
         return invalid(format!(
             "share token exceeds {MAX_TOKEN_LENGTH} characters; share fewer links"
@@ -733,16 +463,17 @@ pub fn encode(collection: &SharedCollection) -> Result<String> {
 pub fn decode(token: &str) -> Result<SharedCollection> {
     validate_token(token)?;
     check_decompressed_length(token)?;
-    let raw = decompress(token)
+    let raw = lz_str::decompress_from_encoded_uri_component(token)
         .filter(|units| !units.is_empty())
-        .and_then(|units| String::from_utf16(&units).ok());
-    let Some(raw) = raw.filter(|raw| compress(&raw.encode_utf16().collect::<Vec<_>>()) == token)
-    else {
+        .and_then(|units| String::from_utf16(&units).ok())
+        .filter(|raw| lz_str::compress_to_encoded_uri_component(raw.as_str()) == token);
+    let Some(raw) = raw else {
         return invalid("compressed share token is malformed or noncanonical");
     };
-    let value: Value = serde_json::from_str(&raw)
+    let collection: SharedCollection = serde_json::from_str(&raw)
         .map_err(|_| Invalid("decompressed data is not valid JSON".into()))?;
-    validate(&value)
+    validate(&collection)?;
+    Ok(collection)
 }
 
 /// The website's link for the collection (sharedCollectionUrl).
@@ -780,15 +511,5 @@ pub fn token_of(url: &str) -> Option<&str> {
 
 /// How many links the collection holds, folders' included (sharedLinkCount).
 pub fn link_count(collection: &SharedCollection) -> Result<usize> {
-    fn count(items: &[SharedItem]) -> usize {
-        items
-            .iter()
-            .map(|item| match item {
-                SharedItem::Link { .. } => 1,
-                SharedItem::Folder { children, .. } => count(children),
-            })
-            .sum()
-    }
-    let value = serde_json::to_value(collection).map_err(|e| Invalid(e.to_string()))?;
-    Ok(count(&validate(&value)?.children))
+    validate(collection)
 }

@@ -269,48 +269,46 @@ struct Rules<'a> {
     webkit_on: bool,
 }
 
-impl Rules<'_> {
+impl<'a> Rules<'a> {
     fn can_use_webkit(&self, url: &str) -> bool {
         self.webkit_on && !url.is_empty() && web_or_file(url)
     }
 
-    fn default_engine(&self) -> String {
+    fn default_engine_str(&self) -> &'a str {
         if !self.webkit_on {
-            return CHROMIUM.to_owned();
+            return CHROMIUM;
         }
         self.settings
             .single_engine()
             .unwrap_or(self.settings.default_engine())
-            .to_owned()
     }
 
-    fn site_rule(&self, url: &str) -> Option<String> {
+    fn site_rule_str(&self, url: &str) -> Option<&'a str> {
         if !self.settings.has_site_engines() {
             return None;
         }
-        site_domain_of(url).and_then(|d| self.settings.site_engine(&d).map(str::to_owned))
+        let domain = site_domain_of(url)?;
+        self.settings.site_engine(&domain)
     }
 
-    fn chosen_engine(&self, url: &str) -> Option<String> {
+    fn chosen_engine_str(&self, url: &str) -> Option<&'a str> {
         if !self.can_use_webkit(url) {
             return None;
         }
         self.settings
             .single_engine()
-            .map(str::to_owned)
-            .or_else(|| self.site_rule(url))
+            .or_else(|| self.site_rule_str(url))
             .or_else(|| {
-                (self.settings.streaming_in_webkit() && protected_video_site(url))
-                    .then(|| WEBKIT.to_owned())
+                (self.settings.streaming_in_webkit() && protected_video_site(url)).then_some(WEBKIT)
             })
     }
 
-    fn engine_for_url(&self, url: &str) -> String {
+    fn engine_for_url_str(&self, url: &str) -> &'a str {
         if !self.can_use_webkit(url) {
-            return CHROMIUM.to_owned();
+            return CHROMIUM;
         }
-        self.chosen_engine(url)
-            .unwrap_or_else(|| self.default_engine())
+        self.chosen_engine_str(url)
+            .unwrap_or_else(|| self.default_engine_str())
     }
 }
 
@@ -348,23 +346,23 @@ impl Browser {
 
     /// The engine pages open in when nothing else decides: the mode's, else the default engine.
     pub fn default_engine(&self) -> String {
-        self.rules().default_engine()
+        self.rules().default_engine_str().to_owned()
     }
 
     /// The person's rule for a page's site.
     pub fn site_rule(&self, url: &str) -> Option<String> {
-        self.rules().site_rule(url)
+        self.rules().site_rule_str(url).map(str::to_owned)
     }
 
     /// The engine a page's site asks for, if anything does: the mode's single engine, the site's rule, then WebKit
     /// for a streaming site.
     pub fn chosen_engine(&self, url: &str) -> Option<String> {
-        self.rules().chosen_engine(url)
+        self.rules().chosen_engine_str(url).map(str::to_owned)
     }
 
     /// A fresh page's engine at an address: Chromium for Bay's own pages, else its site's choice, else the default.
     pub fn engine_for_url(&self, url: &str) -> String {
-        self.rules().engine_for_url(url)
+        self.rules().engine_for_url_str(url).to_owned()
     }
 
     fn engine_of_str<'a>(&'a self, t: &'a Tab, depth: u8) -> &'a str {
@@ -400,23 +398,7 @@ impl Browser {
         {
             return engine;
         }
-        let rules = self.rules();
-        if !rules.can_use_webkit(address) {
-            return CHROMIUM;
-        }
-        if let Some(single) = self.settings.single_engine() {
-            return single;
-        }
-        if self.settings.has_site_engines()
-            && let Some(domain) = site_domain_of(address)
-            && let Some(rule) = self.settings.site_engine(&domain)
-        {
-            return rule;
-        }
-        if self.settings.streaming_in_webkit() && protected_video_site(address) {
-            return WEBKIT;
-        }
-        self.settings.default_engine()
+        self.rules().engine_for_url_str(address)
     }
 
     /// Borrowed variant of `tab_engine` avoiding per-tab `String` allocations on hot paths.
@@ -463,7 +445,7 @@ impl Browser {
             }
             .to_owned();
         }
-        tab_pick(t, url).unwrap_or_else(|| rules.engine_for_url(url))
+        tab_pick(t, url).unwrap_or_else(|| rules.engine_for_url_str(url).to_owned())
     }
 
     /// An address the person typed: its site's choice (the tab's pick while it stays on the site), else the default.

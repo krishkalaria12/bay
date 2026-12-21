@@ -141,6 +141,45 @@ impl BrowserStore {
     pub(crate) fn snapshot(&self) -> BrowserData {
         lock(&self.state).data.clone()
     }
+
+    fn commit(&self, update: impl FnOnce(&BrowserData) -> Option<BrowserData>) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            let Some(next) = update(&state.data) else {
+                return false;
+            };
+            state.data = next;
+            state.revision += 1;
+            state.revision
+        };
+        let _ = lock(&self.saver).send(());
+        let observers = lock(&self.observers).clone();
+        for observer in observers {
+            observer.changed(revision);
+        }
+        true
+    }
+
+    fn space_items<T: Clone>(
+        &self,
+        space_id: &str,
+        list: impl FnOnce(&BrowserData) -> &[T],
+        item_space: impl Fn(&T) -> &str,
+    ) -> Vec<T> {
+        list(&lock(&self.state).data)
+            .iter()
+            .filter(|item| item_space(item) == space_id)
+            .cloned()
+            .collect()
+    }
+
+    fn with_bookmarks<R>(&self, space_id: &str, f: impl FnOnce(&Bookmarks) -> R) -> R {
+        let state = lock(&self.state);
+        match state.data.bookmarks.get(space_id) {
+            Some(tree) => f(tree),
+            None => f(&empty_bookmarks()),
+        }
+    }
 }
 
 #[uniffi::export]
@@ -195,42 +234,20 @@ impl BrowserStore {
 
     /// Applies an action. Returns whether it changed anything; observers hear of each change.
     pub fn dispatch(&self, action: Action) -> bool {
-        let revision = {
-            let mut state = lock(&self.state);
-            let Some(next) = reduce(&state.data, &action) else {
-                return false;
-            };
-            state.data = next;
-            state.revision += 1;
-            state.revision
-        };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
-        true
+        self.commit(|data| reduce(data, &action))
     }
 
     /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
     /// elements hidden on sites. What clearing browsing data does to the store.
     pub fn reset(&self, new_tab_id: String, now: i64) {
-        let revision = {
-            let mut state = lock(&self.state);
-            let mut preferences = state.data.preferences.clone();
+        self.commit(|data| {
+            let mut preferences = data.preferences.clone();
             preferences.hidden_elements.clear();
-            state.data = initial_browser_data(
+            Some(initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
-            );
-            state.revision += 1;
-            state.revision
-        };
-        let _ = lock(&self.saver).send(());
-        let observers = lock(&self.observers).clone();
-        for observer in observers {
-            observer.changed(revision);
-        }
+            ))
+        });
     }
 
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.
@@ -278,33 +295,15 @@ impl BrowserStore {
 
     /// A space's tabs, in list order.
     pub fn space_tabs(&self, space_id: String) -> Vec<BrowserTab> {
-        lock(&self.state)
-            .data
-            .tabs
-            .iter()
-            .filter(|tab| tab.space_id == space_id)
-            .cloned()
-            .collect()
+        self.space_items(&space_id, |d| &d.tabs, |t| &t.space_id)
     }
 
     pub fn folders(&self, space_id: String) -> Vec<BrowserFolder> {
-        lock(&self.state)
-            .data
-            .folders
-            .iter()
-            .filter(|folder| folder.space_id == space_id)
-            .cloned()
-            .collect()
+        self.space_items(&space_id, |d| &d.folders, |f| &f.space_id)
     }
 
     pub fn pinned_sites(&self, space_id: String) -> Vec<PinnedSite> {
-        lock(&self.state)
-            .data
-            .pinned_sites
-            .iter()
-            .filter(|site| site.space_id == space_id)
-            .cloned()
-            .collect()
+        self.space_items(&space_id, |d| &d.pinned_sites, |s| &s.space_id)
     }
 
     /// A page of a space's history, newest first, narrowed to entries whose title or address holds `query`.
@@ -333,12 +332,7 @@ impl BrowserStore {
     }
 
     pub fn bookmarks(&self, space_id: String) -> Bookmarks {
-        lock(&self.state)
-            .data
-            .bookmarks
-            .get(&space_id)
-            .cloned()
-            .unwrap_or_else(empty_bookmarks)
+        self.with_bookmarks(&space_id, Clone::clone)
     }
 
     /// The bookmarks sheet's rows: a folder of the space's tree, or the links matching `query` from all of it.
@@ -348,22 +342,12 @@ impl BrowserStore {
         folder_id: String,
         query: String,
     ) -> BookmarkListing {
-        let state = lock(&self.state);
-        match state.data.bookmarks.get(&space_id) {
-            Some(tree) => bookmark_listing(tree, &folder_id, &query),
-            None => bookmark_listing(&empty_bookmarks(), &folder_id, &query),
-        }
+        self.with_bookmarks(&space_id, |tree| bookmark_listing(tree, &folder_id, &query))
     }
 
     /// A space's archive, newest first.
     pub fn archive(&self, space_id: String) -> Vec<ArchivedTab> {
-        lock(&self.state)
-            .data
-            .archive
-            .iter()
-            .filter(|tab| tab.tab.space_id == space_id)
-            .cloned()
-            .collect()
+        self.space_items(&space_id, |d| &d.archive, |a| &a.tab.space_id)
     }
 
     /// Newest first.
@@ -445,11 +429,7 @@ impl BrowserStore {
 
     /// A space's folders to save a bookmark into, the top first.
     pub fn bookmark_folders(&self, space_id: String) -> Vec<BookmarkFolderChoice> {
-        let state = lock(&self.state);
-        match state.data.bookmarks.get(&space_id) {
-            Some(tree) => bookmark_folders(tree),
-            None => bookmark_folders(&empty_bookmarks()),
-        }
+        self.with_bookmarks(&space_id, bookmark_folders)
     }
 
     /// Where a page is saved: in the space showing if it's there, else the first other space that has it.

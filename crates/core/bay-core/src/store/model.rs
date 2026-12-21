@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use super::bookmarks::{
@@ -176,15 +177,10 @@ pub fn merge_history(
     history: &[HistoryEntry],
     entries: &[HistoryEntry],
 ) -> Option<Vec<HistoryEntry>> {
-    let mut order: Vec<(String, String)> = Vec::new();
-    let mut pages: HashMap<(String, String), HistoryEntry> = HashMap::new();
-    for entry in history {
-        let key = (entry.space_id.clone(), entry.url.clone());
-        if !pages.contains_key(&key) {
-            order.push(key.clone());
-        }
-        pages.insert(key, entry.clone());
-    }
+    let mut pages: IndexMap<(String, String), HistoryEntry> = history
+        .iter()
+        .map(|entry| ((entry.space_id.clone(), entry.url.clone()), entry.clone()))
+        .collect();
     let mut changed = false;
     for entry in entries {
         if !js::is_web_address(&entry.url) || entry.last_visit < 0 || entry.visits <= 0 {
@@ -192,33 +188,21 @@ pub fn merge_history(
         }
         changed = true;
         let key = (entry.space_id.clone(), entry.url.clone());
-        let merged = match pages.get(&key) {
-            Some(previous) => HistoryEntry {
-                title: if previous.title.is_empty() {
-                    entry.title.clone()
-                } else {
-                    previous.title.clone()
-                },
-                favicon: previous.favicon.clone().or_else(|| entry.favicon.clone()),
-                visits: previous.visits + entry.visits,
-                last_visit: previous.last_visit.max(entry.last_visit),
-                ..previous.clone()
-            },
-            None => {
-                order.push(key.clone());
-                entry.clone()
-            }
-        };
-        pages.insert(key, merged);
+        pages
+            .entry(key)
+            .and_modify(|prev| {
+                if prev.title.is_empty() {
+                    prev.title = entry.title.clone();
+                }
+                if prev.favicon.is_none() {
+                    prev.favicon = entry.favicon.clone();
+                }
+                prev.visits += entry.visits;
+                prev.last_visit = prev.last_visit.max(entry.last_visit);
+            })
+            .or_insert_with(|| entry.clone());
     }
-    changed.then(|| {
-        cap_history(
-            order
-                .into_iter()
-                .filter_map(|key| pages.remove(&key))
-                .collect(),
-        )
-    })
+    changed.then(|| cap_history(pages.into_values().collect()))
 }
 
 fn unique_by<T, K: std::hash::Hash + Eq>(entries: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
@@ -366,32 +350,21 @@ impl<'de> Deserialize<'de> for StartPageAfter {
 }
 
 /// Preferences the settings screen changes in one step. An absent field stays.
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct PreferencesUpdate {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeChoice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_size: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_suggestions: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_amp: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_to_refresh: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_page_after_hours: Option<StartPageAfter>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube: Option<YouTubeCleanup>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub welcomed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_search_on_launch: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swipe_to_navigate: Option<SwipeMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_links: Option<AppLinks>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site_font: Option<SiteFont>,
 }
 
@@ -698,16 +671,22 @@ fn space_bookmarks(data: &BrowserData, space_id: &str) -> Bookmarks {
         .unwrap_or_else(empty_bookmarks)
 }
 
-/// Replaces one space's bookmark tree.
-fn with_space_bookmarks(
+/// Replaces one space's bookmark tree when `f` returns a new one.
+fn edit_bookmarks(
     data: &BrowserData,
     space_id: &str,
-    bookmarks: Option<Bookmarks>,
+    f: impl FnOnce(&Bookmarks) -> Option<Bookmarks>,
 ) -> Option<BrowserData> {
-    let bookmarks = bookmarks?;
+    let bookmarks = f(&space_bookmarks(data, space_id))?;
     let mut next = data.clone();
     next.bookmarks.insert(space_id.into(), bookmarks);
     Some(next)
+}
+
+fn retain_changed<T>(list: &mut Vec<T>, keep: impl FnMut(&T) -> bool) -> Option<()> {
+    let before = list.len();
+    list.retain(keep);
+    (list.len() != before).then_some(())
 }
 
 /// Whether a bookmark's title is only its page's address (nothing, the address, or the address without its scheme or
@@ -801,14 +780,8 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
 
         Action::AddBookmarks { space_id, nodes } => {
-            if !has_space(data, space_id) {
-                return None;
-            }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                add_bookmarks(&space_bookmarks(data, space_id), nodes),
-            );
+            return has_space(data, space_id)
+                .then(|| edit_bookmarks(data, space_id, |t| add_bookmarks(t, nodes)))?;
         }
 
         Action::ReplaceBookmarks { bookmarks } => {
@@ -821,32 +794,28 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         Action::SyncHistory { entries, removed } => {
             let removed: HashSet<&str> = removed.iter().map(String::as_str).collect();
             let own = |entry: &HistoryEntry| entry.space_id == PERSONAL_SPACE_ID;
-            let mut order: Vec<String> = Vec::new();
-            let mut pages: HashMap<String, HistoryEntry> = HashMap::new();
-            for entry in data
+            let mut pages: IndexMap<String, HistoryEntry> = data
                 .history
                 .iter()
                 .filter(|entry| own(entry) && !removed.contains(entry.url.as_str()))
-            {
-                if pages.insert(entry.url.clone(), entry.clone()).is_none() {
-                    order.push(entry.url.clone());
-                }
-            }
+                .map(|entry| (entry.url.clone(), entry.clone()))
+                .collect();
             // Another device's record holds every visit it knows: it replaces the count and the time, never adds to them.
-            for entry in entries {
-                if js::is_web_address(&entry.url) && entry.last_visit >= 0 {
-                    let visit = HistoryEntry {
+            for entry in entries
+                .iter()
+                .filter(|e| js::is_web_address(&e.url) && e.last_visit >= 0)
+            {
+                pages.insert(
+                    entry.url.clone(),
+                    HistoryEntry {
                         space_id: PERSONAL_SPACE_ID.into(),
                         url: entry.url.clone(),
                         title: entry.title.clone(),
                         favicon: entry.favicon.clone(),
                         visits: entry.visits,
                         last_visit: entry.last_visit,
-                    };
-                    if pages.insert(entry.url.clone(), visit).is_none() {
-                        order.push(entry.url.clone());
-                    }
-                }
+                    },
+                );
             }
             let mut history: Vec<HistoryEntry> = data
                 .history
@@ -854,30 +823,20 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .filter(|entry| !own(entry))
                 .cloned()
                 .collect();
-            history.extend(order.into_iter().filter_map(|url| pages.remove(&url)));
+            history.extend(pages.into_values());
             next.history = cap_history(history);
         }
 
         Action::RemoveBookmark { space_id, id } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                remove_bookmark(&space_bookmarks(data, space_id), id),
-            );
+            return edit_bookmarks(data, space_id, |t| remove_bookmark(t, id));
         }
 
         Action::SaveBookmark { space_id, bookmark } => {
             let BookmarkNode::Url { url, .. } = bookmark else {
                 return None;
             };
-            if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
-            }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                save_bookmark(&space_bookmarks(data, space_id), bookmark),
-            );
+            return (js::is_web_address(url) && has_space(data, space_id))
+                .then(|| edit_bookmarks(data, space_id, |t| save_bookmark(t, bookmark)))?;
         }
 
         Action::MoveBookmark {
@@ -887,11 +846,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             index,
         } => {
             let index = index.and_then(|index| usize::try_from(index).ok());
-            return with_space_bookmarks(
-                data,
-                space_id,
-                move_bookmark(&space_bookmarks(data, space_id), id, parent_id, index),
-            );
+            return edit_bookmarks(data, space_id, |t| move_bookmark(t, id, parent_id, index));
         }
 
         Action::RenameBookmark {
@@ -900,11 +855,9 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             title,
             url,
         } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                rename_bookmark(&space_bookmarks(data, space_id), id, title, url.as_deref()),
-            );
+            return edit_bookmarks(data, space_id, |t| {
+                rename_bookmark(t, id, title, url.as_deref())
+            });
         }
 
         Action::ToggleBookmark { space_id, bookmark } => {
@@ -915,13 +868,13 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             if !js::is_web_address(url) || !has_space(data, space_id) {
                 return None;
             }
-            let tree = space_bookmarks(data, space_id);
-            let changed = if is_bookmarked(&tree, url) {
-                Some(remove_bookmarks_of(&tree, url))
-            } else {
-                add_bookmarks(&tree, std::slice::from_ref(bookmark))
-            };
-            return with_space_bookmarks(data, space_id, changed);
+            return edit_bookmarks(data, space_id, |tree| {
+                if is_bookmarked(tree, url) {
+                    Some(remove_bookmarks_of(tree, url))
+                } else {
+                    add_bookmarks(tree, std::slice::from_ref(bookmark))
+                }
+            });
         }
 
         Action::ActivateTab { id, now } => {
@@ -1445,20 +1398,13 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             .retain(|entry| !(&entry.space_id == space_id && &entry.url == url)),
 
         Action::RemoveArchived { id } => {
-            if !data.archive.iter().any(|tab| &tab.tab.id == id) {
-                return None;
-            }
-            next.archive.retain(|tab| &tab.tab.id != id);
+            retain_changed(&mut next.archive, |tab| &tab.tab.id != id)?;
         }
 
         Action::ClearArchive { space_id } => {
-            match space_id {
-                Some(space_id) => next.archive.retain(|tab| &tab.tab.space_id != space_id),
-                None => next.archive.clear(),
-            }
-            if next.archive.len() == data.archive.len() {
-                return None;
-            }
+            retain_changed(&mut next.archive, |tab| {
+                space_id.as_ref().is_some_and(|id| &tab.tab.space_id != id)
+            })?;
         }
 
         Action::Wallpaper { id, photo } => {
@@ -1480,13 +1426,9 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
 
         Action::ClearHistory { space_id } => {
-            match space_id {
-                Some(space_id) => next.history.retain(|entry| &entry.space_id != space_id),
-                None => next.history.clear(),
-            }
-            if next.history.len() == data.history.len() {
-                return None;
-            }
+            retain_changed(&mut next.history, |entry| {
+                space_id.as_ref().is_some_and(|id| &entry.space_id != id)
+            })?;
             // Icons stay for sites a tab, the archive, a pin or another space's history still shows.
             let shown: HashSet<String> = data
                 .tabs
@@ -1714,19 +1656,14 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
 
         Action::RemoveDownload { id } => {
-            if !data.downloads.iter().any(|item| &item.id == id) {
-                return None;
-            }
-            next.downloads.retain(|item| &item.id != id);
+            retain_changed(&mut next.downloads, |item| &item.id != id)?;
         }
 
         Action::ClearDownloads => {
             // Downloads still running stay listed.
-            next.downloads
-                .retain(|item| item.state == DownloadState::Downloading);
-            if next.downloads.len() == data.downloads.len() {
-                return None;
-            }
+            retain_changed(&mut next.downloads, |item| {
+                item.state == DownloadState::Downloading
+            })?;
         }
 
         Action::ArchiveStale { now } => {

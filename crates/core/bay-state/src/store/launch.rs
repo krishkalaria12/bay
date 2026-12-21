@@ -169,8 +169,7 @@ impl Browser {
                     frame: shown_at.and_then(|w| w.frame),
                     size: shown_at.and_then(|w| w.size),
                     maximized: shown_at.and_then(|w| w.maximized),
-                    shown_tab_id: None,
-                    extra: Default::default(),
+                    ..Default::default()
                 },
                 tabs: tabs
                     .iter()
@@ -183,9 +182,8 @@ impl Browser {
                         tab_id: None,
                     })
                     .collect(),
-                groups: Vec::new(),
                 closed_at: now,
-                extra: Default::default(),
+                ..Default::default()
             };
             if entry.tabs.iter().any(|t| !t.tab.url.is_empty()) {
                 closed.push(entry);

@@ -61,6 +61,33 @@ pub struct Session {
     pub extra: Extra,
 }
 
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            version: SESSION_VERSION,
+            spaces: IndexMap::new(),
+            space_order: Vec::new(),
+            orphaned_profile_data: Vec::new(),
+            settings: Map::new(),
+            windows: Vec::new(),
+            window_order: Vec::new(),
+            focused_window_id: None,
+            tabs: Vec::new(),
+            tab_lists: IndexMap::new(),
+            groups: Vec::new(),
+            pinned_folders: Vec::new(),
+            local_files: Vec::new(),
+            splits: Vec::new(),
+            closed_tabs: Vec::new(),
+            closed_windows: Vec::new(),
+            closed_groups: Vec::new(),
+            deleted_groups: Vec::new(),
+            cleaned_tabs: Vec::new(),
+            extra: Extra::new(),
+        }
+    }
+}
+
 impl Session {
     /// The saved session, or `None` when there is none or it is another version (the app then starts afresh). A session
     /// from before spaces had that name (`profiles`) is migrated.

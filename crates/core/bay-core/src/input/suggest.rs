@@ -236,6 +236,22 @@ struct Candidate {
     text: PageText,
 }
 
+impl Candidate {
+    fn new(url: &str, title: &str, favicon: &Option<String>, key: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            url: url.to_owned(),
+            title: title.to_owned(),
+            favicon: favicon.clone(),
+            visits: 0.0,
+            last_visit: 0.0,
+            bookmarked: false,
+            tab_id: None,
+            cleaned_id: None,
+            text: PageText::new(url, title, key),
+        }
+    }
+}
+
 struct Pool {
     list: Vec<Candidate>,
     by_key: HashMap<String, usize>,
@@ -250,40 +266,24 @@ fn pool(
     let mut bookmark_list: Vec<Candidate> = Vec::new();
     let mut bookmark_keys: HashSet<String> = HashSet::new();
     for row in bookmarks {
-        let text = PageText::new(&row.url, &row.title, key);
-        if bookmark_keys.insert(text.key.clone()) {
-            bookmark_list.push(Candidate {
-                url: row.url.clone(),
-                title: row.title.clone(),
-                favicon: row.favicon.clone(),
-                visits: 0.0,
-                last_visit: 0.0,
-                bookmarked: true,
-                tab_id: None,
-                cleaned_id: None,
-                text,
-            });
+        let mut c = Candidate::new(&row.url, &row.title, &row.favicon, key);
+        c.bookmarked = true;
+        if bookmark_keys.insert(c.text.key.clone()) {
+            bookmark_list.push(c);
         }
     }
     let mut list: Vec<Candidate> = Vec::new();
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for row in history {
-        let text = PageText::new(&row.url, &row.title, key);
-        if by_key.contains_key(&text.key) {
+        let mut c = Candidate::new(&row.url, &row.title, &row.favicon, key);
+        if by_key.contains_key(&c.text.key) {
             continue;
         }
-        by_key.insert(text.key.clone(), list.len());
-        list.push(Candidate {
-            url: row.url.clone(),
-            title: row.title.clone(),
-            favicon: row.favicon.clone(),
-            visits: row.visits,
-            last_visit: row.last_visit,
-            bookmarked: bookmark_keys.contains(&text.key),
-            tab_id: None,
-            cleaned_id: None,
-            text,
-        });
+        c.visits = row.visits;
+        c.last_visit = row.last_visit;
+        c.bookmarked = bookmark_keys.contains(&c.text.key);
+        by_key.insert(c.text.key.clone(), list.len());
+        list.push(c);
     }
     for candidate in bookmark_list {
         if !by_key.contains_key(&candidate.text.key) {
@@ -315,55 +315,61 @@ fn tabs_over(
         cleaned_ids: HashMap::new(),
         extra: Vec::new(),
     };
-    for tab in tabs {
-        if tab.url.is_empty() || Some(tab.id.as_str()) == current_tab_id {
-            continue;
+    let mut overlay = |id: &str,
+                       url: &str,
+                       title: &str,
+                       favicon: &Option<String>,
+                       last_visit: f64,
+                       open: bool| {
+        if url.is_empty() {
+            return;
         }
-        let text = PageText::new(&tab.url, &tab.title, key);
-        if over.tab_ids.contains_key(&text.key) {
-            continue;
+        let mut c = Candidate::new(url, title, favicon, key);
+        if over.tab_ids.contains_key(&c.text.key)
+            || (!open && over.cleaned_ids.contains_key(&c.text.key))
+        {
+            return;
         }
-        over.tab_ids.insert(text.key.clone(), tab.id.clone());
-        if let Some(&i) = pool.by_key.get(&text.key) {
-            take_icon(&mut pool.list[i], &tab.favicon, true);
+        let ids = if open {
+            &mut over.tab_ids
         } else {
-            over.extra.push(Candidate {
-                url: tab.url.clone(),
-                title: tab.title.clone(),
-                favicon: tab.favicon.clone(),
-                visits: 0.0,
-                last_visit: tab.last_active_at.unwrap_or_default(),
-                bookmarked: false,
-                tab_id: Some(tab.id.clone()),
-                cleaned_id: None,
-                text,
-            });
+            &mut over.cleaned_ids
+        };
+        ids.insert(c.text.key.clone(), id.to_owned());
+        if let Some(&i) = pool.by_key.get(&c.text.key) {
+            take_icon(&mut pool.list[i], favicon, open);
+        } else {
+            c.last_visit = last_visit;
+            if open {
+                c.tab_id = Some(id.to_owned());
+            } else {
+                c.cleaned_id = Some(id.to_owned());
+            }
+            over.extra.push(c);
         }
+    };
+    for tab in tabs
+        .iter()
+        .filter(|t| Some(t.id.as_str()) != current_tab_id)
+    {
+        overlay(
+            &tab.id,
+            &tab.url,
+            &tab.title,
+            &tab.favicon,
+            tab.last_active_at.unwrap_or_default(),
+            true,
+        );
     }
     for row in cleaned {
-        if row.url.is_empty() {
-            continue;
-        }
-        let text = PageText::new(&row.url, &row.title, key);
-        if over.tab_ids.contains_key(&text.key) || over.cleaned_ids.contains_key(&text.key) {
-            continue;
-        }
-        over.cleaned_ids.insert(text.key.clone(), row.id.clone());
-        if let Some(&i) = pool.by_key.get(&text.key) {
-            take_icon(&mut pool.list[i], &row.favicon, false);
-        } else {
-            over.extra.push(Candidate {
-                url: row.url.clone(),
-                title: row.title.clone(),
-                favicon: row.favicon.clone(),
-                visits: 0.0,
-                last_visit: row.closed_at,
-                bookmarked: false,
-                tab_id: None,
-                cleaned_id: Some(row.id.clone()),
-                text,
-            });
-        }
+        overlay(
+            &row.id,
+            &row.url,
+            &row.title,
+            &row.favicon,
+            row.closed_at,
+            false,
+        );
     }
     over
 }
@@ -707,17 +713,33 @@ fn top_sites(sites: IndexMap<String, Site>, now: f64, count: usize) -> Vec<Site>
     sites
 }
 
-fn site_row(site: &Site) -> Suggestion {
+fn simple_page(
+    url: String,
+    title: String,
+    favicon: Option<String>,
+    tab_id: Option<String>,
+    visited: bool,
+) -> Suggestion {
     Suggestion::Page {
-        url: format!("{}/", site.origin),
-        title: String::new(),
-        favicon: site.favicon.clone(),
-        tab_id: None,
+        url,
+        title,
+        favicon,
+        tab_id,
         cleaned_id: None,
         bookmarked: false,
-        visited: true,
+        visited,
         location: None,
     }
+}
+
+fn site_row(site: &Site) -> Suggestion {
+    simple_page(
+        format!("{}/", site.origin),
+        String::new(),
+        site.favicon.clone(),
+        None,
+        true,
+    )
 }
 
 fn inline_match(text: &PageText, q: &str) -> bool {
@@ -939,27 +961,15 @@ impl SuggestionIndex {
                     .clone()
                     .filter(|title| !title.is_empty())
                     .unwrap_or_else(|| tab.title.clone());
-                return Suggestion::Page {
-                    url: tab.url.clone(),
+                return simple_page(
+                    tab.url.clone(),
                     title,
-                    favicon: tab.favicon.clone(),
-                    tab_id: Some(tab.id.clone()),
-                    cleaned_id: None,
-                    bookmarked: false,
-                    visited: false,
-                    location: None,
-                };
+                    tab.favicon.clone(),
+                    Some(tab.id.clone()),
+                    false,
+                );
             }
-            row.unwrap_or(Suggestion::Page {
-                url: url.into(),
-                title: String::new(),
-                favicon,
-                tab_id: None,
-                cleaned_id: None,
-                bookmarked: false,
-                visited: false,
-                location: None,
-            })
+            row.unwrap_or_else(|| simple_page(url.into(), String::new(), favicon, None, false))
         };
 
         let one_word = tokens.len() == 1;

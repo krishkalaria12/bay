@@ -259,21 +259,34 @@ impl Settings {
     /// address, then extensions'.
     pub fn search_engines(&self) -> Vec<bay_core::input::engines::SearchEngine> {
         use bay_core::input::engines::SearchEngine;
-        let list = |key: &str| {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SavedEngine {
+            id: Option<String>,
+            extension_id: Option<String>,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            keyword: String,
+            url: String,
+            suggest_url: Option<String>,
+        }
+        let saved = |key: &str| -> Vec<SavedEngine> {
             self.value(key)
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect()
         };
-        let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
         let mut engines = bay_core::input::engines::built_in_engines();
-        engines.extend(list("customSearchEngines").iter().filter_map(|e| {
+        engines.extend(saved("customSearchEngines").into_iter().filter_map(|e| {
             Some(SearchEngine {
-                id: field(e, "id")?,
-                name: field(e, "name").unwrap_or_default(),
-                keyword: field(e, "keyword").unwrap_or_default(),
-                url: field(e, "url")?,
-                suggest_url: field(e, "suggestUrl"),
+                id: e.id?,
+                name: e.name,
+                keyword: e.keyword,
+                url: e.url,
+                suggest_url: e.suggest_url,
                 custom: true,
             })
         }));
@@ -288,16 +301,16 @@ impl Settings {
             });
         }
         let mut seen = HashSet::new();
-        for e in &list("extensionSearchEngines") {
-            if let (Some(id), Some(url)) = (field(e, "extensionId"), field(e, "url"))
+        for e in saved("extensionSearchEngines") {
+            if let Some(id) = e.extension_id
                 && seen.insert(id.clone())
             {
                 engines.push(SearchEngine {
                     id: format!("extension:{id}"),
-                    name: field(e, "name").unwrap_or_default(),
-                    keyword: field(e, "keyword").unwrap_or_default(),
-                    url,
-                    suggest_url: field(e, "suggestUrl"),
+                    name: e.name,
+                    keyword: e.keyword,
+                    url: e.url,
+                    suggest_url: e.suggest_url,
                     custom: false,
                 });
             }

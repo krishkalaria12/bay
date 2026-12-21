@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
@@ -10,10 +11,17 @@ use bay_core::input::idn::punycode_encode;
 use bay_core::input::url::parse_url;
 
 /// Where a rule's links open.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[serde_with::skip_serializing_none]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum LinkDestination {
     Space {
         space_id: String,
+        #[serde(default)]
         sync_profile_id: Option<String>,
     },
     LittleBay,
@@ -22,18 +30,22 @@ pub enum LinkDestination {
 }
 
 /// "contains" or "equals"; none for an older rule's host/path wildcard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum LinkMatchType {
     Contains,
     Equals,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExternalLinkRule {
     pub id: String,
     pub pattern: String,
+    #[serde(default)]
     pub match_type: Option<LinkMatchType>,
     /// Only links from this app (its bundle id).
+    #[serde(default)]
     pub source_app: Option<String>,
     pub destination: LinkDestination,
 }
@@ -274,29 +286,21 @@ pub fn validate_link_pattern(
     }
 }
 
+fn valid_destination(dest: &LinkDestination) -> bool {
+    !matches!(
+        dest,
+        LinkDestination::Space { space_id, sync_profile_id }
+            if space_id.is_empty() || sync_profile_id.as_deref() == Some("")
+    )
+}
+
 pub fn normalize_link_destination(input: &Value) -> Option<LinkDestination> {
-    let kind = input.get("kind")?.as_str()?;
-    match kind {
-        "littleBay" => Some(LinkDestination::LittleBay),
-        "mostRecentSpace" => Some(LinkDestination::MostRecentSpace),
-        "newWindow" => Some(LinkDestination::NewWindow),
-        "space" => {
-            let space_id = input
-                .get("spaceId")?
-                .as_str()
-                .filter(|s| !s.is_empty())?
-                .to_owned();
-            let sync = match input.get("syncProfileId") {
-                None => None,
-                Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
-            };
-            Some(LinkDestination::Space {
-                space_id,
-                sync_profile_id: sync,
-            })
-        }
-        _ => None,
+    if input.get("syncProfileId").is_some_and(Value::is_null) {
+        return None;
     }
+    serde_json::from_value::<LinkDestination>(input.clone())
+        .ok()
+        .filter(valid_destination)
 }
 
 /// The settings' rules that are fine to use, in order, each id once.
@@ -306,37 +310,30 @@ pub fn normalize_external_link_rules(input: Option<&Value>) -> Vec<ExternalLinkR
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|rule| {
-            let id = rule.get("id")?.as_str().filter(|s| !s.is_empty())?;
-            let pattern = rule.get("pattern")?.as_str()?;
-            let match_type = match rule.get("matchType") {
-                None => None,
-                Some(Value::String(s)) if s == "contains" => Some(LinkMatchType::Contains),
-                Some(Value::String(s)) if s == "equals" => Some(LinkMatchType::Equals),
-                Some(_) => return None,
-            };
-            if validate_link_pattern(pattern, match_type).is_some() {
+        .filter_map(|raw| {
+            if raw.get("matchType").is_some_and(Value::is_null)
+                || raw.get("sourceApp").is_some_and(Value::is_null)
+                || raw
+                    .get("destination")
+                    .and_then(|d| d.get("syncProfileId"))
+                    .is_some_and(Value::is_null)
+            {
                 return None;
             }
-            let source_app = match rule.get("sourceApp") {
-                None => None,
-                Some(v) => Some(
-                    v.as_str()
-                        .filter(|s| {
-                            !s.is_empty()
-                                && s.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c))
-                        })?
-                        .to_owned(),
-                ),
-            };
-            let destination = normalize_link_destination(rule.get("destination")?)?;
-            ids.insert(id.to_owned()).then(|| ExternalLinkRule {
-                id: id.to_owned(),
-                pattern: pattern.trim().to_owned(),
-                match_type,
-                source_app,
-                destination,
-            })
+            let mut rule: ExternalLinkRule = serde_json::from_value(raw.clone()).ok()?;
+            let app_ok = rule.source_app.as_deref().is_none_or(|s| {
+                !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c))
+            });
+            if rule.id.is_empty()
+                || !app_ok
+                || !valid_destination(&rule.destination)
+                || validate_link_pattern(&rule.pattern, rule.match_type).is_some()
+                || !ids.insert(rule.id.clone())
+            {
+                return None;
+            }
+            rule.pattern = rule.pattern.trim().to_owned();
+            Some(rule)
         })
         .collect()
 }

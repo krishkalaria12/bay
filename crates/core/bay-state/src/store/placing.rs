@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Browser;
-use super::groups::{leave_groups, order_sections, place_block, sync_group_order};
-use super::model::TabList;
+use super::groups::{leave_groups, place_block};
+use super::model::after_last;
 
 /// Where `placing` puts tabs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -154,11 +154,6 @@ impl Browser {
             .filter(|id| !moving_set.contains(*id))
             .cloned()
             .collect();
-        let after_last = |test: &dyn Fn(&String) -> bool| {
-            rest.iter()
-                .enumerate()
-                .fold(0, |last, (i, id)| if test(id) { i + 1 } else { last })
-        };
         let at = if let Some(before) = p
             .before_id
             .as_ref()
@@ -178,20 +173,24 @@ impl Browser {
             let subtree: HashSet<String> =
                 self.folder_tab_ids(&folder.id, true).into_iter().collect();
             if subtree.iter().any(|id| !moving_set.contains(id)) {
-                after_last(&|id| subtree.contains(id))
+                after_last(&rest, |id| subtree.contains(id))
             } else {
                 match self
                     .folder_insertion_before_id(&folder.id, &moving)
                     .and_then(|a| rest.iter().position(|id| *id == a))
                 {
                     Some(at) => at,
-                    None => after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned_page())),
+                    None => after_last(&rest, |id| {
+                        self.tabs.get(id).is_some_and(|t| t.pinned_page())
+                    }),
                 }
             }
         } else if p.pinned {
-            after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned))
+            after_last(&rest, |id| self.tabs.get(id).is_some_and(|t| t.pinned))
         } else if p.row == Some(true) {
-            after_last(&|id| self.tabs.get(id).is_some_and(|t| t.pinned_page()))
+            after_last(&rest, |id| {
+                self.tabs.get(id).is_some_and(|t| t.pinned_page())
+            })
         } else {
             rest.len()
         };
@@ -237,13 +236,7 @@ impl Browser {
                 tab_ids = place_block(&tab_ids, &block, None);
             }
         }
-        let tab_ids = order_sections(&tab_ids, &self.tabs, &self.groups, &self.pinned_folders);
-        let list = TabList {
-            key: w.key,
-            tab_ids,
-        };
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        self.commit_list(w.key, tab_ids);
     }
 
     /// Pins the tabs as Essentials, or unpins them to the top of the list, below anything pinned.

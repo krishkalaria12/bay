@@ -5,12 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::groups::{GroupOptions, order_sections, place_block, sync_group_order};
-use super::model::{TabList, is_incognito_space, snapshot_tab};
+use super::groups::{GroupOptions, place_block, sync_group_order};
+use super::model::{after_last, group_ref, is_incognito_space};
 use super::names::host_of;
 use super::tabs::same_page;
 use super::{Browser, NewTab, keep_last};
-use crate::model::{ClosedTab, GroupRef, Tab, TabSnapshot};
+use crate::model::{ClosedTab, Tab, TabSnapshot};
 use crate::number::JsNumber;
 
 /// How long tabs stay unused before the clean-up puts them away, unless the settings or the space say otherwise.
@@ -132,17 +132,10 @@ impl Browser {
     ) -> Vec<String> {
         let view = self.view_tab_ids(window_id, space_id);
         let mut out = HashSet::new();
-        self.visit_clean_up(
-            &view,
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            &mut |id| {
-                out.insert(id.to_owned());
-                false
-            },
-        );
+        self.visit_clean_up(window_id, inactive_for_ms, now, space_id, &mut |id| {
+            out.insert(id.to_owned());
+            false
+        });
         view.into_iter().filter(|id| out.contains(id)).collect()
     }
 
@@ -154,7 +147,7 @@ impl Browser {
         now: f64,
         space_id: Option<&str>,
     ) -> bool {
-        self.visit_clean_up_iter(window_id, inactive_for_ms, now, space_id, &mut |_| true)
+        self.visit_clean_up(window_id, inactive_for_ms, now, space_id, &mut |_| true)
     }
 
     /// Whether Clear would put a tab away: the window's space has a tab besides the protected ones.
@@ -165,71 +158,28 @@ impl Browser {
     // `visit` returning true stops the scan.
     fn visit_clean_up(
         &self,
-        view: &[String],
         window_id: &str,
         inactive_for_ms: f64,
         now: f64,
         space_id: Option<&str>,
         visit: &mut dyn FnMut(&str) -> bool,
     ) -> bool {
-        self.visit_clean_up_slice(
-            view.iter().map(String::as_str),
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            visit,
-        )
-    }
-
-    fn visit_clean_up_iter(
-        &self,
-        window_id: &str,
-        inactive_for_ms: f64,
-        now: f64,
-        space_id: Option<&str>,
-        visit: &mut dyn FnMut(&str) -> bool,
-    ) -> bool {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.view_space_and_key(window_id, space_id) else {
             return false;
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
         let ids = self.list_ids(key);
         if ids.is_empty() {
             return false;
         }
-        self.visit_clean_up_slice(
-            ids.iter()
-                .map(String::as_str)
-                .filter(|id| self.tabs.get(*id).is_some_and(|t| t.space_id == space)),
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            visit,
-        )
-    }
-
-    fn visit_clean_up_slice<'a>(
-        &'a self,
-        view: impl Iterator<Item = &'a str> + Clone,
-        window_id: &str,
-        inactive_for_ms: f64,
-        now: f64,
-        space_id: Option<&str>,
-        visit: &mut dyn FnMut(&str) -> bool,
-    ) -> bool {
+        let view = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| self.tabs.get(*id).is_some_and(|t| t.space_id == space));
         // The tab any window shows for the space stays.
-        let space = self.space_or_shown(window_id, space_id);
         let shown: HashSet<String> = self
             .windows
             .keys()
-            .filter_map(|w| self.active_tab_id(w, Some(&space)))
+            .filter_map(|w| self.active_tab_id(w, Some(space)))
             .collect();
         let active = self.active_tab_id(window_id, space_id);
         let grouped: HashSet<&str> = self
@@ -428,23 +378,14 @@ impl Browser {
                 .filter(|x| x.pinned && x.id != group_id)
                 .flat_map(|x| &x.tab_ids)
                 .collect();
-            rest.iter().enumerate().fold(0, |last, (i, id)| {
-                if self.tabs.get(id).is_some_and(|t| t.pinned) || pinned_group.contains(id) {
-                    i + 1
-                } else {
-                    last
-                }
+            after_last(&rest, |id| {
+                self.tabs.get(id).is_some_and(|t| t.pinned) || pinned_group.contains(id)
             })
         } else {
             rest.len()
         };
         rest.splice(at..at, g.tab_ids.iter().cloned());
-        let list = TabList {
-            tab_ids: order_sections(&rest, &self.tabs, &self.groups, &self.pinned_folders),
-            key: w.key,
-        };
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        self.commit_list(w.key, rest);
     }
 
     /// The tabs as new ones behind their tabs (in `window_id`), each where `index` says.
@@ -556,15 +497,9 @@ impl Browser {
 
     /// The tabs Tidy may sort in the window's space, in sidebar order: loose web pages.
     pub fn tidy_candidates(&self, window_id: &str, space_id: Option<&str>) -> Vec<String> {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.view_space_and_key(window_id, space_id) else {
             return Vec::new();
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
         let grouped: HashSet<&str> = self
             .groups
             .values()
@@ -598,15 +533,9 @@ impl Browser {
         min_tabs: usize,
         tidied: Option<&HashSet<String>>,
     ) -> bool {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.view_space_and_key(window_id, space_id) else {
             return false;
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
         let ids = self.list_ids(key);
         if ids.len() < min_tabs {
             return false;
@@ -716,28 +645,14 @@ impl Browser {
         let now = JsNumber(self.now());
         ids.iter()
             .filter_map(|id| self.tabs.get(id).filter(|t| !t.url.is_empty()))
-            .map(|t| ClosedTab {
-                kind: "tab".to_owned(),
-                id: self.new_id("ct"),
-                tab: snapshot_tab(t),
-                tab_id: None,
-                window_id: t.window_id.clone(),
-                index: JsNumber(
-                    self.list_of_tab(&t.id)
-                        .and_then(|l| l.tab_ids.iter().position(|x| *x == t.id))
-                        .unwrap_or(0) as f64,
-                ),
-                group: self.group_of(&t.id).map(|g| GroupRef {
-                    id: g.id.clone(),
-                    name: g.name.clone(),
-                    icon: g.icon.clone(),
-                    color: g.color.clone(),
-                    extra: Default::default(),
-                }),
-                closed_at: now,
-                pinned_tile: None,
-                small: None,
-                extra: Default::default(),
+            .map(|t| {
+                let index = self
+                    .list_of_tab(&t.id)
+                    .and_then(|l| l.tab_ids.iter().position(|x| *x == t.id))
+                    .unwrap_or(0);
+                let mut entry = self.closed_tab(t, index, now);
+                entry.group = self.group_of(&t.id).map(group_ref);
+                entry
             })
             .collect()
     }
@@ -895,15 +810,11 @@ impl Browser {
                     .filter(|t| members.contains(t))
                     .cloned()
                     .collect();
-                let next = TabList {
-                    tab_ids: place_block(&list.tab_ids, &block, None),
-                    key: list.key,
-                };
+                let next = place_block(&list.tab_ids, &block, None);
                 if let Some(g) = self.groups.get_mut(&group.id) {
                     g.tab_ids = members;
                 }
-                sync_group_order(&mut self.groups, &next);
-                self.set_list(next);
+                self.sync_and_set_list(list.key, next);
             }
             if entry_id.is_some() {
                 self.activate_in(&id, Some(&window_id));

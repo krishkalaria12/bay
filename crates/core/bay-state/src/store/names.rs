@@ -10,13 +10,7 @@ use crate::model::Tab;
 const SEPARATORS: [&str; 8] = [" / ", " | ", " - ", " — ", " – ", " · ", " • ", " :: "];
 
 /// A page's host without "www.", or "" when it has none.
-pub fn host_of(url: &str) -> String {
-    let host = url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or_default();
-    host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
-}
+pub use bay_core::input::url::host_of;
 
 fn squash(s: &str) -> String {
     s.to_lowercase()

@@ -46,12 +46,8 @@ const LOOKS: [(&str, &str); 4] = [
     ("Dusk", "blue"),
 ];
 
-/// yab's emoji for a space: the space picker offers them, and a new space gets one.
-pub const SPACE_EMOJI: [&str; 35] = [
-    "🏠", "✨", "📁", "🎯", "💡", "🧭", "🛍️", "🛒", "🎁", "🧪", "🔭", "💰", "🧾", "📈", "✈️", "🗺️",
-    "🏝️", "📚", "🎧", "🎨", "🪴", "⌨️", "🤝", "🎓", "🏋️", "🍜", "☕️", "🎮", "🍿", "🚀", "💼", "🌱",
-    "🧠", "📸", "🗃️",
-];
+/// Bay's emoji for a space: shared with `bay-core`.
+pub use bay_core::store::model::SPACE_EMOJI;
 
 fn theme(colors: &[&str]) -> SpaceTheme {
     SpaceTheme {
@@ -318,10 +314,7 @@ impl Browser {
             shares_sign_ins: source.is_some().then_some(true),
             profile_id: source,
             theme: theme.map(Some),
-            follow_site: None,
-            clean_up_after_hours: None,
-            folded: None,
-            extra: Default::default(),
+            ..Default::default()
         };
         let id = space.id.clone();
         let engine = engine_id_of(&space).to_owned();

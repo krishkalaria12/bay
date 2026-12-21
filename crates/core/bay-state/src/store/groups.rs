@@ -146,6 +146,8 @@ pub(crate) fn kept_deleted_groups(list: &mut Vec<ClosedGroup>, now: f64) {
 #[derive(Default)]
 pub(crate) struct GroupOptions {
     pub name: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
     pub pinned: bool,
     pub auto_ungroup: bool,
     pub pinned_opener_id: Option<String>,
@@ -195,51 +197,15 @@ impl Browser {
         icon: Option<String>,
         color: Option<String>,
     ) -> Option<String> {
-        let tabs: Vec<&Tab> = tab_ids
-            .iter()
-            .filter_map(|id| self.tabs.get(id))
-            .filter(|t| !t.pinned_page())
-            .collect();
-        let first = *tabs.first()?;
-        let list = self.list_of_tab(&first.id)?;
-        if tabs.iter().any(|t| t.space_id != first.space_id) {
-            return None;
-        }
-        let members: HashSet<String> = tabs.iter().map(|t| t.id.clone()).collect();
-        let block: Vec<String> = list
-            .tab_ids
-            .iter()
-            .filter(|id| members.contains(*id))
-            .cloned()
-            .collect();
-        let window = TabList {
-            key: list.key,
-            tab_ids: place_block(&list.tab_ids, &block, None),
-        };
-        let group = TabGroup {
-            id: self.new_id("g"),
-            space_id: first.space_id.clone(),
-            name: name.unwrap_or_default().to_owned(),
-            icon,
-            color,
-            collapsed: false,
-            pinned: false,
-            tab_ids: window
-                .tab_ids
-                .iter()
-                .filter(|id| members.contains(*id))
-                .cloned()
-                .collect(),
-            created_at: JsNumber(self.now()),
-            auto_ungroup: None,
-            pinned_opener_id: None,
-            extra: Default::default(),
-        };
-        let id = group.id.clone();
-        leave_groups(&mut self.groups, &members);
-        self.groups.insert(id.clone(), group);
-        self.set_list(window);
-        Some(id)
+        self.with_group(
+            tab_ids,
+            GroupOptions {
+                name: name.map(str::to_owned),
+                icon,
+                color,
+                ..Default::default()
+            },
+        )
     }
 
     pub fn update_group(&mut self, id: &str, patch: GroupPatch) {
@@ -269,17 +235,7 @@ impl Browser {
         let Some(list) = first.and_then(|f| self.list_of_tab(&f)) else {
             return;
         };
-        let next = TabList {
-            tab_ids: order_sections(
-                &list.tab_ids,
-                &self.tabs,
-                &self.groups,
-                &self.pinned_folders,
-            ),
-            key: list.key,
-        };
-        sync_group_order(&mut self.groups, &next);
-        self.set_list(next);
+        self.commit_list(list.key, list.tab_ids);
     }
 
     pub fn add_tabs_to_group(&mut self, group_id: &str, tab_ids: &[String]) {
@@ -419,33 +375,26 @@ impl Browser {
         };
         let anchor = o.in_order.then(|| first.id.clone());
         let tab_ids = place_block(&w.tab_ids, &ordered, anchor.as_deref());
-        let group = TabGroup {
-            id: self.new_id("g"),
-            space_id: first.space_id.clone(),
-            name: o.name.unwrap_or_default(),
-            icon: None,
-            color: None,
-            collapsed: false,
-            pinned: o.pinned,
-            tab_ids: tab_ids
-                .iter()
-                .filter(|id| members.contains(*id))
-                .cloned()
-                .collect(),
-            created_at: JsNumber(self.now()),
-            auto_ungroup: o.auto_ungroup.then_some(true),
-            pinned_opener_id: o.pinned_opener_id,
-            extra: Default::default(),
-        };
-        let id = group.id.clone();
+        let group_members: Vec<String> = tab_ids
+            .iter()
+            .filter(|id| members.contains(*id))
+            .cloned()
+            .collect();
+        let id = self.new_id("g");
+        let mut group = self.make_group_record(
+            id.clone(),
+            first.space_id.clone(),
+            o.name.unwrap_or_default(),
+            group_members,
+        );
+        group.icon = o.icon;
+        group.color = o.color;
+        group.pinned = o.pinned;
+        group.auto_ungroup = o.auto_ungroup.then_some(true);
+        group.pinned_opener_id = o.pinned_opener_id;
         leave_groups(&mut self.groups, &members);
         self.groups.insert(id.clone(), group);
-        let list = TabList {
-            tab_ids: order_sections(&tab_ids, &self.tabs, &self.groups, &self.pinned_folders),
-            key: w.key,
-        };
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        self.commit_list(w.key, tab_ids);
         Some(id)
     }
 

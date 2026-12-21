@@ -108,9 +108,7 @@ impl Settings {
         take(&mut current, "websiteEngines");
         let defaults = Self::defaults();
         let mut settings = defaults.clone();
-        for (k, v) in &current {
-            settings.insert(k.clone(), v.clone());
-        }
+        settings.extend(current.iter().map(|(k, v)| (k.clone(), v.clone())));
         for name in ENGINE_SETTINGS {
             let Some(value) = current.get(name) else {
                 continue;
@@ -131,30 +129,43 @@ impl Settings {
                 settings.insert(name.to_owned(), Value::Object(rules));
             }
         }
-        if !current.contains_key("defaultSpaceId")
-            && let Some(id) = default_profile.filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-        {
-            settings.insert("defaultSpaceId".into(), id);
-        }
-        if !current.contains_key("warnBeforeMovingTabsToSpace")
-            && let Some(warn) = warn_profile.filter(Value::is_boolean)
-        {
-            settings.insert("warnBeforeMovingTabsToSpace".into(), warn);
-        }
-        if !current.contains_key("openLinksInLittleBay")
-            && let Some(open) = harbor.or(small_yahu).filter(Value::is_boolean)
-        {
-            settings.insert("openLinksInLittleBay".into(), open);
-        }
-        let size = harbor_size.or(small_yahu_size);
-        let valid = size.as_ref().and_then(Value::as_array).is_some_and(|a| {
-            a.len() == 2
-                && a.iter()
-                    .all(|n| n.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+        let migrate = |settings: &mut Map<String, Value>,
+                       key: &str,
+                       legacy: Option<Value>,
+                       ok: fn(&Value) -> bool| {
+            if !current.contains_key(key)
+                && let Some(v) = legacy.filter(ok)
+            {
+                settings.insert(key.to_owned(), v);
+            }
+        };
+        migrate(&mut settings, "defaultSpaceId", default_profile, |v| {
+            v.as_str().is_some_and(|s| !s.is_empty())
         });
-        if !current.contains_key("littleBaySize") && valid {
-            settings.insert("littleBaySize".into(), size.unwrap_or_default());
-        }
+        migrate(
+            &mut settings,
+            "warnBeforeMovingTabsToSpace",
+            warn_profile,
+            Value::is_boolean,
+        );
+        migrate(
+            &mut settings,
+            "openLinksInLittleBay",
+            harbor.or(small_yahu),
+            Value::is_boolean,
+        );
+        migrate(
+            &mut settings,
+            "littleBaySize",
+            harbor_size.or(small_yahu_size),
+            |v| {
+                v.as_array().is_some_and(|a| {
+                    a.len() == 2
+                        && a.iter()
+                            .all(|n| n.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+                })
+            },
+        );
         let mut shortcuts = settings
             .get("shortcuts")
             .and_then(Value::as_object)
@@ -246,26 +257,11 @@ impl Settings {
             .0
             .get("externalLinkDefault")
             .and_then(normalize_link_destination);
-        let value = destination.map_or(Value::Null, |d| link_destination_value(&d));
+        let value = destination.map_or(Value::Null, |d| {
+            serde_json::to_value(d).unwrap_or(Value::Null)
+        });
         self.0.insert("externalLinkDefault".into(), value);
         super::adaptive_dark::normalize(self);
-    }
-}
-
-pub(crate) fn link_destination_value(d: &super::LinkDestination) -> Value {
-    use super::LinkDestination as D;
-    match d {
-        D::Space {
-            space_id,
-            sync_profile_id: Some(sync),
-        } => json!({ "kind": "space", "spaceId": space_id, "syncProfileId": sync }),
-        D::Space {
-            space_id,
-            sync_profile_id: None,
-        } => json!({ "kind": "space", "spaceId": space_id }),
-        D::LittleBay => json!({ "kind": "littleBay" }),
-        D::MostRecentSpace => json!({ "kind": "mostRecentSpace" }),
-        D::NewWindow => json!({ "kind": "newWindow" }),
     }
 }
 

@@ -4,8 +4,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
-use super::groups::{leave_groups, sync_group_order};
-use super::model::TabList;
+use super::groups::leave_groups;
 use super::{Browser, MAX_SPLIT_PANES};
 use crate::model::{SplitStack, SplitView, Tab};
 
@@ -257,18 +256,13 @@ impl Browser {
         if let Some(at) = tab_ids.iter().position(|id| id == anchor_id) {
             tab_ids.splice(at..=at, block);
         }
-        let next = TabList {
-            key: list.key,
-            tab_ids,
-        };
         let group = self.group_of(anchor_id).map(|g| g.id.clone());
         leave_groups(&mut self.groups, &moving);
         if let Some(g) = group.and_then(|id| self.groups.get_mut(&id)) {
             g.tab_ids
                 .extend(members.iter().filter(|id| moving.contains(*id)).cloned());
         }
-        sync_group_order(&mut self.groups, &next);
-        self.set_list(next);
+        self.sync_and_set_list(list.key, tab_ids);
     }
 
     pub fn separate_split(&mut self, split_id: &str) {
@@ -463,12 +457,7 @@ impl Browser {
             .max()
             .map_or(0, |i| i + 1);
         tab_ids.insert(last, tab_id.to_owned());
-        let next = TabList {
-            key: list.key,
-            tab_ids,
-        };
-        sync_group_order(&mut self.groups, &next);
-        self.set_list(next);
+        self.sync_and_set_list(list.key, tab_ids);
     }
 
     /// New pane sizes (as many as it has slots), or the stacked pair's.

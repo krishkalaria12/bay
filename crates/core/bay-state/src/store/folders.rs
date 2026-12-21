@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
-use super::groups::{leave_groups, order_sections, sync_group_order};
-use super::model::TabList;
+use super::groups::leave_groups;
+use super::model::after_last;
 use super::{Browser, TabPlacement, keep_last};
 use crate::model::{PinnedFolder, TabGroup};
 use crate::number::JsNumber;
@@ -381,10 +381,8 @@ impl Browser {
             before_id: before_id.map(str::to_owned),
             space_id: space.clone(),
             name: name.to_owned(),
-            icon: None,
-            collapsed: false,
             created_at: JsNumber(self.now()),
-            extra: Default::default(),
+            ..Default::default()
         };
         let id = folder.id.clone();
         self.pinned_folders.insert(id.clone(), folder);
@@ -537,19 +535,9 @@ impl Browser {
             }
         }
         let at = at.unwrap_or_else(|| {
-            rest.iter().enumerate().fold(0, |last, (i, t)| {
-                if self.tabs.get(t).is_some_and(|t| t.pinned_page()) {
-                    i + 1
-                } else {
-                    last
-                }
-            })
+            after_last(&rest, |t| self.tabs.get(t).is_some_and(|t| t.pinned_page()))
         });
         rest.splice(at..at, members);
-        let list = TabList {
-            tab_ids: order_sections(&rest, &self.tabs, &self.groups, &self.pinned_folders),
-            key,
-        };
         self.folder_move_undo.push(FolderMove {
             id: Some(id.to_owned()),
             parent_id: f.parent_id.clone(),
@@ -561,8 +549,7 @@ impl Browser {
             groups: Vec::new(),
         });
         keep_last(&mut self.folder_move_undo, MAX_FOLDER_UNDO);
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        self.commit_list(key, rest);
     }
 
     /// Undoes the last folder move or placement whose folder is still there; whether there was one.
@@ -681,13 +668,8 @@ impl Browser {
                 }
             })
             .collect();
-        let list = TabList {
-            tab_ids: order_sections(&restored, &self.tabs, &self.groups, &self.pinned_folders),
-            key,
-        };
         self.folder_move_undo = history;
-        sync_group_order(&mut self.groups, &list);
-        self.set_list(list);
+        self.commit_list(key, restored);
         true
     }
 

@@ -68,16 +68,10 @@ impl Browser {
             id: id.to_owned(),
             space_id: space_id.to_owned(),
             incognito,
-            private_context: None,
-            active_tab_ids: Default::default(),
             sidebar_open: true,
-            tab_layout: None,
             frame,
-            size: None,
-            maximized: None,
             created_at: JsNumber(self.now()),
-            kind: None,
-            extra: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -269,12 +263,10 @@ impl Browser {
                     },
                     maximized: if w.frame.is_none() { w.maximized } else { None },
                     shown_tab_id: w.active_tab_ids.get(&w.space_id).cloned(),
-                    extra: Default::default(),
+                    ..Default::default()
                 },
-                tabs: Vec::new(),
-                groups: Vec::new(),
                 closed_at: JsNumber(self.now()),
-                extra: Default::default(),
+                ..Default::default()
             };
             self.closed_windows.push(entry);
             keep_last(&mut self.closed_windows, MAX_CLOSED_WINDOWS);

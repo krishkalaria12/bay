@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::groups::{order_sections, place_block, sync_group_order};
@@ -15,15 +16,6 @@ use super::{Browser, keep_last};
 use crate::model::{LocalFilePin, Navigation, PinnedFolder, Space, SplitView, Tab, TabGroup};
 
 const MAX_EDITS: usize = 50;
-const RECORDS: [&str; 7] = [
-    "tabs",
-    "tabLists",
-    "groups",
-    "pinnedFolders",
-    "spaces",
-    "splits",
-    "localFiles",
-];
 /// What changes as a page loads and is looked at: an undo leaves it be.
 const RUNTIME_TAB_KEYS: [&str; 4] = ["navigation", "adoptId", "wakeAdoptId", "lastActiveAt"];
 
@@ -58,64 +50,59 @@ pub struct SidebarEdit {
     pub action: Option<(String, Value)>,
 }
 
-type Records = HashMap<&'static str, IndexMap<String, Value>>;
+/// A tab serialized with its runtime navigation/adoption fields, which the saved session omits.
+#[serde_with::skip_serializing_none]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TabUndoShadow {
+    #[serde(flatten)]
+    tab: Tab,
+    #[serde(default)]
+    navigation: Option<Navigation>,
+    #[serde(default)]
+    adopt_id: Option<String>,
+    #[serde(default)]
+    wake_adopt_id: Option<String>,
+}
 
-/// A tab as JSON with what it holds while the app runs, which the session leaves out.
 fn tab_value(t: &Tab) -> Value {
-    let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
-    if let Some(obj) = v.as_object_mut() {
-        if let Some(n) = &t.navigation {
-            obj.insert(
-                "navigation".into(),
-                json!({ "url": n.url, "seq": n.seq, "userInitiated": n.user_initiated }),
-            );
-        }
-        for (key, value) in [("adoptId", &t.adopt_id), ("wakeAdoptId", &t.wake_adopt_id)] {
-            if let Some(value) = value {
-                obj.insert(key.into(), json!(value));
-            }
-        }
+    #[serde_with::skip_serializing_none]
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ShadowRef<'a> {
+        #[serde(flatten)]
+        tab: &'a Tab,
+        navigation: &'a Option<Navigation>,
+        adopt_id: &'a Option<String>,
+        wake_adopt_id: &'a Option<String>,
     }
-    v
+    serde_json::to_value(ShadowRef {
+        tab: t,
+        navigation: &t.navigation,
+        adopt_id: &t.adopt_id,
+        wake_adopt_id: &t.wake_adopt_id,
+    })
+    .unwrap_or(Value::Null)
 }
 
-fn tab_from(v: &Value) -> Option<Tab> {
-    let mut t: Tab = serde_json::from_value(v.clone()).ok()?;
-    let text = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    t.adopt_id = text("adoptId");
-    t.wake_adopt_id = text("wakeAdoptId");
-    t.navigation = v
-        .get("navigation")
-        .filter(|n| n.is_object())
-        .map(|n| Navigation {
-            url: n
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            seq: n.get("seq").and_then(Value::as_u64).unwrap_or(0),
-            user_initiated: n
-                .get("userInitiated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        });
-    t.extra
+fn tab_from(v: Value) -> Option<Tab> {
+    let mut shadow: TabUndoShadow = serde_json::from_value(v).ok()?;
+    shadow.tab.navigation = shadow.navigation;
+    shadow.tab.adopt_id = shadow.adopt_id;
+    shadow.tab.wake_adopt_id = shadow.wake_adopt_id;
+    shadow
+        .tab
+        .extra
         .retain(|k, _| !RUNTIME_TAB_KEYS.contains(&k.as_str()));
-    Some(t)
+    Some(shadow.tab)
 }
 
-fn values<T: serde::Serialize>(map: &IndexMap<String, T>) -> IndexMap<String, Value> {
-    map.iter()
-        .map(|(id, r)| (id.clone(), serde_json::to_value(r).unwrap_or(Value::Null)))
-        .collect()
-}
-
-fn is_record(v: &Option<Value>) -> bool {
-    v.as_ref().is_some_and(Value::is_object)
+fn to_json<T: Serialize>(v: &T) -> Value {
+    serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
 /// A newly added saved row that has only loaded or been focused since is still the same item.
-fn same_created_tab(current: &Option<Value>, after: &Option<Value>) -> bool {
+fn same_created_tab(current: Option<&Value>, after: Option<&Value>) -> bool {
     let (Some(current), Some(after)) = (current, after) else {
         return false;
     };
@@ -142,42 +129,30 @@ fn same_created_tab(current: &Option<Value>, after: &Option<Value>) -> bool {
 
 /// Reverses only the fields this edit changed, where no other edit has replaced their value since.
 fn reverse_fields(
-    current: &Option<Value>,
-    before: &Option<Value>,
-    after: &Option<Value>,
+    current: Option<&Value>,
+    before: Option<&Value>,
+    after: Option<&Value>,
     key: &str,
 ) -> Option<Value> {
     if key == "tabs" && before.is_none() && same_created_tab(current, after) {
         return None;
     }
-    if !is_record(before) || !is_record(after) || !is_record(current) {
+    let (Some(Value::Object(b)), Some(Value::Object(a)), Some(Value::Object(c))) =
+        (before, after, current)
+    else {
         return if current == after {
-            before.clone()
+            before.cloned()
         } else {
-            current.clone()
+            current.cloned()
         };
-    }
-    let (before, after) = (
-        before.as_ref().and_then(Value::as_object),
-        after.as_ref().and_then(Value::as_object),
-    );
-    let mut result: Map<String, Value> = current
-        .as_ref()
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let fields: Vec<&String> = before
-        .into_iter()
-        .flat_map(Map::keys)
-        .chain(after.into_iter().flat_map(Map::keys))
-        .collect();
+    };
+    let mut result: Map<String, Value> = c.clone();
     let mut seen = HashSet::new();
-    for field in fields {
+    for field in b.keys().chain(a.keys()) {
         if !seen.insert(field) || (key == "tabs" && RUNTIME_TAB_KEYS.contains(&field.as_str())) {
             continue;
         }
-        let was = before.and_then(|b| b.get(field));
-        let now = after.and_then(|a| a.get(field));
+        let (was, now) = (b.get(field), a.get(field));
         if was == now || result.get(field) != now {
             continue;
         }
@@ -198,7 +173,7 @@ fn reverse_order(
     current: &[String],
     before: &[String],
     after: &[String],
-    belongs: &dyn Fn(&str) -> bool,
+    belongs: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     let known: HashSet<&String> = before.iter().chain(after).collect();
     let mut out: Vec<String> = current.iter().filter(|id| belongs(id)).cloned().collect();
@@ -213,7 +188,7 @@ fn reverse_order(
             .collect();
         let slots: HashSet<&String> = reordered.iter().collect();
         let mut next = reordered.iter();
-        for slot in out.iter_mut() {
+        for slot in &mut out {
             if slots.contains(slot)
                 && let Some(id) = next.next()
             {
@@ -251,8 +226,7 @@ fn diff_map<T: PartialEq>(
         match now.get(id) {
             Some(curr) if prev == curr => {}
             Some(curr) => {
-                let b = to_val(prev);
-                let a = to_val(curr);
+                let (b, a) = (to_val(prev), to_val(curr));
                 if b != a {
                     changes.push(Change {
                         key,
@@ -262,14 +236,12 @@ fn diff_map<T: PartialEq>(
                     });
                 }
             }
-            None => {
-                changes.push(Change {
-                    key,
-                    id: id.clone(),
-                    before: Some(to_val(prev)),
-                    after: None,
-                });
-            }
+            None => changes.push(Change {
+                key,
+                id: id.clone(),
+                before: Some(to_val(prev)),
+                after: None,
+            }),
         }
     }
     for (id, curr) in now {
@@ -284,29 +256,61 @@ fn diff_map<T: PartialEq>(
     }
 }
 
+fn apply_map_changes<T: Serialize + serde::de::DeserializeOwned>(
+    map: &mut IndexMap<String, T>,
+    changes: &[Change],
+    key: &str,
+    allow: impl Fn(&IndexMap<String, T>, &Change, Option<&T>) -> bool,
+) {
+    for change in changes.iter().filter(|c| c.key == key) {
+        let now = map.get(&change.id).map(to_json);
+        let reversed = reverse_fields(
+            now.as_ref(),
+            change.before.as_ref(),
+            change.after.as_ref(),
+            key,
+        );
+        let next = reversed.and_then(|v| serde_json::from_value::<T>(v).ok());
+        if !allow(map, change, next.as_ref()) {
+            continue;
+        }
+        match next {
+            Some(record) => {
+                map.insert(change.id.clone(), record);
+            }
+            None => {
+                map.shift_remove(&change.id);
+            }
+        }
+    }
+}
+
+struct Snapshot {
+    tabs: IndexMap<String, Tab>,
+    lists: IndexMap<String, Vec<String>>,
+    groups: IndexMap<String, TabGroup>,
+    folders: IndexMap<String, PinnedFolder>,
+    spaces: IndexMap<String, Space>,
+    splits: IndexMap<String, SplitView>,
+    files: IndexMap<String, LocalFilePin>,
+    active: Vec<(String, IndexMap<String, String>)>,
+}
+
 impl Browser {
-    fn records(&self) -> Records {
-        let mut r: Records = HashMap::new();
-        r.insert(
-            "tabs",
-            self.tabs
+    fn history_ids(&self) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
+        (
+            self.closed_tabs.iter().map(|c| c.id.clone()).collect(),
+            self.cleaned_tabs
                 .iter()
-                .map(|(id, t)| (id.clone(), tab_value(t)))
+                .chain(self.private_cleaned_tabs.values().flatten())
+                .map(|c| c.id.clone())
                 .collect(),
-        );
-        r.insert(
-            "tabLists",
-            self.tab_lists
+            self.closed_groups
                 .iter()
-                .map(|(k, ids)| (k.clone(), json!(ids)))
+                .chain(&self.deleted_groups)
+                .map(|c| c.id.clone())
                 .collect(),
-        );
-        r.insert("groups", values(&self.groups));
-        r.insert("pinnedFolders", values(&self.pinned_folders));
-        r.insert("spaces", values(&self.spaces));
-        r.insert("splits", values(&self.splits));
-        r.insert("localFiles", values(&self.local_files));
-        r
+        )
     }
 
     /// The window an edit belongs to: the one it came from, else the focused one, else the one showing the item.
@@ -354,34 +358,21 @@ impl Browser {
         else {
             return edit(self);
         };
-        let before_tabs = self.tabs.clone();
-        let before_lists = self.tab_lists.clone();
-        let before_groups = self.groups.clone();
-        let before_folders = self.pinned_folders.clone();
-        let before_spaces = self.spaces.clone();
-        let before_splits = self.splits.clone();
-        let before_files = self.local_files.clone();
-        let before_active: Vec<(String, IndexMap<String, String>)> = self
-            .windows
-            .values()
-            .map(|w| (w.id.clone(), w.active_tab_ids.clone()))
-            .collect();
-        let ids = |b: &Self| -> (HashSet<String>, HashSet<String>, HashSet<String>) {
-            (
-                b.closed_tabs.iter().map(|c| c.id.clone()).collect(),
-                b.cleaned_tabs
-                    .iter()
-                    .chain(b.private_cleaned_tabs.values().flatten())
-                    .map(|c| c.id.clone())
-                    .collect(),
-                b.closed_groups
-                    .iter()
-                    .chain(&b.deleted_groups)
-                    .map(|c| c.id.clone())
-                    .collect(),
-            )
+        let before = Snapshot {
+            tabs: self.tabs.clone(),
+            lists: self.tab_lists.clone(),
+            groups: self.groups.clone(),
+            folders: self.pinned_folders.clone(),
+            spaces: self.spaces.clone(),
+            splits: self.splits.clone(),
+            files: self.local_files.clone(),
+            active: self
+                .windows
+                .values()
+                .map(|w| (w.id.clone(), w.active_tab_ids.clone()))
+                .collect(),
         };
-        let (closed, cleaned, groups) = ids(self);
+        let (closed, cleaned, groups) = self.history_ids();
         self.undo_depth += 1;
         let result = edit(self);
         self.undo_depth -= 1;
@@ -389,52 +380,52 @@ impl Browser {
             return result;
         }
         let mut changes = Vec::new();
-        diff_map("tabs", &before_tabs, &self.tabs, tab_value, &mut changes);
+        diff_map("tabs", &before.tabs, &self.tabs, tab_value, &mut changes);
         diff_map(
             "tabLists",
-            &before_lists,
+            &before.lists,
             &self.tab_lists,
             |ids| json!(ids),
             &mut changes,
         );
         diff_map(
             "groups",
-            &before_groups,
+            &before.groups,
             &self.groups,
-            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            to_json,
             &mut changes,
         );
         diff_map(
             "pinnedFolders",
-            &before_folders,
+            &before.folders,
             &self.pinned_folders,
-            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            to_json,
             &mut changes,
         );
         diff_map(
             "spaces",
-            &before_spaces,
+            &before.spaces,
             &self.spaces,
-            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            to_json,
             &mut changes,
         );
         diff_map(
             "splits",
-            &before_splits,
+            &before.splits,
             &self.splits,
-            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            to_json,
             &mut changes,
         );
         diff_map(
             "localFiles",
-            &before_files,
+            &before.files,
             &self.local_files,
-            |v| serde_json::to_value(v).unwrap_or(Value::Null),
+            to_json,
             &mut changes,
         );
-        let folder_order = (!before_folders.keys().eq(self.pinned_folders.keys())).then(|| {
+        let folder_order = (!before.folders.keys().eq(self.pinned_folders.keys())).then(|| {
             (
-                before_folders.keys().cloned().collect(),
+                before.folders.keys().cloned().collect(),
                 self.pinned_folders.keys().cloned().collect(),
             )
         });
@@ -442,13 +433,14 @@ impl Browser {
             return result;
         }
         let mut active = Vec::new();
-        for (wid, was) in before_active {
+        for (wid, was) in before.active {
             let Some(now) = self.windows.get(&wid) else {
                 continue;
             };
-            let mut spaces: Vec<&String> = was.keys().collect();
-            spaces.extend(now.active_tab_ids.keys().filter(|k| !was.contains_key(*k)));
-            for space in spaces {
+            for space in was
+                .keys()
+                .chain(now.active_tab_ids.keys().filter(|k| !was.contains_key(*k)))
+            {
                 let (b, a) = (was.get(space), now.active_tab_ids.get(space));
                 if b != a {
                     active.push(ActiveChange {
@@ -460,7 +452,7 @@ impl Browser {
                 }
             }
         }
-        let (closed_now, cleaned_now, groups_now) = ids(self);
+        let (closed_now, cleaned_now, groups_now) = self.history_ids();
         let added = |was: &HashSet<String>, now: HashSet<String>| -> Vec<String> {
             now.into_iter().filter(|id| !was.contains(id)).collect()
         };
@@ -510,7 +502,12 @@ impl Browser {
         if edit.action.is_some() {
             return Some(edit.action);
         }
-        let current = self.records();
+        let before_folders: Vec<String> = self.pinned_folders.keys().cloned().collect();
+        let before_groups: Vec<(String, Vec<String>)> = self
+            .groups
+            .iter()
+            .map(|(gid, g)| (gid.clone(), g.tab_ids.clone()))
+            .collect();
         let private_spaces: HashSet<String> = self
             .windows
             .values()
@@ -518,115 +515,87 @@ impl Browser {
             .map(|w| w.space_id.clone())
             .collect();
         let window_private = self.windows[window_id].incognito;
-        for key in RECORDS.iter().filter(|k| **k != "tabLists") {
-            let mut map = current[key].clone();
-            for change in edit.changes.iter().filter(|c| c.key == *key) {
-                // A deleted space is never recreated: its native profile may be gone already.
-                if *key == "spaces" && !map.contains_key(&change.id) {
-                    continue;
-                }
-                let now = map.get(&change.id).cloned();
-                let mut value = reverse_fields(&now, &change.before, &change.after, key);
-                let space_of = |v: &Value| {
-                    v.get("spaceId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                if *key == "tabs"
-                    && let Some(v) = &value
-                {
-                    let space = space_of(v);
-                    if !self.spaces.contains_key(&space)
-                        && !(is_incognito_space(&space) && private_spaces.contains(&space))
-                    {
-                        continue;
-                    }
-                }
-                if *key == "localFiles"
-                    && value
-                        .as_ref()
-                        .is_some_and(|v| !self.spaces.contains_key(&space_of(v)))
-                {
-                    continue;
-                }
-                let loaded_before = change.before.as_ref().is_some_and(|b| {
-                    b.get("navigation").is_some_and(|n| !n.is_null()) || b.get("adoptId").is_some()
-                });
-                let unloaded = |v: &Option<Value>| {
-                    v.as_ref()
-                        .and_then(|v| v.get("unloaded"))
-                        .and_then(Value::as_bool)
-                        == Some(true)
-                };
-                let unloaded_close =
-                    *key == "tabs" && loaded_before && unloaded(&change.after) && unloaded(&now);
-                if *key == "tabs" && value.is_some() && (now.is_none() || unloaded_close) {
-                    let mut v = value.clone().unwrap_or_default();
-                    if !self.spaces.contains_key(&space_of(&v)) && !window_private {
-                        continue;
-                    }
-                    let id = v
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    let own = v
-                        .get("windowId")
-                        .and_then(Value::as_str)
-                        .filter(|w| self.windows.contains_key(*w))
-                        .map(str::to_owned);
-                    if let Some(obj) = v.as_object_mut() {
-                        obj.insert(
-                            "windowId".into(),
-                            json!(own.unwrap_or_else(|| window_id.to_owned())),
-                        );
-                        obj.shift_remove("navigation");
-                        obj.shift_remove("adoptId");
-                        obj.insert("wakeAdoptId".into(), json!(format!("restore:{id}")));
-                        obj.insert("unloaded".into(), json!(true));
-                    }
-                    value = Some(v);
-                }
-                match value {
-                    Some(v) => {
-                        map.insert(change.id.clone(), v);
-                    }
-                    None => {
-                        map.shift_remove(&change.id);
-                    }
-                }
+
+        // Tabs first (with runtime load/unloaded restoration rules).
+        for change in edit.changes.iter().filter(|c| c.key == "tabs") {
+            let now = self.tabs.get(&change.id).map(tab_value);
+            let value = reverse_fields(
+                now.as_ref(),
+                change.before.as_ref(),
+                change.after.as_ref(),
+                "tabs",
+            );
+            let Some(mut tab) = value.and_then(tab_from) else {
+                self.tabs.shift_remove(&change.id);
+                continue;
+            };
+            if !self.spaces.contains_key(&tab.space_id)
+                && !(is_incognito_space(&tab.space_id) && private_spaces.contains(&tab.space_id))
+            {
+                continue;
             }
-            self.apply_records(key, map);
+            let loaded_before = change.before.as_ref().is_some_and(|b| {
+                b.get("navigation").is_some_and(|n| !n.is_null()) || b.get("adoptId").is_some()
+            });
+            let unloaded = |v: Option<&Value>| {
+                v.and_then(|v| v.get("unloaded")).and_then(Value::as_bool) == Some(true)
+            };
+            let unloaded_close =
+                loaded_before && unloaded(change.after.as_ref()) && unloaded(now.as_ref());
+            if now.is_none() || unloaded_close {
+                if !self.spaces.contains_key(&tab.space_id) && !window_private {
+                    continue;
+                }
+                if !self.windows.contains_key(&tab.window_id) {
+                    tab.window_id = window_id.to_owned();
+                }
+                tab.navigation = None;
+                tab.adopt_id = None;
+                tab.wake_adopt_id = Some(format!("restore:{}", tab.id));
+                tab.unloaded = Some(true);
+            }
+            self.tabs.insert(change.id.clone(), tab);
         }
+
+        // Remaining record maps.
+        apply_map_changes(&mut self.groups, &edit.changes, "groups", |_, _, _| true);
+        apply_map_changes(
+            &mut self.pinned_folders,
+            &edit.changes,
+            "pinnedFolders",
+            |_, _, _| true,
+        );
+        // A deleted space is never recreated: its native profile may be gone already.
+        apply_map_changes(&mut self.spaces, &edit.changes, "spaces", |map, c, _| {
+            map.contains_key(&c.id)
+        });
+        apply_map_changes(&mut self.splits, &edit.changes, "splits", |_, _, _| true);
+        let spaces = &self.spaces;
+        apply_map_changes(
+            &mut self.local_files,
+            &edit.changes,
+            "localFiles",
+            |_, _, next| next.is_none_or(|f| spaces.contains_key(&f.space_id)),
+        );
+
         self.prune_pinned_folders();
         if let Some((before, after)) = &edit.folder_order {
-            let currently: Vec<String> = current["pinnedFolders"].keys().cloned().collect();
-            let folders = self.pinned_folders.clone();
-            let order = reverse_order(&currently, before, after, &|id| folders.contains_key(id));
-            let mut rest = folders;
+            let mut rest = std::mem::take(&mut self.pinned_folders);
+            let order = reverse_order(&before_folders, before, after, |id| rest.contains_key(id));
             self.pinned_folders = order
-                .iter()
-                .filter_map(|id| rest.shift_remove(id).map(|f| (id.clone(), f)))
+                .into_iter()
+                .filter_map(|id| rest.shift_remove(&id).map(|f| (id, f)))
                 .collect();
             self.pinned_folders.extend(rest);
         }
         // A newer group assignment wins when undoing a close brings back an older group.
         let mut owners: HashMap<String, String> = HashMap::new();
-        for (gid, g) in &current["groups"] {
-            for id in g
-                .get("tabIds")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if self
-                    .groups
-                    .get(gid)
-                    .is_some_and(|x| x.tab_ids.iter().any(|t| t == id))
-                {
-                    owners.insert(id.to_owned(), gid.clone());
+        for (gid, tab_ids) in before_groups {
+            if let Some(current_group) = self.groups.get(&gid) {
+                for id in tab_ids {
+                    if current_group.tab_ids.contains(&id) {
+                        owners.insert(id, gid.clone());
+                    }
                 }
             }
         }
@@ -658,30 +627,27 @@ impl Browser {
             );
         }
         self.groups = reconciled;
+
         let mut tab_lists = self.tab_lists.clone();
         for c in edit.changes.iter().filter(|c| c.key == "tabLists") {
-            let list = |v: &Option<Value>| -> Vec<String> {
-                v.as_ref()
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_str().map(str::to_owned))
-                            .collect()
-                    })
+            let list = |v: Option<&Value>| -> Vec<String> {
+                v.and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default()
             };
-            let belongs = |id: &str| {
-                self.tabs
-                    .get(id)
-                    .is_some_and(|t| self.tab_list_key(t) == c.id)
-            };
             let now = tab_lists.get(&c.id).cloned().unwrap_or_default();
-            tab_lists.insert(
-                c.id.clone(),
-                reverse_order(&now, &list(&c.before), &list(&c.after), &belongs),
+            let reversed = reverse_order(
+                &now,
+                &list(c.before.as_ref()),
+                &list(c.after.as_ref()),
+                |id| {
+                    self.tabs
+                        .get(id)
+                        .is_some_and(|t| self.tab_list_key(t) == c.id)
+                },
             );
+            tab_lists.insert(c.id.clone(), reversed);
         }
-        for (key, ids) in tab_lists.iter_mut() {
+        for (key, ids) in &mut tab_lists {
             let mut ordered: Vec<String> = ids
                 .iter()
                 .filter(|id| {
@@ -713,12 +679,14 @@ impl Browser {
         }
         tab_lists.retain(|_, ids| !ids.is_empty());
         self.tab_lists = tab_lists;
+
         let tabs = &self.tabs;
         self.live.retain(|id, _| tabs.contains_key(id));
         for id in self.tabs.keys() {
             self.live.entry(id.clone()).or_default();
         }
         self.splits = sanitize_splits(&self.splits, &self.tabs);
+
         let closed: HashSet<&String> = edit.closed_ids.iter().collect();
         let cleaned: HashSet<&String> = edit.cleaned_ids.iter().collect();
         let groups: HashSet<&String> = edit.group_ids.iter().collect();
@@ -729,6 +697,7 @@ impl Browser {
         }
         self.closed_groups.retain(|c| !groups.contains(&c.id));
         self.deleted_groups.retain(|c| !groups.contains(&c.id));
+
         for a in &edit.active {
             let Some(w) = self.windows.get(&a.window_id) else {
                 continue;
@@ -759,29 +728,5 @@ impl Browser {
             }
         }
         Some(None)
-    }
-
-    fn apply_records(&mut self, key: &str, map: IndexMap<String, Value>) {
-        fn typed<T: serde::de::DeserializeOwned>(
-            map: IndexMap<String, Value>,
-        ) -> IndexMap<String, T> {
-            map.into_iter()
-                .filter_map(|(id, v)| serde_json::from_value(v).ok().map(|r| (id, r)))
-                .collect()
-        }
-        match key {
-            "tabs" => {
-                self.tabs = map
-                    .into_iter()
-                    .filter_map(|(id, v)| tab_from(&v).map(|t| (id, t)))
-                    .collect()
-            }
-            "groups" => self.groups = typed::<TabGroup>(map),
-            "pinnedFolders" => self.pinned_folders = typed::<PinnedFolder>(map),
-            "spaces" => self.spaces = typed::<Space>(map),
-            "splits" => self.splits = typed::<SplitView>(map),
-            "localFiles" => self.local_files = typed::<LocalFilePin>(map),
-            _ => {}
-        }
     }
 }

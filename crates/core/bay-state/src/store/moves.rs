@@ -5,10 +5,9 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
-use super::groups::{GroupOptions, leave_groups, order_sections, sync_group_order};
-use super::model::{TabList, is_incognito_space, pinned_first};
+use super::groups::{GroupOptions, order_sections, sync_group_order};
+use super::model::{TabList, is_incognito_space};
 use super::splits::remove_from_splits;
-use super::tabs::Successors;
 use super::{Browser, NewTab, TabLive};
 use crate::model::{
     BrowserWindow, ClosedGroup, ClosedTab, ClosedWindow, Tab, TabGroup, TabSnapshot,
@@ -103,20 +102,8 @@ impl Browser {
             if let Some(tab) = self.tabs.get_mut(&t.id) {
                 tab.window_id = String::new();
             }
-            let from: Vec<String> = self
-                .list_ids(&t.window_id)
-                .iter()
-                .filter(|id| **id != t.id)
-                .cloned()
-                .collect();
-            self.set_list(TabList {
-                key: t.window_id.clone(),
-                tab_ids: from,
-            });
-            let mut to = self.list_ids(&key).to_vec();
-            to.push(t.id.clone());
-            let tab_ids = pinned_first(&to, &self.tabs);
-            self.set_list(TabList { key, tab_ids });
+            self.retain_in_list(&t.window_id, |id| *id != t.id);
+            self.extend_list(key, [t.id.clone()], true);
             if !self.tab_lists.contains_key(&t.window_id) {
                 emptied.push(t.window_id.clone());
             }
@@ -126,22 +113,12 @@ impl Browser {
         if small {
             let tab = &moving[0];
             let from = self.tab_list_key(&self.tabs[&tab.id]);
-            let rest: Vec<String> = self
-                .list_ids(&from)
-                .iter()
-                .filter(|id| **id != tab.id)
-                .cloned()
-                .collect();
-            self.set_list(TabList {
-                key: from,
-                tab_ids: rest,
-            });
+            self.retain_in_list(&from, |id| *id != tab.id);
             self.set_list(TabList {
                 key: target_id.to_owned(),
                 tab_ids: vec![tab.id.clone()],
             });
-            leave_groups(&mut self.groups, &moving_ids);
-            remove_from_splits(&mut self.splits, &moving_ids);
+            self.remove_from_containers(&moving_ids);
         } else {
             // A whole split travels together; panes pulled out leave the split behind.
             let detached: HashSet<String> = self
@@ -161,32 +138,15 @@ impl Browser {
         // Shared OTR identity does not merge the frames' private tab lists.
         if target.incognito {
             for from in moving.iter().map(|t| &t.space_id).collect::<HashSet<_>>() {
-                let rest = self
-                    .list_ids(from)
-                    .iter()
-                    .filter(|id| !moving_ids.contains(*id))
-                    .cloned()
-                    .collect();
-                self.set_list(TabList {
-                    key: from.clone(),
-                    tab_ids: rest,
-                });
+                self.retain_in_list(from, |id| !moving_ids.contains(id));
             }
-            let mut tab_ids = self.list_ids(&target.space_id).to_vec();
-            tab_ids.extend(moving.iter().map(|t| t.id.clone()));
-            self.set_list(TabList {
-                key: target.space_id.clone(),
-                tab_ids,
-            });
+            self.extend_list(
+                target.space_id.clone(),
+                moving.iter().map(|t| t.id.clone()),
+                false,
+            );
         }
-        let successors: Vec<(String, Successors)> = self
-            .windows
-            .values()
-            .filter(|w| {
-                w.id != target_id && w.active_tab_ids.values().any(|id| moving_ids.contains(id))
-            })
-            .map(|w| (w.id.clone(), self.successors_of(w, &moving_ids)))
-            .collect();
+        let successors = self.collect_successors(&moving_ids, Some(target_id));
         for t in &moving {
             let mut tab = self.tabs[&t.id].clone();
             page_to(self, &mut tab, target_id);
@@ -196,9 +156,7 @@ impl Browser {
             self.tabs.insert(t.id.clone(), tab);
             self.live.entry(t.id.clone()).or_default();
         }
-        for (window_id, picks) in successors {
-            self.set_window_successors(&window_id, picks);
-        }
+        self.apply_successors(successors);
         if let Some(w) = self.windows.get_mut(target_id) {
             for m in &moving {
                 w.active_tab_ids
@@ -318,12 +276,7 @@ impl Browser {
         let to = self.space_list_key(space_id);
         let same_engine = keep_favorite || self.shares_profile(&tab.space_id, space_id);
         let gone = HashSet::from([tab_id.to_owned()]);
-        let successors: Vec<(String, Successors)> = self
-            .windows
-            .values()
-            .filter(|w| w.active_tab_ids.get(&tab.space_id).map(String::as_str) == Some(tab_id))
-            .map(|w| (w.id.clone(), self.successors_of(w, &gone)))
-            .collect();
+        let successors = self.collect_successors(&gone, None);
         // It leaves its folder (the other space's). A tab moved to another profile reopens from its address: its live
         // page belongs to the other profile.
         let mut moved = tab.clone();
@@ -338,27 +291,12 @@ impl Browser {
             self.live.insert(tab_id.to_owned(), TabLive::default());
         }
         self.tabs.insert(tab_id.to_owned(), moved);
-        for (w, picks) in successors {
-            self.set_window_successors(&w, picks);
-        }
-        leave_groups(&mut self.groups, &gone);
-        remove_from_splits(&mut self.splits, &gone);
-        let from_list: Vec<String> = self
-            .list_ids(&from)
-            .iter()
-            .filter(|id| *id != tab_id)
-            .cloned()
+        self.apply_successors(successors);
+        self.remove_from_containers(&gone);
+        self.retain_in_list(&from, |id| id != tab_id);
+        let ordered: Vec<String> = std::iter::once(tab_id.to_owned())
+            .chain(self.list_ids(&to).iter().cloned())
             .collect();
-        self.set_list(TabList {
-            key: from.clone(),
-            tab_ids: from_list.clone(),
-        });
-        let to_list = if from == to {
-            from_list
-        } else {
-            self.list_ids(&to).to_vec()
-        };
-        let ordered: Vec<String> = std::iter::once(tab_id.to_owned()).chain(to_list).collect();
         let tab_ids = order_sections(&ordered, &self.tabs, &self.groups, &self.pinned_folders);
         self.set_list(TabList { key: to, tab_ids });
         true
@@ -579,20 +517,10 @@ impl Browser {
             }
             Some(_) => {}
             None => {
-                let group = TabGroup {
-                    id: g.id.clone(),
-                    space_id: space_id.clone(),
-                    name: g.name.clone(),
-                    icon: g.icon.clone(),
-                    color: g.color.clone(),
-                    collapsed: false,
-                    pinned: false,
-                    tab_ids: Vec::new(),
-                    created_at: JsNumber(self.now()),
-                    auto_ungroup: None,
-                    pinned_opener_id: None,
-                    extra: g.extra.clone(),
-                };
+                let mut group = self.make_group_record(g.id, space_id, g.name, Vec::new());
+                group.icon = g.icon;
+                group.color = g.color;
+                group.extra = g.extra;
                 self.restore_group(group, vec![tab_id.clone()]);
             }
         }
@@ -659,10 +587,7 @@ impl Browser {
         self.closed_windows.retain(|c| c.id != entry.id);
         self.with_window(w);
         for (key, list) in added {
-            let mut tab_ids = self.list_ids(&key).to_vec();
-            tab_ids.extend(list);
-            let tab_ids = pinned_first(&tab_ids, &self.tabs);
-            self.set_list(TabList { key, tab_ids });
+            self.extend_list(key, list, true);
         }
         for g in &entry.groups {
             let members: Vec<String> = g

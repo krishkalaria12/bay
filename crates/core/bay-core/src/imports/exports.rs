@@ -58,36 +58,22 @@ pub fn decode_entities(text: &str) -> String {
         return text.to_owned();
     }
     ENTITY
-        .replace_all(text, |captures: &regex::Captures| {
-            let whole = &captures[0];
-            let name = &captures[1];
-            if let Some(number) = name.strip_prefix('#') {
-                let code = match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex.trim_start_matches('0'), 16).ok(),
-                    None => number.trim_start_matches('0').parse().ok(),
-                }
-                .or_else(|| {
-                    number
-                        .trim_start_matches(['#', 'x', 'X', '0'])
-                        .is_empty()
-                        .then_some(0)
-                });
-                return match code.filter(|code| (1..=0x10ffff).contains(code)) {
-                    // A lone surrogate can't live in a Rust string: it reads as the replacement character.
-                    Some(code) => char::from_u32(code).unwrap_or('\u{fffd}').to_string(),
-                    None => whole.to_owned(),
-                };
+        .replace_all(text, |caps: &regex::Captures| {
+            let (whole, name) = (&caps[0], &caps[1]);
+            if name.starts_with('#') && name[1..].trim_start_matches(['x', 'X', '0']).is_empty() {
+                return whole.to_owned();
             }
-            match name.to_lowercase().as_str() {
-                "amp" => "&",
-                "lt" => "<",
-                "gt" => ">",
-                "quot" => "\"",
-                "apos" => "'",
-                "nbsp" => "\u{a0}",
-                _ => whole,
+            let probe = if name.starts_with('#') {
+                std::borrow::Cow::Borrowed(whole)
+            } else {
+                std::borrow::Cow::Owned(whole.to_ascii_lowercase())
+            };
+            let decoded = html_escape::decode_html_entities(&probe);
+            if decoded == probe {
+                whole.to_owned()
+            } else {
+                decoded.into_owned()
             }
-            .to_owned()
         })
         .into_owned()
 }
@@ -314,42 +300,30 @@ fn optional_string(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// A row of Safari's History.json: one page, with how often it was visited. A redirect Safari followed (a row with a
-/// `destination_url`) reads as nothing: the page it led to has its own row.
-fn safari_row(row: &Value) -> Option<Option<Row>> {
+/// A row of Safari's or Takeout's History.json. A Safari redirect (`destination_url`) reads as `None`.
+fn history_row(row: &Value, safari: bool) -> Option<Row> {
     let row = row.as_object()?;
     let url = row.get("url")?.as_str()?.to_owned();
     let title = optional_string(row.get("title"))?;
     let time_usec = micros(row.get("time_usec"))?;
-    let visit_count = match row.get("visit_count") {
-        None => 1.0,
-        Some(value) => value.as_f64()?,
+    let visits = if safari {
+        match row.get("destination_url") {
+            None => {}
+            Some(_) => return None,
+        }
+        let count = match row.get("visit_count") {
+            None => 1.0,
+            Some(v) => v.as_f64()?,
+        };
+        if count > 0.0 { count.floor() } else { 1.0 }
+    } else {
+        1.0
     };
-    match row.get("destination_url") {
-        None => {}
-        Some(Value::String(_)) => return Some(None),
-        Some(_) => return None,
-    }
-    Some(Some(Row {
+    Some(Row {
         url,
         title,
         time_usec,
-        visits: if visit_count > 0.0 {
-            visit_count.floor()
-        } else {
-            1.0
-        },
-    }))
-}
-
-/// A row of Takeout's History.json: one visit.
-fn takeout_row(row: &Value) -> Option<Row> {
-    let row = row.as_object()?;
-    Some(Row {
-        url: row.get("url")?.as_str()?.to_owned(),
-        title: optional_string(row.get("title"))?,
-        time_usec: micros(row.get("time_usec"))?,
-        visits: 1.0,
+        visits,
     })
 }
 
@@ -402,16 +376,16 @@ fn newest_first(pages: IndexMap<String, ImportedVisit>) -> Vec<ImportedVisit> {
 pub fn parse_history_json(text: &str) -> Option<Vec<ImportedVisit>> {
     let json: Value = serde_json::from_str(text).ok()?;
     let file = json.as_object()?;
-    let rows: Vec<Option<Row>> = if let Some(Value::Array(rows)) = file.get("history") {
-        rows.iter().map(|row| safari_row(row).flatten()).collect()
+    let (rows, safari) = if let Some(Value::Array(rows)) = file.get("history") {
+        (rows, true)
     } else if let Some(Value::Array(rows)) = file.get("Browser History") {
-        rows.iter().map(takeout_row).collect()
+        (rows, false)
     } else {
         return None;
     };
 
     let mut pages = IndexMap::new();
-    for row in rows.into_iter().flatten() {
+    for row in rows.iter().filter_map(|r| history_row(r, safari)) {
         let last_visit = from_micros(row.time_usec);
         let Some(url) = web_address(&row.url) else {
             continue;

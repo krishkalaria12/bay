@@ -2,12 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::groups::{leave_groups, order_sections, sync_group_order};
-use super::model::{TabList, is_incognito_space, most_recent, snapshot_tab};
+use super::model::{group_ref, is_incognito_space, most_recent, snapshot_tab};
 use super::names::host_of;
 use super::splits::remove_from_splits;
 use super::{Browser, MAX_CLOSED_TABS, Panel, TabLive, keep_last};
-use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabGroup, TabSnapshot};
+use crate::model::{BrowserWindow, ClosedTab, Tab, TabGroup, TabSnapshot};
 use crate::number::JsNumber;
 
 /// How `new_tab` opens a tab.
@@ -245,7 +244,6 @@ impl Browser {
         let now = JsNumber(self.now());
         let mut closed: Vec<ClosedTab> = Vec::new();
         let keys: Vec<String> = self.tab_lists.keys().cloned().collect();
-        let mut lists: Vec<TabList> = Vec::new();
         // Each tab's group (the first holding it, as group_of), found once for the tabs recorded.
         let mut groups: HashMap<&str, &TabGroup> = HashMap::new();
         if record {
@@ -255,65 +253,40 @@ impl Browser {
                 }
             }
         }
+        let mut touched: Vec<String> = Vec::new();
         for key in keys {
             let list = &self.tab_lists[&key];
             if !list.iter().any(|id| gone.contains(id)) {
                 continue;
             }
             if record {
+                let small = self
+                    .windows
+                    .get(&key)
+                    .is_some_and(BrowserWindow::is_small)
+                    .then_some(true);
                 for (index, id) in list.iter().enumerate() {
                     let t = &self.tabs[id];
                     if !gone.contains(id) || (t.url.is_empty() && !t.pinned) {
                         continue;
                     }
-                    let group = groups.get(id.as_str()).map(|g| GroupRef {
-                        id: g.id.clone(),
-                        name: g.name.clone(),
-                        icon: g.icon.clone(),
-                        color: g.color.clone(),
-                        extra: Default::default(),
-                    });
-                    closed.push(ClosedTab {
-                        kind: "tab".to_owned(),
-                        id: self.new_id("ct"),
-                        tab: snapshot_tab(t),
-                        tab_id: Some(id.clone()),
-                        window_id: t.window_id.clone(),
-                        index: JsNumber(index as f64),
-                        group,
-                        closed_at: now,
-                        pinned_tile: None,
-                        small: self
-                            .windows
-                            .get(&key)
-                            .is_some_and(BrowserWindow::is_small)
-                            .then_some(true),
-                        extra: Default::default(),
-                    });
+                    let mut entry = self.closed_tab(t, index, now);
+                    entry.tab_id = Some(id.clone());
+                    entry.group = groups.get(id.as_str()).map(|g| group_ref(g));
+                    entry.small = small;
+                    closed.push(entry);
                 }
             }
-            lists.push(TabList {
-                tab_ids: list
-                    .iter()
-                    .filter(|id| !gone.contains(*id))
-                    .cloned()
-                    .collect(),
-                key,
-            });
+            touched.push(key);
         }
         // Read before anything changes: the windows' next tabs, and the openers of the tabs that go.
-        let successors: Vec<(String, Successors)> = self
-            .windows
-            .values()
-            .filter(|w| w.active_tab_ids.values().any(|id| gone.contains(id)))
-            .map(|w| (w.id.clone(), self.successors_of(w, &gone)))
-            .collect();
-        let openers: std::collections::HashMap<String, Option<String>> = gone
+        let successors = self.collect_successors(&gone, None);
+        let openers: HashMap<String, Option<String>> = gone
             .iter()
             .map(|id| (id.clone(), self.tabs[id].opener_id.clone()))
             .collect();
-        for list in lists {
-            self.set_list(list);
+        for key in touched {
+            self.retain_in_list(&key, |id| !gone.contains(id));
         }
         let removed: Vec<String> = self
             .windows
@@ -325,9 +298,7 @@ impl Browser {
             .map(|w| w.id.clone())
             .collect();
         let changed: Vec<String> = successors.iter().map(|(id, _)| id.clone()).collect();
-        for (window_id, picks) in successors {
-            self.set_window_successors(&window_id, picks);
-        }
+        self.apply_successors(successors);
         // One pass keeps the others' order, where a shift per tab would move them all each time.
         self.tabs.retain(|id, _| !gone.contains(id));
         for id in &gone {
@@ -351,8 +322,7 @@ impl Browser {
                 t.opener_id = opener.filter(|o| *o != t.id);
             }
         }
-        leave_groups(&mut self.groups, &gone);
-        remove_from_splits(&mut self.splits, &gone);
+        self.remove_from_containers(&gone);
         for selected in self.selection.values_mut() {
             selected.retain(|id| !gone.contains(id));
         }
@@ -362,19 +332,7 @@ impl Browser {
         }
         self.without_windows(&removed);
         // A tab a window now shows that hasn't loaded loads; it's that window's.
-        for window_id in changed {
-            let Some(w) = self.windows.get(&window_id) else {
-                continue;
-            };
-            let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
-                continue;
-            };
-            if self.tabs.get(&id).is_some_and(|t| {
-                !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none()
-            }) {
-                self.activate_in(&id, Some(&window_id));
-            }
-        }
+        self.wake_shown_tabs(&changed);
     }
 
     /// Closing a pinned page unloads it, back at the page it was pinned at; a pinned split unloads whole.
@@ -447,19 +405,9 @@ impl Browser {
                     .iter()
                     .position(|x| x == id)
                     .unwrap_or(0);
-                let entry = ClosedTab {
-                    kind: "tab".to_owned(),
-                    id: self.new_id("ct"),
-                    tab: snapshot_tab(&t),
-                    tab_id: Some(id.clone()),
-                    window_id: t.window_id.clone(),
-                    index: JsNumber(index as f64),
-                    group: None,
-                    closed_at: now,
-                    pinned_tile: Some(true),
-                    small: None,
-                    extra: Default::default(),
-                };
+                let mut entry = self.closed_tab(&t, index, now);
+                entry.tab_id = Some(id.clone());
+                entry.pinned_tile = Some(true);
                 self.closed_tabs.push(entry);
             }
             let mut next = self.back_to_pin(t);
@@ -793,12 +741,7 @@ impl Browser {
             })
             .collect();
         // The pinned rows share a section with the list here (both aren't Essentials): neither crosses into the other.
-        let next = TabList {
-            tab_ids: order_sections(&placed, &self.tabs, &self.groups, &self.pinned_folders),
-            key: list.key,
-        };
-        sync_group_order(&mut self.groups, &next);
-        self.set_list(next);
+        self.commit_list(list.key, placed);
     }
 }
 

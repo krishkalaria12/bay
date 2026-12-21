@@ -1,9 +1,14 @@
 //! Reading the state: which list a tab is in, what a window shows, which tab it shows next (store/model.ts).
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 
 use super::Browser;
-use crate::model::{BrowserWindow, Tab, TabSnapshot};
+use super::groups::{leave_groups, order_sections, sync_group_order};
+use super::splits::remove_from_splits;
+use super::tabs::Successors;
+use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabGroup, TabSnapshot};
 use crate::number::JsNumber;
 
 pub fn incognito_space_id(window_id: &str) -> String {
@@ -65,6 +70,21 @@ pub(crate) fn unique_ids<'a>(first: &'a [String], then: &'a [String]) -> Vec<&'a
         }
     }
     out
+}
+
+/// The index right after the last item matching `pred`, or 0 when none match.
+pub(crate) fn after_last<T>(items: &[T], pred: impl Fn(&T) -> bool) -> usize {
+    items.iter().rposition(pred).map_or(0, |i| i + 1)
+}
+
+pub(crate) fn group_ref(g: &TabGroup) -> GroupRef {
+    GroupRef {
+        id: g.id.clone(),
+        name: g.name.clone(),
+        icon: g.icon.clone(),
+        color: g.color.clone(),
+        extra: Default::default(),
+    }
 }
 
 /// The tab with the latest `lastActiveAt`; the first of those on a tie.
@@ -130,6 +150,137 @@ impl Browser {
         }
     }
 
+    /// Syncs group member order to `tab_ids` and stores the list.
+    pub(crate) fn sync_and_set_list(&mut self, key: String, tab_ids: Vec<String>) {
+        let list = TabList { key, tab_ids };
+        sync_group_order(&mut self.groups, &list);
+        self.set_list(list);
+    }
+
+    /// Enforces section ordering, syncs group member order, and stores the list.
+    pub(crate) fn commit_list(&mut self, key: String, tab_ids: Vec<String>) {
+        let ordered = order_sections(&tab_ids, &self.tabs, &self.groups, &self.pinned_folders);
+        self.sync_and_set_list(key, ordered);
+    }
+
+    /// Filters a list in place, dropping the entry if it becomes empty.
+    pub(crate) fn retain_in_list(&mut self, key: &str, keep: impl FnMut(&String) -> bool) {
+        if let Some(ids) = self.tab_lists.get_mut(key) {
+            ids.retain(keep);
+            if ids.is_empty() {
+                self.tab_lists.shift_remove(key);
+            }
+        }
+    }
+
+    /// Appends ids to a list, optionally keeping pinned tabs first.
+    pub(crate) fn extend_list(
+        &mut self,
+        key: String,
+        ids: impl IntoIterator<Item = String>,
+        sort_pinned: bool,
+    ) {
+        let list = self.tab_lists.entry(key).or_default();
+        list.extend(ids);
+        if sort_pinned {
+            sort_pinned_first(list, &self.tabs);
+        }
+    }
+
+    /// Removes tabs from any groups and splits they belong to.
+    pub(crate) fn remove_from_containers(&mut self, ids: &HashSet<String>) {
+        leave_groups(&mut self.groups, ids);
+        remove_from_splits(&mut self.splits, ids);
+    }
+
+    /// Computes successor active tabs for every window (other than `exclude`) showing a tab in `gone`.
+    pub(crate) fn collect_successors(
+        &self,
+        gone: &HashSet<String>,
+        exclude: Option<&str>,
+    ) -> Vec<(String, Successors)> {
+        self.windows
+            .values()
+            .filter(|w| {
+                exclude != Some(w.id.as_str())
+                    && w.active_tab_ids.values().any(|id| gone.contains(id))
+            })
+            .map(|w| (w.id.clone(), self.successors_of(w, gone)))
+            .collect()
+    }
+
+    pub(crate) fn apply_successors(&mut self, successors: Vec<(String, Successors)>) {
+        for (window_id, picks) in successors {
+            self.set_window_successors(&window_id, picks);
+        }
+    }
+
+    /// Wakes each window's currently shown tab if it has a URL and isn't loaded yet.
+    pub(crate) fn wake_shown_tabs(&mut self, window_ids: &[String]) {
+        for window_id in window_ids {
+            let Some(id) = self
+                .windows
+                .get(window_id)
+                .and_then(|w| w.active_tab_ids.get(&w.space_id))
+                .cloned()
+            else {
+                continue;
+            };
+            if self
+                .tabs
+                .get(&id)
+                .is_some_and(|t| !t.url.is_empty() && !t.is_loaded())
+            {
+                self.activate_in(&id, Some(window_id));
+            }
+        }
+    }
+
+    pub(crate) fn closed_tab(&self, t: &Tab, index: usize, closed_at: JsNumber) -> ClosedTab {
+        ClosedTab {
+            kind: "tab".to_owned(),
+            id: self.new_id("ct"),
+            tab: snapshot_tab(t),
+            window_id: t.window_id.clone(),
+            index: JsNumber(index as f64),
+            closed_at,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn make_group_record(
+        &self,
+        id: String,
+        space_id: String,
+        name: String,
+        tab_ids: Vec<String>,
+    ) -> TabGroup {
+        TabGroup {
+            id,
+            space_id,
+            name,
+            tab_ids,
+            created_at: JsNumber(self.now()),
+            ..Default::default()
+        }
+    }
+
+    /// The space and tab-list key a window views for `space_id` (its own space by default).
+    pub(crate) fn view_space_and_key<'a>(
+        &'a self,
+        window_id: &str,
+        space_id: Option<&'a str>,
+    ) -> Option<(&'a str, &'a str)> {
+        let w = self.windows.get(window_id)?;
+        let space = if w.is_small() {
+            w.space_id.as_str()
+        } else {
+            space_id.unwrap_or(&w.space_id)
+        };
+        let key = if w.is_small() { w.id.as_str() } else { space };
+        Some((space, key))
+    }
+
     /// Insert in the existing list so adding one page never copies every tab id.
     pub(crate) fn insert_tab_id(&mut self, key: String, index: usize, id: String) {
         let ids = self.tab_lists.entry(key).or_default();
@@ -152,18 +303,9 @@ impl Browser {
         window_id: &str,
         space_id: Option<&'a str>,
     ) -> impl Iterator<Item = &'a String> {
-        let w = self.windows.get(window_id);
-        let space = w.map_or("", |w| {
-            if w.is_small() {
-                w.space_id.as_str()
-            } else {
-                space_id.unwrap_or(&w.space_id)
-            }
-        });
-        let ids: &'a [String] = match w {
-            Some(w) if w.is_small() => self.list_ids(&w.id),
-            Some(_) => self.list_ids(space),
-            None => &[],
+        let (space, ids) = match self.view_space_and_key(window_id, space_id) {
+            Some((space, key)) => (space, self.list_ids(key)),
+            None => ("", &[][..]),
         };
         ids.iter()
             .filter(move |id| self.tabs.get(*id).is_some_and(|t| t.space_id == space))
@@ -401,31 +543,10 @@ impl Browser {
             window_id: window_id.to_owned(),
             space_id: space_id.to_owned(),
             url: url.to_owned(),
-            title: String::new(),
-            favicon: None,
             pinned,
-            muted: false,
-            zoom: JsNumber(1.0),
-            custom_title: None,
-            custom_icon: None,
-            pinned_url: None,
-            opener_id: None,
             created_at: now,
             last_active_at: now,
-            pinned_row: None,
-            folder_id: None,
-            kept: None,
-            live_item: None,
-            peek_of: None,
-            unloaded: None,
-            engine: None,
-            engine_pick: None,
-            new_tab_history: None,
-            navigation: None,
-            adopt_id: None,
-            wake_adopt_id: None,
-            favorite_order: None,
-            extra: Default::default(),
+            ..Default::default()
         };
         if let Some(s) = snapshot {
             tab.url.clone_from(&s.url);

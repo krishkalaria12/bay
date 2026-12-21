@@ -71,7 +71,7 @@ fre!(EPOCH, r"(?<![0-9])[0-9]{10,13}(?![0-9])");
 fre!(LONG_NUMBER, r"(?<![0-9])[0-9]{5,}(?![0-9])");
 fre!(
     CAMERA,
-    r"(?i)(?:^|[^a-z0-9])(?:img|dscf?|pxl|gopr|dji)[\s_-]?[0-9]+(?=$|[^a-z0-9])"
+    r"(?i)(?:^|[^a-z0-9])(?:img|dscf?|pxl|gopr|dji)[\s._-]?[0-9]+(?=$|[^a-z0-9])"
 );
 re!(
     SCREENSHOT,
@@ -92,14 +92,6 @@ fre!(
     r"(?i)(?:^|[\s._-])(?:final|copy|untitled|original|download|export|output|tmp|temp|image|images|photo|photos|pic|pics|picture|file|files|document|scan)(?=$|[\s._-])"
 );
 re!(TRAILING_BYLINE, r"(?i)\s+(?:by|from)\s+[^|—–]{1,48}$");
-re!(
-    SCREENSHOT_NAME,
-    r"(?i)(?:^|[^a-z0-9])(?:screenshot|screen shot|cleanshot|snip|screen recording)(?:$|[^a-z0-9])"
-);
-fre!(
-    CAMERA_NAME,
-    r"(?i)(?:^|[^a-z0-9])(?:img|dscf?|pxl|gopr|dji)[\s._-]?[0-9]+(?=$|[^a-z0-9])"
-);
 fre!(
     VERSION_NAME,
     r"(?i)(?:^|[\s._-])(?:v|ver|version)[\s._-]?[0-9]+(?=$|[\s._-])"
@@ -263,7 +255,7 @@ pub fn looks_generated(stem: &str) -> bool {
         || DATE.is_match(name)
         || fancy_is(&EPOCH, name)
         || fancy_is(&LONG_NUMBER, name)
-        || fancy_is(&CAMERA_NAME, name)
+        || fancy_is(&CAMERA, name)
         || name.contains(['_', '~'])
         || fancy_is(&NOISY_WORD, name)
         || fancy_is(&VERSION_NAME, name)
@@ -357,7 +349,7 @@ fn clean_words(input: &str, title: bool) -> Vec<String> {
     text = DATE.replace_all(&text, " ").into_owned();
     text = CAMEL.replace_all(&text, "${1} ${2}").into_owned();
     // A screenshot's "at 12.34.56" is a time; anywhere else, dots between numbers are a version.
-    if !SCREENSHOT_NAME.is_match(&text) {
+    if !SCREENSHOT.is_match(&text) {
         text = DOTTED_VERSION
             .replace_all(&text, |c: &fancy_regex::Captures<'_, str>| {
                 c[0].replace('.', &VERSION_DOT.to_string())
