@@ -1,18 +1,16 @@
 //! Bay's saved session and Chromium history, for `pinned()` and `history()` in `bay exec`.
-//!
-//! Mirrors apps/cli/src/browsing.ts: `session.json` is read only when it is this version's, and history is read from
-//! a snapshot of each space's Chromium `History` database.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{Local, TimeZone};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::endpoint::{chromium_root, require_control};
-use crate::util::{as_string, is_record};
 
 const CHROME_EPOCH_OFFSET: i64 = 11_644_473_600;
 const SUBFRAME_TRANSITIONS: [i64; 2] = [3, 4];
@@ -28,291 +26,168 @@ pub fn documents_root(root: &Path) -> PathBuf {
     {
         root.to_path_buf()
     }
-
     #[cfg(not(target_os = "macos"))]
     {
         root.join("BayDocuments")
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SessionFile {
+    version: Option<i64>,
+    spaces: Option<BTreeMap<String, SpaceEntry>>,
+    profiles: Option<BTreeMap<String, SpaceEntry>>,
+    space_order: Option<Vec<String>>,
+    profile_order: Option<Vec<String>>,
+    tabs: Vec<TabEntry>,
+    pinned_folders: Vec<FolderEntry>,
+    groups: Vec<GroupEntry>,
+    tab_lists: BTreeMap<String, Vec<String>>,
+}
+
+impl SessionFile {
+    fn spaces_map(&self) -> Option<&BTreeMap<String, SpaceEntry>> {
+        self.spaces.as_ref().or(self.profiles.as_ref())
+    }
+
+    fn ordered_public_spaces(&self) -> Vec<(String, &SpaceEntry)> {
+        let Some(spaces) = self.spaces_map() else {
+            return Vec::new();
+        };
+        let order = self
+            .space_order
+            .as_deref()
+            .or(self.profile_order.as_deref())
+            .unwrap_or(&[]);
+        let mut ids: Vec<String> = order
+            .iter()
+            .filter(|id| !is_private_space(id) && spaces.contains_key(id.as_str()))
+            .cloned()
+            .collect();
+        for id in spaces.keys() {
+            if !is_private_space(id) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids.into_iter()
+            .filter_map(|id| spaces.get(&id).map(|s| (id, s)))
+            .collect()
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SpaceEntry {
+    name: Option<String>,
+    profile_id: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TabEntry {
+    id: String,
+    pinned: bool,
+    pinned_row: bool,
+    folder_id: Option<String>,
+    custom_title: Option<String>,
+    title: Option<String>,
+    url: Option<String>,
+    pinned_url: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FolderEntry {
+    id: String,
+    name: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct GroupEntry {
+    pinned: bool,
+    space_id: Option<String>,
+    name: Option<String>,
+    tab_ids: Vec<String>,
+}
+
 /// The user's favorites and pinned tabs, in the order their spaces show them.
 pub fn pinned(root: Option<PathBuf>) -> Result<Value, String> {
     let data = checked_root(root.as_deref(), "pinned")?;
     let session = read_session(&data);
-    let spaces = session.get("spaces").or_else(|| session.get("profiles"));
-    let order = string_array(
-        session
-            .get("spaceOrder")
-            .or_else(|| session.get("profileOrder")),
-    );
-    let mut names: Vec<(String, String)> = Vec::new();
-
-    if let Some(spaces) = spaces.and_then(Value::as_object) {
-        for (id, space) in spaces {
-            if is_private_space(id) {
-                continue;
-            }
-
-            let name = as_string(space.get("name"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or(id);
-            names.push((id.clone(), name.to_owned()));
-        }
-    }
-
-    let mut space_order: Vec<String> = order
-        .into_iter()
-        .filter(|id| names.iter().any(|(known, _)| known == id))
+    let ordered = session.ordered_public_spaces();
+    let names: HashMap<&str, &str> = ordered
+        .iter()
+        .map(|(id, s)| {
+            let name = s.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(id);
+            (id.as_str(), name)
+        })
         .collect();
+    let tabs: HashMap<&str, &TabEntry> = session.tabs.iter().map(|t| (t.id.as_str(), t)).collect();
+    let folders: HashMap<&str, &str> = session
+        .pinned_folders
+        .iter()
+        .map(|f| (f.id.as_str(), f.name.as_str()))
+        .collect();
+    let groups: Vec<&GroupEntry> = session.groups.iter().filter(|g| g.pinned).collect();
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
 
-    for (id, _) in &names {
-        if !space_order.contains(id) {
-            space_order.push(id.clone());
-        }
-    }
-
-    let tabs = session
-        .get("tabs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let folders: Vec<(String, String)> = session
-        .get("pinnedFolders")
-        .and_then(Value::as_array)
-        .map(|folders| {
-            folders
-                .iter()
-                .filter_map(|folder| {
-                    Some((
-                        as_string(folder.get("id"))?.to_owned(),
-                        as_string(folder.get("name"))?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let groups: Vec<&Value> = session
-        .get("groups")
-        .and_then(Value::as_array)
-        .map(|groups| {
-            groups
-                .iter()
-                .filter(|group| group.get("pinned").and_then(Value::as_bool) == Some(true))
-                .collect()
-        })
-        .unwrap_or_default();
-    let lists = session.get("tabLists").and_then(Value::as_object);
-    let find_tab = |id: &str| tabs.iter().find(|tab| as_string(tab.get("id")) == Some(id));
-    let mut rows: Vec<Value> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-
-    for space_id in &space_order {
-        let mut ids: Vec<String> = lists
-            .and_then(|lists| lists.get(space_id))
-            .map(|value| string_array(Some(value)))
-            .unwrap_or_default();
-
-        for group in &groups {
-            if as_string(group.get("spaceId")) != Some(space_id) {
-                continue;
-            }
-
-            for id in string_array(group.get("tabIds")) {
-                if !ids.contains(&id) {
-                    ids.push(id);
+    for (space_id, _) in &ordered {
+        let mut ids = session.tab_lists.get(space_id).cloned().unwrap_or_default();
+        for group in groups
+            .iter()
+            .filter(|g| g.space_id.as_deref() == Some(space_id.as_str()))
+        {
+            for id in &group.tab_ids {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
                 }
             }
         }
-
         for id in ids {
-            let Some(tab) = find_tab(&id) else {
+            let Some(&tab) = tabs.get(id.as_str()) else {
                 continue;
             };
-
-            if seen.contains(&id) {
+            if !seen.insert(id.clone()) {
                 continue;
             }
-
-            let group = groups.iter().find(|group| {
-                as_string(group.get("spaceId")) == Some(space_id)
-                    && string_array(group.get("tabIds")).contains(&id)
+            let group = groups.iter().find(|g| {
+                g.space_id.as_deref() == Some(space_id.as_str()) && g.tab_ids.contains(&id)
             });
-            let favorite = tab.get("pinned").and_then(Value::as_bool) == Some(true);
-            let pinned_row = tab.get("pinnedRow").and_then(Value::as_bool) == Some(true);
-
-            if !favorite && !pinned_row && group.is_none() {
+            if !tab.pinned && !tab.pinned_row && group.is_none() {
                 continue;
             }
-
-            seen.push(id);
-
-            let folder_id = as_string(tab.get("folderId"));
-            let title = first_string(&[
-                tab.get("customTitle"),
-                tab.get("title"),
-                tab.get("url"),
-                tab.get("pinnedUrl"),
-            ]);
-            let url = first_string(&[tab.get("url"), tab.get("pinnedUrl")]);
-            let pinned_url = as_string(tab.get("pinnedUrl")).map(str::to_owned);
-            let kind = if favorite { "favorite" } else { "pinned" };
-            let folder = if favorite {
+            fn first_non_empty<'a>(items: &[Option<&'a str>]) -> &'a str {
+                items
+                    .iter()
+                    .flatten()
+                    .find(|s| !s.is_empty())
+                    .copied()
+                    .unwrap_or("")
+            }
+            let folder = if tab.pinned {
                 None
             } else if let Some(group) = group {
-                as_string(group.get("name")).map(str::to_owned)
+                group.name.as_deref()
             } else {
-                folder_id.and_then(|id| {
-                    folders
-                        .iter()
-                        .find(|(known, _)| known == id)
-                        .map(|(_, name)| name.clone())
-                })
+                tab.folder_id
+                    .as_deref()
+                    .and_then(|fid| folders.get(fid).copied())
             };
-            let space = names
-                .iter()
-                .find(|(known, _)| known == space_id)
-                .map(|(_, name)| name.clone())
-                .unwrap_or_else(|| space_id.clone());
-
             rows.push(json!({
-                "title": title,
-                "url": url,
-                "pinnedUrl": pinned_url,
-                "kind": kind,
+                "title": first_non_empty(&[tab.custom_title.as_deref(), tab.title.as_deref(), tab.url.as_deref(), tab.pinned_url.as_deref()]),
+                "url": first_non_empty(&[tab.url.as_deref(), tab.pinned_url.as_deref()]),
+                "pinnedUrl": tab.pinned_url,
+                "kind": if tab.pinned { "favorite" } else { "pinned" },
                 "folder": folder,
-                "space": space,
+                "space": names.get(space_id.as_str()).copied().unwrap_or(space_id.as_str()),
                 "parked": false,
             }));
         }
     }
-
     Ok(Value::Array(rows))
-}
-
-/// Recent history per URL, newest first, or per domain with `domains`.
-pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> {
-    let started = Instant::now();
-    let deadline = started + HISTORY_BUDGET;
-    let data = checked_root(root.as_deref(), "history")?;
-    let days = options.get("days").and_then(Value::as_f64).unwrap_or(1.0);
-    let limit = match options.get("limit") {
-        Some(Value::Null) => None,
-        Some(value) => match value.as_i64() {
-            Some(limit) => Some(limit),
-            None => return Err("limit must be a positive integer or null".to_owned()),
-        },
-        None => Some(200),
-    };
-
-    if !days.is_finite() || days <= 0.0 {
-        return Err("days must be a positive number".to_owned());
-    }
-
-    if limit.is_some_and(|limit| limit <= 0) {
-        return Err("limit must be a positive integer or null".to_owned());
-    }
-
-    let session = read_session(&data);
-    let spots = space_profiles(&session);
-    let chosen = pick_spaces(&spots, options.get("space").and_then(Value::as_str))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0);
-    let cutoff = ((now as f64 - days * 86_400_000.0) * 1000.0
-        + (CHROME_EPOCH_OFFSET as f64 * 1_000_000.0)) as i64;
-    let mut rows: Vec<HistoryRow> = Vec::new();
-
-    for spot in chosen {
-        out_of_time(deadline, "history()")?;
-        let folder = chromium_root(&data).join(&spot.directory);
-        let work = Work::new()?;
-
-        match read_history(&folder.join("History"), work.path(), deadline, cutoff) {
-            Ok(found) => rows.extend(found.into_iter().map(|mut row| {
-                row.space = spot.name.clone();
-
-                row
-            })),
-            Err(error) => return Err(format!("can't read {}'s history ({error})", spot.name)),
-        }
-    }
-
-    rows.sort_by_key(|row| std::cmp::Reverse(row.last_visit));
-
-    let mut result: Vec<Value> = if options.get("domains").and_then(Value::as_bool) == Some(true) {
-        let mut rolled: Vec<(String, String, Value)> = Vec::new();
-
-        for row in &rows {
-            let host = host_of(&row.url);
-            let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
-            let key = format!("{}\u{0}{}", row.space, host);
-
-            if let Some((_, _, entry)) = rolled.iter_mut().find(|(known, _, _)| known == &key) {
-                add_visits(entry, row.visits, row.last_visit);
-            } else {
-                rolled.push((
-                    key,
-                    host.clone(),
-                    json!({
-                        "domain": host,
-                        "visits": row.visits,
-                        "pages": 1,
-                        "last_visit": row.last_visit.to_string(),
-                        "top_title": row.title,
-                        "space": row.space,
-                    }),
-                ));
-            }
-        }
-
-        rolled.sort_by(|a, b| {
-            let visits = |value: &Value| value.get("visits").and_then(Value::as_i64).unwrap_or(0);
-            let last = |value: &Value| {
-                value
-                    .get("last_visit")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .parse::<i64>()
-                    .unwrap_or(0)
-            };
-
-            visits(&b.2)
-                .cmp(&visits(&a.2))
-                .then_with(|| last(&b.2).cmp(&last(&a.2)))
-        });
-
-        rolled.into_iter().map(|(_, _, entry)| entry).collect()
-    } else {
-        rows.iter()
-            .map(|row| {
-                json!({
-                    "url": row.url,
-                    "title": row.title,
-                    "visits": row.visits,
-                    "total_visits": row.total_visits,
-                    "last_visit": row.last_visit.to_string(),
-                    "space": row.space,
-                })
-            })
-            .collect()
-    };
-
-    if let Some(limit) = limit {
-        result.truncate(limit as usize);
-    }
-
-    for entry in &mut result {
-        if let Some(last) = entry
-            .get("last_visit")
-            .and_then(Value::as_str)
-            .and_then(|text| text.parse::<i64>().ok())
-        {
-            entry["last_visit"] = json!(iso(last));
-        }
-    }
-
-    Ok(Value::Array(result))
 }
 
 struct HistoryRow {
@@ -324,51 +199,144 @@ struct HistoryRow {
     space: String,
 }
 
-fn add_visits(entry: &mut Value, visits: i64, last: i64) {
-    let total = entry.get("visits").and_then(Value::as_i64).unwrap_or(0);
-    let pages = entry.get("pages").and_then(Value::as_i64).unwrap_or(0);
-
-    entry["visits"] = json!(total + visits);
-    entry["pages"] = json!(pages + 1);
-
-    if last
-        > entry
-            .get("last_visit")
-            .and_then(Value::as_str)
-            .and_then(|text| text.parse::<i64>().ok())
-            .unwrap_or(0)
-    {
-        entry["last_visit"] = json!(last.to_string());
-    }
+#[derive(Serialize)]
+struct DomainRollup {
+    domain: String,
+    visits: i64,
+    pages: i64,
+    last_visit: String,
+    top_title: String,
+    space: String,
+    #[serde(skip)]
+    last_raw: i64,
 }
 
-fn read_history(
-    path: &Path,
-    work: &Path,
-    deadline: Instant,
-    cutoff: i64,
-) -> Result<Vec<HistoryRow>, String> {
-    let snapshot = snapshot(path, work, deadline)?;
-    let rows = query_history(&snapshot, cutoff)?;
+/// Recent history per URL, newest first, or per domain with `domains`.
+pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> {
+    let deadline = Instant::now() + HISTORY_BUDGET;
+    let data = checked_root(root.as_deref(), "history")?;
+    let days = options.get("days").and_then(Value::as_f64).unwrap_or(1.0);
+    let limit = match options.get("limit") {
+        Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_i64()
+                .ok_or("limit must be a positive integer or null")?,
+        ),
+        None => Some(200),
+    };
+    if !days.is_finite() || days <= 0.0 {
+        return Err("days must be a positive number".into());
+    }
+    if limit.is_some_and(|l| l <= 0) {
+        return Err("limit must be a positive integer or null".into());
+    }
 
-    Ok(rows)
+    let session = read_session(&data);
+    let spots = space_profiles(&session);
+    let chosen = pick_spaces(&spots, options.get("space").and_then(Value::as_str))?;
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|e| e.as_millis() as i64)
+        .unwrap_or(0);
+    let cutoff = ((now_ms as f64 - days * 86_400_000.0) * 1000.0
+        + (CHROME_EPOCH_OFFSET as f64 * 1_000_000.0)) as i64;
+    let mut rows = Vec::new();
+
+    for spot in chosen {
+        out_of_time(deadline, "history()")?;
+        let work = Work::new()?;
+        let snapshot_path = snapshot(
+            &chromium_root(&data).join(&spot.directory).join("History"),
+            work.path(),
+            deadline,
+        )
+        .map_err(|e| format!("can't read {}'s history ({e})", spot.name))?;
+        let found = query_history(&snapshot_path, cutoff)
+            .map_err(|e| format!("can't read {}'s history ({e})", spot.name))?;
+        rows.extend(found.into_iter().map(|mut r| {
+            r.space = spot.name.clone();
+            r
+        }));
+    }
+
+    rows.sort_by_key(|r| std::cmp::Reverse(r.last_visit));
+
+    let mut result: Vec<Value> = if options.get("domains").and_then(Value::as_bool) == Some(true) {
+        let mut index: HashMap<(String, String), usize> = HashMap::new();
+        let mut rolled: Vec<DomainRollup> = Vec::new();
+        for row in &rows {
+            let host = host_of(&row.url);
+            let domain = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+            let key = (row.space.clone(), domain.clone());
+            if let Some(&pos) = index.get(&key) {
+                let entry = &mut rolled[pos];
+                entry.visits += row.visits;
+                entry.pages += 1;
+                entry.last_raw = entry.last_raw.max(row.last_visit);
+            } else {
+                index.insert(key, rolled.len());
+                rolled.push(DomainRollup {
+                    domain,
+                    visits: row.visits,
+                    pages: 1,
+                    last_visit: String::new(),
+                    top_title: row.title.clone(),
+                    space: row.space.clone(),
+                    last_raw: row.last_visit,
+                });
+            }
+        }
+        rolled.sort_by(|a, b| {
+            b.visits
+                .cmp(&a.visits)
+                .then_with(|| b.last_raw.cmp(&a.last_raw))
+        });
+        if let Some(limit) = limit {
+            rolled.truncate(limit as usize);
+        }
+        rolled
+            .into_iter()
+            .map(|mut r| {
+                r.last_visit = iso(r.last_raw);
+                serde_json::to_value(r).unwrap_or(Value::Null)
+            })
+            .collect()
+    } else {
+        let take = limit.map(|l| l as usize).unwrap_or(rows.len());
+        rows.into_iter()
+            .take(take)
+            .map(|r| {
+                json!({
+                    "url": r.url,
+                    "title": r.title,
+                    "visits": r.visits,
+                    "total_visits": r.total_visits,
+                    "last_visit": iso(r.last_visit),
+                    "space": r.space,
+                })
+            })
+            .collect()
+    };
+
+    if let Some(limit) = limit {
+        result.truncate(limit as usize);
+    }
+    Ok(Value::Array(result))
 }
 
 fn query_history(path: &Path, cutoff: i64) -> Result<Vec<HistoryRow>, String> {
-    let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| error.to_string())?;
-    let mut statement = database
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let mut stmt = db
         .prepare(
-            "SELECT u.url AS url, u.title AS title, COUNT(v.id) AS visits, MAX(v.visit_time) AS last, u.visit_count AS total
+            "SELECT u.url, u.title, COUNT(v.id), MAX(v.visit_time), u.visit_count
              FROM visits v JOIN urls u ON u.id = v.url
              WHERE v.visit_time >= ?1 AND (v.transition & 255) NOT IN (?2, ?3) AND u.hidden = 0
                AND (u.url LIKE 'http://%' OR u.url LIKE 'https://%')
-             GROUP BY u.id
-             ORDER BY last DESC
-             LIMIT ?4",
+             GROUP BY u.id ORDER BY MAX(v.visit_time) DESC LIMIT ?4",
         )
-        .map_err(|error| error.to_string())?;
-    let rows = statement
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
         .query_map(
             rusqlite::params![
                 cutoff,
@@ -378,108 +346,83 @@ fn query_history(path: &Path, cutoff: i64) -> Result<Vec<HistoryRow>, String> {
             ],
             |row| {
                 Ok(HistoryRow {
-                    url: row.get::<_, String>(0)?,
+                    url: row.get(0)?,
                     title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    visits: row.get::<_, i64>(2)?,
-                    last_visit: row.get::<_, i64>(3)?,
-                    total_visits: row.get::<_, i64>(4)?,
+                    visits: row.get(2)?,
+                    last_visit: row.get(3)?,
+                    total_visits: row.get(4)?,
                     space: String::new(),
                 })
             },
         )
-        .map_err(|error| error.to_string())?;
-
+        .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+        .map_err(|e| e.to_string())
 }
 
 fn snapshot(history: &Path, work: &Path, deadline: Instant) -> Result<PathBuf, String> {
     let target = work.join("History");
-
     let attempt = (|| -> Result<(), String> {
-        let info = std::fs::symlink_metadata(history).map_err(|error| error.to_string())?;
-
-        if !info.is_file() {
-            return Err("isn't a regular file".to_owned());
+        if !std::fs::symlink_metadata(history)
+            .map_err(|e| e.to_string())?
+            .is_file()
+        {
+            return Err("isn't a regular file".into());
         }
-
         out_of_time(deadline, "history()")?;
-        std::fs::copy(history, &target).map_err(|error| error.to_string())?;
-
+        std::fs::copy(history, &target).map_err(|e| e.to_string())?;
         for suffix in ["-wal", "-journal"] {
             let side = PathBuf::from(format!("{}{suffix}", history.display()));
-
-            if let Ok(metadata) = std::fs::symlink_metadata(&side)
-                && !metadata.file_type().is_symlink()
-                && metadata.is_file()
+            if let Ok(meta) = std::fs::symlink_metadata(&side)
+                && !meta.file_type().is_symlink()
+                && meta.is_file()
             {
                 std::fs::copy(
                     &side,
                     PathBuf::from(format!("{}{suffix}", target.display())),
                 )
-                .map_err(|error| error.to_string())?;
+                .map_err(|e| e.to_string())?;
             }
         }
-
         check_database(&target)
     })();
-
     if attempt.is_ok() {
         return Ok(target);
     }
-
     out_of_time(deadline, "history()")?;
     check_database(history)?;
-
     Ok(history.to_path_buf())
 }
 
 fn check_database(path: &Path) -> Result<(), String> {
-    let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| error.to_string())?;
-
-    database
-        .query_row("SELECT count(*) FROM urls", [], |_| Ok(()))
-        .map_err(|error| error.to_string())?;
-    database
-        .query_row("SELECT count(*) FROM visits", [], |_| Ok(()))
-        .map_err(|error| error.to_string())?;
-
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    for table in ["urls", "visits"] {
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |_| Ok(()))
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 fn checked_root(root: Option<&Path>, name: &str) -> Result<PathBuf, String> {
-    let Some(root) = root else {
-        return Err(NO_DATA_DIR.replace("{name}", name));
-    };
-
-    require_control(root).map_err(|error| error.0)?;
-
+    let root = root.ok_or_else(|| NO_DATA_DIR.replace("{name}", name))?;
+    require_control(root).map_err(|e| e.0)?;
     Ok(root.to_path_buf())
 }
 
-fn read_session(root: &Path) -> Map<String, Value> {
+fn read_session(root: &Path) -> SessionFile {
     let path = documents_root(root).join("session.json");
-    let Ok(metadata) = std::fs::symlink_metadata(&path) else {
-        return Map::new();
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return SessionFile::default();
     };
-
-    if !metadata.is_file() || metadata.len() > MAX_SESSION_BYTES {
-        return Map::new();
+    if !meta.is_file() || meta.len() > MAX_SESSION_BYTES {
+        return SessionFile::default();
     }
-
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return Map::new();
-    };
-    let Ok(session) = serde_json::from_str::<Value>(&raw) else {
-        return Map::new();
-    };
-
-    if is_record(&session) && session.get("version").and_then(Value::as_i64) == Some(2) {
-        session.as_object().cloned().unwrap_or_default()
-    } else {
-        Map::new()
-    }
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<SessionFile>(&raw).ok())
+        .filter(|s| s.version == Some(2))
+        .unwrap_or_default()
 }
 
 fn is_private_space(id: &str) -> bool {
@@ -492,43 +435,16 @@ struct SpaceProfile {
     directory: String,
 }
 
-fn space_profiles(session: &Map<String, Value>) -> Vec<SpaceProfile> {
-    let spaces = session.get("spaces").or_else(|| session.get("profiles"));
-    let order = string_array(
-        session
-            .get("spaceOrder")
-            .or_else(|| session.get("profileOrder")),
-    );
-    let public: Vec<(String, Value)> = spaces
-        .and_then(Value::as_object)
-        .map(|spaces| {
-            spaces
-                .iter()
-                .filter(|(id, _)| !is_private_space(id))
-                .map(|(id, space)| (id.clone(), space.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut ordered: Vec<String> = order
-        .into_iter()
-        .filter(|id| public.iter().any(|(known, _)| known == id))
-        .collect();
-
-    for (id, _) in &public {
-        if !ordered.contains(id) {
-            ordered.push(id.clone());
-        }
-    }
-
-    let mut spots: Vec<SpaceProfile> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-
-    for id in ordered {
-        let Some((_, space)) = public.iter().find(|(known, _)| known == &id) else {
-            continue;
-        };
-        let profile_id = as_string(space.get("profileId"))
-            .filter(|value| !value.is_empty())
+fn space_profiles(session: &SessionFile) -> Vec<SpaceProfile> {
+    let ordered = session.ordered_public_spaces();
+    let spaces = session.spaces_map();
+    let mut seen = HashSet::new();
+    let mut spots = Vec::new();
+    for (id, space) in ordered {
+        let profile_id = space
+            .profile_id
+            .as_deref()
+            .filter(|v| !v.is_empty())
             .unwrap_or(&id);
         let engine = if profile_id == DEFAULT_SPACE_ID {
             ""
@@ -536,35 +452,27 @@ fn space_profiles(session: &Map<String, Value>) -> Vec<SpaceProfile> {
             profile_id
         };
         let directory = if engine.is_empty() {
-            "Default".to_owned()
+            "Default".into()
         } else if cfg!(target_os = "macos") {
             format!("Profile {engine}")
         } else {
-            engine.to_owned()
+            engine.into()
         };
-
-        if seen.contains(&directory) {
+        if !seen.insert(directory.clone()) {
             continue;
         }
-
-        seen.push(directory.clone());
-        let owner = public
-            .iter()
-            .find(|(known, _)| known == profile_id)
-            .map(|(_, space)| space);
+        let owner = spaces.and_then(|m| m.get(profile_id));
         let name = owner
-            .and_then(|space| as_string(space.get("name")).filter(|name| !name.is_empty()))
-            .or_else(|| as_string(space.get("name")).filter(|name| !name.is_empty()))
+            .and_then(|s| s.name.as_deref().filter(|n| !n.is_empty()))
+            .or_else(|| space.name.as_deref().filter(|n| !n.is_empty()))
             .unwrap_or(&id)
             .to_owned();
-
         spots.push(SpaceProfile {
             id,
             name,
             directory,
         });
     }
-
     spots
 }
 
@@ -575,84 +483,47 @@ fn pick_spaces<'a>(
     let Some(wanted) = wanted else {
         return Ok(spots.iter().collect());
     };
-
     let chosen: Vec<&SpaceProfile> = spots
         .iter()
-        .filter(|spot| spot.name == wanted || spot.id == wanted || spot.directory == wanted)
+        .filter(|s| s.name == wanted || s.id == wanted || s.directory == wanted)
         .collect();
-
     if chosen.is_empty() {
         let known = spots
             .iter()
-            .map(|spot| spot.name.as_str())
+            .map(|s| s.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-
         return Err(format!(
             "no space named {} has history (known: {})",
             serde_json::to_string(wanted).unwrap_or_else(|_| format!("\"{wanted}\"")),
-            if known.is_empty() {
-                "none".to_owned()
-            } else {
-                known
-            }
+            if known.is_empty() { "none" } else { &known }
         ));
     }
-
     Ok(chosen)
 }
 
 fn out_of_time(deadline: Instant, what: &str) -> Result<(), String> {
-    if Instant::now() > deadline {
-        return Err(format!("{what} ran out of time"));
-    }
-
-    Ok(())
+    (Instant::now() <= deadline)
+        .then_some(())
+        .ok_or_else(|| format!("{what} ran out of time"))
 }
 
-fn iso(chrome_microseconds: i64) -> String {
-    let millis = chrome_microseconds / 1000 - CHROME_EPOCH_OFFSET * 1000;
-
+fn iso(chrome_us: i64) -> String {
+    let millis = chrome_us / 1000 - CHROME_EPOCH_OFFSET * 1000;
     match Local.timestamp_millis_opt(millis).single() {
         Some(date) => date.format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
-        None => "1970-01-01T00:00:00+00:00".to_owned(),
+        None => "1970-01-01T00:00:00+00:00".into(),
     }
 }
 
 fn host_of(url: &str) -> String {
     Url::parse(url)
         .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
+        .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn first_string(values: &[Option<&Value>]) -> String {
-    for value in values.iter().flatten() {
-        if let Some(text) = value.as_str().filter(|text| !text.is_empty()) {
-            return text.to_owned();
-        }
-    }
-
-    String::new()
-}
-
-fn string_array(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// A scratch folder for one space's copied database, removed when the read is done.
-struct Work {
-    directory: tempfile::TempDir,
-}
+struct Work(tempfile::TempDir);
 
 impl Work {
     fn new() -> Result<Self, String> {
@@ -663,12 +534,11 @@ impl Work {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(std::fs::Permissions::from_mode(0o700));
         }
-        let directory = builder.tempdir().map_err(|error| error.to_string())?;
-        Ok(Self { directory })
+        Ok(Self(builder.tempdir().map_err(|e| e.to_string())?))
     }
 
     fn path(&self) -> &Path {
-        self.directory.path()
+        self.0.path()
     }
 }
 
@@ -764,8 +634,8 @@ mod tests {
              INSERT INTO urls VALUES (1, 'https://example.com/recent', 'Recent', 0, 2),
                                      (2, 'https://old.example/old', 'Old', 0, 1);"
         ).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_micros() as i64
             + CHROME_EPOCH_OFFSET * 1_000_000;

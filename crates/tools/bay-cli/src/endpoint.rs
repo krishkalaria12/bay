@@ -17,20 +17,11 @@ pub const NOT_REACHABLE: &str =
 pub const CONTROL_FILE: &str = "BayControl.json";
 
 const MAX_CONTROL_FILE: u64 = 64 * 1024;
-const BROWSER_PATH: &str = r"^/devtools/browser/[0-9A-Za-z-]{1,128}$";
-const TOKEN: &str = r"^[\x21-\x7e]{16,1024}$";
 const PORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{0}")]
 pub struct EndpointError(pub String);
-
-impl std::fmt::Display for EndpointError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for EndpointError {}
 
 impl EndpointError {
     pub fn new(message: impl Into<String>) -> Self {
@@ -68,7 +59,6 @@ pub fn installed_data_dir() -> PathBuf {
             .join("Application Support")
             .join("in.krishkalaria.bay")
     }
-
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA")
@@ -77,7 +67,6 @@ pub fn installed_data_dir() -> PathBuf {
             .join("Bay")
             .join("User Data")
     }
-
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::env::var_os("XDG_CONFIG_HOME")
@@ -93,7 +82,6 @@ pub fn chromium_root(root: &Path) -> PathBuf {
     {
         root.join("Chromium")
     }
-
     #[cfg(not(target_os = "macos"))]
     {
         root.to_path_buf()
@@ -102,15 +90,7 @@ pub fn chromium_root(root: &Path) -> PathBuf {
 
 /// The data root a command uses: `--data-dir`, else `$BAY_DATA_DIR`, else the installed Bay's.
 pub fn data_root(data_dir: Option<&str>) -> PathBuf {
-    if let Some(root) = data_dir {
-        return PathBuf::from(expand_home(root));
-    }
-
-    if let Some(root) = std::env::var_os("BAY_DATA_DIR").filter(|value| !value.is_empty()) {
-        return PathBuf::from(expand_home(&root.to_string_lossy()));
-    }
-
-    installed_data_dir()
+    explicit_data_root(data_dir).unwrap_or_else(installed_data_dir)
 }
 
 /// The data root only when the command named one; a run with neither `--data-dir` nor `$BAY_DATA_DIR` gets `None`.
@@ -118,7 +98,6 @@ pub fn explicit_data_root(data_dir: Option<&str>) -> Option<PathBuf> {
     if let Some(root) = data_dir {
         return Some(PathBuf::from(expand_home(root)));
     }
-
     std::env::var_os("BAY_DATA_DIR")
         .filter(|value| !value.is_empty())
         .map(|root| PathBuf::from(expand_home(&root.to_string_lossy())))
@@ -129,18 +108,13 @@ pub async fn resolve_endpoint(choice: &EndpointChoice) -> Result<Endpoint, Endpo
     if let Some(ws) = choice.ws.as_deref() {
         return from_ws(ws, "--ws");
     }
-
     if let Some(port) = choice.port {
         return from_port(port).await;
     }
-
-    if let Some(ws) = std::env::var_os("BAY_CDP_URL").filter(|value| !value.is_empty()) {
+    if let Some(ws) = std::env::var_os("BAY_CDP_URL").filter(|v| !v.is_empty()) {
         return from_ws(&ws.to_string_lossy(), "BAY_CDP_URL");
     }
-
-    let root = chromium_root(&data_root(choice.data_dir.as_deref()));
-
-    from_control_file(&root.join(CONTROL_FILE))
+    require_control(&data_root(choice.data_dir.as_deref()))
 }
 
 /// The control file's endpoint, as a command that has a data root already.
@@ -149,29 +123,24 @@ pub fn require_control(root: &Path) -> Result<Endpoint, EndpointError> {
 }
 
 fn from_ws(url: &str, source: &str) -> Result<Endpoint, EndpointError> {
-    let parsed = Url::parse(url).map_err(|_| {
+    let bad = || {
         EndpointError::new(format!(
             "{source} must be a ws://host:port/devtools/browser/<id> URL"
         ))
-    })?;
-
+    };
+    let parsed = Url::parse(url).map_err(|_| bad())?;
     if !matches!(parsed.scheme(), "ws" | "wss")
         || parsed.host_str().is_none_or(str::is_empty)
         || !parsed.path().starts_with("/devtools/browser/")
     {
-        return Err(EndpointError::new(format!(
-            "{source} must be a ws://host:port/devtools/browser/<id> URL"
-        )));
+        return Err(bad());
     }
-
     if let Some(token) = parsed
         .query_pairs()
-        .find_map(|(key, value)| (key == "token").then(|| value.into_owned()))
-        .filter(|token| !token.is_empty())
+        .find_map(|(k, v)| (k == "token" && !v.is_empty()).then(|| v.into_owned()))
     {
         add_secret(&token);
     }
-
     Ok(Endpoint {
         ws: parsed.to_string(),
         source: source.to_owned(),
@@ -186,7 +155,6 @@ async fn from_port(port: i64) -> Result<Endpoint, EndpointError> {
             "--port must be between 1 and 65535, not {port}"
         )));
     }
-
     let body = tokio::time::timeout(
         PORT_TIMEOUT,
         crate::http::get_json(&format!("http://127.0.0.1:{port}/json/version")),
@@ -197,109 +165,82 @@ async fn from_port(port: i64) -> Result<Endpoint, EndpointError> {
             "no DevTools server answers on 127.0.0.1:{port} (timed out)"
         ))
     })?
-    .map_err(|error| {
+    .map_err(|e| {
         EndpointError::new(format!(
-            "no DevTools server answers on 127.0.0.1:{port} ({error})"
+            "no DevTools server answers on 127.0.0.1:{port} ({e})"
         ))
     })?;
 
-    let ws = as_string(if is_record(&body) {
-        body.get("webSocketDebuggerUrl")
-    } else {
-        None
-    })
+    let ws = as_string(
+        is_record(&body)
+            .then(|| body.get("webSocketDebuggerUrl"))
+            .flatten(),
+    )
     .ok_or_else(|| {
         EndpointError::new(format!(
             "127.0.0.1:{port}/json/version has no webSocketDebuggerUrl"
         ))
     })?;
-
     from_ws(ws, &format!("--port {port}"))
+}
+
+fn valid_browser_path(path: &str) -> bool {
+    path.strip_prefix("/devtools/browser/").is_some_and(|id| {
+        (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+fn valid_token(token: &str) -> bool {
+    (16..=1024).contains(&token.len()) && token.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
 /// The control file's endpoint. `BayControl.json` holds the port, the browser path and a bearer token.
 pub fn from_control_file(path: &Path) -> Result<Endpoint, EndpointError> {
     let name = path
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+        .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| CONTROL_FILE.to_owned());
+    let fail = |msg: &str| EndpointError::new(format!("{NOT_REACHABLE} ({name} {msg})"));
 
     let mut file = open_control_file(path, &name)?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| EndpointError::new(format!("{NOT_REACHABLE} ({name} {error})")))?;
-
+    let metadata = file.metadata().map_err(|e| fail(&e.to_string()))?;
     if !metadata.is_file() {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} isn't a regular file)"
-        )));
+        return Err(fail("isn't a regular file"));
     }
-
     crate::control_file_security::check_control_file(path, &metadata, &file)
-        .map_err(|error| EndpointError::new(format!("{NOT_REACHABLE} ({name} {error})")))?;
-
+        .map_err(|e| fail(&e))?;
     if metadata.len() > MAX_CONTROL_FILE {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} is too big)"
-        )));
+        return Err(fail("is too big"));
     }
 
     let mut raw = String::new();
     file.read_to_string(&mut raw)
-        .map_err(|error| EndpointError::new(format!("{NOT_REACHABLE} ({name} {error})")))?;
-
-    let control: Value = serde_json::from_str(&raw)
-        .map_err(|_| EndpointError::new(format!("{NOT_REACHABLE} ({name} isn't valid JSON)")))?;
-
+        .map_err(|e| fail(&e.to_string()))?;
+    let control: Value = serde_json::from_str(&raw).map_err(|_| fail("isn't valid JSON"))?;
     if !is_record(&control) {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} isn't valid)"
-        )));
+        return Err(fail("isn't valid"));
     }
 
-    let port = control.get("port").and_then(Value::as_i64);
-    let browser = as_string(control.get("browser"));
-    let token = as_string(control.get("token"));
-    let pid = control.get("pid").and_then(Value::as_i64);
-
-    if !matches!(port, Some(1..=65535)) {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} has no valid port)"
-        )));
-    }
-
-    let port = port.unwrap_or_default();
-
-    if browser.is_none_or(|browser| {
-        !regex::Regex::new(BROWSER_PATH)
-            .expect("the browser pattern compiles")
-            .is_match(browser)
-    }) {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} has no valid browser path)"
-        )));
-    }
-
-    if token.is_none_or(|token| {
-        !regex::Regex::new(TOKEN)
-            .expect("the token pattern compiles")
-            .is_match(token)
-    }) {
-        return Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} has no valid token)"
-        )));
-    }
-
-    let (browser, token) = (browser.unwrap_or_default(), token.unwrap_or_default());
-
+    let port = control["port"]
+        .as_i64()
+        .filter(|p| (1..=65535).contains(p))
+        .ok_or_else(|| fail("has no valid port"))?;
+    let browser = as_string(control.get("browser"))
+        .filter(|b| valid_browser_path(b))
+        .ok_or_else(|| fail("has no valid browser path"))?;
+    let token = as_string(control.get("token"))
+        .filter(|t| valid_token(t))
+        .ok_or_else(|| fail("has no valid token"))?;
     add_secret(token);
 
-    if pid.is_none_or(|pid| pid <= 1 || !alive(pid as u32)) {
+    if control["pid"]
+        .as_i64()
+        .is_none_or(|pid| pid <= 1 || !alive(pid as u32))
+    {
         return Err(EndpointError::new(NOT_REACHABLE));
     }
 
     let query = format!("token={}", quote_token(token));
-
     Ok(Endpoint {
         ws: format!("ws://127.0.0.1:{port}{browser}?{query}"),
         source: path.to_string_lossy().into_owned(),
@@ -311,26 +252,20 @@ pub fn from_control_file(path: &Path) -> Result<Endpoint, EndpointError> {
 fn open_control_file(path: &Path, name: &str) -> Result<std::fs::File, EndpointError> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
-
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-
-    match options.open(path) {
-        Ok(file) => Ok(file),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(EndpointError::new(NOT_REACHABLE))
+    options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            EndpointError::new(NOT_REACHABLE)
+        } else if is_symlink_loop(&error) {
+            EndpointError::new(format!("{NOT_REACHABLE} ({name} is a symbolic link)"))
+        } else {
+            EndpointError::new(format!("{NOT_REACHABLE} ({name} {error})"))
         }
-        Err(error) if is_symlink_loop(&error) => Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} is a symbolic link)"
-        ))),
-        Err(error) => Err(EndpointError::new(format!(
-            "{NOT_REACHABLE} ({name} {error})"
-        ))),
-    }
+    })
 }
 
 fn is_symlink_loop(error: &std::io::Error) -> bool {
@@ -338,7 +273,6 @@ fn is_symlink_loop(error: &std::io::Error) -> bool {
     {
         error.raw_os_error() == Some(libc::ELOOP)
     }
-
     #[cfg(not(unix))]
     {
         let _ = error;
@@ -351,15 +285,9 @@ pub fn alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
         // SAFETY: kill with signal 0 only checks that the pid exists.
-        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-
-        if result == 0 {
-            return true;
-        }
-
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        let res = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        res == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-
     #[cfg(not(unix))]
     {
         let _ = pid;

@@ -1,6 +1,10 @@
 //! Host services for the JavaScript helpers available to command snippets.
 
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use rquickjs::function::Async;
@@ -23,14 +27,9 @@ pub(super) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
             Async(|op: String, raw: String| async move { envelope(asynchronous(&op, &raw).await) }),
         )?,
     )?;
-    let platform = match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    };
     let process = json!({
         "env": std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect::<std::collections::BTreeMap<_, _>>(),
-        "platform": platform,
+        "platform": match std::env::consts::OS { "macos" => "darwin", "windows" => "win32", other => other },
         "arch": match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", other => other },
         "argv": std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         "pid": std::process::id(),
@@ -47,14 +46,9 @@ fn envelope(result: Result<Value, String>) -> String {
     }
 }
 
-fn argument(raw: &str) -> Result<Value, String> {
-    serde_json::from_str(raw).map_err(|e| e.to_string())
-}
-
 fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
-    value
-        .get(name)
-        .and_then(Value::as_str)
+    value[name]
+        .as_str()
         .ok_or_else(|| format!("{name} must be a string"))
 }
 
@@ -65,25 +59,45 @@ fn bytes(value: &Value) -> Result<Vec<u8>, String> {
         .iter()
         .map(|v| {
             v.as_u64()
-                .filter(|v| *v <= 255)
-                .map(|v| v as u8)
+                .and_then(|n| u8::try_from(n).ok())
                 .ok_or_else(|| "invalid byte".to_owned())
         })
         .collect()
 }
 
+fn string_pairs<'a>(value: &'a Value, kind: &str) -> Result<Vec<(&'a str, &'a str)>, String> {
+    value
+        .as_array()
+        .ok_or_else(|| format!("expected {kind} pairs"))?
+        .iter()
+        .map(|pair| {
+            let pair = pair
+                .as_array()
+                .filter(|p| p.len() == 2)
+                .ok_or_else(|| format!("invalid {kind} pair"))?;
+            Ok((
+                pair[0]
+                    .as_str()
+                    .ok_or_else(|| format!("invalid {kind} name"))?,
+                pair[1]
+                    .as_str()
+                    .ok_or_else(|| format!("invalid {kind} value"))?,
+            ))
+        })
+        .collect()
+}
+
 fn synchronous(op: &str, raw: &str) -> Result<Value, String> {
-    let arg = argument(raw)?;
+    let arg: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     match op {
         "url" => {
             let input = text(&arg, "input")?;
-            let mut url = if let Some(base) = arg.get("base").and_then(Value::as_str) {
-                Url::parse(base).and_then(|base| base.join(input))
-            } else {
-                Url::parse(input)
+            let mut url = match arg["base"].as_str() {
+                Some(base) => Url::parse(base).and_then(|b| b.join(input)),
+                None => Url::parse(input),
             }
             .map_err(|e| format!("Invalid URL: {e}"))?;
-            if let Some(field) = arg.get("field").and_then(Value::as_str) {
+            if let Some(field) = arg["field"].as_str() {
                 let value = text(&arg, "value")?;
                 match field {
                     "href" => {
@@ -113,12 +127,12 @@ fn synchronous(op: &str, raw: &str) -> Result<Value, String> {
                     _ => return Err("unknown URL component".to_owned()),
                 }
             }
-            Ok(
-                json!({"href": url.as_str(), "origin": quirks::origin(&url), "protocol": quirks::protocol(&url),
+            Ok(json!({
+                "href": url.as_str(), "origin": quirks::origin(&url), "protocol": quirks::protocol(&url),
                 "username": quirks::username(&url), "password": quirks::password(&url), "host": quirks::host(&url),
                 "hostname": quirks::hostname(&url), "port": quirks::port(&url), "pathname": quirks::pathname(&url),
-                "search": quirks::search(&url), "hash": quirks::hash(&url)}),
-            )
+                "search": quirks::search(&url), "hash": quirks::hash(&url),
+            }))
         }
         "queryParse" => Ok(json!(
             url::form_urlencoded::parse(text(&arg, "input")?.as_bytes())
@@ -127,15 +141,8 @@ fn synchronous(op: &str, raw: &str) -> Result<Value, String> {
         )),
         "queryString" => {
             let mut encoded = url::form_urlencoded::Serializer::new(String::new());
-            for pair in arg.as_array().ok_or("expected query pairs")? {
-                let pair = pair
-                    .as_array()
-                    .filter(|p| p.len() == 2)
-                    .ok_or("expected name/value pair")?;
-                encoded.append_pair(
-                    pair[0].as_str().ok_or("expected query name")?,
-                    pair[1].as_str().ok_or("expected query value")?,
-                );
+            for (k, v) in string_pairs(&arg, "query")? {
+                encoded.append_pair(k, v);
             }
             Ok(json!(encoded.finish()))
         }
@@ -166,15 +173,12 @@ fn synchronous(op: &str, raw: &str) -> Result<Value, String> {
 }
 
 async fn asynchronous(op: &str, raw: &str) -> Result<Value, String> {
-    let arg = argument(raw)?;
+    let arg: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     match op {
         "sleep" => {
-            let milliseconds = arg["ms"].as_f64().unwrap_or(0.0);
-            if milliseconds.is_finite() && milliseconds > 0.0 {
-                tokio::time::sleep(Duration::from_secs_f64(
-                    (milliseconds / 1000.0).min(2_147_483.647),
-                ))
-                .await;
+            let ms = arg["ms"].as_f64().unwrap_or(0.0);
+            if ms.is_finite() && ms > 0.0 {
+                tokio::time::sleep(Duration::from_secs_f64((ms / 1000.0).min(2_147_483.647))).await;
             }
             Ok(Value::Null)
         }
@@ -199,15 +203,8 @@ async fn asynchronous(op: &str, raw: &str) -> Result<Value, String> {
             let method = reqwest::Method::from_bytes(text(&arg, "method")?.as_bytes())
                 .map_err(|e| e.to_string())?;
             let mut request = client.request(method, url.clone());
-            for pair in arg["headers"].as_array().ok_or("invalid headers")? {
-                let pair = pair
-                    .as_array()
-                    .filter(|p| p.len() == 2)
-                    .ok_or("invalid header pair")?;
-                request = request.header(
-                    pair[0].as_str().ok_or("invalid header name")?,
-                    pair[1].as_str().ok_or("invalid header value")?,
-                );
+            for (k, v) in string_pairs(&arg["headers"], "header")? {
+                request = request.header(k, v);
             }
             if !arg["body"].is_null() {
                 request = request.body(bytes(&arg["body"])?);
@@ -218,21 +215,25 @@ async fn asynchronous(op: &str, raw: &str) -> Result<Value, String> {
             }
             let status = response.status();
             let final_url = response.url().to_string();
-            let headers = response
+            let headers: Vec<_> = response
                 .headers()
                 .iter()
-                .map(|(name, value)| {
+                .map(|(k, v)| {
                     (
-                        name.as_str().to_owned(),
-                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                        k.as_str().to_owned(),
+                        String::from_utf8_lossy(v.as_bytes()).into_owned(),
                     )
                 })
-                .collect::<Vec<_>>();
+                .collect();
             let body = response.bytes().await.map_err(|e| e.to_string())?;
-            Ok(
-                json!({"status": status.as_u16(), "statusText": status.canonical_reason().unwrap_or(""),
-                "headers": headers, "url": final_url, "redirected": final_url != url.as_str(), "bytes": body.as_ref()}),
-            )
+            Ok(json!({
+                "status": status.as_u16(),
+                "statusText": status.canonical_reason().unwrap_or(""),
+                "headers": headers,
+                "url": final_url,
+                "redirected": final_url != url.as_str(),
+                "bytes": body.as_ref(),
+            }))
         }
         "readFile" => Ok(json!(
             tokio::fs::read(text(&arg, "path")?)
@@ -252,54 +253,44 @@ async fn asynchronous(op: &str, raw: &str) -> Result<Value, String> {
 
 /// A separate signal listener can interrupt QuickJS even while a snippet occupies the executor's thread.
 pub(super) struct Interrupt {
-    pub flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub event: std::sync::Arc<tokio::sync::Notify>,
+    pub flag: Arc<AtomicBool>,
+    pub event: Arc<tokio::sync::Notify>,
     finish: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Interrupt {
     pub fn new() -> Result<Self, String> {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
         let flag = Arc::new(AtomicBool::new(false));
         let event = Arc::new(tokio::sync::Notify::new());
         let (finish, done) = tokio::sync::oneshot::channel();
         let (ready, started) = std::sync::mpsc::sync_channel(1);
-        let signal_flag = flag.clone();
-        let signal_event = event.clone();
+        let (signal_flag, signal_event) = (flag.clone(), event.clone());
         let thread = std::thread::Builder::new()
             .name("bay-exec-interrupt".into())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(error) => {
-                        let _ = ready.send(Err(error.to_string()));
-                        return;
-                    }
+                let run = || -> Result<(), String> {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    rt.block_on(async {
+                        let mut signal =
+                            crate::signals::Interrupt::new().map_err(|e| e.to_string())?;
+                        let _ = ready.send(Ok(()));
+                        tokio::select! {
+                            _ = done => {},
+                            _ = signal.wait() => {
+                                signal_flag.store(true, Ordering::SeqCst);
+                                signal_event.notify_one();
+                            }
+                        }
+                        Ok(())
+                    })
                 };
-                runtime.block_on(async move {
-                    let mut signal = match crate::signals::Interrupt::new() {
-                        Ok(signal) => signal,
-                        Err(error) => {
-                            let _ = ready.send(Err(error.to_string()));
-                            return;
-                        }
-                    };
-                    let _ = ready.send(Ok(()));
-                    tokio::select! {
-                        _ = done => {},
-                        _ = signal.wait() => {
-                            signal_flag.store(true, Ordering::SeqCst);
-                            signal_event.notify_one();
-                        }
-                    }
-                });
+                if let Err(err) = run() {
+                    let _ = ready.send(Err(err));
+                }
             })
             .map_err(|e| e.to_string())?;
         let mut interrupt = Self {

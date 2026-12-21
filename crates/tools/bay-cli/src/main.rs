@@ -7,7 +7,9 @@ mod plugin_init;
 mod plugin_network;
 mod plugin_test;
 mod telemetry;
+
 use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
@@ -17,7 +19,7 @@ use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
 use bay_cli::hooks::{self, HookEvent, HookOptions, WatchOutcome, hook_filter, watch_hooks};
 use bay_cli::mcp::{self, McpAgent};
-use bay_cli::output::{complain, fail, say};
+use bay_cli::output::{Stop, complain, fail, say};
 use bay_cli::scripts_cli;
 use bay_cli::skills;
 use bay_cli::version::VERSION;
@@ -49,6 +51,29 @@ Targets and where they install (user level; --project uses the current directory
   cursor        ~/.cursor/skills            ./.cursor/skills
   opencode      ~/.config/opencode/skills   ./.opencode/skills";
 
+#[derive(Args, Clone)]
+pub(crate) struct EndpointArgs {
+    /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
+    #[arg(long = "data-dir")]
+    pub data_dir: Option<String>,
+    /// a plain DevTools server's port on 127.0.0.1
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
+    pub port: Option<i64>,
+    /// a ws://host:port/devtools/browser/<id> URL
+    #[arg(long)]
+    pub ws: Option<String>,
+}
+
+impl EndpointArgs {
+    fn choice(&self) -> EndpointChoice {
+        EndpointChoice {
+            ws: self.ws.clone(),
+            port: self.port,
+            data_dir: self.data_dir.clone(),
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bay", version = VERSION, about = DESCRIPTION, disable_help_subcommand = true)]
 struct Cli {
@@ -70,13 +95,22 @@ enum Command {
     Exec(ExecArgs),
     /// install the bay agent skill
     #[command(long_about = SKILLS_LONG)]
-    Skills(SkillsArgs),
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
     /// write, test and install userscripts
     #[command(long_about = scripts_cli::SCRIPTS_DESCRIPTION)]
-    Scripts(ScriptsArgs),
+    Scripts {
+        #[command(subcommand)]
+        command: ScriptsCommand,
+    },
     /// serve Bay to coding agents over MCP
     #[command(long_about = mcp::MCP_DESCRIPTION)]
-    Mcp(McpArgs),
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
     /// run a program when something happens in Bay
     #[command(long_about = hooks::ON_DESCRIPTION)]
     On(OnArgs),
@@ -87,7 +121,7 @@ enum PluginsCommand {
     /// create a v2 TypeScript project with local types, schema and a runnable example
     Init {
         #[arg(default_value = ".")]
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// plugin identifier (defaults to the directory name)
         #[arg(long)]
         id: Option<String>,
@@ -97,15 +131,15 @@ enum PluginsCommand {
     /// compile a v2 plugin with TypeScript or TSX into a self-contained dist folder
     Build {
         #[arg(default_value = ".")]
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// entry relative to the plugin folder (defaults to main.ts, main.tsx or main.js)
         #[arg(long)]
-        entry: Option<std::path::PathBuf>,
+        entry: Option<PathBuf>,
     },
     /// execute a v2 entry in a disposable QuickJS process with no browser APIs
     Test {
         #[arg(default_value = ".")]
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// run a declared, page-independent command after startup
         #[arg(long)]
         command: Option<String>,
@@ -116,17 +150,11 @@ enum PluginsCommand {
     /// check manifest versions, declared access, paths and contribution references
     Check {
         #[arg(default_value = ".")]
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         /// print a machine-readable result; 0 valid, 1 invalid
         #[arg(long)]
         json: bool,
     },
-}
-
-#[derive(Args)]
-struct ScriptsArgs {
-    #[command(subcommand)]
-    command: ScriptsCommand,
 }
 
 #[derive(Subcommand)]
@@ -162,15 +190,8 @@ enum ScriptsCommand {
         /// print the report as JSON
         #[arg(long)]
         json: bool,
-        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
-        #[arg(long = "data-dir")]
-        data_dir: Option<String>,
-        /// a plain DevTools server's port on 127.0.0.1
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
-        port: Option<i64>,
-        /// a ws://host:port/devtools/browser/<id> URL
-        #[arg(long)]
-        ws: Option<String>,
+        #[command(flatten)]
+        endpoint: EndpointArgs,
     },
     /// build it and have Bay run it (needs "Let the bay command control Bay" on)
     #[command(long_about = scripts_cli::INSTALL_DESCRIPTION)]
@@ -207,27 +228,14 @@ struct ExecArgs {
     /// run FILE (- for stdin)
     #[arg(short = 'f', long = "file")]
     file: Option<String>,
-    /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
-    #[arg(long = "data-dir")]
-    data_dir: Option<String>,
-    /// a plain DevTools server's port on 127.0.0.1
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
-    port: Option<i64>,
-    /// a ws://host:port/devtools/browser/<id> URL
-    #[arg(long)]
-    ws: Option<String>,
+    #[command(flatten)]
+    endpoint: EndpointArgs,
     /// give up after SECONDS (0 never)
     #[arg(long, default_value_t = 300.0, value_parser = seconds)]
     timeout: f64,
     /// print the value as JSON
     #[arg(long)]
     json: bool,
-}
-
-#[derive(Args)]
-struct SkillsArgs {
-    #[command(subcommand)]
-    command: SkillsCommand,
 }
 
 #[derive(Subcommand)]
@@ -243,12 +251,6 @@ enum SkillsCommand {
     },
 }
 
-#[derive(Args)]
-struct McpArgs {
-    #[command(subcommand)]
-    command: McpCommand,
-}
-
 #[derive(Subcommand)]
 enum McpCommand {
     /// serve MCP to an agent
@@ -257,15 +259,8 @@ enum McpCommand {
         /// ask Bay for this agent's own access, kept to the spaces you allow
         #[arg(long, value_parser = agent_id)]
         agent: Option<String>,
-        /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
-        #[arg(long = "data-dir")]
-        data_dir: Option<String>,
-        /// a plain DevTools server's port on 127.0.0.1
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
-        port: Option<i64>,
-        /// a ws://host:port/devtools/browser/<id> URL
-        #[arg(long)]
-        ws: Option<String>,
+        #[command(flatten)]
+        endpoint: EndpointArgs,
     },
     /// add Bay to an agent
     #[command(long_about = "Add Bay to agents' MCP servers.")]
@@ -290,40 +285,31 @@ struct OnArgs {
     /// how many runs at once
     #[arg(long, default_value_t = 4, value_parser = parallel_count)]
     parallel: usize,
-    /// Bay's data folder (else $BAY_DATA_DIR, else the installed Bay's)
-    #[arg(long = "data-dir")]
-    data_dir: Option<String>,
-    /// a plain DevTools server's port on 127.0.0.1
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=65535))]
-    port: Option<i64>,
-    /// a ws://host:port/devtools/browser/<id> URL
-    #[arg(long)]
-    ws: Option<String>,
+    #[command(flatten)]
+    endpoint: EndpointArgs,
     /// the program and its arguments, after --
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     command: Vec<String>,
 }
 
 fn agent_id(text: &str) -> Result<String, String> {
-    if is_valid_agent_id(text) {
-        Ok(text.to_owned())
-    } else {
-        Err("--agent must be a short lowercase name, like claude-code".to_owned())
-    }
+    is_valid_agent_id(text)
+        .then(|| text.to_owned())
+        .ok_or_else(|| "--agent must be a short lowercase name, like claude-code".into())
 }
 
 fn parallel_count(text: &str) -> Result<usize, String> {
-    match text.parse::<usize>() {
-        Ok(n) if (1..=32).contains(&n) => Ok(n),
-        _ => Err("--parallel must be between 1 and 32".to_owned()),
-    }
+    text.parse::<usize>()
+        .ok()
+        .filter(|n| (1..=32).contains(n))
+        .ok_or_else(|| "--parallel must be between 1 and 32".into())
 }
 
 fn seconds(text: &str) -> Result<f64, String> {
-    match text.parse::<f64>() {
-        Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => Ok(seconds),
-        _ => Err("must be a finite, nonnegative number".to_owned()),
-    }
+    text.parse::<f64>()
+        .ok()
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .ok_or_else(|| "must be a finite, nonnegative number".into())
 }
 
 fn main() {
@@ -337,9 +323,7 @@ fn main() {
     if args == [plugin_test::HOST] {
         std::process::exit(i32::from(plugin_test::host().is_err()));
     }
-    let status = run(&args);
-
-    std::process::exit(status);
+    std::process::exit(run(&args));
 }
 
 fn run(args: &[String]) -> i32 {
@@ -353,87 +337,20 @@ fn run(args: &[String]) -> i32 {
     let lease = bay_cli::lease::take_lease();
     let status = match cli.command {
         Command::Feedback(args) => block_on(feedback::run(args)),
-        Command::Plugins {
-            command: PluginsCommand::Host(command),
-        } => block_on(plugin_host::run(command)),
-        Command::Plugins {
-            command: PluginsCommand::Init { folder, id },
-        } => match plugin_init::create(&folder, id.as_deref()) {
-            Ok(id) => {
-                say(&format!(
-                    "Created {id} in {}. From there, run bay plugins test dist --command hello.",
-                    folder.display()
-                ));
-                0
-            }
-            Err(error) => fail(1, &format!("bay plugins init: {error}")).status,
-        },
-        Command::Plugins {
-            command: PluginsCommand::Build { folder, entry },
-        } => match plugin_build::build(&folder, entry.as_deref()) {
-            Ok(path) => {
-                say(&format!("Built {}", path.display()));
-                0
-            }
-            Err(error) => fail(1, &format!("bay plugins build: {error}")).status,
-        },
-        Command::Plugins {
-            command:
-                PluginsCommand::Test {
-                    folder,
-                    command,
-                    input,
-                },
-        } => block_on(async {
-            match plugin_test::run(&folder, command.as_deref(), input.as_deref()).await {
-                Ok(report) => {
-                    say(&serde_json::json!(report).to_string());
-                    i32::from(report.error.is_some())
-                }
-                Err(error) => fail(1, &format!("bay plugins test: {error}")).status,
-            }
-        }),
-        Command::Plugins {
-            command: PluginsCommand::Check { folder, json },
-        } => match bay_plugins::files::check_package(&folder) {
-            Ok(package) => {
-                let runnable = package.manifest.legacy_runtime().is_ok();
-                if json {
-                    say(&serde_json::json!({"valid":true,"id":package.manifest.id,"manifestVersion":package.manifest.manifest_version,"apiVersion":package.manifest.api_version,"sha256":package.digest,"legacyRuntime":runnable}).to_string());
-                } else {
-                    say(&format!(
-                        "{}: valid manifest v{}, SHA-256 {}",
-                        package.manifest.id, package.manifest.manifest_version, package.digest
-                    ));
-                    if !runnable {
-                        say("v2 declarations are valid; desktop execution requires host approval.");
-                    }
-                }
-                0
-            }
-            Err(error) => {
-                if json {
-                    say(&serde_json::json!({"valid":false,"error":error.0}).to_string());
-                } else {
-                    complain(&format!("bay plugins check: {error}"));
-                }
-                1
-            }
-        },
+        Command::Plugins { command } => run_plugins(command),
         Command::Exec(args) => run_exec(args),
-        Command::Skills(args) => match args.command {
-            SkillsCommand::Install { target, project } => {
-                let targets = if target.is_empty() {
-                    vec!["general".to_owned()]
-                } else {
-                    target
-                };
-
-                skills::install(&targets, project)
-            }
-        },
-        Command::Scripts(args) => run_scripts(args.command),
-        Command::Mcp(args) => run_mcp(args.command),
+        Command::Skills {
+            command: SkillsCommand::Install { target, project },
+        } => {
+            let targets = if target.is_empty() {
+                vec!["general".into()]
+            } else {
+                target
+            };
+            skills::install(&targets, project)
+        }
+        Command::Scripts { command } => run_scripts(command),
+        Command::Mcp { command } => run_mcp(command),
         Command::On(args) => block_on(run_on(args)),
     };
 
@@ -444,34 +361,90 @@ fn run(args: &[String]) -> i32 {
     status
 }
 
+fn run_plugins(command: PluginsCommand) -> i32 {
+    match command {
+        PluginsCommand::Host(command) => block_on(plugin_host::run(command)),
+        PluginsCommand::Init { folder, id } => match plugin_init::create(&folder, id.as_deref()) {
+            Ok(id) => {
+                say(&format!(
+                    "Created {id} in {}. From there, run bay plugins test dist --command hello.",
+                    folder.display()
+                ));
+                0
+            }
+            Err(error) => fail(1, &format!("bay plugins init: {error}")).status,
+        },
+        PluginsCommand::Build { folder, entry } => {
+            match plugin_build::build(&folder, entry.as_deref()) {
+                Ok(path) => {
+                    say(&format!("Built {}", path.display()));
+                    0
+                }
+                Err(error) => fail(1, &format!("bay plugins build: {error}")).status,
+            }
+        }
+        PluginsCommand::Test {
+            folder,
+            command,
+            input,
+        } => block_on(async {
+            match plugin_test::run(&folder, command.as_deref(), input.as_deref()).await {
+                Ok(report) => {
+                    say(&serde_json::json!(report).to_string());
+                    i32::from(report.error.is_some())
+                }
+                Err(error) => fail(1, &format!("bay plugins test: {error}")).status,
+            }
+        }),
+        PluginsCommand::Check { folder, json } => {
+            match bay_plugins::files::check_package(&folder) {
+                Ok(package) => {
+                    let runnable = package.manifest.legacy_runtime().is_ok();
+                    if json {
+                        say(&serde_json::json!({"valid":true,"id":package.manifest.id,"manifestVersion":package.manifest.manifest_version,"apiVersion":package.manifest.api_version,"sha256":package.digest,"legacyRuntime":runnable}).to_string());
+                    } else {
+                        say(&format!(
+                            "{}: valid manifest v{}, SHA-256 {}",
+                            package.manifest.id, package.manifest.manifest_version, package.digest
+                        ));
+                        if !runnable {
+                            say(
+                                "v2 declarations are valid; desktop execution requires host approval.",
+                            );
+                        }
+                    }
+                    0
+                }
+                Err(error) => {
+                    if json {
+                        say(&serde_json::json!({"valid":false,"error":error.0}).to_string());
+                    } else {
+                        complain(&format!("bay plugins check: {error}"));
+                    }
+                    1
+                }
+            }
+        }
+    }
+}
+
 fn run_mcp(command: McpCommand) -> i32 {
     match command {
-        McpCommand::Serve {
-            agent,
-            data_dir,
-            port,
-            ws,
-        } => block_on(async move {
-            let choice = EndpointChoice { ws, port, data_dir };
-
+        McpCommand::Serve { agent, endpoint } => block_on(async move {
+            let choice = endpoint.choice();
             mcp::serve_mcp(
                 || {
                     let choice = choice.clone();
                     let agent = agent.clone();
-
                     async move {
-                        let endpoint = endpoint::resolve_endpoint(&choice)
-                            .await
-                            .map_err(|error| error.0)?;
-                        let session = Session::new(endpoint.clone());
-                        session.connect().await.map_err(|error| error.0)?;
-
+                        let ep = endpoint::resolve_endpoint(&choice).await.map_err(|e| e.0)?;
+                        let session = Session::new(ep.clone());
+                        session.connect().await.map_err(|e| e.0)?;
                         let Some(agent) = agent else {
                             return Ok(session);
                         };
-
-                        let mut notice = |message: &str| complain(&format!("bay: {message}"));
-                        let token_result = request_agent_access(
+                        let mut notice = |msg: &str| complain(&format!("bay: {msg}"));
+                        let token_res = request_agent_access(
                             &session.cdp,
                             &agent,
                             AccessOptions {
@@ -481,13 +454,9 @@ fn run_mcp(command: McpCommand) -> i32 {
                         )
                         .await;
                         session.close().await;
-
-                        let token = token_result.map_err(|error| error.0)?;
-                        let own_endpoint =
-                            with_token(&endpoint, &token).map_err(|error| error.0)?;
-                        let own = Session::new(own_endpoint);
-                        own.connect().await.map_err(|error| error.0)?;
-
+                        let token = token_res.map_err(|e| e.0)?;
+                        let own = Session::new(with_token(&ep, &token).map_err(|e| e.0)?);
+                        own.connect().await.map_err(|e| e.0)?;
                         Ok(own)
                     }
                 },
@@ -509,7 +478,6 @@ fn run_mcp(command: McpCommand) -> i32 {
                     }
                 }
             }
-
             0
         }
     }
@@ -520,22 +488,14 @@ async fn run_on(args: OnArgs) -> i32 {
         Ok(filter) => filter,
         Err(error) => return fail(1, &format!("bay on: --match: {error}")).status,
     };
-
-    let choice = EndpointChoice {
-        ws: args.ws,
-        port: args.port,
-        data_dir: args.data_dir,
-    };
-    let endpoint = match endpoint::resolve_endpoint(&choice).await {
-        Ok(endpoint) => endpoint,
+    let endpoint = match endpoint::resolve_endpoint(&args.endpoint.choice()).await {
+        Ok(ep) => ep,
         Err(error) => return fail(2, &format!("bay: {error}")).status,
     };
     let session = Session::new(endpoint);
-
     if let Err(error) = session.connect().await {
         return fail(2, &format!("bay: {error}")).status;
     }
-
     let options = HookOptions {
         event: args.event,
         match_filter,
@@ -547,7 +507,6 @@ async fn run_on(args: OnArgs) -> i32 {
     };
     let outcome = watch_hooks(std::sync::Arc::clone(&session), options).await;
     session.close().await;
-
     match outcome {
         Ok(WatchOutcome::Once(status)) => status,
         Ok(WatchOutcome::ConnectionLost) => {
@@ -573,9 +532,7 @@ fn run_scripts(command: ScriptsCommand) -> i32 {
             screenshot,
             keep,
             json,
-            data_dir,
-            port,
-            ws,
+            endpoint,
         } => block_on(scripts_cli::test(scripts_cli::TestRequest {
             file,
             url,
@@ -584,12 +541,8 @@ fn run_scripts(command: ScriptsCommand) -> i32 {
             screenshot,
             keep,
             json,
-            choice: EndpointChoice {
-                ws,
-                port,
-                data_dir: data_dir.clone(),
-            },
-            data_dir,
+            choice: endpoint.choice(),
+            data_dir: endpoint.data_dir,
         })),
         ScriptsCommand::Install { file, data_dir } => {
             block_on(scripts_cli::install(file, data_dir))
@@ -612,26 +565,24 @@ fn block_on<F: std::future::Future<Output = i32>>(future: F) -> i32 {
 }
 
 fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
-    let top = args.first().map(String::as_str).filter(|arg| {
-        matches!(
-            *arg,
-            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins" | "feedback"
-        )
-    });
-    let command = match top {
-        Some(sub) => format!("bay {sub}"),
-        None => "bay".to_owned(),
+    let command = match args.first().map(String::as_str) {
+        Some(sub @ ("exec" | "skills" | "scripts" | "mcp" | "on" | "plugins" | "feedback")) => {
+            format!("bay {sub}")
+        }
+        _ => "bay".into(),
     };
     let message = error.to_string();
-    let message = message.strip_prefix("error: ").unwrap_or(&message);
-    let first = message.lines().next().unwrap_or("invalid arguments");
-
+    let first = message
+        .strip_prefix("error: ")
+        .unwrap_or(&message)
+        .lines()
+        .next()
+        .unwrap_or("invalid arguments");
     format!("{command}: {first}")
 }
 
 fn clap_failure(error: &clap::Error, args: &[String]) -> i32 {
     use clap::error::ErrorKind;
-
     match error.kind() {
         ErrorKind::DisplayHelp
         | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
@@ -651,105 +602,75 @@ fn run_exec(args: ExecArgs) -> i32 {
         Ok(source) => source,
         Err(stop) => return stop.status,
     };
-    let choice = EndpointChoice {
-        ws: args.ws,
-        port: args.port,
-        data_dir: args.data_dir.clone(),
-    };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => return fail(1, &format!("bay exec: {error}")).status,
-    };
-
-    runtime.block_on(async move {
+    let choice = args.endpoint.choice();
+    block_on(async move {
         let endpoint = match endpoint::resolve_endpoint(&choice).await {
-            Ok(endpoint) => endpoint,
+            Ok(ep) => ep,
             Err(error) => return fail(2, &format!("bay: {error}")).status,
         };
         let root = if endpoint.explicit {
             endpoint::explicit_data_root(choice.data_dir.as_deref())
-                .map(|root| root.to_string_lossy().into_owned())
         } else {
-            Some(
-                endpoint::data_root(choice.data_dir.as_deref())
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        };
+            Some(endpoint::data_root(choice.data_dir.as_deref()))
+        }
+        .map(|r| r.to_string_lossy().into_owned());
         let options = engine::ExecOptions {
             endpoint,
             filename,
             root,
             timeout_seconds: (args.timeout > 0.0).then_some(args.timeout),
         };
-
         match engine::run(&source, options).await {
             Ok(value) => {
-                let text = if args.json {
+                if let Some(text) = if args.json {
                     value.json.or(value.text)
                 } else {
                     value.text
-                };
-
-                if let Some(text) = text {
+                } {
                     say(&text);
                 }
-
                 0
             }
-            Err(ExecFailure::Syntax(error)) => fail(1, &error).status,
-            Err(ExecFailure::Endpoint(error)) => fail(2, &format!("bay: {error}")).status,
-            Err(ExecFailure::User(error)) => fail(1, &error).status,
-            Err(ExecFailure::Timeout(seconds)) => {
-                fail(1, &format!("bay exec: timed out after {seconds}s")).status
+            Err(ExecFailure::Syntax(e) | ExecFailure::User(e)) => fail(1, &e).status,
+            Err(ExecFailure::Endpoint(e)) => fail(2, &format!("bay: {e}")).status,
+            Err(ExecFailure::Timeout(s)) => {
+                fail(1, &format!("bay exec: timed out after {s}s")).status
             }
             Err(ExecFailure::Interrupted) => 130,
-            Err(ExecFailure::Internal(error)) => fail(1, &format!("bay exec: {error}")).status,
+            Err(ExecFailure::Internal(e)) => fail(1, &format!("bay exec: {e}")).status,
         }
     })
 }
 
-fn read_source(
-    code: Option<&str>,
-    file: Option<&str>,
-) -> Result<(String, String), bay_cli::output::Stop> {
+fn read_source(code: Option<&str>, file: Option<&str>) -> Result<(String, String), Stop> {
     if let Some(file) = file {
         if code.is_some() {
             return Err(fail(1, "bay exec: give CODE or -f FILE, not both"));
         }
-
         if file == "-" {
             return stdin_source();
         }
-
         return std::fs::read_to_string(file)
-            .map(|source| (source, file.to_owned()))
-            .map_err(|error| fail(1, &format!("bay exec: {error}")));
+            .map(|s| (s, file.to_owned()))
+            .map_err(|e| fail(1, &format!("bay exec: {e}")));
     }
-
     match code {
         None | Some("-") => {
             if code.is_none() && std::io::stdin().is_terminal() {
                 return Err(fail(1, "bay exec: give CODE, - (stdin) or -f FILE"));
             }
-
             stdin_source()
         }
-        Some(code) => Ok((code.to_owned(), "<exec>".to_owned())),
+        Some(code) => Ok((code.to_owned(), "<exec>".into())),
     }
 }
 
-fn stdin_source() -> Result<(String, String), bay_cli::output::Stop> {
+fn stdin_source() -> Result<(String, String), Stop> {
     let mut source = String::new();
-
     std::io::stdin()
         .read_to_string(&mut source)
-        .map_err(|error| fail(1, &format!("bay exec: {error}")))?;
-
-    Ok((source, "<stdin>".to_owned()))
+        .map_err(|e| fail(1, &format!("bay exec: {e}")))?;
+    Ok((source, "<stdin>".into()))
 }
 
 #[cfg(test)]

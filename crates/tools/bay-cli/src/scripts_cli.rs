@@ -1,8 +1,6 @@
 //! `bay scripts`: new, test, install, uninstall, list.
-//!
-//! Mirrors apps/cli/src/scriptsCli.ts. A script is built once, tested against a real page, then installed into a
-//! store under Bay's data folder; Bay loads the generated extension and reports each profile's result.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -10,9 +8,10 @@ use serde_json::{Value, json};
 use crate::endpoint::{self, EndpointChoice};
 use crate::output::{Stop, complain, fail, say};
 use crate::scripts_store::{
-    StatusOutcome, StatusRecord, Store, StoreError, repair_if_present, wait_for_status,
+    ScriptRecord, StatusOutcome, StatusRecord, Store, StoreError, repair_if_present,
+    wait_for_status,
 };
-use crate::scripts_test::{TestOptions, format_report, run_test};
+use crate::scripts_test::{TestFailure, TestOptions, format_report, js_text, run_test};
 use crate::userscript::{self, check_match, default_url, slug, url_runs};
 
 pub const SCRIPTS_DESCRIPTION: &str = "Write userscripts in TypeScript or JavaScript, test them against real pages, and install them so Bay runs them.
@@ -72,7 +71,6 @@ const NEW_TEMPLATE: &str = "// ==UserScript==
 console.log({quoted}, \"ran on\", location.href);
 ";
 
-/// A store step or a command that already knows how it ends.
 enum ChangeFailure {
     Store(StoreError),
     Stop(Stop),
@@ -84,54 +82,32 @@ impl From<StoreError> for ChangeFailure {
     }
 }
 
-impl ChangeFailure {
-    fn stop(self, label: &str) -> i32 {
-        match self {
-            Self::Store(error) => fail(1, &format!("{label}: {}", error.0)).status,
-            Self::Stop(stop) => stop.status,
-        }
-    }
-}
-
 pub fn new(name: Option<String>, patterns: Vec<String>) -> i32 {
     let name = name.unwrap_or_default().trim().to_owned();
-
     if name.is_empty() || name.contains('\n') {
         return fail(1, "bay scripts new: give the script a name").status;
     }
-
-    let stem_pattern = regex::Regex::new(r"^[a-zA-Z0-9_.-]+$").expect("the stem pattern compiles");
-    let stem = if stem_pattern.is_match(&name) {
+    let stem = if name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
         name.clone()
     } else {
         slug(&name)
     };
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let path = cwd.join(format!("{stem}.user.ts"));
+    let path = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(format!("{stem}.user.ts"));
     let patterns = if patterns.is_empty() {
-        vec!["https://example.com/*".to_owned()]
+        vec!["https://example.com/*".into()]
     } else {
         patterns
     };
-
-    for pattern in &patterns {
-        if let Err(error) = check_match(pattern, "match") {
-            return fail(1, &format!("bay scripts new: {}", error.0)).status;
+    for p in &patterns {
+        if let Err(e) = check_match(p, "match") {
+            return fail(1, &format!("bay scripts new: {}", e.0)).status;
         }
     }
-
-    let matches = patterns
-        .iter()
-        .map(|pattern| format!("// @match       {pattern}\n"))
-        .collect::<String>();
-    let content = NEW_TEMPLATE
-        .replace("{name}", &name)
-        .replace("{matches}", &matches)
-        .replace(
-            "{quoted}",
-            &serde_json::to_string(&name).unwrap_or_default(),
-        );
-
     if path.exists() {
         return fail(
             1,
@@ -139,26 +115,29 @@ pub fn new(name: Option<String>, patterns: Vec<String>) -> i32 {
         )
         .status;
     }
-
+    let matches: String = patterns
+        .iter()
+        .map(|p| format!("// @match       {p}\n"))
+        .collect();
+    let content = NEW_TEMPLATE
+        .replace("{name}", &name)
+        .replace("{matches}", &matches)
+        .replace(
+            "{quoted}",
+            &serde_json::to_string(&name).unwrap_or_default(),
+        );
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .and_then(|mut file| {
-            use std::io::Write;
-
-            file.write_all(content.as_bytes())
-        });
-
-    if let Err(error) = written {
-        return fail(1, &format!("bay scripts new: {error}")).status;
+        .and_then(|mut f| f.write_all(content.as_bytes()));
+    if let Err(e) = written {
+        return fail(1, &format!("bay scripts new: {e}")).status;
     }
-
     say(&path.to_string_lossy());
     0
 }
 
-/// What `bay scripts test` was asked to run.
 pub struct TestRequest {
     pub file: Option<String>,
     pub url: Option<String>,
@@ -171,85 +150,62 @@ pub struct TestRequest {
     pub data_dir: Option<String>,
 }
 
-/// `bay scripts test`: build, run in a background tab, and report.
-pub async fn test(request: TestRequest) -> i32 {
-    let TestRequest {
-        file,
-        url,
-        expect,
-        wait,
-        screenshot,
-        keep,
-        json,
-        choice,
-        data_dir,
-    } = request;
-    let Some(file) = file else {
+pub async fn test(req: TestRequest) -> i32 {
+    let Some(file) = req.file else {
         return fail(1, "bay scripts test: give FILE").status;
     };
-    let not_run = |message: &str| -> i32 {
-        if json {
-            say(&serde_json::to_string_pretty(&json!({
-                "ok": false,
-                "ran": false,
-                "script": &file,
-                "error": message,
-            }))
+    let not_run = |msg: &str| {
+        if req.json {
+            say(&serde_json::to_string_pretty(
+                &json!({"ok": false, "ran": false, "script": &file, "error": msg}),
+            )
             .unwrap_or_default());
         } else {
-            complain(&format!("bay scripts: {message}"));
+            complain(&format!("bay scripts: {msg}"));
         }
-
         1
     };
-
-    let built = match userscript::build(&file, true, vec![endpoint::data_root(data_dir.as_deref())])
-    {
-        Ok(built) => built,
-        Err(error) => return not_run(&error.0),
+    let mut built = match userscript::build(
+        &file,
+        true,
+        vec![endpoint::data_root(req.data_dir.as_deref())],
+    ) {
+        Ok(b) => b,
+        Err(e) => return not_run(&e.0),
     };
-
-    let target_url = url
-        .filter(|url| !url.is_empty())
-        .or_else(|| default_url(&built.meta));
-
-    let Some(target_url) = target_url else {
+    let Some(target_url) = req
+        .url
+        .filter(|u| !u.is_empty())
+        .or_else(|| default_url(&built.meta))
+    else {
         return not_run("no @match gives a concrete page to open; pass --url URL");
     };
-
-    let mut built = built;
-
     if !url_runs(&built.meta, &target_url) {
         built.meta.warnings.push(format!(
             "{target_url} doesn't match the script's @match/@include rules, so it won't run there"
         ));
     }
-
-    let endpoint = match endpoint::resolve_endpoint(&choice).await {
-        Ok(endpoint) => endpoint,
-        Err(error) => return fail(2, &format!("bay: {error}")).status,
+    let endpoint = match endpoint::resolve_endpoint(&req.choice).await {
+        Ok(ep) => ep,
+        Err(e) => return fail(2, &format!("bay: {e}")).status,
     };
     let options = TestOptions {
-        expect,
-        wait,
-        screenshot,
-        keep,
+        expect: req.expect,
+        wait: req.wait,
+        screenshot: req.screenshot,
+        keep: req.keep,
     };
-
     match run_test(&built, &target_url, &endpoint, options).await {
         Ok(report) => {
-            if json {
+            if req.json {
                 say(&serde_json::to_string_pretty(&report.to_dict()).unwrap_or_default());
             } else {
                 say(&format_report(&report));
             }
-
-            if report.ok() { 0 } else { 1 }
+            i32::from(!report.ok())
         }
-        Err(crate::scripts_test::TestFailure::Interrupted) => 130,
-        Err(crate::scripts_test::TestFailure::Message(message)) => {
-            fail(2, &format!("bay: {message}")).status
-        }
+        Err(TestFailure::Interrupted) => 130,
+        Err(TestFailure::Message(msg)) => fail(2, &format!("bay: {msg}")).status,
     }
 }
 
@@ -259,14 +215,12 @@ pub async fn install(file: Option<String>, data_dir: Option<String>) -> i32 {
     };
     let root = endpoint::data_root(data_dir.as_deref());
     let built = match userscript::build(&file, false, vec![root.clone()]) {
-        Ok(built) => built,
-        Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+        Ok(b) => b,
+        Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
     };
-
-    for warning in built.meta.warnings.iter().chain(built.warnings.iter()) {
-        say(&format!("warning: {warning}"));
+    for w in built.meta.warnings.iter().chain(&built.warnings) {
+        say(&format!("warning: {w}"));
     }
-
     if built.meta.matches.is_empty() && built.meta.includes.is_empty() {
         return fail(
             1,
@@ -274,22 +228,14 @@ pub async fn install(file: Option<String>, data_dir: Option<String>) -> i32 {
         )
         .status;
     }
-
     apply_change(&root, move |store| {
         let (record, generation) = store.apply(Some(&built), None)?;
-
-        Ok((
-            format!(
-                "{} {}",
-                if record.updated {
-                    "updated"
-                } else {
-                    "installed"
-                },
-                describe(&record)
-            ),
-            generation,
-        ))
+        let verb = if record.updated {
+            "updated"
+        } else {
+            "installed"
+        };
+        Ok((format!("{verb} {}", describe(&record)), generation))
     })
     .await
 }
@@ -299,37 +245,27 @@ pub async fn uninstall(name: Option<String>, data_dir: Option<String>) -> i32 {
         return fail(1, "bay scripts uninstall: give NAME").status;
     };
     let root = endpoint::data_root(data_dir.as_deref());
-
     apply_change(&root, |store| {
         let Some(found) = store.find(&name)? else {
-            let names = store
+            let names: Vec<_> = store
                 .installed()?
-                .iter()
-                .map(|record| {
-                    if record.name.is_empty() {
-                        record.id.clone()
-                    } else {
-                        record.name.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let names = if names.is_empty() {
-                "none".to_owned()
+                .into_iter()
+                .map(|r| if r.name.is_empty() { r.id } else { r.name })
+                .collect();
+            let list = if names.is_empty() {
+                "none".into()
             } else {
-                names
+                names.join(", ")
             };
-
             return Err(ChangeFailure::Stop(fail(
                 1,
                 &format!(
-                    "bay scripts: no installed script is named {} (installed: {names})",
+                    "bay scripts: no installed script is named {} (installed: {list})",
                     serde_json::to_string(&name).unwrap_or_default()
                 ),
             )));
         };
         let (record, generation) = store.apply(None, Some(&found.id))?;
-
         Ok((
             format!("uninstalled {} ({})", record.name, record.id),
             generation,
@@ -338,61 +274,55 @@ pub async fn uninstall(name: Option<String>, data_dir: Option<String>) -> i32 {
     .await
 }
 
-/// Applies a change under the store's lock, then waits for Bay to report it.
 async fn apply_change(
     root: &Path,
     change: impl FnOnce(&mut Store) -> Result<(String, u64), ChangeFailure>,
 ) -> i32 {
-    if let Err(error) = endpoint::require_control(root) {
-        return fail(2, &format!("bay: {error}")).status;
+    if let Err(e) = endpoint::require_control(root) {
+        return fail(2, &format!("bay: {e}")).status;
     }
-
     let mut store = Store::new(root);
-
     match store.open(true) {
         Ok(true) => {}
         Ok(false) => {
             return fail(1, &format!("bay scripts: {} doesn't exist", root.display())).status;
         }
-        Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+        Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
     }
-
-    if let Err(error) = store.lock() {
-        return fail(1, &format!("bay scripts: {}", error.0)).status;
+    if let Err(e) = store.lock() {
+        return fail(1, &format!("bay scripts: {}", e.0)).status;
     }
-
     let changed = change(&mut store);
     let removed_all = !store.extension_present();
-
     store.unlock();
 
     let (summary, generation) = match changed {
-        Ok(changed) => changed,
-        Err(error) => return error.stop("bay scripts"),
+        Ok(v) => v,
+        Err(ChangeFailure::Store(e)) => return fail(1, &format!("bay scripts: {}", e.0)).status,
+        Err(ChangeFailure::Stop(s)) => return s.status,
     };
-
     say(&summary);
     say(&format!("generation {generation}"));
 
-    let alive = || endpoint::require_control(root).is_ok();
-    let (outcome, status) = match wait_for_status(&store, generation, alive).await {
-        Ok(result) => result,
-        Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+    let (outcome, status) = match wait_for_status(&store, generation, || {
+        endpoint::require_control(root).is_ok()
+    })
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
     };
-
     match outcome {
         StatusOutcome::Quit => {
             say(
                 "Bay quit (or control was turned off) before applying it; it applies the change on its next launch",
             );
-
             0
         }
         StatusOutcome::Timeout => {
             say(&format!(
                 "Bay hasn't reported generation {generation} after 10 s: the outcome is unknown, it may still be applying it (see bay scripts list)"
             ));
-
             UNKNOWN_EXIT
         }
         StatusOutcome::Superseded => {
@@ -400,30 +330,29 @@ async fn apply_change(
                 "a newer change (generation {}) replaced this one; Bay reported that one:",
                 status
                     .as_ref()
-                    .and_then(|status| status.generation)
-                    .map(number_text)
-                    .unwrap_or_else(|| "unknown".to_owned())
+                    .and_then(|s| s.generation)
+                    .map(|n| number_value(n).to_string())
+                    .unwrap_or_else(|| "unknown".into())
             ));
-
             print_profiles(status.as_ref(), false)
         }
         StatusOutcome::Reported => print_profiles(status.as_ref(), removed_all),
     }
 }
 
-pub fn describe(record: &crate::scripts_store::ScriptRecord) -> String {
+pub fn describe(record: &ScriptRecord) -> String {
     let version = if record.version.is_empty() {
         String::new()
     } else {
         format!(" {}", record.version)
     };
     let where_ = if record.matches.is_empty() && record.includes.is_empty() {
-        "nowhere".to_owned()
+        "nowhere".into()
     } else {
         record
             .matches
             .iter()
-            .chain(record.includes.iter())
+            .chain(&record.includes)
             .cloned()
             .collect::<Vec<_>>()
             .join(", ")
@@ -434,46 +363,43 @@ pub fn describe(record: &crate::scripts_store::ScriptRecord) -> String {
         &record.run_at
     };
     let world = if record.world.is_empty() {
-        "MAIN".to_owned()
+        "MAIN".into()
     } else {
         record.world.to_lowercase()
     };
-
     format!(
         "{}{version} ({}): {where_} [{run_at}, {world} world]",
         record.name, record.id
     )
 }
 
-/// What Bay last said about each profile, and whether any of them failed.
 pub fn profile_lines(status: Option<&StatusRecord>, removed: bool) -> (Vec<String>, bool) {
-    let profiles = status.and_then(|status| status.profiles.as_ref());
+    let Some(profiles) = status
+        .and_then(|s| s.profiles.as_ref())
+        .filter(|p| !p.is_empty())
+    else {
+        return (vec!["Bay reported no profiles".into()], false);
+    };
     let mut lines = Vec::new();
     let mut failed = false;
-
-    let Some(profiles) = profiles.filter(|profiles| !profiles.is_empty()) else {
-        return (vec!["Bay reported no profiles".to_owned()], false);
-    };
-
     for (name, result) in profiles {
-        let Some(result) = result.as_object() else {
+        let Some(obj) = result.as_object() else {
             lines.push(format!("{name}: unknown result"));
             continue;
         };
-
-        if result.get("error").is_some_and(js_truthy) {
+        if obj.get("error").is_some_and(js_truthy) {
             failed = true;
             lines.push(format!(
                 "{name}: error {}",
-                js_string(result.get("error").unwrap_or(&Value::Null))
+                js_text(obj.get("error").unwrap_or(&Value::Null))
             ));
-        } else if result.get("disabled").is_some_and(js_truthy) {
+        } else if obj.get("disabled").is_some_and(js_truthy) {
             lines.push(format!(
                 "{name}: turned off in Extensions, so the scripts don't run there"
             ));
-        } else if result.get("removed").is_some_and(js_truthy) {
+        } else if obj.get("removed").is_some_and(js_truthy) {
             lines.push(format!("{name}: removed"));
-        } else if result.get("ok").is_some_and(js_truthy) {
+        } else if obj.get("ok").is_some_and(js_truthy) {
             lines.push(format!(
                 "{name}: {}",
                 if removed { "removed" } else { "loaded" }
@@ -482,44 +408,31 @@ pub fn profile_lines(status: Option<&StatusRecord>, removed: bool) -> (Vec<Strin
             lines.push(format!("{name}: unknown result"));
         }
     }
-
     (lines, failed)
 }
 
 pub fn print_profiles(status: Option<&StatusRecord>, removed: bool) -> i32 {
     let (lines, failed) = profile_lines(status, removed);
-
-    for line in lines {
-        say(&line);
-    }
-
-    if failed { 1 } else { 0 }
+    lines.iter().for_each(|l| say(l));
+    i32::from(failed)
 }
 
 pub async fn list(json: bool, data_dir: Option<String>) -> i32 {
     let root = endpoint::data_root(data_dir.as_deref());
-
-    // The store is only repaired where Bay is trusted to be: a data dir that was given, or one Bay runs from.
     let trusted = endpoint::explicit_data_root(data_dir.as_deref()).is_some()
         || endpoint::require_control(&root).is_ok();
-
-    let mut note: Option<String> = None;
-
+    let mut note = None;
     if trusted {
         match repair_if_present(&root).await {
             Ok(repaired) => note = repaired,
-            Err(error) => {
+            Err(e) => {
                 return fail(
                     1,
-                    &format!(
-                        "bay scripts: can't check the installed scripts ({})",
-                        error.0
-                    ),
+                    &format!("bay scripts: can't check the installed scripts ({})", e.0),
                 )
                 .status;
             }
         }
-
         if let Some(note) = &note
             && !json
         {
@@ -528,136 +441,84 @@ pub async fn list(json: bool, data_dir: Option<String>) -> i32 {
     }
 
     let mut store = Store::new(&root);
-
-    let listing = match store.open(false) {
-        Ok(false) => Listing::default(),
+    let (scripts, generation, status, removed) = match store.open(false) {
+        Ok(false) => (Vec::new(), 0, None, false),
         Ok(true) => {
             let generation = store.generation();
             let scripts = match store.installed() {
-                Ok(scripts) => scripts,
-                Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+                Ok(s) => s,
+                Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
             };
             let status = match store.status() {
-                Ok(status) => status,
-                Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+                Ok(s) => s,
+                Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
             };
-
-            Listing {
-                removed: generation > 0 && !store.extension_present(),
+            (
                 scripts,
                 generation,
                 status,
-            }
+                generation > 0 && !store.extension_present(),
+            )
         }
-        Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
+        Err(e) => return fail(1, &format!("bay scripts: {}", e.0)).status,
     };
 
     if json {
         say(&serde_json::to_string_pretty(&json!({
-            "scripts": listing.scripts,
-            "generation": listing.generation,
-            "status": listing.status.as_ref().map(status_json),
+            "scripts": scripts,
+            "generation": generation,
+            "status": status.as_ref().map(|s| json!({
+                "generation": s.generation.map(number_value),
+                "profiles": s.profiles,
+            })),
             "repaired": note,
         }))
         .unwrap_or_default());
-
         return 0;
     }
 
-    if listing.scripts.is_empty() {
+    if scripts.is_empty() {
         say("no scripts installed");
     }
-
-    for record in &listing.scripts {
+    for record in &scripts {
         say(&describe(record));
         say(&format!("  source: {}", record.source_file));
     }
-
-    if listing.generation == 0 {
+    if generation == 0 {
         return 0;
     }
-
-    let reported = listing.status.as_ref().and_then(|status| status.generation);
-    let reported_same = reported == Some(listing.generation as f64);
-
-    if !reported_same {
+    let reported = status.as_ref().and_then(|s| s.generation);
+    if reported != Some(generation as f64) {
         let suffix = match reported {
-            Some(reported) if reported != 0.0 => {
-                format!(" (it last reported {})", number_text(reported))
-            }
+            Some(r) if r != 0.0 => format!(" (it last reported {})", number_value(r)),
             _ => String::new(),
         };
-
         say(&format!(
-            "generation {}, not reported by Bay yet{suffix}",
-            listing.generation
+            "generation {generation}, not reported by Bay yet{suffix}"
         ));
-
         return 0;
     }
-
-    let (lines, _) = profile_lines(listing.status.as_ref(), listing.removed);
-
-    say(&format!(
-        "generation {}, reported by Bay:",
-        listing.generation
-    ));
-
-    for line in lines {
+    say(&format!("generation {generation}, reported by Bay:"));
+    for line in profile_lines(status.as_ref(), removed).0 {
         say(&format!("  {line}"));
     }
-
     0
 }
 
-#[derive(Default)]
-struct Listing {
-    scripts: Vec<crate::scripts_store::ScriptRecord>,
-    generation: u64,
-    status: Option<StatusRecord>,
-    removed: bool,
-}
-
-fn status_json(status: &StatusRecord) -> Value {
-    json!({
-        "generation": status.generation.map(number_value),
-        "profiles": status.profiles,
-    })
-}
-
-fn number_value(number: f64) -> Value {
-    if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        json!(number as i64)
+fn number_value(n: f64) -> Value {
+    if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+        json!(n as i64)
     } else {
-        json!(number)
+        json!(n)
     }
 }
 
-fn number_text(number: f64) -> String {
-    if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        format!("{}", number as i64)
-    } else {
-        format!("{number}")
-    }
-}
-
-/// JavaScript truthiness, for the profile results Bay writes.
-fn js_truthy(value: &Value) -> bool {
-    match value {
+fn js_truthy(v: &Value) -> bool {
+    match v {
         Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(number) => number.as_f64().unwrap_or(0.0) != 0.0,
-        Value::String(text) => !text.is_empty(),
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().unwrap_or(0.0) != 0.0,
+        Value::String(s) => !s.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(true) => "true".to_owned(),
-        Value::Bool(false) => "false".to_owned(),
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
     }
 }

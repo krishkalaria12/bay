@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, Declaration, ExportDefaultDeclarationKind, ModuleDeclaration,
+    BindingIdentifier, BindingPattern, Declaration, ExportDefaultDeclarationKind,
+    ImportDeclarationSpecifier, ModuleDeclaration, ModuleExportName,
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -49,7 +50,7 @@ struct Bundler {
     module_root: Option<PathBuf>,
     shallow: bool,
     entry: Option<(u64, u64)>,
-    seen: HashMap<PathBuf, ()>,
+    seen: HashSet<PathBuf>,
     modules: Vec<Module>,
     sourcemap: bool,
 }
@@ -63,7 +64,7 @@ struct Module {
 struct TransformedModule {
     body: String,
     map: Option<SourceMap<'static>>,
-    imports: Vec<(String, PathBuf)>,
+    imports: Vec<PathBuf>,
 }
 
 pub struct Bundle {
@@ -97,14 +98,10 @@ fn bundle_impl(
     portable: bool,
 ) -> Result<Bundle, BundleError> {
     let entry = std::fs::canonicalize(entry)
-        .map_err(|error| BundleError(format!("{}: {error}", entry.display())))?;
+        .map_err(|e| BundleError(format!("{}: {e}", entry.display())))?;
     let mut roots = options.data_dirs.clone();
-
-    if let Some(installed) = &options.installed_data_dir {
-        roots.push(installed.clone());
-    }
-
-    if let Some(root) = std::env::var_os("BAY_DATA_DIR").filter(|value| !value.is_empty()) {
+    roots.extend(options.installed_data_dir.iter().cloned());
+    if let Some(root) = std::env::var_os("BAY_DATA_DIR").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(crate::util::expand_home(
             &root.to_string_lossy(),
         )));
@@ -113,8 +110,8 @@ fn bundle_impl(
     let forbidden = roots.iter().filter_map(|root| identity(root)).collect();
     let entry_dir = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
     let tree = identity(&entry_dir);
-    let home = crate::util::home_dir();
-    let shallow = tree.is_some() && (tree == identity(&home) || entry_dir.parent().is_none());
+    let shallow = tree.is_some()
+        && (tree == identity(&crate::util::home_dir()) || entry_dir.parent().is_none());
 
     let mut bundler = Bundler {
         forbidden,
@@ -123,29 +120,26 @@ fn bundle_impl(
         entry_dir,
         shallow,
         entry: identity(&entry),
-        seen: HashMap::new(),
+        seen: HashSet::new(),
         modules: Vec::new(),
         sourcemap,
     };
 
     check_file(&entry, &bundler.forbidden, "a script")?;
     bundler.load(&entry)?;
-
     bundler.emit(&entry)
 }
 
 impl Bundler {
     /// An import stays in the script's folder, out of Bay's data, and is a plain source file.
     fn check_input(&self, path: &Path) -> Result<(), BundleError> {
-        let real = std::fs::canonicalize(path).map_err(|error| {
-            BundleError(format!("refusing to bundle {}: {error}", path.display()))
-        })?;
+        let real = std::fs::canonicalize(path)
+            .map_err(|e| BundleError(format!("refusing to bundle {}: {e}", path.display())))?;
         let chain = check_file(&real, &self.forbidden, "imports")?;
 
-        if identity(&real) == self.entry && self.entry.is_some() {
+        if self.entry.is_some() && identity(&real) == self.entry {
             return Ok(());
         }
-
         if self.shallow {
             return Err(BundleError(format!(
                 "refusing to bundle {}: a script in {} may only import files in a folder of its own; move it into one",
@@ -153,7 +147,6 @@ impl Bundler {
                 self.entry_dir.display()
             )));
         }
-
         if !self
             .tree
             .is_some_and(|tree| chain.iter().skip(1).any(|id| *id == tree))
@@ -164,39 +157,33 @@ impl Bundler {
                 self.entry_dir.display()
             )));
         }
-
         Ok(())
     }
 
     fn load(&mut self, path: &Path) -> Result<(), BundleError> {
-        if self.seen.contains_key(path) {
+        if !self.seen.insert(path.to_path_buf()) {
             return Ok(());
         }
-
-        self.seen.insert(path.to_path_buf(), ());
         let source = std::fs::read_to_string(path)
-            .map_err(|error| BundleError(format!("{}: {error}", path.display())))?;
+            .map_err(|e| BundleError(format!("{}: {e}", path.display())))?;
         let transformed =
             transform_module(&source, path, self.sourcemap, self.module_root.as_deref())?;
-
-        for (_specifier, dep) in transformed.imports {
+        for dep in transformed.imports {
             self.check_input(&dep)?;
             self.load(&dep)?;
         }
-
         let key = module_key(path, self.module_root.as_deref())?;
         self.modules.push(Module {
             key,
             body: transformed.body,
             map: transformed.map,
         });
-
         Ok(())
     }
 
     fn emit(&self, entry: &Path) -> Result<Bundle, BundleError> {
         let mut out = String::from("(function() {\nvar __bay_modules = {\n");
-        let mut line = 2;
+        let mut line = 2u32;
         let mut maps = ConcatSourceMapBuilder::default();
 
         for (index, module) in self.modules.iter().enumerate() {
@@ -204,7 +191,6 @@ impl Bundler {
                 out.push_str(",\n");
                 line += 1;
             }
-
             out.push_str(&module.key);
             out.push_str(": function(module, exports, __bay_require) { \"use strict\";\n");
             line += 1;
@@ -212,28 +198,25 @@ impl Bundler {
                 maps.add_sourcemap(map, line);
             }
             out.push_str(&module.body);
-            line += module.body.bytes().filter(|byte| *byte == b'\n').count() as u32 + 1;
+            line += module.body.bytes().filter(|b| *b == b'\n').count() as u32 + 1;
             out.push_str("\n}");
         }
 
-        out.push_str(
-            "\n};\nvar __bay_cache = {};\nfunction __bay_require(id) {\n\
+        let key = module_key(entry, self.module_root.as_deref())?;
+        out.push_str(&format!(
+            "\n}};\nvar __bay_cache = {{}};\nfunction __bay_require(id) {{\n\
              var cached = __bay_cache[id];\n\
              if (cached) return cached.exports;\n\
-             var module = { exports: {} };\n\
+             var module = {{ exports: {{}} }};\n\
              __bay_cache[id] = module;\n\
              __bay_modules[id](module, module.exports, __bay_require);\n\
-             return module.exports;\n}\n",
-        );
-
-        let key = module_key(entry, self.module_root.as_deref())?;
-
-        out.push_str(&format!("__bay_require({key});\n}})();\n"));
+             return module.exports;\n}}\n__bay_require({key});\n}})();\n"
+        ));
         let sourcemap = self
             .sourcemap
             .then(|| {
                 serde_json::from_str(&maps.into_sourcemap().to_json_string())
-                    .map_err(|error| BundleError(format!("could not encode source map: {error}")))
+                    .map_err(|e| BundleError(format!("could not encode source map: {e}")))
             })
             .transpose()?;
         Ok(Bundle { js: out, sourcemap })
@@ -287,9 +270,7 @@ fn transform_module_body(
     module_root: Option<&Path>,
 ) -> Result<TransformedModule, BundleError> {
     let allocator = Allocator::default();
-    let source_type = source_type_for(&path.to_string_lossy());
-    let parsed = Parser::new(&allocator, source, source_type).parse();
-
+    let parsed = Parser::new(&allocator, source, source_type_for(&path.to_string_lossy())).parse();
     if let Some(diagnostic) = parsed.diagnostics.first() {
         return Err(BundleError(format!(
             "build couldn't build {}:\n{diagnostic}",
@@ -297,24 +278,30 @@ fn transform_module_body(
         )));
     }
 
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    let mut exports: Vec<(String, String)> = Vec::new();
-    let mut imports: Vec<(String, PathBuf)> = Vec::new();
     let semantic = SemanticBuilder::new()
         .with_build_nodes(true)
         .build(&parsed.program)
         .semantic;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut exports: Vec<(String, String)> = Vec::new();
+    let mut imports: Vec<(PathBuf, String)> = Vec::new();
     let mut imported_bindings = HashMap::new();
     let mut references = Vec::new();
-    let dir = path.parent().unwrap_or(Path::new("."));
+
+    let mut resolve_dep = |specifier: &str| -> Result<String, BundleError> {
+        let resolved = resolve_specifier(specifier, dir)?;
+        let key = module_key(&resolved, module_root)?;
+        imports.push((resolved, key.clone()));
+        Ok(key)
+    };
 
     for statement in &parsed.program.body {
         let Some(module) = statement.as_module_declaration() else {
             continue;
         };
         let span = module.span();
-        let start = span.start as usize;
-        let end = span.end as usize;
+        let (start, end) = (span.start as usize, span.end as usize);
 
         match module {
             ModuleDeclaration::ImportDeclaration(import) => {
@@ -322,108 +309,72 @@ fn transform_module_body(
                     edits.push((start, end, String::new()));
                     continue;
                 }
-
                 let specifiers: Vec<_> = import
                     .specifiers
                     .iter()
                     .flatten()
-                    .filter(|specifier| match specifier {
-                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
-                            !specifier.import_kind.is_type()
-                        }
-                        _ => true,
-                    })
+                    .filter(|s| !matches!(s, ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type()))
                     .collect();
                 if specifiers.is_empty()
-                    && import
-                        .specifiers
-                        .as_ref()
-                        .is_some_and(|list| !list.is_empty())
+                    && import.specifiers.as_ref().is_some_and(|l| !l.is_empty())
                 {
                     edits.push((start, end, String::new()));
                     continue;
                 }
-                let requested = import.source.value.as_str().unwrap_or_default().to_owned();
-                let resolved = resolve_specifier(&requested, dir)?;
-                imports.push((requested, resolved.clone()));
-                let key = module_key(&resolved, module_root)?;
-
-                for specifier in &specifiers {
-                    let (local, expression) = match specifier {
-                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) => (
-                            &specifier.local,
-                            format!("__bay_require({key})[{}]", json_name(&specifier.imported)),
+                let key = resolve_dep(import.source.value.as_str().unwrap_or_default())?;
+                for specifier in specifiers {
+                    let (local, expr) = match specifier {
+                        ImportDeclarationSpecifier::ImportSpecifier(s) => (
+                            &s.local,
+                            format!("__bay_require({key})[{}]", json_name(&s.imported)),
                         ),
-                        oxc_ast::ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(
-                            specifier,
-                        ) => (
-                            &specifier.local,
-                            format!("__bay_require({key})[\"default\"]"),
-                        ),
-                        oxc_ast::ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
-                            specifier,
-                        ) => (&specifier.local, format!("__bay_require({key})")),
+                        ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                            (&s.local, format!("__bay_require({key})[\"default\"]"))
+                        }
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                            (&s.local, format!("__bay_require({key})"))
+                        }
                     };
-                    references.extend(import_reference_edits(local, &expression, &semantic)?);
-                    imported_bindings.insert(local.name.to_string(), expression);
+                    references.extend(import_reference_edits(local, &expr, &semantic)?);
+                    imported_bindings.insert(local.name.to_string(), expr);
                 }
-
                 edits.push((start, end, format!("__bay_require({key});")));
             }
             ModuleDeclaration::ExportDeclaration(declaration) => {
-                let Some(names) = exported_names(&declaration.declaration) else {
+                if let Some(names) = exported_names(&declaration.declaration) {
+                    edits.push((
+                        start,
+                        (declaration.declaration.span().start as usize).min(end),
+                        String::new(),
+                    ));
+                    exports.extend(names.into_iter().map(|n| (n.clone(), n)));
+                } else {
                     edits.push((start, end, String::new()));
-                    continue;
-                };
-
-                let prefix = declaration.declaration.span().start as usize;
-                edits.push((start, prefix.min(end), String::new()));
-
-                for name in names {
-                    exports.push((name.clone(), name));
                 }
             }
             ModuleDeclaration::ExportNamedDeclaration(named) => {
-                for specifier in &named.specifiers {
-                    if named.export_kind.is_type() || specifier.export_kind.is_type() {
-                        continue;
+                if !named.export_kind.is_type() {
+                    for s in named.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
+                        exports.push((name_text(&s.exported), name_text(&s.local)));
                     }
-
-                    exports.push((name_text(&specifier.exported), name_text(&specifier.local)));
                 }
-
                 edits.push((start, end, String::new()));
             }
             ModuleDeclaration::ExportFromDeclaration(from) => {
                 if from.export_kind.is_type()
                     || (!from.specifiers.is_empty()
-                        && from
-                            .specifiers
-                            .iter()
-                            .all(|specifier| specifier.export_kind.is_type()))
+                        && from.specifiers.iter().all(|s| s.export_kind.is_type()))
                 {
                     edits.push((start, end, String::new()));
                     continue;
                 }
-                let requested = from.source.value.as_str().unwrap_or_default().to_owned();
-                let resolved = resolve_specifier(&requested, dir)?;
-                imports.push((requested, resolved.clone()));
-                let key = module_key(&resolved, module_root)?;
-
-                for specifier in &from.specifiers {
-                    if specifier.export_kind.is_type() {
-                        continue;
-                    }
-
+                let key = resolve_dep(from.source.value.as_str().unwrap_or_default())?;
+                for s in from.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
                     exports.push((
-                        name_text(&specifier.exported),
-                        format!(
-                            "__bay_require({key})[{}]",
-                            json_text(&name_text(&specifier.local))
-                        ),
+                        name_text(&s.exported),
+                        format!("__bay_require({key})[{}]", json_name(&s.local)),
                     ));
                 }
-
                 edits.push((start, end, format!("__bay_require({key});")));
             }
             ModuleDeclaration::ExportAllDeclaration(all) => {
@@ -431,11 +382,7 @@ fn transform_module_body(
                     edits.push((start, end, String::new()));
                     continue;
                 }
-                let requested = all.source.value.as_str().unwrap_or_default().to_owned();
-                let resolved = resolve_specifier(&requested, dir)?;
-                imports.push((requested, resolved.clone()));
-                let key = module_key(&resolved, module_root)?;
-
+                let key = resolve_dep(all.source.value.as_str().unwrap_or_default())?;
                 let code = match &all.exported {
                     Some(exported) => {
                         exports.push((name_text(exported), format!("__bay_require({key})")));
@@ -445,47 +392,31 @@ fn transform_module_body(
                         "for (const __bay_key of Object.keys(__bay_require({key}))) if (__bay_key !== \"default\" && !Object.prototype.hasOwnProperty.call(__bay_exports, __bay_key)) Object.defineProperty(__bay_exports, __bay_key, {{ enumerable: true, get: () => __bay_require({key})[__bay_key] }});"
                     ),
                 };
-
                 edits.push((start, end, code));
             }
             ModuleDeclaration::ExportDefaultDeclaration(default) => {
-                let prefix = default.declaration.span().start as usize;
-
-                match &default.declaration {
-                    ExportDefaultDeclarationKind::FunctionDeclaration(function)
-                        if function.id.is_some() =>
-                    {
-                        let name = function
-                            .id
-                            .as_ref()
-                            .map(|id| id.name.to_string())
-                            .unwrap_or_default();
-                        edits.push((start, prefix.min(end), String::new()));
-                        exports.push(("default".to_owned(), name));
-                    }
-                    ExportDefaultDeclarationKind::ClassDeclaration(class) if class.id.is_some() => {
-                        let name = class
-                            .id
-                            .as_ref()
-                            .map(|id| id.name.to_string())
-                            .unwrap_or_default();
-                        edits.push((start, prefix.min(end), String::new()));
-                        exports.push(("default".to_owned(), name));
-                    }
-                    _ => {
-                        edits.push((start, prefix.min(end), "const __bay_default = ".to_owned()));
-                        exports.push(("default".to_owned(), "__bay_default".to_owned()));
-                    }
+                let prefix = (default.declaration.span().start as usize).min(end);
+                let named = match &default.declaration {
+                    ExportDefaultDeclarationKind::FunctionDeclaration(f) => f.id.as_ref(),
+                    ExportDefaultDeclarationKind::ClassDeclaration(c) => c.id.as_ref(),
+                    _ => None,
+                };
+                if let Some(id) = named {
+                    edits.push((start, prefix, String::new()));
+                    exports.push(("default".to_owned(), id.name.to_string()));
+                } else {
+                    edits.push((start, prefix, "const __bay_default = ".to_owned()));
+                    exports.push(("default".to_owned(), "__bay_default".to_owned()));
                 }
             }
             ModuleDeclaration::TSExportAssignment(assignment) => {
+                let expr = assignment.expression.span();
                 edits.push((
                     start,
                     end,
                     format!(
                         "__bay_exports[\"default\"] = {};",
-                        &source[assignment.expression.span().start as usize
-                            ..assignment.expression.span().end as usize]
+                        &source[expr.start as usize..expr.end as usize]
                     ),
                 ));
             }
@@ -493,38 +424,35 @@ fn transform_module_body(
         }
     }
 
-    references.retain(|(start, end, _)| {
-        !edits
-            .iter()
-            .any(|(edited_start, edited_end, _)| *edited_start <= *start && *end <= *edited_end)
-    });
+    references.retain(|(start, end, _)| !edits.iter().any(|(s, e, _)| s <= start && end <= e));
     edits.extend(references);
     edits.sort_by_key(|(start, _, _)| *start);
     let (edited, spans) = apply_edits(source, &edits);
     let (code, generated_map) = strip_types(&edited, path, sourcemap)?;
-    let map = generated_map.map(|map| original_map(&map, &edited, &spans, source, path));
-    let mut body = String::from("var __bay_exports = module.exports;");
+    let map = generated_map.map(|m| original_map(&m, &edited, &spans, source, path));
 
+    let mut body = String::from("var __bay_exports = module.exports;");
     for (exported, local) in exports {
-        let expression = imported_bindings
+        let expr = imported_bindings
             .get(&local)
             .map(String::as_str)
             .unwrap_or(&local);
         body.push_str(&format!(
-            "Object.defineProperty(__bay_exports, {}, {{ enumerable: true, get: () => {expression} }});",
+            "Object.defineProperty(__bay_exports, {}, {{ enumerable: true, get: () => {expr} }});",
             json_text(&exported)
         ));
     }
-    for (_, dependency) in &imports {
-        body.push_str(&format!(
-            "__bay_require({});",
-            module_key(dependency, module_root)?
-        ));
+    for (_, key) in &imports {
+        body.push_str(&format!("__bay_require({key});"));
     }
     body.push('\n');
     body.push_str(&code);
 
-    Ok(TransformedModule { body, map, imports })
+    Ok(TransformedModule {
+        body,
+        map,
+        imports: imports.into_iter().map(|(p, _)| p).collect(),
+    })
 }
 
 fn import_reference_edits(
@@ -532,12 +460,10 @@ fn import_reference_edits(
     expression: &str,
     semantic: &oxc_semantic::Semantic<'_>,
 ) -> Result<Vec<(usize, usize, String)>, BundleError> {
-    let Some(symbol) = local.symbol_id.get() else {
-        return Err(BundleError(format!(
-            "could not resolve imported binding {}",
-            local.name
-        )));
-    };
+    let symbol = local
+        .symbol_id
+        .get()
+        .ok_or_else(|| BundleError(format!("could not resolve imported binding {}", local.name)))?;
     let mut edits = Vec::new();
     for reference in semantic.scoping().get_resolved_references(symbol) {
         if !reference.is_value() {
@@ -556,9 +482,7 @@ fn import_reference_edits(
         // The comma expression keeps an imported function call's `this` unbound.
         let value = format!("(0, {expression})");
         let replacement = match semantic.nodes().parent_kind(reference.node_id()) {
-            AstKind::ObjectProperty(property) if property.shorthand => {
-                format!("{}: {value}", identifier.name)
-            }
+            AstKind::ObjectProperty(p) if p.shorthand => format!("{}: {value}", identifier.name),
             _ => value,
         };
         edits.push((
@@ -577,9 +501,7 @@ struct EditSpan {
 }
 
 fn apply_edits(source: &str, edits: &[(usize, usize, String)]) -> (String, Vec<EditSpan>) {
-    let mut edited = String::new();
-    let mut spans = Vec::new();
-    let mut previous = 0;
+    let (mut edited, mut spans, mut previous) = (String::new(), Vec::new(), 0);
     for (start, end, replacement) in edits {
         if previous < *start {
             spans.push(EditSpan {
@@ -623,13 +545,13 @@ struct Lines<'a> {
 impl<'a> Lines<'a> {
     fn new(text: &'a str) -> Self {
         let mut starts = vec![0];
-        let mut characters = text.char_indices().peekable();
-        while let Some((offset, character)) = characters.next() {
-            if character == '\r' && characters.peek().is_some_and(|(_, next)| *next == '\n') {
-                characters.next();
+        let mut chars = text.char_indices().peekable();
+        while let Some((offset, ch)) = chars.next() {
+            if ch == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                chars.next();
                 starts.push(offset + 2);
-            } else if matches!(character, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
-                starts.push(offset + character.len_utf8());
+            } else if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
+                starts.push(offset + ch.len_utf8());
             }
         }
         Self { text, starts }
@@ -642,12 +564,12 @@ impl<'a> Lines<'a> {
             .get(line as usize + 1)
             .copied()
             .unwrap_or(self.text.len());
-        let mut utf16_column = 0;
-        for (offset, character) in self.text[start..end].char_indices() {
-            if utf16_column >= column {
+        let mut utf16 = 0;
+        for (offset, ch) in self.text[start..end].char_indices() {
+            if utf16 >= column {
                 return Some(start + offset);
             }
-            utf16_column += character.len_utf16() as u32;
+            utf16 += ch.len_utf16() as u32;
         }
         Some(end)
     }
@@ -655,7 +577,7 @@ impl<'a> Lines<'a> {
     fn position(&self, offset: usize) -> (u32, u32) {
         let line = self
             .starts
-            .partition_point(|start| *start <= offset)
+            .partition_point(|s| *s <= offset)
             .saturating_sub(1);
         (
             line as u32,
@@ -671,44 +593,34 @@ fn original_map(
     source: &str,
     path: &Path,
 ) -> SourceMap<'static> {
-    let input = Lines::new(edited);
-    let original = Lines::new(source);
+    let (input, original) = (Lines::new(edited), Lines::new(source));
     let mut builder = SourceMapBuilder::default();
     let filename = path.to_string_lossy();
     let id = builder.set_source_and_content(&filename, source);
     for token in generated.get_tokens() {
-        let destination_line = token.get_dst_line() + 1;
-        let destination_column = token.get_dst_col();
+        let (dst_line, dst_col) = (token.get_dst_line() + 1, token.get_dst_col());
         let Some(offset) = token
             .get_source_id()
             .and_then(|_| input.offset(token.get_src_line(), token.get_src_col()))
         else {
-            builder.add_token(destination_line, destination_column, 0, 0, None, None);
+            builder.add_token(dst_line, dst_col, 0, 0, None, None);
             continue;
         };
-        let index = spans
-            .partition_point(|span| span.generated <= offset)
-            .saturating_sub(1);
-        let span = &spans[index];
-        let original_offset = span.original
+        let span = &spans[spans
+            .partition_point(|s| s.generated <= offset)
+            .saturating_sub(1)];
+        let orig_offset = span.original
             + if span.copied {
                 offset - span.generated
             } else {
                 0
             };
-        let (line, column) = original.position(original_offset);
+        let (line, col) = original.position(orig_offset);
         let name = token
             .get_name_id()
             .and_then(|id| generated.get_name(id))
-            .map(|name| builder.add_name(name));
-        builder.add_token(
-            destination_line,
-            destination_column,
-            line,
-            column,
-            Some(id),
-            name,
-        );
+            .map(|n| builder.add_name(n));
+        builder.add_token(dst_line, dst_col, line, col, Some(id), name);
     }
     builder.into_sourcemap().into_owned()
 }
@@ -716,79 +628,53 @@ fn original_map(
 /// The names an exported declaration binds, or `None` when it only declares types.
 fn exported_names(declaration: &Declaration<'_>) -> Option<Vec<String>> {
     let mut names = Vec::new();
-
     match declaration {
-        Declaration::VariableDeclaration(variable) => {
-            if variable.declare {
-                return None;
-            }
-
-            for declarator in &variable.declarations {
+        Declaration::VariableDeclaration(v) if !v.declare => {
+            for declarator in &v.declarations {
                 binding_names(&declarator.id, &mut names);
             }
         }
-        Declaration::FunctionDeclaration(function) => {
-            names.push(function.id.as_ref()?.name.to_string());
-        }
-        Declaration::ClassDeclaration(class) => {
-            names.push(class.id.as_ref()?.name.to_string());
-        }
-        Declaration::TSEnumDeclaration(enumeration) => {
-            names.push(enumeration.id.name.to_string());
-        }
-        Declaration::TSNamespaceDeclaration(namespace) => {
-            names.push(namespace.id.name.to_string());
-        }
-        Declaration::TSExternalModuleDeclaration(_)
-        | Declaration::TSGlobalDeclaration(_)
-        | Declaration::TSTypeAliasDeclaration(_)
-        | Declaration::TSInterfaceDeclaration(_)
-        | Declaration::TSImportEqualsDeclaration(_) => return None,
+        Declaration::FunctionDeclaration(f) => names.push(f.id.as_ref()?.name.to_string()),
+        Declaration::ClassDeclaration(c) => names.push(c.id.as_ref()?.name.to_string()),
+        Declaration::TSEnumDeclaration(e) => names.push(e.id.name.to_string()),
+        Declaration::TSNamespaceDeclaration(n) => names.push(n.id.name.to_string()),
+        _ => return None,
     }
-
     Some(names)
 }
 
 fn binding_names(pattern: &BindingPattern<'_>, names: &mut Vec<String>) {
     match pattern {
-        BindingPattern::BindingIdentifier(identifier) => {
-            names.push(identifier.name.to_string());
-        }
-        BindingPattern::ObjectPattern(object) => {
-            for property in &object.properties {
-                binding_names(&property.value, names);
+        BindingPattern::BindingIdentifier(id) => names.push(id.name.to_string()),
+        BindingPattern::ObjectPattern(obj) => {
+            for p in &obj.properties {
+                binding_names(&p.value, names);
             }
-
-            if let Some(rest) = &object.rest {
+            if let Some(rest) = &obj.rest {
                 binding_names(&rest.argument, names);
             }
         }
-        BindingPattern::ArrayPattern(array) => {
-            for element in array.elements.iter().flatten() {
-                binding_names(element, names);
+        BindingPattern::ArrayPattern(arr) => {
+            for el in arr.elements.iter().flatten() {
+                binding_names(el, names);
             }
-
-            if let Some(rest) = &array.rest {
+            if let Some(rest) = &arr.rest {
                 binding_names(&rest.argument, names);
             }
         }
-        BindingPattern::AssignmentPattern(assignment) => {
-            binding_names(&assignment.left, names);
-        }
+        BindingPattern::AssignmentPattern(a) => binding_names(&a.left, names),
     }
 }
 
-fn name_text(name: &oxc_ast::ast::ModuleExportName<'_>) -> String {
+fn name_text(name: &ModuleExportName<'_>) -> String {
     match name {
-        oxc_ast::ast::ModuleExportName::IdentifierName(name) => name.name.to_string(),
-        oxc_ast::ast::ModuleExportName::IdentifierReference(name) => name.name.to_string(),
-        oxc_ast::ast::ModuleExportName::StringLiteral(name) => {
-            name.value.as_str().unwrap_or_default().to_owned()
-        }
+        ModuleExportName::IdentifierName(n) => n.name.to_string(),
+        ModuleExportName::IdentifierReference(n) => n.name.to_string(),
+        ModuleExportName::StringLiteral(n) => n.value.as_str().unwrap_or_default().to_owned(),
     }
 }
 
-fn json_name(name: &oxc_ast::ast::ModuleExportName<'_>) -> String {
+fn json_name(name: &ModuleExportName<'_>) -> String {
     json_text(&name_text(name))
 }
 
@@ -803,31 +689,28 @@ fn resolve_specifier(specifier: &str, from: &Path) -> Result<PathBuf, BundleErro
             "refusing to bundle {specifier}: only files in the script's folder can be imported"
         )));
     }
-
     if specifier.starts_with(['.', '/']) {
         let base = if Path::new(specifier).is_absolute() {
             PathBuf::from(specifier)
         } else {
             from.join(specifier)
         };
-        let mut candidates = vec![base.clone()];
-
-        for extension in SOURCE_EXTENSIONS {
-            candidates.push(PathBuf::from(format!("{}{extension}", base.display())));
-        }
-
-        for extension in SOURCE_EXTENSIONS {
-            candidates.push(base.join(format!("index{extension}")));
-        }
-
-        for candidate in candidates {
-            if candidate.is_file() {
-                return std::fs::canonicalize(&candidate)
-                    .map_err(|error| BundleError(format!("{}: {error}", candidate.display())));
-            }
+        let candidates = std::iter::once(base.clone())
+            .chain(
+                SOURCE_EXTENSIONS
+                    .iter()
+                    .map(|ext| PathBuf::from(format!("{}{ext}", base.display()))),
+            )
+            .chain(
+                SOURCE_EXTENSIONS
+                    .iter()
+                    .map(|ext| base.join(format!("index{ext}"))),
+            );
+        if let Some(found) = candidates.into_iter().find(|c| c.is_file()) {
+            return std::fs::canonicalize(&found)
+                .map_err(|e| BundleError(format!("{}: {e}", found.display())));
         }
     }
-
     Err(BundleError(format!(
         "build couldn't build {}: could not resolve \"{specifier}\"",
         from.display()
@@ -838,21 +721,17 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-
-        let metadata = std::fs::metadata(path).ok()?;
-
-        Some((metadata.dev(), metadata.ino()))
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.dev(), m.ino()))
     }
-
     #[cfg(windows)]
     {
-        let information = windows_file_information(path)?;
+        let info = windows_file_information(path)?;
         Some((
-            u64::from(information.dwVolumeSerialNumber),
-            (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
         ))
     }
-
     #[cfg(not(any(unix, windows)))]
     None
 }
@@ -873,40 +752,31 @@ fn windows_file_information(
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
         .ok()?;
-    let mut information = MaybeUninit::uninit();
+    let mut info = MaybeUninit::uninit();
     // The file owns a valid handle; the API initializes every field when it succeeds.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
         return None;
     }
-    Some(unsafe { information.assume_init() })
+    Some(unsafe { info.assume_init() })
 }
 
 fn lineage(path: &Path) -> Result<Vec<(u64, u64)>, BundleError> {
     let mut current = std::fs::canonicalize(path)
-        .map_err(|error| BundleError(format!("refusing to bundle {}: {error}", path.display())))?;
+        .map_err(|e| BundleError(format!("refusing to bundle {}: {e}", path.display())))?;
     let mut found = Vec::new();
-
     loop {
         if let Some(id) = identity(&current) {
             found.push(id);
         }
-
         let Some(parent) = current.parent() else {
             break;
         };
-
-        if parent == current || parent.as_os_str().is_empty() {
-            break;
-        }
-
         // Walking above the volume root would only repeat it.
-        if current.components().count() <= 1 {
+        if parent == current || parent.as_os_str().is_empty() || current.components().count() <= 1 {
             break;
         }
-
         current = parent.to_path_buf();
     }
-
     Ok(found)
 }
 
@@ -915,82 +785,46 @@ fn check_file(
     forbidden: &HashSet<(u64, u64)>,
     label: &str,
 ) -> Result<Vec<(u64, u64)>, BundleError> {
+    let refuse = |msg: &str| BundleError(format!("refusing to bundle {}: {msg}", path.display()));
     let chain = lineage(path)?;
-
     if chain.iter().any(|id| forbidden.contains(id)) {
-        return Err(BundleError(format!(
-            "refusing to bundle {}: it's in Bay's data folder",
-            path.display()
-        )));
+        return Err(refuse("it's in Bay's data folder"));
     }
-
-    let metadata = std::fs::metadata(path)
-        .map_err(|error| BundleError(format!("refusing to bundle {}: {error}", path.display())))?;
-
+    let metadata = std::fs::metadata(path).map_err(|e| refuse(&e.to_string()))?;
     if !metadata.is_file() {
-        return Err(BundleError(format!(
-            "refusing to bundle {}: not a regular file",
-            path.display()
-        )));
+        return Err(refuse("not a regular file"));
     }
-
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-
         if metadata.nlink() > 1 {
-            return Err(BundleError(format!(
-                "refusing to bundle {}: it has other hard links",
-                path.display()
-            )));
+            return Err(refuse("it has other hard links"));
         }
     }
-
     #[cfg(windows)]
     {
-        let information = windows_file_information(path).ok_or_else(|| {
-            BundleError(format!(
-                "refusing to bundle {}: could not inspect file identity",
-                path.display()
-            ))
-        })?;
-        if information.nNumberOfLinks > 1 {
-            return Err(BundleError(format!(
-                "refusing to bundle {}: it has other hard links",
-                path.display()
-            )));
+        let info = windows_file_information(path)
+            .ok_or_else(|| refuse("could not inspect file identity"))?;
+        if info.nNumberOfLinks > 1 {
+            return Err(refuse("it has other hard links"));
         }
     }
-
     let name = path
         .file_name()
-        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-
-    if !SOURCE_EXTENSIONS
-        .iter()
-        .any(|extension| name.ends_with(extension))
-    {
-        return Err(BundleError(format!(
-            "refusing to bundle {}: {label} must be {} source",
-            path.display(),
+    if !SOURCE_EXTENSIONS.iter().any(|ext| name.ends_with(ext)) {
+        return Err(refuse(&format!(
+            "{label} must be {} source",
             SOURCE_EXTENSIONS.join(", ")
         )));
     }
-
     Ok(chain)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tempdir(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("bay-bundle-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("the temp dir is made");
-        path
-    }
 
     fn execute(script: &str) -> String {
         let runtime = rquickjs::Runtime::new().unwrap();
@@ -1135,8 +969,7 @@ mod tests {
     #[test]
     fn an_existing_data_directory_does_not_reject_unrelated_scripts() {
         let root = tempfile::tempdir().unwrap();
-        let scripts = root.path().join("scripts");
-        let data = root.path().join("data");
+        let (scripts, data) = (root.path().join("scripts"), root.path().join("data"));
         std::fs::create_dir(&scripts).unwrap();
         std::fs::create_dir(&data).unwrap();
         let entry = scripts.join("entry.ts");
@@ -1161,8 +994,7 @@ mod tests {
     #[test]
     fn windows_file_identities_distinguish_files_and_directories() {
         let root = tempfile::tempdir().unwrap();
-        let first = root.path().join("first.ts");
-        let second = root.path().join("second.ts");
+        let (first, second) = (root.path().join("first.ts"), root.path().join("second.ts"));
         std::fs::write(&first, "1").unwrap();
         std::fs::write(&second, "2").unwrap();
         let first_id = identity(&first).unwrap();
@@ -1187,48 +1019,52 @@ mod tests {
 
     #[test]
     fn refuses_imports_outside_the_folder() {
-        let root = tempdir("outside");
-        let script = root.join("script");
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("script");
         std::fs::create_dir_all(&script).unwrap();
-        std::fs::write(root.join("secret.ts"), "export const secret = 'private';").unwrap();
+        std::fs::write(
+            root.path().join("secret.ts"),
+            "export const secret = 'private';",
+        )
+        .unwrap();
         let entry = script.join("a.user.ts");
         std::fs::write(
             &entry,
             "import { secret } from '../secret.ts';\nconsole.log(secret);\n",
         )
         .unwrap();
-
-        let error = bundle(&entry, &BundleOptions::default()).expect_err("it doesn't bundle");
-
-        assert!(error.0.contains("imports must stay inside"));
+        assert!(
+            bundle(&entry, &BundleOptions::default())
+                .unwrap_err()
+                .0
+                .contains("imports must stay inside")
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn refuses_symlinks_into_data() {
-        let root = tempdir("data");
-        let script = root.join("script");
-        let data = root.join("data");
+        let root = tempfile::tempdir().unwrap();
+        let (script, data) = (root.path().join("script"), root.path().join("data"));
         std::fs::create_dir_all(&script).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("secret.ts"), "export const secret = 'private';").unwrap();
-
-        #[cfg(unix)]
         std::os::unix::fs::symlink(data.join("secret.ts"), script.join("helper.ts")).unwrap();
-
         let entry = script.join("a.user.ts");
         std::fs::write(
             &entry,
             "import { secret } from './helper.ts';\nconsole.log(secret);\n",
         )
         .unwrap();
-
         let options = BundleOptions {
             data_dirs: vec![data],
             installed_data_dir: None,
         };
-        let error = bundle(&entry, &options).expect_err("it doesn't bundle");
-
-        assert!(error.0.contains("Bay's data folder"));
+        assert!(
+            bundle(&entry, &options)
+                .unwrap_err()
+                .0
+                .contains("Bay's data folder")
+        );
     }
 }

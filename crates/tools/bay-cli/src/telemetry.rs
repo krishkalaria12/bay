@@ -49,28 +49,28 @@ pub fn endpoint(isolated: bool) -> Option<Url> {
 
 fn category(command: &Command) -> (&'static str, Option<&str>) {
     match command {
-        Command::Exec(args) => ("exec", args.data_dir.as_deref()),
+        Command::Exec(args) => ("exec", args.endpoint.data_dir.as_deref()),
         Command::Plugins { .. } => ("plugins", None),
         Command::Feedback(_) => ("feedback", None),
-        Command::Skills(_) => ("skills", None),
-        Command::Scripts(args) => (
+        Command::Skills { .. } => ("skills", None),
+        Command::Scripts { command } => (
             "scripts",
-            match &args.command {
+            match command {
                 ScriptsCommand::New { .. } => None,
+                ScriptsCommand::Test { endpoint, .. } => endpoint.data_dir.as_deref(),
                 ScriptsCommand::List { data_dir, .. }
-                | ScriptsCommand::Test { data_dir, .. }
                 | ScriptsCommand::Install { data_dir, .. }
                 | ScriptsCommand::Uninstall { data_dir, .. } => data_dir.as_deref(),
             },
         ),
-        Command::Mcp(args) => (
+        Command::Mcp { command } => (
             "mcp",
-            match &args.command {
-                McpCommand::Serve { data_dir, .. } => data_dir.as_deref(),
+            match command {
+                McpCommand::Serve { endpoint, .. } => endpoint.data_dir.as_deref(),
                 McpCommand::Install { .. } => None,
             },
         ),
-        Command::On(args) => ("on", args.data_dir.as_deref()),
+        Command::On(args) => ("on", args.endpoint.data_dir.as_deref()),
     }
 }
 
@@ -188,12 +188,12 @@ mod tests {
             std::fs::write(&state,json!({"version":2,"sharing":true,"epoch":epoch,"installId":"3aed16ca-6115-43d8-876a-06c437bdd848"}).to_string()).unwrap()
         };
         write(1);
-        let command = Command::Scripts(super::super::ScriptsArgs {
+        let command = Command::Scripts {
             command: ScriptsCommand::List {
                 json: false,
                 data_dir: Some(root),
             },
-        });
+        };
         let measurement = Measurement::start(&command).unwrap();
         write(2);
         measurement.finish(true);

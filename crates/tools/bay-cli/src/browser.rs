@@ -35,22 +35,12 @@ pub struct TargetInfo {
 
 /// A page the bay command can reach: http(s) and the throwaway schemes, never Bay's own views or `file://`.
 pub fn is_page(target: &TargetInfo) -> bool {
-    target.target_type == "page"
-        && PAGE_SCHEMES
-            .iter()
-            .any(|scheme| target.url.starts_with(scheme))
+    target.target_type == "page" && PAGE_SCHEMES.iter().any(|s| target.url.starts_with(s))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{0}")]
 pub struct BrowserError(pub String);
-
-impl std::fmt::Display for BrowserError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BrowserError {}
 
 impl From<CdpFailure> for BrowserError {
     fn from(error: CdpFailure) -> Self {
@@ -68,7 +58,6 @@ impl Session {
     pub fn new(endpoint: Endpoint) -> Arc<Self> {
         let cdp = Cdp::new();
         cdp.disable_event_queue();
-
         Arc::new(Self {
             cdp,
             endpoint,
@@ -77,22 +66,19 @@ impl Session {
     }
 
     pub async fn connect(&self) -> Result<(), EndpointError> {
-        let open = self.cdp.open(&self.endpoint.ws, CONNECT_TIMEOUT_MS).await;
-
-        if let Err(error) = open {
+        let result = async {
+            self.cdp.open(&self.endpoint.ws, CONNECT_TIMEOUT_MS).await?;
+            self.cdp
+                .call("Target.getTargets", &json!({}), None, CONNECT_TIMEOUT_MS)
+                .await
+                .map_err(|e| e.message())?;
+            Ok::<_, String>(())
+        }
+        .await;
+        if let Err(error) = result {
             self.cdp.close().await;
             return Err(EndpointError::new(self.unreachable(&error)));
         }
-
-        if let Err(error) = self
-            .cdp
-            .call("Target.getTargets", &json!({}), None, CONNECT_TIMEOUT_MS)
-            .await
-        {
-            self.cdp.close().await;
-            return Err(EndpointError::new(self.unreachable(&error.message())));
-        }
-
         Ok(())
     }
 
@@ -100,7 +86,6 @@ impl Session {
         if !self.endpoint.explicit {
             return NOT_REACHABLE.to_owned();
         }
-
         format!("can't connect to {} ({error})", self.endpoint.source)
     }
 
@@ -113,10 +98,9 @@ impl Session {
             .cdp
             .call("Target.getTargets", &json!({}), None, 15_000)
             .await?;
-        let Some(list) = reply.get("targetInfos").and_then(Value::as_array) else {
+        let Some(list) = reply["targetInfos"].as_array() else {
             return Ok(Vec::new());
         };
-
         Ok(list
             .iter()
             .filter_map(|item| serde_json::from_value::<TargetInfo>(item.clone()).ok())
@@ -124,9 +108,10 @@ impl Session {
     }
 
     pub fn tab_for(self: &Arc<Self>, target_id: &str) -> Arc<Tab> {
-        let mut tabs = self.tabs.lock().expect("the tab map is never poisoned");
-
-        tabs.entry(target_id.to_owned())
+        self.tabs
+            .lock()
+            .expect("the tab map is never poisoned")
+            .entry(target_id.to_owned())
             .or_insert_with(|| {
                 Arc::new(Tab {
                     session: Arc::clone(self),
@@ -143,17 +128,17 @@ impl Session {
         self: &Arc<Self>,
         active: Option<Option<&str>>,
     ) -> Result<Vec<Arc<Tab>>, BrowserError> {
-        let targets = self.get_targets().await?;
-
-        Ok(targets
+        Ok(self
+            .get_targets()
+            .await?
             .into_iter()
             .filter(is_page)
-            .filter(|target| {
-                target.url != "about:blank"
+            .filter(|t| {
+                t.url != "about:blank"
                     || active.is_none()
-                    || active == Some(Some(target.target_id.as_str()))
+                    || active == Some(Some(t.target_id.as_str()))
             })
-            .map(|target| self.tab_for(&target.target_id))
+            .map(|t| self.tab_for(&t.target_id))
             .collect())
     }
 
@@ -171,16 +156,13 @@ impl Session {
                 15_000,
             )
             .await?;
-        let target_id = reply
-            .get("targetId")
-            .and_then(Value::as_str)
+        let target_id = reply["targetId"]
+            .as_str()
             .ok_or_else(|| BrowserError("Target.createTarget returned no targetId".to_owned()))?;
         let tab = self.tab_for(target_id);
-
         if !url.is_empty() && url != "about:blank" {
             tab.goto(url).await?;
         }
-
         Ok(tab)
     }
 
@@ -192,32 +174,21 @@ impl Session {
     ) -> Option<Arc<Tab>> {
         if let Some(target) = active {
             let target = target?;
-
             return tabs.iter().find(|tab| tab.target_id == target).cloned();
         }
-
-        let futures = tabs.iter().map(|tab| {
+        let probes = futures_util::future::join_all(tabs.iter().map(|tab| {
             let tab = Arc::clone(tab);
-
             async move {
                 let (visible, focused) = tab.probe().await;
-
                 (tab, visible, focused)
             }
-        });
-        let probes = futures_util::future::join_all(futures).await;
-
-        if let Some((tab, _, _)) = probes
-            .iter()
-            .find(|(_, visible, focused)| *visible && *focused)
-        {
-            return Some(Arc::clone(tab));
-        }
-
+        }))
+        .await;
         probes
-            .into_iter()
-            .find(|(_, visible, _)| *visible)
-            .map(|(tab, _, _)| tab)
+            .iter()
+            .find(|(_, v, f)| *v && *f)
+            .or_else(|| probes.iter().find(|(_, v, _)| *v))
+            .map(|(tab, _, _)| Arc::clone(tab))
     }
 
     /// Which page is in front, from Bay's own control endpoint; `None` when Bay doesn't say.
@@ -227,9 +198,7 @@ impl Session {
             .await
             .ok()?
             .ok()?;
-        let target = body.as_object()?.get("targetId")?;
-
-        match target {
+        match body.as_object()?.get("targetId")? {
             Value::Null => Some(None),
             Value::String(id) => Some(Some(id.clone())),
             _ => None,
@@ -251,11 +220,9 @@ pub struct Tab {
 impl Tab {
     pub async fn attach(&self) -> Result<String, BrowserError> {
         let mut guard = self.session_id.lock().await;
-
         if let Some(id) = guard.as_ref() {
             return Ok(id.clone());
         }
-
         let reply = self
             .session
             .cdp
@@ -266,12 +233,10 @@ impl Tab {
                 15_000,
             )
             .await?;
-        let id = reply
-            .get("sessionId")
-            .and_then(Value::as_str)
+        let id = reply["sessionId"]
+            .as_str()
             .ok_or_else(|| BrowserError("Target.attachToTarget returned no sessionId".to_owned()))?
             .to_owned();
-
         *guard = Some(id.clone());
         Ok(id)
     }
@@ -283,11 +248,9 @@ impl Tab {
         timeout_ms: u64,
     ) -> Result<Value, BrowserError> {
         let session = self.attach().await?;
-
         if method.starts_with("Input.") {
             self.prepare_input(&session).await;
         }
-
         self.session
             .cdp
             .call(method, params, Some(&session), timeout_ms)
@@ -299,9 +262,8 @@ impl Tab {
     async fn prepare_input(&self, session: &str) {
         self.input_ready
             .get_or_init(|| async {
-                let ok = self
-                    .session
-                    .cdp
+                let cdp = &self.session.cdp;
+                if cdp
                     .call(
                         "Emulation.setFocusEmulationEnabled",
                         &json!({"enabled": true}),
@@ -309,41 +271,25 @@ impl Tab {
                         15_000,
                     )
                     .await
-                    .is_ok();
-
-                if !ok {
+                    .is_err()
+                {
                     return;
                 }
-
                 let deadline = Instant::now() + Duration::from_secs(2);
-
                 while Instant::now() < deadline {
-                    let reply = self
-                        .session
-                        .cdp
+                    match cdp
                         .call(
                             "Runtime.evaluate",
                             &json!({"expression": "document.visibilityState", "returnByValue": true}),
                             Some(session),
                             15_000,
                         )
-                        .await;
-
-                    match reply {
-                        Ok(reply) => {
-                            let state = reply
-                                .get("result")
-                                .and_then(|result| result.get("value"))
-                                .and_then(Value::as_str);
-
-                            if state == Some("visible") {
-                                return;
-                            }
-                        }
+                        .await
+                    {
+                        Ok(reply) if reply.pointer("/result/value").and_then(Value::as_str) == Some("visible") => return,
                         Err(_) => return,
+                        Ok(_) => tokio::time::sleep(Duration::from_millis(25)).await,
                     }
-
-                    tokio::time::sleep(Duration::from_millis(25)).await;
                 }
             })
             .await;
@@ -361,7 +307,6 @@ impl Tab {
             )
             .await
             .ok()?;
-
         serde_json::from_value(reply.get("targetInfo")?.clone()).ok()
     }
 
@@ -371,7 +316,6 @@ impl Tab {
         {
             return Ok(info.url);
         }
-
         self.evaluate_string("location.href").await
     }
 
@@ -380,13 +324,7 @@ impl Tab {
     }
 
     async fn evaluate_string(&self, expression: &str) -> Result<String, BrowserError> {
-        let value = self.evaluate(expression, 15_000).await?;
-
-        Ok(match value {
-            Value::Null => "null".to_owned(),
-            Value::Bool(true) => "true".to_owned(),
-            Value::Bool(false) => "false".to_owned(),
-            Value::Number(number) => number.to_string(),
+        Ok(match self.evaluate(expression, 15_000).await? {
             Value::String(text) => text,
             other => other.to_string(),
         })
@@ -406,40 +344,31 @@ impl Tab {
             )
             .await?;
 
-        if let Some(details) = reply
-            .get("exceptionDetails")
-            .filter(|value| value.is_object())
-        {
-            let exception = details.get("exception").filter(|value| value.is_object());
-            let description = exception
-                .and_then(|exc| exc.get("description"))
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty());
-            let exc_value = exception
-                .and_then(|exc| exc.get("value"))
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty());
-            let detail_text = details.get("text").and_then(Value::as_str);
-            let message = description
-                .or(exc_value)
-                .or(detail_text)
+        if let Some(details) = reply.get("exceptionDetails").filter(|v| v.is_object()) {
+            let exc = details.get("exception").filter(|v| v.is_object());
+            let message = exc
+                .and_then(|e| e["description"].as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    exc.and_then(|e| e["value"].as_str())
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| details["text"].as_str())
                 .unwrap_or("the script threw");
-
             return Err(BrowserError(format!(
                 "JavaScript error: {}",
                 clip(message, 2000)
             )));
         }
 
-        let Some(remote) = reply.get("result").filter(|value| value.is_object()) else {
-            return Ok(Value::Null);
-        };
-
-        Ok(remote.get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     async fn probe(&self) -> (bool, bool) {
-        let Ok(value) = self
+        let Ok(Value::Array(items)) = self
             .evaluate(
                 "[document.visibilityState === 'visible', document.hasFocus()]",
                 PROBE_TIMEOUT_MS,
@@ -448,13 +377,10 @@ impl Tab {
         else {
             return (false, false);
         };
-        let Some(items) = value.as_array() else {
-            return (false, false);
-        };
-        let visible = items.first().and_then(Value::as_bool).unwrap_or(false);
-        let focused = items.get(1).and_then(Value::as_bool).unwrap_or(false);
-
-        (visible, focused)
+        (
+            items.first().and_then(Value::as_bool).unwrap_or(false),
+            items.get(1).and_then(Value::as_bool).unwrap_or(false),
+        )
     }
 
     pub async fn goto(&self, url: &str) -> Result<(), BrowserError> {
@@ -475,26 +401,17 @@ impl Tab {
             )
             .await?;
 
-        if let Some(error_text) = reply
-            .get("errorText")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-        {
+        if let Some(error_text) = reply["errorText"].as_str().filter(|s| !s.is_empty()) {
             return Err(BrowserError(format!("couldn't open {url}: {error_text}")));
         }
 
         // Same-document navigations have no loader. A new document must finish its own loader, not a load event
         // or readyState left over from the page that was showing before Page.navigate answered.
-        let Some(loader) = reply
-            .get("loaderId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(loader) = reply["loaderId"].as_str().filter(|id| !id.is_empty()) else {
             return Ok(());
         };
-        let frame = reply
-            .get("frameId")
-            .and_then(Value::as_str)
+        let frame = reply["frameId"]
+            .as_str()
             .ok_or_else(|| BrowserError("Page.navigate returned no frameId".to_owned()))?;
         let timeout = tokio::time::sleep(Duration::from_millis(NAVIGATION_TIMEOUT_MS));
         tokio::pin!(timeout);
@@ -525,13 +442,7 @@ impl Tab {
 
     pub async fn click(&self, selector: &str) -> Result<(), BrowserError> {
         let expression = format!(
-            "(() => {{
-              const el = ({})[0];
-              if (!el) return null;
-              el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
-              const rect = el.getBoundingClientRect();
-              return {{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }};
-            }})()",
+            "(() => {{ const el = ({})[0]; if (!el) return null; el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }}); const r = el.getBoundingClientRect(); return {{ x: r.x + r.width / 2, y: r.y + r.height / 2 }}; }})()",
             matcher(selector)
         );
         let box_val = self.evaluate(&expression, 15_000).await?;
@@ -542,7 +453,7 @@ impl Tab {
         let y = obj.get("y").and_then(Value::as_f64).unwrap_or(0.0).round() as i64;
 
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
-            let buttons = if kind == "mousePressed" { 1 } else { 0 };
+            let buttons = i32::from(kind == "mousePressed");
             self.send(
                 "Input.dispatchMouseEvent",
                 &json!({"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1}),
@@ -550,7 +461,6 @@ impl Tab {
             )
             .await?;
         }
-
         Ok(())
     }
 
@@ -566,55 +476,50 @@ impl Tab {
             .await?
             .as_bool()
             .unwrap_or(false);
-
         if !exists {
             return Err(BrowserError(format!("no element matched {selector}")));
         }
 
         let (body, submit) = split_enter(text);
-
         if !body.is_empty() {
             self.send("Input.insertText", &json!({"text": body}), 15_000)
                 .await?;
         }
-
         if submit {
             self.press_key("Enter").await?;
         }
-
         Ok(())
     }
 
     pub async fn press_key(&self, key: &str) -> Result<(), BrowserError> {
         if let Some((code, key_code, text)) = named_key(key) {
-            let base = json!({
-                "key": code,
-                "code": code,
-                "windowsVirtualKeyCode": key_code,
-                "nativeVirtualKeyCode": key_code,
-            });
-            let mut down = base.clone();
-            down["type"] = json!("rawKeyDown");
-            self.send("Input.dispatchKeyEvent", &down, 15_000).await?;
-
+            let send = |kind: &str, ch: Option<&str>| {
+                let mut ev = json!({
+                    "type": kind,
+                    "key": code,
+                    "code": code,
+                    "windowsVirtualKeyCode": key_code,
+                    "nativeVirtualKeyCode": key_code,
+                });
+                if let Some(ch) = ch {
+                    ev["text"] = json!(ch);
+                }
+                ev
+            };
+            self.send("Input.dispatchKeyEvent", &send("rawKeyDown", None), 15_000)
+                .await?;
             if let Some(text) = text {
-                let mut ch = base.clone();
-                ch["type"] = json!("char");
-                ch["text"] = json!(text);
-                self.send("Input.dispatchKeyEvent", &ch, 15_000).await?;
+                self.send("Input.dispatchKeyEvent", &send("char", Some(text)), 15_000)
+                    .await?;
             }
-
-            let mut up = base;
-            up["type"] = json!("keyUp");
-            self.send("Input.dispatchKeyEvent", &up, 15_000).await?;
-
+            self.send("Input.dispatchKeyEvent", &send("keyUp", None), 15_000)
+                .await?;
             return Ok(());
         }
 
         if key.chars().count() != 1 {
             return Err(BrowserError(format!("unknown key: {key}")));
         }
-
         self.send(
             "Input.dispatchKeyEvent",
             &json!({"type": "keyDown", "text": key, "key": key, "unmodifiedText": key}),
@@ -627,31 +532,24 @@ impl Tab {
             15_000,
         )
         .await?;
-
         Ok(())
     }
 }
 
 fn matcher(selector: &str) -> String {
     let text = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
-
-    if selector.starts_with('/') || selector.starts_with('(') {
-        return format!(
+    if selector.starts_with(['/', '(']) {
+        format!(
             "(() => {{ const found = document.evaluate({text}, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null); return Array.from({{ length: found.snapshotLength }}, (_, i) => found.snapshotItem(i)); }})()"
-        );
+        )
+    } else {
+        format!("document.querySelectorAll({text})")
     }
-
-    format!("document.querySelectorAll({text})")
 }
 
 fn split_enter(text: &str) -> (&str, bool) {
-    if let Some(stripped) = text.strip_suffix('\r') {
-        (stripped, true)
-    } else if let Some(stripped) = text.strip_suffix('\n') {
-        (stripped, true)
-    } else {
-        (text, false)
-    }
+    text.strip_suffix(['\r', '\n'])
+        .map_or((text, false), |s| (s, true))
 }
 
 fn named_key(key: &str) -> Option<(&'static str, u16, Option<&'static str>)> {

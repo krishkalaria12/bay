@@ -14,6 +14,7 @@ use base64::Engine;
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, Function, Promise};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cdp::{Cdp, CdpFailure};
@@ -51,43 +52,33 @@ pub enum ExecFailure {
     Internal(String),
 }
 
-struct Bridge {
-    cdp: Cdp,
-    root: Option<String>,
-}
-
 /// Runs the code and gives back its value. The connection belongs to the run and is closed however it ends.
 pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFailure> {
     let prepared = crate::transform::prepare(source, &options.filename)
-        .map_err(|error| ExecFailure::Syntax(error.0))?;
+        .map_err(|e| ExecFailure::Syntax(e.0))?;
     let script = run_script(&prepared, &options.filename);
-    let runtime = AsyncRuntime::new().map_err(|error| ExecFailure::Internal(error.to_string()))?;
+    let runtime = AsyncRuntime::new().map_err(|e| ExecFailure::Internal(e.to_string()))?;
     let timeout = options.timeout_seconds;
     let deadline = timeout
         .map(|seconds| {
             Duration::try_from_secs_f64(seconds)
                 .ok()
-                .and_then(|duration| Instant::now().checked_add(duration))
+                .and_then(|d| Instant::now().checked_add(d))
                 .ok_or_else(|| ExecFailure::Internal("invalid timeout".to_owned()))
         })
         .transpose()?;
     let interrupt = runtime::Interrupt::new().map_err(ExecFailure::Internal)?;
-    let interrupt_flag = interrupt.flag.clone();
     runtime
         .set_interrupt_handler(Some(Box::new(bay_script_engine::interrupt_handler(
-            interrupt_flag,
+            interrupt.flag.clone(),
             deadline,
         ))))
         .await;
     let interrupt_event = interrupt.event.clone();
     let context = AsyncContext::full(&runtime)
         .await
-        .map_err(|error| ExecFailure::Internal(error.to_string()))?;
+        .map_err(|e| ExecFailure::Internal(e.to_string()))?;
     let cdp = Cdp::new();
-    let bridge = Bridge {
-        cdp: cdp.clone(),
-        root: options.root.clone(),
-    };
     let home = home_dir().to_string_lossy().into_owned();
     let endpoint = json!({
         "ws": options.endpoint.ws,
@@ -100,44 +91,41 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
 
     let outcome = context
         .async_with(async move |ctx| {
-            install(&ctx, bridge, endpoint, root, options.filename.clone(), home)
-                .map_err(|error| describe(&ctx, error))?;
-
+            install(
+                &ctx,
+                cdp_for_run.clone(),
+                endpoint,
+                root,
+                options.filename.clone(),
+                home,
+            )
+            .map_err(|e| describe(&ctx, e))?;
             let promise: Promise = ctx
                 .eval_with_options(script, sloppy())
-                .map_err(|error| describe(&ctx, error))?;
+                .map_err(|e| describe(&ctx, e))?;
             let future = promise.into_future::<String>();
-            tokio::pin!(future);
-
             let closed = cdp_for_run.closed();
-            tokio::pin!(closed);
-
-            let selected = if let (Some(seconds), Some(at)) = (timeout, deadline) {
-                let deadline = tokio::time::sleep_until(tokio::time::Instant::from_std(at));
-                tokio::pin!(deadline);
-
-                tokio::select! {
-                    value = &mut future => Selected::Done(value?),
-                    () = &mut closed => Selected::Closed,
-                    () = &mut deadline => Selected::Timeout(seconds),
-                    () = interrupt_event.notified() => Selected::Interrupted,
-                }
-            } else {
-                tokio::select! {
-                    value = &mut future => Selected::Done(value?),
-                    () = &mut closed => Selected::Closed,
-                    () = interrupt_event.notified() => Selected::Interrupted,
+            let sleep = async {
+                match deadline {
+                    Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+                    None => std::future::pending().await,
                 }
             };
-
+            tokio::pin!(future, closed, sleep);
+            let selected = tokio::select! {
+                value = &mut future => Selected::Done(value?),
+                () = &mut closed => Selected::Closed,
+                () = &mut sleep => Selected::Timeout(timeout.unwrap_or_default()),
+                () = interrupt_event.notified() => Selected::Interrupted,
+            };
             Ok::<_, rquickjs::Error>(selected)
         })
         .await;
 
     let interrupted = interrupt.flag.load(std::sync::atomic::Ordering::SeqCst);
-    let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    let expired = deadline.is_some_and(|d| Instant::now() >= d);
     runtime.set_interrupt_handler(None).await;
-    let _ = cdp.close().await;
+    cdp.close().await;
     if interrupted {
         return Err(ExecFailure::Interrupted);
     }
@@ -146,11 +134,11 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
     }
 
     let selected = outcome
-        .map_err(|error| ExecFailure::Internal(error.to_string()))?
-        .map_err(|error| ExecFailure::Internal(error.to_string()))?;
+        .map_err(|e| ExecFailure::Internal(e.to_string()))?
+        .map_err(|e| ExecFailure::Internal(e.to_string()))?;
 
     match selected {
-        Selected::Done(value) => interpret(&value, &options.endpoint),
+        Selected::Done(value) => interpret(&value),
         Selected::Closed => Err(ExecFailure::Endpoint(format!(
             "lost the connection to {}",
             options.endpoint.source
@@ -180,26 +168,22 @@ fn describe(ctx: &rquickjs::Ctx<'_>, error: rquickjs::Error) -> rquickjs::Error 
     if !matches!(error, rquickjs::Error::Exception) {
         return error;
     }
-
     let caught = ctx.catch();
     let text = caught
         .as_object()
-        .and_then(|object| {
-            object
-                .get::<_, String>("stack")
+        .and_then(|obj| {
+            obj.get::<_, String>("stack")
                 .ok()
-                .filter(|text| !text.is_empty())
-                .or_else(|| object.get::<_, String>("message").ok())
+                .filter(|t| !t.is_empty())
+                .or_else(|| obj.get::<_, String>("message").ok())
         })
-        .or_else(|| caught.as_string().and_then(|text| text.to_string().ok()))
+        .or_else(|| caught.as_string().and_then(|t| t.to_string().ok()))
         .unwrap_or_else(|| "the JavaScript raised".to_owned());
-
     rquickjs::Error::new_from_js_message("bay", "JavaScript", text)
 }
 
 fn run_script(prepared: &str, filename: &str) -> String {
     let source_url = filename.replace(' ', "%20");
-
     format!(
         r#"
 (async () => {{
@@ -225,233 +209,170 @@ fn run_script(prepared: &str, filename: &str) -> String {
     )
 }
 
-fn interpret(envelope: &str, endpoint: &Endpoint) -> Result<RunValue, ExecFailure> {
-    let envelope: Value =
-        serde_json::from_str(envelope).map_err(|error| ExecFailure::Internal(error.to_string()))?;
+#[derive(Deserialize)]
+struct Envelope {
+    #[serde(default)]
+    ok: bool,
+    text: Option<String>,
+    json: Option<String>,
+    message: Option<String>,
+    #[serde(default)]
+    stack: String,
+    #[serde(default)]
+    endpoint: bool,
+    #[serde(default)]
+    forbidden: bool,
+}
 
-    if envelope.get("ok").and_then(Value::as_bool) == Some(true) {
-        let text = envelope
-            .get("text")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let json = envelope
-            .get("json")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-
-        return Ok(RunValue { text, json });
+fn interpret(raw: &str) -> Result<RunValue, ExecFailure> {
+    let env: Envelope =
+        serde_json::from_str(raw).map_err(|e| ExecFailure::Internal(e.to_string()))?;
+    if env.ok {
+        return Ok(RunValue {
+            text: env.text,
+            json: env.json,
+        });
     }
-
-    let message = envelope
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("the run failed")
-        .to_owned();
-    let stack = envelope
-        .get("stack")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let is_endpoint = envelope.get("endpoint").and_then(Value::as_bool) == Some(true);
-    let forbidden = envelope.get("forbidden").and_then(Value::as_bool) == Some(true);
-
-    if is_endpoint {
+    let message = env.message.unwrap_or_else(|| "the run failed".to_owned());
+    if env.endpoint {
         return Err(ExecFailure::Endpoint(message));
     }
-
-    if forbidden {
+    if env.forbidden || env.stack.is_empty() {
         return Err(ExecFailure::User(message));
     }
-
-    let _ = endpoint;
-    Err(ExecFailure::User(if stack.is_empty() {
-        message
-    } else {
-        stack
-    }))
+    Err(ExecFailure::User(env.stack))
 }
 
 fn install(
     ctx: &rquickjs::Ctx<'_>,
-    bridge: Bridge,
+    cdp: Cdp,
     endpoint: Value,
     root: Option<String>,
     filename: String,
     home: String,
 ) -> Result<(), rquickjs::Error> {
     let globals = ctx.globals();
-
-    let call_bridge = Bridge {
-        cdp: bridge.cdp.clone(),
-        root: bridge.root.clone(),
-    };
-    let call = Function::new(
-        ctx.clone(),
-        Async(move |op: String, arg: String| {
-            let bridge = Bridge {
-                cdp: call_bridge.cdp.clone(),
-                root: call_bridge.root.clone(),
-            };
-
-            async move { host_call(&bridge, &op, &arg).await }
-        }),
+    let call_cdp = cdp.clone();
+    globals.set(
+        "__bayCall",
+        Function::new(
+            ctx.clone(),
+            Async(move |op: String, arg: String| {
+                let cdp = call_cdp.clone();
+                async move { host_call(&cdp, &op, &arg).await }
+            }),
+        )?,
     )?;
-
-    let event_cdp = bridge.cdp.clone();
-    let next_event = Function::new(
-        ctx.clone(),
-        Async(move || {
-            let cdp = event_cdp.clone();
-
-            async move { cdp.next_event().await.to_string() }
-        }),
+    globals.set(
+        "__bayNextEvent",
+        Function::new(
+            ctx.clone(),
+            Async(move || {
+                let cdp = cdp.clone();
+                async move { cdp.next_event().await.to_string() }
+            }),
+        )?,
     )?;
-
-    let log = Function::new(ctx.clone(), |level: String, text: String| {
-        if level == "warn" || level == "error" {
-            crate::output::complain(&text);
-        } else {
-            crate::output::say(&text);
-        }
-    })?;
-
-    globals.set("__bayCall", call)?;
-    globals.set("__bayNextEvent", next_event)?;
-    globals.set("__bayLog", log)?;
+    globals.set(
+        "__bayLog",
+        Function::new(ctx.clone(), |level: String, text: String| {
+            if matches!(level.as_str(), "warn" | "error") {
+                crate::output::complain(&text);
+            } else {
+                crate::output::say(&text);
+            }
+        })?,
+    )?;
     globals.set("__bayHome", home)?;
     globals.set("__bayFilename", filename)?;
+    let root_json = root
+        .as_deref()
+        .and_then(|r| serde_json::to_string(r).ok())
+        .unwrap_or_else(|| "null".to_owned());
     ctx.eval_with_options::<(), _>(
-        format!(
-            "globalThis.__bayEndpoint = {endpoint};\nglobalThis.__bayRoot = {};",
-            match &root {
-                Some(root) => serde_json::to_string(root).unwrap_or_else(|_| "null".to_owned()),
-                None => "null".to_owned(),
-            }
-        ),
+        format!("globalThis.__bayEndpoint = {endpoint};\nglobalThis.__bayRoot = {root_json};"),
         sloppy(),
     )?;
-
     runtime::install(ctx)?;
-    ctx.eval_with_options::<(), _>(include_str!("prelude.js"), sloppy())?;
-
-    Ok(())
+    ctx.eval_with_options::<(), _>(include_str!("prelude.js"), sloppy())
 }
 
-async fn host_call(bridge: &Bridge, op: &str, arg: &str) -> String {
-    let parsed: Value = if arg.is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(arg).unwrap_or_else(|_| json!({}))
-    };
+async fn host_call(cdp: &Cdp, op: &str, arg: &str) -> String {
+    let parsed: Value = serde_json::from_str(arg).unwrap_or_else(|_| json!({}));
+    let str_of = |key: &str| parsed[key].as_str().unwrap_or_default();
 
     match op {
-        "connect" => {
-            let ws = parsed.get("ws").and_then(Value::as_str).unwrap_or_default();
-
-            match bridge.cdp.open(ws, 10_000).await {
-                Ok(()) => ok(json!(null)),
-                Err(error) => failure("connect", &error),
-            }
-        }
+        "connect" => result_of(
+            cdp.open(str_of("ws"), 10_000).await.map(|()| Value::Null),
+            "connect",
+        ),
         "send" => {
-            let method = parsed
-                .get("method")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let params = parsed.get("params").cloned().unwrap_or_else(|| json!({}));
-            let session = parsed.get("session").and_then(Value::as_str);
-            let timeout = parsed
-                .get("timeoutMs")
-                .and_then(Value::as_f64)
-                .unwrap_or(15_000.0) as u64;
-
+            let method = str_of("method");
             if let Err(error) = crate::guard::check_method(method) {
                 return failure("forbidden", &error);
             }
-
-            match bridge.cdp.send(method, &params, session, timeout).await {
+            let params = parsed.get("params").cloned().unwrap_or_else(|| json!({}));
+            let session = parsed["session"].as_str();
+            let timeout = parsed["timeoutMs"].as_f64().unwrap_or(15_000.0) as u64;
+            match cdp.send(method, &params, session, timeout).await {
                 Ok(reply) => ok(reply),
                 Err(CdpFailure::Lost) => failure("lost", "the connection closed"),
-                Err(CdpFailure::Cdp(message)) => failure("cdp", &message),
+                Err(CdpFailure::Cdp(msg)) => failure("cdp", &msg),
             }
         }
         "activeTarget" => {
-            let url = parsed
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
             let answer =
-                tokio::time::timeout(Duration::from_secs(3), crate::http::get_json(url)).await;
-
+                tokio::time::timeout(Duration::from_secs(3), crate::http::get_json(str_of("url")))
+                    .await;
             match answer {
-                Ok(Ok(body)) if crate::util::is_record(&body) => {
-                    let target = body.get("targetId");
-
-                    match target {
-                        Some(Value::Null) => ok(json!({"known": true, "targetId": null})),
-                        Some(Value::String(id)) => ok(json!({"known": true, "targetId": id})),
-                        _ => ok(json!({"known": false})),
-                    }
-                }
+                Ok(Ok(body)) if crate::util::is_record(&body) => match body.get("targetId") {
+                    Some(Value::Null) => ok(json!({"known": true, "targetId": null})),
+                    Some(Value::String(id)) => ok(json!({"known": true, "targetId": id})),
+                    _ => ok(json!({"known": false})),
+                },
                 _ => ok(json!({"known": false})),
             }
         }
         "sleep" => {
-            let ms = parsed.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
-
+            let ms = parsed["ms"].as_f64().unwrap_or(0.0);
             if ms > 0.0 {
                 crate::util::sleep(ms as u64).await;
             }
-
-            ok(json!(null))
+            ok(Value::Null)
         }
-        "mkdirp" => {
-            let path = parsed
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-
-            match std::fs::create_dir_all(path) {
-                Ok(()) => ok(json!(null)),
-                Err(error) => failure("io", &error.to_string()),
-            }
-        }
-        "writeFile" => {
-            let path = parsed
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let data = parsed
-                .get("base64")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-
-            match base64::engine::general_purpose::STANDARD.decode(data) {
-                Ok(bytes) => match std::fs::write(path, bytes) {
-                    Ok(()) => ok(json!(null)),
-                    Err(error) => failure("io", &error.to_string()),
-                },
-                Err(error) => failure("io", &error.to_string()),
-            }
-        }
-        "pinned" => {
-            let root = parsed.get("root").and_then(Value::as_str);
-
-            match crate::browsing::pinned(root.map(PathBuf::from)) {
-                Ok(rows) => ok(rows),
-                Err(error) => failure("browsing", &error),
-            }
-        }
+        "mkdirp" => result_of(
+            std::fs::create_dir_all(str_of("path"))
+                .map(|()| Value::Null)
+                .map_err(|e| e.to_string()),
+            "io",
+        ),
+        "writeFile" => result_of(
+            base64::engine::general_purpose::STANDARD
+                .decode(str_of("base64"))
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| std::fs::write(str_of("path"), bytes).map_err(|e| e.to_string()))
+                .map(|()| Value::Null),
+            "io",
+        ),
+        "pinned" => result_of(
+            crate::browsing::pinned(parsed["root"].as_str().map(PathBuf::from)),
+            "browsing",
+        ),
         "history" => {
-            let root = parsed.get("root").and_then(Value::as_str);
             let options = parsed.get("options").cloned().unwrap_or_else(|| json!({}));
-
-            match crate::browsing::history(root.map(PathBuf::from), &options) {
-                Ok(rows) => ok(rows),
-                Err(error) => failure("browsing", &error),
-            }
+            result_of(
+                crate::browsing::history(parsed["root"].as_str().map(PathBuf::from), &options),
+                "browsing",
+            )
         }
         other => failure("internal", &format!("unknown host operation: {other}")),
+    }
+}
+
+fn result_of(res: Result<Value, String>, kind: &str) -> String {
+    match res {
+        Ok(value) => ok(value),
+        Err(error) => failure(kind, &error),
     }
 }
 
