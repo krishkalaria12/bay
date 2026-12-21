@@ -3,18 +3,12 @@
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::NonNull;
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
+use super::ffi::extern_or_stub;
+
+extern_or_stub! {
     fn bay_easel_live_new(spec: *const c_char) -> *mut c_void;
     fn bay_easel_live_release(view: *mut c_void);
 }
-
-#[cfg(bay_engine_stub)]
-unsafe fn bay_easel_live_new(_: *const c_char) -> *mut c_void {
-    std::ptr::null_mut()
-}
-#[cfg(bay_engine_stub)]
-unsafe fn bay_easel_live_release(_: *mut c_void) {}
 
 pub struct LiveClip(NonNull<c_void>);
 

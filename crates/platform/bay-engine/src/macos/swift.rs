@@ -3,63 +3,31 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use serde_json::Value;
 
-type Reply = unsafe extern "C" fn(*mut c_void, *const c_char);
-type Event = unsafe extern "C" fn(*const c_char, *const c_char);
-type Done = Box<dyn FnOnce(Value)>;
+use super::ffi::{PairHandler, StrReply, box_reply, c, extern_or_stub, json_reply, text};
+
 type Subscriber = Rc<dyn Fn(&str, Value)>;
 
-#[cfg(not(bay_engine_stub))]
-unsafe extern "C" {
-    fn bay_swift_call(name: *const c_char, args: *const c_char, reply: Reply, context: *mut c_void);
-    fn bay_swift_set_event_handler(handler: Option<Event>);
+extern_or_stub! {
+    fn bay_swift_call(name: *const c_char, args: *const c_char, reply: StrReply, context: *mut c_void) =
+        unsafe { reply(context, c"null".as_ptr()) };
+    fn bay_swift_set_event_handler(handler: Option<PairHandler>);
 }
-
-// Builds without the engine's framework have no Swift library: every service answers null.
-#[cfg(bay_engine_stub)]
-unsafe fn bay_swift_call(_: *const c_char, _: *const c_char, reply: Reply, context: *mut c_void) {
-    // SAFETY: the context is the reply the caller boxed; answering takes it back once.
-    unsafe { reply(context, c"null".as_ptr()) }
-}
-#[cfg(bay_engine_stub)]
-unsafe fn bay_swift_set_event_handler(_: Option<Event>) {}
 
 thread_local! {
     static SUBSCRIBERS: RefCell<HashMap<&'static str, Subscriber>> = RefCell::default();
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
-unsafe fn parse(json: *const c_char) -> Value {
-    if json.is_null() {
-        return Value::Null;
-    }
-    // SAFETY: a NUL-terminated string valid for the callback.
-    let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
-    serde_json::from_str(&text).unwrap_or(Value::Null)
-}
-
-unsafe extern "C" fn replied(context: *mut c_void, json: *const c_char) {
-    // SAFETY: the context `call` boxed, given back once; the string is valid for the callback.
-    let (done, value) = unsafe { (Box::from_raw(context as *mut Done), parse(json)) };
-    let _ = catch_unwind(AssertUnwindSafe(move || done(value)));
 }
 
 /// Asks `name`; `done` hears the answer on the main thread (null when it failed), at once when the service answers at
 /// once.
 pub fn call(name: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
     let (name, args) = (c(name), c(&args.to_string()));
-    let done: Done = Box::new(done);
-    let context = Box::into_raw(Box::new(done)) as *mut c_void;
-    // SAFETY: main thread; the library copies the strings and `replied` takes the context back once.
-    unsafe { bay_swift_call(name.as_ptr(), args.as_ptr(), replied, context) }
+    unsafe { bay_swift_call(name.as_ptr(), args.as_ptr(), json_reply, box_reply(done)) }
 }
 
 /// Asks a service that answers at once; null when it doesn't.
@@ -74,11 +42,13 @@ unsafe extern "C" fn event(name: *const c_char, json: *const c_char) {
     if name.is_null() {
         return;
     }
-    // SAFETY: NUL-terminated strings valid for the callback.
-    let (name, value) = unsafe { (CStr::from_ptr(name).to_string_lossy(), parse(json)) };
+    let name = text(name);
+    let value = (!json.is_null())
+        .then(|| serde_json::from_str(&text(json)).ok())
+        .flatten()
+        .unwrap_or(Value::Null);
     let area = name.split('.').next().unwrap_or_default();
-    let subscriber = SUBSCRIBERS.with_borrow(|all| all.get(area).cloned());
-    if let Some(subscriber) = subscriber {
+    if let Some(subscriber) = SUBSCRIBERS.with_borrow(|all| all.get(area).cloned()) {
         let _ = catch_unwind(AssertUnwindSafe(move || subscriber(&name, value)));
     }
 }
@@ -86,6 +56,5 @@ unsafe extern "C" fn event(name: *const c_char, json: *const c_char) {
 /// Hears every event of `area` ("webkit" hears "webkit.navigation"), by its full name; one subscriber an area.
 pub fn subscribe(area: &'static str, handler: impl Fn(&str, Value) + 'static) {
     SUBSCRIBERS.with_borrow_mut(|all| all.insert(area, Rc::new(handler)));
-    // SAFETY: main thread; `event` lives as long as the process.
     unsafe { bay_swift_set_event_handler(Some(event)) }
 }

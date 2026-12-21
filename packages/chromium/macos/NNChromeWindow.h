@@ -23,7 +23,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)showProfile:(NSString *)profile inWindow:(NSWindow *)window;
 + (void)prepareProfiles:(NSArray<NSString *> *)profiles forWindow:(NSWindow *)window;
-@property(class, nonatomic, copy, nullable) void (^swappedHandler)(NSWindow *from, NSWindow *to);
 
 @property(class, nonatomic, copy, nullable) BOOL (^shouldCloseHandler)(NSWindow *window);
 + (BOOL)windowShouldClose:(NSWindow *)window;
@@ -35,11 +34,5 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 NSView *_Nullable NNWindowRootView(NSWindow *_Nullable window);
-
-@interface NNChromeWindowHost (Dev)
-
-+ (nullable NSString *)devAction:(NSString *)action window:(NSWindow *)window;
-
-@end
 
 NS_ASSUME_NONNULL_END

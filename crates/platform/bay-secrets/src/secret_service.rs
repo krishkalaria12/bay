@@ -9,9 +9,11 @@ use std::sync::OnceLock;
 
 use libloading::Library;
 
+use zeroize::Zeroize as _;
+
 use crate::names::{self, Kind};
 use crate::session::{SessionSyncKeys, SyncKeyBackend};
-use crate::{SecretError, sync_key_namespace, wipe};
+use crate::{SecretError, sync_key_namespace};
 
 const SECRET_SCHEMA_NONE: c_int = 0;
 const SECRET_SCHEMA_DONT_MATCH_NAME: c_int = 1 << 1;
@@ -477,10 +479,10 @@ fn set_with_query(api: &Api, item: Kind, query: &Query, secret: &[u8]) -> Result
     text.extend_from_slice(encoded.as_bytes());
     text.push(0);
     let mut encoded = encoded.into_bytes();
-    wipe(&mut encoded);
+    encoded.zeroize();
     let attributes = query.attributes(api);
     if attributes.is_null() {
-        wipe(&mut text);
+        text.zeroize();
         return Err(SecretError::Invalid);
     }
     let mut error = std::ptr::null_mut();
@@ -498,7 +500,7 @@ fn set_with_query(api: &Api, item: Kind, query: &Query, secret: &[u8]) -> Result
         (api.hash_table_unref)(attributes);
         saved
     };
-    wipe(&mut text);
+    text.zeroize();
     if let Some(e) = api.take_error(error) {
         return Err(e);
     }

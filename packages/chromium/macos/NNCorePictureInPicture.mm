@@ -57,12 +57,6 @@ BOOL IsChromeVideoPictureInPicture(NSWindow *window) {
   return IsChromeFloatingWindow(window) && !ShowsPage(window.contentView);
 }
 
-// Chrome's document Picture in Picture window, shown or not yet.
-BOOL IsChromeDocumentPictureInPicture(NSWindow *window) {
-  static Class frameless = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
-  return frameless && [window isKindOfClass:frameless] && ShowsPage(window.contentView);
-}
-
 NSScreen *ScreenFor(NSRect frame) {
   NSScreen *best = nil;
   CGFloat bestArea = 0;
@@ -978,76 +972,3 @@ void VideoChanged(NNCoreWebView *view, NSString *host, NSString *frameId, bool a
 }
 
 }
-
-// MARK: - Dev
-
-@implementation NNCoreWebView (PictureInPictureDev)
-
-+ (NSArray<NSDictionary<NSString *, id> *> *)devPictureInPicture {
-  NSMutableArray *list = [NSMutableArray array];
-  for (NSWindow *window in NSApp.windows) {
-    NNPiPController *controller = [NNPiPController forWindow:window];
-    if (!controller && !(window.visible && window.level >= NSFloatingWindowLevel) && !IsChromeDocumentPictureInPicture(window))
-      continue;
-    CALayer *content = window.contentView.layer;
-    [list addObject:@{
-      @"window" : @(window.windowNumber),
-      @"class" : NSStringFromClass(window.class),
-      @"title" : window.title ?: @"",
-      @"video" : @(IsChromeVideoPictureInPicture(window)),
-      @"document" : @(IsChromeDocumentPictureInPicture(window)),
-      @"frame" : NSStringFromRect(window.frame),
-      @"visible" : @(window.visible),
-      @"alpha" : @(window.alphaValue),
-      @"ignoresMouseEvents" : @(window.ignoresMouseEvents),
-      @"level" : @(window.level),
-      @"styled" : @(controller != nil),
-      @"rounded" : @(content.cornerRadius == kCornerRadius && content.masksToBounds && !window.opaque),
-      @"rim" : @(controller.overlay.layer.borderWidth),
-      @"keepOnTop" : @(controller.keepOnTop),
-      @"stashed" : @(controller.stashedEdge),
-      @"host" : controller.host ?: @"",
-      @"backToTab" : @(controller.view != nil),
-      @"controls" : @(controller.overlay.controlsVisible),
-      @"speed" : controller.overlay.speed.title ?: @"",
-      @"subtitles" : (controller.overlay.subtitles.hidden ? nil : controller.overlay.subtitles.symbol) ?: @"",
-      @"caption" : (controller.overlay.caption.hidden ? nil : controller.overlay.caption.label.stringValue) ?: @"",
-      @"live" : (controller.overlay.live.hidden ? nil : controller.overlay.live.title) ?: @"",
-      @"liveFrame" : NSStringFromRect(controller.overlay.live.frame),
-      @"speedFrame" : NSStringFromRect(controller.overlay.speed.frame),
-      @"subtitlesFrame" : NSStringFromRect(controller.overlay.subtitles.frame),
-      @"captionFrame" : NSStringFromRect(controller.overlay.caption.frame),
-    }];
-  }
-  return list;
-}
-
-// "speedMenu" / "subtitlesMenu" (their titles, ✓ before the chosen one), "rate:<rate>", "subtitles:<index, -1 off>",
-// "live" (as their menus and Live do), "showControls" / "hideControls" (as Chrome tells us).
-// "selftest" (packages/cefPatches's BAY_PIP_SELFTEST: rounding, stash at both edges, the handle, the saved place,
-// Keep on Top, Back to Tab → $BAY_DATA_DIR/pip-selftest.json), "close" or "backToTab" (Chrome's own buttons
-// clicked → pip-button-selftest.json), "menu" (our menu's titles), on the newest styled window.
-+ (NSString *)devPictureInPictureAction:(NSString *)action {
-  NNPiPController *controller = nil;
-  for (NSWindow *window in NSApp.windows)
-    if ([NNPiPController forWindow:window] && window.visible) controller = [NNPiPController forWindow:window];
-  if (!controller) return @"";
-  if ([action isEqual:@"selftest"]) [controller runSelfTest];
-  else if ([@[ @"close", @"backToTab" ] containsObject:action]) [controller runButtonSelfTest:action];
-  else if ([action isEqual:@"menu"]) return [[controller.menu.itemArray valueForKey:@"title"] componentsJoinedByString:@"|"];
-  else if ([action isEqual:@"speedMenu"] || [action isEqual:@"subtitlesMenu"]) {
-    NSMenu *menu = [action isEqual:@"speedMenu"] ? controller.speedMenu : controller.subtitlesMenu;
-    NSMutableArray *titles = [NSMutableArray array];
-    for (NSMenuItem *item in menu.itemArray)
-      if (!item.separatorItem) [titles addObject:item.state == NSControlStateValueOn ? [@"✓" stringByAppendingString:item.title] : item.title];
-    return [titles componentsJoinedByString:@"|"];
-  } else if ([action hasPrefix:@"rate:"]) [controller act:@"rate" value:[action substringFromIndex:5].doubleValue];
-  else if ([action hasPrefix:@"subtitles:"]) [controller act:@"subtitles" value:[action substringFromIndex:10].integerValue];
-  else if ([action isEqual:@"live"]) [controller jumpToLive];
-  else if ([action isEqual:@"showControls"] || [action isEqual:@"hideControls"])
-    [controller.overlay setControlsVisible:[action isEqual:@"showControls"] animate:NO];
-  else return @"";
-  return @"started";
-}
-
-@end

@@ -52,12 +52,6 @@ NSMutableDictionary<NSString *, NNCoreTab *> *Parked() {
   return parked;
 }
 
-// By transfer key: the JS reload that parked its tab, until a view takes it (+initialize).
-NSMutableDictionary<NSString *, NSNumber *> *ReloadParked() {
-  static NSMutableDictionary *parked = [NSMutableDictionary dictionary];
-  return parked;
-}
-
 NSView *ParkingView() {
   static NSView *view = [[NSView alloc] initWithFrame:NSZeroRect];
   return view;
@@ -245,26 +239,6 @@ NSDictionary *LinkPreviewState(NSDictionary *d) {
   return url.length && rect ? @{@"url" : url, @"rect" : rect} : nil;
 }
 
-// The last events each tab's view sent (names and payloads), for tests (devEvents).
-NSMutableDictionary<NSNumber *, NSMutableArray *> *RecentEvents() {
-  static NSMutableDictionary *events = [NSMutableDictionary dictionary];
-  return events;
-}
-
-void NoteEvent(int browserId, NSString *name, NSDictionary *payload) {
-#if DEBUG
-  NSMutableArray *list = RecentEvents()[@(browserId)];
-  if (!list) RecentEvents()[@(browserId)] = list = [NSMutableArray array];
-  NSMutableDictionary *brief = [NSMutableDictionary dictionary];
-  for (NSString *key in payload) {
-    id value = payload[key];
-    brief[key] = [value isKindOfClass:NSString.class] && [value length] > 200 ? [value substringToIndex:200] : value;
-  }
-  [list addObject:@{@"name" : name, @"payload" : brief, @"t" : @(round(CACurrentMediaTime() * 1000))}];
-  if (list.count > 80) [list removeObjectAtIndex:0];
-#endif
-}
-
 // The search engine the app names in its menu ("Search Google for …"), as CEF's NNClient keeps it.
 NSString *gSearchEngineName = @"Google";
 // The app's screen-share picker (setDisplayMediaPicker): pages' getDisplayMedia asks the app for a source.
@@ -380,8 +354,6 @@ const char kPageReportsKey = 0;
   NSString *_transferredURL;
   BOOL _muted;
   NSString *_boostStyle;
-  NSInteger _tabIndex;
-  BOOL _pinned;
   NSView *_devtoolsView;
   BOOL _navigationQueued;
   NSString *_pageTheme;
@@ -454,53 +426,11 @@ const char kPageReportsKey = 0;
   });
 }
 
-// A host reload unmounts every view and mounts them again: each tab's page is parked for its next view, as
-// prepareTransfer: parks it, instead of closing and loading again (wasted work, and a second history visit for every
-// open page). One the host hasn't shown again within 30 s closes, and an old view torn down later closes its tab as
-// usual. The notification may come from any thread, with the teardown queued on the main queue: this goes first.
-+ (void)initialize {
-  if (self != NNCoreWebView.class) return;
-  static NSUInteger reloads = 0;
-  [NSNotificationCenter.defaultCenter addObserverForName:@"RCTBridgeWillReloadNotification"
-                                                  object:nil
-                                                   queue:nil
-                                              usingBlock:^(NSNotification *) {
-                                                void (^park)(void) = ^{
-                                                  NSNumber *reload = @(++reloads);
-                                                  NSMapTable<NSString *, NNCoreWebView *> *views = [NSMapTable strongToWeakObjectsMapTable];
-                                                  NSMutableDictionary<NSString *, NNCoreTab *> *handed = [NSMutableDictionary dictionary];
-                                                  for (NNCoreWebView *view in LiveViews().allObjects) {
-                                                    if (!view->_tab || view->_tab.closed || !view->_transferKey.length) continue;
-                                                    view->_handingOff = YES;
-                                                    [views setObject:view forKey:view->_transferKey];
-                                                    handed[view->_transferKey] = view->_tab;
-                                                    ReloadParked()[view->_transferKey] = reload;
-                                                  }
-                                                  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                                                    [handed enumerateKeysAndObjectsUsingBlock:^(NSString *key, NNCoreTab *tab, BOOL *) {
-                                                      // Taken by a view since, or parked again by a later reload.
-                                                      if (![ReloadParked()[key] isEqual:reload]) return;
-                                                      [ReloadParked() removeObjectForKey:key];
-                                                      // An old view not torn down yet closes its tab when it goes.
-                                                      if (NNCoreWebView *view = [views objectForKey:key]; view && view->_tab == tab) view->_handingOff = NO;
-                                                      if (Parked()[key] != tab) return;
-                                                      [Parked() removeObjectForKey:key];
-                                                      if ([tab respondsToSelector:@selector(closeNow)]) [tab closeNow];
-                                                      else [tab close];
-                                                    }];
-                                                  });
-                                                };
-                                                if (NSThread.isMainThread) park();
-                                                else dispatch_async(dispatch_get_main_queue(), park);
-                                              }];
-}
-
 - (instancetype)initWithFrame:(NSRect)frameRect {
   if ((self = [super initWithFrame:frameRect])) {
     _profile = @"";
     _visible = YES;
     _seenByUser = YES;
-    _tabIndex = -1;
     self.wantsLayer = YES;
   }
   return self;
@@ -703,7 +633,6 @@ const char kPageReportsKey = 0;
     }
   }
   if (!tab || tab.closed) return NO;
-  [ReloadParked() removeObjectForKey:_transferKey];
   _adoptId = nil;
   _transferredURL = tab.url;
   if (SamePage(_pendingURL, _transferredURL)) _pendingURL = nil;
@@ -726,7 +655,6 @@ const char kPageReportsKey = 0;
   source.hostChanges--;
   controller.hostChanges--;
   _moving = NO;
-  if (_tabIndex >= 0) [self placeTab];
 }
 
 - (void)attach:(NNCoreTab *)tab {
@@ -775,7 +703,6 @@ const char kPageReportsKey = 0;
   // A moved tab's app state starts from nothing (moveTabsInto): what plays is sent again.
   if (_mediaFrames.count) [self emitMedia];
   [self tabDidChangeFavicon:tab];
-  if (_tabIndex >= 0) [self placeTab];
   // The strip names the tab by this view's key from now on (re-sent as Chrome's report, cmd null).
   if (NNCoreWindowController *controller = self.controller)
     [NNCoreTabStrip changedInWindow:controller profile:tab.profile cause:NSNull.null];
@@ -881,14 +808,6 @@ const char kPageReportsKey = 0;
   // As CEF's CloseBrowser(true): the app already dropped the tab, so no beforeunload keeps it alive unseen.
   if ([tab respondsToSelector:@selector(closeNow)]) [tab closeNow];
   else [tab close];
-}
-
-- (void)placeTab {
-  NNCoreWindowController *controller = self.controller;
-  if (!_tab || !controller || ![controller.coreWindow respondsToSelector:@selector(placeTab:index:pinned:)]) return;
-  controller.hostChanges++;
-  [controller.coreWindow placeTab:_tab index:(int)_tabIndex pinned:_pinned];
-  controller.hostChanges--;
 }
 
 // MARK: From the window
@@ -1035,9 +954,9 @@ const char kPageReportsKey = 0;
   if (chromes) [self prepareForImmediateActivation];
   [self emit:@"tabStrip"
       payload:@{
-        @"index" : @(MAX(_tabIndex, 0)),
+        @"index" : @0,
         @"active" : @YES,
-        @"pinned" : @(_pinned),
+        @"pinned" : @NO,
         @"activated" : @YES,
         @"byApp" : @(!chromes),
       }];
@@ -1258,12 +1177,7 @@ const char kPageReportsKey = 0;
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload {
   // Events reach JS in the order they happened: a held navigation report goes first.
   if (_navigationQueued && ![name isEqualToString:@"navigation"]) [self emitNavigation];
-  if (_tab) NoteEvent(nncore_host::BrowserId(_tab), name, payload);
   [self.delegate webView:self event:name payload:payload];
-}
-
-+ (NSArray<NSDictionary<NSString *, id> *> *)devEventsForBrowser:(int)browserId {
-  return RecentEvents()[@(browserId)] ?: @[];
 }
 
 + (void)setDisplayMediaPicker:(BOOL)enabled {
@@ -1280,36 +1194,6 @@ const char kPageReportsKey = 0;
 
 + (void)setSearchEngineName:(NSString *)name {
   gSearchEngineName = name.length ? [name copy] : @"Google";
-}
-
-+ (NSInteger)devWindowNumberForBrowser:(int)browserId {
-  NNCoreTab *tab = nncore_host::TabWithBrowserId(browserId);
-  NNCoreWebView *view = tab ? [NNCoreTabs viewForTab:tab] : nil;
-  return view.window.windowNumber;
-}
-
-// Tests: a click into the page as the user's. As a mouse down does, its window becomes key (a test instance's key window
-// is AppKit's as the app-active seam has it, NNCoreActivation.mm) and the page first responder, taking focus afresh
-// even if it had it; Chrome's own focus path runs (GotFocus → OnWebContentsFocused → tabDidGainFocus:), and nothing is
-// activated.
-+ (BOOL)devFocusPageOfBrowser:(int)browserId {
-#if DEBUG
-  NNCoreTab *tab = nncore_host::TabWithBrowserId(browserId);
-  NSWindow *window = tab.view.window;
-  NSView *page = nil;
-  for (NSMutableArray<NSView *> *queue = [NSMutableArray arrayWithObject:tab.view ?: [NSView new]]; queue.count && !page;) {
-    NSView *v = queue.firstObject;
-    [queue removeObjectAtIndex:0];
-    if ([NSStringFromClass(v.class) isEqual:@"RenderWidgetHostViewCocoa"]) page = v;
-    [queue addObjectsFromArray:v.subviews];
-  }
-  if (!window || !page) return NO;
-  [window makeKeyWindow];
-  [window makeFirstResponder:nil];
-  return [window makeFirstResponder:page];
-#else
-  return NO;
-#endif
 }
 
 - (void)emitNavigation {
@@ -1756,11 +1640,6 @@ const char kPageReportsKey = 0;
   }
   _requestedURL = url;
   return NO;
-}
-
-- (void)loadOpenedURL:(NSInteger)openedId url:(NSString *)url {
-  // NNCore never keeps navigations for later ("open:<id>" is CEF's): load the URL.
-  [self loadURL:url userInitiated:NO];
 }
 
 - (void)goBack {
@@ -2215,13 +2094,6 @@ static NSString *KeepFullScreenElement(BOOL waiting) {
   if ([_tab respondsToSelector:@selector(resolveAutofillPrompt:action:)]) [_tab resolveAutofillPrompt:promptId action:action];
 }
 
-- (void)setTabStripIndex:(NSInteger)index pinned:(BOOL)pinned {
-  _tabIndex = index;
-  _pinned = pinned;
-  if (_tab) [NNCoreTabStrip setPinned:pinned tab:_tab];
-  [self placeTab];
-}
-
 - (NSString *)executeExtensionAction:(NSString *)extensionId {
   return [_tab respondsToSelector:@selector(executeExtensionAction:)] ? [_tab executeExtensionAction:extensionId] : nil;
 }
@@ -2271,21 +2143,15 @@ static NSString *KeepFullScreenElement(BOOL waiting) {
     [self emit:@"command" payload:@{@"command" : @"search", @"text" : selection ?: @"", @"modifiers" : modifiers ?: @{}}];
 }
 
-// The autofill suggestions Chrome showed for the page (tests: in the dev event log).
-- (void)tab:(NNCoreTab *)tab didShowAutofillSuggestions:(NSArray<NSDictionary<NSString *, NSString *> *> *)items {
-  NoteEvent(nncore_host::BrowserId(tab), @"autofillSuggestions", @{@"items" : items ?: @[]});
-}
-
-// Background mode (or BAY_CONTEXT_MENU_LOG): the menu Chrome would have shown, not shown. In the dev event log
-// (devEvents), and as packages/cefPatches has it: a line in activation.log, or with BAY_CONTEXT_MENU_LOG the menu
-// dumped there and the item its ".pick" file names run (Client::RunContextMenu).
+// Background mode (or BAY_CONTEXT_MENU_LOG): the menu Chrome would have shown, not shown. As packages/cefPatches has
+// it: a line in activation.log, or with BAY_CONTEXT_MENU_LOG the menu dumped there and the item its ".pick" file names
+// run (Client::RunContextMenu).
 - (void)tab:(NNCoreTab *)tab didShowContextMenu:(NSArray<NSDictionary *> *)items {
   [self tab:tab runContextMenu:@{@"items" : items ?: @[]}];
 }
 
 - (NSDictionary<NSString *, id> *)tab:(NNCoreTab *)tab runContextMenu:(NSDictionary<NSString *, id> *)menu {
   NSArray *items = Field<NSArray>(menu, @"items") ?: @[];
-  NoteEvent(nncore_host::BrowserId(tab), @"contextMenu", @{@"items" : items});
   static const char *log = getenv("BAY_CONTEXT_MENU_LOG");
   if (!log) {
     // CEF's background guard logs the NSMenu it didn't pop up: its titled items, top level.
@@ -2385,11 +2251,6 @@ static NSString *KeepFullScreenElement(BOOL waiting) {
 
 namespace {
 
-// Set by devScrollZoom: the device a synthetic scroll claims to come from, and the ⌘-scrolls that zoomed.
-int gDevTrackpad = -1;
-NSUInteger gZoomScrolls = 0;
-// Why the monitor let a devScrollZoom step through (nil: it never saw the step).
-NSString *gDevZoomMiss = nil;
 bool gGestureTrackpad = false;
 
 // Scroll events look the same from a trackpad and a Magic Mouse; the HID service that sent one doesn't. The sender
@@ -2397,7 +2258,6 @@ bool gGestureTrackpad = false;
 // trackpads and Magic Trackpads, AppleMultitouchMouseHIDEventDriver for a Magic Mouse (measured on the owner's
 // MacBook, macOS 27: the sender's own class never names the device). Momentum events have no sender.
 BOOL FromTrackpad(NSEvent *event) {
-  if (gDevTrackpad >= 0) return gDevTrackpad;
   static auto copyHIDEvent = (CFTypeRef (*)(CGEventRef))dlsym(RTLD_DEFAULT, "CGEventCopyIOHIDEvent");
   static auto senderOf = (uint64_t (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "IOHIDEventGetSenderID");
   CGEventRef cg = event.CGEvent;
@@ -2452,7 +2312,6 @@ bool CommandScrollZooms(NSEvent *event, bool trackpad) {
     // Two fingers down is a trackpad too (a Magic Mouse scrolls with one), when AppKit reports touches.
     BOOL fingers = (event.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) && touching >= 2 && event.timestamp - touchedAt < 0.5;
     BOOL trackpad = event.phase != NSEventPhaseNone && (fingers || FromTrackpad(event));
-    if (gDevTrackpad >= 0) gDevZoomMiss = @"not a zoom (a trackpad gesture, or no ⌘)";
     if (!CommandScrollZooms(event, trackpad)) return event;
     NSWindow *window = event.window;
     NSPoint point = event.locationInWindow;
@@ -2470,88 +2329,16 @@ bool CommandScrollZooms(NSEvent *event, bool trackpad) {
     NSView *hit = content ? [content hitTest:[content.superview convertPoint:point fromView:nil]] : nil;
     while (hit && ![hit isKindOfClass:NNCoreWebView.class]) hit = hit.superview;
     NNCoreWebView *view = (NNCoreWebView *)hit;
-    if (gDevTrackpad >= 0 && (!view || !view->_tab))
-      gDevZoomMiss = [NSString stringWithFormat:@"not over a page: window %ld %@, hit %@", (long)window.windowNumber,
-                                                NSStringFromPoint(point), [content hitTest:[content.superview convertPoint:point fromView:nil]]];
     // Over the sidebar, the toolbar or another window: not a page's to zoom.
     if (!view || !view->_tab) return event;
     if (event.phase == NSEventPhaseBegan) accumulated = 0;
     accumulated += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 30;
-    gZoomScrolls++;
     if (fabs(accumulated) >= 30) {
       [view zoomStep:accumulated > 0 ? 1 : -1];
       accumulated = 0;
     }
     return nil;
   }];
-}
-
-// DEV: ⌘-scroll events over the visible page through the app's event dispatch, as packages/cefPatches's.
-// Each step is {phase: "wheel" | "mayBegin" | "began" | "changed" | "ended" | "momentum", dy, trackpad}; the result
-// says, per step, whether the scroll zoomed the page instead of scrolling it.
-+ (NSArray<NSNumber *> *)devScrollZoom:(NSArray<NSDictionary<NSString *, id> *> *)steps browser:(int)browserId {
-  NNCoreWebView *view = nil;
-  // The page asked for (a run has several windows: the last visible view needn't be the check's).
-  for (NNCoreWebView *v in LiveViews())
-    if (v.window.isVisible && !v.isHiddenOrHasHiddenAncestor && v->_tab && v->_visible &&
-        (!browserId || nncore_host::BrowserId(v->_tab) == browserId))
-      view = v;
-  if (!view) return @[];
-  NSWindow *window = view.window;
-  // A point of the page no app overlay covers (a toast, a bar, a prompt left from before): the first of a grid over
-  // the page whose hit test lands in it.
-  const NSRect b = view.bounds;
-  NSView *content = window.contentView;
-  NSPoint inWindow = [view convertPoint:NSMakePoint(NSMidX(b), NSMidY(b)) toView:nil];
-  BOOL uncovered = NO;
-  for (int i = 1; i < 8; i++)
-    for (int j = 1; j < 8; j++) {
-      const NSPoint candidate = [view convertPoint:NSMakePoint(NSMinX(b) + NSWidth(b) * j / 8, NSMinY(b) + NSHeight(b) * i / 8) toView:nil];
-      NSView *hit = [content hitTest:[content.superview convertPoint:candidate fromView:nil]];
-      while (hit && hit != view) hit = hit.superview;
-      if (hit) {
-        inWindow = candidate;
-        uncovered = YES;
-        i = j = 8;
-      }
-    }
-  if (!uncovered)
-    NSLog(@"[scroll-zoom] the page is covered everywhere: %@ over its centre",
-          [content hitTest:[content.superview convertPoint:inWindow fromView:nil]]);
-  NSPoint screen = [window convertPointToScreen:inWindow];
-  static auto setWindowLocation = (void (*)(CGEventRef, CGPoint))dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
-  NSMutableArray *zoomed = [NSMutableArray array];
-  for (NSDictionary *step in steps) {
-    NSString *phase = step[@"phase"];
-    BOOL wheel = [phase isEqualToString:@"wheel"];
-    int32_t dy = (int32_t)[step[@"dy"] intValue];
-    CGEventRef cg = CGEventCreateScrollWheelEvent2(NULL, wheel ? kCGScrollEventUnitLine : kCGScrollEventUnitPixel, 1, dy, 0, 0);
-    CGEventSetFlags(cg, kCGEventFlagMaskCommand);
-    CGEventSetIntegerValueField(cg, kCGScrollWheelEventIsContinuous, !wheel);
-    if (!wheel) CGEventSetDoubleValueField(cg, kCGScrollWheelEventFixedPtDeltaAxis1, dy);
-    if ([phase isEqualToString:@"momentum"]) CGEventSetIntegerValueField(cg, kCGScrollWheelEventMomentumPhase, kCGMomentumScrollPhaseContinue);
-    else if (!wheel)
-      CGEventSetIntegerValueField(cg, kCGScrollWheelEventScrollPhase,
-                                  [phase isEqualToString:@"mayBegin"] ? kCGScrollPhaseMayBegin
-                                  : [phase isEqualToString:@"began"]  ? kCGScrollPhaseBegan
-                                  : [phase isEqualToString:@"ended"]  ? kCGScrollPhaseEnded
-                                                                      : kCGScrollPhaseChanged);
-    CGEventSetLocation(cg, CGPointMake(screen.x, NSHeight(NSScreen.screens.firstObject.frame) - screen.y));
-    CGEventSetIntegerValueField(cg, (CGEventField)51, window.windowNumber);
-    if (setWindowLocation) setWindowLocation(cg, CGPointMake(inWindow.x, NSHeight(window.frame) - inWindow.y));
-    NSEvent *event = [NSEvent eventWithCGEvent:cg];
-    CFRelease(cg);
-    gDevTrackpad = [step[@"trackpad"] boolValue];
-    NSUInteger before = gZoomScrolls;
-    gDevZoomMiss = nil;
-    [NSApp sendEvent:event];
-    gDevTrackpad = -1;
-    [zoomed addObject:@(gZoomScrolls > before)];
-    // A wheel step should always zoom: say why one didn't (the acceptance run quotes it).
-    if (wheel && gZoomScrolls == before)
-      NSLog(@"[scroll-zoom] a ⌘-wheel step didn't zoom: %@", gDevZoomMiss ?: @"the zoom monitor never saw it");
-  }
-  return zoomed;
 }
 
 @end

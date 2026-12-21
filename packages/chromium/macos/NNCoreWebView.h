@@ -36,32 +36,19 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)prepareTransfer:(NSString *)transferKey;
 // The app's tab of `transferKey` is gone: its parked page closes.
 + (void)releaseTransfer:(NSString *)transferKey;
-// Tests: the last events a tab's view sent, and the window it shows in.
 // The engine the page menu's "Search <engine> for …" names.
 + (void)setSearchEngineName:(NSString *)name;
 // ⌘-scroll zooms the page under the pointer (a mouse wheel or Magic Mouse; a trackpad pinches), as packages/cefPatches.
 + (void)installScrollZoom;
-// DEV: see packages/cefPatches's devScrollZoom; over the page of `browserId` (0: the last visible one).
-+ (NSArray<NSNumber *> *)devScrollZoom:(NSArray<NSDictionary<NSString *, id> *> *)steps
-                               browser:(int)browserId NS_SWIFT_NAME(devScrollZoom(_:browserId:));
 // Pages' getDisplayMedia goes to the app's source picker (onDisplayMediaRequest), as on CEF.
 + (void)setDisplayMediaPicker:(BOOL)enabled;
 // The app's autoPictureInPicture setting, for Chrome's own automatic PiP (a call's document PiP on a tab switch).
 + (void)setAutoPictureInPictureEnabled:(BOOL)enabled NS_SWIFT_NAME(setAutoPictureInPictureEnabled(_:));
 // Every Boost that's on (+[NNCoreEngine setBoosts:]); engines without Boosts ignore it.
 + (void)setBoosts:(NSArray<NSDictionary<NSString *, id> *> *)boosts NS_SWIFT_NAME(setBoosts(_:));
-+ (NSArray<NSDictionary<NSString *, id> *> *)devEventsForBrowser:(int)browserId NS_SWIFT_NAME(devEvents(browserId:));
-+ (NSInteger)devWindowNumberForBrowser:(int)browserId NS_SWIFT_NAME(devWindowNumber(browserId:));
-// Tests: Chrome's picture-in-picture windows (styled or floating) and a test action on the newest styled one
-// (NNCorePictureInPicture.mm).
-+ (NSArray<NSDictionary<NSString *, id> *> *)devPictureInPicture NS_SWIFT_NAME(devPictureInPicture());
-+ (NSString *)devPictureInPictureAction:(NSString *)action NS_SWIFT_NAME(devPictureInPictureAction(_:));
-// Tests: the page takes focus as a click in a key window gives it (devFocusPageOfBrowser: in NNCoreWebView.mm).
-+ (BOOL)devFocusPageOfBrowser:(int)browserId NS_SWIFT_NAME(devFocusPage(browserId:));
 
 - (void)loadURL:(NSString *)url;
 - (void)loadURL:(NSString *)url userInitiated:(BOOL)userInitiated NS_SWIFT_NAME(loadURL(_:userInitiated:));
-- (void)loadOpenedURL:(NSInteger)openedId url:(NSString *)url NS_SWIFT_NAME(loadOpenedURL(_:url:));
 - (void)goBack;
 - (void)goForward;
 - (void)goToHistoryOffset:(NSInteger)offset;
@@ -106,7 +93,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resolvePasswordPrompt:(NSString *)action username:(nullable NSString *)username password:(nullable NSString *)password
     NS_SWIFT_NAME(resolvePasswordPrompt(_:username:password:));
 - (void)resolveAutofillPrompt:(NSInteger)promptId action:(NSString *)action NS_SWIFT_NAME(resolveAutofillPrompt(_:action:));
-- (void)setTabStripIndex:(NSInteger)index pinned:(BOOL)pinned NS_SWIFT_NAME(setTabStrip(index:pinned:));
 - (nullable NSString *)executeExtensionAction:(NSString *)extensionId NS_SWIFT_NAME(executeExtensionAction(_:));
 
 - (void)resolveDisplayMedia:(NSString *)requestId sourceId:(nullable NSString *)sourceId

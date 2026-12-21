@@ -1,7 +1,6 @@
-// NNChromeWindowHost on NNCore: the class packages/desktop's ChromeWindows looks up by name. Each app window is
-// one NNCoreWindow (a Views-backed NSWindow, so Chrome's bubbles and dialogs attach to it) holding a Chrome
-// Browser per profile shown in it. Paging between profiles is a change of the active profile, never a window
-// swap, so swappedHandler never fires here.
+// NNChromeWindowHost on NNCore: each app window is one NNCoreWindow (a Views-backed NSWindow, so Chrome's bubbles and
+// dialogs attach to it) holding a Chrome Browser per profile shown in it. Paging between profiles is a change of the
+// active profile, never a window swap.
 #import "NNChromeWindow.h"
 #import "NNCoreInternal.h"
 #import "NNCoreWebView.h"
@@ -11,12 +10,9 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-#include <initializer_list>
-
 namespace {
 
 BOOL (^gShouldClose)(NSWindow *);
-void (^gSwapped)(NSWindow *, NSWindow *);
 
 NSMapTable<NSWindow *, NNCoreWindowController *> *Controllers() {
   static NSMapTable *controllers = [NSMapTable weakToStrongObjectsMapTable];
@@ -42,139 +38,6 @@ constexpr CGFloat kTrafficLightInsetX = 18;
 constexpr CGFloat kTrafficLightTop = 20;
 const void *kInsetLightsKey = &kInsetLightsKey;
 const void *kLightsCenterKey = &kLightsCenterKey;
-
-// MARK: Test hook: every change to the traffic lights (BAY_TRAFFIC_LIGHTS_LOG=<file>, test instances only)
-
-// One line per frame, visibility or alpha change of a window's buttons or the title bar views holding them, per style
-// mask change and per AppKit layout pass of the buttons ("layout"), each with the close button's top-left from the
-// window's top-left right then and the caller. Tab operations may lay the buttons out but must never move, hide or fade
-// them (acceptance: traffic-lights-steady).
-const void *kLoggedKey = &kLoggedKey;
-NSFileHandle *gLightsLog;
-
-// "close=(x,y) mini=(x,y) zoom=(x,y) hidden=0 alpha=1.00": each button's top-left from the window's top-left.
-NSString *LightsState(NSWindow *window) {
-  NSMutableString *state = [NSMutableString string];
-  BOOL hidden = NO;
-  CGFloat alpha = 1;
-  for (NSWindowButton kind : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
-    NSButton *button = [window standardWindowButton:kind];
-    if (!button) return @"no buttons";
-    const NSRect r = [button convertRect:button.bounds toView:nil];
-    [state appendFormat:@"%@=(%.1f,%.1f) ", kind == NSWindowCloseButton ? @"close" : kind == NSWindowZoomButton ? @"zoom" : @"mini",
-                        NSMinX(r), NSHeight(window.frame) - NSMaxY(r)];
-    hidden |= button.hiddenOrHasHiddenAncestor;
-    CGFloat opacity = 1;  // As drawn: a title bar view above the button can fade it too.
-    for (NSView *view = button; view && view != window.contentView.superview; view = view.superview) opacity *= view.alphaValue;
-    alpha = MIN(alpha, opacity);
-  }
-  [state appendFormat:@"hidden=%d alpha=%.2f", hidden, alpha];
-  return state;
-}
-
-void LogLights(NSWindow *window, NSString *what) {
-  if (!gLightsLog || !window) return;
-  NSArray<NSString *> *stack = NSThread.callStackSymbols;
-  NSMutableArray<NSString *> *callers = [NSMutableArray array];
-  for (NSUInteger i = 2; i < stack.count && callers.count < 8; i++) {
-    NSString *frame = stack[i];
-    const NSRange at = [frame rangeOfString:@"0x"];
-    NSString *symbol = at.location == NSNotFound ? frame : [frame substringFromIndex:at.location];
-    const NSRange space = [symbol rangeOfString:@" "];
-    [callers addObject:space.location == NSNotFound ? symbol : [symbol substringFromIndex:space.location + 1]];
-  }
-  NSString *line = [NSString stringWithFormat:@"%.3f window=%ld %@ -> %@ | %@\n", NSProcessInfo.processInfo.systemUptime,
-                                              (long)window.windowNumber, what, LightsState(window),
-                                              [callers componentsJoinedByString:@" < "]];
-  // A failed write ends the log; it never throws into AppKit's layout.
-  if (![gLightsLog writeData:[line dataUsingEncoding:NSUTF8StringEncoding] error:nil]) gLightsLog = nil;
-}
-
-void Swizzle(Class cls, SEL sel, id (^make)(IMP original)) {
-  Method method = class_getInstanceMethod(cls, sel);
-  IMP original = method_getImplementation(method);
-  method_setImplementation(method, imp_implementationWithBlock(make(original)));
-}
-
-void InstallTrafficLightsLog() {
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    NSString *path = NSProcessInfo.processInfo.environment[@"BAY_TRAFFIC_LIGHTS_LOG"];
-    if (!path.length) return;
-    [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
-    gLightsLog = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!gLightsLog || ![gLightsLog seekToEndReturningOffset:nil error:nil]) {
-      gLightsLog = nil;
-      return;
-    }
-    auto logged = ^NSWindow *(NSView *view) { return objc_getAssociatedObject(view, kLoggedKey) ? view.window : nil; };
-    Swizzle(NSView.class, @selector(setFrameOrigin:), ^id(IMP original) {
-      return ^(NSView *self, NSPoint origin) {
-        const NSRect before = self.frame;
-        ((void (*)(id, SEL, NSPoint))original)(self, @selector(setFrameOrigin:), origin);
-        if (NSWindow *window = logged(self); window && !NSEqualRects(before, self.frame))
-          LogLights(window, [NSString stringWithFormat:@"%@ setFrameOrigin %@", self.className, NSStringFromPoint(origin)]);
-      };
-    });
-    Swizzle(NSView.class, @selector(setFrameSize:), ^id(IMP original) {
-      return ^(NSView *self, NSSize size) {
-        const NSRect before = self.frame;
-        ((void (*)(id, SEL, NSSize))original)(self, @selector(setFrameSize:), size);
-        if (NSWindow *window = logged(self); window && !NSEqualRects(before, self.frame))
-          LogLights(window, [NSString stringWithFormat:@"%@ setFrameSize %@", self.className, NSStringFromSize(size)]);
-      };
-    });
-    Swizzle(NSView.class, @selector(setFrame:), ^id(IMP original) {
-      return ^(NSView *self, NSRect frame) {
-        const NSRect before = self.frame;
-        ((void (*)(id, SEL, NSRect))original)(self, @selector(setFrame:), frame);
-        if (NSWindow *window = logged(self); window && !NSEqualRects(before, self.frame))
-          LogLights(window, [NSString stringWithFormat:@"%@ setFrame %@", self.className, NSStringFromRect(frame)]);
-      };
-    });
-    Swizzle(NSView.class, @selector(setHidden:), ^id(IMP original) {
-      return ^(NSView *self, BOOL hidden) {
-        const BOOL before = self.hidden;
-        ((void (*)(id, SEL, BOOL))original)(self, @selector(setHidden:), hidden);
-        if (NSWindow *window = logged(self); window && before != hidden)
-          LogLights(window, [NSString stringWithFormat:@"%@ setHidden %d", self.className, hidden]);
-      };
-    });
-    Swizzle(NSView.class, @selector(setAlphaValue:), ^id(IMP original) {
-      return ^(NSView *self, CGFloat alpha) {
-        const CGFloat before = self.alphaValue;
-        ((void (*)(id, SEL, CGFloat))original)(self, @selector(setAlphaValue:), alpha);
-        if (NSWindow *window = logged(self); window && before != alpha)
-          LogLights(window, [NSString stringWithFormat:@"%@ setAlphaValue %.2f", self.className, alpha]);
-      };
-    });
-    const SEL layout = NSSelectorFromString(@"_updateButtonPositions");
-    if (Class themeFrame = NSClassFromString(@"NSThemeFrame"); class_getInstanceMethod(themeFrame, layout))
-      Swizzle(themeFrame, layout, ^id(IMP original) {
-        return ^(NSView *self) {
-          ((void (*)(id, SEL))original)(self, layout);
-          if (objc_getAssociatedObject(self.window, kLoggedKey)) LogLights(self.window, @"layout");
-        };
-      });
-    Swizzle(NSWindow.class, @selector(setStyleMask:), ^id(IMP original) {
-      return ^(NSWindow *self, NSWindowStyleMask mask) {
-        const NSWindowStyleMask before = self.styleMask;
-        ((void (*)(id, SEL, NSWindowStyleMask))original)(self, @selector(setStyleMask:), mask);
-        if (objc_getAssociatedObject(self, kLoggedKey) && before != mask)
-          LogLights(self, [NSString stringWithFormat:@"setStyleMask %#llx -> %#llx", (unsigned long long)before, (unsigned long long)mask]);
-      };
-    });
-  });
-}
-
-// Logs the window's buttons and the title bar views above them (each layout pass may replace none of them).
-void LogTrafficLightsOf(NSWindow *window) {
-  if (!gLightsLog || !window) return;
-  objc_setAssociatedObject(window, kLoggedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  for (NSWindowButton kind : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton})
-    for (NSView *view = [window standardWindowButton:kind]; view && view != window.contentView.superview; view = view.superview)
-      objc_setAssociatedObject(view, kLoggedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
 
 // AppKit lays the title bar out again on every title change (a tab switch or close renames the window), style, key or
 // size change, and each pass puts the buttons where the frame view's -_closeButtonOrigin says (minimise and zoom
@@ -216,11 +79,9 @@ void InsetTrafficLights(NSWindow *window) {
   objc_setAssociatedObject(window, kInsetLightsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   InstallTrafficLightsOrigin(object_getClass(window.contentView.superview));
   RetileTrafficLights(window);
-  LogTrafficLightsOf(window);
 }
 
 void ConfigureWindow(NSWindow *window) {
-  InstallTrafficLightsLog();
   // AppKit keeps the content rect through a style change: going full-size content, the window would lose its title
   // bar's height (32 pt, so app windows opened 32 pt shorter than CEF's). It keeps the frame Chrome made instead.
   const NSRect frame = window.frame;
@@ -281,33 +142,6 @@ BOOL IsWindowFullScreen(NSWindow *window) {
   return window && ((window.styleMask & NSWindowStyleMaskFullScreen) || objc_getAssociatedObject(window, kActedFullScreenKey));
 }
 
-// Test instances: macOS's occlusion state for a window, acted out ("fakeOcclusion:<visible|occluded|off>"), so a run
-// doesn't depend on what covers the window on the owner's screen. The change goes out as macOS sends it.
-const void *kActedOcclusionKey = &kActedOcclusionKey;
-
-void ActOcclusion(NSWindow *window, NSNumber *visible) {
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    Method m = class_getInstanceMethod(NSWindow.class, @selector(occlusionState));
-    auto original = (NSWindowOcclusionState(*)(id, SEL))method_getImplementation(m);
-    method_setImplementation(m, imp_implementationWithBlock(^NSWindowOcclusionState(NSWindow *w) {
-      NSNumber *acted = objc_getAssociatedObject(w, kActedOcclusionKey);
-      return acted ? (acted.boolValue ? NSWindowOcclusionStateVisible : 0) : original(w, @selector(occlusionState));
-    }));
-  });
-  objc_setAssociatedObject(window, kActedOcclusionKey, visible, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  if (getenv("BAY_TRACE_VISIBILITY")) NSLog(@"[nncore-vis] window %ld acted occlusion %@", (long)window.windowNumber, visible ?: @"off");
-  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:window];
-}
-
-// What a real transition does to occlusion, for acted ones ("fakeFullScreenOcclusionMs:<ms>", -1 off): the Space
-// animation occludes the window as it starts, and macOS reports it visible again <ms> after the did-enter or did-exit
-// notification (a negative gap: before it).
-NSTimeInterval gActedOcclusionGap = NAN;
-// The acted transition whose "visible again" is still to come: a transition started before it arrives takes it over,
-// as macOS reports the window visible after the last one.
-const void *kActedOcclusionTurnKey = &kActedOcclusionTurnKey;
-
 // The window's full screen acted out (a test instance): what -toggleFullScreen: does, without the Space.
 void ActWindowFullScreen(NNCoreWindow *coreWindow, BOOL enter, NSTimeInterval seconds) {
   NSWindow *window = coreWindow.window;
@@ -326,16 +160,6 @@ void ActWindowFullScreen(NNCoreWindow *coreWindow, BOOL enter, NSTimeInterval se
   [center postNotificationName:enter ? NSWindowWillEnterFullScreenNotification : NSWindowWillExitFullScreenNotification object:window];
   if (enter) set(YES);
   objc_setAssociatedObject(window, kActingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  const NSTimeInterval gap = gActedOcclusionGap;
-  if (!isnan(gap)) {
-    NSObject *turn = [NSObject new];
-    objc_setAssociatedObject(window, kActedOcclusionTurnKey, turn, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ActOcclusion(window, @NO);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0, seconds + gap) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      NSWindow *w = weakWindow;
-      if (w && objc_getAssociatedObject(w, kActedOcclusionTurnKey) == turn) ActOcclusion(w, @YES);
-    });
-  }
   void (^finish)(void) = ^{
     NSWindow *w = weakWindow;
     if (!w) return;
@@ -348,7 +172,7 @@ void ActWindowFullScreen(NNCoreWindow *coreWindow, BOOL enter, NSTimeInterval se
   else finish();
 }
 
-// The acted transition's length (seconds) for page full screen; the dev action "fakeFullScreenMs:<ms>" sets it.
+// The acted transition's length (seconds) for page full screen.
 NSTimeInterval gActedTransition = NSProcessInfo.processInfo.environment[@"BAY_FAKE_FULLSCREEN_MS"].doubleValue / 1000;
 
 void ToggleWindowFullScreen(NNCoreWindow *coreWindow) {
@@ -421,15 +245,15 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   for (id observer in _observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 
-// A test instance's reading of occlusion is acted out: always visible, or what the run acts.
+// A test instance's reading of occlusion is acted out as always visible unless BAY_ALLOW_OCCLUSION is set.
 - (BOOL)occlusionActed {
-  return nncore_host::Background() && (!getenv("BAY_ALLOW_OCCLUSION") || objc_getAssociatedObject(_coreWindow.window, kActedOcclusionKey));
+  return nncore_host::Background() && !getenv("BAY_ALLOW_OCCLUSION");
 }
 
 - (BOOL)windowVisible {
   NSWindow *window = _coreWindow.window;
   if (!window) return NO;
-  if ([self occlusionActed] && !objc_getAssociatedObject(window, kActedOcclusionKey)) return YES;
+  if ([self occlusionActed]) return YES;
   return (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 
@@ -525,21 +349,6 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   } else if (!page) {
     _entered = NO;
   }
-}
-
-- (NSDictionary *)state {
-  NSWindow *window = _coreWindow.window;
-  NNCoreTab *tab = _tab;
-  return @{
-    @"page" : tab ? @(nncore_host::BrowserId(tab)) : NSNull.null,
-    @"entered" : @(_entered),
-    @"asked" : @(_asked),
-    @"transitioning" : @(_transitioning),
-    @"ours" : @(_ours),
-    @"settling" : @(_settling),
-    @"seen" : @(_seen),
-    @"fullScreen" : @(IsWindowFullScreen(window)),
-  };
 }
 
 @end
@@ -1119,14 +928,6 @@ NSView *NNWindowRootView(NSWindow *window) {
   RetileTrafficLights(window);
 }
 
-+ (void)setSwappedHandler:(void (^)(NSWindow *, NSWindow *))handler {
-  gSwapped = [handler copy];
-}
-
-+ (void (^)(NSWindow *, NSWindow *))swappedHandler {
-  return gSwapped;
-}
-
 + (NSNumber *)focusedPageEditableInWindow:(NSWindow *)window {
   NNCoreWindowController *controller = [NNCoreWindowController forNSWindow:window];
   NSResponder *focused = window.firstResponder;
@@ -1181,434 +982,6 @@ NSView *NNWindowRootView(NSWindow *window) {
   NNCoreWindowController *controller = [NNCoreWindowController forNSWindow:window];
   [controller.root removeFromSuperview];
   controller.root = nil;
-}
-
-@end
-
-// MARK: - DEV input (the same actions as packages/cefPatches's NNChromeWindow.mm, for the shared test scripts)
-
-namespace {
-
-NSString *Describe(NSView *view) {
-  if (view && ![view isKindOfClass:NSView.class]) return NSStringFromClass([(id)view class]);
-  NSMutableArray *chain = [NSMutableArray array];
-  for (NSView *v = view; v && chain.count < 6; v = v.superview) [chain addObject:NSStringFromClass(v.class)];
-  return [chain componentsJoinedByString:@" < "];
-}
-
-NSPoint WindowPoint(NSWindow *window, NSString *spec) {
-  NSArray<NSString *> *n = [spec componentsSeparatedByString:@","];
-  if (n.count < 2) return NSMakePoint(-1, -1);
-  CGFloat height = window.contentView.superview.bounds.size.height;
-  return NSMakePoint(n[0].doubleValue, height - n[1].doubleValue);
-}
-
-NSEvent *Mouse(NSWindow *window, NSEventType type, NSPoint at) {
-  return [NSEvent mouseEventWithType:type location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
-                        windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
-}
-
-NSEvent *Key(NSWindow *window, NSEventType type, NSEventModifierFlags flags, NSString *chars, unsigned short code) {
-  return [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
-                      windowNumber:window.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
-                         isARepeat:NO keyCode:code];
-}
-
-}
-
-@implementation NNChromeWindowHost (Dev)
-
-// "lights": the close button's frame in window coordinates (x,y,w,h, bottom-left origin).
-+ (NSString *)devAction:(NSString *)action window:(NSWindow *)window {
-  if (!window) return nil;
-  // "fakeFullScreen:<1|0>[:<ms>]" (test instances): the window enters or leaves macOS full screen as the green button
-  // would, acted out; with a duration the transition ends that much later. "fakeFullScreenMs:<ms>": the length of the
-  // acted transitions page full screen starts. "fullScreen": the window's full screen and its page full screen, as JSON.
-  // "fakeOcclusion:<visible|occluded|off>": macOS's occlusion state for the window; "fakeFullScreenOcclusionMs:<ms>"
-  // (-1 off): acted transitions occlude the window as a real one does, visible again <ms> after it ends.
-  if ([action hasPrefix:@"fakeFullScreenMs:"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    gActedTransition = MAX(0, [action substringFromIndex:17].doubleValue / 1000);
-    return [NSString stringWithFormat:@"%.0f", gActedTransition * 1000];
-  }
-  if ([action hasPrefix:@"fakeFullScreenOcclusionMs:"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    const double ms = [action substringFromIndex:26].doubleValue;
-    gActedOcclusionGap = ms == -1 ? NAN : ms / 1000;
-    return [NSString stringWithFormat:@"%.0f", ms];
-  }
-  // "fakeAppActive:<1|0>" (test instances): the app reads as active or not, as when the user comes back or goes to
-  // another app; the key window follows.
-  if ([action hasPrefix:@"fakeAppActive:"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    nncore_host::SetAppActive([[action substringFromIndex:14] isEqualToString:@"1"]);
-    return @(NSApp.isActive).stringValue;
-  }
-  if ([action hasPrefix:@"fakeOcclusion:"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    NSString *to = [action substringFromIndex:14];
-    ActOcclusion(window, [to isEqualToString:@"off"] ? nil : @([to isEqualToString:@"visible"]));
-    return @((window.occlusionState & NSWindowOcclusionStateVisible) != 0).stringValue;
-  }
-  if ([action hasPrefix:@"fakeFullScreen:"] || [action isEqualToString:@"fullScreen"]) {
-    NNCoreWindow *coreWindow = [NNCoreWindowController forNSWindow:window].coreWindow;
-    if (!coreWindow) return @"not an NNCore window";
-    NSArray<NSString *> *parts = [action componentsSeparatedByString:@":"];
-    if (parts.count > 1) {
-      if (!nncore_host::Background()) return @"test instances only";
-      const BOOL enter = [parts[1] isEqualToString:@"1"];
-      if (enter != IsWindowFullScreen(window)) ActWindowFullScreen(coreWindow, enter, parts.count > 2 ? parts[2].doubleValue / 1000 : 0);
-    }
-    NSMutableDictionary *state = [@{
-      @"fullScreen" : @(IsWindowFullScreen(window)),
-      @"styleMask" : @((window.styleMask & NSWindowStyleMaskFullScreen) != 0),
-      @"acted" : @(objc_getAssociatedObject(window, kActedFullScreenKey) != nil),
-      @"chromeCounts" : @([coreWindow respondsToSelector:@selector(actedFullScreen)] && coreWindow.actedFullScreen),
-    } mutableCopy];
-    if (NNWindowFullScreen *page = [NNWindowFullScreen ofWindow:coreWindow create:NO]) state[@"pageFullScreen"] = [page state];
-    NSData *json = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
-    return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"{}";
-  }
-  NSView *frameView = window.contentView.superview;
-  // The window's child windows (Chrome's dropdowns, bubbles and menus attach as children): [{class, frame, visible}].
-  if ([action isEqualToString:@"children"]) {
-    NSMutableArray *children = [NSMutableArray array];
-    for (NSWindow *child in window.childWindows)
-      [children addObject:@{@"class" : NSStringFromClass(child.class), @"frame" : NSStringFromRect(child.frame),
-                            @"visible" : @(child.visible), @"title" : child.title ?: @""}];
-    NSData *json = [NSJSONSerialization dataWithJSONObject:children options:0 error:nil];
-    return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"[]";
-  }
-  if ([action hasPrefix:@"hit:"]) {
-    NSPoint p = WindowPoint(window, [action substringFromIndex:4]);
-    return Describe([frameView hitTest:p]);
-  }
-  // Window drags started since the last call, with who started them: a drag from the tab strip must not move the
-  // window. The first call starts recording (AppKit's two entry points to a window drag).
-  if ([action isEqualToString:@"windowDrags"]) {
-    static NSMutableArray<NSString *> *drags;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      drags = [NSMutableArray array];
-      for (NSString *name in @[ @"performWindowDragWithEvent:", @"performWindowDragWithEvent:completionHandler:" ]) {
-        Method m = class_getInstanceMethod(NSWindow.class, NSSelectorFromString(name));
-        if (!m) continue;
-        IMP original = method_getImplementation(m);
-        bool handler = [name hasSuffix:@"Handler:"];
-        method_setImplementation(m, handler ? imp_implementationWithBlock(^(NSWindow *w, NSEvent *e, id done) {
-          [drags addObject:[[NSThread callStackSymbols] componentsJoinedByString:@"\n"]];
-          ((void (*)(id, SEL, NSEvent *, id))original)(w, NSSelectorFromString(name), e, done);
-        }) : imp_implementationWithBlock(^(NSWindow *w, NSEvent *e) {
-          [drags addObject:[[NSThread callStackSymbols] componentsJoinedByString:@"\n"]];
-          ((void (*)(id, SEL, NSEvent *))original)(w, NSSelectorFromString(name), e);
-        }));
-      }
-    });
-    NSString *out = [NSString stringWithFormat:@"%lu\n%@", (unsigned long)drags.count, [drags componentsJoinedByString:@"\n---\n"]];
-    [drags removeAllObjects];
-    return out;
-  }
-  // "responderChanges" (test instances): first-responder changes since the last call, each with its caller's stack
-  // (who took a field's focus). The first call starts recording.
-  if ([action isEqualToString:@"responderChanges"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    static NSMutableArray<NSString *> *changes;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      changes = [NSMutableArray array];
-      SEL sel = @selector(makeFirstResponder:);
-      Method m = class_getInstanceMethod(NSWindow.class, sel);
-      IMP original = method_getImplementation(m);
-      method_setImplementation(m, imp_implementationWithBlock(^BOOL(NSWindow *w, NSResponder *r) {
-        [changes addObject:[NSString stringWithFormat:@"-> %@\n%@", Describe((NSView *)r),
-                                                       [[NSThread callStackSymbols] componentsJoinedByString:@"\n"]]];
-        return ((BOOL(*)(id, SEL, NSResponder *))original)(w, sel, r);
-      }));
-    });
-    NSString *out = [NSString stringWithFormat:@"%lu\n%@", (unsigned long)changes.count, [changes componentsJoinedByString:@"\n---\n"]];
-    [changes removeAllObjects];
-    return out;
-  }
-  // "fakeActiveClicks" (test instances): text views and pages take a click in the key window, as in an active app. A
-  // background instance's app is never really active, so AppKit keeps each first click to itself (the caret doesn't
-  // move on unselected text, a click on the page doesn't focus it).
-  if ([action isEqualToString:@"fakeActiveClicks"]) {
-    if (!nncore_host::Background()) return @"test instances only";
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      NSMutableSet<Class> *classes = [NSMutableSet setWithObject:NSTextView.class];
-      if (Class page = NSClassFromString(@"RenderWidgetHostViewCocoa")) [classes addObject:page];
-      for (Class cls in classes) {
-        SEL sel = @selector(acceptsFirstMouse:);
-        Method m = class_getInstanceMethod(cls, sel);
-        IMP original = method_getImplementation(m);
-        IMP takes = imp_implementationWithBlock(^BOOL(NSView *v, NSEvent *e) {
-          return v.window.isKeyWindow || ((BOOL(*)(id, SEL, NSEvent *))original)(v, sel, e);
-        });
-        // Its own method (a subclass may only inherit NSView's).
-        if (!class_addMethod(cls, sel, takes, method_getTypeEncoding(m))) method_setImplementation(m, takes);
-      }
-    });
-    return @"1";
-  }
-  if ([action hasPrefix:@"click:"]) {
-    NSString *spec = [action substringFromIndex:6];
-    bool right = [spec hasSuffix:@",right"];
-    NSPoint p = WindowPoint(window, spec);
-    NSView *target = [frameView hitTest:p];
-    NSString *hit = Describe(target);
-    bool page = [target isKindOfClass:NSClassFromString(@"RenderWidgetHostViewCocoa")];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (!page) {
-        [window sendEvent:Mouse(window, right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown, p)];
-        [window sendEvent:Mouse(window, right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp, p)];
-      } else if (right) {
-        [target rightMouseDown:Mouse(window, NSEventTypeRightMouseDown, p)];
-        [target rightMouseUp:Mouse(window, NSEventTypeRightMouseUp, p)];
-      } else {
-        [target mouseDown:Mouse(window, NSEventTypeLeftMouseDown, p)];
-        [target mouseUp:Mouse(window, NSEventTypeLeftMouseUp, p)];
-      }
-    });
-    return hit;
-  }
-  // "mouse:<down|up|dragged|moved>:<x>,<y>[,<clickCount>]": one left-button event posted to the app's queue, as the
-  // window server delivers one. A text field's mouse-down tracks the mouse until its mouse-up comes from the queue
-  // ("click:" sends both at once, which would leave it waiting), so a script sends the up when it means to.
-  if ([action hasPrefix:@"mouse:"]) {
-    NSArray<NSString *> *parts = [action componentsSeparatedByString:@":"];
-    if (parts.count < 3) return @"mouse:<down|up|dragged|moved>:<x>,<y>[,<clickCount>]";
-    NSDictionary<NSString *, NSNumber *> *types = @{
-      @"down" : @(NSEventTypeLeftMouseDown), @"up" : @(NSEventTypeLeftMouseUp),
-      @"dragged" : @(NSEventTypeLeftMouseDragged), @"moved" : @(NSEventTypeMouseMoved),
-    };
-    NSNumber *type = types[parts[1]];
-    if (!type) return @"unknown mouse event";
-    NSArray<NSString *> *n = [parts[2] componentsSeparatedByString:@","];
-    NSPoint p = WindowPoint(window, parts[2]);
-    const NSEventType t = (NSEventType)type.unsignedIntegerValue;
-    NSEvent *event = [NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
-                                    windowNumber:window.windowNumber context:nil eventNumber:0
-                                      clickCount:n.count > 2 ? n[2].integerValue : (t == NSEventTypeMouseMoved ? 0 : 1)
-                                        pressure:t == NSEventTypeLeftMouseUp || t == NSEventTypeMouseMoved ? 0 : 1];
-    [NSApp postEvent:event atStart:NO];
-    return Describe([frameView hitTest:p]);
-  }
-  if ([action hasPrefix:@"drag:"]) {
-    NSMutableArray<NSValue *> *points = [NSMutableArray array];
-    for (NSString *spec in [[action substringFromIndex:5] componentsSeparatedByString:@";"])
-      [points addObject:[NSValue valueWithPoint:WindowPoint(window, spec)]];
-    if (points.count < 2) return @"drag needs two points";
-    NSMutableArray<NSEvent *> *events = [NSMutableArray arrayWithObject:Mouse(window, NSEventTypeLeftMouseDown, points[0].pointValue)];
-    for (NSUInteger i = 1; i < points.count; i++) {
-      NSPoint a = points[i - 1].pointValue, b = points[i].pointValue;
-      for (int k = 1; k <= 12; k++)
-        [events addObject:Mouse(window, NSEventTypeLeftMouseDragged, NSMakePoint(a.x + (b.x - a.x) * k / 12, a.y + (b.y - a.y) * k / 12))];
-    }
-    [events addObject:Mouse(window, NSEventTypeLeftMouseUp, points.lastObject.pointValue)];
-    NSString *hit = Describe([frameView hitTest:points[0].pointValue]);
-    for (NSUInteger i = 0; i < events.count; i++)
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((i ? 150 + i * 16 : 0) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-        [window sendEvent:events[i]];
-      });
-    return [NSString stringWithFormat:@"%@ (%lu events)", hit, (unsigned long)events.count];
-  }
-  if ([action hasPrefix:@"type:"]) {
-    NSString *text = [action substringFromIndex:5];
-    for (NSUInteger i = 0; i < text.length; i++) {
-      NSString *c = [text substringWithRange:NSMakeRange(i, 1)];
-      [window.firstResponder keyDown:Key(window, NSEventTypeKeyDown, 0, c, 0)];
-      [window.firstResponder keyUp:Key(window, NSEventTypeKeyUp, 0, c, 0)];
-    }
-    return Describe((NSView *)window.firstResponder);
-  }
-  if ([action hasPrefix:@"keys:"]) {
-    NSArray<NSString *> *parts = [action componentsSeparatedByString:@":"];
-    if (parts.count < 3) return @"keys:<flags>:<characters>[:<keyCode>]";
-    NSEventModifierFlags flags = (NSEventModifierFlags)parts[1].longLongValue;
-    unsigned short code = parts.count > 3 ? (unsigned short)parts[3].intValue : 0;
-    NSEvent *down = Key(window, NSEventTypeKeyDown, flags, parts[2], code);
-    NSString *handler = @"none";
-    if ([window performKeyEquivalent:down]) handler = @"window";
-    else if ([NSApp.mainMenu performKeyEquivalent:down]) handler = @"mainMenu";
-    else {
-      [window.firstResponder keyDown:down];
-      handler = @"keyDown";
-    }
-    return [NSString stringWithFormat:@"%@ (first responder %@)", handler, Describe((NSView *)window.firstResponder)];
-  }
-  if ([action isEqualToString:@"ax"]) {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    __block void (^walk)(id, NSUInteger);
-    __block __weak void (^weakWalk)(id, NSUInteger);
-    weakWalk = walk = ^(id element, NSUInteger depth) {
-      if (lines.count > 400 || depth > 40) return;
-      NSString *role = [element respondsToSelector:@selector(accessibilityRole)] ? [element accessibilityRole] : @"?";
-      NSMutableArray *text = [NSMutableArray array];
-      for (NSString *key in @[ @"accessibilityTitle", @"accessibilityLabel", @"accessibilityValue" ]) {
-        SEL sel = NSSelectorFromString(key);
-        id value = [element respondsToSelector:sel] ? [element valueForKey:key] : nil;
-        if ([value isKindOfClass:NSString.class] && [value length]) [text addObject:value];
-      }
-      [lines addObject:[NSString stringWithFormat:@"%@%@%@", [@"" stringByPaddingToLength:depth withString:@" " startingAtIndex:0],
-                                                 role ?: @"", text.count ? [@": " stringByAppendingString:[text componentsJoinedByString:@" | "]] : @""]];
-      NSArray *children = [element respondsToSelector:@selector(accessibilityChildren)] ? [element accessibilityChildren] : nil;
-      for (id child in children) weakWalk(child, depth + 1);
-    };
-    walk(window, 0);
-    return [lines componentsJoinedByString:@"\n"];
-  }
-  if ([action isEqualToString:@"winfo"]) {
-    NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    info[@"frame"] = NSStringFromRect(window.frame);
-    info[@"contentView"] = [NSString stringWithFormat:@"%@ %@", window.contentView.className, NSStringFromRect(window.contentView.frame)];
-    info[@"frameView"] = [NSString stringWithFormat:@"%@ %@", window.contentView.superview.className, NSStringFromRect(window.contentView.superview.frame)];
-    info[@"root"] = NSStringFromRect([NNChromeWindowHost rootViewOfWindow:window].frame);
-    info[@"styleMask"] = @(window.styleMask);
-    info[@"opaque"] = @(window.opaque);
-    info[@"hasShadow"] = @(window.hasShadow);
-    info[@"alpha"] = @(window.alphaValue);
-    info[@"level"] = @(window.level);
-    info[@"background"] = window.backgroundColor.description ?: @"";
-    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
-    info[@"closeButton"] = close ? NSStringFromRect([close convertRect:close.bounds toView:nil]) : @"";
-    info[@"appearance"] = window.appearance.name ?: @"";
-    NSWindow *sheet = window.attachedSheet;
-    info[@"sheet"] = sheet ? [NSString stringWithFormat:@"%@ %@", sheet.className, NSStringFromRect(sheet.frame)] : @"";
-    if ([sheet.windowController respondsToSelector:@selector(window)] || sheet) {
-      NSMutableArray *texts = [NSMutableArray array];
-      NSMutableArray *stack = [NSMutableArray arrayWithObject:sheet.contentView ?: [NSView new]];
-      while (stack.count) {
-        NSView *v = stack.lastObject;
-        [stack removeLastObject];
-        if ([v isKindOfClass:NSTextField.class] && [(NSTextField *)v stringValue].length) [texts addObject:[(NSTextField *)v stringValue]];
-        if ([v isKindOfClass:NSButton.class] && [(NSButton *)v title].length) [texts addObject:[(NSButton *)v title]];
-        [stack addObjectsFromArray:v.subviews];
-      }
-      info[@"sheetText"] = texts;
-    }
-    NSMutableArray *effects = [NSMutableArray array];
-    NSMutableArray *walk = [NSMutableArray arrayWithObject:[NNChromeWindowHost rootViewOfWindow:window] ?: window.contentView];
-    while (walk.count) {
-      NSView *v = walk.lastObject;
-      [walk removeLastObject];
-      if ([v isKindOfClass:NSVisualEffectView.class]) {
-        NSVisualEffectView *e = (NSVisualEffectView *)v;
-        [effects addObject:[NSString stringWithFormat:@"material %ld blending %ld state %ld emphasized %d %@ hidden %d alpha %.2f",
-                                                      (long)e.material, (long)e.blendingMode, (long)e.state, e.emphasized,
-                                                      NSStringFromSize(e.frame.size), e.isHiddenOrHasHiddenAncestor, e.alphaValue]];
-      }
-      [walk addObjectsFromArray:v.subviews];
-    }
-    info[@"effects"] = effects;
-    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)window.windowNumber));
-    info[@"cgBounds"] = [list.firstObject objectForKey:(id)kCGWindowBounds] ?: @{};
-    NSData *json = [NSJSONSerialization dataWithJSONObject:info options:0 error:nil];
-    return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-  }
-  if ([action hasPrefix:@"ns:"]) {
-    if ([action hasSuffix:@"out"]) [window orderOut:nil];
-    else [window orderFront:nil];
-    return [NSString stringWithFormat:@"visible=%d", window.visible];
-  }
-  if ([action isEqualToString:@"performClose"]) {
-    dispatch_async(dispatch_get_main_queue(), ^{ [window performClose:nil]; });
-    return @"ok";
-  }
-  if ([action hasPrefix:@"style:"]) {
-    window.styleMask = (NSWindowStyleMask)[action substringFromIndex:6].longLongValue;
-    return @"ok";
-  }
-  if ([action hasPrefix:@"shadow:"]) {
-    window.hasShadow = [action hasSuffix:@"1"];
-    return @"ok";
-  }
-  if ([action hasPrefix:@"root:"]) {
-    [NNChromeWindowHost rootViewOfWindow:window].hidden = [action hasSuffix:@"hide"];
-    return @"ok";
-  }
-  if ([action hasPrefix:@"opaque:"]) {
-    window.opaque = [action hasSuffix:@"1"];
-    if (!window.opaque) window.backgroundColor = NSColor.clearColor;
-    return [NSString stringWithFormat:@"opaque=%d", window.opaque];
-  }
-  if ([action hasPrefix:@"ime:"]) {
-    NSArray<NSString *> *parts = [[action substringFromIndex:4] componentsSeparatedByString:@"|"];
-    id<NSTextInputClient> client = (id<NSTextInputClient>)window.firstResponder;
-    if (![(id)client conformsToProtocol:@protocol(NSTextInputClient)]) return @"first responder isn't a text input client";
-    [client setMarkedText:parts[0] selectedRange:NSMakeRange(parts[0].length, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
-    const BOOL marked = client.hasMarkedText;
-    const NSRange range = client.markedRange;
-    if (parts.count > 1) [client insertText:parts[1] replacementRange:NSMakeRange(NSNotFound, 0)];
-    return [NSString stringWithFormat:@"%@ marked=%d range=%@ after commit marked=%d", Describe((NSView *)client), marked,
-                                      NSStringFromRange(range), client.hasMarkedText];
-  }
-  if ([action isEqualToString:@"tabviews"]) {
-    NSMutableArray *out = [NSMutableArray array];
-    Class tabClass = NNCoreWebView.class;
-    NSMutableArray<NSView *> *queue = [NSMutableArray arrayWithObject:window.contentView];
-    while (queue.count) {
-      NSView *v = queue.lastObject;
-      [queue removeLastObject];
-      if ([v isKindOfClass:tabClass]) {
-        if (v.hiddenOrHasHiddenAncestor) continue;
-        NSMutableArray *subs = [NSMutableArray array];
-        for (NSView *sub in v.subviews)
-          [subs addObject:[NSString stringWithFormat:@"%@ %@%@", NSStringFromClass(sub.class), NSStringFromRect(sub.frame),
-                                                     sub.hidden ? @" hidden" : @""]];
-        [out addObject:@{@"frame" : NSStringFromRect(v.frame), @"subviews" : subs}];
-        continue;
-      }
-      [queue addObjectsFromArray:v.subviews];
-    }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
-    return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-  }
-  if ([action isEqualToString:@"responder"]) {
-    id r = window.firstResponder;
-    return [r isKindOfClass:NSView.class] ? Describe(r) : NSStringFromClass([r class]);
-  }
-  if ([action isEqualToString:@"lights"]) {
-    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
-    if (!close) return nil;
-    NSRect r = [close convertRect:close.bounds toView:nil];
-    return [NSString stringWithFormat:@"%.1f,%.1f,%.1f,%.1f", r.origin.x, r.origin.y, r.size.width, r.size.height];
-  }
-  // "lightsState": the close button's opacity and whether it's hidden ("0.00,1"), as the shell fades it.
-  if ([action isEqualToString:@"lightsState"]) {
-    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
-    return close ? [NSString stringWithFormat:@"%.2f,%d", close.alphaValue, close.hidden] : nil;
-  }
-  if ([action isEqualToString:@"cover"] || [action isEqualToString:@"uncover"]) {
-    // Tests: one of the app's own windows right above this one, a little larger, as an owner's window covering it
-    // would be (Chrome's occlusion checker then reports it occluded). Never key, never takes clicks.
-    static NSMapTable<NSWindow *, NSWindow *> *covers = [NSMapTable weakToStrongObjectsMapTable];
-    NSWindow *cover = [covers objectForKey:window];
-    if ([action isEqualToString:@"cover"]) {
-      if (!cover) {
-        cover = [[NSWindow alloc] initWithContentRect:NSInsetRect(window.frame, -4, -4)
-                                            styleMask:NSWindowStyleMaskBorderless
-                                              backing:NSBackingStoreBuffered
-                                                defer:NO];
-        cover.releasedWhenClosed = NO;
-        cover.opaque = YES;
-        cover.backgroundColor = NSColor.windowBackgroundColor;
-        cover.ignoresMouseEvents = YES;
-        [covers setObject:cover forKey:window];
-      }
-      [cover orderWindow:NSWindowAbove relativeTo:window.windowNumber];
-      return NSStringFromRect(cover.frame);
-    }
-    [cover orderOut:nil];
-    [covers removeObjectForKey:window];
-    return @"uncovered";
-  }
-  if ([action isEqualToString:@"close-button"]) {
-    // The title bar's close button, as a click on it (performClose: → windowShouldClose:).
-    [[window standardWindowButton:NSWindowCloseButton] performClick:nil];
-    return @"clicked";
-  }
-  return nil;
 }
 
 @end

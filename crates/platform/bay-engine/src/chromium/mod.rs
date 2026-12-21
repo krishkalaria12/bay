@@ -1,5 +1,5 @@
 //! Chromium's browser-owned Windows/Linux host. Every operation stays on its UI thread.
-use crate::host::AppEvent;
+use crate::host::{AppEvent, wipe};
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -206,15 +206,6 @@ impl bay_engine_api::Engine for NativeEngine {
     }
     fn set_sink(&self, sink: bay_engine_api::Sink) {
         ENGINE_SINK.with_borrow_mut(|slot| *slot = Some(sink));
-    }
-}
-fn wipe(value: &mut serde_json::Value) {
-    use zeroize::Zeroize;
-    match value {
-        serde_json::Value::String(text) => text.zeroize(),
-        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
-        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
-        _ => {}
     }
 }
 pub(crate) fn engine_event(topic: String, payload: serde_json::Value) {

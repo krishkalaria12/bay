@@ -109,10 +109,7 @@ fn sync_keys_name_and_encode_as_the_engine_does() {
         );
     }
     for vector in f["syncKey"]["keys"].as_array().unwrap() {
-        let hex = text(&vector["hex"]);
-        let key: Vec<u8> = (0..32)
-            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
-            .collect();
+        let key = hex::decode(text(&vector["hex"])).unwrap();
         let linux = text(&vector["linuxText"]);
         assert_eq!(
             names::linux_encode(Kind::SyncKey, &key).as_deref(),

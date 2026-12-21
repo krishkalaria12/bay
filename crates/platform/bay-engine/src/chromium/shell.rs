@@ -1,7 +1,8 @@
 //! Window handles, page leases and events for the Chromium GPUI host.
 use super::{defer, ffi, host, services};
 pub use crate::host::{
-    FileAction, LoginItem, WindowEvent, WindowEventKind, WindowFrame, WindowSize,
+    FileAction, LightsMode, LoginItem, RequestToken, WindowEvent, WindowEventKind, WindowFrame,
+    WindowSize,
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +19,14 @@ thread_local! {
     static WINDOW_SINK: RefCell<Option<WindowSink>> = const { RefCell::new(None) };
     static PAGE_SINK: RefCell<Option<PageSink>> = const { RefCell::new(None) };
     static PAGES: RefCell<HashMap<String, Weak<PageInner>>> = RefCell::new(HashMap::new());
+}
+
+macro_rules! call_host {
+    ($method:ident ( $($arg:expr),* $(,)? )) => {
+        if let Some(h) = host() {
+            unsafe { h.$method.unwrap()(h.host, $($arg),*) };
+        }
+    };
 }
 
 /// Input copied from borrowed ABI strings before a callback returns.
@@ -109,7 +118,7 @@ impl ChromeWindow {
         handoff_key: &str,
         adopt_id: &str,
     ) -> Option<Self> {
-        let params = ffi::WindowParams {
+        Self::create(&ffi::WindowParams {
             struct_size: size_of::<ffi::WindowParams>() as u32,
             id: ffi::Str::new(id),
             profile: ffi::Str::new(profile),
@@ -123,8 +132,7 @@ impl ChromeWindow {
             kind: 0,
             min_width: 0.,
             min_height: 0.,
-        };
-        Self::create(&params)
+        })
     }
     pub fn make_auxiliary(
         id: &str,
@@ -242,45 +250,29 @@ impl ChromeWindow {
             has_origin: 1,
         });
         let [width, height] = small.flatten().unwrap_or_default();
-        if let Some(h) = host() {
-            unsafe {
-                h.window_place.unwrap()(
-                    h.host,
-                    self.native(),
-                    frame.as_ref().map_or(ptr::null(), |f| f),
-                    width,
-                    height,
-                )
-            };
-        }
+        call_host!(window_place(
+            self.native(),
+            frame.as_ref().map_or(ptr::null(), |f| f),
+            width,
+            height
+        ));
     }
     pub fn show(&self, focus: bool) {
-        if let Some(h) = host() {
-            unsafe {
-                h.window_show.unwrap()(
-                    h.host,
-                    self.native(),
-                    ffi::SHOW_AFTER_FIRST_FRAME | if focus { ffi::SHOW_FOCUS } else { 0 },
-                )
-            };
-        }
+        let flags = ffi::SHOW_AFTER_FIRST_FRAME | if focus { ffi::SHOW_FOCUS } else { 0 };
+        call_host!(window_show(self.native(), flags));
     }
     pub fn frame(&self) -> WindowFrame {
         let f = self.state().frame;
         [f.x, f.y, f.width, f.height]
     }
     pub fn set_alpha(&self, alpha: f64) {
-        if let Some(h) = host() {
-            unsafe { h.window_set_opacity.unwrap()(h.host, self.native(), alpha as f32) };
-        }
+        call_host!(window_set_opacity(self.native(), alpha as f32));
     }
     pub fn focus(&self) {
         self.command(ffi::COMMAND_ACTIVATE);
     }
     pub fn set_title(&self, title: &str) {
-        if let Some(h) = host() {
-            unsafe { h.window_set_title.unwrap()(h.host, self.native(), ffi::Str::new(title)) };
-        }
+        call_host!(window_set_title(self.native(), ffi::Str::new(title)));
     }
     pub fn command(&self, command: u32) -> bool {
         host().is_some_and(
@@ -301,19 +293,13 @@ impl ChromeWindow {
         self.is_on_top()
     }
     pub fn close(self) {
-        if let Some(h) = host() {
-            unsafe { h.window_close.unwrap()(h.host, self.native()) };
-        }
+        call_host!(window_close(self.native()));
     }
     pub fn request_frame(&self) {
-        if let Some(h) = host() {
-            unsafe { h.window_request_frame.unwrap()(h.host, self.native()) };
-        }
+        call_host!(window_request_frame(self.native()));
     }
     pub fn reply_key(&self, token: u64, handled: bool) {
-        if let Some(h) = host() {
-            unsafe { h.reply_key.unwrap()(h.host, self.native(), token, handled.into()) };
-        }
+        call_host!(reply_key(self.native(), token, handled.into()));
     }
     pub fn set_a11y_tree(&self, tree_json: &str) {
         if let Some(h) = host()
@@ -327,8 +313,7 @@ impl ChromeWindow {
         if self.0.auxiliary {
             return;
         }
-        let id = self.0.id.clone();
-        let frame = self.frame();
+        let (id, frame) = (self.0.id.clone(), self.frame());
         defer(move || {
             if let Some(sink) = WINDOW_SINK.with_borrow(Clone::clone) {
                 sink(WindowEvent {
@@ -339,13 +324,9 @@ impl ChromeWindow {
             }
         });
     }
-    pub fn set_profile(&self, _profile: &str, _neighbours: &[String]) {
-        // Each page mount loads and retains its exact Chrome profile through WindowRegistry.
-    }
-    pub fn set_lights_center(&self, _center: Option<(f64, f64)>) { /* Caption placement belongs to the native frame. */
-    }
-    pub fn set_lights_mode(&self, _mode: LightsMode, _color: [f32; 4]) { /* Native Windows/Linux decorations stay host-owned. */
-    }
+    pub fn set_profile(&self, _profile: &str, _neighbours: &[String]) {}
+    pub fn set_lights_center(&self, _center: Option<(f64, f64)>) {}
+    pub fn set_lights_mode(&self, _mode: LightsMode, _color: [f32; 4]) {}
     pub fn grow_picture(&self, _from: WindowFrame, _png: &[u8]) -> bool {
         false
     }
@@ -370,6 +351,45 @@ unsafe fn window(context: *mut c_void) -> Rc<WindowInner> {
 fn listener(window: &WindowInner) -> Option<Rc<dyn WindowListener>> {
     window.listener.borrow().as_ref().and_then(Weak::upgrade)
 }
+fn opt_range(start: i32, end: i32) -> Option<std::ops::Range<usize>> {
+    (start >= 0 && end >= start).then_some(start as usize..end as usize)
+}
+unsafe fn key_value(e: *const ffi::KeyEvent) -> KeyEvent {
+    let e = unsafe { *e };
+    KeyEvent {
+        kind: e.kind,
+        modifiers: e.modifiers,
+        is_repeat: e.is_repeat != 0,
+        key: unsafe { e.key.to_string() },
+        key_char: unsafe { e.key_char.to_string() },
+    }
+}
+
+macro_rules! delegate_cb {
+    ($($name:ident($($arg:ident: $ty:ty),*) => |$l:ident| $body:expr;)*) => {
+        $(
+            unsafe extern "C" fn $name(c: *mut c_void, $($arg: $ty),*) {
+                if let Some($l) = listener(unsafe { window(c) }.as_ref()) {
+                    $body;
+                }
+            }
+        )*
+    };
+}
+
+delegate_cb! {
+    frame() => |l| l.frame();
+    frame_ready() => |l| l.frame_ready();
+    focused(id: u64) => |l| l.focused(id);
+    page_pointer(e: *const ffi::PointerEvent, generation: u64) => |l| l.page_pointer(unsafe { *e }, generation);
+    a11y_action(node_id: u64, action_json: ffi::Str) => |l| l.a11y_action(node_id, unsafe { action_json.to_string() });
+    pointer(e: *const ffi::PointerEvent) => |l| l.pointer(unsafe { *e });
+    wheel(e: *const ffi::WheelEvent) => |l| l.wheel(unsafe { *e });
+    key(e: *const ffi::KeyEvent) => |l| l.key(unsafe { key_value(e) }, None);
+    composition(text: ffi::Str, start: i32, end: i32) => |l| l.composition(unsafe { text.to_string() }, opt_range(start, end));
+    commit(text: ffi::Str) => |l| l.commit(unsafe { text.to_string() });
+}
+
 unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi::WindowState) {
     if value.is_null() || unsafe { *value.cast::<u32>() } < size_of::<ffi::WindowState>() as u32 {
         return;
@@ -382,40 +402,35 @@ unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi:
     }
     if window.auxiliary {
         if events & ffi::WINDOW_EVENT_CLOSE_REQUEST != 0
-            && let Some(listener) = listener(&window)
+            && let Some(l) = listener(&window)
         {
-            listener.close_requested();
+            l.close_requested();
         }
         return;
     }
-    const FORWARDED_EVENTS: u32 = ffi::WINDOW_EVENT_FOCUS
-        | ffi::WINDOW_EVENT_FRAME
-        | ffi::WINDOW_EVENT_CLOSE_REQUEST
-        | ffi::WINDOW_EVENT_CLOSED
-        | ffi::WINDOW_EVENT_FULLSCREEN_ENTERED
-        | ffi::WINDOW_EVENT_FULLSCREEN_EXITED;
-    if events & FORWARDED_EVENTS == 0 {
+    const EVENTS: [(u32, WindowEventKind); 6] = [
+        (ffi::WINDOW_EVENT_FOCUS, WindowEventKind::Focus),
+        (ffi::WINDOW_EVENT_FRAME, WindowEventKind::Frame),
+        (
+            ffi::WINDOW_EVENT_CLOSE_REQUEST,
+            WindowEventKind::CloseRequest,
+        ),
+        (ffi::WINDOW_EVENT_CLOSED, WindowEventKind::Close),
+        (
+            ffi::WINDOW_EVENT_FULLSCREEN_ENTERED,
+            WindowEventKind::FullscreenEntered,
+        ),
+        (
+            ffi::WINDOW_EVENT_FULLSCREEN_EXITED,
+            WindowEventKind::FullscreenExited,
+        ),
+    ];
+    if !EVENTS.iter().any(|(flag, _)| events & flag != 0) {
         return;
     }
     let id = window.id.clone();
     defer(move || {
-        for (flag, kind) in [
-            (ffi::WINDOW_EVENT_FOCUS, WindowEventKind::Focus),
-            (ffi::WINDOW_EVENT_FRAME, WindowEventKind::Frame),
-            (
-                ffi::WINDOW_EVENT_CLOSE_REQUEST,
-                WindowEventKind::CloseRequest,
-            ),
-            (ffi::WINDOW_EVENT_CLOSED, WindowEventKind::Close),
-            (
-                ffi::WINDOW_EVENT_FULLSCREEN_ENTERED,
-                WindowEventKind::FullscreenEntered,
-            ),
-            (
-                ffi::WINDOW_EVENT_FULLSCREEN_EXITED,
-                WindowEventKind::FullscreenExited,
-            ),
-        ] {
+        for (flag, kind) in EVENTS {
             if events & flag != 0
                 && let Some(sink) = WINDOW_SINK.with_borrow(Clone::clone)
             {
@@ -429,32 +444,12 @@ unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi:
         }
     });
 }
-unsafe extern "C" fn frame(c: *mut c_void) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.frame();
-    }
-}
-unsafe extern "C" fn frame_ready(c: *mut c_void) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.frame_ready();
-    }
-}
 unsafe extern "C" fn hit_test(c: *mut c_void, x: f32, y: f32, out: *mut u64) -> i32 {
     if let Some(id) = listener(unsafe { window(c) }.as_ref()).and_then(|l| l.hit_test(x, y)) {
         unsafe { *out = id };
         1
     } else {
         0
-    }
-}
-unsafe extern "C" fn focused(c: *mut c_void, id: u64) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.focused(id);
-    }
-}
-unsafe extern "C" fn page_pointer(c: *mut c_void, e: *const ffi::PointerEvent, generation: u64) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.page_pointer(unsafe { *e }, generation);
     }
 }
 unsafe extern "C" fn file_drop(c: *mut c_void, e: *const ffi::FileDropEvent) {
@@ -479,42 +474,12 @@ unsafe extern "C" fn file_drop(c: *mut c_void, e: *const ffi::FileDropEvent) {
         });
     }
 }
-unsafe extern "C" fn a11y_action(c: *mut c_void, node_id: u64, action_json: ffi::Str) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.a11y_action(node_id, unsafe { action_json.to_string() });
-    }
-}
-unsafe extern "C" fn pointer(c: *mut c_void, e: *const ffi::PointerEvent) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.pointer(unsafe { *e });
-    }
-}
-unsafe extern "C" fn wheel(c: *mut c_void, e: *const ffi::WheelEvent) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.wheel(unsafe { *e });
-    }
-}
-unsafe fn key_value(e: *const ffi::KeyEvent) -> KeyEvent {
-    let e = unsafe { *e };
-    KeyEvent {
-        kind: e.kind,
-        modifiers: e.modifiers,
-        is_repeat: e.is_repeat != 0,
-        key: unsafe { e.key.to_string() },
-        key_char: unsafe { e.key_char.to_string() },
-    }
-}
-unsafe extern "C" fn key(c: *mut c_void, e: *const ffi::KeyEvent) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.key(unsafe { key_value(e) }, None);
-    }
-}
 unsafe extern "C" fn key_dispatch(c: *mut c_void, e: *const ffi::KeyEvent, token: u64) {
-    let window = unsafe { window(c) };
-    if let Some(listener) = listener(&window) {
-        listener.dispatch_key(unsafe { key_value(e) }, token);
+    let w = unsafe { window(c) };
+    if let Some(l) = listener(&w) {
+        l.dispatch_key(unsafe { key_value(e) }, token);
     } else {
-        ChromeWindow(window).reply_key(token, false);
+        ChromeWindow(w).reply_key(token, false);
     }
 }
 unsafe extern "C" fn pre_key(c: *mut c_void, e: *const ffi::KeyEvent, token: u64) {
@@ -525,30 +490,15 @@ unsafe extern "C" fn pre_key(c: *mut c_void, e: *const ffi::KeyEvent, token: u64
         ChromeWindow(w).reply_key(token, false);
     }
 }
-unsafe extern "C" fn composition(c: *mut c_void, text: ffi::Str, start: i32, end: i32) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.composition(
-            unsafe { text.to_string() },
-            (start >= 0 && end >= start).then_some(start as usize..end as usize),
-        );
-    }
-}
-unsafe extern "C" fn commit(c: *mut c_void, text: ffi::Str) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.commit(unsafe { text.to_string() });
-    }
-}
 unsafe extern "C" fn ime_edit(c: *mut c_void, edit: *const ffi::ImeEdit) {
     let edit = unsafe { *edit };
-    let range =
-        |start: i32, end: i32| (start >= 0 && end >= start).then_some(start as usize..end as usize);
-    if let Some(listener) = listener(unsafe { window(c) }.as_ref()) {
-        listener.ime_edit(ImeEdit {
+    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
+        l.ime_edit(ImeEdit {
             kind: edit.kind,
             focus_token: edit.focus_token,
             serial: edit.serial,
-            range: range(edit.range_start, edit.range_end),
-            selection: range(edit.selection_start, edit.selection_end),
+            range: opt_range(edit.range_start, edit.range_end),
+            selection: opt_range(edit.selection_start, edit.selection_end),
             text: unsafe { edit.text.to_string() },
         });
     }
@@ -559,8 +509,8 @@ unsafe extern "C" fn detached(c: *mut c_void) {
     if let Some(l) = w.listener.borrow_mut().take().and_then(|l| l.upgrade()) {
         l.detached();
     }
-    // Keep the referenced opaque handle until WindowInner drops. It remains valid after detach.
 }
+
 pub fn on_window_event(sink: impl Fn(WindowEvent) + 'static) {
     WINDOW_SINK.with_borrow_mut(|s| *s = Some(Rc::new(sink)));
 }
@@ -611,6 +561,23 @@ struct PageInner {
 type PageReply = Box<dyn FnOnce(Result<Value, String>)>;
 #[derive(Clone)]
 pub struct PageView(Rc<PageInner>);
+
+macro_rules! page_send {
+    ($($method:ident($($arg:ident: $ty:ty),*) => $cmd:literal [$($val:expr),*];)*) => {
+        $(pub fn $method(&self, $($arg: $ty),*) { self.send($cmd, json!([$($val),*])); })*
+    };
+}
+
+macro_rules! page_answer {
+    ($($method:ident($($arg:ident: $ty:ty),*) => $cmd:literal [$($val:expr),*];)*) => {
+        $(
+            pub fn $method(&self, $($arg: $ty,)* done: impl FnOnce(Option<String>) + 'static) {
+                self.answer($cmd, json!([$($val),*]), done);
+            }
+        )*
+    };
+}
+
 impl PageView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -693,16 +660,11 @@ impl PageView {
                 (p.ready)(Err(error));
                 return;
             }
-            let Some(page) = p.page.upgrade() else {
+            let Some(page) = p.page.upgrade().filter(|page| page.epoch.get() == p.epoch) else {
                 unsafe { h.page_unmount.unwrap()(h.host, p.window.native(), lease) };
                 (p.ready)(Ok(()));
                 return;
             };
-            if page.epoch.get() != p.epoch {
-                unsafe { h.page_unmount.unwrap()(h.host, p.window.native(), lease) };
-                (p.ready)(Ok(()));
-                return;
-            }
             if unsafe { h.page_attach.unwrap()(h.host, p.window.native(), p.view, lease) } == 0 {
                 if page.recover_mount.get() {
                     if reused != 0 {
@@ -718,8 +680,7 @@ impl PageView {
             if page.recover_mount.get() {
                 emit_page(page.key.clone(), "onMountReady".into(), "{}".into());
             }
-            let queued = std::mem::take(&mut *page.queued.borrow_mut());
-            for (name, args, reply) in queued {
+            for (name, args, reply) in std::mem::take(&mut *page.queued.borrow_mut()) {
                 PageView(page.clone()).call(&name, &args, reply);
             }
             (p.ready)(Ok(()));
@@ -745,26 +706,24 @@ impl PageView {
     pub fn detach(&self) {
         self.0.epoch.set(self.0.epoch.get().wrapping_add(1));
         if let Some((window, view, lease)) = self.0.mount.borrow_mut().take()
-            && let Some(host) = host()
+            && let Some(h) = host()
         {
             unsafe {
-                host.page_detach.unwrap()(host.host, window.native(), view);
-                host.page_unmount.unwrap()(host.host, window.native(), lease);
+                h.page_detach.unwrap()(h.host, window.native(), view);
+                h.page_unmount.unwrap()(h.host, window.native(), lease);
             }
         }
     }
-    /// Activates this page's tab in its owning Chrome browser window.
-    pub fn activate(&self) -> bool {
-        let mount = self
-            .0
+    fn mount_target(&self) -> Option<(ChromeWindow, u64)> {
+        self.0
             .mount
             .borrow()
             .as_ref()
-            .map(|(w, _, lease)| (w.clone(), *lease));
-        let Some((w, lease)) = mount else {
-            return false;
-        };
-        let Some(h) = host() else {
+            .map(|(w, _, lease)| (w.clone(), *lease))
+    }
+    /// Activates this page's tab in its owning Chrome browser window.
+    pub fn activate(&self) -> bool {
+        let (Some((w, lease)), Some(h)) = (self.mount_target(), host()) else {
             return false;
         };
         unsafe { h.page_activate.unwrap()(h.host, w.native(), lease) != 0 }
@@ -785,13 +744,7 @@ impl PageView {
         params: &Value,
         done: impl FnOnce(Result<Value, String>) + 'static,
     ) {
-        let mount = self
-            .0
-            .mount
-            .borrow()
-            .as_ref()
-            .map(|(w, _, lease)| (w.clone(), *lease));
-        let Some((w, lease)) = mount else {
+        let Some((w, lease)) = self.mount_target() else {
             self.0
                 .queued
                 .borrow_mut()
@@ -819,6 +772,15 @@ impl PageView {
     fn send(&self, name: &str, args: Value) {
         self.call(name, &args, report);
     }
+    fn answer(&self, name: &str, args: Value, done: impl FnOnce(Option<String>) + 'static) {
+        self.call(name, &args, move |v| {
+            done(v.ok().map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string())
+            }))
+        });
+    }
     pub fn set_swipe(&self, _back: bool, _forward: bool, _vertical: bool) {}
     pub fn set_visible(&self, visible: bool) {
         self.0.props.borrow_mut()["visible"] = json!(visible);
@@ -828,76 +790,33 @@ impl PageView {
         self.0.props.borrow_mut()["peekLinks"] = json!(peek);
         self.send("setPeekLinks", json!([peek]));
     }
-    pub fn set_muted(&self, muted: bool) {
-        self.send("setMuted", json!([muted]));
-    }
-    pub fn load(&self, url: &str, user_initiated: bool) {
-        self.send("loadURL", json!([url, user_initiated]));
-    }
     pub fn command(&self, name: &str) {
         self.send(name, json!([]));
-    }
-    pub fn zoom(&self, direction: i32) {
-        self.send("zoomStep", json!([direction]));
-    }
-    pub fn find(&self, text: &str, forward: bool, find_next: bool) {
-        self.send("find", json!([text, forward, find_next]));
-    }
-    pub fn stop_finding(&self, clear: bool) {
-        self.send("stopFinding", json!([clear]));
-    }
-    pub fn go_to_offset(&self, offset: i32) {
-        self.send("goToOffset", json!([offset]));
-    }
-    pub fn run_page_command(&self, name: &str) {
-        self.send("runPageCommand", json!([name]));
-    }
-    pub fn dev_tools(&self, panel: Option<&str>) {
-        self.send("showDevTools", json!([panel]));
-    }
-    pub fn set_zoom(&self, factor: f64) {
-        self.send("setZoom", json!([factor]));
-    }
-    pub fn resolve_unresponsive(&self, terminate: bool) {
-        self.send("resolveUnresponsive", json!([terminate]));
-    }
-    pub fn set_frozen(&self, frozen: bool) {
-        self.send("setFrozen", json!([frozen]));
-    }
-    pub fn discard(&self, unload: bool) {
-        self.send("discard", json!([unload]));
     }
     pub fn is_discarded(&self) -> bool {
         self.0.discarded.get()
     }
-    fn answer(&self, name: &str, args: Value, done: impl FnOnce(Option<String>) + 'static) {
-        self.call(name, &args, move |v| {
-            done(v.ok().map(|v| {
-                if let Some(s) = v.as_str() {
-                    s.to_owned()
-                } else {
-                    v.to_string()
-                }
-            }))
-        });
+    page_send! {
+        set_muted(muted: bool) => "setMuted" [muted];
+        load(url: &str, user_initiated: bool) => "loadURL" [url, user_initiated];
+        zoom(direction: i32) => "zoomStep" [direction];
+        find(text: &str, forward: bool, find_next: bool) => "find" [text, forward, find_next];
+        stop_finding(clear: bool) => "stopFinding" [clear];
+        go_to_offset(offset: i32) => "goToOffset" [offset];
+        run_page_command(name: &str) => "runPageCommand" [name];
+        dev_tools(panel: Option<&str>) => "showDevTools" [panel];
+        set_zoom(factor: f64) => "setZoom" [factor];
+        resolve_unresponsive(terminate: bool) => "resolveUnresponsive" [terminate];
+        set_frozen(frozen: bool) => "setFrozen" [frozen];
+        discard(unload: bool) => "discard" [unload];
     }
-    pub fn evaluate(&self, code: &str, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("evaluate", json!([code]), done);
-    }
-    pub fn capture_picture(&self, scale: f64, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("capturePicture", json!([scale]), done);
-    }
-    pub fn security_info(&self, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("getSecurityInfo", json!([]), done);
-    }
-    pub fn clear_site_data(&self, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("clearSiteData", json!([]), done);
-    }
-    pub fn clear_site_data_and_cache(&self, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("clearSiteDataAndCache", json!([]), done);
-    }
-    pub fn history(&self, done: impl FnOnce(Option<String>) + 'static) {
-        self.answer("navigationEntries", json!([]), done);
+    page_answer! {
+        evaluate(code: &str) => "evaluate" [code];
+        capture_picture(scale: f64) => "capturePicture" [scale];
+        security_info() => "getSecurityInfo" [];
+        clear_site_data() => "clearSiteData" [];
+        clear_site_data_and_cache() => "clearSiteDataAndCache" [];
+        history() => "navigationEntries" [];
     }
 }
 impl Drop for PageInner {
@@ -921,24 +840,34 @@ impl Drop for PageInner {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LightsMode {
-    Shown,
-    Hover,
-    Hidden,
-}
 fn report(result: Result<Value, String>) {
     if let Err(error) = result {
         eprintln!("bay host: {error}");
     }
 }
+fn ask(module: &str, method: &str, args: Value) -> Option<Value> {
+    match services::ask(module, method, &args) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("bay {module}.{method}: {e}");
+            None
+        }
+    }
+}
+fn ask_bool(module: &str, method: &str, args: Value) -> bool {
+    ask(module, method, args)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+fn ask_str(module: &str, method: &str, args: Value) -> Option<String> {
+    ask(module, method, args)?.as_str().map(str::to_owned)
+}
+
 pub fn prepare_transfer(key: &str) {
     services::call("BayCEF", "prepareTransfer", &json!([key]), report);
 }
 pub fn release_offer(adopt_id: &str) {
-    if let Some(h) = host() {
-        unsafe { h.page_release_offer.unwrap()(h.host, ffi::Str::new(adopt_id)) };
-    }
+    call_host!(page_release_offer(ffi::Str::new(adopt_id)));
 }
 pub fn release_transfer(key: &str) {
     services::call("BayCEF", "releaseTransfer", &json!([key]), report);
@@ -949,15 +878,6 @@ pub(crate) fn clear() {
     PAGES.with_borrow_mut(HashMap::clear);
 }
 
-fn ask(module: &str, method: &str, args: Value) -> Option<Value> {
-    match services::ask(module, method, &args) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            eprintln!("bay {module}.{method}: {e}");
-            None
-        }
-    }
-}
 pub fn confirm(
     title: &str,
     message: &str,
@@ -967,7 +887,7 @@ pub fn confirm(
     let v = ask(
         "BayShell",
         "confirm",
-        json!([{ "title":title,"message":message,"confirm":confirm,"suppression":suppression}]),
+        json!([{"title":title,"message":message,"confirm":confirm,"suppression":suppression}]),
     )
     .unwrap_or_default();
     (
@@ -980,13 +900,11 @@ pub fn confirm_destructive(title: &str, message: &str, confirm_text: &str) -> bo
     confirm(title, message, confirm_text, None).0
 }
 pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> Option<String> {
-    ask(
+    ask_str(
         "BayShell",
         "prompt",
-        json!([{ "title":title,"message":message,"placeholder":placeholder,"confirm":confirm}]),
-    )?
-    .as_str()
-    .map(str::to_owned)
+        json!([{"title":title,"message":message,"placeholder":placeholder,"confirm":confirm}]),
+    )
 }
 pub fn about_panel() {
     services::call("BayApp", "showAbout", &json!([]), report);
@@ -995,16 +913,12 @@ pub fn about_panel() {
 pub fn simulated_keys() -> String {
     "null".to_owned()
 }
-
 /// The Mac main menu's keys are a macOS development probe.
 pub fn menu_keys() -> String {
     "null".to_owned()
 }
-
 pub fn info_string(key: &str) -> Option<String> {
-    ask("BayApp", "infoString", json!([key]))?
-        .as_str()
-        .map(str::to_owned)
+    ask_str("BayApp", "infoString", json!([key]))
 }
 pub fn engine_info() -> Option<Value> {
     ask("BayCEF", "engineInfo", json!([]))
@@ -1026,9 +940,7 @@ pub fn export_passwords(profile: &str, done: impl FnOnce(Value) + 'static) {
     });
 }
 pub fn is_default_browser() -> bool {
-    ask("BaySystem", "isDefaultBrowser", json!([]))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    ask_bool("BaySystem", "isDefaultBrowser", json!([]))
 }
 pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
     services::call("BaySystem", "setAsDefaultBrowser", &json!([]), move |v| {
@@ -1036,10 +948,7 @@ pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
     });
 }
 pub fn login_item() -> LoginItem {
-    match ask("BaySystem", "launchAtLoginStatus", json!([]))
-        .as_ref()
-        .and_then(Value::as_str)
-    {
+    match ask_str("BaySystem", "launchAtLoginStatus", json!([])).as_deref() {
         Some("on") => LoginItem::On,
         Some("needsApproval") => LoginItem::NeedsApproval,
         Some("notFound") => LoginItem::NotFound,
@@ -1047,14 +956,10 @@ pub fn login_item() -> LoginItem {
     }
 }
 pub fn set_login_item(enabled: bool) -> bool {
-    ask("BaySystem", "setLaunchAtLogin", json!([enabled]))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    ask_bool("BaySystem", "setLaunchAtLogin", json!([enabled]))
 }
 pub fn choose_folder() -> Option<String> {
-    ask("BaySystem", "chooseFolder", json!([]))?
-        .as_str()
-        .map(str::to_owned)
+    ask_str("BaySystem", "chooseFolder", json!([]))
 }
 pub fn choose_files() -> Vec<String> {
     ask("BayShell", "pickFiles", json!([]))
@@ -1072,9 +977,7 @@ pub fn file_action(action: FileAction, path: &str) -> bool {
         FileAction::Trash => "moveToTrash",
         FileAction::Copy => "copyFile",
     };
-    ask("BaySystem", method, json!([path]))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    ask_bool("BaySystem", method, json!([path]))
 }
 pub fn file_icon(_path: &str, _size: f64) -> Option<Vec<u8>> {
     None
@@ -1093,8 +996,6 @@ pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
         done(v.ok().map(|v| v.to_string()))
     });
 }
-#[derive(Clone, Copy)]
-pub struct RequestToken(u64);
 pub fn request_cancellable(
     json: &str,
     done: impl FnOnce(Option<String>) + 'static,

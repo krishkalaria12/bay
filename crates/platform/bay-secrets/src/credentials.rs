@@ -7,8 +7,10 @@ use windows_sys::Win32::Security::Credentials::{
     CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
 };
 
+use zeroize::Zeroize as _;
+
+use crate::SecretError;
 use crate::names::{self, Kind};
-use crate::{SecretError, wipe};
 
 /// The NUL-terminated UTF-16 target, or None for one Windows or keychain_win.cc refuses: too long, or a connected
 /// account that's empty or has a NUL (the sync service hashes any device id).
@@ -42,7 +44,7 @@ pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
             (*credential).CredentialBlobSize as usize,
         );
         let value = blob.to_vec();
-        wipe(blob);
+        blob.zeroize();
         CredFree(credential.cast());
         value
     };

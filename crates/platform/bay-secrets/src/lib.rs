@@ -65,16 +65,6 @@ pub fn set_sync_key_namespace(namespace: impl Into<String>) {
         .unwrap_or_else(PoisonError::into_inner) = Some(namespace.into()).filter(|n| !n.is_empty());
 }
 
-/// Overwrites a secret's bytes before they're freed, as the engine's backends do.
-#[cfg(any(windows, target_os = "linux", test))]
-fn wipe(bytes: &mut [u8]) {
-    for byte in bytes.iter_mut() {
-        // SAFETY: a valid, aligned byte of the slice.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-}
-
 #[cfg(target_os = "linux")]
 fn sync_key_namespace() -> Option<String> {
     SYNC_KEY_NAMESPACE
@@ -179,7 +169,8 @@ impl Secrets {
                     Some(s) => accounts.insert(account.to_owned(), s.to_owned()),
                     None => accounts.remove(account),
                 };
-                let json = serde_json::to_vec(&accounts).unwrap_or_default();
+                let json =
+                    zeroize::Zeroizing::new(serde_json::to_vec(&accounts).unwrap_or_default());
                 Self::write_private(&Self::accounts_file(dir), &json)
             }
             Self::Keychain => match secret {

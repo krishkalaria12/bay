@@ -80,22 +80,6 @@ NSMapTable<NNCoreProfile *, NNCoreTab *> *ActiveTabs(NNCoreWindowController *con
   return active;
 }
 
-// The app's id for the window (the windowId its React root was made with).
-NSString *AppWindowOf(NNCoreWindowController *controller) {
-  NSMutableArray<NSView *> *views = [NSMutableArray array];
-  if (controller.root) [views addObject:controller.root];
-  for (NSUInteger i = 0; i < views.count && i < 16; i++) {
-    NSView *view = views[i];
-    if ([view respondsToSelector:NSSelectorFromString(@"appProperties")]) {
-      id properties = [view valueForKey:@"appProperties"];
-      id windowId = [properties isKindOfClass:NSDictionary.class] ? properties[@"windowId"] : nil;
-      if ([windowId isKindOfClass:NSString.class]) return windowId;
-    }
-    [views addObjectsFromArray:view.subviews];
-  }
-  return nil;
-}
-
 NSDictionary *Strip(NNCoreWindowController *controller, NNCoreProfile *profile) {
   NNCoreWindow *window = controller.coreWindow;
   NSMutableArray *tabs = [NSMutableArray array];
@@ -129,7 +113,6 @@ NSDictionary *Strip(NNCoreWindowController *controller, NNCoreProfile *profile) 
     state[@"groups"] = groupState[@"groups"] ?: @[];
     if ([groupState[@"activePickedOnClose"] boolValue]) state[@"activePickedOnClose"] = @YES;
   }
-  if (NSString *appWindow = AppWindowOf(controller)) state[@"appWindow"] = appWindow;
   return state;
 }
 

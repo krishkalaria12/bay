@@ -76,16 +76,7 @@ pub fn linux_attributes<'a>(
 pub fn linux_encode(kind: Kind, secret: &[u8]) -> Option<String> {
     match kind {
         Kind::ConnectedAccount => Some(base64::engine::general_purpose::STANDARD.encode(secret)),
-        Kind::SyncKey if secret.len() == 32 => {
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            Some(
-                secret
-                    .iter()
-                    .flat_map(|b| [HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]])
-                    .map(char::from)
-                    .collect(),
-            )
-        }
+        Kind::SyncKey if secret.len() == 32 => Some(hex::encode(secret)),
         Kind::SyncKey => None,
     }
 }
@@ -99,21 +90,10 @@ pub fn linux_decode(kind: Kind, text: &str) -> Result<Vec<u8>, SecretError> {
             .ok()
             .filter(|bytes| std::str::from_utf8(bytes).is_ok())
             .ok_or(SecretError::Invalid),
-        Kind::SyncKey => {
-            let digit = |c: u8| match c {
-                b'0'..=b'9' => Some(c - b'0'),
-                b'a'..=b'f' => Some(c - b'a' + 10),
-                _ => None,
-            };
-            let text = text.as_bytes();
-            if text.len() != 64 {
-                return Err(SecretError::Invalid);
-            }
-            text.chunks(2)
-                .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
-                .collect::<Option<Vec<u8>>>()
-                .ok_or(SecretError::Invalid)
-        }
+        Kind::SyncKey => (text.len() == 64 && !text.bytes().any(|b| b.is_ascii_uppercase()))
+            .then(|| hex::decode(text).ok())
+            .flatten()
+            .ok_or(SecretError::Invalid),
     }
 }
 

@@ -234,6 +234,30 @@ pub enum LoginItem {
     NotFound,
 }
 
+/// Where the traffic lights show (macOS window controls; ignored by Windows/Linux hosts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightsMode {
+    Shown = 0,
+    /// Only while the pointer is over the window's top.
+    Hover = 1,
+    Hidden = 2,
+}
+
+/// A request `request_cancellable` sent, to cancel while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RequestToken(pub(crate) u64);
+
+/// Overwrites all strings inside a JSON value before freeing it (cookies, card numbers, secrets).
+pub(crate) fn wipe(value: &mut serde_json::Value) {
+    use zeroize::Zeroize;
+    match value {
+        serde_json::Value::String(text) => text.zeroize(),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wipe),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => {}
+    }
+}
+
 /// What can be done with a downloaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileAction {
@@ -416,5 +440,13 @@ mod page_offer_tests {
         .unwrap();
         assert_eq!(invalid_geo.frame, None);
         assert_eq!(invalid_geo.size, None);
+    }
+
+    #[test]
+    fn wipe_zeroes_nested_json_strings() {
+        let mut value = serde_json::json!({"a": "secret", "b": ["token", 1, true]});
+        super::wipe(&mut value);
+        assert_eq!(value["a"].as_str(), Some(""));
+        assert_eq!(value["b"][0].as_str(), Some(""));
     }
 }

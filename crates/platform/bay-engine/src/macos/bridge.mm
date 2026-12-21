@@ -179,7 +179,7 @@ extern "C" int bay_engine_run(int argc, char **argv, BayEngineLaunched launched,
                         }];
 }
 
-// MARK: - Windows and tabs
+// MARK: - Hosted window input
 
 namespace {
 
@@ -187,58 +187,6 @@ template <typename T>
 T *Object(void *pointer) {
   return (__bridge T *)pointer;
 }
-
-void *Retained(id object) {
-  return object ? (__bridge_retained void *)object : nullptr;
-}
-
-NSString *String(const char *text) {
-  return text ? [NSString stringWithUTF8String:text] : @"";
-}
-
-}  // namespace
-
-extern "C" void *bay_engine_window_open(double x, double y, double width, double height) {
-  NNCoreWindow *window = [[NNCoreWindow alloc] initWithContentRect:NSMakeRect(x, y, width, height)];
-  return Retained(window);
-}
-
-extern "C" void *bay_engine_window_ns_window(void *window) {
-  return (__bridge void *)Object<NNCoreWindow>(window).window;
-}
-
-extern "C" void *bay_engine_window_host_view(void *window) {
-  return (__bridge void *)Object<NNCoreWindow>(window).hostView;
-}
-
-extern "C" void bay_engine_window_show(void *window) {
-  NSWindow *ns = Object<NNCoreWindow>(window).window;
-  [ns makeKeyAndOrderFront:nil];
-  [NSApp activateIgnoringOtherApps:YES];
-}
-
-extern "C" void *bay_engine_window_open_tab(void *window, const char *url, bool foreground) {
-  NNCoreEngine *engine = NNCoreEngine.sharedEngine;
-  if (!engine) return nullptr;
-  NNCoreTab *tab = [Object<NNCoreWindow>(window) openTab:String(url) profile:engine.defaultProfile foreground:foreground];
-  return Retained(tab);
-}
-
-extern "C" void *bay_engine_tab_view(void *tab) {
-  return (__bridge void *)Object<NNCoreTab>(tab).view;
-}
-
-extern "C" void bay_engine_tab_navigate(void *tab, const char *url) {
-  [Object<NNCoreTab>(tab) loadURL:String(url) userInitiated:YES];
-}
-
-extern "C" void bay_engine_release(void *object) {
-  if (object) CFRelease(object);
-}
-
-// MARK: - Hosted window input
-
-namespace {
 
 const void *const kRoutedKey = &kRoutedKey;
 BayHostedHooks gHooks;

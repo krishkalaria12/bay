@@ -33,19 +33,6 @@ void bay_engine_system_state(uint64_t *memory, bool *low_power, bool *on_battery
 void bay_engine_little_bay_menu_bar(bool on);
 int bay_engine_little_bay_hot_key(int key_code, unsigned modifiers);
 
-// An NNCoreWindow: its AppKit window and the host's root view in it. Release with bay_engine_release.
-void *bay_engine_window_open(double x, double y, double width, double height);
-void *bay_engine_window_ns_window(void *window);
-void *bay_engine_window_host_view(void *window);
-void bay_engine_window_show(void *window);
-
-// A tab of the default profile in `window`; its page view is bay_engine_tab_view's. Release with bay_engine_release.
-void *bay_engine_window_open_tab(void *window, const char *url, bool foreground);
-void *bay_engine_tab_view(void *tab);
-void bay_engine_tab_navigate(void *tab, const char *url);
-
-void bay_engine_release(void *object);
-
 // Input routing for windows GPUI hosts. Each hook gets the window and the event (or responder), and a call_super that
 // runs the window's own handling once; a hook that never calls it consumes the event.
 typedef void (*BayVoidSuper)(void *thunk);

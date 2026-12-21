@@ -92,31 +92,27 @@ pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
         Kind::SyncKey => item.service().to_owned(),
         Kind::ConnectedAccount => format!("Bay: {account}"),
     };
-    let mut update = CFMutableDictionary::<CFType, CFType>::new();
-    // SAFETY: Security's constants, and dictionaries it reads during each call.
-    unsafe {
-        update.add(&key(kSecValueData), &data);
-        update.add(&key(kSecAttrLabel), &CFString::new(&label).as_CFType());
+    let populate = |dict: &mut CFMutableDictionary<CFType, CFType>| unsafe {
+        dict.add(&key(kSecValueData), &data);
+        dict.add(&key(kSecAttrLabel), &CFString::new(&label).as_CFType());
         if item == Kind::SyncKey {
-            update.add(
+            dict.add(
                 &key(kSecAttrAccessible),
                 &key(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
             );
         }
+    };
+    let mut update = CFMutableDictionary::<CFType, CFType>::new();
+    populate(&mut update);
+    // SAFETY: Security's constants, and dictionaries it reads during each call.
+    unsafe {
         let status = SecItemUpdate(
             query(item, account).as_concrete_TypeRef(),
             update.as_concrete_TypeRef(),
         );
         finish_save(status, || {
             let mut add = query(item, account);
-            add.add(&key(kSecValueData), &data);
-            add.add(&key(kSecAttrLabel), &CFString::new(&label).as_CFType());
-            if item == Kind::SyncKey {
-                add.add(
-                    &key(kSecAttrAccessible),
-                    &key(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly),
-                );
-            }
+            populate(&mut add);
             SecItemAdd(add.as_concrete_TypeRef(), std::ptr::null_mut())
         })
     }

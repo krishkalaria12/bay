@@ -6,12 +6,14 @@
 //! - If Secret Service reports [`SecretError::Locked`], never fall back: hiding a locked keyring behind an
 //!   in-memory store would mask an existing key.
 //! - Only when the namespace is set and Secret Service itself is [`SecretError::Unavailable`] do sync keys
-//!   live in process memory for the current session, wiped with [`crate::wipe`] on overwrite, delete or drop.
+//!   live in process memory for the current session, wiped via [`zeroize::Zeroizing`] on overwrite, delete or drop.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use crate::{SecretError, wipe};
+use zeroize::Zeroizing;
+
+use crate::SecretError;
 
 /// The underlying Secret Service operations for a validated `(namespace, account)` sync key.
 pub(crate) trait SyncKeyBackend {
@@ -20,17 +22,12 @@ pub(crate) trait SyncKeyBackend {
     fn delete(&self, namespace: &str, account: &str) -> Result<(), SecretError>;
 }
 
-struct SessionSecret(Vec<u8>);
-
-impl Drop for SessionSecret {
-    fn drop(&mut self) {
-        wipe(&mut self.0);
-    }
-}
+type Key = (String, String);
+type SecretMap = BTreeMap<Key, Zeroizing<Vec<u8>>>;
 
 /// Process-local in-memory sync-key store keyed by `(namespace, account)`.
 pub(crate) struct SessionSyncKeys {
-    entries: Mutex<BTreeMap<(String, String), SessionSecret>>,
+    entries: Mutex<SecretMap>,
 }
 
 impl SessionSyncKeys {
@@ -51,27 +48,28 @@ impl SessionSyncKeys {
     }
 
     fn load_session(&self, namespace: &str, account: &str) -> Option<Vec<u8>> {
-        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .get(&(namespace.to_owned(), account.to_owned()))
-            .map(|secret| secret.0.clone())
+            .map(|secret| secret.to_vec())
     }
 
     fn save_session(&self, namespace: &str, account: &str, secret: &[u8]) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut previous) = entries.insert(
-            (namespace.to_owned(), account.to_owned()),
-            SessionSecret(secret.to_vec()),
-        ) {
-            wipe(&mut previous.0);
-        }
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (namespace.to_owned(), account.to_owned()),
+                Zeroizing::new(secret.to_vec()),
+            );
     }
 
     fn remove_session(&self, namespace: &str, account: &str) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut previous) = entries.remove(&(namespace.to_owned(), account.to_owned())) {
-            wipe(&mut previous.0);
-        }
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(namespace.to_owned(), account.to_owned()));
     }
 
     pub(crate) fn get(
@@ -139,8 +137,10 @@ mod tests {
 
     use super::*;
 
+    type MockMap = Mutex<BTreeMap<Key, Vec<u8>>>;
+
     enum Mode {
-        Available(Mutex<BTreeMap<(String, String), Vec<u8>>>),
+        Available(MockMap),
         Locked,
         Unavailable,
         Invalid,
@@ -162,51 +162,42 @@ mod tests {
         fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
         }
+
+        fn map(&self) -> Result<&MockMap, SecretError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match &self.mode {
+                Mode::Available(map) => Ok(map),
+                Mode::Locked => Err(SecretError::Locked),
+                Mode::Unavailable => Err(SecretError::Unavailable),
+                Mode::Invalid => Err(SecretError::Invalid),
+            }
+        }
     }
 
     impl SyncKeyBackend for MockBackend {
         fn get(&self, namespace: &str, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            match &self.mode {
-                Mode::Available(map) => Ok(map
-                    .lock()
-                    .unwrap()
-                    .get(&(namespace.to_owned(), account.to_owned()))
-                    .cloned()),
-                Mode::Locked => Err(SecretError::Locked),
-                Mode::Unavailable => Err(SecretError::Unavailable),
-                Mode::Invalid => Err(SecretError::Invalid),
-            }
+            Ok(self
+                .map()?
+                .lock()
+                .unwrap()
+                .get(&(namespace.to_owned(), account.to_owned()))
+                .cloned())
         }
 
         fn set(&self, namespace: &str, account: &str, secret: &[u8]) -> Result<(), SecretError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            match &self.mode {
-                Mode::Available(map) => {
-                    map.lock()
-                        .unwrap()
-                        .insert((namespace.to_owned(), account.to_owned()), secret.to_vec());
-                    Ok(())
-                }
-                Mode::Locked => Err(SecretError::Locked),
-                Mode::Unavailable => Err(SecretError::Unavailable),
-                Mode::Invalid => Err(SecretError::Invalid),
-            }
+            self.map()?
+                .lock()
+                .unwrap()
+                .insert((namespace.to_owned(), account.to_owned()), secret.to_vec());
+            Ok(())
         }
 
         fn delete(&self, namespace: &str, account: &str) -> Result<(), SecretError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            match &self.mode {
-                Mode::Available(map) => {
-                    map.lock()
-                        .unwrap()
-                        .remove(&(namespace.to_owned(), account.to_owned()));
-                    Ok(())
-                }
-                Mode::Locked => Err(SecretError::Locked),
-                Mode::Unavailable => Err(SecretError::Unavailable),
-                Mode::Invalid => Err(SecretError::Invalid),
-            }
+            self.map()?
+                .lock()
+                .unwrap()
+                .remove(&(namespace.to_owned(), account.to_owned()));
+            Ok(())
         }
     }
 
@@ -346,12 +337,5 @@ mod tests {
             session.get(Some("/profile"), "device", &available),
             Ok(None)
         );
-    }
-
-    #[test]
-    fn wipe_zeroes_secret_bytes() {
-        let mut bytes = vec![0xab; 32];
-        wipe(&mut bytes);
-        assert!(bytes.iter().all(|&b| b == 0));
     }
 }
