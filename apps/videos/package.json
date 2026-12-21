@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "studio": "remotion studio",
-    "render": "remotion render"
+    "render": "remotion render",
+    "score:center-cut": "node scripts/music/center-cut.ts",
+    "render:center-cut": "node scripts/music/center-cut.ts && remotion render src/index.ts bay-center-cut out/bay-center-cut.mp4 --concurrency=3 --codec=h264 --crf=15 --image-format=png --audio-codec=aac --audio-bitrate=320k --color-space=bt709"
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.0",
@@ -14,6 +16,7 @@
     "remotion": "4.0.539"
   },
   "devDependencies": {
+    "@types/node": "26.6.6",
     "@types/react": "19.2.7",
     "typescript": "5.9.3"
   }
