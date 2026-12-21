@@ -63,6 +63,9 @@ fn png_icon(png: &str) -> Option<Favicon> {
         .then(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
 }
 
+/// The cross-platform native menu payload limit per image data URL (`shell_ui_options.cc`).
+const MAX_MENU_IMAGE_BYTES: usize = 350_000;
+
 /// A favicon as a data URL, for a native menu's item.
 pub fn data_url(image: &Image) -> String {
     let kind = match image.format() {
@@ -75,6 +78,12 @@ pub fn data_url(image: &Image) -> String {
     };
     let data = base64::engine::general_purpose::STANDARD.encode(image.bytes());
     format!("data:image/{kind};base64,{data}")
+}
+
+/// A favicon data URL bounded for native popup menus on every desktop host.
+pub fn menu_image_url(image: &Image) -> Option<String> {
+    let url = data_url(image);
+    (url.len() <= MAX_MENU_IMAGE_BYTES).then_some(url)
 }
 
 pub struct EngineLink {
@@ -619,6 +628,12 @@ impl EngineLink {
         for icon in self.let_go.drain(..) {
             icon.remove_asset(cx);
         }
+    }
+
+    /// Whether a favicon request for this page or icon URL is still waiting on the engine.
+    pub fn has_pending_favicon(&self, profile: &str, page: &str, icon: Option<&str>) -> bool {
+        icon.is_some_and(|u| !u.is_empty() && self.favicons.is_pending(profile, u))
+            || (!page.is_empty() && self.favicons.is_pending(profile, page_key(page)))
     }
 
     /// Icons wait for the next batch.

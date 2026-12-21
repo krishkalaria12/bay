@@ -69,6 +69,11 @@ impl<V> IconCache<V> {
         }
     }
 
+    pub fn is_pending(&self, profile: &str, url: &str) -> bool {
+        self.pending
+            .contains_key(&(profile.to_owned(), url.to_owned()))
+    }
+
     /// A superseded reply leaves the next draw free to ask again.
     pub fn finish(&mut self, profile: &str, url: &str) -> bool {
         self.pending.remove(&(profile.to_owned(), url.to_owned())) == Some(false)
@@ -168,10 +173,15 @@ mod tests {
     fn a_change_during_the_first_lookup_prevents_a_permanent_miss() {
         let mut cache = IconCache::<u8>::new(8);
         assert_eq!(cache.lookup("", "page"), (None, true));
+        assert!(cache.is_pending("", "page"));
+        assert!(!cache.is_pending("work", "page"));
         assert_eq!(cache.lookup("work", "page"), (None, true));
         cache.changed("", "page");
         assert!(!cache.finish("", "page"));
+        assert!(!cache.is_pending("", "page"));
+        assert!(cache.is_pending("work", "page"));
         assert!(cache.finish("work", "page"));
+        assert!(!cache.is_pending("work", "page"));
         assert_eq!(cache.lookup("", "page"), (None, true));
     }
 

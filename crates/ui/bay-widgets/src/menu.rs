@@ -182,6 +182,11 @@ impl MenuItem {
         self
     }
 
+    pub fn image(mut self, data_url: impl Into<String>) -> Self {
+        self.image = Some(data_url.into());
+        self
+    }
+
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
@@ -519,5 +524,35 @@ mod macos_tests {
         let described = describe_menu(&items);
         assert_eq!(described[0]["image"], false);
         assert_eq!(described[1]["image"], true);
+    }
+
+    #[test]
+    fn macos_menu_items_keep_favicon_and_checkmark_together() {
+        // 1x1 transparent PNG.
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let items = vec![MenuItem::submenu(
+            "Open Tabs",
+            vec![
+                MenuItem::action("tab:1", "Active Site")
+                    .checked(true)
+                    .image(png),
+                MenuItem::action("tab:2", "Other Site").image(png),
+                MenuItem::action("tab:3", "No Icon"),
+                MenuItem::action("tab:4", "Bad Data").image("data:image/png;base64,not-a-png"),
+                MenuItem::action("tab:5", "Non Data").image("https://example.com/favicon.ico"),
+            ],
+        )];
+        let described = describe_menu(&items);
+        let children = described[0]["children"].as_array().expect("submenu items");
+        assert_eq!(children.len(), 5);
+        assert_eq!(children[0]["title"], "Active Site");
+        assert_eq!(children[0]["checked"], true);
+        assert_eq!(children[0]["image"], true);
+        assert_eq!(children[1]["title"], "Other Site");
+        assert_eq!(children[1]["checked"], false);
+        assert_eq!(children[1]["image"], true);
+        assert_eq!(children[2]["image"], false);
+        assert_eq!(children[3]["image"], false);
+        assert_eq!(children[4]["image"], false);
     }
 }

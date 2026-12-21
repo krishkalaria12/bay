@@ -21,8 +21,14 @@ pub fn stall_bucket(ms: u64) -> Option<&'static str> {
 pub struct Counts(BTreeMap<&'static str, u64>);
 impl Counts {
     pub fn hit(&mut self, field: &'static str) {
+        self.add(field, 1);
+    }
+    pub fn add(&mut self, field: &'static str, count: u64) {
+        if count == 0 {
+            return;
+        }
         let n = self.0.entry(field).or_default();
-        *n = n.saturating_add(1);
+        *n = n.saturating_add(count);
     }
     pub fn command(&mut self, command: &str) {
         // Never retain arguments, page names, arbitrary plugin command IDs or text.
@@ -391,5 +397,21 @@ mod tests {
         c.command("openLibrary");
         assert_eq!(c.take(), json!({"library_opened":1}));
         assert_eq!(c.take(), json!({}));
+    }
+    #[test]
+    fn add_accumulates_nonzero_counts_only() {
+        let mut c = Counts::default();
+        c.add("open_tabs_menu_tabs", 0);
+        c.add("open_tabs_menu_tabs", 4);
+        c.add("open_tabs_menu_favicons", 3);
+        c.hit("open_tabs_menu_selected");
+        assert_eq!(
+            c.take(),
+            json!({
+                "open_tabs_menu_tabs": 4,
+                "open_tabs_menu_favicons": 3,
+                "open_tabs_menu_selected": 1
+            })
+        );
     }
 }
