@@ -2325,11 +2325,11 @@ impl Shell {
                 } else {
                     self.pending_offers.track(&self.store, &offer.adopt_id);
                     if offer.source_offer.is_some() && !offer.incognito {
-                        crate::diagnostics::hit(if self.store.windows.len() > windows {
-                            "chromium_sibling_windows_opened"
+                        if self.store.windows.len() > windows {
+                            crate::diagnostics::hit("chromium_sibling_windows_opened");
                         } else {
-                            "chromium_tabs_grouped"
-                        });
+                            crate::diagnostics::hit("chromium_tabs_grouped");
+                        }
                     }
                 }
             }
