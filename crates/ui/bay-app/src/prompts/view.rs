@@ -344,7 +344,7 @@ fn permission_prompt(
         theme,
         icons,
         &description.question,
-        Some("Click the lock to change this any time"),
+        Some("You can change this in Site Controls."),
         None,
         vec![
             prompt_button(
