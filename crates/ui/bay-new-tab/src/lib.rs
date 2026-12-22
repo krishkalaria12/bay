@@ -84,7 +84,11 @@ pub fn extras(
     }
     let open = open_in(cx) == Some(view.id);
     let w = view.id.to_owned();
-    let hover = color(&theme.toolbar_hover);
+    let hover = color(if theme.backdrop_plate {
+        &theme.ntp_bar_solid
+    } else {
+        &theme.toolbar_hover
+    });
     let button = div()
         .id("personalize")
         .child(motion::probe(view.id, "personalize"))
@@ -105,9 +109,16 @@ pub fn extras(
         .aria_label("Personalize")
         .aria_expanded(open)
         .group("personalize")
+        .when(theme.backdrop_plate, |d| d.bg(color(&theme.ntp_bar_solid)))
         .when(open, |d| d.bg(hover))
         .hover(move |d| d.bg(hover))
-        .active(|d| d.bg(color(&theme.toolbar_pressed)))
+        .active(|d| {
+            d.bg(color(if theme.backdrop_plate {
+                &theme.ntp_bar_solid
+            } else {
+                &theme.toolbar_pressed
+            }))
+        })
         .on_click(move |_, _, cx| {
             let next = (open_in(cx) != Some(w.as_str())).then(|| w.clone());
             set_open(next, cx);
@@ -115,23 +126,12 @@ pub fn extras(
         .child(
             div()
                 .absolute()
-                .opacity(if open { 0. } else { 1. })
-                .group_hover("personalize", |d| d.opacity(0.))
-                .child(
-                    Icon::new("paintpalette")
-                        .size(14.)
-                        .color(color(&theme.text_tertiary)),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .opacity(if open { 1. } else { 0. })
+                .opacity(if open { 1. } else { 0.8 })
                 .group_hover("personalize", |d| d.opacity(1.))
                 .child(
                     Icon::new("paintpalette")
                         .size(14.)
-                        .color(color(&theme.icon)),
+                        .color(color(&theme.text_primary)),
                 ),
         );
     Some(

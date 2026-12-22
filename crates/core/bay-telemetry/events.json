@@ -35,7 +35,7 @@
     },
     "browser_action": {
       "group": "Usage",
-      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, open or preview a selected address or undo a tab edit.",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues.",
       "fields": {
         "action": [
           "find_case",
@@ -55,7 +55,18 @@
           "download_cancel",
           "selection_open",
           "selection_preview",
-          "edit_undone"
+          "edit_undone",
+          "preview_opened",
+          "preview_promoted",
+          "preview_dismissed",
+          "preview_background",
+          "command_run",
+          "site_search_used",
+          "remote_tab_opened",
+          "tab_jump",
+          "recent_tab_picked",
+          "folder_preview",
+          "download_cue"
         ]
       }
     },

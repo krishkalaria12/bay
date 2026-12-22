@@ -107,7 +107,7 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
     val title = strings.t("site.title")
     val blocking = browser.blocking
     val changed = setting.textSize != null || setting.reader || setting.desktopMode || setting.swipe != null ||
-        setting.font != null || setting.fullscreen || setting.forceDark || !setting.miniPlayer
+        setting.font != null || setting.fullscreen || setting.forceDark || !setting.miniPlayer || setting.hideUnread
     val downloaded = app.store.downloadsFrom(url)
     val swipe = setting.swipe ?: app.preferences.swipeToNavigate
     PanelSheet(
@@ -167,6 +167,12 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
                 ActionRow(strings.t("site.reader"), "site-reader", icon = BayIcon.READER, toggle = setting.reader) {
                     browser.changeSiteSetting { it.copy(reader = !setting.reader) }
                 }
+                if (browser.isPinned || setting.hideUnread) {
+                    RowDivider()
+                    ActionRow(strings.t("pin.showUnread"), "site-pin-badges", icon = BayIcon.PIN, toggle = !setting.hideUnread) {
+                        browser.changeSiteSetting { it.copy(hideUnread = !setting.hideUnread) }
+                    }
+                }
             }
             // The page wouldn't take the font chosen: said here rather than failing without a word.
             if (app.activeTabId in browser.fontBlocked) {
@@ -215,7 +221,7 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
                         browser.changeSiteSetting {
                             it.copy(
                                 textSize = null, reader = false, desktopMode = false, swipe = null,
-                                font = null, fullscreen = false, forceDark = false, miniPlayer = true,
+                                font = null, fullscreen = false, forceDark = false, miniPlayer = true, hideUnread = false,
                             )
                         }
                     }

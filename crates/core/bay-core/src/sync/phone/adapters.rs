@@ -39,6 +39,9 @@ pub trait StoreAccess: Send + Sync {
     /// Whether the browsing state has been read: before, it's empty, which would read as everything deleted.
     fn ready(&self) -> bool;
     fn dispatch(&self, action: Action);
+    fn reading_percent(&self, _tab: &str, _url: &str) -> i32 {
+        0
+    }
 }
 
 type Base<'a> = &'a dyn Fn(&str) -> Option<Value>;
@@ -161,13 +164,24 @@ impl Adapter for DeviceTabsAdapter {
             .data()
             .tabs
             .into_iter()
-            .filter(|tab| tab.space_id == self.space_id && !tab.private && is_web(&tab.url))
+            .filter(|tab| {
+                tab.space_id == self.space_id
+                    && !tab.private
+                    && crate::input::address::is_web_url(&tab.url)
+            })
             .collect();
         tabs.sort_by_key(|tab| std::cmp::Reverse(tab.last_visit));
         let open: Vec<Value> = tabs
             .into_iter()
             .take(MAX_DEVICE_TABS)
-            .map(|tab| json!({ "u": tab.url, "t": tab.title }))
+            .map(|tab| {
+                crate::sync::tab_search::tab_record(
+                    &tab.url,
+                    &tab.title,
+                    tab.last_visit,
+                    self.store.reading_percent(&tab.id, &tab.url),
+                )
+            })
             .collect();
         Some(Extraction {
             values: IndexMap::from([(self.key.clone(), json!({ "n": self.name, "tabs": open }))]),

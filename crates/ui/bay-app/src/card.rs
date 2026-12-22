@@ -1175,6 +1175,11 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .flex_col()
                 .items_center()
                 .gap(px(20.))
+                .when(theme.backdrop_plate, |d| {
+                    d.p(px(12.))
+                        .rounded(px(22.))
+                        .bg(color(&theme.ntp_bar_solid))
+                })
                 .role(Role::Button)
                 .aria_label("Open search")
                 .keyboard_control(theme.dark)
@@ -1184,28 +1189,13 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .opacity(0.8)
+                        .group_hover("open-search", |d| d.opacity(1.))
                         .child(
-                            div()
-                                .absolute()
-                                .group_hover("open-search", |d| d.opacity(0.))
-                                .child(
-                                    Icon::new("plus")
-                                        .size(34.)
-                                        .weight(300)
-                                        .color(color(&theme.text_tertiary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .opacity(0.)
-                                .group_hover("open-search", |d| d.opacity(1.))
-                                .child(
-                                    Icon::new("plus")
-                                        .size(34.)
-                                        .weight(300)
-                                        .color(color(&theme.text_secondary)),
-                                ),
+                            Icon::new("plus")
+                                .size(34.)
+                                .weight(300)
+                                .color(color(&theme.text_primary)),
                         ),
                 )
                 .child(
@@ -1228,20 +1218,20 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                                 .child(
                                     Icon::new("magnifyingglass")
                                         .size(14.)
-                                        .color(color(&theme.text_secondary)),
+                                        .color(color(&theme.text_primary)),
                                 ),
                         )
                         .child(
                             div()
                                 .text_size(px(14.))
-                                .text_color(color(&theme.text_secondary))
+                                .text_color(color(&theme.text_primary))
                                 .child("Open search"),
                         )
                         .child(
                             div()
                                 .ml(px(10.))
                                 .text_size(px(12.))
-                                .text_color(color(&theme.text_tertiary))
+                                .text_color(color(&theme.text_primary))
                                 .child(bay_widgets::tokens::hint("⌘L", "Ctrl+L")),
                         ),
                 )

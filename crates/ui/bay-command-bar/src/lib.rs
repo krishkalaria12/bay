@@ -51,6 +51,22 @@ pub enum RowKind {
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
+    fn sync_revision(&self) -> u64;
+    fn synced_tabs(
+        &self,
+        window: &str,
+        query: &str,
+        cx: &App,
+    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch>;
+    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App);
+    fn discovered_scope(
+        &self,
+        window: &str,
+        text: &str,
+        prefix: bool,
+        cx: &App,
+    ) -> Option<SearchScope>;
+    fn site_search_used(&self, window: &str, cx: &App);
     fn completion_opened(&self);
     fn completion_rejected(&self);
     fn row_chosen(&self, kind: RowKind, rank: usize);
@@ -70,6 +86,7 @@ pub trait CommandBarHost: AppHost {
 }
 
 mod network;
+mod synced;
 mod view;
 
 use bay_core::input::url::host_of;
@@ -163,6 +180,8 @@ pub struct CommandBar {
     /// The completion is off after a deletion, until the next character typed.
     suppress_completion: bool,
     items: Vec<Suggestion>,
+    sync_revision: u64,
+    synced_tabs: Vec<bay_core::sync::tab_search::SyncedTabMatch>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
     available_actions: Vec<BarAction>,
@@ -234,6 +253,8 @@ impl CommandBar {
             edited: false,
             suppress_completion: false,
             items: Vec::new(),
+            sync_revision: 0,
+            synced_tabs: Vec::new(),
             actions: Vec::new(),
             available_actions: Vec::new(),
             completion: String::new(),
@@ -303,7 +324,13 @@ impl CommandBar {
                     self.restore_typed(cx);
                 }
             }
-            if requests_changed || removed {
+            if requests_changed
+                || removed
+                || (self.sync_revision != self.host.sync_revision()
+                    && (self.search_tabs || self.edited)
+                    && self.scope.is_none()
+                    && !self.typed.trim().is_empty())
+            {
                 self.refresh(cx);
             }
             return;
@@ -492,10 +519,13 @@ impl CommandBar {
         let selected = (self.keyboard_selection || late)
             .then(|| self.current_row())
             .flatten();
+        self.synced_tabs.clear();
+        self.sync_revision = self.host.sync_revision();
         let query = self.typed.trim().to_owned();
         if self.search_tabs {
             self.items = self.tab_rows(&query, cx);
             self.one_section();
+            self.add_synced_tabs(&query, cx);
             self.completion.clear();
             self.selected = Some(0);
             cx.notify();
@@ -611,11 +641,24 @@ impl CommandBar {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         };
-        let result = source.suggest(&self.typed, &options);
+        let mut result = source.suggest(&self.typed, &options);
+        if let Some(scope) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, true, cx)
+        {
+            // Keep the normal Return target. Choosing the row or pressing Tab enters the chip.
+            result
+                .items
+                .insert(result.items.len().min(1), Suggestion::Scope { scope });
+        }
         let mut rows = source.with_commands(result, lead.as_ref(), &after);
         if late {
             if let Some(first) = self.items.first() {
-                source.preserve_rows(&mut rows.items, first, selected.as_ref());
+                // Synced results are appended separately, including the selected one.
+                let local = selected
+                    .as_ref()
+                    .filter(|row| !matches!(row, Suggestion::Result { .. }));
+                source.preserve_rows(&mut rows.items, first, local);
             }
             self.note_arrival(&rows.items);
         } else {
@@ -627,6 +670,7 @@ impl CommandBar {
         }
         self.items = rows.items;
         self.one_section();
+        self.add_synced_tabs(&query, cx);
         self.actions = lead.into_iter().chain(after).collect();
         self.restore_selection(selected, late, cx);
         cx.notify();
@@ -940,6 +984,12 @@ impl CommandBar {
 
     fn tab_scope(&self, cx: &App) -> Option<SearchScope> {
         let b = self.host.store(cx);
+        if let Some(site) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, false, cx)
+        {
+            return Some(site);
+        }
         find_scope_with_host(&self.typed, &b.settings.search_engines(), |host| {
             self.source
                 .as_ref()
@@ -1116,7 +1166,7 @@ impl CommandBar {
         row: Option<Suggestion>,
         disposition: Disposition,
         background: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine(cx);
@@ -1147,6 +1197,18 @@ impl CommandBar {
                 cx,
             );
         };
+        if let Some(tab) = self.synced_row(&row) {
+            let first = &tab.sources[0];
+            if disposition == Disposition::Current && (tab.sources.len() > 1 || first.percent > 0) {
+                return self.synced_menu(row, window, cx);
+            }
+            let verb = if background { "behind" } else { "device" };
+            let action = format!("{verb}:{}", first.device_id);
+            if !self.open_synced(&row, &action, disposition, cx) {
+                self.refresh(cx);
+            }
+            return;
+        }
         self.record_choice(&row, cx);
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
@@ -1217,6 +1279,13 @@ impl CommandBar {
     ) {
         if url.is_empty() {
             return;
+        }
+        if !self.typed.trim().is_empty()
+            && let Some(scope) = self.scope.as_ref()
+            && scope.engine_id.as_deref() == Some("opensearch")
+            && url == scoped_search_url(scope.clone(), self.typed.clone(), String::new())
+        {
+            self.host.site_search_used(&self.window_id, cx);
         }
         let (w, url, new_tab) = (self.window_id.clone(), url.to_owned(), self.new_tab);
         self.host.edit(cx, |b| {
@@ -1459,16 +1528,27 @@ impl CommandBar {
                         .rounded(px(3.))
                         .into_any_element()
                 } else {
-                    Icon::new("doc.text.magnifyingglass")
-                        .size(15.)
-                        .color(secondary)
-                        .into_any_element()
+                    Icon::new(if self.synced_row(s).is_some() {
+                        "desktopcomputer"
+                    } else {
+                        "doc.text.magnifyingglass"
+                    })
+                    .size(15.)
+                    .color(secondary)
+                    .into_any_element()
                 }
             }
             Suggestion::Emoji { value, .. } => div()
                 .text_size(px(17.))
                 .child(SharedString::from(value.clone()))
                 .into_any_element(),
+            Suggestion::Scope { scope } => {
+                detail = scope.host.clone();
+                Icon::new("magnifyingglass.circle")
+                    .size(15.)
+                    .color(secondary)
+                    .into_any_element()
+            }
             _ => Icon::new("magnifyingglass")
                 .size(15.)
                 .color(secondary)
@@ -1568,6 +1648,15 @@ impl CommandBar {
                         cx.notify();
                     }
                 });
+            })
+            .when(self.synced_row(s).is_some(), |d| {
+                let row = row.clone();
+                d.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |bar, _, window, cx| {
+                        bar.synced_menu(row.clone(), window, cx);
+                    }),
+                )
             })
             .on_click(move |event, window, cx| {
                 let modifiers = event.modifiers();

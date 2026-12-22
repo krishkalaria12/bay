@@ -4,7 +4,7 @@ use bay_state::model::Tab;
 use crate::app::Shell;
 
 impl Shell {
-    fn reading_tab(&self, tab_id: &str) -> Option<&Tab> {
+    pub(crate) fn nonprivate_tab(&self, tab_id: &str) -> Option<&Tab> {
         self.store.tabs.get(tab_id).filter(|tab| {
             !bay_state::store::is_incognito_space(&tab.space_id)
                 && !self
@@ -16,14 +16,14 @@ impl Shell {
     }
 
     pub(crate) fn reading_percent(&self, tab_id: &str, unfinished_only: bool) -> i32 {
-        self.reading_tab(tab_id).map_or(0, |tab| {
+        self.nonprivate_tab(tab_id).map_or(0, |tab| {
             self.reading
                 .percent(tab_id, &tab.url, false, unfinished_only)
         })
     }
 
     pub(crate) fn watch_reading(&self, tab_id: &str) {
-        if let Some(tab) = self.reading_tab(tab_id)
+        if let Some(tab) = self.nonprivate_tab(tab_id)
             && let Some(code) = self.reading.desktop_script(tab_id, &tab.url, false)
         {
             self.evaluate_in(tab_id, &code, |_| {});
@@ -31,7 +31,7 @@ impl Shell {
     }
 
     pub(crate) fn reading_message(&self, tab_id: &str, data: &serde_json::Value) -> bool {
-        self.reading_tab(tab_id).is_some_and(|tab| {
+        self.nonprivate_tab(tab_id).is_some_and(|tab| {
             self.reading
                 .observe(&tab.space_id, tab_id, &tab.url, false, &data.to_string())
         })

@@ -1,9 +1,15 @@
 package bay.app.browser
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -15,12 +21,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import bay.app.Strings
+import bay.core.BrowserStore
+import bay.core.BrowserTab
+import bay.core.hostOf
+import bay.core.isWebUrl
 import bay.core.resolveLink
 import bay.design.ActionRow
 import bay.design.BayIcon
@@ -29,11 +44,14 @@ import bay.design.PanelSheet
 import bay.design.Radius
 import bay.design.RowDivider
 import bay.design.RowGroup
+import bay.design.SheetIconButton
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.engine.BayEngineView
 import bay.engine.EngineEvent
+import bay.engine.NavigationState
 import kotlinx.coroutines.launch
 
 /** Where "Where does it go?" got to: still asking, or the answer (a destination, or none when unreachable). */
@@ -51,7 +69,30 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val link = browser.link
     val title = strings.t("linkMenu.title")
     val close = { browser.panel = null }
-    PanelSheet(visible, title, "link-menu", strings.sheetWords(title), close, maxFraction = 0.85f) {
+    val page = browser.preview
+    PanelSheet(
+        visible, title, "link-menu", strings.sheetWords(title), close, maxFraction = 0.9f,
+        header = if (page == null) null else ({
+            Column(Modifier.weight(1f).testTag("link-preview-handle")) {
+                BayText(hostOf(page.address), variant = TextVariant.HEADLINE, weight = FontWeight.SemiBold, maxLines = 1)
+                BayText(strings.t("linkMenu.gesture"), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+            }
+        }),
+        accessory = { SheetIconButton(BayIcon.CLOSE, strings.t("tabSheet.close"), Modifier.testTag("link-close"), onClick = close) },
+        onSwipeUp = if (page == null) null else ({ browser.keepPreview(background = false) }),
+    ) {
+        if (page != null) key(page) {
+            val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            Box(Modifier.fillMaxWidth().padding(bottom = Space.md).height(minOf(390.dp, height * 0.41f))) {
+                AndroidView(
+                    factory = { context -> FrameLayout(context).apply { addView(page.view) } },
+                    modifier = Modifier.fillMaxSize().testTag("link-preview"),
+                )
+                page.state?.takeIf { it.isLoading }?.let { state ->
+                    Box(Modifier.fillMaxWidth(state.progress.toFloat()).height(2.dp).background(Theme.colors.accent))
+                }
+            }
+        }
         if (link != null) key(link.url) { LinkActions(browser, strings, link, close) }
     }
 }
@@ -69,7 +110,14 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
             action()
         }
     }
-    // No live preview here yet: the page on screen doesn't draw again after a second page view has (Known gaps).
+    fun open(background: Boolean) {
+        if (browser.panel != Panel.LINK) return
+        if (browser.preview != null) browser.keepPreview(background)
+        else {
+            close()
+            browser.openTab(link.url, privately, background)
+        }
+    }
     if (link.title.isNotEmpty() && link.title != link.url) {
         BayText(link.title, Modifier.padding(horizontal = Space.xs), variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 2)
     }
@@ -90,11 +138,11 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
             RowDivider()
             ActionRow(strings.t("linkMenu.saveImage"), "link-image-save", icon = BayIcon.DOWNLOAD, onClick = act { browser.saveImage(link.url) })
         } else {
-            ActionRow(strings.t("linkMenu.openTab"), "link-open-tab", icon = BayIcon.ADD, onClick = act { browser.openTab(link.url, privately) })
+            ActionRow(strings.t("linkMenu.openTab"), "link-open-tab", icon = BayIcon.ADD, onClick = { open(false) })
             RowDivider()
             ActionRow(
                 strings.t("linkMenu.openBackground"), "link-open-background", icon = BayIcon.TABS,
-                onClick = act { browser.openTab(link.url, privately, background = true) },
+                onClick = { open(true) },
             )
             RowDivider()
             ActionRow(strings.t("linkMenu.copyLink"), "link-copy", icon = BayIcon.LINK, onClick = act { browser.copyAddress(link.url) })
@@ -131,5 +179,49 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
             )
         }
         else -> {}
+    }
+}
+
+/** A live page with no storage key until adopted. The parent keeps its own WebContents and scroll position. */
+class LinkPreview(context: Context, val parent: BrowserTab, private val original: String, frame: Bitmap) {
+    var adopting = false
+    val backdrop = frame.asImageBitmap()
+    val view = BayEngineView(context).apply {
+        isPrivate = this@LinkPreview.parent.private
+        profile = this@LinkPreview.parent.spaceId
+        isLinkPreview = true
+        previewAddress = original
+    }
+    var state by mutableStateOf<NavigationState?>(null)
+        private set
+    val address: String get() = state?.url?.takeIf { isWebUrl(it) } ?: original
+
+    fun belongsTo(tab: BrowserTab?) = tab?.id == parent.id && tab.spaceId == parent.spaceId && tab.private == parent.private
+
+    fun start(store: BrowserStore) {
+        view.pullToRefreshEnabled = false
+        view.appLinks = "browser"
+        view.barHeight = 0
+        view.barMinHeight = 0
+        view.onEvent = { event ->
+            when (event) {
+                is EngineEvent.Navigation -> {
+                    val previous = address
+                    state = event.state
+                    view.previewAddress = address
+                    // A desktop-mode change reloads the page. Resolve it before a user can edit the destination.
+                    if (address != previous) view.desktopMode = store.siteSetting(address).desktopMode
+                }
+                is EngineEvent.NewWindow -> if (isWebUrl(event.url)) view.load(event.url)
+                is EngineEvent.Request -> view.answerPageRequest(event.request.id, false, null, null, null)
+                else -> Unit
+            }
+        }
+        view.loadInitial(original)
+    }
+
+    fun cancel() {
+        view.onEvent = null
+        view.dispose()
     }
 }

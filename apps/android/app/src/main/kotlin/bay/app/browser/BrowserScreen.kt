@@ -114,7 +114,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     LaunchedEffect(app.activeTabId, browser.overlay, browser.hasPage) { browser.pauseLeftMedia() }
     FullscreenWindow(browser.fullscreen)
     // While a sheet or Settings is open, the browser behind it steps out of TalkBack's way, as iOS does under its sheets.
-    val behind = browser.panel != null || browser.covered
+    var folderPreview by remember(app.activeSpaceId) { mutableStateOf<FolderPreview?>(null) }
+    val behind = browser.panel != null || browser.covered || folderPreview != null
     // The picker's card stays above the sheet it opened (Inspect's details), so it's reachable there.
     val pickerOnTop = browser.picking != null && browser.panel != null
     // Over a page the status bar's strip is the colour at the page's top, and the system's icons stay readable on the
@@ -125,9 +126,18 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     // The bookmarks drawer dims the whole screen, status bar included: light icons over it in any theme.
     val drawer = browser.drawerOpen
+    LaunchedEffect(app.activeTabId, browser.overlay, drawer) { browser.forgetFolderOrigin() }
+    androidx.activity.compose.BackHandler(
+        enabled = browser.canReturnToFolder && browser.overlay == Overlay.NONE && !drawer &&
+            !behind && browser.find == null && !browser.fullscreen,
+        onBack = browser::goBack,
+    )
+
+    val wallpaperDark = app.wallpaperDark ?: systemDark
+    val fallbackDark = if (pageShows || browser.covered) systemDark else wallpaperDark
     SystemBarIcons(
-        lightTop = !drawer && (topColor?.let { it.luminance() > 0.5f } ?: !systemDark),
-        lightBottom = !drawer && (footColor?.let { it.luminance() > 0.5f } ?: !systemDark),
+        lightTop = !drawer && (topColor?.let { it.luminance() > 0.5f } ?: !fallbackDark),
+        lightBottom = !drawer && (footColor?.let { it.luminance() > 0.5f } ?: !fallbackDark),
     )
     Box(Modifier.fillMaxSize()) {
         // The bar's column: the player, toasts and the bar, or the picker's card in its place. While the picker has a
@@ -176,7 +186,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             }
         }
         Box(Modifier.fillMaxSize().then(if (behind) Modifier.clearAndSetSemantics {} else Modifier)) {
-        Wallpaper(app.preferences.wallpaper)
+        Wallpaper(app)
         // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
         if (browser.hasPage || browser.mounted.isNotEmpty()) {
             val shown = pageShows
@@ -192,8 +202,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             val minimum = if (keepBar || finding) barCover else navigation
             LaunchedEffect(barCover, minimum) { browser.barCoverChanged(barCover, minimum) }
             if (shown) {
-                // Behind the page until it draws its first frame: the colour along its bottom edge, else the engine's blank white.
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = browser.tabSwipe.offset.value }.background(footColor ?: Color.White).clearAndSetSemantics {})
+                // A new surface has no sampled colour before its first frame. Avoid a white flash in dark mode.
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = browser.tabSwipe.offset.value }.background(footColor ?: Theme.colors.background).clearAndSetSemantics {})
             }
             // Keep the page below the status bar, but let its pull indicator reach the camera cutout.
             val top = if (browser.fullscreen) 0 else WindowInsets.statusBars.getTop(density)
@@ -222,9 +232,15 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 Modifier.fillMaxSize()
                     .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = FIND_BAR_HEIGHT + Space.xs) else Modifier)
                     .graphicsLayer { translationX = slide.value + browser.tabSwipe.offset.value },
-                visible = shown, topInset = top, header = header,
+                visible = shown && browser.preview == null, topInset = top, header = header,
             )
-            if (shown) {
+            browser.preview?.let { page ->
+                androidx.compose.foundation.Image(
+                    page.backdrop, null, Modifier.fillMaxSize().statusBarsPadding(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                )
+            }
+            if (shown && browser.preview == null) {
                 TabSwipeLayer(browser, strings)
                 // The tab's picture over its page until the page draws, moving with it as a space's page slides in.
                 TabCoverLayer(browser, Modifier.graphicsLayer { translationX = slide.value })
@@ -261,7 +277,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 browser.openingDone()
             }
             val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, bay.design.Motion.open.spec(), label = "switcher-leave")
-            Wallpaper(app.preferences.wallpaper)
+            Wallpaper(app)
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     val shown = reveal.value * (1 - leave)
@@ -269,7 +285,11 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                     scaleX = SWITCHER_FROM + (1 - SWITCHER_FROM) * shown
                     scaleY = scaleX
                 },
-            ) { TabSwitcher(browser, strings, onSettings) }
+            ) {
+                bay.design.BayTheme(dark = wallpaperDark) {
+                    TabSwitcher(browser, strings, onSettings) { folderPreview = it }
+                }
+            }
             opening?.let { TabMorph(browser, it, browser.cardFrames[it.id], 1f - reveal.value) }
         } else if (browser.hasPage) {
             val failure = browser.failure
@@ -277,7 +297,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 PageError(failure.message, strings, browser::retry, Modifier.statusBarsPadding())
             }
         } else if (browser.overlay == Overlay.NONE) {
-            StartScreen(browser, strings)
+            bay.design.BayTheme(dark = wallpaperDark) { StartScreen(browser, strings) }
         }
         val activity = LocalActivity.current
         if (browser.locked && browser.activeTab?.private == true && browser.overlay == Overlay.NONE) {
@@ -293,7 +313,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             bay.design.BayTheme(dark = overDark || systemDark) {
                 SearchCard(
                     browser, strings, if (browser.searchInNewTab) "" else active?.url.orEmpty(),
-                    browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage,
+                    browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage, onSettings,
                 )
             }
         }
@@ -301,7 +321,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             browser.drawerOpen,
             enter = androidx.compose.animation.slideInHorizontally { it } + androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.slideOutHorizontally { it } + androidx.compose.animation.fadeOut(),
-        ) { BookmarksDrawer(browser, strings) }
+        ) { BookmarksDrawer(browser, strings) { folderPreview = it } }
         androidx.compose.animation.AnimatedVisibility(
             browser.topNote != null,
             Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = Space.xs),
@@ -316,6 +336,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         SiteSettingsPanel(browser, strings, browser.panel == Panel.SITE_SETTINGS, onSettings)
         LinkMenu(browser, strings, browser.panel == Panel.LINK)
         PinPanel(browser, strings, browser.panel == Panel.PIN)
+        FolderPreviewSheet(browser, strings, folderPreview) { folderPreview = null }
         PageRequestPanel(browser, strings, browser.panel == Panel.REQUEST)
         ReaderPanel(browser, strings, browser.panel == Panel.READER)
         InspectPanel(browser, strings, browser.panel == Panel.INSPECT)
@@ -344,7 +365,7 @@ private fun StartScreen(browser: BrowserModel, strings: Strings) {
         })
         Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BayText(strings.t("start.tapToSearch"), variant = TextVariant.SUBHEAD, weight = FontWeight.Medium, color = Theme.colors.overWallpaper)
-            BayIconView(BayIcon.DOWN, size = IconSize.small, color = Theme.colors.muted)
+            BayIconView(BayIcon.DOWN, size = IconSize.small, color = Theme.colors.overWallpaper)
         }
     }
 }

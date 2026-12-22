@@ -461,6 +461,7 @@ impl Live {
 
 pub struct Shell {
     pub store: Browser,
+    pub(crate) sites: bay_core::input::discovery::SiteShortcuts,
     pub(crate) reading: std::sync::Arc<bay_core::reading::ReadingProgress>,
     windows: Windows,
     pages: Pages,
@@ -538,6 +539,9 @@ impl Shell {
         });
         Self {
             store,
+            sites: bay_core::input::discovery::SiteShortcuts::open(
+                data_dir().as_ref().map(|dir| dir.root()),
+            ),
             reading: bay_core::reading::ReadingProgress::new(
                 data_dir()
                     .map(|dir| dir.root().to_string_lossy().into_owned())
@@ -752,6 +756,7 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.store.record_tab_visits();
         for token in self.pending_offers.removed(&self.store) {
             host::release_page_offer(&token);
         }
@@ -1258,12 +1263,6 @@ impl Shell {
         let _sync = crate::diagnostics::span("sync");
         crate::overlay_probe::native_event(None, !self.store.peeks.is_empty());
         self.sync_due = false;
-        if let Some((id, path)) = self.engine.pending_flight.take()
-            && let Some((_, view)) = self.window_view(&id, cx)
-            && crate::library::sidebar_section(&id, cx).is_none()
-        {
-            let _ = view.update(cx, |view, cx| view.start_download_flight(path, cx));
-        }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {
@@ -2160,6 +2159,7 @@ impl Shell {
                         == Some(false)
                 {
                     self.watch_reading(&tab_id);
+                    self.discover_site(&tab_id, cx);
                     let (entity, tab) = (cx.entity(), tab_id.clone());
                     cx.defer(move |cx| {
                         crate::translate::detect(&crate::translate_host::host(&entity), &tab, cx)

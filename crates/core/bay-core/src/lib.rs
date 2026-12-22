@@ -21,8 +21,11 @@ pub mod settings;
 pub mod shared_collection;
 pub mod store;
 pub mod sync;
+pub mod tab_trail;
 pub mod telemetry;
 pub mod tidy_downloads;
+pub mod unread;
+pub mod wallpaper;
 
 /// The core's version, as the apps show it in Settings › About and send with crash reports.
 #[uniffi::export]

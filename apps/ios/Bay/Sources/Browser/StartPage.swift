@@ -75,11 +75,14 @@ struct StartPage: View {
     let grid = Array(repeating: GridItem(.fixed(Self.pinTile), spacing: columnGap), count: Self.columns)
     return LazyVGrid(columns: grid, alignment: .leading, spacing: Space.lg) {
       ForEach(Array(pins.enumerated()), id: \.element.id) { index, site in
-        let name = site.title.isEmpty ? siteName(url: site.url) : site.title
+        let badge = app.pinBadges[site.id]
+        let title = badge?.title ?? site.title
+        let name = title.isEmpty ? siteName(url: site.url) : title
         VStack(spacing: Space.sm) {
           SiteIcon(url: site.url, size: Self.pinIcon, bare: true)
             .frame(width: Self.pinTile, height: Self.pinTile)
             .baySurface(radius: Radius.tile)
+            .overlay(alignment: .topTrailing) { PinUnread(badge: badge).padding(3) }
           BayText(name, variant: .caption).lineLimit(1).frame(width: Self.pinTile + columnGap - Space.xs)
         }
         .contentShape(Rectangle())
@@ -87,7 +90,7 @@ struct StartPage: View {
         .onLongPressGesture { onUnpin(site) }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: strings.t("start.openSite", ["name": name])))
+        .accessibilityLabel(Text(verbatim: strings.t("start.openSite", ["name": badge?.spoken(name, strings) ?? name])))
         .accessibilityHint(Text(verbatim: strings.t("start.longPressToUnpin")))
         .accessibilityAction { onOpen(site.url) }
         .accessibilityIdentifier("start-pin-\(index)")

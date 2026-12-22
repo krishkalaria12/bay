@@ -1,5 +1,8 @@
 package bay.app.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
@@ -79,6 +82,7 @@ fun DrawnBody(settings: SettingsModel, page: SettingsPage) {
         SettingsPage.WALLPAPER -> WallpaperPicker(settings)
         SettingsPage.APP_ICON -> AppIconPicker(settings)
         SettingsPage.TEXT_SIZE -> TextSizeBody(settings)
+        SettingsPage.SEARCH -> SiteSearchSettings(settings)
         SettingsPage.CUSTOM_ENGINE -> CustomEngineBody(settings)
         SettingsPage.SYNC_JOIN -> SyncJoinBody(settings)
         SettingsPage.SYNC_PHRASE -> SyncPhraseBody(settings)
@@ -92,18 +96,28 @@ private fun WallpaperPicker(settings: SettingsModel) {
     val app = settings.app
     val strings = settings.strings
     val current = app.preferences.wallpaper
+    var failed by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) app.selectWallpaper(uri) { failed = true }
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = (maxWidth - Space.md * 2) / 3 - 0.5.dp
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = 3) {
             WallpaperId.entries.forEach { id ->
                 val selected = id == current
-                val empty = id == WallpaperId.PHOTO && app.preferences.wallpaperPhoto == null
+                val empty = id == WallpaperId.PHOTO && app.wallpaperPhoto == null
                 val name = if (empty) strings.t("settings.wallpaper.choose") else strings.t("settings.wallpapers.${id.name.lowercase()}")
                 Column(
                     Modifier.width(width).testTag("settings-wallpaper-${id.name.lowercase()}")
                         .clearAndSetSemantics { contentDescription = if (empty) strings.t("settings.wallpaper.chooseLabel") else name; role = Role.RadioButton; this.selected = selected }
-                        // Your photo needs the system photo picker, which comes with the onboarding's (N6).
-                        .pressFeedback { if (id != WallpaperId.PHOTO || !empty) app.dispatch(Action.Wallpaper(id, null)) },
+                        .pressFeedback(enabled = !app.savingWallpaper) {
+                            failed = false
+                            if (id == WallpaperId.PHOTO && (selected || empty)) {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            } else {
+                                app.dispatch(Action.Wallpaper(id, null))
+                            }
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
@@ -112,11 +126,16 @@ private fun WallpaperPicker(settings: SettingsModel) {
                         Modifier.fillMaxWidth().aspectRatio(0.62f).clip(shape)
                             .border(if (selected) 2.dp else 1.dp, if (selected) Theme.colors.accent else Theme.colors.foreground.copy(alpha = 0.1f), shape),
                         contentAlignment = Alignment.Center,
-                    ) { if (empty) BayIconView(BayIcon.ADD, size = 28.dp) else Wallpaper(id) }
+                    ) { if (empty) BayIconView(BayIcon.ADD, size = 28.dp) else Wallpaper(app, id) }
                     BayText(name, variant = TextVariant.SUBHEAD, weight = if (selected) FontWeight.Medium else null, tone = if (selected) TextTone.ACCENT else TextTone.DEFAULT)
                 }
             }
         }
+    }
+    if (failed) {
+        BayText(strings.t("settings.wallpaper.failed"), Modifier.testTag("settings-wallpaper-error"), variant = TextVariant.FOOTNOTE, tone = TextTone.DANGER)
+    } else if (current == WallpaperId.PHOTO && app.wallpaperPhoto != null) {
+        BayText(strings.t("settings.wallpaper.chooseAgain"), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
     }
 }
 

@@ -78,6 +78,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
   })
 
+  var isLinkPreview = false
+    set(value) {
+      field = value
+      if (!value) previewAddress = null
+    }
+  var previewAddress: String? = null
   var pullToRefreshEnabled = true
   var refreshBackground = android.graphics.Color.WHITE
 
@@ -383,7 +389,13 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     BayEngineTabStates.save(context, key, state.toByteArray(Charsets.UTF_8))
   }
 
-  /** The page as it is on screen, as a JPEG file URI; null for a suspended page or one with nothing to show. */
+  /** The compositor is about to move to a preview. Keep this frame in memory, including in private tabs. */
+  fun previewBackdrop(ready: (android.graphics.Bitmap?) -> Unit) {
+    val current = tab
+    if (disposed || current == null || !isActive) return ready(null)
+    current.captureSnapshot(BaySnapshotWriter.MAX_WIDTH) { ready(it) }
+  }
+
   /** A JPEG of the page in the app cache, as a file URI, or null before the page has drawn. */
   suspend fun snapshot(): String? = suspendCoroutine { snapshot(it.asPromise()) }
 
@@ -497,7 +509,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     BayFileChooser.cancelPending()
     val current = tab ?: return
     val activity = activityFor(context) ?: Engine.host?.currentActivity
-    if (activity == null) {
+    if (activity == null || isLinkPreview) {
       current.answerFileChooser(request, "[]")
       return
     }
@@ -586,6 +598,11 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
     override fun onDownloadStarted(url: String, blank: Boolean) {
+      if (isLinkPreview) {
+        // Chromium reports the final attachment URL here, including after a redirect.
+        previewAddress = url
+        return
+      }
       // The navigation became a download (BayDownloader shows it). A tab that had no page yet goes back to the
       // start page instead of keeping the file's address and downloading it again when it's restored.
       if (blank) {
@@ -672,7 +689,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     override fun onRequestsCancelled() = forgetPageRequests()
 
     override fun onFullscreenChanged(fullscreen: Boolean) {
-      if (fullscreen) showFullscreen() else hideFullscreen()
+      if (fullscreen && !isLinkPreview) showFullscreen() else hideFullscreen()
     }
 
     override fun onRendererGone(crashed: Boolean) {

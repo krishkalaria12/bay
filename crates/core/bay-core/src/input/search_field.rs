@@ -182,6 +182,19 @@ fn recent_page(url: &str, title: &str) -> Suggestion {
     }
 }
 
+/// Never surface a private tab in ordinary search, or vice versa. A private field does not
+/// suggest a profile's saved visits, archived tabs or bookmarks.
+fn search_data(store: &BrowserStore, privately: bool) -> BrowserData {
+    let mut data = store.snapshot();
+    data.tabs.retain(|tab| tab.private == privately);
+    if privately {
+        data.history.clear();
+        data.archive.clear();
+        data.bookmarks.clear();
+    }
+    data
+}
+
 #[uniffi::export]
 impl BrowserStore {
     /// The rows under the search field. Before typing: recent pages of the space showing. After: its open tabs,
@@ -192,8 +205,9 @@ impl BrowserStore {
         remote: Vec<String>,
         current_url: Option<String>,
         now: f64,
+        privately: bool,
     ) -> SuggestionResult {
-        let data = self.snapshot();
+        let data = search_data(self, privately);
         let space = data.active_space_id.clone();
         if js::trim(&query).is_empty() {
             let items = data
@@ -252,7 +266,18 @@ impl BrowserStore {
             result.completion = String::new();
         } else if let Some(scope) = bang_named(&query, &current_bangs())
             .map(|bang| bang_scope(&bang))
-            .or_else(|| offered_scope(&query, &engines(&data), || history_hosts(&data)))
+            .or_else(|| {
+                let engines = engines(&data);
+                offered_scope(&query, &engines, Vec::new)
+                    .or_else(|| {
+                        if privately {
+                            None
+                        } else {
+                            self.sites.resolve(&space, &query, &engines, true)
+                        }
+                    })
+                    .or_else(|| find_scope(&query, &engines, || history_hosts(&data)))
+            })
         {
             let at = usize::from(!result.completion.is_empty()).min(result.items.len());
             result.items.insert(at, Suggestion::Scope { scope });
@@ -269,7 +294,10 @@ impl BrowserStore {
             return Some(bang_scope(&bang));
         }
         let data = self.snapshot();
-        find_scope(&text, &engines(&data), || history_hosts(&data))
+        let engines = engines(&data);
+        self.sites
+            .resolve(&data.active_space_id, &text, &engines, false)
+            .or_else(|| find_scope(&text, &engines, || history_hosts(&data)))
     }
 
     /// The rows inside a site's chip. Before typing: the space's latest pages on the site. After: the search on the
@@ -280,8 +308,9 @@ impl BrowserStore {
         query: String,
         results: Vec<Suggestion>,
         now: f64,
+        privately: bool,
     ) -> Vec<Suggestion> {
-        let data = self.snapshot();
+        let data = search_data(self, privately);
         let text = js::trim(&query);
         if text.is_empty() {
             if scope.host.is_empty() {
@@ -376,10 +405,15 @@ impl BrowserStore {
             .collect();
         pins.sort_by_key(|pin| pin.kind != PinKind::Essential);
         let mut seen = HashSet::new();
+        let sites = self.sites.list(space);
         pins.iter()
             .map(|pin| host_of(&pin.url))
             .chain(visits.into_iter().map(|(host, _)| host))
-            .filter_map(|host| scope_for_host(&host))
+            .chain(sites.iter().map(|site| site.host.clone()))
+            .filter_map(|host| {
+                scope_for_host(&host)
+                    .or_else(|| sites.iter().find(|site| site.host == host).cloned())
+            })
             .filter(|scope| seen.insert(scope.host.clone()))
             .take(limit as usize)
             .collect()
@@ -411,27 +445,33 @@ mod tests {
             background: true,
         });
 
-        let recent = store.suggestions(String::new(), Vec::new(), None, 5_000.0);
+        let recent = store.suggestions(String::new(), Vec::new(), None, 5_000.0, false);
         assert_eq!(recent.items.len(), 2);
 
-        let typed = store.suggestions("git".into(), vec!["github desktop".into()], None, 5_000.0);
+        let typed = store.suggestions(
+            "git".into(),
+            vec!["github desktop".into()],
+            None,
+            5_000.0,
+            false,
+        );
         assert_eq!(typed.completion, "hub.com");
         assert!(
             matches!(&typed.items[0], Suggestion::Page { url, .. } if url == "https://github.com/")
         );
         assert!(typed.items.iter().any(|item| matches!(item, Suggestion::Search { query, suggested: true, .. } if query == "github desktop")));
 
-        let stale = store.suggestions("git".into(), vec![], None, 225. * 86_400_000.);
+        let stale = store.suggestions("git".into(), vec![], None, 225. * 86_400_000., false);
         assert!(stale.completion.is_empty());
         assert!(stale.items.iter().any(
             |item| matches!(item, Suggestion::Page { url, .. } if url == "https://github.com/")
         ));
 
-        let math = store.suggestions("2+2".into(), Vec::new(), None, 5_000.0);
+        let math = store.suggestions("2+2".into(), Vec::new(), None, 5_000.0, false);
         assert!(matches!(&math.items[0], Suggestion::Calc { value, .. } if value == "4"));
         assert!(
             !store
-                .suggestions("emoji heart".into(), Vec::new(), None, 5_000.0)
+                .suggestions("emoji heart".into(), Vec::new(), None, 5_000.0, false)
                 .items
                 .iter()
                 .any(|item| matches!(item, Suggestion::Emoji { .. }))
@@ -480,21 +520,21 @@ mod tests {
         });
 
         // No page of the site to complete to: the site comes first.
-        let typed = store.suggestions("yo".into(), Vec::new(), None, 5_000.0);
+        let typed = store.suggestions("yo".into(), Vec::new(), None, 5_000.0, false);
         assert!(typed.completion.is_empty());
         assert!(matches!(&typed.items[0], Suggestion::Scope { scope } if scope.name == "YouTube"));
         // A visited site keeps its completion, and its chip comes second.
-        let typed = store.suggestions("im".into(), Vec::new(), None, 5_000.0);
+        let typed = store.suggestions("im".into(), Vec::new(), None, 5_000.0, false);
         assert_eq!(typed.completion, "db.com");
         assert!(matches!(&typed.items[1], Suggestion::Scope { scope } if scope.name == "IMDb"));
 
-        let bang = store.suggestions("font !w".into(), Vec::new(), None, 5_000.0);
+        let bang = store.suggestions("font !w".into(), Vec::new(), None, 5_000.0, false);
         assert!(
             matches!(&bang.items[0], Suggestion::Search { url, engine, .. }
             if engine == "Wikipedia" && url.ends_with("search=font"))
         );
         assert!(
-            matches!(&store.suggestions("!yt".into(), Vec::new(), None, 5_000.0).items[0],
+            matches!(&store.suggestions("!yt".into(), Vec::new(), None, 5_000.0, false).items[0],
             Suggestion::Scope { scope } if scope.name == "YouTube")
         );
 
@@ -506,7 +546,8 @@ mod tests {
         assert!(store.search_scope("im".into()).is_none());
 
         let imdb = store.search_scope("imdb".into()).unwrap();
-        let before = store.scoped_suggestions(imdb.clone(), String::new(), Vec::new(), 5_000.0);
+        let before =
+            store.scoped_suggestions(imdb.clone(), String::new(), Vec::new(), 5_000.0, false);
         assert_eq!(before.len(), 2);
         let result = Suggestion::Result {
             title: "Perfect Days".into(),
@@ -514,7 +555,8 @@ mod tests {
             image: None,
             url: "https://www.imdb.com/title/tt3/".into(),
         };
-        let rows = store.scoped_suggestions(imdb, "perfect".into(), vec![result.clone()], 5_000.0);
+        let rows =
+            store.scoped_suggestions(imdb, "perfect".into(), vec![result.clone()], 5_000.0, false);
         assert!(
             matches!(&rows[0], Suggestion::Search { url, engine, .. } if engine == "IMDb" && url == "https://www.imdb.com/find/?q=perfect")
         );
@@ -551,7 +593,7 @@ mod tests {
             id: PERSONAL_SPACE_ID.into(),
             blank_tab: None,
         });
-        let found = store.suggestions("aftersun".into(), Vec::new(), None, 5_000.0);
+        let found = store.suggestions("aftersun".into(), Vec::new(), None, 5_000.0, false);
         assert!(found.items.iter().any(|item| matches!(item, Suggestion::Page { url, location: Some(place), .. }
             if url == "https://www.imdb.com/title/tt4/" && place.space_id == "work" && place.folder == "Watchlist")));
 

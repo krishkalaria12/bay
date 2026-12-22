@@ -82,8 +82,19 @@ final class BrowserModel: ObservableObject {
     didSet {
       // The prompts sheet swiped away (or covered by another): the page's question is cancelled.
       if oldValue == .request, panel != .request, !pageRequests.isEmpty { answerPageRequest(accepted: false) }
-      // Inspect's details closed: the picker stays on, ready for the next tap.
+      if oldValue == .link, panel != .link {
+        linkOwner?.presentedLink = nil
+        linkOwner = nil
+        if let preview {
+          preview.cancel()
+          if !preview.parent.private { app.telemetry.browserAction(action: .previewDismissed, nowMs: AppModel.now()) }
+        }
+        preview = nil
+        link = nil
+      }
+      // Inspect stays on, ready for the next tap.
       if oldValue == .inspect, panel != .inspect { inspected = nil }
+      if oldValue == .downloads, panel != .downloads { focusedDownload = nil }
     }
   }
   /// What pages asked and wait on, oldest first; the prompts sheet shows the first.
@@ -150,6 +161,22 @@ final class BrowserModel: ObservableObject {
   /// The download the toast above the bar shows: the latest one, until six seconds after it settles.
   @Published private(set) var downloadToastId: String?
   private var downloadToastTimer: Task<Void, Never>?
+  @Published private(set) var focusedDownload: String?
+  private var downloadCue: String?
+
+  func showDownload(_ id: String) {
+    focusedDownload = id
+    panel = .downloads
+  }
+
+  /// Consume at presentation, so progress ticks and remounting the toast never replay a flight.
+  func takeDownloadCue(_ item: DownloadItem) -> Bool {
+    guard downloadCue == item.id else { return false }
+    downloadCue = nil
+    guard item.state == .downloading || item.state == .finished else { return false }
+    if !item.private { app.telemetry.browserAction(action: .downloadCue, nowMs: AppModel.now()) }
+    return true
+  }
   /// The tab whose page Reader is showing; a new page in it, or another tab, ends Reader.
   @Published private(set) var readerTab: String?
   /// The address Reader last opened by itself on (a site that keeps Reader on), so coming back stays quiet.
@@ -158,6 +185,8 @@ final class BrowserModel: ObservableObject {
   @Published private(set) var pinTab: BrowserTab?
   /// The link (or bare image) a long press on the page showing opened the link menu for.
   @Published private(set) var link: LinkPress?
+  private(set) var preview: LinkPreview?
+  private weak var linkOwner: EngineView?
 
   private var views: [String: EngineView] = [:]
   /// The address each tab was last counted as a visit for.
@@ -252,12 +281,13 @@ final class BrowserModel: ObservableObject {
   /// Keeps the tab showing loaded, with the most recently shown others, up to `maxLive`.
   /// Keeps the tab showing loaded, with the most recently shown others, whichever space they're in: a space switched
   /// away from and back to shows its page at once, rather than loading it again.
-  func refreshMounted() {
+  func refreshMounted(keeping: String? = nil) {
+    if let preview, !preview.belongs(to: activeTab) { panel = nil }
     let profiles = app.allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
     var next = hasPage ? [app.activeTabId] : []
     // A tab playing media stays loaded, so its sound doesn't stop when others open.
     let playing = media.filter { $0.value.report.playing }.map(\.key).filter { profiles[$0] != nil }
-    for id in playing + mounted where !next.contains(id) && profiles[id] != nil && next.count < Self.maxLive {
+    for id in [keeping].compactMap({ $0 }) + playing + mounted where !next.contains(id) && profiles[id] != nil && next.count < Self.maxLive {
       next.append(id)
     }
     for (id, view) in views {
@@ -368,15 +398,68 @@ final class BrowserModel: ObservableObject {
   }
 
   func activate(_ id: String) {
-    if id != app.activeTabId {
-      endFind()
-      readerTab = nil
-      pickerGone()
-    }
+    if id != app.activeTabId { leaveCurrentTab() }
     app.dispatch(.activateTab(id: id, now: AppModel.now()))
+    didSelectTab()
+  }
+
+  var tabChoicesLocked: Bool { locked && activeTab?.private == true }
+
+  /// The hold snapshots these IDs once. Reading the list never creates an engine view.
+  var recentChoices: [BrowserTab] {
+    guard !tabChoicesLocked, let active = activeTab else { return [] }
+    return app.tabs.filter { $0.id != active.id && $0.private == active.private && !$0.url.isEmpty }
+      .sorted { $0.lastVisit > $1.lastVisit }
+  }
+
+  func pickRecent(_ id: String) {
+    guard let tab = recentChoices.first(where: { $0.id == id }) else { return }
+    if overlay == .none { capture(app.activeTabId) }
+    if tab.snapshot != nil { cover(tab) }
+    activate(id)
+    if activeTab?.private == false {
+      app.telemetry.browserAction(action: .recentTabPicked, nowMs: AppModel.now())
+    }
+  }
+
+  func jumpTab(forward: Bool) {
+    guard !tabChoicesLocked, app.store.canJumpTab(forward: forward) else { return }
+    if overlay == .none { capture(app.activeTabId) }
+    leaveCurrentTab()
+    guard app.jumpTab(forward: forward) else { return }
+    if let activeTab, activeTab.snapshot != nil { cover(activeTab) }
+    didSelectTab()
+    if activeTab?.private == false {
+      app.telemetry.browserAction(action: .tabJump, nowMs: AppModel.now())
+    }
+  }
+
+  private func leaveCurrentTab() {
+    endFind()
+    readerTab = nil
+    pickerGone()
+  }
+
+  private func didSelectTab() {
     overlay = .none
     resetBarScroll()
     refreshMounted()
+  }
+
+  func openSyncedTab(_ match: SyncedTabMatch, source: SyncedTabSource, resume: Bool = false) {
+    // A peer can leave while its choices are expanded. Recheck the active space before opening.
+    guard let current = app.syncedTabMatches(query: match.url).first(where: { $0.url == match.url })?
+      .sources.first(where: { $0.deviceId == source.deviceId }) else { return }
+    let blank = activeTab.flatMap { !$0.private && $0.url.isEmpty ? $0.id : nil }
+    let tab = Self.blankTab(spaceId: app.activeSpaceId, url: match.url)
+    leaveCurrentTab()
+    guard app.dispatch(.newTab(tab: tab, background: false)) else { return }
+    if resume {
+      app.reading.resumeSynced(space: tab.spaceId, tabId: tab.id, url: tab.url, privateTab: tab.private, percent: current.percent)
+    }
+    if let blank { close(blank) }
+    didSelectTab()
+    app.telemetry.browserAction(action: .remoteTabOpened, nowMs: AppModel.now())
   }
 
   func openTab(_ url: String, privately: Bool = false, background: Bool = false) {
@@ -634,7 +717,7 @@ final class BrowserModel: ObservableObject {
   /// What the bar's Tabs button shows, front first: the two tabs used last before the one showing, or the one showing
   /// when it's the only one.
   var recentTabs: [BrowserTab] {
-    let others = switcherTabs.filter { $0.id != app.activeTabId }.sorted { $0.lastVisit > $1.lastVisit }.prefix(2)
+    let others = recentChoices.prefix(2)
     return others.isEmpty ? (activeTab.map { [$0] } ?? []) : Array(others)
   }
 
@@ -857,6 +940,7 @@ final class BrowserModel: ObservableObject {
 
   /// Bay left the foreground: private tabs lock, when the owner asked for that and there are any.
   func appLeft() {
+    if panel == .link { panel = nil }
     if app.preferences.lockPrivateTabs, app.allTabs.contains(where: \.private) { locked = true }
   }
 
@@ -1082,6 +1166,34 @@ final class BrowserModel: ObservableObject {
     openTab(tab.url, privately: tab.private, background: true)
   }
 
+  /// Session-only. A preview never unfolds the folder, even after its page becomes active.
+  @Published var pinFolderToggles: [String: Bool] = [:]
+  var pinPreviewReturn: (space: String, folder: String, anchor: CGFloat)?
+  var drawerOpenFolders: [String: Set<String>] = [:]
+
+  @Published private var folderOrigin: (tab: String, url: String, bookmarks: Bool)?
+  var canReturnToFolder: Bool {
+    guard let origin = folderOrigin else { return false }
+    return app.activeTabId == origin.tab && (activeUrl == origin.url || !activeNavigation.canGoBack)
+  }
+
+  func openPreviewItem(_ item: FolderPreviewItem, bookmarks: Bool = false) {
+    closeDrawer()
+    if let id = item.tabId, app.tabs.contains(where: { $0.id == id && !$0.private && $0.url == item.url }) {
+      activate(id)
+    } else {
+      overlay = .none
+      openTab(item.url)
+    }
+    folderOrigin = (app.activeTabId, item.url, bookmarks)
+  }
+
+  func forgetFolderOrigin() {
+    if let origin = folderOrigin, origin.tab != app.activeTabId || drawerOpen || overlay == .tabs {
+      folderOrigin = nil
+    }
+  }
+
   /// A pin's page: its tab in the space when one is open there, else a new one.
   func openPin(_ site: PinnedSite) {
     if let open = app.allTabs.first(where: { $0.spaceId == site.spaceId && $0.url == site.url }) {
@@ -1099,8 +1211,47 @@ final class BrowserModel: ObservableObject {
 
   private func showLinkMenu(_ press: LinkPress) {
     Haptics.tick()
+    guard panel != .link, let parent = activeTab else { return }
+    linkOwner = views[parent.id]
+    linkOwner?.presentedLink = press.url
     link = press
+    if isWebUrl(value: press.url) {
+      let page = LinkPreview(parent: parent, url: press.url)
+      configure(page.view, url: press.url)
+      page.start(store: app.store)
+      preview = page
+      if !parent.private { app.telemetry.browserAction(action: .previewOpened, nowMs: AppModel.now()) }
+    }
     panel = .link
+  }
+
+  /// Adopt the live page before dispatching. Even a synchronous host update must find it in the cache.
+  func keepPreview(background: Bool) {
+    guard panel == .link, let page = preview, page.belongs(to: activeTab) else { return }
+    let parent = page.parent
+    let tab = Self.blankTab(spaceId: parent.spaceId, url: page.address, privately: parent.private)
+    let view = page.view
+    preview = nil
+    view.removeFromSuperview()
+    view.isLinkPreview = false
+    view.stateKey = tab.private ? nil : tab.id
+    view.onEvent = { [weak self] event in
+      MainActor.assumeIsolated { self?.receive(tab.id, event) }
+    }
+    configure(view, url: tab.url)
+    views[tab.id] = view
+    panel = nil
+    if !background { leaveCurrentTab() }
+    guard app.dispatch(.newTab(tab: tab, background: background)) else {
+      views[tab.id] = nil
+      page.cancel()
+      return
+    }
+    if background { refreshMounted(keeping: tab.id) } else { didSelectTab() }
+    if let state = page.state, !state.url.isEmpty { navigated(tab.id, state) }
+    if !tab.private {
+      app.telemetry.browserAction(action: background ? .previewBackground : .previewPromoted, nowMs: AppModel.now())
+    }
   }
 
   /// Shares a page address (a link's, an image's) through the system's share sheet.
@@ -1231,7 +1382,10 @@ final class BrowserModel: ObservableObject {
     if let active = matches.first, active.state == .downloading {
       if !isPrivate { app.telemetry.browserAction(action: .downloadActive, nowMs: AppModel.now()) }
       downloadToastTimer?.cancel()
+      downloadCue = nil
       downloadToastId = active.id
+      showDownload(active.id)
+      UIAccessibility.post(notification: .announcement, argument: strings.t("downloads.inProgress", ["filename": active.filename]))
       return decide(false)
     }
     guard let saved = matches.first(where: { $0.path.map(Engine.downloadExists) == true }) else { return decide(true) }
@@ -1262,16 +1416,32 @@ final class BrowserModel: ObservableObject {
   }
 
   /// The download toast's item, while it has one.
-  var downloadToast: DownloadItem? { downloadToastId.flatMap { id in app.downloads.first { $0.id == id } } }
+  var downloadToast: DownloadItem? {
+    downloadToastId.flatMap { id in app.downloads.first { $0.id == id && !(locked && $0.private) } }
+  }
 
   /// Shows the toast for a download's update; a Wallet pass or a calendar invitation opens itself once saved.
   func downloadUpdated(_ update: DownloadEvent) {
+    // Progress is already observed through the store. Older transfers must not steal the latest toast.
+    guard update.state != .progress else { return }
+    if update.state == .started { downloadCue = update.id }
+    if !(locked && update.private) {
+      let status: String
+      switch update.state {
+      case .started: status = strings.t("downloadToast.started", ["filename": update.filename])
+      case .finished: status = strings.t("downloadToast.downloaded", ["filename": update.filename])
+      case .failed: status = "\(update.filename), \(strings.t("downloads.status.failed"))"
+      case .cancelled: status = "\(update.filename), \(strings.t("downloads.status.cancelled"))"
+      case .progress: return
+      }
+      UIAccessibility.post(notification: .announcement, argument: status)
+    }
     downloadToastId = update.id
     downloadToastTimer?.cancel()
     if update.state == .finished, opensWhenFinished(filename: update.filename), let item = app.downloads.first(where: { $0.id == update.id }) {
       openDownload(item)
     }
-    guard update.state != .started, update.state != .progress else { return }
+    guard update.state != .started else { return }
     downloadToastTimer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 6_000_000_000)
       guard !Task.isCancelled else { return }
@@ -1358,6 +1528,10 @@ final class BrowserModel: ObservableObject {
       // A new window becomes a real tab in front, in the opener's own session.
       if isWebUrl(value: url) { openTab(url, privately: isPrivate) }
     case .pageMessage(let message):
+      if message.hasPrefix("{\"type\":\"siteSearch\"") {
+        _ = app.store.discoverSite(tabId: tabId, message: message)
+        return
+      }
       if message.hasPrefix("{\"type\":\"reading\"") {
         if let tab = app.allTabs.first(where: { $0.id == tabId }),
           app.reading.observe(space: tab.spaceId, tabId: tab.id, url: tab.url, privateTab: tab.private, message: message),
@@ -1478,10 +1652,13 @@ final class BrowserModel: ObservableObject {
       .updateTab(
         id: tabId,
         update: TabUpdate(
-          url: state.url, title: state.title.isEmpty ? nil : state.title, favicon: nil, lastVisit: nil, snapshot: nil)))
+          url: state.url, title: state.isLoading && state.title.isEmpty ? nil : state.title, favicon: nil, lastVisit: nil, snapshot: nil)))
     // Private pages stay out of history.
     guard let tab = app.allTabs.first(where: { $0.id == tabId }), !tab.private else { return }
     if finished || movedWithin { observeReading(tab) }
+    if finished, let view = views[tabId], app.store.canDiscoverSite(tabId: tabId) {
+      Task { _ = try? await view.runScript(.discoverSite) }
+    }
     if !state.title.isEmpty, visited[tabId] == state.url {
       app.dispatch(.pageTitle(url: state.url, title: state.title))
     }
@@ -1557,7 +1734,14 @@ extension BrowserModel {
     }
   }
 
-  func goBack() { activeView?.goBack() }
+  func goBack() {
+    guard canReturnToFolder, let origin = folderOrigin else {
+      activeView?.goBack()
+      return
+    }
+    folderOrigin = nil
+    if origin.bookmarks { openDrawer() } else { overlay = .tabs }
+  }
   func goForward() { activeView?.goForward() }
   func reload() { activeView?.reload() }
   func stop() { activeView?.stop() }
@@ -1822,16 +2006,18 @@ extension BrowserModel {
     changeSiteSetting { $0.desktopMode = on }
   }
 
-  func changeSiteSetting(_ change: (inout SiteSettingInput) -> Void) {
-    let host = siteHost(url: activeUrl)
+  func changeSiteSetting(for pin: PinnedSite? = nil, _ change: (inout SiteSettingInput) -> Void) {
+    let url = pin?.url ?? activeUrl
+    let host = siteHost(url: url)
     guard !host.isEmpty else { return }
-    let setting = siteSetting
+    let setting = app.store.siteSetting(url: url)
     var input = SiteSettingInput(
       textSize: setting.textSize.map(Double.init), reader: setting.reader, desktopMode: setting.desktopMode, blockOff: setting.blockOff,
-      swipe: setting.swipe, font: setting.font, fullscreen: setting.fullscreen, forceDark: setting.forceDark, miniPlayer: setting.miniPlayer)
+      swipe: setting.swipe, font: setting.font, fullscreen: setting.fullscreen, forceDark: setting.forceDark, miniPlayer: setting.miniPlayer,
+      hideUnread: setting.hideUnread)
     change(&input)
     app.dispatch(.siteSettings(host: host, update: input))
-    preferencesChanged()
+    if pin == nil { preferencesChanged() }
   }
 
   /// A changed preference or site setting reaches the open pages at once.

@@ -96,7 +96,7 @@ internal fun rememberPanelScroll(
     focus: String? = null,
 ): PanelScroll {
     val key = PanelKey(panel, query.trim().lowercase().hashCode())
-    val position = remember(browser, key, cleared) {
+    val position = remember(browser, key, cleared, focus) {
         val cache = sessions.getOrPut(browser) { LinkedHashMap(32, 0.75f, true) }
         if (cleared) cache.keys.removeAll { it.panel == panel }
         val saved = cache.getOrPut(key) { PanelPosition() }

@@ -147,8 +147,14 @@ pub struct Panel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowUi {
+    // Session-only, scoped to this window. Disappears with a private window.
+    tab_trails: HashMap<String, bay_core::tab_trail::TabTrail>,
     pub panel: Panel,
     pub downloads_open: bool,
+    /// A transfer explicitly revealed by a duplicate request, scoped to this panel opening.
+    pub download_focus: Option<String>,
+    /// The most recent live start in the focused window. List restoration never changes it.
+    pub download_cue: Option<String>,
 }
 
 /// What the store asks of the engine: the app sends each to it (the engine ABI) and the engine reports back.

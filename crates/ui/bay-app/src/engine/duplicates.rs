@@ -63,7 +63,9 @@ pub fn check(
     };
     if existing.state == "downloading" {
         shell.engine.decide_download(id, manager, false);
-        shell.store.set_downloads_open(&window_id, true);
+        let previous = existing.id.clone();
+        shell.store.reveal_download(&window_id, &previous);
+        cx.notify();
         if !private {
             crate::telemetry::record("browser_action", json!({"action":"download_active"}));
         }

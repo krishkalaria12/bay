@@ -84,7 +84,7 @@ pub fn tint_for_hue(swatch: &str, grey: bool) -> String {
     hex(from_hsl(h, if grey { 0.0 } else { 0.36 }, 0.527))
 }
 
-fn luminance(color: &str) -> f64 {
+pub(crate) fn luminance(color: &str) -> f64 {
     let [r, g, b] = rgb(color).map(|v| {
         let s = v / 255.0;
         if s <= 0.03928 {

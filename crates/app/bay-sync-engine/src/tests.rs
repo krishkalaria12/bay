@@ -631,3 +631,39 @@ fn an_invalid_stored_key_locks_for_recovery_without_overwriting_state() {
     a.engine.save();
     assert_eq!(a.file(STATE_FILE), saved_state);
 }
+
+#[test]
+fn paired_tab_search_only_finds_public_pages_and_drops_a_departing_peer() {
+    use bay_core::sync::tab_search::tab_matches;
+    use bay_state::store::CreateWindow;
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, mut b, _) = pair(root.path());
+    b.host.with(|browser| {
+        for (url, incognito) in [
+            ("https://reading.example/chapter", false),
+            ("https://reading.example/secret", true),
+        ] {
+            browser.create_window(CreateWindow {
+                url: Some(url.into()),
+                incognito,
+                ..Default::default()
+            });
+        }
+    });
+    b.cycle();
+    a.cycle();
+    let matches = |device: &Device| {
+        let ui = device.ui();
+        ui.remote_tabs
+            .values()
+            .flat_map(|tabs| tab_matches(tabs, "reading.example", device.host.now(), true))
+            .collect::<Vec<_>>()
+    };
+    let rows = matches(&a);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].url, "https://reading.example/chapter");
+    assert_eq!(rows[0].sources[0].name, "B");
+    b.engine.stop(false, true);
+    a.cycle();
+    assert!(matches(&a).is_empty());
+}

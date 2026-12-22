@@ -141,7 +141,9 @@ struct DownloadsPanel: View {
             .accessibilityIdentifier("downloads-empty")
         } else {
           ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-            DownloadRow(item: item, index: index, browser: browser).panelRow(item.id)
+            DownloadRow(item: item, index: index, browser: browser)
+              .background(browser.focusedDownload == item.id ? BayColor.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: Radius.tile))
+              .panelRow(item.id)
           }
           if items.contains(where: { $0.state != .downloading }) {
             ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
@@ -149,7 +151,7 @@ struct DownloadsPanel: View {
           }
         }
       }
-      .panelPosition(browser, panel: "downloads", query: String(browser.locked), cleared: app.downloads.isEmpty)
+      .panelPosition(browser, panel: "downloads", query: String(browser.locked), cleared: app.downloads.isEmpty, focus: browser.focusedDownload)
     }
   }
 }
@@ -203,6 +205,7 @@ private struct DownloadRow: View {
 /// short segment sweeps across instead, so it never looks frozen. The status line says the percentage in words.
 struct DownloadProgress: View {
   let item: DownloadItem
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var sweep = false
 
   var body: some View {
@@ -211,11 +214,14 @@ struct DownloadProgress: View {
       ZStack(alignment: .leading) {
         Capsule().fill(BayColor.fill)
         if let fraction {
-          Capsule().fill(BayColor.accent).frame(width: box.size.width * fraction).animation(.easeOut(duration: 0.45), value: fraction)
+          Capsule().fill(BayColor.accent).frame(width: box.size.width * fraction).animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: fraction)
+        } else if reduceMotion {
+          Capsule().fill(BayColor.accent).frame(width: box.size.width * 0.35)
         } else {
           Capsule().fill(BayColor.accent).frame(width: box.size.width * 0.35)
             .offset(x: sweep ? box.size.width : -box.size.width * 0.35)
             .onAppear {
+              sweep = false
               withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { sweep = true }
             }
         }
@@ -469,6 +475,10 @@ struct DownloadToast: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let item: DownloadItem
+  let compact: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var travel: CGFloat = 0
+  @State private var flying = false
 
   var body: some View {
     let status = downloadStatus(item, strings)
@@ -476,9 +486,14 @@ struct DownloadToast: View {
     let heading = finished ? strings.t("downloadToast.downloaded", ["filename": item.filename]) : item.filename
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.md) {
-        BayIconView(finished ? .check : item.state == .downloading ? .download : .error, size: IconSize.row,
+        let inFlight = flying && !compact && !reduceMotion && (finished || item.state == .downloading)
+        BayIconView(inFlight ? .file : finished ? .check : item.state == .downloading ? .download : .error, size: IconSize.row,
           color: item.state == .failed ? BayColor.danger : BayColor.accent)
-        Button { browser.panel = .downloads } label: {
+          .background(Circle().fill(BayColor.surface).padding(-Space.sm).opacity(inFlight ? 1 : 0))
+          .scaleEffect(1 + (inFlight ? travel * 0.35 : 0))
+          .offset(x: inFlight ? travel * travel * 64 : 0, y: inFlight ? -travel * 96 : 0)
+          .accessibilityHidden(true)
+        Button { browser.showDownload(item.id) } label: {
           VStack(alignment: .leading, spacing: 0) {
             BayText(heading, weight: .medium).lineLimit(1)
             BayText(status, variant: .subhead, tone: .muted).lineLimit(1).accessibilityIdentifier("download-toast-status")
@@ -497,11 +512,20 @@ struct DownloadToast: View {
             .accessibilityIdentifier("download-toast-open")
         }
       }
-      if item.state == .downloading { DownloadProgress(item: item) }
+      if !compact, item.state == .downloading { DownloadProgress(item: item) }
     }
-    .padding(Space.md)
+    .padding(compact ? Space.sm : Space.md)
     .baySurface(radius: Radius.card)
-    .transition(.move(edge: .bottom).combined(with: .opacity))
+    .task {
+      guard browser.takeDownloadCue(item), !compact, !reduceMotion else { return }
+      travel = 1
+      flying = true
+      defer { flying = false }
+      try? await Task.sleep(nanoseconds: 16_000_000)
+      withAnimation(.easeOut(duration: 0.34)) { travel = 0 }
+      try? await Task.sleep(nanoseconds: 340_000_000)
+    }
+    .transition(.opacity)
   }
 }
 
@@ -753,6 +777,7 @@ struct BookmarksDrawer: View {
   @State private var frames: [String: CGRect] = [:]
   /// The row held without moving, whose actions are offered.
   @State private var actionsFor: BookmarkTreeRow?
+  @State private var preview: BookmarkTreeRow?
   /// The list is scrolled to its top, where pulling it down brings the search.
   @State private var atTop = true
 
@@ -850,7 +875,29 @@ struct BookmarksDrawer: View {
     .accessibilityAction(.escape, browser.closeDrawer)
     .accessibilityIdentifier("bookmarks-drawer")
     .onAppear {
+      open = browser.drawerOpenFolders[app.activeSpaceId] ?? []
       if let folder = browser.drawerFolder { open.insert(folder) }
+    }
+    .onChange(of: app.activeSpaceId) { id in
+      open = browser.drawerOpenFolders[id] ?? []
+      preview = nil
+    }
+    .baySheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } }), maxFraction: 0.58) {
+      if let preview {
+        FolderPreviewSheet(browser: browser, folderId: preview.id, title: preview.title, bookmarks: true, close: { self.preview = nil }) { item in
+          browser.drawerOpenFolders[app.activeSpaceId] = open
+          browser.openPreviewItem(item, bookmarks: true)
+        } actions: {
+          ForEach(DrawerRowAction.offered(for: preview).filter { $0 != .preview }, id: \.self) { action in
+            Button(strings.t(action.label), role: action == .remove ? .destructive : nil) {
+              self.preview = nil
+              perform(action, on: preview)
+            }
+          }
+        }
+        .environmentObject(app)
+        .environmentObject(strings)
+      }
     }
     .confirmationDialog(
       actionsFor.map { $0.title.isEmpty ? displayUrl(url: $0.url) : $0.title } ?? "",
@@ -898,7 +945,7 @@ struct BookmarksDrawer: View {
       row: row, current: row.url == browser.activeUrl, open: open.contains(row.id), renaming: renaming == row.id,
       targeted: dropTarget == row.id, lifted: moving
     ) {
-      guard dragging == nil, actionsFor == nil else { return }
+      guard dragging == nil, actionsFor == nil, preview == nil else { return }
       if row.folder {
         withAnimation(Motion.settle.animation) {
           if open.contains(row.id) { open.remove(row.id) } else { open.insert(row.id) }
@@ -957,6 +1004,8 @@ struct BookmarksDrawer: View {
             dragging = nil
             dropTarget = nil
           }
+        } else if row.folder {
+          preview = row
         } else {
           actionsFor = row
         }
@@ -966,6 +1015,7 @@ struct BookmarksDrawer: View {
   /// One of a row's actions, from its menu or VoiceOver.
   private func perform(_ action: DrawerRowAction, on row: BookmarkTreeRow) {
     switch action {
+    case .preview: preview = row
     case .share: browser.share(row.url)
     case .rename: renaming = row.id
     // After the menu has gone, so the sheet can come up.
@@ -1122,10 +1172,11 @@ private struct DrawerRowFrames: PreferenceKey {
 
 /// What holding a drawer row offers.
 private enum DrawerRowAction: CaseIterable {
-  case share, rename, move, remove
+  case preview, share, rename, move, remove
 
   var label: String {
     switch self {
+    case .preview: return "folder.preview"
     case .share: return "drawer.share"
     case .rename: return "drawer.rename"
     case .move: return "drawer.move"
@@ -1135,7 +1186,7 @@ private enum DrawerRowAction: CaseIterable {
 
   /// A link can be shared; anything can be renamed, moved or removed.
   static func offered(for row: BookmarkTreeRow) -> [DrawerRowAction] {
-    allCases.filter { $0 != .share || !row.folder }
+    allCases.filter { row.folder ? $0 != .share : $0 != .preview }
   }
 }
 
@@ -1393,11 +1444,11 @@ extension View {
   }
 
   /// Attach to the scrollable content so row positions don't change during a drag.
-  @MainActor func panelPosition(_ browser: BrowserModel, panel: String, query: String = "", cleared: Bool = false) -> some View {
+  @MainActor func panelPosition(_ browser: BrowserModel, panel: String, query: String = "", cleared: Bool = false, focus: String? = nil) -> some View {
     let key = PanelKey(panel: panel, filter: query.trimmingCharacters(in: .whitespaces).lowercased().hashValue)
     let positions = PanelPositions.session(browser)
     return coordinateSpace(name: "panel-content").backgroundPreferenceValue(PanelRows.self) { rows in
-      PanelScrollProbe(positions: positions, key: key, rows: rows, cleared: cleared).allowsHitTesting(false)
+      PanelScrollProbe(positions: positions, key: key, rows: rows, cleared: cleared, focus: focus?.hashValue).allowsHitTesting(false)
     }
   }
 }
@@ -1409,6 +1460,7 @@ private struct PanelScrollProbe: UIViewRepresentable {
   let key: PanelKey
   let rows: [Int: CGFloat]
   let cleared: Bool
+  let focus: Int?
 
   func makeUIView(context: Context) -> Probe { Probe() }
 
@@ -1418,6 +1470,7 @@ private struct PanelScrollProbe: UIViewRepresentable {
 
   final class Probe: UIView {
     private var pending: PanelScrollProbe?
+    private var focusedRow: Int?
     private var key: PanelKey?
     private var observation: NSKeyValueObservation?
     private var scheduled = false
@@ -1450,10 +1503,12 @@ private struct PanelScrollProbe: UIViewRepresentable {
       while let view = parent, !(view is UIScrollView) { parent = view.superview }
       guard let scroll = parent as? UIScrollView else { return }
       let position = pending.positions.position(pending.key, cleared: pending.cleared)
-      guard key != pending.key || position.rows != pending.rows || observation == nil else { return }
+      let destination = pending.focus != focusedRow ? pending.focus.flatMap { pending.rows[$0] } : nil
+      guard destination != nil || key != pending.key || position.rows != pending.rows || observation == nil else { return }
       observation = nil
       key = pending.key
-      let top = position.restoredTop(pending.rows)
+      let top = destination.map { max(0, $0 - scroll.bounds.height / 3) } ?? position.restoredTop(pending.rows)
+      if destination != nil || pending.focus == nil { focusedRow = pending.focus }
       position.rows = pending.rows
       scroll.layoutIfNeeded()
       let inset = scroll.adjustedContentInset

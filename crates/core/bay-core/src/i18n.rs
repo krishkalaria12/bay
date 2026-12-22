@@ -105,6 +105,15 @@ pub fn match_locale(tag: Option<String>) -> String {
         .to_owned()
 }
 
+/// Resolve one label without copying a whole catalog for each keystroke.
+pub(crate) fn message<'a>(locale: &str, key: &'a str) -> &'a str {
+    CATALOG
+        .get(locale)
+        .and_then(|messages| messages.get(key))
+        .or_else(|| CATALOG[DEFAULT_LOCALE].get(key))
+        .map_or(key, String::as_str)
+}
+
 /// Every message in `locale`, with English filling any key the locale lacks. The apps load this once per language
 /// and look words up locally.
 #[uniffi::export]

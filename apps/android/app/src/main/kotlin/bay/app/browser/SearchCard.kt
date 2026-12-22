@@ -70,6 +70,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -84,8 +86,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import bay.app.AppModel
 import bay.app.Strings
+import bay.core.Action
+import bay.core.AddressAction
+import bay.core.AddressScope
+import bay.core.AddressCommand
 import bay.core.BrowserTab
 import bay.core.HttpRequest
+import bay.core.ScopeKind
 import bay.core.SearchScope
 import bay.core.Suggestion
 import bay.core.addressFor
@@ -95,6 +102,8 @@ import bay.core.parseSuggestionsBody
 import bay.core.scopeSuggestRequest
 import bay.core.scopedSearchUrl
 import bay.core.suggestionsRequestUrl
+import bay.design.ActionRow
+import bay.design.BayTheme
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -158,7 +167,7 @@ private class ScopeColors(val fill: Color) {
  * comes first, and tapping it edits its address instead.
  */
 @Composable
-fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, startPrivately: Boolean, page: BrowserTab? = null) {
+fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, startPrivately: Boolean, page: BrowserTab? = null, onSettings: () -> Unit) {
     val app = browser.app
     val scope = rememberCoroutineScope()
     // A prefilled address starts selected, so typing replaces it. The field keeps the keyboard's edits itself, so
@@ -184,26 +193,44 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     var dragged by remember { mutableFloatStateOf(0f) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val scroll = rememberScrollState()
+    LaunchedEffect(query) { scroll.scrollTo(0) }
     val engine = browser.engine
     val grown by animateFloatAsState(1f, Motion.settle.spec(), label = "grow")
 
     val now = AppModel.now().toDouble()
     val chosen = site
+    val editing = address.isNotEmpty() && query == address
+    val siteHost = browser.activeUrl.takeIf { browser.hasPage && browser.searchKeepsPage && browser.activeTab?.private == privately }
+        ?.let { android.net.Uri.parse(it) }?.takeIf { it.scheme == "https" || it.scheme == "http" }?.host
+    val showsSite = siteHost != null && chosen == null && address.isNotEmpty() && (editing || query.isEmpty())
+    var confirmSpace by remember(query, privately) { mutableStateOf<String?>(null) }
+    fun addressSearch(value: String) = app.store.addressSearch(
+        if (site == null && value != address) value else "", strings.locale, siteHost != null, browser.readerTab == app.activeTabId, privately,
+    )
+    val search = addressSearch(query)
+    val spaces = if (search.scope != AddressScope.SPACES) emptyList() else app.spaces.filter {
+        search.query.isEmpty() || spaceName(it, strings).contains(search.query, ignoreCase = true)
+    }
+    val syncEligible = !privately && chosen == null && search.query.isNotEmpty() &&
+        (search.scope == AddressScope.WEB || search.scope == AddressScope.TABS)
+    val remoteTabs = if (syncEligible) app.syncedTabMatches(search.query) else emptyList()
     val rows: List<Suggestion>
     val completion: String
-    if (chosen != null) {
-        // Inside a chip: the site's rows, and nothing to complete.
-        rows = app.store.scopedSuggestions(chosen, query, siteResults, now)
+    if (showsSite || confirmSpace != null) {
+        rows = emptyList()
+        completion = ""
+    } else if (chosen != null) {
+        rows = app.store.scopedSuggestions(chosen, query, if (privately) emptyList() else siteResults, now, privately)
+        completion = ""
+    } else if (search.scope != AddressScope.WEB) {
+        rows = app.store.localSuggestions(search.scope, search.query, privately)
         completion = ""
     } else {
-        // Until the prefilled address is changed, the rows are the space's recent pages, as on an empty field: the
-        // address alone matches little more than its own page.
-        val asked = if (address.isNotEmpty() && query == address) "" else query
-        // The page the sheet is over isn't a recent page to go to: it's in its own row, or in the field.
         val current = address.takeIf { it.isNotEmpty() } ?: page?.url
-        val result = app.store.suggestions(asked, remote, current, now)
-        rows = result.items.filter { it is Suggestion.Page || it is Suggestion.Search || it is Suggestion.Calc || it is Suggestion.Scope }
-        completion = if (suppressed) "" else result.completion
+        val result = app.store.suggestions(if (editing) "" else query, if (search.localOnly) emptyList() else remote, current, now, privately)
+        rows = result.items
+        completion = if (suppressed || search.commands.isNotEmpty()) "" else result.completion
     }
     val colors = ScopeColors.of(chosen?.color)
     val fieldFill by animateColorAsState(
@@ -235,6 +262,38 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         filling = true
         field.setTextAndPlaceCursorAtEnd(next)
         focus.requestFocus()
+    }
+
+    fun runCommand(command: AddressCommand) {
+        if (!privately) app.telemetry.browserAction(bay.core.BrowserAction.COMMAND_RUN, AppModel.now())
+        when (command.action) {
+            AddressAction.SEARCH_TABS, AddressAction.SEARCH_HISTORY, AddressAction.SEARCH_SPACES -> fill(command.keyword + " ")
+            AddressAction.COMMANDS -> fill(">")
+            AddressAction.CLEAR_HISTORY -> confirmSpace = app.activeSpaceId
+            AddressAction.DOWNLOADS -> { dismiss(); browser.panel = Panel.DOWNLOADS }
+            AddressAction.HISTORY -> { dismiss(); browser.panel = Panel.HISTORY }
+            AddressAction.SETTINGS -> { dismiss(); onSettings() }
+            AddressAction.BOOKMARKS -> { dismiss(); browser.openDrawer() }
+            AddressAction.READER -> { dismiss(); browser.openReader() }
+            AddressAction.TRANSLATE -> { dismiss(); browser.translate() }
+            AddressAction.FIND -> { dismiss(); browser.startFind() }
+            AddressAction.SITE_SETTINGS -> { dismiss(); browser.panel = Panel.SITE_SETTINGS }
+            AddressAction.COPY_LINK -> { dismiss(); browser.copyLink() }
+            AddressAction.SHARE -> { dismiss(); browser.share() }
+        }
+    }
+
+    fun openNew(tabId: String, url: String) {
+        val tab = app.allTabs.firstOrNull { it.id == tabId && it.private == privately } ?: return
+        dismiss()
+        if (tab.spaceId != app.activeSpaceId) browser.selectSpace(tab.spaceId)
+        browser.openTab(url, privately)
+    }
+
+    fun recordSiteSearch() {
+        if (!privately && site?.engineId == "opensearch" && field.text.isNotBlank()) {
+            app.telemetry.browserAction(bay.core.BrowserAction.SITE_SEARCH_USED, AppModel.now())
+        }
     }
 
     // The page's row: the field takes its address, selected, and what's chosen opens in its tab.
@@ -278,15 +337,18 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
      */
     fun changed(next: String, before: String) {
         suppressed = next.length < before.length
-        if (site == null && next.endsWith(" ") && !next.dropLast(1).contains(' ')) {
-            app.store.searchScope(next.dropLast(1))?.let {
+        val local = addressSearch(next)
+        if (site == null && next.endsWith(" ") && local.scope == AddressScope.WEB && local.commands.isEmpty() && !next.dropLast(1).contains(' ')) {
+            app.store.searchScope(next.dropLast(1))?.takeIf {
+                !privately || (it.engineId != "opensearch" && it.kind != ScopeKind.HISTORY)
+            }?.let {
                 enter(it)
                 return
             }
         }
         fetch?.cancel()
         val inside = site
-        val enabled = app.preferences.searchSuggestions && next.isNotBlank()
+        val enabled = app.preferences.searchSuggestions && !privately && next.isNotBlank() && next != address && !local.localOnly
         val url = when {
             !enabled -> null
             inside != null -> scopeSuggestRequest(inside, next)
@@ -300,18 +362,19 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         fetch = scope.launch {
             delay(SUGGEST_DELAY_MS)
             val response = runCatching { app.http.send(HttpRequest("GET", url, emptyMap(), null, true, 4000u)) }.getOrNull()
-            if (response?.status?.toInt() != 200) return@launch
+            if (!isActive || response?.status?.toInt() != 200) return@launch
             val body = response.body.decodeToString()
             if (inside != null) siteResults = parseScopeSuggestions(inside, body) else remote = parseSuggestionsBody(body)
         }
     }
 
     fun choose(row: Suggestion) {
+        if (row is Suggestion.Search) recordSiteSearch()
         val place = (row as? Suggestion.Page)?.takeIf { it.tabId == null && it.cleanedId == null }?.location
         when {
             row is Suggestion.Scope -> enter(row.scope)
             // A bookmark from another space opens in that space.
-            place != null && place.spaceId != app.activeSpaceId && row is Suggestion.Page -> {
+            place != null && place.spaceId != app.activeSpaceId -> {
                 keyboard?.hide()
                 browser.selectSpace(place.spaceId)
                 browser.open(OpenTarget.Url(row.url), privately)
@@ -338,6 +401,13 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         browser.searchListening = false
         listen()
     }
+    LaunchedEffect(privately) {
+        if (privately) {
+            fetch?.cancel()
+            remote = emptyList()
+            siteResults = emptyList()
+        }
+    }
     LaunchedEffect(field) {
         var before = field.text.toString()
         snapshotFlow { field.text.toString() }.collect { next ->
@@ -351,10 +421,11 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     }
 
     // Nothing to list under the field (a new person, before typing): the sheet is just the field, on the keyboard.
-    val showsShortcuts = chosen == null && query.isEmpty() && shortcuts.isNotEmpty()
+    val showsShortcuts = !privately && !showsSite && chosen == null && query.isEmpty() && shortcuts.isNotEmpty()
     // The page under a new tab's search, until something is typed.
-    val pageRow = page?.takeIf { address.isEmpty() && chosen == null && query.isEmpty() }
-    val bare = rows.isEmpty() && !showsShortcuts && pageRow == null && !privately
+    val pageRow = page?.takeIf { it.private == privately && address.isEmpty() && chosen == null && query.isEmpty() }
+    val bare = rows.isEmpty() && !showsShortcuts && pageRow == null && !privately && !showsSite &&
+        search.scope == AddressScope.WEB && search.commands.isEmpty() && remoteTabs.isEmpty()
 
     Box(Modifier.fillMaxSize().testTag("search-card")) {
         // The page stays where it is, blurred behind (BrowserScreen) and dimmed here.
@@ -410,8 +481,23 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                             val (shownQuery, shownCompletion, shownRows) = shown
                             val first = shownRows.firstOrNull()
                             val inside = site
+                            val local = addressSearch(typed)
                             when {
-                                inside != null -> open(OpenTarget.Url(scopedSearchUrl(inside, typed, engine.url)))
+                                confirmSpace != null -> Unit
+                                inside != null -> {
+                                    recordSiteSearch()
+                                    open(OpenTarget.Url(scopedSearchUrl(inside, typed, engine.url)))
+                                }
+                                local.scope != AddressScope.WEB -> {
+                                    val command = local.commands.firstOrNull()
+                                    when {
+                                        local.query.isNotEmpty() && command != null -> runCommand(command)
+                                        shownQuery == typed && first != null -> choose(first)
+                                        local.scope == AddressScope.SPACES -> app.spaces.firstOrNull {
+                                            local.query.isEmpty() || spaceName(it, strings).contains(local.query, ignoreCase = true)
+                                        }?.let { dismiss(); browser.switchSpace(it.id) }
+                                    }
+                                }
                                 typed == shownQuery && shownCompletion.isNotEmpty() && first != null -> open(targetFor(first))
                                 // A bang ("font !w") goes where its row says.
                                 first is Suggestion.Search && !first.suggested && first.engine != engine.name && typed.contains('!') ->
@@ -457,16 +543,52 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                 }
             }
             // Measure the actual rows, including shortcuts and wrapped private notices. Only overflow scrolls.
-            if (!bare) Column(Modifier.padding(top = SearchSheet.rowsTopGap).verticalScroll(rememberScrollState()).padding(horizontal = Space.sm)) {
+            if (!bare) Column(Modifier.padding(top = SearchSheet.rowsTopGap).verticalScroll(scroll).padding(horizontal = Space.sm)) {
                 if (privately) {
                     BayText(strings.t("search.privateNotice"), Modifier.padding(start = Space.lg, top = 2.dp).testTag("private-notice"), variant = TextVariant.FOOTNOTE, color = secondary)
                 }
-                pageRow?.let { PageRow(app, strings, it, text, secondary) { editPage(it) } }
-                if (showsShortcuts) {
-                    Shortcuts(app, strings, shortcuts, privately, { enter(it) }) { open(OpenTarget.Url(it.home)) }
-                }
-                rows.forEachIndexed { index, row ->
-                    SuggestionRow(app, strings, row, index, engine.name, text, secondary, { choose(row) }, ::fill)
+                BayTheme(dark = privately || Theme.colors.background.luminance() < 0.5f) {
+                    val confirming = confirmSpace
+                    if (confirming != null) {
+                        ActionRow(
+                            strings.t("history.clearAll"), "search-clear-confirm", icon = BayIcon.DELETE,
+                            detail = strings.t("history.clearAll.detail"), destructive = true,
+                        ) {
+                            if (!privately && app.activeSpaceId == confirming) {
+                                dismiss()
+                                app.dispatch(Action.ClearHistory(confirming))
+                            }
+                        }
+                        ActionRow(strings.t("history.keep"), "search-clear-cancel", icon = BayIcon.BACK) {
+                            confirmSpace = null
+                            focus.requestFocus()
+                        }
+                    } else if (showsSite) {
+                        SearchSiteCard(browser, strings, siteHost, ::dismiss)
+                    } else {
+                        pageRow?.let { PageRow(app, strings, it, text, secondary) { editPage(it) } }
+                        if (showsShortcuts) {
+                            Shortcuts(app, strings, shortcuts, privately, { enter(it) }) { open(OpenTarget.Url(it.home)) }
+                        }
+                        search.commands.forEach { command ->
+                            val prefix = if (command.keyword.startsWith("@")) command.keyword else "> " + command.keyword
+                            ActionRow(command.title, "search-command-${command.keyword.replace(' ', '-')}", icon = command.action.icon,
+                                detail = prefix, inset = Space.sm) { runCommand(command) }
+                        }
+                        spaces.forEach { space ->
+                            ActionRow(strings.t("tabs.switchSpace", mapOf("name" to spaceName(space, strings))), "search-space-${space.id}", icon = BayIcon.TABS) {
+                                dismiss()
+                                browser.switchSpace(space.id)
+                            }
+                        }
+                        rows.forEachIndexed { index, row ->
+                            SuggestionRow(app, strings, row, index, engine.name, text, secondary, { choose(row) }, ::fill, ::openNew)
+                        }
+                        if (remoteTabs.isNotEmpty()) SyncedTabResults(browser, strings, remoteTabs)
+                        if (search.scope != AddressScope.WEB && search.commands.isEmpty() && spaces.isEmpty() && rows.isEmpty() && remoteTabs.isEmpty()) {
+                            BayText(strings.t("find.noMatches"), Modifier.padding(Space.lg).testTag("search-no-matches"), variant = TextVariant.FOOTNOTE, color = secondary)
+                        }
+                    }
                 }
             }
         }
@@ -575,6 +697,7 @@ private fun SuggestionRow(
     secondary: Color,
     open: () -> Unit,
     fill: (String) -> Unit,
+    openNew: (String, String) -> Unit,
 ) {
     // Where the row's page is saved as a bookmark: "Personal · Watchlist", or the space alone at its top level.
     val place = (row as? Suggestion.Page)?.takeIf { it.tabId == null }?.location?.let { place ->
@@ -593,11 +716,18 @@ private fun SuggestionRow(
         is Suggestion.Result -> Triple(row.title, row.detail.ifEmpty { displayUrl(row.url) }, null)
         else -> Triple("", "", null)
     }
+    val tab = row as? Suggestion.Page
+    val tabId = tab?.tabId
+    var menu by remember(row) { mutableStateOf(false) }
+    val label = strings.t("linkMenu.openTab")
+    val action = if (tabId == null) Modifier.pressFeedback(onClick = open) else Modifier
+        .semantics { customActions = listOf(CustomAccessibilityAction(label) { openNew(tabId, tab.url); true }) }
+        .combinedClickable(role = Role.Button, onLongClick = { menu = true }, onClick = open)
     Row(
         Modifier.fillMaxWidth()
             .testTag("suggestion-$index")
             .semantics(mergeDescendants = true) { contentDescription = "$title, $detail" }
-            .pressFeedback(onClick = open)
+            .then(action)
             .heightIn(min = SearchSheet.rowHeight)
             .padding(start = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.md),
@@ -626,8 +756,71 @@ private fun SuggestionRow(
                 BayText(detail, variant = TextVariant.FOOTNOTE, color = secondary, maxLines = 1)
             }
         }
+        if (menu && tabId != null) {
+            HoldMenu(onDismiss = { menu = false }) {
+                ActionRow(label, "suggestion-new-tab-$index", icon = BayIcon.ADD) {
+                    menu = false
+                    openNew(tabId, tab.url)
+                }
+            }
+        }
         if (fillText != null) {
             FieldButton("suggestion-fill-$index", strings.t("search.fillIn", mapOf("title" to title)), BayIcon.FILL, secondary, IconSize.small) { fill(fillText) }
+        }
+    }
+}
+
+private val AddressAction.icon: BayIcon
+    get() = when (this) {
+        AddressAction.DOWNLOADS -> BayIcon.DOWNLOAD
+        AddressAction.READER -> BayIcon.READER
+        AddressAction.TRANSLATE -> BayIcon.TRANSLATE
+        AddressAction.BOOKMARKS -> BayIcon.BOOKMARK
+        AddressAction.HISTORY, AddressAction.SEARCH_HISTORY -> BayIcon.HISTORY
+        AddressAction.SETTINGS -> BayIcon.SETTINGS
+        AddressAction.FIND -> BayIcon.FIND
+        AddressAction.SITE_SETTINGS -> BayIcon.TUNE
+        AddressAction.COPY_LINK -> BayIcon.LINK
+        AddressAction.SHARE -> BayIcon.SHARE
+        AddressAction.CLEAR_HISTORY -> BayIcon.DELETE
+        AddressAction.SEARCH_TABS -> BayIcon.TABS
+        AddressAction.SEARCH_SPACES -> BayIcon.GLOBE
+        AddressAction.COMMANDS -> BayIcon.TOOLS
+    }
+
+@Composable
+private fun SearchSiteCard(browser: BrowserModel, strings: Strings, host: String, dismiss: () -> Unit) {
+    val secure = browser.failure?.tabId != browser.app.activeTabId && browser.activeUrl.startsWith("https://", ignoreCase = true)
+    val count = browser.blocked[browser.app.activeTabId] ?: 0
+    val blocking = when (browser.blocking) {
+        PageBlocking.ON -> if (count == 1) strings.t("pageMenu.blockedOne") else strings.t("pageMenu.blockedCount", mapOf("count" to "$count"))
+        PageBlocking.PAUSED -> strings.t("pageMenu.blocking.paused")
+        PageBlocking.OFF -> strings.t("pageMenu.blockingPaused")
+        PageBlocking.RESTORED -> strings.t("pageMenu.blocking.restored")
+    }
+    Column(Modifier.fillMaxWidth().testTag("search-site-card")) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = SearchSheet.rowHeight).testTag("search-site-settings")
+                .semantics(mergeDescendants = true) {}
+                .pressFeedback(onClickLabel = strings.t("pageMenu.siteSettings")) { dismiss(); browser.panel = Panel.SITE_SETTINGS }
+                .padding(horizontal = Space.lg, vertical = Space.sm),
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BayIconView(if (secure) BayIcon.LOCK else BayIcon.ERROR, size = IconSize.control, color = if (secure) Theme.colors.muted else Theme.colors.danger)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                BayText(host, weight = FontWeight.SemiBold)
+                BayText(strings.t(if (secure) "pageMenu.secure" else "pageMenu.notSecure") + " · " + blocking,
+                    variant = TextVariant.FOOTNOTE, color = Theme.colors.muted)
+            }
+            BayIconView(BayIcon.TUNE, size = IconSize.row, color = Theme.colors.muted)
+        }
+        ZoomRow(strings, browser.pageZoom, browser::setZoom)
+        Row(Modifier.padding(horizontal = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            MenuTile("search-site-copy", BayIcon.LINK, strings.t("pageMenu.copyLink")) { dismiss(); browser.copyLink() }
+            MenuTile("search-site-share", BayIcon.SHARE, strings.t("pageMenu.share")) { dismiss(); browser.share() }
+            MenuTile("search-site-find", BayIcon.FIND, strings.t("pageMenu.find")) { dismiss(); browser.startFind() }
+            MenuTile("search-site-reader", BayIcon.READER, strings.t("pageMenu.reader")) { dismiss(); browser.openReader() }
         }
     }
 }

@@ -27,6 +27,10 @@ pub trait Host: Send + Sync {
     fn logins(&self, profile: &str) -> Option<Vec<SavedLogin>>;
     /// This device's name, as the others show it.
     fn device_name(&self) -> String;
+    /// Optional unfinished article position for a public tab.
+    fn reading_percent(&self, _tab: &str, _url: &str) -> i32 {
+        0
+    }
     /// What sync shows of itself changed (`SyncHandle::ui`).
     fn changed(&self);
     /// Now, in milliseconds.

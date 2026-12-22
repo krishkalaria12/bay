@@ -123,6 +123,7 @@ pub fn parse_site_setting(value: &Value) -> SiteSetting {
         force_dark: setting.get("forceDark") == Some(&Value::Bool(true)),
         // On unless turned off, so settings saved before it existed keep the player.
         mini_player: setting.get("miniPlayer") != Some(&Value::Bool(false)),
+        hide_unread: setting.get("hideUnread") == Some(&Value::Bool(true)),
     }
 }
 

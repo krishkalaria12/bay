@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,13 +212,18 @@ private fun DownloadsPanel(browser: BrowserModel, strings: Strings, visible: Boo
     val title = strings.t("downloads.title")
     // While private tabs are locked, their downloads stay out of sight too.
     val items = if (browser.locked) app.downloads.filter { !it.private } else app.downloads
-    val position = rememberPanelScroll(browser, "downloads", browser.locked.toString(), cleared = app.downloads.isEmpty())
+    val position = rememberPanelScroll(browser, "downloads", browser.locked.toString(), cleared = app.downloads.isEmpty(), focus = browser.focusedDownload)
     PanelSheet(visible, title, "downloads-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f, scrollModifier = position.modifier) {
         if (items.isEmpty()) {
             BayText(strings.t("downloads.empty"), Modifier.testTag("downloads-empty"), tone = TextTone.MUTED)
             return@PanelSheet
         }
-        items.forEachIndexed { index, item -> DownloadRow(browser, strings, item, index, position.row(item.id)) }
+        items.forEachIndexed { index, item ->
+            val focused = browser.focusedDownload == item.id
+            val highlight = if (focused) Modifier.background(Theme.colors.accent.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(bay.design.Radius.tile))
+            else Modifier
+            DownloadRow(browser, strings, item, index, position.row(item.id).then(highlight))
+        }
         if (items.any { it.state != DownloadState.DOWNLOADING }) {
             Box(Modifier.padding(top = Space.md)) {
                 ActionRow(strings.t("downloads.clearList"), "downloads-clear") { app.dispatch(Action.ClearDownloads) }
@@ -237,7 +243,10 @@ private fun DownloadRow(browser: BrowserModel, strings: Strings, item: DownloadI
                 .pressFeedback(enabled = finished) { browser.openDownload(item) }
                 // The row says the file and its status; the status line keeps its own node, so it can be found by id.
                 .semantics {
-                    contentDescription = "${item.filename}, $status"
+                    contentDescription = if (browser.focusedDownload == item.id && running) {
+                        liveRegion = LiveRegionMode.Polite
+                        strings.t("downloads.inProgress", mapOf("filename" to item.filename))
+                    } else "${item.filename}, $status"
                     role = Role.Button
                     if (!finished) disabled()
                 }
@@ -272,6 +281,8 @@ fun DownloadProgress(item: DownloadItem, modifier: Modifier = Modifier) {
         if (known) {
             val fraction by animateFloatAsState((item.received.toFloat() / item.total).coerceIn(0f, 1f), tween(450), label = "download")
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.accent, CircleShape))
+        } else if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(0.35f).background(colors.accent, CircleShape))
         } else {
             val sweep = rememberInfiniteTransition(label = "sweep")
             val position by sweep.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart), label = "position")
@@ -523,23 +534,45 @@ fun DownloadToast(browser: BrowserModel, strings: Strings, item: DownloadItem) {
     val finished = item.state == DownloadState.FINISHED
     val heading = if (finished) strings.t("downloadToast.downloaded", mapOf("filename" to item.filename)) else item.filename
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(bay.design.Radius.card)
+    val compact = browser.barProgress >= 1f
+    val travel = remember(item.id) { Animatable(0f) }
+    val active = item.state == DownloadState.DOWNLOADING
+    LaunchedEffect(item.id) {
+        if (browser.takeDownloadCue(item) && !compact && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            travel.snapTo(1f)
+            travel.animateTo(0f, tween(340, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        }
+    }
+    val flying = travel.value > 0f && !compact && (active || finished)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(colors.surface, shape).padding(Space.md),
+        Modifier.fillMaxWidth().background(colors.surface, shape).padding(if (compact) Space.sm else Space.md),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
-            BayIconView(
-                if (finished) BayIcon.CHECK else if (item.state == DownloadState.DOWNLOADING) BayIcon.DOWNLOAD else BayIcon.ERROR,
-                size = IconSize.row,
-                color = if (item.state == DownloadState.FAILED) colors.danger else colors.accent,
-            )
+            Box(Modifier.size(IconSize.row).graphicsLayer {
+                val t = if (flying) travel.value else 0f
+                translationX = t * t * 64.dp.toPx()
+                translationY = -t * 96.dp.toPx()
+                scaleX = 1f + t * 0.35f
+                scaleY = scaleX
+            }.drawBehind { if (flying) drawCircle(colors.surface, size.width / 2 + Space.sm.toPx()) }) {
+                BayIconView(
+                    if (flying) BayIcon.FILE else if (finished) BayIcon.CHECK else if (active) BayIcon.DOWNLOAD else BayIcon.ERROR,
+                    size = IconSize.row,
+                    color = if (item.state == DownloadState.FAILED) colors.danger else colors.accent,
+                )
+            }
             Column(
                 Modifier.weight(1f).testTag("download-toast")
+                    .pressFeedback { browser.showDownload(item.id) }
                     .clearAndSetSemantics {
-                        contentDescription = strings.t("downloadToast.showAll", mapOf("filename" to item.filename, "status" to status))
+                        liveRegion = LiveRegionMode.Polite
+                        // The full row keeps the byte count. Announce only state transitions here.
+                        contentDescription = if (active) strings.t("downloadToast.started", mapOf("filename" to item.filename))
+                        else if (finished) heading
+                        else strings.t("downloadToast.showAll", mapOf("filename" to item.filename, "status" to status))
                         role = Role.Button
-                    }
-                    .pressFeedback { browser.panel = Panel.DOWNLOADS },
+                    },
             ) {
                 BayText(heading, weight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
                 BayText(status, Modifier.testTag("download-toast-status"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = 1)
@@ -551,6 +584,6 @@ fun DownloadToast(browser: BrowserModel, strings: Strings, item: DownloadItem) {
                 }
             }
         }
-        if (item.state == DownloadState.DOWNLOADING) DownloadProgress(item)
+        if (active && !compact) DownloadProgress(item)
     }
 }
