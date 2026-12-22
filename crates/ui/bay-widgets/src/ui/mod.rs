@@ -21,9 +21,11 @@ macro_rules! press_builders {
 }
 
 mod button;
+mod choice;
 mod mark;
 
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
+pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use mark::{Spinner, key_hint, letter_tile};
 
 use bay_theme::design::{Depth, Roles, TextRole};
@@ -132,6 +134,43 @@ pub(crate) fn pressable(
 pub(crate) const DISABLED: f32 = 0.4;
 
 pub(crate) type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+/// How far along a two-state control is, from 0 (off) to 1 (on), easing from where it stands when it's reversed.
+/// Drawn on the display's own frames; at once with Reduce Motion.
+pub(crate) fn progress(
+    key: impl Into<gpui::ElementId>,
+    on: bool,
+    seconds: f64,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    use bay_runtime::overlay_motion::{Curve, Presence};
+    let reduced = cx.reduce_motion();
+    let motion = window.use_keyed_state(key, cx, |_, _| Presence::at_rest(on));
+    let now = crate::clock::now();
+    let (value, moving) = motion.update(cx, |motion, _| {
+        if reduced {
+            *motion = Presence::at_rest(on);
+        } else {
+            motion.set(on, seconds, Curve::OutQuad, now);
+        }
+        (motion.value(now, reduced), motion.moving(now, reduced))
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
+pub(crate) fn blend(from: bay_theme::Rgba, to: bay_theme::Rgba, t: f32) -> gpui::Rgba {
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    gpui::Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
 
 /// The corner of a round control `size` across.
 pub(crate) const fn round(size: f32) -> f32 {
