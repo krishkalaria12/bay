@@ -1,7 +1,7 @@
 //! Glass for what floats over the window (components/ui/glass.tsx): Liquid Glass where macOS has it and the window is
 //! glass, tinted toward its space's colour; a solid window's panels stay solid, in the theme's panel colour.
 
-use bay_theme::{Theme, parse_color};
+use bay_theme::Theme;
 use gpui::{AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled, Window, div, px};
 
 #[cfg(target_os = "macos")]
@@ -10,18 +10,20 @@ use gpui::liquid_glass;
 use crate::color;
 
 /// How much of a space's colour a glass fill takes.
+#[cfg(target_os = "macos")]
 const PROFILE_SHARE: f32 = 0.15;
 
 /// A panel's fill as glass's tint: moved toward the space's colour, and see-through enough for the page to show in
 /// light and dark. "#RRGGBBAA".
+#[cfg(target_os = "macos")]
 fn glass_tint(theme: &Theme) -> String {
-    let f = parse_color(&theme.panel).unwrap_or(bay_theme::Rgba {
+    let f = bay_theme::parse_color(&theme.panel).unwrap_or(bay_theme::Rgba {
         r: 0.0,
         g: 0.0,
         b: 0.0,
         a: 0.0,
     });
-    let p = parse_color(&theme.backdrop.tint_color).unwrap_or(f);
+    let p = bay_theme::parse_color(&theme.backdrop.tint_color).unwrap_or(f);
     let (r, g, b) = (f.r * 255.0, f.g * 255.0, f.b * 255.0);
     let alpha = f.a * if theme.dark { 0.7 } else { 0.8 };
     let mix = |c: f32, toward: f32| c + (toward * 255.0 - c) * PROFILE_SHARE;
