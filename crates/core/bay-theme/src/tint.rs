@@ -87,8 +87,12 @@ pub fn tint_for_hue(swatch: &str, grey: bool) -> String {
 }
 
 pub(crate) fn luminance(color: &str) -> f64 {
-    let [r, g, b] = rgb(color).map(|v| {
-        let s = v / 255.0;
+    luminance_of(rgb(color).map(|v| v / 255.0))
+}
+
+/// The relative luminance of channels from 0 to 1.
+pub(crate) fn luminance_of(channels: [f64; 3]) -> f64 {
+    let [r, g, b] = channels.map(|s| {
         if s <= 0.03928 {
             s / 12.92
         } else {

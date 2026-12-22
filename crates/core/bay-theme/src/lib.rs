@@ -5,6 +5,7 @@
 //! "plum:dark@#202124", "…!contrast".
 
 mod color;
+pub mod design;
 pub mod form;
 pub mod look;
 mod tint;
@@ -87,6 +88,9 @@ pub struct Theme {
     pub backdrop_plate: bool,
     /// Glass (Appearance › Window): the desktop shows through the window.
     pub glass: bool,
+    /// Increase Contrast is on.
+    #[serde(skip)]
+    pub contrast: bool,
     pub power_up_color: Option<String>,
 }
 
@@ -181,6 +185,7 @@ fn base(dark: bool) -> Theme {
             window_tint: [String::new(), String::new()],
             backdrop: empty_tint,
             glass: false,
+            contrast: false,
             power_up_color: None,
         }
     } else {
@@ -234,6 +239,7 @@ fn base(dark: bool) -> Theme {
             window_tint: [String::new(), String::new()],
             backdrop: empty_tint,
             glass: false,
+            contrast: false,
             power_up_color: None,
         }
     }
@@ -461,6 +467,7 @@ fn contrasted(mut t: Theme) -> Theme {
     } else {
         "rgba(0,0,0,0.5)"
     };
+    t.contrast = true;
     t.grain = 0.0;
     t.text_tab = s(ink);
     t.text_secondary = format!("{ink}CC");
