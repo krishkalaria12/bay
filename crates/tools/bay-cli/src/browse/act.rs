@@ -1,0 +1,823 @@
+//! Confirmed input delivery, specialized form controls (`select`, `check`, `edit-cell`,
+//! `fill-otp`, `drag`, `find`), optional `--humanize`, and safe tab etiquette (`here`, `clone`).
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::cdp::{BrowseError, WarmCdp};
+use super::changes::{build_change_report, capture_pre_action};
+use super::locators::{JS_RESOLVE_LOCATOR_HELPER, parse_locator, probe_locator, steps_to_json};
+use super::snapshot::{SnapshotOptions, capture_snapshot};
+use super::state::SessionState;
+
+/// Waits up to 1.5s for a `:disabled` target to become enabled, diagnoses `covered_by` and
+/// `outside_viewport`, installs an isolated-world capture listener to verify click delivery, and
+/// returns confirmed delivery + post-action change report.
+pub async fn confirmed_click(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+    include_changes: bool,
+    data_dir: Option<&str>,
+) -> Result<Value, BrowseError> {
+    let pre = if include_changes {
+        Some(capture_pre_action(cdp, state, target_id).await)
+    } else {
+        None
+    };
+
+    let session = cdp.ensure_attached(state, target_id, true).await?;
+    let button = params
+        .get("button")
+        .and_then(Value::as_str)
+        .unwrap_or("left");
+    let count = params.get("count").and_then(Value::as_u64).unwrap_or(1);
+    let humanize = params
+        .get("humanize")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let (x, y) = if let (Some(xv), Some(yv)) = (
+        params.get("x").and_then(Value::as_f64),
+        params.get("y").and_then(Value::as_f64),
+    ) {
+        (xv, yv)
+    } else {
+        let locator = params
+            .get("selector")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                BrowseError::bad_request("click requires a locator/selector/@eN ref or --x/--y.")
+            })?;
+
+        // Poll up to 1.5s if target is temporarily `:disabled`.
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let probe = loop {
+            let p = probe_locator(cdp, state, target_id, locator, false).await?;
+            if p.get("found").and_then(Value::as_bool) != Some(true) {
+                return Err(BrowseError::new(
+                    "not_found",
+                    format!("No element matched locator '{locator}'."),
+                ));
+            }
+            if !force && p.get("outsideViewport").and_then(Value::as_bool) == Some(true) {
+                return Err(BrowseError::new(
+                    "outside_viewport",
+                    format!("Element '{locator}' is outside the viewport or has zero size."),
+                ));
+            }
+            if !force
+                && let Some(blocker) = p.get("coveredBy").and_then(Value::as_str)
+                && !blocker.is_empty()
+            {
+                return Err(BrowseError::new(
+                    "covered_by",
+                    format!("Element '{locator}' is covered by `{blocker}`."),
+                ));
+            }
+            if p.get("disabled").and_then(Value::as_bool) == Some(true) && Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            break p;
+        };
+        if !force && probe.get("disabled").and_then(Value::as_bool) == Some(true) {
+            return Err(BrowseError::new(
+                "disabled",
+                format!("Element '{locator}' remained disabled for 1.5s."),
+            ));
+        }
+        (
+            probe.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+            probe.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+        )
+    };
+
+    // Arm isolated-world capture listener to verify trusted click delivery.
+    let (_, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let arm_script = "(() => { window.__bayClickDelivered = false; const h = () => { window.__bayClickDelivered = true; }; window.addEventListener('pointerdown', h, { capture: true, once: true }); window.addEventListener('click', h, { capture: true, once: true }); return true; })()";
+    let mut arm_params = json!({ "expression": arm_script, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        arm_params["contextId"] = json!(ctx);
+    }
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &arm_params,
+            Some(&session),
+            false,
+            3_000,
+        )
+        .await;
+
+    if humanize {
+        let (sx, sy) = state.mouse;
+        for step in 1..=4 {
+            let t = f64::from(step) / 4.0;
+            let ix = sx + (x - sx) * t;
+            let iy = sy + (y - sy) * t;
+            let _ = cdp
+                .cdp_call(
+                    state,
+                    "Input.dispatchMouseEvent",
+                    &json!({ "type": "mouseMoved", "x": ix, "y": iy }),
+                    Some(&session),
+                    true,
+                    5_000,
+                )
+                .await;
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
+    } else {
+        let _ = cdp
+            .cdp_call(
+                state,
+                "Input.dispatchMouseEvent",
+                &json!({ "type": "mouseMoved", "x": x, "y": y }),
+                Some(&session),
+                true,
+                10_000,
+            )
+            .await?;
+    }
+
+    state.mouse = (x, y);
+    state.held.target_session = Some(session.clone());
+    state.held.mouse_button = Some(button.to_owned());
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": count }),
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": count }),
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?;
+    state.held.mouse_button = None;
+
+    // Verify delivery flag (page may have navigated away, which itself counts as delivered!).
+    let mut check_params =
+        json!({ "expression": "Boolean(window.__bayClickDelivered)", "returnByValue": true });
+    if let Some(ctx) = world_id {
+        check_params["contextId"] = json!(ctx);
+    }
+    let delivered = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &check_params,
+            Some(&session),
+            false,
+            2_000,
+        )
+        .await
+        .ok()
+        .and_then(|v| v.pointer("/result/value").and_then(Value::as_bool))
+        .unwrap_or(true);
+
+    let mut out = json!({
+        "clicked": true,
+        "confirmed": delivered,
+        "targetId": target_id,
+        "x": x,
+        "y": y,
+    });
+    if let Some(pre_state) = pre {
+        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+    }
+    Ok(out)
+}
+
+/// Fast unified fill supporting `@eN`, CSS, plain field labels (`fill "Email" "a@b.com"`),
+/// single-call `Input.insertText` for text/textarea, and native value+events for
+/// `date`/`time`/`color`/`range`.
+pub async fn confirmed_fill(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+    value: &str,
+    include_changes: bool,
+    data_dir: Option<&str>,
+) -> Result<Value, BrowseError> {
+    let pre = if include_changes {
+        Some(capture_pre_action(cdp, state, target_id).await)
+    } else {
+        None
+    };
+
+    let ref_entry = if locator.trim().starts_with("@e") {
+        let entry = state
+            .attached
+            .get(target_id)
+            .and_then(|t| t.refs.get(locator.trim()))
+            .cloned();
+        if entry.is_none() {
+            return Err(BrowseError::new(
+                "stale_ref",
+                format!("Ref '{locator}' is stale; refresh with `snapshot -i`."),
+            ));
+        }
+        entry
+    } else {
+        None
+    };
+
+    let steps = parse_locator(locator, ref_entry.as_ref(), true);
+    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let val_json = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+
+    let prep_expr = format!(
+        r#"(() => {{
+{JS_RESOLVE_LOCATOR_HELPER}
+const matches = __bayResolveSteps({steps_json});
+if (matches.length === 0) return {{ found: false }};
+const el = matches[0];
+el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+el.focus();
+const tag = el.tagName.toLowerCase();
+const itype = (el.type || '').toLowerCase();
+const nativeTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'];
+if (tag === 'input' && nativeTypes.includes(itype)) {{
+  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  if (proto && proto.set) proto.set.call(el, {val_json});
+  else el.value = {val_json};
+  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  return {{ found: true, mode: 'native', value: el.value }};
+}}
+if ('select' in el && typeof el.select === 'function') el.select();
+if ('value' in el) {{
+  el.value = '';
+  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+}} else if (el.isContentEditable) {{
+  el.textContent = '';
+}}
+return {{ found: true, mode: 'insertText', secret: tag === 'input' && itype === 'password' }};
+}})()"#
+    );
+
+    let mut eval_params = json!({ "expression": prep_expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        eval_params["contextId"] = json!(ctx);
+    }
+    let prep = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_params,
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!({ "found": false }));
+
+    if prep.get("found").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new(
+            "not_found",
+            format!("No fillable element matched '{locator}'."),
+        ));
+    }
+
+    let mode = prep
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("insertText");
+    if mode == "insertText" && !value.is_empty() {
+        let _ = cdp
+            .cdp_call(
+                state,
+                "Input.insertText",
+                &json!({ "text": value }),
+                Some(&session),
+                true,
+                10_000,
+            )
+            .await?;
+    }
+
+    let mut out = json!({
+        "filled": true,
+        "mode": mode,
+        "targetId": target_id,
+    });
+    if let Some(pre_state) = pre {
+        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+    }
+    Ok(out)
+}
+
+/// Selects an option in a native `<select>` or ARIA combobox/typeahead.
+pub async fn confirmed_select(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+    option_value: &str,
+    include_changes: bool,
+    data_dir: Option<&str>,
+) -> Result<Value, BrowseError> {
+    let pre = if include_changes {
+        Some(capture_pre_action(cdp, state, target_id).await)
+    } else {
+        None
+    };
+
+    let ref_entry = locator
+        .trim()
+        .starts_with("@e")
+        .then(|| {
+            state
+                .attached
+                .get(target_id)
+                .and_then(|t| t.refs.get(locator.trim()))
+                .cloned()
+        })
+        .flatten();
+    let steps = parse_locator(locator, ref_entry.as_ref(), true);
+    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let opt_json = serde_json::to_string(option_value).unwrap_or_else(|_| "\"\"".into());
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+
+    let expr = format!(
+        r#"(() => {{
+{JS_RESOLVE_LOCATOR_HELPER}
+const matches = __bayResolveSteps({steps_json});
+if (matches.length === 0) return {{ ok: false, error: 'not_found' }};
+const el = matches[0];
+const want = {opt_json};
+if (el.tagName.toLowerCase() === 'select') {{
+  const opt = [...el.options].find(o => o.value === want || o.text.trim() === want || o.text.trim().toLowerCase() === want.toLowerCase());
+  if (!opt) return {{ ok: false, error: 'option_not_found' }};
+  el.value = opt.value;
+  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  return {{ ok: true, selected: opt.value, label: opt.text.trim() }};
+}}
+el.click();
+const candidates = [...document.querySelectorAll('[role="option"],[role="menuitem"],li')];
+const hit = candidates.find(o => (o.innerText || o.textContent || '').trim().toLowerCase() === want.toLowerCase());
+if (hit) {{
+  hit.click();
+  return {{ ok: true, selected: want }};
+}}
+return {{ ok: false, error: 'option_not_found' }};
+}})()"#
+    );
+
+    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        eval_params["contextId"] = json!(ctx);
+    }
+    let res = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_params,
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!({ "ok": false }));
+
+    if res.get("ok").and_then(Value::as_bool) != Some(true) {
+        let code = res.get("error").and_then(Value::as_str).unwrap_or("failed");
+        return Err(BrowseError::new(
+            if code == "not_found" {
+                "not_found"
+            } else {
+                "failed"
+            },
+            format!("select '{option_value}' on '{locator}' failed ({code})."),
+        ));
+    }
+
+    let mut out = json!({
+        "selected": res.get("selected").cloned().unwrap_or_else(|| json!(option_value)),
+        "targetId": target_id,
+    });
+    if let Some(pre_state) = pre {
+        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+    }
+    Ok(out)
+}
+
+/// Checks or unchecks a checkbox/switch/radio element.
+pub async fn confirmed_check(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+    checked: bool,
+    include_changes: bool,
+    data_dir: Option<&str>,
+) -> Result<Value, BrowseError> {
+    let pre = if include_changes {
+        Some(capture_pre_action(cdp, state, target_id).await)
+    } else {
+        None
+    };
+
+    let ref_entry = locator
+        .trim()
+        .starts_with("@e")
+        .then(|| {
+            state
+                .attached
+                .get(target_id)
+                .and_then(|t| t.refs.get(locator.trim()))
+                .cloned()
+        })
+        .flatten();
+    let steps = parse_locator(locator, ref_entry.as_ref(), true);
+    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+
+    let expr = format!(
+        r#"(() => {{
+{JS_RESOLVE_LOCATOR_HELPER}
+const matches = __bayResolveSteps({steps_json});
+if (matches.length === 0) return {{ ok: false }};
+const el = matches[0];
+const current = 'checked' in el ? Boolean(el.checked) : el.getAttribute('aria-checked') === 'true';
+if (current !== {checked}) el.click();
+const after = 'checked' in el ? Boolean(el.checked) : el.getAttribute('aria-checked') === 'true';
+return {{ ok: true, checked: after }};
+}})()"#
+    );
+
+    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        eval_params["contextId"] = json!(ctx);
+    }
+    let res = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_params,
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!({ "ok": false }));
+
+    if res.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new(
+            "not_found",
+            format!("No checkable element matched '{locator}'."),
+        ));
+    }
+
+    let mut out = json!({
+        "checked": res.get("checked").and_then(Value::as_bool).unwrap_or(checked),
+        "targetId": target_id,
+    });
+    if let Some(pre_state) = pre {
+        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+    }
+    Ok(out)
+}
+
+/// Fills multi-box OTP / verification code inputs cleanly across sequential single-char inputs.
+pub async fn fill_otp(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    code: &str,
+    scope: Option<&str>,
+) -> Result<Value, BrowseError> {
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let code_json = serde_json::to_string(code).unwrap_or_else(|_| "\"\"".into());
+    let scope_json = serde_json::to_string(&scope).unwrap_or_else(|_| "null".into());
+    let expr = format!(
+        r#"(() => {{
+const root = {scope_json} ? document.querySelector({scope_json}) : document;
+if (!root) return {{ ok: false, filled: 0 }};
+const chars = [...{code_json}];
+const boxes = [...root.querySelectorAll('input')].filter(el => {{
+  const t = (el.type || 'text').toLowerCase();
+  return ['text','tel','number','password'].includes(t) && (el.maxLength === 1 || el.getAttribute('autocomplete') === 'one-time-code');
+}});
+if (boxes.length >= chars.length) {{
+  for (let i = 0; i < chars.length; i++) {{
+    const el = boxes[i];
+    el.focus();
+    el.value = chars[i];
+    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  }}
+  return {{ ok: true, filled: chars.length, mode: 'multi-box' }};
+}}
+const single = root.querySelector('input[autocomplete="one-time-code"],input[name*="otp" i],input[name*="code" i]');
+if (single) {{
+  single.focus();
+  single.value = {code_json};
+  single.dispatchEvent(new Event('input', {{ bubbles: true }}));
+  single.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  return {{ ok: true, filled: chars.length, mode: 'single' }};
+}}
+return {{ ok: false, filled: 0 }};
+}})()"#
+    );
+    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        eval_params["contextId"] = json!(ctx);
+    }
+    let res = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_params,
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!({ "ok": false }));
+    if res.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new("not_found", "No OTP input field found."));
+    }
+    Ok(res)
+}
+
+/// Edits a spreadsheet/grid cell (`edit-cell`): double-clicks to enter edit mode, clears, inserts
+/// text, and presses Enter.
+pub async fn edit_cell(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+    value: &str,
+) -> Result<Value, BrowseError> {
+    let session = cdp.ensure_attached(state, target_id, true).await?;
+    let _ = confirmed_click(
+        cdp,
+        state,
+        target_id,
+        &json!({ "selector": locator, "count": 2 }),
+        false,
+        None,
+    )
+    .await?;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.insertText",
+            &json!({ "text": value }),
+            Some(&session),
+            true,
+            10_000,
+        )
+        .await?;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchKeyEvent",
+            &json!({ "type": "keyDown", "key": "Enter" }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await?;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchKeyEvent",
+            &json!({ "type": "keyUp", "key": "Enter" }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await?;
+    Ok(json!({ "edited": true, "targetId": target_id }))
+}
+
+/// HTML5 drag-and-drop via CDP `Input.setInterceptDrags` + `Input.dispatchDragEvent` + mouse drag.
+pub async fn drag_and_drop(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    from_locator: &str,
+    to_locator: &str,
+) -> Result<Value, BrowseError> {
+    let session = cdp.ensure_attached(state, target_id, true).await?;
+    let from = probe_locator(cdp, state, target_id, from_locator, false).await?;
+    if from.get("found").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new(
+            "not_found",
+            format!("Drag source '{from_locator}' not found."),
+        ));
+    }
+    let to = probe_locator(cdp, state, target_id, to_locator, false).await?;
+    if to.get("found").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new(
+            "not_found",
+            format!("Drag target '{to_locator}' not found."),
+        ));
+    }
+    let fx = from.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let fy = from.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let tx = to.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let ty = to.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.setInterceptDrags",
+            &json!({ "enabled": true }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await;
+
+    state.held.target_session = Some(session.clone());
+    state.held.dragging = true;
+    state.mouse = (fx, fy);
+
+    let drag_data = json!({ "items": [], "dragOperationsMask": 1 });
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mousePressed", "x": fx, "y": fy, "button": "left", "clickCount": 1 }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await?;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchDragEvent",
+            &json!({ "type": "dragEnter", "x": tx, "y": ty, "data": drag_data }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchDragEvent",
+            &json!({ "type": "dragOver", "x": tx, "y": ty, "data": drag_data }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await;
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchDragEvent",
+            &json!({ "type": "drop", "x": tx, "y": ty, "data": drag_data }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await;
+    state.mouse = (tx, ty);
+    let _ = cdp
+        .cdp_call(
+            state,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mouseReleased", "x": tx, "y": ty, "button": "left", "clickCount": 1 }),
+            Some(&session),
+            true,
+            5_000,
+        )
+        .await?;
+    state.held.dragging = false;
+
+    Ok(json!({
+        "dragged": true,
+        "from": [fx, fy],
+        "to": [tx, ty],
+        "targetId": target_id,
+    }))
+}
+
+/// Safe tab etiquette `here`: borrows Bay's currently active tab without navigating it and
+/// returns an interactive snapshot in one call.
+pub async fn browse_here(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    params: &Value,
+    data_dir: Option<&str>,
+) -> Result<Value, BrowseError> {
+    // Reset current_target_id so resolve_target queries `/bay/active`.
+    state.current_target_id = None;
+    let tid = cdp.resolve_target(state, None).await?;
+    let mut opts = SnapshotOptions::from_params(params);
+    if params.get("interactive").is_none() {
+        opts.interactive_only = true;
+    }
+    capture_snapshot(cdp, state, &tid, &opts, data_dir).await
+}
+
+/// Safe tab etiquette `clone`: forks the current tab's URL and scroll position into a new
+/// session-owned background tab so the user's tab stays undisturbed.
+pub async fn clone_tab(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+) -> Result<Value, BrowseError> {
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let mut eval_params = json!({
+        "expression": "({ url: location.href, scrollX: window.scrollX || 0, scrollY: window.scrollY || 0 })",
+        "returnByValue": true,
+    });
+    if let Some(ctx) = world_id {
+        eval_params["contextId"] = json!(ctx);
+    }
+    let meta = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_params,
+            Some(&session),
+            false,
+            5_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let url = meta
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("about:blank")
+        .to_owned();
+    let sx = meta.get("scrollX").and_then(Value::as_f64).unwrap_or(0.0);
+    let sy = meta.get("scrollY").and_then(Value::as_f64).unwrap_or(0.0);
+
+    let created = cdp
+        .cdp_call(
+            state,
+            "Target.createTarget",
+            &json!({ "url": url }),
+            None,
+            true,
+            15_000,
+        )
+        .await?;
+    let new_tid = created
+        .get("targetId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BrowseError::failed("Target.createTarget returned no targetId"))?
+        .to_owned();
+    let new_session = cdp.ensure_attached(state, &new_tid, true).await?;
+    state.current_target_id = Some(new_tid.clone());
+    state.record_owned_tab(&new_tid, None, &url);
+    if sx != 0.0 || sy != 0.0 {
+        let _ = cdp
+            .cdp_call(
+                state,
+                "Runtime.evaluate",
+                &json!({ "expression": format!("window.scrollTo({sx}, {sy})"), "returnByValue": true }),
+                Some(&new_session),
+                true,
+                5_000,
+            )
+            .await;
+    }
+    Ok(json!({
+        "clonedFrom": target_id,
+        "targetId": new_tid,
+        "url": url,
+        "scroll": [sx, sy],
+    }))
+}
