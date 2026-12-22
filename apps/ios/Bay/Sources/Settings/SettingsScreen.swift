@@ -215,6 +215,9 @@ private struct SettingsPageView: View {
           ForEach(view.sections, id: \.id) { section in
             SettingsSectionView(section: section, lit: settings.focus) { row in tap(row) }
           }
+          if view.page == .general {
+            PreferenceTransfer().id("preferences").panelRow("preferences")
+          }
           if view.drawn { DrawnBody(settings: settings, page: view.page) }
         }
         .padding(.horizontal, Space.gutter)

@@ -193,8 +193,10 @@ impl BoostsDoc {
         if let Some(b) = self.0.get_mut("boosts").and_then(Value::as_object_mut) {
             b.shift_remove(&key);
         }
-        if let Some(s) = self.0.get_mut("scripts").and_then(Value::as_object_mut) {
-            s.shift_remove(id);
+        for field in ["scripts", "elementRules"] {
+            if let Some(s) = self.0.get_mut(field).and_then(Value::as_object_mut) {
+                s.shift_remove(id);
+            }
         }
         true
     }

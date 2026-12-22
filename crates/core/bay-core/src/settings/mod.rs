@@ -4,6 +4,7 @@
 
 mod content;
 mod search;
+pub mod transfer;
 
 use std::collections::HashMap;
 

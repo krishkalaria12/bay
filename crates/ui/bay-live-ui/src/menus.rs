@@ -21,6 +21,11 @@ pub fn new_folder_item() -> MenuItem {
         vec![
             item("live:pullRequests", "Pull Requests", "arrow.triangle.pull"),
             item("live:documents", "Documents", "doc.text"),
+            item(
+                "live:feed",
+                "RSS or Atom Feed…",
+                "dot.radiowaves.left.and.right",
+            ),
         ],
     )
     .symbol("dot.radiowaves.left.and.right")
@@ -31,6 +36,10 @@ pub fn run_new_folder(host: &Host, window_id: &str, choice: &str, cx: &mut App) 
     let kind = match choice {
         "live:pullRequests" => FolderKind::PullRequests,
         "live:documents" => FolderKind::Documents,
+        "live:feed" => {
+            super::feeds::prompt(host, window_id, cx);
+            return true;
+        }
         _ => return false,
     };
     super::new_folder(host, window_id, kind, cx);
@@ -62,6 +71,28 @@ fn folder_items(host: &Host, folder_id: &str) -> Vec<MenuItem> {
             item("refresh", "Refresh", "arrow.clockwise").enabled(!updating),
             MenuItem::separator(),
         ];
+        if folder.kind == FolderKind::Feed {
+            let paused = folder.feed_paused();
+            items[1] = item("refresh", "Refresh", "arrow.clockwise")
+                .enabled(!updating && folder.feed_due(super::now(), true));
+            items.extend([
+                item(
+                    "pause",
+                    if paused {
+                        "Resume Refresh"
+                    } else {
+                        "Pause Refresh"
+                    },
+                    if paused { "play" } else { "pause" },
+                ),
+                item("read", "Mark All as Read", "circle")
+                    .enabled(s.unread.get(folder_id).is_some_and(|u| !u.is_empty())),
+                item("rename", "Rename…", "character.cursor.ibeam"),
+                MenuItem::separator(),
+                item("delete", "Unsubscribe", "trash"),
+            ]);
+            return items;
+        }
         if pr {
             items.extend([
                 MenuItem::action("filter:authored", "Created by Me")
@@ -182,6 +213,14 @@ pub fn run_folder_choice(
     let Some(folder) = read(|s| s.folders.get(folder_id).cloned()) else {
         return;
     };
+    if folder.kind == FolderKind::Feed {
+        match choice {
+            "pause" => return super::feeds::pause(folder_id, !folder.feed_paused(), cx),
+            "refresh" => return super::feeds::refresh(folder_id, true, cx),
+            "rename" | "read" | "collapse" | "delete" => {}
+            _ => return,
+        }
+    }
     let patch = |cx: &mut App, patch: FolderPatch| super::update_folder(folder_id, patch, cx);
     if let Some(key) = choice.strip_prefix("filter:") {
         let mut filters: Filters = folder.filters;
@@ -279,6 +318,9 @@ pub fn item_items(folder_id: &str, item: &LiveItem, tab: Option<&str>) -> Vec<Me
             if unread { "circle" } else { "circle.fill" },
         ),
     ];
+    if item.source == "feed" {
+        items.push(item_entry("save", "Save to Pinned", "pin"));
+    }
     if tab.is_some() {
         items.extend([
             MenuItem::separator(),
@@ -339,6 +381,7 @@ pub fn run_item_choice(
 ) {
     let tab = super::item_tab(host.store(cx), window_id, folder_id, &item.id);
     match choice {
+        "save" => super::feeds::save(host, window_id, folder_id, item, cx),
         "open" => super::open_item(host, window_id, folder_id, item, false, cx),
         "background" => super::open_item(host, window_id, folder_id, item, true, cx),
         "copy" => bay_widgets::copy_text(&bay_core::input::clean::clean_url(&item.url), cx),

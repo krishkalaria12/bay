@@ -1,0 +1,13 @@
+{
+  "format": "bay.preferences",
+  "version": 1,
+  "preferences": {
+    "theme": "dark",
+    "searchEngineId": "duckduckgo",
+    "searchSuggestions": false,
+    "blockContent": false,
+    "textSize": 120,
+    "shortcut.newTab": ["y", "command"],
+    "futureChoice": "ignored"
+  }
+}

@@ -135,6 +135,7 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
                     browser.moveSpace(space.id, 1)
                 }
             }
+            if (browser.activeTab?.private == false) SpaceTransfer(app, space.id, strings)
             browser.toast?.takeIf { it.editor == Panel.SPACE_EDIT }?.let { Toast(it, browser::dismissToast) }
             RowGroup {
                 ActionRow(

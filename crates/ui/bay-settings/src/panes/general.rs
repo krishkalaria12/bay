@@ -259,7 +259,8 @@ pub(super) fn general(
     }
     out.extend(super::general_rows::updates(&view.host, theme, cx));
     out.extend(super::general_rows::spelling(view, theme, cx));
-    out.push(section_header(theme, "Import", None));
+    out.push(section_header(theme, "Import and export", None));
+    out.push(super::preferences::section(view, theme, cx));
     out.push(group(
         theme,
         vec![row(

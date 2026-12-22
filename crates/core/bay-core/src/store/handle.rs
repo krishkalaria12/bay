@@ -24,6 +24,7 @@ use super::parse::parse_browser_data;
 use super::types::*;
 use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
+use crate::settings::transfer::{PreferencePlan, Snapshot};
 use crate::tab_trail::TabTrail;
 
 /// Engines supply serialized URLs. Only fragments are local to the browser.
@@ -108,6 +109,7 @@ impl State {
     }
 
     fn did_change(&mut self) {
+        super::pairs::focus(&mut self.data);
         self.record_visit();
         self.revision += 1;
     }
@@ -126,6 +128,7 @@ impl State {
 
 #[derive(uniffi::Object)]
 pub struct BrowserStore {
+    pub(super) feeds: super::feeds::Feeds,
     pub(crate) sites: crate::input::discovery::SiteShortcuts,
     state: Arc<Mutex<State>>,
     file: PathBuf,
@@ -212,6 +215,13 @@ fn save_if_changed(state: &Mutex<State>, file: &Path) -> Result<(), StoreError> 
 }
 
 impl BrowserStore {
+    pub(super) fn feed_space(&self) -> Option<String> {
+        lock(&self.state)
+            .context()
+            .filter(|(_, private)| !private)
+            .map(|(space, _)| space)
+    }
+
     fn changed(&self, revision: u64) {
         let _ = lock(&self.saver).send(());
         let observers = lock(&self.observers).clone();
@@ -277,6 +287,7 @@ impl BrowserStore {
             })
             .expect("the save thread starts");
         Arc::new(Self {
+            feeds: super::feeds::Feeds::new(&file),
             sites: crate::input::discovery::SiteShortcuts::open(file.parent()),
             state,
             file,
@@ -307,6 +318,7 @@ impl BrowserStore {
             }
             if let Action::DeleteSpace { id, .. } = &action {
                 self.sites.clear(Some(id));
+                self.feeds.clear(id);
             }
             state.data = next;
             state.did_change();
@@ -433,6 +445,7 @@ impl BrowserStore {
             state.latest_edit = Default::default();
             state.trails.clear();
             self.sites.clear(None);
+            self.feeds.reset();
             state.data = initial_browser_data(
                 create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
                 preferences,
@@ -524,6 +537,16 @@ impl BrowserStore {
             .tab_groups
             .iter()
             .filter(|group| group.space_id == space_id)
+            .cloned()
+            .collect()
+    }
+
+    pub fn tab_pairs(&self, space_id: String) -> Vec<TabPair> {
+        lock(&self.state)
+            .data
+            .tab_pairs
+            .iter()
+            .filter(|pair| pair.space_id == space_id)
             .cloned()
             .collect()
     }
@@ -730,8 +753,62 @@ impl BrowserStore {
         true
     }
 
+    /// Previews are read-only. Confirmation revalidates the exact document and
+    /// name under the store lock and publishes a single revision.
+    pub fn preview_space_import(
+        &self,
+        document: String,
+    ) -> Option<crate::portable_space::SpacePreview> {
+        super::portable::preview_import(&lock(&self.state).data, &document)
+    }
+
+    pub fn preview_space_export(
+        &self,
+        space_id: String,
+    ) -> Option<crate::portable_space::SpacePreview> {
+        super::portable::preview_export(&lock(&self.state).data, &space_id)
+    }
+
+    pub fn import_space(&self, document: String, expected_name: String, now: i64) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            if super::portable::import(&mut state.data, &document, &expected_name, now).is_none() {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
+    }
+
     pub fn preferences(&self) -> BrowserPreferences {
         lock(&self.state).data.preferences.clone()
+    }
+
+    pub fn preference_export(&self) -> Arc<PreferencePlan> {
+        Arc::new(Snapshot::mobile(&lock(&self.state).data.preferences).export())
+    }
+
+    pub fn preference_preview(&self, bytes: Vec<u8>) -> Option<Arc<PreferencePlan>> {
+        let current = Snapshot::mobile(&lock(&self.state).data.preferences);
+        current.preview(&bytes).map(Arc::new)
+    }
+
+    pub fn apply_preferences(&self, plan: Arc<PreferencePlan>, keys: Vec<String>) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            if plan
+                .apply_mobile(&mut state.data.preferences, &keys)
+                .is_none()
+            {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
     }
 
     /// What a page follows: its site's own setting, else every global choice.

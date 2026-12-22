@@ -3,6 +3,7 @@
 //! favicon checks, which navigation reports run page scripts, pages' media reports, and where a link's redirects end.
 
 mod days;
+mod elements;
 mod errors;
 mod favicons;
 mod filter_lists;
@@ -12,12 +13,14 @@ mod links;
 mod logins;
 mod messages;
 mod picker;
+mod portal;
 mod reader;
 mod resolve;
 mod timing;
 mod youtube;
 
 pub use days::{DayBounds, DayGroup, DayGroupId, group_by_day};
+pub use elements::{element_rule_label, save_element_rule};
 pub use errors::{PageErrorId, PageErrorKind, PageErrorText, describe_page_error, page_error_id};
 pub use favicons::Favicons;
 pub use filter_lists::{FilterGroup, FilterList, FilterListStore, ListsOnDisk, filter_lists};
@@ -32,6 +35,7 @@ pub use picker::{
     ColorSwatches, CssDeclaration, FontKind, FontOrigin, InspectedElement, InspectedFont,
     InspectedRule, PickedElement, font_origin, parse_inspected_element, parse_picked_message,
 };
+pub use portal::network_sign_in;
 pub use reader::{
     READER_SIZE_MAX, READER_SIZE_MIN, ReaderSizeSteps, ReaderThemeColors, reader_size_steps,
     reader_themes, reader_variables,

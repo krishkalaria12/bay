@@ -23,6 +23,7 @@ mod organize;
 mod pages;
 mod peeks;
 mod placing;
+mod portable;
 mod settings;
 mod shared;
 mod sidebar;

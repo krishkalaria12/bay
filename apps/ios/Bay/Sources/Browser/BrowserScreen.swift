@@ -15,7 +15,7 @@ private struct ReadingPages: View, Animatable {
   }
 
   var body: some View {
-    PagesHost(browser: browser, shown: shown, coveredBottom: coveredBottom)
+    PairPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
   }
 }
 
@@ -67,6 +67,9 @@ struct BrowserScreen: View {
   var body: some View {
     ZStack(alignment: .bottom) {
       WallpaperView(id: app.preferences.wallpaper)
+      if #available(iOS 18, *), let page = browser.translations[app.activeTabId] {
+        TranslationWorker(browser: browser, page: page).id(page.id)
+      }
       if browser.hasPage && browser.overlay != .tabs { statusStrip }
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
@@ -78,7 +81,7 @@ struct BrowserScreen: View {
           .ignoresSafeArea(browser.find == nil ? .all : [], edges: .bottom)
           .offset(x: browser.spaceSlide + browser.swipeOffset)
           .opacity(shown ? 1 : 0)
-          .allowsHitTesting(shown && !browser.recovering.contains(app.activeTabId) && !browser.rendererStopped.contains(app.activeTabId))
+          .allowsHitTesting(shown)
         if shown { swipePictures }
       }
       if let tab = browser.swipeCover, browser.overlay == .none {
@@ -103,10 +106,9 @@ struct BrowserScreen: View {
             shrinking: true, onDone: browser.openingDone)
         }
       } else if browser.hasPage {
-        if let tab = browser.activeTab, browser.recovering.contains(tab.id) || browser.rendererStopped.contains(tab.id) {
-          rendererCover(tab)
-        } else if let failure = browser.failure, failure.tabId == app.activeTabId {
-          PageErrorView(message: failure.message, retry: browser.retry)
+        // A pair presents its own covers below the header, one per affected pane.
+        if browser.fullscreen || browser.activePair == nil, let tab = browser.activeTab {
+          PageRecovery(browser: browser, tab: tab)
         }
       } else if browser.overlay == .none {
         startScreen.environment(\.colorScheme, wallpaperScheme).offset(x: browser.spaceSlide)
@@ -202,13 +204,19 @@ struct BrowserScreen: View {
     .background(
       GeometryReader { proxy in
         Color.clear
-          .onAppear { safeBottom = proxy.safeAreaInsets.bottom }
+          .onAppear {
+            safeBottom = proxy.safeAreaInsets.bottom
+            browser.updatePairWidth(proxy.size.width)
+          }
+          .onChange(of: proxy.size.width) { browser.updatePairWidth($0) }
           .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
       }
     )
     .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
       Group {
         switch browser.panel {
+        case .translation:
+          if let page = browser.translations[app.activeTabId] { TranslationPanel(browser: browser, page: page).id(page.id) }
         case .page:
           PageMenu(browser: browser, onSettings: onSettings)
         case .spaceOverview:
@@ -269,32 +277,6 @@ struct BrowserScreen: View {
     }
     .statusBarHidden(browser.fullscreen)
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
-  }
-
-  private func rendererCover(_ tab: BrowserTab) -> some View {
-    ZStack {
-      if tab.snapshot != nil {
-        TabPicture(tab: tab, color: browser.pageColors[tab.id]).id(tab.id)
-      }
-      VStack(spacing: Space.md) {
-        if tab.snapshot == nil { SiteIcon(url: tab.url, size: 44) }
-        if browser.rendererStopped.contains(tab.id) {
-          BayText(strings.t("tabLife.stopped"), variant: .headline)
-            .multilineTextAlignment(.center)
-          PillButton(strings.t("tabLife.reload")) { browser.reloadStopped(tab) }
-            .accessibilityIdentifier("renderer-reload")
-        } else {
-          ProgressView()
-          BayText(strings.t("tabLife.recovering"), variant: .callout)
-            .accessibilityIdentifier("renderer-recovering")
-        }
-      }
-      .padding(Space.xl)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-      .padding(Space.xl)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(BayColor.background)
   }
 
   /// The switcher comes up behind the page shrinking into its card; opened any other way it's simply there.
@@ -389,6 +371,53 @@ struct BrowserScreen: View {
     }
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+}
+
+/// The retry action belongs to this page, even if the other pane has since taken focus.
+struct PageRecovery: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let tab: BrowserTab
+
+  var body: some View {
+    if browser.recovering.contains(tab.id) || browser.rendererStopped.contains(tab.id) {
+      rendererCover
+    } else if let failure = browser.failures[tab.id] {
+      PageErrorView(message: failure.message, portal: failure.portal, retry: {
+        browser.retry(tab.id)
+      }) {
+        if !tab.private {
+          browser.app.telemetry.browserAction(action: .networkSignIn, nowMs: AppModel.now())
+        }
+      }
+    }
+  }
+
+  private var rendererCover: some View {
+    ZStack {
+      if tab.snapshot != nil {
+        TabPicture(tab: tab, color: browser.pageColors[tab.id]).id(tab.id)
+      }
+      VStack(spacing: Space.md) {
+        if tab.snapshot == nil { SiteIcon(url: tab.url, size: 44) }
+        if browser.rendererStopped.contains(tab.id) {
+          BayText(strings.t("tabLife.stopped"), variant: .headline)
+            .multilineTextAlignment(.center)
+          PillButton(strings.t("tabLife.reload")) { browser.reloadStopped(tab) }
+            .accessibilityIdentifier("renderer-reload")
+        } else {
+          ProgressView()
+          BayText(strings.t("tabLife.recovering"), variant: .callout)
+            .accessibilityIdentifier("renderer-recovering")
+        }
+      }
+      .padding(Space.xl)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+      .padding(Space.xl)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(BayColor.background)
   }
 }
 

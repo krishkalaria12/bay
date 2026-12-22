@@ -17,6 +17,7 @@ fn ms_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
 pub enum FolderKind {
     PullRequests,
     Documents,
+    Feed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

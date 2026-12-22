@@ -11,6 +11,9 @@ const CAPACITY: usize = 256;
 /// Chromium evaluates in the main world. Never look up a page-defined reporting callback.
 pub const ACTIVITY_OBSERVER: &str =
     concat!(include_str!("activity.js"), "\nwatchPageActivity(null);");
+pub const PAGE_OUTLINE: &str = include_str!("outline.js");
+/// Shared with both phone page-script bundles. Reads only the already loaded text document.
+pub const MARKDOWN_DOCUMENT: &str = include_str!("markdown.js");
 const OBSERVER: &str = include_str!("reading.js");
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

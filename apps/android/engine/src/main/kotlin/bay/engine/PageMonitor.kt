@@ -3,6 +3,7 @@ package bay.engine
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import bay.core.networkSignIn
 import bay.core.RendererAction
 import bay.core.RendererRecovery
 import bay.core.RendererStep
@@ -195,6 +196,10 @@ internal class PageMonitor(
     players.clear()
     committed = retryId == navigation.navigationId && !navigation.isErrorPage
     emit(EngineEvent.DocumentChanged)
+    if (!navigation.isErrorPage && navigation.httpStatusCode() == 511 && !navigation.isPost) {
+      val url = navigation.url.spec
+      if (networkSignIn(url, "HTTP_511", false)) emit(EngineEvent.Failure(url, "HTTP_511", "HTTP 511"))
+    }
   }
 
   override fun didFirstVisuallyNonEmptyPaint() {

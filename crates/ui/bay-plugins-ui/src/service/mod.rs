@@ -15,6 +15,7 @@ use ui::{shortcut, shortcut_names};
 pub use viewport::page_event;
 pub mod recovery;
 mod run;
+pub mod search;
 use crate::{panel, toolbar};
 pub use run::run_in_plugin;
 use std::cell::RefCell;
@@ -83,7 +84,7 @@ pub struct Entry {
 
 struct Running {
     portable: Option<portable::Instance>,
-    manifest: Manifest,
+    package: bay_plugins::files::Package,
     generation: u64,
     ready: bool,
     waiting: Vec<oneshot::Sender<bool>>,
@@ -111,6 +112,7 @@ struct Model {
     toolbar: BTreeMap<String, Value>,
     views: BTreeMap<String, Vec<Value>>,
     running: BTreeMap<String, Running>,
+    action_revision: u64,
     generation: u64,
     halted: bool,
     deleting: BTreeSet<String>,
@@ -211,6 +213,7 @@ fn stop_one(id: &str, status: Status, error: Option<&str>) {
     }
     let live = MODEL.with_borrow_mut(|m| {
         let live = m.running.remove(id);
+        m.action_revision += 1;
         let mine = format!("{id}/");
         m.toolbar.retain(|k, _| !k.starts_with(&mine));
         m.views.retain(|k, _| !k.starts_with(&mine));
@@ -300,7 +303,10 @@ fn start_one(manifest: Manifest, cx: &mut App) {
             id.clone(),
             Running {
                 portable: None,
-                manifest,
+                package: bay_plugins::files::Package {
+                    manifest,
+                    digest: package.digest.clone(),
+                },
                 generation: m.generation,
                 ready: false,
                 waiting: Vec::new(),
@@ -395,7 +401,9 @@ pub fn reload(cx: &mut App) {
             (
                 m.saved.enabled.get(&manifest.id) == Some(&true),
                 m.halted,
-                m.running.get(&manifest.id).map(|p| p.manifest == manifest),
+                m.running
+                    .get(&manifest.id)
+                    .map(|p| p.package.manifest == manifest),
             )
         });
         if removing(&manifest.id) {
@@ -513,6 +521,7 @@ fn on_message(id: &str, message: Message, cx: &mut App) {
             let waiting = MODEL.with_borrow_mut(|m| {
                 let live = m.running.get_mut(id).filter(|p| !p.ready)?;
                 live.ready = true;
+                m.action_revision += 1;
                 let waiting = std::mem::take(&mut live.waiting);
                 set_entry(m, id, Some(Status::Running), None);
                 Some(waiting)
@@ -541,7 +550,7 @@ fn on_message(id: &str, message: Message, cx: &mut App) {
             let Some((manifest, generation)) = MODEL.with_borrow(|m| {
                 m.running
                     .get(id)
-                    .map(|p| (p.manifest.clone(), p.generation))
+                    .map(|p| (p.package.manifest.clone(), p.generation))
             }) else {
                 return;
             };
@@ -639,7 +648,7 @@ fn settings_changed(id: &str, cx: &mut App) {
         m.running
             .get(id)
             .filter(|p| p.ready)
-            .map(|p| (p.manifest.clone(), p.generation))
+            .map(|p| (p.package.manifest.clone(), p.generation))
     });
     if let Some((manifest, generation)) = live {
         let id = id.to_owned();
@@ -958,12 +967,19 @@ pub fn run_command(
     } else {
         Value::Null
     };
+    let Some(generation) = MODEL.with_borrow(|m| m.running.get(plugin).map(|p| p.generation))
+    else {
+        return;
+    };
     let (plugin, command) = (plugin.to_owned(), command.to_owned());
     let mut args = json!({ "source": from.name(), "tab": tab });
     if manifest.manifest_version == 2 {
         args["windowId"] = json!(window_id);
     }
     cx.spawn(async move |cx| {
+        if !current(&plugin, generation) {
+            return;
+        }
         if let Err(error) =
             run_in_plugin(&plugin, "command", &command, args, RUN_MS, true, cx).await
         {

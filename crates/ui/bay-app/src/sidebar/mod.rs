@@ -15,6 +15,7 @@ pub(crate) mod new_menu;
 mod overflow;
 mod overview;
 mod pager;
+mod portable;
 mod row_motion;
 pub(crate) mod rows;
 pub mod site_preview;

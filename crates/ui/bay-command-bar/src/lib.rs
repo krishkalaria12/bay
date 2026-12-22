@@ -11,7 +11,7 @@ use bay_core::input::site_search::{SearchScope, find_scope_with_host, scoped_sea
 use bay_core::input::suggest::{SuggestEngine, SuggestOptions, Suggestion};
 use bay_core::input::url::resolve_input;
 use bay_platform::net;
-use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
+use bay_runtime::bar_actions::{BarAction, addons, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
     ACTION, CommandBarSource, Disposition, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row,
     fill_text, forgettable, page_address, row_markdown_link, row_url, same_destination,
@@ -81,7 +81,8 @@ pub trait CommandBarHost: AppHost {
         request: (String, u64, String),
         cx: &mut App,
     ) -> gpui::Task<Vec<Suggestion>>;
-    fn plugin_actions(&self, has_page: bool) -> Vec<BarAction>;
+    fn addon_revision(&self, window: &str, cx: &App) -> addons::Revision;
+    fn addon_actions(&self, window: &str, cx: &App) -> Vec<BarAction>;
     fn run_action(&self, window: &str, id: &str, cx: &mut App);
 }
 
@@ -184,6 +185,8 @@ pub struct CommandBar {
     synced_tabs: Vec<bay_core::sync::tab_search::SyncedTabMatch>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
+    /// Reuse the page's contributions while typing.
+    addons: Option<addons::Revision>,
     available_actions: Vec<BarAction>,
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
@@ -256,6 +259,7 @@ impl CommandBar {
             sync_revision: 0,
             synced_tabs: Vec::new(),
             actions: Vec::new(),
+            addons: None,
             available_actions: Vec::new(),
             completion: String::new(),
             selected: None,
@@ -299,6 +303,7 @@ impl CommandBar {
                 bay_widgets::clock::now(),
             );
             self.session = None;
+            self.addons = None;
             self.sync_requests(cx);
             if closing {
                 cx.notify();
@@ -335,6 +340,7 @@ impl CommandBar {
             }
             return;
         }
+        self.addons = None;
         self.height = BarHeight::default();
         self.session.clone_from(&panel.session_id);
         self.new_tab = panel.mode.as_deref() == Some("newTab");
@@ -592,19 +598,31 @@ impl CommandBar {
                     .active_tab_id(&self.window_id, None)
                     .and_then(|id| b.tabs.get(&id))
                     .map_or("", |tab| tab.url.as_str());
-                let mut actions = bar_actions(
+                self.available_actions = bar_actions(
                     b,
                     &self.window_id,
                     bay_library::boosts::available(url),
                     |id| self.host.runs(id),
                 );
-                actions.extend(self.host.plugin_actions(!url.is_empty()));
-                self.available_actions = actions;
+                self.addons = None;
                 let source = std::rc::Rc::new(suggestion_source(b, &self.window_id));
                 self.source = Some((current_revision, source.clone()));
                 source
             }
         };
+        let revision = query
+            .chars()
+            .nth(1)
+            .map(|_| self.host.addon_revision(&self.window_id, cx));
+        if self.addons != revision {
+            self.available_actions
+                .retain(|row| !addons::is_addon(&row.id));
+            if revision.is_some() {
+                self.available_actions
+                    .extend(self.host.addon_actions(&self.window_id, cx));
+            }
+            self.addons = revision;
+        }
         let actions = &self.available_actions;
         let (lead, after) = shown_actions(&query, actions);
         let exact_command = lead.is_some()
@@ -1108,12 +1126,24 @@ impl CommandBar {
     /// Runs a command in the bar's window, the bar closed (runBarAction).
     fn run_action(&mut self, id: &str, cx: &mut Context<Self>) {
         let (w, id) = (self.window_id.clone(), id.to_owned());
+        let origin = self.addons.as_ref().and_then(|revision| {
+            self.available_actions
+                .iter()
+                .any(|row| row.id == id)
+                .then(|| revision.clone())
+        });
         self.host.edit(cx, |b| {
             b.close_panel(&w);
             b.set_focused_window(&w);
         });
         let host = self.host.clone();
-        cx.defer(move |cx| host.run_action(&w, &id, cx));
+        cx.defer(move |cx| {
+            if !addons::is_addon(&id)
+                || origin.is_some_and(|revision| revision.allows(&id, &host.addon_revision(&w, cx)))
+            {
+                host.run_action(&w, &id, cx);
+            }
+        });
     }
 
     // MARK: Opening
@@ -1834,6 +1864,16 @@ impl Focusable for CommandBar {
 
 impl Render for CommandBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Extension and plugin changes refresh windows independently of the browser store.
+        if let Some(revision) = &self.addons
+            && self.edited
+            && self.scope.is_none()
+            && !self.search_tabs
+            && self.typed.trim().chars().nth(1).is_some()
+            && *revision != self.host.addon_revision(&self.window_id, cx)
+        {
+            self.refresh(cx);
+        }
         let mut theme = bay_pages::page_theme(self.host.store(cx), &self.window_id, window);
         if !cfg!(target_os = "macos") || !theme.glass {
             view::opaque_theme(&mut theme);

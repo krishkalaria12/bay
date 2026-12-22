@@ -432,6 +432,7 @@ impl RowContext {
                 let badge = self.badges.value(id, crate::motion::now()) as f32;
                 let selected_tile = (selected && !self.hints.contains_key(id)).then(|| {
                     let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
+                    if super::tab_icon::pull_request(&tab).is_some() { return None; }
                     let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
                     let image = tab.custom_icon.is_none().then(|| page_icon(&self.shell, &tab.space_id, &tab.url, tab.favicon.as_deref(), theme.dark, cx)).flatten();
                     super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme, glass)
@@ -1658,6 +1659,17 @@ pub fn click_tab(
         }) {
             crate::diagnostics::hit("shared_favorites_opened");
         }
+        if b.windows.get(&w).is_some_and(|win| !win.incognito)
+            && b.tabs
+                .get(&t)
+                .and_then(super::tab_icon::pull_request)
+                .is_some()
+        {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"pr_status_selected"}),
+            );
+        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });
@@ -1733,17 +1745,22 @@ pub(crate) fn tab_favicon(
     custom: bool,
     cx: &mut App,
 ) -> AnyElement {
-    let (space, url, favicon, custom) = match shell.read(cx).store.tabs.get(tab_id) {
+    let (space, url, favicon, custom, status) = match shell.read(cx).store.tabs.get(tab_id) {
         Some(t) => (
             t.space_id.clone(),
             t.url.clone(),
             t.favicon.clone(),
             custom.then(|| t.custom_icon.clone()).flatten(),
+            super::tab_icon::pull_request(t),
         ),
         None => return div().size(px(size)).into_any_element(),
     };
-    let image = page_icon(shell, &space, &url, favicon.as_deref(), theme.dark, cx);
-    let el = icon_for(custom.as_deref(), image, &url, size, theme);
+    let el = if let Some(status) = status {
+        super::tab_icon::pull_request_icon(status, size, theme.dark)
+    } else {
+        let image = page_icon(shell, &space, &url, favicon.as_deref(), theme.dark, cx);
+        icon_for(custom.as_deref(), image, &url, size, theme)
+    };
     let shell = shell.read(cx);
     let dim = shell.lifecycle.discarded.contains(tab_id);
     let mark = crate::page_engines::view::mark(shell, theme, tab_id, size);

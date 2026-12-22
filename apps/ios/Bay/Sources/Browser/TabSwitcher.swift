@@ -135,6 +135,9 @@ struct TabSwitcher: View {
             if let space { header(space).disabled(browser.tabSelection != nil) }
             if !essentials.isEmpty { essentialTiles(essentials, width: essentialWidth).disabled(browser.tabSelection != nil) }
             if hasPinned { pinnedRows(rows).disabled(browser.tabSelection != nil) }
+            if browser.tabSelection == nil, browser.activeTab?.private == false {
+              FeedFolders(browser: browser, space: app.activeSpaceId).id(app.activeSpaceId)
+            }
             if !tabs.isEmpty || (essentials.isEmpty && rows.isEmpty) || draggingPin != nil {
               if !hasPinned, cardDrag.source != nil {
                 BayText(strings.t("tabGroup.drop"), variant: .footnote, weight: .medium)
@@ -164,6 +167,7 @@ struct TabSwitcher: View {
         .onAppear { viewportHeight = geometry.size.height }
         .onChange(of: geometry.size.height) { viewportHeight = $0 }
         .onPreferenceChange(PinFrames.self) { pinFrames = $0 }
+        .overlay { PairDropEdges(drag: cardDrag, browser: browser) }
         .onPreferenceChange(TabTargetFrames.self) { cardDrag.frames = $0 }
         .onPreferenceChange(FolderFrames.self) { folderFrames = $0 }
         // Opened from a page, on that page's card, so the page has its card to shrink into.
@@ -279,17 +283,23 @@ struct TabSwitcher: View {
 
   private func gridAnchor(_ id: String) -> String {
     if let group = browser.group(for: id), group.collapsed { return "stack-" + group.id }
+    if let pair = browser.activePair, pair.contains(id), browser.tabSelection == nil,
+       [pair.leftId, pair.rightId].allSatisfy({ member in
+         browser.group(for: member) == nil && browser.switcherTabs.contains { $0.id == member }
+       }) { return "pair-" + pair.leftId }
     return browser.restoredCards[id]?.uuidString ?? id
   }
 
   private func tabGrid(_ tabs: [BrowserTab], width: CGFloat, height: CGFloat) -> some View {
-    let items = TabGridItem.items(tabs, groups: app.tabGroups)
+    let items = TabGridItem.items(tabs, groups: app.tabGroups, pairs: browser.tabSelection == nil ? app.tabPairs : [])
     return LazyVGrid(
       columns: Array(repeating: GridItem(.fixed(width), spacing: Self.gap), count: Self.columns),
       alignment: .leading, spacing: Space.lg
     ) {
       ForEach(items) { item in
-        if let tab = item.tab {
+        if let pair = item.pair {
+          PairCard(browser: browser, pair: pair, width: width, height: height).id(item.id)
+        } else if let tab = item.tab {
           let restored = browser.restoredCards[tab.id]
           let revealLast = !reduceMotion && tab.id == tabs.last?.id && restored != nil
           let waiting = revealLast && revealedCards != nil && revealedCards?[tab.id] != restored

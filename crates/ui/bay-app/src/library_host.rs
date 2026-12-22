@@ -86,6 +86,15 @@ impl BoostPages for Shell {
         }
     }
 
+    fn record_element_edit(&self, layout: bool) {
+        let action = if layout {
+            "element_layout"
+        } else {
+            "element_hidden"
+        };
+        crate::telemetry::record("browser_action", serde_json::json!({"action":action}));
+    }
+
     fn evaluate_picker(&self, tab: &str, script: &str) {
         self.evaluate_in(tab, script, |_| {});
     }

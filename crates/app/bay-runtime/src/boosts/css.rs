@@ -184,11 +184,8 @@ pub fn color_css(c: &BoostColor) -> String {
 }
 
 pub fn user_css(b: &Boost) -> String {
-    let mut parts: Vec<String> = b
-        .zaps
-        .iter()
-        .map(|s| format!(":is({s}):not([data-bay-unzap]) {{ display: none !important; }}"))
-        .collect();
+    // Zaps are applied only after the live DOM matcher has verified identity.
+    let mut parts = Vec::new();
     if !b.focus.is_empty() {
         let f = format!(":is({})", b.focus.join(", "));
         parts.extend([

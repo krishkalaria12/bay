@@ -109,6 +109,61 @@ fn is_local_host(host: &str) -> bool {
         || LOCAL_SUFFIX.is_match(host)
 }
 
+/// Only the explicit web translation action may navigate here. Never forward credentials,
+/// fragments, private tabs, local addresses or an already translated page.
+#[uniffi::export]
+pub fn translation_fallback(url: &str, target: &str, privately: bool) -> Option<String> {
+    let mut page = url::Url::parse(url).ok()?;
+    let host = page.domain()?.trim_end_matches('.');
+    if privately
+        || !matches!(page.scheme(), "http" | "https")
+        || !page.username().is_empty()
+        || page.password().is_some()
+        || !host.contains('.')
+        || is_local_host(host)
+        || host.ends_with(".onion")
+        || host.ends_with(".translate.goog")
+        || host == "translate.google.com"
+        || target.is_empty()
+    {
+        return None;
+    }
+    page.set_fragment(None);
+    let mut service = url::Url::parse("https://translate.google.com/translate").ok()?;
+    service
+        .query_pairs_mut()
+        .append_pair("sl", "auto")
+        .append_pair("tl", target)
+        .append_pair("u", page.as_str());
+    Some(service.into())
+}
+
+#[test]
+fn translation_fallback_only_for_public_web_pages() {
+    let page = "https://example.com/news?a=1&b=%2F";
+    let link = translation_fallback(&format!("{page}#secret"), "fr", false).unwrap();
+    let result = url::Url::parse(&link).unwrap();
+    let query = result
+        .query_pairs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(query["sl"], "auto");
+    assert_eq!(query["tl"], "fr");
+    assert_eq!(query["u"], page);
+    assert!(translation_fallback(page, "fr", true).is_none());
+    for url in [
+        "file:///secret",
+        "https://name:pass@example.com",
+        "http://localhost:8000",
+        "https://127.0.0.1",
+        "https://intranet",
+        "http://router.local.",
+        "https://example-com.translate.goog/",
+        "https://translate.google.com/translate",
+    ] {
+        assert!(translation_fallback(url, "fr", false).is_none(), "{url}");
+    }
+}
+
 /// JavaScript's `\s`: Unicode white space and the byte-order mark.
 fn has_space(text: &str) -> bool {
     text.chars().any(|c| c.is_whitespace() || c == '\u{feff}')

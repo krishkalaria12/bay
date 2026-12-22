@@ -1,7 +1,7 @@
 //! Browser commands, plugins and engine state used by the palette.
 use crate::host::ShellHost;
 use bay_command_bar::{CommandBarHost, RowKind};
-use bay_runtime::bar_actions::BarAction;
+use bay_runtime::bar_actions::{BarAction, addons};
 use gpui::App;
 
 impl CommandBarHost for ShellHost {
@@ -172,29 +172,48 @@ impl CommandBarHost for ShellHost {
         cx.spawn(async move |cx| crate::plugins::suggest(&provider, generation, &input, cx).await)
     }
 
-    fn plugin_actions(&self, has_page: bool) -> Vec<BarAction> {
-        crate::plugins::bar_commands(has_page)
-            .into_iter()
-            .map(|(id, title, icon, keywords)| BarAction {
-                id,
-                title,
-                icon,
-                hint: None,
-                keywords,
-            })
-            .collect()
+    fn addon_revision(&self, window: &str, cx: &App) -> addons::Revision {
+        let shell = self.0.read(cx);
+        addons::Revision {
+            target: bay_runtime::extensions::ActionContext::capture(&shell.store, window, |tab| {
+                shell.live(tab).map(|live| live.document_stamp())
+            }),
+            focused: shell.store.ui.focused_window_id.as_deref() == Some(window),
+            extensions: crate::extensions::search::revision(cx),
+            plugins: crate::plugins::search::revision(),
+        }
+    }
+
+    fn addon_actions(&self, window: &str, cx: &App) -> Vec<BarAction> {
+        let mut rows = crate::extensions::search::actions(window, cx);
+        rows.extend(crate::plugins::search::actions(
+            &self.0.read(cx).store,
+            window,
+        ));
+        rows
     }
 
     fn run_action(&self, window: &str, id: &str, cx: &mut App) {
-        if id.starts_with("plugin:") {
-            let tab = self.0.read(cx).store.active_tab_id(window, None);
-            crate::plugins::run_choice(
-                window,
-                id,
-                crate::plugins::Source::CommandBar,
-                tab.as_deref(),
-                cx,
-            );
+        let launched = if let Some(extension) = id.strip_prefix(addons::EXTENSION) {
+            Some(crate::extensions::search::press(window, extension, cx))
+        } else if addons::is_addon(id) {
+            Some(crate::plugins::search::press(window, id, cx))
+        } else {
+            None
+        };
+        if let Some(launched) = launched {
+            if launched
+                && self.0.read(cx).store.windows.get(window).is_some_and(|w| {
+                    !w.incognito
+                        && w.private_context.is_none()
+                        && !bay_state::store::is_incognito_space(&w.space_id)
+                })
+            {
+                crate::telemetry::record(
+                    "browser_action",
+                    serde_json::json!({"action":"addon_search_invoked"}),
+                );
+            }
             return;
         }
         self.0.update(cx, |shell, cx| {

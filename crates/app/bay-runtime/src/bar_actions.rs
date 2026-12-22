@@ -1,6 +1,8 @@
 //! The command bar's actions (commandBar/commandBarActions.ts barActions, core/fuzzy.ts matchActions): the commands it
 //! offers for what's typed, each shown when the window's tab allows it, and the spaces to switch to.
 
+pub mod addons;
+
 use std::collections::HashMap;
 
 use bay_state::Browser;

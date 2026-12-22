@@ -2,7 +2,7 @@
 // "boost": state.ts › onBoostMessage), as Capture's is (capture/captureScript.ts). The element under the pointer is
 // outlined; a click picks it.
 //   zap:   a card offers "Zap This", "Zap Related" (move along it to take in more like it, as Arc's and Zen's) and
-//          Cancel; each zap goes to the app, which hides it through the Boost's sheet. A bar says how to stop.
+//          Cancel; each zap goes to the app for checked restoration. A bar says how to stop.
 //   focus: the click keeps that element alone (Zen's Focus) and the picker leaves.
 //   pick:  the selector for the code editor ("Insert Selector", or related), then the picker leaves.
 // Its elements are in a closed shadow root the page's CSS and scripts can't reach; while it's on, presses go to it,
@@ -10,15 +10,17 @@
 //
 // The selector builder (selectorFor) is Zen Browser's (src/zen/boosts/ZenSelectorComponent.sys.mjs › getSelectionPath),
 // under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/.
-export type PickerMode = "zap" | "focus" | "pick";
+import { ELEMENT_RULES } from "../../../../packages/mobile-pagescripts/src/elementRules.ts";
+
+export type PickerMode = "zap" | "layout" | "focus" | "pick";
 
 export function pickerScript(mode: PickerMode | null, pickerId: string | null = null): string {
-  return `const MODE = ${mode ? JSON.stringify(mode) : "null"};\nconst PICKER_ID = ${JSON.stringify(pickerId)};\n${SELECTOR_FOR}\n${PICKER}`;
+  return `const MODE = ${mode ? JSON.stringify(mode) : "null"};\nconst PICKER_ID = ${JSON.stringify(pickerId)};\n${ELEMENT_RULES}\n${SELECTOR_FOR}\n${PICKER}`;
 }
 
-/** Shows the elements a zap hides, outlined, while its row in the editor is hovered; null selector stops. */
-export function previewScript(selector: string | null): string {
-  return `const SELECTOR = ${JSON.stringify(selector)};\n${PREVIEW}`;
+/** Preview one saved rule until cancelled or restored. */
+export function previewScript(selector: string | null, pickerId: string): string {
+  return `const SELECTOR = ${JSON.stringify(selector)};\nconst PICKER_ID = ${JSON.stringify(pickerId)};\n${PREVIEW}`;
 }
 
 /** How many elements each selector matches now: answers a JSON array of numbers (0 for one that doesn't parse). */
@@ -147,6 +149,7 @@ const PICKER = String.raw`
 const KEY = Symbol.for("bay.boostPicker");
 const installed = document[KEY];
 if (typeof installed === "function") installed();
+elements.close();
 if (!MODE || !document.documentElement) {
   post("result", "true");
   return;
@@ -193,6 +196,25 @@ $(".done").textContent = MODE === "zap" ? "Done" : "Cancel";
 $(".hint").innerHTML =
   MODE === "zap" ? "<b>Click</b> what to zap" : MODE === "focus" ? "<b>Click</b> what to keep: the rest is hidden" : "<b>Click</b> an element for its selector";
 
+if (MODE === "layout") {
+  $(".hint").textContent = "Choose an element, then drag the handles or adjust by 1 px";
+  thisButton.textContent = "Save layout";
+  relatedButton.style.display = "none";
+  const controls = document.createElement("div");
+  controls.className = "row";
+  for (const [key, label] of [["x","X"],["y","Y"],["width","W"],["height","H"]]) {
+    for (const delta of [-1,1]) {
+      const button = document.createElement("button");
+      button.style.padding = "0 7px";
+      button.textContent = label + (delta === 1 ? "+" : "−");
+      button.setAttribute("aria-label", key + (delta === 1 ? " plus" : " minus") + " one pixel");
+      button.onclick = () => elements.step(key, delta);
+      controls.append(button);
+    }
+  }
+  path.after(controls);
+}
+
 let pointed = null;
 let chosen = null;
 let related = 0;
@@ -230,17 +252,19 @@ const drawHover = () => {
 const drawChosen = () => {
   lits.textContent = "";
   if (!chosen) return;
-  const { sel, nodes } = selection();
-  for (const node of nodes.slice(0, 100)) {
-    const box = document.createElement("div");
-    box.className = "lit";
-    place(box, node.getBoundingClientRect(), 3);
-    lits.append(box);
+  if (MODE !== "layout") {
+    const { sel, nodes } = selection();
+    for (const node of nodes.slice(0, 100)) {
+      const box = document.createElement("div");
+      box.className = "lit";
+      place(box, node.getBoundingClientRect(), 3);
+      lits.append(box);
+    }
+    path.innerHTML = "";
+    const n = document.createElement("b");
+    n.textContent = "[" + nodes.length + "] ";
+    path.append(n, document.createTextNode(sel || ""));
   }
-  path.innerHTML = "";
-  const n = document.createElement("b");
-  n.textContent = "[" + nodes.length + "] ";
-  path.append(n, document.createTextNode(sel || ""));
   // Under the element, centred, kept on the screen.
   const r = chosen.getBoundingClientRect();
   const w = card.offsetWidth, h = card.offsetHeight;
@@ -248,7 +272,19 @@ const drawChosen = () => {
   card.style.top = Math.max(10, Math.min(innerHeight - h - 70, r.bottom + 10)) + "px";
 };
 const choose = (el) => {
+  elements.close();
   chosen = el;
+  if (MODE === "layout" && el) {
+    const update = (layout, fits) => {
+      path.textContent = fits ? "X " + layout.x + "   Y " + layout.y + "   " + layout.width + " × " + layout.height + " px · " + layout.viewport
+        : "Paused — target changed or outside viewport";
+      thisButton.disabled = !fits;
+    };
+    if (!elements.begin(el, selectorFor(el,0), shadow, update, ["Move","Resize"])) {
+      path.textContent = "Choose a unique, identifiable element";
+      thisButton.disabled = true;
+    }
+  }
   related = 0;
   relatedFill.style.width = "0";
   card.classList.toggle("on", !!el);
@@ -266,10 +302,21 @@ const cancelFade = (node) => {
 const take = () => {
   const { sel, nodes } = selection();
   if (!sel) return;
-  // Commit before Done, Escape, or another picker can stop this one.
-  send({ type: "select", mode: MODE, selector: sel });
+  let rules;
   if (MODE === "zap") {
-    // A quick fade before the Boost's sheet hides them (Zen's dissolve, briefly).
+    // Related is a batch of exact picks, never a wildcard for future content.
+    if (nodes.length > 100) { path.textContent = "Choose fewer than 101 elements"; return; }
+    rules = nodes.map(node => elements.capture(node, selectorFor(node, 0)));
+  } else if (MODE === "layout") {
+    rules = [elements.save()];
+  }
+  if (rules?.some(rule => !rule)) {
+    path.textContent = "Paused — choose a unique element that fits";
+    return;
+  }
+  send({ type: "select", mode: MODE, selector: sel, rules });
+  if (MODE === "zap") {
+    // A quick fade before the matcher hides them (Zen's dissolve, briefly).
     for (const node of nodes.slice(0, 50)) {
       cancelFade(node);
       const animation = node.animate([{ opacity: 0 }], { duration: 140, easing: "ease-out", fill: "forwards" });
@@ -364,6 +411,7 @@ listen("resize", redraw, { passive: true });
 listen("pagehide", () => uninstall(), {});
 
 const uninstall = () => {
+  elements.close();
   for (const node of fades.keys()) cancelFade(node);
   for (const [type, fn, options] of listeners) removeEventListener(type, fn, options);
   listeners.length = 0;
@@ -375,36 +423,6 @@ document.documentElement.append(host);
 post("result", "true");`;
 
 const PREVIEW = String.raw`
-const KEY = Symbol.for("bay.boostPreview");
-const previous = document[KEY];
-if (typeof previous === "function") previous();
-if (!SELECTOR || !document.documentElement) {
-  post("result", "true");
-  return;
-}
-let nodes = [];
-try {
-  nodes = Array.from(document.querySelectorAll(SELECTOR)).slice(0, 200);
-} catch (e) {}
-for (const node of nodes) node.setAttribute("data-bay-unzap", "");
-const host = document.createElement("bay-boost-preview");
-host.style.cssText = "all: initial; position: fixed; inset: 0; z-index: 2147483646; display: block; pointer-events: none;";
-const shadow = host.attachShadow({ mode: "closed" });
-document.documentElement.append(host);
-// Once the shown elements have their boxes.
-requestAnimationFrame(() => {
-  for (const node of nodes.slice(0, 100)) {
-    const r = node.getBoundingClientRect();
-    const box = document.createElement("div");
-    box.style.cssText = "position: fixed; border-radius: 5px; outline: 2px dashed #FF5F57; background: #FF5F5726; left: " + (r.left - 3) + "px; top: " + (r.top - 3) + "px; width: " + (r.width + 6) + "px; height: " + (r.height + 6) + "px;";
-    shadow.append(box);
-  }
-  if (nodes[0]) nodes[0].scrollIntoView({ block: "nearest", behavior: "smooth" });
-});
-const stop = () => {
-  for (const node of nodes) node.removeAttribute("data-bay-unzap");
-  host.remove();
-  if (document[KEY] === stop) delete document[KEY];
-};
-Object.defineProperty(document, KEY, { value: stop, configurable: true });
+const shown = window[Symbol.for("bay.elements")]?.inspect(SELECTOR) || false;
+if (SELECTOR) post("boost", JSON.stringify({type:"preview", pickerId:PICKER_ID, shown}));
 post("result", "true");`;

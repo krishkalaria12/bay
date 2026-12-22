@@ -330,7 +330,12 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
     let site =
         bay_live::sources::source_info(folder.sources.first().map_or("github", String::as_str))
             .site;
+    let feed = folder.kind == bay_live::FolderKind::Feed;
+    let paused = folder.feed_paused();
     let icon = folder.icon.clone().or_else(|| {
+        if feed {
+            return Some("symbol:dot.radiowaves.left.and.right".into());
+        }
         (folder.sources.len() > 1 && folder.kind == bay_live::FolderKind::Documents)
             .then(|| "symbol:doc.text".to_owned())
     });
@@ -354,7 +359,7 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
         .hover(|d| d.bg(color(&theme.toolbar_hover)))
         .tooltip(bay_widgets::tooltip(tip.clone()))
         .child(
-            Icon::new("arrow.clockwise")
+            Icon::new(if paused { "play" } else { "arrow.clockwise" })
                 .size(10.)
                 .weight(600)
                 .color(color(&theme.text_secondary)),
@@ -362,7 +367,13 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            super::refresh_folder(&refresh_folder, cx);
+            if paused {
+                super::feeds::pause(&refresh_folder, false, cx);
+            } else if feed {
+                super::feeds::refresh(&refresh_folder, true, cx);
+            } else {
+                super::refresh_folder(&refresh_folder, cx);
+            }
         });
     let trailing: AnyElement = if updating {
         div()
@@ -420,12 +431,16 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
             .key_context("RenameField")
             .child(field.clone())
             .into_any_element(),
-        None => label(folder.name.clone())
-            .ml(px(5.))
-            .text_size(px(13.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.title)
-            .into_any_element(),
+        None => label(if paused {
+            format!("{} · Paused", folder.name)
+        } else {
+            folder.name.clone()
+        })
+        .ml(px(5.))
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(t.title)
+        .into_any_element(),
     };
     div()
         .id(SharedString::from(format!("live-header:{folder_id}")))
@@ -468,6 +483,9 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
+                        if feed {
+                            return;
+                        }
                         settings_host.open_settings(Some("liveFolders"), None, cx);
                     }),
             )
@@ -880,7 +898,10 @@ fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
             || (s.state == FolderState::Updating && s.last_fetch.is_none())
     });
     let error = status.and_then(|s| s.error);
-    let (text, symbol) = if loading {
+    let feed = kind == Some(bay_live::FolderKind::Feed);
+    let (text, symbol) = if feed && read(|s| s.folders[folder_id].feed_paused()) {
+        ("Refresh paused".to_owned(), None)
+    } else if loading {
         ("Loading…".to_owned(), Some("arrow.triangle.2.circlepath"))
     } else if let Some(error) = &error {
         (
@@ -890,13 +911,21 @@ fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
     } else if kind == Some(bay_live::FolderKind::PullRequests) {
         ("No open pull requests".to_owned(), None)
     } else {
-        ("No recent documents".to_owned(), None)
+        (
+            if feed {
+                "No feed entries"
+            } else {
+                "No recent documents"
+            }
+            .to_owned(),
+            None,
+        )
     };
     let host = ctx.host.clone();
     small_row(format!("live-note:{folder_id}"), theme)
         .pr(px(6.))
         .gap(px(6.))
-        .when(error.is_some(), |d| {
+        .when(error.is_some() && !feed, |d| {
             d.hover(|d| d.bg(color(&theme.row_hover)))
                 .on_click(move |_, _, cx| host.open_settings(Some("liveFolders"), None, cx))
         })

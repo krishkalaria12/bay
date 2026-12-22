@@ -10,6 +10,10 @@ description = "Live folders: the sources and what their answers mean, the accoun
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures = "0.3"
 getrandom = "0.4"
+roxmltree = "0.21"
+sha2.workspace = true
+hex.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
