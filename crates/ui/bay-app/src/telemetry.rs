@@ -8,9 +8,14 @@ use bay_runtime::telemetry::{
     self as runtime, Client, DAILY_DOC, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids,
     keys,
 };
+use bay_widgets::ui::GlassState;
 use gpui::App;
 use serde_json::{Value, json};
-use std::{cell::RefCell, path::PathBuf, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    time::Instant,
+};
 
 struct Launch {
     period: Option<runtime::Consent>,
@@ -43,6 +48,20 @@ struct Telemetry {
 
 thread_local! {
     static CLIENT:RefCell<Option<Telemetry>>=const {RefCell::new(None)};
+    /// Whether the system has Liquid Glass, once a window has said.
+    static GLASS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+pub fn glass_supported(supported: bool) {
+    GLASS.set(Some(supported));
+}
+
+/// Which material is in use, and why if it isn't the chosen one.
+fn glass_state(b: &bay_state::Browser, supported: bool) -> GlassState {
+    let chosen = b.settings.str("windowMaterial") == Some("glass");
+    let accessibility =
+        crate::platform::a11y::increase_contrast() || bay_widgets::ui::reduce_transparency();
+    GlassState::new(chosen, supported, accessibility)
 }
 
 fn now() -> f64 {
@@ -154,8 +173,16 @@ impl Telemetry {
             }
         }
         let today = ids::day(now());
-        if self.client.saved.settings_day.as_ref() != Some(&today) {
-            self.record("settings_snapshot",json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2]}));
+        let glass = GLASS.get();
+        // A window that's still opening will say whether there's glass.
+        if self.client.saved.settings_day.as_ref() != Some(&today)
+            && (glass.is_some() || b.windows.is_empty())
+        {
+            self.record(
+                "settings_snapshot",
+                json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2],
+                "setting_glass":glass_state(b, glass.unwrap_or(false)).name()}),
+            );
             self.client.saved.settings_day = Some(today);
         }
     }

@@ -217,11 +217,12 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs.",
+      "line": "Daily counts of spaces, windows and tabs, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
-        "setting_tabs": "number"
+        "setting_tabs": "number",
+        "setting_glass": ["solid", "glass", "unsupported", "accessibility"]
       }
     },
     "settings_section_opened": {

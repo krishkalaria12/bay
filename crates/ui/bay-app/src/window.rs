@@ -1133,6 +1133,7 @@ impl Render for BrowserWindow {
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
+        crate::telemetry::glass_supported(window.liquid_glass_available());
         if theme.glass != self.see_through {
             self.see_through = theme.glass;
             window.set_background_appearance(if theme.glass {
