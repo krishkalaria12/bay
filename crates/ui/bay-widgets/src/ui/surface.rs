@@ -89,7 +89,8 @@ impl Surface {
         }
     }
 
-    /// How far it's open, from 0 to 1 (`surface_presence`). It fades as one, and glass stays glass.
+    /// How far it's open, from 0 to 1 (`surface_presence`). It and all that's on it fade as one
+    /// picture, and glass stays glass.
     pub fn shown(mut self, shown: f32) -> Self {
         self.shown = shown;
         self
@@ -154,7 +155,7 @@ impl RenderOnce for Surface {
             .id(self.id)
             .occlude()
             .relative()
-            .opacity(self.shown.clamp(0., 1.))
+            .group_opacity(self.shown)
             .child(
                 canvas(
                     |_, _, _| {},
