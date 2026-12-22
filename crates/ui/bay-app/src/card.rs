@@ -187,7 +187,6 @@ pub fn render(
         .relative()
         .size_full()
         .on_drag_move::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::moved))
-        .on_drop::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::released))
         .on_drag_move::<DividerDrag>(cx.listener(
             |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
