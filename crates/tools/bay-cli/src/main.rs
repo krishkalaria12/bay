@@ -14,6 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
 use bay_cli::browser::Session;
 use bay_cli::call_cli::{self, CallArgs, MethodsArgs};
+use bay_cli::config_cli::{self, ConfigArgs, ThemeArgs};
 use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
 use bay_cli::hooks::{self, HookEvent, HookOptions, WatchOutcome, hook_filter, watch_hooks};
@@ -22,6 +23,10 @@ use bay_cli::output::{complain, fail, say};
 use bay_cli::scripts_cli;
 use bay_cli::skills;
 use bay_cli::version::VERSION;
+use bay_cli::workspace_cli::{
+    self, ApplyArgs, BookmarksArgs, CommandsArgs, DownloadsArgs, GroupsArgs, HistoryArgs, RunArgs,
+    SpacesArgs, TabsArgs, WindowsArgs,
+};
 
 const DESCRIPTION: &str = "Control a running Bay from the terminal.";
 
@@ -87,6 +92,30 @@ enum Command {
     /// list every method Bay offers over its native control socket
     #[command(long_about = call_cli::METHODS_DESCRIPTION)]
     Methods(MethodsArgs),
+    /// list and control Bay tabs, pins, sleep, mute, and tidy
+    Tabs(TabsArgs),
+    /// list and manage Bay tab groups
+    Groups(GroupsArgs),
+    /// list and manage Bay spaces and profiles
+    Spaces(SpacesArgs),
+    /// list and manage Bay windows and Little Bay
+    Windows(WindowsArgs),
+    /// atomically apply up to 500 workspace operations with $0/$1 backreferences
+    Apply(ApplyArgs),
+    /// list safe Bay app commands callable via `bay run`
+    Commands(CommandsArgs),
+    /// run a safe Bay app command without stealing OS focus
+    Run(RunArgs),
+    /// query and manage live Bay browsing history
+    History(HistoryArgs),
+    /// list, search, and manage Bay bookmarks
+    Bookmarks(BookmarksArgs),
+    /// list and control Bay downloads
+    Downloads(DownloadsArgs),
+    /// read or edit Bay settings (live over control socket or offline)
+    Config(ConfigArgs),
+    /// inspect or edit Bay appearance, window material, density, and space themes
+    Theme(ThemeArgs),
 }
 
 #[derive(Subcommand)]
@@ -444,6 +473,18 @@ fn run(args: &[String]) -> i32 {
         Command::On(args) => block_on(run_on(args)),
         Command::Call(args) => block_on(call_cli::run_call(args)),
         Command::Methods(args) => block_on(call_cli::run_methods(args)),
+        Command::Tabs(args) => block_on(workspace_cli::run_tabs(args)),
+        Command::Groups(args) => block_on(workspace_cli::run_groups(args)),
+        Command::Spaces(args) => block_on(workspace_cli::run_spaces(args)),
+        Command::Windows(args) => block_on(workspace_cli::run_windows(args)),
+        Command::Apply(args) => block_on(workspace_cli::run_apply(args)),
+        Command::Commands(args) => block_on(workspace_cli::run_commands(args)),
+        Command::Run(args) => block_on(workspace_cli::run_app_command(args)),
+        Command::History(args) => block_on(workspace_cli::run_history(args)),
+        Command::Bookmarks(args) => block_on(workspace_cli::run_bookmarks(args)),
+        Command::Downloads(args) => block_on(workspace_cli::run_downloads(args)),
+        Command::Config(args) => block_on(config_cli::run_config(args)),
+        Command::Theme(args) => block_on(config_cli::run_theme(args)),
     };
 
     lease.release();

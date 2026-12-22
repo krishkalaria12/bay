@@ -52,6 +52,9 @@ pub struct CallArgs {
 pub struct MethodsArgs {
     /// inspect one method in full
     pub name: Option<String>,
+    /// filter methods by area (e.g. tabs, spaces, windows, splits, shields)
+    #[arg(long)]
+    pub area: Option<String>,
     /// print JSON
     #[arg(long)]
     pub json: bool,
@@ -127,11 +130,14 @@ pub async fn run_methods(args: MethodsArgs) -> i32 {
         Err(err) => return fail(err.exit_code(), &format!("bay methods: {err}")).status,
     };
 
-    let params = match args.name.as_deref() {
-        Some(name) => json!({ "name": name }),
-        None => json!({}),
-    };
-    let result = match client.call("methods", params, timeout).await {
+    let mut params = serde_json::Map::new();
+    if let Some(name) = args.name.as_deref() {
+        params.insert("name".into(), json!(name));
+    }
+    if let Some(area) = args.area.as_deref() {
+        params.insert("area".into(), json!(area));
+    }
+    let result = match client.call("methods", Value::Object(params), timeout).await {
         Ok(value) => value,
         Err(err) => return fail(err.exit_code(), &format!("bay methods: {err}")).status,
     };
@@ -190,7 +196,7 @@ fn format_method_detail(item: &Value) -> String {
     )
 }
 
-fn format_outline(value: &Value, indent: usize) -> String {
+pub(crate) fn format_outline(value: &Value, indent: usize) -> String {
     let pad = " ".repeat(indent);
     match value {
         Value::Null => "null".to_owned(),

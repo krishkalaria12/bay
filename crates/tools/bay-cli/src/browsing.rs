@@ -35,9 +35,41 @@ pub fn documents_root(root: &Path) -> PathBuf {
     }
 }
 
+/// Best-effort live query over `BayControl.sock` so `pinned()` and `history()` get instant
+/// live results from `bay-state` and `nn_history_query` without copying SQLite files on disk.
+/// Returns `None` when the socket isn't present or refuses the request so disk fallback runs cleanly.
+fn try_live_control(data_dir: &Path, method: &'static str, params: Value) -> Option<Value> {
+    let sock = documents_root(data_dir).join("BayControl.sock");
+    if !sock.exists() {
+        return None;
+    }
+    let dir_str = data_dir.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        rt.block_on(async move {
+            let timeout = Duration::from_secs(3);
+            let mut client = crate::control_client::ControlClient::connect(Some(&dir_str), timeout)
+                .await
+                .ok()?;
+            client.call(method, params, timeout).await.ok()
+        })
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
 /// The user's favorites and pinned tabs, in the order their spaces show them.
 pub fn pinned(root: Option<PathBuf>) -> Result<Value, String> {
     let data = checked_root(root.as_deref(), "pinned")?;
+    if let Some(live) = try_live_control(&data, "tabs.pinned", json!({}))
+        && let Some(rows) = live.get("pinned").filter(|v| v.is_array())
+    {
+        return Ok(rows.clone());
+    }
     let session = read_session(&data);
     let spaces = session.get("spaces").or_else(|| session.get("profiles"));
     let order = string_array(
@@ -195,6 +227,30 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
     let deadline = started + HISTORY_BUDGET;
     let data = checked_root(root.as_deref(), "history")?;
     let days = options.get("days").and_then(Value::as_f64).unwrap_or(1.0);
+    let domains_flag = options
+        .get("domains")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let limit_opt = options.get("limit").and_then(Value::as_u64);
+    let query_opt = options.get("query").and_then(Value::as_str);
+    let space_opt = options.get("space").and_then(Value::as_str);
+    if options.get("since").is_none() && options.get("until").is_none() {
+        let mut live_params = json!({ "days": days, "domains": domains_flag });
+        if let Some(lim) = limit_opt {
+            live_params["limit"] = json!(lim);
+        }
+        if let Some(q) = query_opt {
+            live_params["query"] = json!(q);
+        }
+        if let Some(sp) = space_opt {
+            live_params["spaceId"] = json!(sp);
+        }
+        if let Some(live) = try_live_control(&data, "history.search", live_params)
+            && let Some(entries) = live.get("entries").filter(|v| v.is_array())
+        {
+            return Ok(entries.clone());
+        }
+    }
     let limit = match options.get("limit") {
         Some(Value::Null) => None,
         Some(value) => match value.as_i64() {

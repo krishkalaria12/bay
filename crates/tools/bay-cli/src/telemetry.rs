@@ -73,6 +73,18 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
         Command::On(args) => ("on", args.data_dir.as_deref()),
         Command::Call(args) => ("call", args.data_dir.as_deref()),
         Command::Methods(args) => ("methods", args.data_dir.as_deref()),
+        Command::Tabs(args) => ("tabs", args.data_dir.as_deref()),
+        Command::Groups(args) => ("groups", args.data_dir.as_deref()),
+        Command::Spaces(args) => ("spaces", args.data_dir.as_deref()),
+        Command::Windows(args) => ("windows", args.data_dir.as_deref()),
+        Command::Apply(args) => ("apply", args.data_dir.as_deref()),
+        Command::Commands(args) => ("commands", args.data_dir.as_deref()),
+        Command::Run(args) => ("run", args.data_dir.as_deref()),
+        Command::History(args) => ("history", args.data_dir.as_deref()),
+        Command::Bookmarks(args) => ("bookmarks", args.data_dir.as_deref()),
+        Command::Downloads(args) => ("downloads", args.data_dir.as_deref()),
+        Command::Config(args) => ("config", args.data_dir.as_deref()),
+        Command::Theme(args) => ("theme", args.data_dir.as_deref()),
     }
 }
 
