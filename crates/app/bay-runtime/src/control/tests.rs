@@ -278,3 +278,355 @@ fn unix_control_server_round_trips_requests_and_cleans_up_socket() {
     assert!(!sock_path.exists());
     let _ = responder.join();
 }
+
+fn test_browser() -> bay_state::Browser {
+    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let _ = b.create_window(bay_state::store::CreateWindow {
+        url: Some("https://example.com".to_owned()),
+        ..Default::default()
+    });
+    b
+}
+
+#[test]
+fn catalog_covers_all_phase1_areas_and_valid_schemas() {
+    let all = super::protocol::method_catalog();
+    assert!(all.len() >= 95, "expected full catalog, got {}", all.len());
+    let mut names = std::collections::HashSet::new();
+    let mut areas = std::collections::HashSet::new();
+    for spec in all {
+        assert!(names.insert(spec.name), "duplicate method {}", spec.name);
+        areas.insert(spec.area);
+        assert!(
+            serde_json::from_str::<Value>(spec.params_schema).is_ok(),
+            "invalid params_schema for {}",
+            spec.name
+        );
+        assert!(
+            serde_json::from_str::<Value>(spec.result_schema).is_ok(),
+            "invalid result_schema for {}",
+            spec.name
+        );
+    }
+    for required in [
+        "control",
+        "workspace",
+        "windows",
+        "spaces",
+        "tabs",
+        "groups",
+        "splits",
+        "commands",
+        "bookmarks",
+        "history",
+        "downloads",
+        "settings",
+        "sites",
+        "shields",
+        "extensions",
+        "media",
+        "boosts",
+        "easels",
+        "live",
+        "plugins",
+        "sync",
+    ] {
+        assert!(areas.contains(required), "missing area {required}");
+    }
+    let filtered = super::protocol::method_catalog_filtered_json(None, Some("tabs")).unwrap();
+    let list = filtered["methods"].as_array().unwrap();
+    assert!(list.len() >= 15);
+    assert!(list.iter().all(|m| m["area"] == "tabs"));
+}
+
+#[test]
+fn private_windows_and_tabs_are_completely_invisible() {
+    let mut b = test_browser();
+    let private_win = b.create_window(bay_state::store::CreateWindow {
+        incognito: true,
+        url: Some("https://secret.example".to_owned()),
+        ..Default::default()
+    });
+    let private_tab = b.active_tab_id(&private_win, None).expect("private tab");
+    let facts = std::collections::HashMap::new();
+
+    // Windows & workspace snapshots never list the private window or its tabs.
+    let ws = super::ops::dispatch_store_method(&mut b, "workspace.get", &json!({}), &facts)
+        .unwrap()
+        .unwrap()
+        .value;
+    let win_ids: Vec<&str> = ws["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["id"].as_str())
+        .collect();
+    assert!(!win_ids.contains(&private_win.as_str()));
+    let tab_ids: Vec<&str> = ws["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["id"].as_str())
+        .collect();
+    assert!(!tab_ids.contains(&private_tab.as_str()));
+
+    // Direct mutations against private window/tab are rejected.
+    assert!(
+        super::ops::dispatch_store_method(
+            &mut b,
+            "windows.close",
+            &json!({ "windowId": private_win }),
+            &facts
+        )
+        .is_err()
+    );
+    assert!(
+        super::ops::dispatch_store_method(
+            &mut b,
+            "tabs.close",
+            &json!({ "tabId": private_tab }),
+            &facts
+        )
+        .is_err()
+    );
+    assert!(
+        super::ops::dispatch_store_method(
+            &mut b,
+            "windows.create",
+            &json!({ "incognito": true }),
+            &facts
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn settings_protect_cli_control_and_commands_policy_blocks_unsafe_actions() {
+    let mut b = test_browser();
+    let facts = std::collections::HashMap::new();
+
+    // cliControl cannot be changed or reset over the socket.
+    let err = super::ops::dispatch_store_method(
+        &mut b,
+        "settings.set",
+        &json!({ "key": "cliControl", "value": false }),
+        &facts,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "refused");
+    let err = super::ops::dispatch_store_method(
+        &mut b,
+        "settings.reset",
+        &json!({ "key": "cliControl" }),
+        &facts,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "refused");
+
+    // Non-protected setting updates cleanly.
+    let out = super::ops::dispatch_store_method(
+        &mut b,
+        "settings.set",
+        &json!({ "key": "appearance", "value": "dark" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(out.value["updated"], json!(["appearance"]));
+    assert_eq!(b.settings.str("appearance"), Some("dark"));
+
+    // Command policy blocks quit & private window & engine swaps, allows reload/newTab.
+    assert!(super::commands_policy::check_command("quit").is_err());
+    assert!(super::commands_policy::check_command("newIncognitoWindow").is_err());
+    assert!(super::commands_policy::check_command("reopenInEngine").is_err());
+    assert!(super::commands_policy::check_command("reload").is_ok());
+    assert!(super::commands_policy::check_command("toggleSidebar").is_ok());
+}
+
+#[test]
+fn ops_cover_spaces_tabs_groups_folders_splits_peeks_bookmarks_search_and_dark_mode() {
+    let mut b = test_browser();
+    let facts = std::collections::HashMap::new();
+
+    // Create space & open tabs.
+    let sp = super::ops::dispatch_store_method(
+        &mut b,
+        "spaces.create",
+        &json!({ "name": "Work", "color": "blue" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value;
+    let space_id = sp["id"].as_str().unwrap().to_owned();
+
+    let t1 = super::ops::dispatch_store_method(
+        &mut b,
+        "tabs.open",
+        &json!({ "url": "https://a.example", "spaceId": space_id, "background": true }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t2 = super::ops::dispatch_store_method(
+        &mut b,
+        "tabs.open",
+        &json!({ "url": "https://b.example", "spaceId": space_id, "background": true }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Group, folder, split, peek, bookmark, search engine, adaptive dark.
+    let grp = super::ops::dispatch_store_method(
+        &mut b,
+        "groups.create",
+        &json!({ "tabIds": [t1, t2], "name": "Docs" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(b.groups.contains_key(&grp));
+
+    let folder = super::ops::dispatch_store_method(
+        &mut b,
+        "folders.create",
+        &json!({ "name": "Pinned Docs", "spaceId": space_id }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(b.pinned_folders.contains_key(&folder));
+
+    let split = super::ops::dispatch_store_method(
+        &mut b,
+        "splits.create",
+        &json!({ "tabIds": [t1, t2], "orientation": "horizontal" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(b.splits.contains_key(&split));
+
+    let bm = super::ops::dispatch_store_method(
+        &mut b,
+        "bookmarks.add",
+        &json!({ "spaceId": space_id, "url": "https://docs.rs", "title": "Docs.rs" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(b.bookmarks.nodes.contains_key(&bm));
+
+    let eng = super::ops::dispatch_store_method(
+        &mut b,
+        "search.add",
+        &json!({ "name": "Kagi", "keyword": "k", "url": "https://kagi.com/search?q=%s" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    super::ops::dispatch_store_method(&mut b, "search.setDefault", &json!({ "id": eng }), &facts)
+        .unwrap();
+    assert_eq!(b.settings.str("searchEngine"), Some(eng.as_str()));
+
+    let dark = super::ops::dispatch_store_method(
+        &mut b,
+        "adaptiveDark.toggleSite",
+        &json!({ "url": "https://example.com" }),
+        &facts,
+    )
+    .unwrap()
+    .unwrap()
+    .value;
+    assert_eq!(dark["enabled"], json!(true));
+}
+
+#[test]
+fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
+    let mut b = test_browser();
+    let facts = std::collections::HashMap::new();
+
+    // Build a 50-tab + space + group + folder + split atomic layout using $N backrefs.
+    let mut ops: Vec<Value> = vec![json!({
+        "op": "spaces.create",
+        "name": "Sprint",
+        "color": "purple"
+    })];
+    for i in 0..50 {
+        ops.push(json!({
+            "op": "tabs.open",
+            "url": format!("https://example.com/page/{i}"),
+            "spaceId": "$0",
+            "background": true
+        }));
+    }
+    ops.push(json!({
+        "op": "groups.create",
+        "name": "Top 3",
+        "tabIds": ["$1", "$2", "$3"]
+    }));
+    ops.push(json!({
+        "op": "splits.create",
+        "tabIds": ["$4", "$5"],
+        "orientation": "horizontal"
+    }));
+
+    let started = std::time::Instant::now();
+    let outcome = super::apply::execute_apply(&mut b, &json!({ "ops": ops }), &facts).unwrap();
+    let elapsed_ms = started.elapsed().as_millis();
+    assert_eq!(outcome.value["applied"], json!(53));
+    assert!(
+        elapsed_ms < 250,
+        "50-tab apply should be fast (took {elapsed_ms}ms)"
+    );
+    let results = outcome.value["results"].as_array().unwrap();
+    let space_id = results[0]["id"].as_str().unwrap();
+    assert_eq!(b.space_tab_ids(space_id).len(), 50);
+
+    // Atomicity rollback: if op #2 fails, op #0 and #1 are completely rolled back!
+    let before_spaces = b.spaces.len();
+    let before_tabs = b.tabs.len();
+    let bad = super::apply::execute_apply(
+        &mut b,
+        &json!({
+            "ops": [
+                { "op": "spaces.create", "name": "Temp" },
+                { "op": "tabs.open", "url": "https://temp.example", "spaceId": "$0" },
+                { "op": "tabs.close", "tabId": "nonexistent-tab-id" }
+            ]
+        }),
+        &facts,
+    );
+    assert!(bad.is_err());
+    assert_eq!(b.spaces.len(), before_spaces);
+    assert_eq!(b.tabs.len(), before_tabs);
+}

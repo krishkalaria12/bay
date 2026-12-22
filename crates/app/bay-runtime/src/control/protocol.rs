@@ -80,125 +80,14 @@ pub struct MethodSpec {
     pub result_schema: &'static str,
 }
 
-const PHASE0_METHODS: &[MethodSpec] = &[
-    MethodSpec {
-        name: "hello",
-        area: "control",
-        mutates: false,
-        shows_pill: false,
-        description: "Negotiate protocol version and optionally announce the calling program.",
-        params_schema: r#"{"protocol":"integer?","caller":{"name":"string","app":"string?"}}"#,
-        result_schema: r#"{"app":"string","version":"string","protocol":"integer","minClientProtocol":"integer"}"#,
-    },
-    MethodSpec {
-        name: "ping",
-        area: "control",
-        mutates: false,
-        shows_pill: false,
-        description: "Check liveness of the running Bay control socket.",
-        params_schema: r#"{}"#,
-        result_schema: r#"{"ok":true}"#,
-    },
-    MethodSpec {
-        name: "methods",
-        area: "control",
-        mutates: false,
-        shows_pill: false,
-        description: "List every method the running Bay offers over the control socket.",
-        params_schema: r#"{"name":"string?"}"#,
-        result_schema: r#"{"methods":[{"name":"string","area":"string","mutates":"boolean","description":"string","params":"object","result":"object"}]}"#,
-    },
-    MethodSpec {
-        name: "caller",
-        area: "control",
-        mutates: false,
-        shows_pill: false,
-        description: "Update the calling program attributed to this connection for the control pill.",
-        params_schema: r#"{"caller":{"name":"string","app":"string?"},"active":"boolean?"}"#,
-        result_schema: r#"{"ok":true}"#,
-    },
-    MethodSpec {
-        name: "control.devtoolsEndpoint",
-        area: "control",
-        mutates: false,
-        shows_pill: false,
-        description: "Return the live DevTools WebSocket and active-tab endpoint when terminal control is enabled.",
-        params_schema: r#"{}"#,
-        result_schema: r#"{"state":"string","port":"integer?","ws":"string?","active":"string?","generation":"integer?"}"#,
-    },
-    MethodSpec {
-        name: "plugins.list",
-        area: "plugins",
-        mutates: false,
-        shows_pill: false,
-        description: "List installed desktop plugins, their status and declared commands.",
-        params_schema: r#"{}"#,
-        result_schema: r#"{"plugins":"array"}"#,
-    },
-    MethodSpec {
-        name: "plugins.catalog",
-        area: "plugins",
-        mutates: false,
-        shows_pill: false,
-        description: "List plugins from Bay's signed catalog.",
-        params_schema: r#"{}"#,
-        result_schema: r#"{"catalog":"array"}"#,
-    },
-    MethodSpec {
-        name: "plugins.install",
-        area: "plugins",
-        mutates: true,
-        shows_pill: true,
-        description: "Ask Bay to install a plugin from a local package folder or trusted catalog entry.",
-        params_schema: r#"{"id":"string?","path":"string?"}"#,
-        result_schema: r#"{"status":"string"}"#,
-    },
-    MethodSpec {
-        name: "plugins.update",
-        area: "plugins",
-        mutates: true,
-        shows_pill: true,
-        description: "Request a plugin update from a local folder, catalog entry or HTTPS metadata URL.",
-        params_schema: r#"{"id":"string?","path":"string?","url":"string?"}"#,
-        result_schema: r#"{"status":"string"}"#,
-    },
-    MethodSpec {
-        name: "plugins.remove",
-        area: "plugins",
-        mutates: true,
-        shows_pill: true,
-        description: "Ask Bay to remove an installed plugin.",
-        params_schema: r#"{"id":"string"}"#,
-        result_schema: r#"{"status":"string"}"#,
-    },
-    MethodSpec {
-        name: "plugins.dev",
-        area: "plugins",
-        mutates: true,
-        shows_pill: true,
-        description: "Ask Bay to watch an explicitly approved development plugin folder.",
-        params_schema: r#"{"path":"string"}"#,
-        result_schema: r#"{"status":"string"}"#,
-    },
-    MethodSpec {
-        name: "plugins.run",
-        area: "plugins",
-        mutates: true,
-        shows_pill: true,
-        description: "Invoke a declared command on an installed plugin with JSON input.",
-        params_schema: r#"{"id":"string","command":"string","input":"any?"}"#,
-        result_schema: r#"{"value":"any"}"#,
-    },
-];
-
 /// Every method registered on the native control socket.
 pub fn method_catalog() -> &'static [MethodSpec] {
-    PHASE0_METHODS
+    super::catalog::ALL_METHODS
 }
 
 /// Look up a method spec by exact name.
 pub fn find_method(name: &str) -> Option<&'static MethodSpec> {
-    PHASE0_METHODS.iter().find(|spec| spec.name == name)
+    super::catalog::find(name)
 }
 
 /// Whether a method mutates browser state.
@@ -211,27 +100,17 @@ pub fn shows_control_pill(name: &str) -> bool {
     find_method(name).is_some_and(|spec| spec.shows_pill)
 }
 
-/// Serializes the catalog (or one named method) for the `methods` RPC call.
+/// Serializes the catalog (or one named method, or one area) for the `methods` RPC call.
 pub fn method_catalog_json(filter_name: Option<&str>) -> Result<Value, ControlError> {
-    if let Some(name) = filter_name {
-        let spec = find_method(name).ok_or_else(|| ControlError::unknown_method(name))?;
-        return Ok(spec_to_json(spec));
-    }
-    let list: Vec<Value> = PHASE0_METHODS.iter().map(spec_to_json).collect();
-    Ok(json!({ "methods": list }))
+    super::catalog::to_json(filter_name, None)
 }
 
-fn spec_to_json(spec: &MethodSpec) -> Value {
-    let params = serde_json::from_str::<Value>(spec.params_schema).unwrap_or_else(|_| json!({}));
-    let result = serde_json::from_str::<Value>(spec.result_schema).unwrap_or_else(|_| json!({}));
-    json!({
-        "name": spec.name,
-        "area": spec.area,
-        "mutates": spec.mutates,
-        "description": spec.description,
-        "params": params,
-        "result": result,
-    })
+/// Serializes the catalog filtered by optional method name or area.
+pub fn method_catalog_filtered_json(
+    filter_name: Option<&str>,
+    filter_area: Option<&str>,
+) -> Result<Value, ControlError> {
+    super::catalog::to_json(filter_name, filter_area)
 }
 
 /// Standard `hello` response payload.

@@ -5,30 +5,43 @@
 //! listens on an owner-only Unix domain socket (`BayControl.sock`); on Windows it binds an
 //! ephemeral loopback TCP socket guarded by an owner-only token file.
 
+pub mod apply;
 pub mod caller;
+pub mod catalog;
+pub mod commands_policy;
+pub mod ops;
 pub mod peer;
 pub mod pill;
 pub mod protocol;
 pub mod server;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
 
+pub use apply::{MAX_APPLY_OPS, execute_apply};
 pub use caller::{CallerInfo, CallerKind, sanitize_caller};
+pub use commands_policy::{CommandSpec, SAFE_COMMANDS, check_command, list_commands_json};
+pub use ops::{ControlPostEffect, OpOutcome, dispatch_store_method};
 pub use peer::{
     ApprovalDecision, Doorbell, DoorbellStatus, PeerClass, PeerIdentity, StoredApproval,
 };
 pub use pill::{ControlPillState, PILL_LINGER_SECS, PillDisplay};
 pub use protocol::{
     ControlError, MAX_JSON_DEPTH, MAX_LINE_BYTES, MIN_CLIENT_PROTOCOL, MethodSpec, PROTOCOL,
-    Request, SOCKET_NAME, check_client_protocol, hello_payload, method_catalog,
-    method_catalog_json, method_mutates, parse_request, reply_err, reply_ok, shows_control_pill,
+    Request, SOCKET_NAME, check_client_protocol, find_method, hello_payload, method_catalog,
+    method_catalog_filtered_json, method_catalog_json, method_mutates, parse_request, reply_err,
+    reply_ok, shows_control_pill,
 };
 pub use server::{
     ControlEvent, ControlReceiver, ControlReply, ControlSender, ControlServer, InboundRequest,
     channel as control_channel,
+};
+pub use workspace::{
+    PROTECTED_SETTINGS, TabRuntimeFacts, UsageSnapshot, is_private_space_id, is_public_tab,
+    is_public_window, resolve_public_space, resolve_public_window,
 };
 
 /// Path to the native control endpoint file inside Bay's data directory.
