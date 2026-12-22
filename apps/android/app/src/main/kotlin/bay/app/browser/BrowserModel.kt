@@ -83,6 +83,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -362,6 +365,18 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private val timing = HashMap<String, ScriptTiming>()
     private val failed = HashSet<String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val snapshots = Mutex()
+    private val privateHistory = mutableMapOf<String, String>()
+    internal val lifecycle = TabLifecycle(
+        context, this, scope, views, capture = { id ->
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { captureAsync(id)?.await() }
+        },
+        release = { id ->
+            views[id]?.takePrivateHistory()?.let { privateHistory[id] = it }
+            detach(id, null)
+            mounted = mounted - id
+        },
+    )
 
     init {
         app.mediaControl = ::mediaControl
@@ -519,7 +534,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             page.cancel()
             return
         }
-        if (background) refreshMounted(keeping = tab.id) else didSelectTab()
+        if (background) refreshMounted() else didSelectTab()
         page.state?.takeIf { it.url.isNotEmpty() }?.let { navigated(tab.id, it) }
         if (!tab.private) {
             app.telemetry.browserAction(if (background) BrowserAction.PREVIEW_BACKGROUND else BrowserAction.PREVIEW_PROMOTED, AppModel.now())
@@ -543,19 +558,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             isActive = false
             isPrivate = tab.private
             profile = tab.spaceId
-            // Private tabs keep no saved state.
-            stateKey = if (tab.private) null else tab.id
+            if (tab.private) privateHistory = this@BrowserModel.privateHistory.remove(tab.id)
+            else stateKey = tab.id
             onEvent = { event -> receive(tab.id, event) }
             configure(this, tab.url)
             loadInitial(tab.url.ifEmpty { null })
         }
     }
 
-    /**
-     * Keeps the tab showing loaded, with the most recently shown others, up to MAX_LIVE, whichever space they're in: a
-     * space switched away from and back to shows its page at once, rather than loading it again from nothing.
-     */
-    fun refreshMounted(keeping: String? = null) {
+    /** Keep the visible page first and release closed tabs separately from scheduled sleep. */
+    fun refreshMounted() {
         if (preview?.belongsTo(activeTab) == false) parkPreview()
         parkedPreviews.values.removeAll { page ->
             if (app.allTabs.any { page.belongsTo(it) }) false else {
@@ -563,42 +575,44 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                 true
             }
         }
-        val profiles = app.tabSpaces
-        val next = if (hasPage) mutableListOf(app.activeTabId) else mutableListOf()
-        // A tab playing media stays loaded, so its sound doesn't stop when others open.
-        val playing = media.filterValues { it.report.playing }.keys.filter { it in profiles }
-        for (id in listOfNotNull(keeping) + playing + mounted) {
-            if (id !in next && id in profiles && next.size < MAX_LIVE) next += id
-        }
+        privateHistory.keys.retainAll(app.tabSpaces.keys)
+        val next = lifecycle.plan()
         for ((id, view) in views.toMap()) {
-            val profile = if (id in next) profiles[id] else null
-            if (profile == view.profile) continue
-            if (profile == null) {
-                views.remove(id)
-                view.onEvent = null
-                // Don't recreate a session just invalidated by moving this tab to a different Space.
-                if (profiles[id] == null || profiles[id] == view.profile) view.saveState()
-                (view.parent as? android.view.ViewGroup)?.removeView(view)
-                view.dispose()
-            }
-            if (selection?.tabId == id) selection = null
-            navigation.remove(id)
-            timing.remove(id)
-            colorJobs.remove(id)?.cancel()
-            if (media.remove(id) != null) updateMediaSession()
-            // An unloaded page no longer waits on its questions.
-            if (pageRequests.removeAll { it.first == id } && pageRequests.isEmpty() && panelState == Panel.REQUEST) panelState = null
-            // Move and Undo keep the tab ID. Changing the profile replaces the underlying
-            // engine tab and opens its address in the destination Space.
-            if (profile != null) {
-                // Chromium may still have an empty visible URL while restoring the old
-                // profile. Fall back to the store only if the new view hasn't begun a load.
-                val address = app.allTabs.firstOrNull { it.id == id }?.url
-                view.profile = profile
-                view.loadInitial(address)
-            }
+            val profile = if (id in next) app.tabSpaces[id] else null
+            if (profile != view.profile) detach(id, profile)
         }
         if (next != mounted) mounted = next
+    }
+
+    private fun detach(id: String, profile: String?) {
+        val view = views[id] ?: return
+        lifecycle.detached(id)
+        if (profile == null) {
+            views.remove(id)
+            view.onEvent = null
+            // Don't recreate a session just invalidated by moving this tab to a different Space.
+            if (app.tabSpaces[id] == null || app.tabSpaces[id] == view.profile) view.saveState()
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.dispose()
+        }
+        if (selection?.tabId == id) selection = null
+        navigation.remove(id)
+        timing.remove(id)
+        colorJobs.remove(id)?.cancel()
+        if (media.remove(id) != null) updateMediaSession()
+        if (pageRequests.removeAll { it.first == id } && pageRequests.isEmpty() && panelState == Panel.REQUEST) panelState = null
+        // Move and Undo keep the tab ID, but the replacement engine tab belongs to a new profile.
+        if (profile != null) {
+            val address = app.allTabs.firstOrNull { it.id == id }?.url
+            view.profile = profile
+            view.loadInitial(address)
+        }
+    }
+
+    fun dispose() {
+        closeAllPages()
+        scope.cancel()
+        lifecycle.dispose()
     }
 
     /** A screen of its own (Settings) is over the browser: no page is active. */
@@ -606,11 +620,14 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Takes every page view off the screen and forgets what they reported, for clearing browsing data. */
     fun closeAllPages() {
+        lifecycle.clear()
+        privateHistory.clear()
         parkedPreviews.values.forEach { it.cancel() }
         parkedPreviews.clear()
         overlay = Overlay.NONE
         panel = null
         views.values.forEach { view ->
+            view.onEvent = null
             (view.parent as? android.view.ViewGroup)?.removeView(view)
             view.dispose()
         }
@@ -801,12 +818,15 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val tab = blankTab(target, url, privately)
         if (!background) leaveCurrentTab()
         if (!app.dispatch(Action.NewTab(tab, background))) return
+        if (background) lifecycle.request(tab.id)
         if (background) refreshMounted() else didSelectTab()
         if (!privately && target != source) app.telemetry.browserAction(BrowserAction.SPACE_ROUTE, AppModel.now())
     }
 
     fun openTab(url: String, privately: Boolean = false, background: Boolean = false) {
-        app.dispatch(Action.NewTab(blankTab(app.activeSpaceId, url, privately), background))
+        val tab = blankTab(app.activeSpaceId, url, privately)
+        if (!app.dispatch(Action.NewTab(tab, background))) return
+        if (background) lifecycle.request(tab.id)
         refreshMounted()
     }
 
@@ -996,6 +1016,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private fun mediaReported(tabId: String, report: MediaReport) {
         if (!report.playing && tabId in stopped) return
         stopped -= tabId
+        if (media[tabId]?.report?.playing != report.playing) lifecycle.changed()
         media[tabId] = TabMedia(report, System.currentTimeMillis())
         updateMediaSession()
     }
@@ -1070,7 +1091,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     fun appLeft() {
         previewForeground = false
         if (panel == Panel.LINK) parkPreview()
-        if (app.preferences.lockPrivateTabs && app.allTabs.any { it.private }) locked = true
+        if (app.preferences.lockPrivateTabs && app.allTabs.any { it.private }) {
+            if (panel == Panel.PIN && pinTab?.private == true) panel = null
+            locked = true
+        }
     }
 
     /** The fingerprint, face or screen lock unlocks the private tabs. */
@@ -1169,14 +1193,17 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private fun captureAsync(tabId: String): kotlinx.coroutines.Deferred<String?>? {
         val view = views[tabId] ?: return null
         val space = app.allTabs.firstOrNull { it.id == tabId && !it.private }?.spaceId ?: return null
-        if (tabId in failed || space != view.profile) return null
+        if (tabId in failed || space != view.profile || view.interrupted) return null
         return scope.async {
-            val uri = runCatching { view.snapshot() }.getOrNull() ?: return@async null
-            // The image belongs to the original sign-in, even if the tab moved during capture.
-            if (views[tabId] !== view || view.profile != space ||
-                app.allTabs.none { it.id == tabId && it.spaceId == space && !it.private }) return@async null
-            app.dispatch(Action.UpdateTab(tabId, TabUpdate(null, null, null, null, uri)))
-            uri
+            snapshots.withLock {
+                if (view.interrupted || views[tabId] !== view || view.profile != space) return@async null
+                val uri = runCatching { view.snapshot() }.getOrNull() ?: return@async null
+                // The image belongs to the original sign-in, even if the tab moved during capture.
+                if (view.interrupted || views[tabId] !== view || view.profile != space ||
+                    app.allTabs.none { it.id == tabId && it.spaceId == space && !it.private }) return@async null
+                app.dispatch(Action.UpdateTab(tabId, TabUpdate(null, null, null, null, uri)))
+                uri
+            }
         }
     }
 
@@ -1282,9 +1309,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** A space with the next default name ("Space 3"). */
     fun newSpace() = createSpace(strings.t("space.default", mapOf("index" to "${app.spaces.size + 1}")))
 
-    /** The pin sheet for a held tab card. Private and blank tabs have nothing to pin. */
+    /** Private tabs have lifecycle controls but no persistent pin or organizational actions. */
     fun showPinMenu(tab: BrowserTab) {
-        if (tab.private || tab.url.isEmpty()) return
+        if (tab.url.isEmpty() || (tab.private && locked)) return
         pinTab = tab
         panel = Panel.PIN
     }
@@ -1523,6 +1550,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private fun downloadUpdated(update: DownloadEvent) {
         // Progress is already observed through the store. Older transfers must not steal the latest toast.
         if (update.state == DownloadEventState.PROGRESS) return
+        lifecycle.update(update)
         if (update.state == DownloadEventState.STARTED) downloadCue = update.id
         downloadToastId = update.id
         downloadToastTimer?.cancel()
@@ -1549,7 +1577,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Opens pasted links as background tabs, or files them in the archive, and says how many came in. */
     fun importLinks(tabs: List<ImportedTab>, archive: Boolean) {
-        val count = app.store.importTabs(tabs, archive, AppModel.now()).toInt()
+        val existing = app.tabSpaces
+        val count = app.importTabs(tabs, archive)
+        if (!archive && count > 0) {
+            app.tabs.filterNot { it.id in existing }.forEach { lifecycle.request(it.id) }
+            refreshMounted()
+        }
         panel = null
         if (count == 0) {
             showToast(strings.t("toast.linksAlreadyHere"))
@@ -1609,6 +1642,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     private fun receive(tabId: String, event: EngineEvent) {
         when (event) {
             is EngineEvent.Navigation -> navigated(tabId, event.state)
+            is EngineEvent.Download -> lifecycle.download(tabId, event.url)
+            EngineEvent.WorkChanged -> lifecycle.changed()
+            EngineEvent.DocumentChanged -> {
+                lifecycle.changed()
+                views[tabId]?.let { view -> scope.launch { runCatching { view.runScript(PageScript.WATCH_ACTIVITY) } } }
+            }
+            is EngineEvent.Renderer -> {
+                if (failure?.tabId == tabId) failure = null
+                lifecycle.rendererChanged(tabId, event.state)
+            }
             is EngineEvent.Failure -> {
                 failed += tabId
                 failure = PageFailure(tabId, event.url.ifEmpty { navigation[tabId]?.url.orEmpty() }, event.message)
@@ -1631,6 +1674,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             is EngineEvent.PageMessage -> {
                 if (event.message.startsWith("{\"type\":\"siteSearch\"")) {
                     app.store.discoverSite(tabId, event.message)
+                    return
+                }
+                if (event.message == "{\"type\":\"readingEntry\"}") {
+                    app.allTabs.firstOrNull { it.id == tabId }?.let(::observeReading)
+                    return
+                }
+                if (event.message == "{\"type\":\"scrollCorrected\"}") {
+                    if (app.allTabs.any { it.id == tabId && !it.private }) {
+                        app.telemetry.browserAction(BrowserAction.SCROLL_CORRECTED, AppModel.now())
+                    }
                     return
                 }
                 if (event.message.startsWith("{\"type\":\"reading\"")) {
@@ -1706,6 +1759,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val started = state.isLoading && before?.isLoading != true
         val finished = !state.isLoading && (before?.isLoading ?: true)
         if (before != state) navigation[tabId] = state
+        if (started || finished || state.blank) lifecycle.changed()
         if (before?.url != state.url) views[tabId]?.let { configure(it, state.url) }
         val restored = restoredHost
         if (tabId == app.activeTabId && restored != null && hostOf(state.url) != restored) {
@@ -1745,6 +1799,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             // Early in each load (so text doesn't jump late) and again once it finishes.
             applyTweaks(tabId, state.url)
             scope.launch { runCatching { view.runScript(PageScript.IMAGE_BACKDROP) } }
+            scope.launch { runCatching { view.runScript(PageScript.WATCH_ACTIVITY) } }
             scope.launch { runCatching { view.runScript(PageScript.WATCH_MEDIA) } }
             scope.launch { runCatching { view.runScript(PageScript.WATCH_SELECTION) } }
             if (!view.isPrivate) scope.launch { runCatching { view.runScript(PageScript.LINK_ACTIVATION) } }
@@ -1798,7 +1853,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     fun goForward() = activeView?.goForward()
 
-    fun reload() = activeView?.reload()
+    fun reload() {
+        if (lifecycle.renderer != null) {
+            // A fresh address load can never resubmit the previous document's POST body.
+            activeTab?.takeIf { isWebUrl(it.url) }?.let { navigate(it.id, it.url) }
+        } else activeView?.reload()
+    }
 
     fun repairReload() = activeView?.reloadWithoutCache()
 
@@ -2287,9 +2347,6 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     }
 
     companion object {
-        /** At most this many pages stay loaded; the rest reload from their saved state when shown again. */
-        const val MAX_LIVE = 4
-
         /** How long opening the switcher waits for a fresh picture of the page before shrinking the last one. */
         const val OPEN_PICTURE_MS = 400L
 

@@ -6,11 +6,14 @@ plugins {
 // Debug builds install as `…mobile.native`, beside a release build; release keeps the store ID.
 android {
     namespace = "bay.app"
+    val lab = providers.gradleProperty("bayLab").orNull == "true"
+    buildFeatures { buildConfig = true }
 
     defaultConfig {
         applicationId = "in.krishkalaria.bay.mobile"
         // CI passes its run number (-PbayVersionCode), so each APK it publishes installs over the last as an update.
         versionCode = providers.gradleProperty("bayVersionCode").orNull?.toInt() ?: 1
+        buildConfigField("boolean", "BAY_LAB", "false")
         versionName = "1.0.0"
         // Bay's engine is built for arm64 only; JNA's libraries for other ABIs would ship unused.
         ndk { abiFilters += "arm64-v8a" }
@@ -25,6 +28,7 @@ android {
     // Chromium's R classes (org.chromium.ui.R and the like), written by :engine from bay-engine.aar: the app compiles
     // them, because a library's jars leave every R class out and Chromium's code needs them at run time.
     sourceSets {
+        getByName("androidTest").assets.srcDir(rootDir.resolve("../../scripts/benchmarks/foreground"))
         getByName("main") {
             java.srcDir(rootDir.resolve("engine/build/generated/source/bayEngineR"))
             // The fonts pages can show in (packages/design/fonts), the same files the iPhone app bundles.
@@ -41,7 +45,8 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".native"
+            applicationIdSuffix = if (lab) ".native.lab" else ".native"
+            buildConfigField("boolean", "BAY_LAB", lab.toString())
         }
         release {
             isMinifyEnabled = true

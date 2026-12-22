@@ -180,7 +180,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                         FindBar(browser, strings)
                     } else {
                         val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking &&
-                            tip == null && picking == null && browser.failure?.tabId != app.activeTabId
+                            tip == null && picking == null && browser.failure?.tabId != app.activeTabId && browser.lifecycle.renderer == null
                         ReadingBarRow(browser, strings, canHide, onSettings, onChecks)
                     }
                 }
@@ -229,7 +229,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 slide.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 380f))
             }
             PagesHost(
-                browser, shown && !behind,
+                browser, shown && !behind && browser.lifecycle.renderer == null,
                 Modifier.fillMaxSize()
                     .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = FIND_BAR_HEIGHT + Space.xs) else Modifier)
                     .graphicsLayer { translationX = slide.value + browser.tabSwipe.offset.value },
@@ -294,7 +294,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             opening?.let { TabMorph(browser, it, browser.cardFrames[it.id], 1f - reveal.value) }
         } else if (browser.hasPage) {
             val failure = browser.failure
-            if (failure != null && failure.tabId == app.activeTabId) {
+            val renderer = browser.lifecycle.renderer
+            if (renderer != null && browser.preview == null) {
+                RendererCover(browser, strings, renderer)
+            } else if (failure != null && failure.tabId == app.activeTabId) {
                 PageError(failure.message, strings, browser::retry, Modifier.statusBarsPadding())
             }
         } else if (browser.overlay == Overlay.NONE) {

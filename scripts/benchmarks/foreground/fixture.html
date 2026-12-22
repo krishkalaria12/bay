@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Bay foreground fixture</title>
+<style>
+  body {
+    margin: 0 auto;
+    max-width: 660px;
+    font: 18px system-ui;
+  }
+  article {
+    padding: 20px;
+    border-bottom: 1px solid #bbb;
+  }
+  h2 {
+    font-size: 24px;
+  }
+</style>
+<body>
+  <script>
+    // Keep the first frames after activation, even when a warm page stays visible behind another tab.
+    const stamps = [];
+    function record(t) {
+      stamps.push(performance.timeOrigin + t);
+      if (stamps.length > 256) stamps.shift();
+      requestAnimationFrame(record);
+    }
+    requestAnimationFrame(record);
+    function capture(start, scroll) {
+      const times = scroll ? [] : stamps.filter((t) => t >= start);
+      return new Promise((resolve) => {
+        function frame(t) {
+          if (scroll) window.scrollTo(0, times.length * 32);
+          if (performance.timeOrigin + t > (times.at(-1) || 0)) times.push(performance.timeOrigin + t);
+          if (times.length < 49) requestAnimationFrame(frame);
+          else resolve({ first: times[0], times: times.slice(0, 49), offset: scrollY });
+        }
+        requestAnimationFrame(frame);
+      });
+    }
+    for (let i = 1; i <= 250; i++) {
+      const article = document.createElement("article");
+      article.id = "entry-" + i;
+      article.innerHTML = "<h2>Entry " + i + "</h2><p>Fixed text and local assets keep each pass reproducible.</p>";
+      document.body.append(article);
+    }
+  </script>
+</body>

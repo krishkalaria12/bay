@@ -226,10 +226,6 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             )
             .enabled(has_page),
         );
-        more.push(
-            item("sleep", "Put Tab to Sleep", "moon")
-                .enabled(!current && shell.read(cx).live(&t.id).is_some()),
-        );
         more.push(MenuItem::separator());
         if !t.pinned_page() {
             match &group {
@@ -356,6 +352,26 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 .shortcut("-", &["shift", "control"]),
             );
         }
+        if has_page && bay_state::model::internal_page_of(t.destination()).is_none() {
+            let shell = shell.read(cx);
+            let asleep = shell.is_asleep(tab_id);
+            let mut resources = vec![
+                item("keepAwake", "Keep Awake", "sun.max")
+                    .checked(shell.lifecycle.kept_awake.contains(tab_id)),
+            ];
+            resources.push(if asleep {
+                item("wake", "Wake Tab", "sunrise")
+            } else {
+                item("sleep", "Put Tab to Sleep", "moon").enabled(shell.may_sleep(tab_id, false))
+            });
+            items.push(
+                MenuItem::submenu(shell.resource_status(tab_id), resources).symbol(if asleep {
+                    "moon"
+                } else {
+                    "sun.max"
+                }),
+            );
+        }
         items.push(MenuItem::submenu("More", more).symbol("ellipsis.circle"));
         items.extend(crate::plugins::tab_menu_items());
         items.push(MenuItem::separator());
@@ -407,9 +423,13 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     }
                     return;
                 }
-                "sleep" => {
+                "sleep" | "wake" | "keepAwake" => {
                     return shell.update(cx, |shell, cx| {
-                        shell.put_to_sleep(&tab);
+                        match choice.as_str() {
+                            "keepAwake" => shell.toggle_keep_awake(&tab, window_id),
+                            "wake" => shell.store.activate(&tab, Some(window_id)),
+                            _ => shell.put_to_sleep(&tab),
+                        }
                         shell.changed(cx);
                     });
                 }

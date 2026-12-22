@@ -223,6 +223,9 @@ class AppModel(context: Context, barTitle: String) {
         return store.dispatch(action).also { changed -> if (changed) refresh() }
     }
 
+    fun importTabs(tabs: List<bay.core.ImportedTab>, archive: Boolean): Int =
+        store.importTabs(tabs, archive, now()).toInt().also { if (it != 0) refresh() }
+
     fun jumpTab(forward: Boolean): Boolean =
         store.jumpTab(forward, now()).also { if (it) refresh() }
 

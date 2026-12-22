@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -108,6 +109,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A space's colour: its glyph, its dot in the bar and the wash at the top of its page. */
 fun spaceColor(color: SpaceColor): Color = when (color) {
@@ -154,6 +156,12 @@ fun SpaceGlyph(space: BrowserSpace, name: String, size: Dp) {
 private const val COLUMNS = 2
 private const val ESSENTIAL_COLUMNS = 3
 private val GAP = 10.dp
+
+// Read the live layer alpha without scheduling recomposition on each frame.
+// Only the lab APK references this key. The recorder lives in androidTest.
+internal object LabCard {
+    val opacity = androidx.compose.ui.semantics.SemanticsPropertyKey<() -> Float>("LabCardOpacity")
+}
 
 /** A card is a little taller than wide, like a phone's page shrunk down. */
 private const val CARD_RATIO = 1.32f
@@ -322,7 +330,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
             }
             Column(
                 Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot(); window = it.boundsInWindow() }
-                    .verticalScroll(scroll).padding(horizontal = Space.gutter).padding(top = Space.sm, bottom = 52.dp + Space.xxl),
+                    .verticalScroll(scroll).navigationBarsPadding().padding(horizontal = Space.gutter).padding(top = Space.sm, bottom = 52.dp + Space.xxl),
                 verticalArrangement = Arrangement.spacedBy(Space.lg),
             ) {
                 if (selecting) {
@@ -471,9 +479,13 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                                 }
                             }
                             if (group?.collapsed != true) key(tab.id) {
+                                val returningLast = remember(tab.id) {
+                                    index == tabs.lastIndex && lastGrid?.let { it.first < tabs.size && it.second != tab.id } == true
+                                }
                                 TabCard(
                                     browser, strings, tab, index, tabs.size, cardWidth, tab.id == app.activeTabId,
-                                    drop, group, Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }),
+                                    drop, group, if (returningLast) viewport.bottom - clearOfBar else null,
+                                    Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> tween(200) }),
                                 )
                             }
                         }
@@ -573,7 +585,7 @@ private fun ReadingMenu(browser: BrowserModel, strings: Strings) {
 @Composable
 private fun TabCard(
     browser: BrowserModel, strings: Strings, tab: BrowserTab, index: Int, count: Int, width: Dp, active: Boolean,
-    drop: TabDrop, group: TabGroup?, modifier: Modifier,
+    drop: TabDrop, group: TabGroup?, revealAbove: Float?, modifier: Modifier,
 ) {
     val app = browser.app
     val view = LocalView.current
@@ -587,6 +599,19 @@ private fun TabCard(
     val marked = if (selecting) tab.id in organizer.picked.orEmpty() else active
     val tint = if (selecting || group == null) Theme.colors.accent else spaceColor(group.color)
     val height = width * CARD_RATIO
+    // Undo can return a row that has already collapsed. Wait until the expanding grid and the
+    // scroll viewport both fit the preview before revealing it above the controls.
+    val entry = if (revealAbove == null) null else remember { Animatable(0f) }
+    if (entry != null && revealAbove != null) {
+        val pixels = with(LocalDensity.current) { height.roundToPx() }
+        LaunchedEffect(revealAbove, pixels) {
+            // A compact landscape viewport may never fit a whole card. Never leave it hidden.
+            withTimeoutOrNull(650) {
+                snapshotFlow { frame.height >= pixels - 1 && frame.bottom <= revealAbove + 1 }.first { it }
+            }
+            entry.animateTo(1f, tween(160, easing = LinearOutSlowInEasing))
+        }
+    }
     val percent = remember(tab, browser.readingRevision) { browser.readingPercent(tab) }
     val title = tab.title.ifEmpty { if (tab.url.isEmpty()) strings.t("tabs.newTab") else displayUrl(tab.url) }
     val site = if (tab.url.isEmpty()) title else displayUrl(tab.url).removePrefix("www.").substringBefore('/')
@@ -665,7 +690,7 @@ private fun TabCard(
                 scaleY = scaleX
                 // While the page shrinks into this card, or grows out of it, the page is the card.
                 val morphing = browser.opening?.id == tab.id || browser.zoom?.tab?.id == tab.id
-                alpha = if (morphing) 0f else if (selecting && !tab.organizable) 0.4f else 1f - exit.value
+                alpha = (entry?.value ?: 1f) * (if (morphing) 0f else if (selecting && !tab.organizable) 0.4f else 1f - exit.value)
             },
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
@@ -674,6 +699,7 @@ private fun TabCard(
                 Modifier.size(width, height)
                     .testTag("tab-card-$index")
                     .clearAndSetSemantics {
+                        if (bay.app.BuildConfig.BAY_LAB) this[LabCard.opacity] = { (entry?.value ?: 1f) * (1f - exit.value) }
                         contentDescription = if (selecting) title else strings.t("tabs.openLabel", mapOf("title" to title))
                         val position = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
                         stateDescription = if (percent > 0) position + ", " + strings.t("reading.percent", mapOf("percent" to "$percent")) else position
@@ -689,7 +715,7 @@ private fun TabCard(
                         // TalkBack can't swipe or carry a card, so each card offers the archive and the other spaces.
                         customActions = listOfNotNull(
                             if (tab.organizable) CustomAccessibilityAction(strings.t("tabGroup.select")) { organizer.begin(listOf(tab.id)); true } else null,
-                            if (tab.organizable) CustomAccessibilityAction(strings.t("tabGroup.menu")) { organizer.commands(listOf(tab.id)); true } else null,
+                            if (tab.url.isNotEmpty()) CustomAccessibilityAction(strings.t("tabGroup.menu")) { browser.showPinMenu(tab); true } else null,
                             CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
                         ) + app.spaces.filter { it.id != tab.spaceId }.map { space ->
                             CustomAccessibilityAction(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings)))) {

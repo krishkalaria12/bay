@@ -426,13 +426,13 @@ private struct ScreenPixels {
 }
 
 /// Serves only the two local test pages. Count document requests separately from favicon fetches.
-private final class PreviewFixture: @unchecked Sendable {
+final class PreviewFixture: @unchecked Sendable {
   let queue = DispatchQueue(label: "preview.fixture")
   let listener: NWListener
   private var requests = 0
   var requestCount: Int { queue.sync { requests } }
 
-  init() throws {
+  init(customPage: String? = nil) throws {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     listener = try NWListener(using: parameters)
@@ -468,7 +468,7 @@ private final class PreviewFixture: @unchecked Sendable {
           <a style="display:block;margin-top:510px" href="/child">Preview fixture</a>
           <script>addEventListener('load',()=>scrollTo(0,320))</script>
           """
-        let page = "<meta name=viewport content='width=device-width'><body style='height:5000px;font-size:24px'>" + body
+        let page = customPage ?? "<meta name=viewport content='width=device-width'><body style='height:5000px;font-size:24px'>" + body
         let reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \(page.utf8.count)\r\n\r\n" + page
         connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
       }

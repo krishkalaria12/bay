@@ -505,10 +505,12 @@ fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
     let right_tab = open(&right, "https://c.com");
     let center = open(&middle, "https://b.com");
     let (other, _) = window(&mut b, "https://d.com");
-    b.switch_space(&other, &middle);
+    // Mount both neighbours before the swipe. The other window's page is still foreground.
     let mut pages = Pages::default();
+    pages.system.physical_memory = 16 << 30;
     let plan = |pages: &mut Pages, b: &Browser| pages.plan(b, false, &|_| true);
     let initial = plan(&mut pages, &b);
+    b.switch_space(&other, &middle);
     for id in [&left, &center, &right_tab] {
         assert!(
             initial
@@ -872,6 +874,63 @@ fn switching_parents_never_recreates_or_navigates_their_live_previews() {
         !ops.iter()
             .any(|op| matches!(op, PageOp::Remove { tab_id, .. } if tab_id == &second))
     );
+}
+
+#[test]
+fn background_batch_promotes_visible_cancels_closed_and_releases_stalled_slots() {
+    let mut b = browser();
+    let (w, active) = window(&mut b, "https://foreground.example/");
+    let mut pages = Pages::default();
+    pages.system.physical_memory = 16 << 30;
+    let mut ids = Vec::new();
+    for i in 0..7 {
+        b.advance(1.);
+        ids.push(
+            b.new_tab(
+                &w,
+                NewTab {
+                    url: Some(format!("https://page-{i}.example/")),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+    }
+    let planned = |p: &mut Pages, b: &Browser| {
+        p.plan(b, false, &|_| true)
+            .into_iter()
+            .filter_map(|op| match op {
+                PageOp::Create(spec) => Some(spec.tab_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        planned(&mut pages, &b),
+        [active, ids[0].clone(), ids[1].clone()]
+    );
+    assert!(pages.background_due().is_some());
+    b.close_tab(&ids[2]);
+    b.activate(&ids[6], Some(&w));
+    assert_eq!(planned(&mut pages, &b), [ids[6].clone()]);
+    pages.apply(
+        &mut b,
+        &ids[0],
+        event(
+            "navigation",
+            json!({"url":"https://page-0.example/", "isLoading":false}),
+        ),
+        false,
+    );
+    assert_eq!(planned(&mut pages, &b), [ids[3].clone()]);
+    pages.system.low_power = true;
+    b.advance(20_001.);
+    assert_eq!(planned(&mut pages, &b), [ids[4].clone()]);
+    b.activate(&ids[4], Some(&w));
+    assert_eq!(planned(&mut pages, &b), [ids[5].clone()]);
+    assert!(pages.background_due().is_none());
+    assert!(pages.window_of(&ids[2]).is_none());
 }
 
 #[test]

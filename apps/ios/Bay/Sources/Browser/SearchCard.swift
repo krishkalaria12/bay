@@ -813,55 +813,70 @@ private struct SuggestionRow: View {
 
   private var button: some View {
     let (title, detail, fillText, url) = parts
-    return Button(action: open) {
-      HStack(spacing: Space.md) {
-        Group {
-          if case .result(_, _, let image?, let link) = row, let address = URL(string: image) {
-            AsyncImage(url: address) { picture in
-              picture.resizable().scaledToFill()
-            } placeholder: {
-              SiteIcon(url: link)
+    // The fill action needs its own hit target and VoiceOver element.
+    return HStack(spacing: 0) {
+      Button(action: open) {
+        HStack(spacing: Space.md) {
+          Group {
+            if case .result(_, _, let image?, let link) = row, let address = URL(string: image) {
+              AsyncImage(url: address) { picture in
+                picture.resizable().scaledToFill()
+              } placeholder: {
+                SiteIcon(url: link)
+              }
+              .frame(width: 28, height: 40)
+              .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+              .accessibilityHidden(true)
+            } else if let url {
+              SiteIcon(url: url)
+            } else {
+              BayIconView(.search, size: IconSize.row, color: secondary)
             }
-            .frame(width: 28, height: 40)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .accessibilityHidden(true)
-          } else if let url {
-            SiteIcon(url: url)
-          } else {
-            BayIconView(.search, size: IconSize.row, color: secondary)
           }
-        }
-        .frame(width: 28)
-        VStack(alignment: .leading, spacing: 0) {
-          BayText(title, color: text).lineLimit(1)
-          HStack(spacing: Space.xs) {
-            if place != nil {
-              BayIconView(.bookmarked, size: IconSize.inline, color: secondary)
+          .frame(width: 28)
+          VStack(alignment: .leading, spacing: 0) {
+            BayText(title, color: text).lineLimit(1)
+            HStack(spacing: Space.xs) {
+              if place != nil {
+                BayIconView(.bookmarked, size: IconSize.inline, color: secondary)
+              }
+              BayText(detail, variant: .footnote, color: secondary).lineLimit(1)
             }
-            BayText(detail, variant: .footnote, color: secondary).lineLimit(1)
           }
+          .padding(.vertical, 6)
+          Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
-        Spacer(minLength: 0)
-        if let fillText {
-          Button {
-            fill(fillText)
-          } label: {
-            BayIconView(.fill, size: IconSize.small, color: secondary).frame(width: 44, height: 44).contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(Text(verbatim: strings.t("search.fillIn", ["title": title])))
-          .accessibilityIdentifier("suggestion-fill-\(index)")
+        .padding(.leading, Space.sm)
+        .frame(minHeight: SearchSheet.rowHeight)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.pressFeedback)
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel(Text(verbatim: "\(title), \(detail)"))
+      .accessibilityIdentifier("suggestion-\(index)")
+      if let fillText {
+        Button {
+          fill(fillText)
+        } label: {
+          BayIconView(.fill, size: IconSize.small, color: secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: strings.t("search.fillIn", ["title": title])))
+        .accessibilityIdentifier("suggestion-fill-\(index)")
+      }
+    }
+    #if BAY_LAB
+    .background {
+      if index == 0 {
+        GeometryReader { geometry in
+          let rect = geometry.frame(in: .global)
+          Color.clear
+            .onAppear { MotionProbe.firstResult = rect }
+            .onChange(of: rect) { MotionProbe.firstResult = $0 }
         }
       }
-      .padding(.leading, Space.sm)
-      .frame(minHeight: SearchSheet.rowHeight)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.pressFeedback)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(Text(verbatim: "\(title), \(detail)"))
-    .accessibilityIdentifier("suggestion-\(index)")
+    #endif
   }
 
   /// Where the row's page is saved as a bookmark: "Personal · Watchlist", or the space alone at its top level.

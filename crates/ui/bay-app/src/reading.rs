@@ -1,4 +1,4 @@
-//! Desktop bridge for the same saved entries and isolated-world observer as the phone apps.
+//! Desktop bridge for the same saved entries and observer as the phone apps.
 use bay_state::model::Tab;
 
 use crate::app::Shell;
@@ -32,6 +32,17 @@ impl Shell {
 
     pub(crate) fn reading_message(&self, tab_id: &str, data: &serde_json::Value) -> bool {
         self.nonprivate_tab(tab_id).is_some_and(|tab| {
+            if data["type"] == "readingEntry" {
+                self.watch_reading(tab_id);
+                return false;
+            }
+            if data["type"] == "scrollCorrected" {
+                crate::telemetry::record(
+                    "browser_action",
+                    serde_json::json!({"action": "scroll_corrected"}),
+                );
+                return false;
+            }
             self.reading
                 .observe(&tab.space_id, tab_id, &tab.url, false, &data.to_string())
         })

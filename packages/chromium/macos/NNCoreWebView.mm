@@ -1734,10 +1734,14 @@ const char kPageReportsKey = 0;
 }
 
 - (void)tab:(NNCoreTab *)tab rendererGone:(NSString *)status code:(int)code {
+  [self tab:tab rendererGone:status code:code retryURL:@""];
+}
+
+- (void)tab:(NNCoreTab *)tab rendererGone:(NSString *)status code:(int)code retryURL:(NSString *)url {
   _crashed = YES;
   [self cancelFullScreenReturn];
   [self resetPageMedia];
-  [self emit:@"crashed" payload:@{@"status" : @(code), @"reason" : status ?: @"unknown", @"code" : @(code)}];
+  [self emit:@"crashed" payload:@{@"status" : @(code), @"reason" : status ?: @"unknown", @"code" : @(code), @"retryUrl" : url ?: @""}];
 }
 
 - (void)tab:(NNCoreTab *)tab didFailLoad:(NSString *)url code:(int)code description:(NSString *)text {

@@ -157,6 +157,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   private var muted = false
   private var errorURL: URL?
   private var showingError = false
+  private var pendingGet: URL?
+  private var committedGet: URL?
   private var findText = ""
   private var findCount = 0
   private var findActive = 0
@@ -801,7 +803,11 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       if flags.contains(.option) { return decisionHandler(.download) }
     }
     // The page's ad blocking rules follow its main frame's site (paused sites get none).
-    if action.targetFrame?.isMainFrame == true { WebKitContentRules.shared.apply(to: webView.configuration.userContentController, url: url) }
+    if action.targetFrame?.isMainFrame == true {
+      pendingGet = action.request.httpMethod == "GET" && !action.shouldPerformDownload ? url : nil
+      committedGet = nil
+      WebKitContentRules.shared.apply(to: webView.configuration.userContentController, url: url)
+    }
     decisionHandler(action.shouldPerformDownload ? .download : .allow)
   }
 
@@ -826,6 +832,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    committedGet = !showingError && pendingGet == webView.url ? pendingGet : nil
+    pendingGet = nil
     if !showingError { errorURL = nil }
     playingFrames.removeAll()
     mediaFrames.removeAll()
@@ -887,7 +895,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    emit("crashed", ["status": 0, "reason": "crashed", "code": 0])
+    let retry = committedGet == webView.url ? committedGet?.absoluteString : nil
+    emit("crashed", ["status": 0, "reason": "crashed", "code": 0, "retryUrl": retry ?? ""])
   }
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,

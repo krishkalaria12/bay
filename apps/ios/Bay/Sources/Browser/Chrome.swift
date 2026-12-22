@@ -36,7 +36,8 @@ struct PagesHost: UIViewRepresentable {
     // the window and keep playing; the switcher covers them anyway.
     container.isHidden = !shown
     // WebKit's page content answers VoiceOver from its own process, so hiding the views alone can leave it reachable.
-    container.accessibilityElementsHidden = !shown
+    let active = browser.app.activeTabId
+    container.accessibilityElementsHidden = !shown || browser.recovering.contains(active) || browser.rendererStopped.contains(active)
     container.sync = { [weak container] in
       guard let container else { return }
       MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered) }
@@ -564,6 +565,9 @@ struct SpacesCapsule: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("bar-spaces")
+    #if BAY_LAB
+    .background(MotionProbe(name: "bar"))
+    #endif
   }
 }
 

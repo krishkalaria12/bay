@@ -33,6 +33,7 @@ enum class PageScript(val key: String) {
   STOP_PICKER("stop-picker"),
   TOGGLE_MEDIA("toggle-media"),
   UPDATE_READER("update-reader"),
+  WATCH_ACTIVITY("watch-activity"),
   WATCH_IMAGES("watch-images"),
   DISCOVER_SITE("discover-site"),
   WATCH_READING("watch-reading"),

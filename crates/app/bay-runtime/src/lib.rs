@@ -71,6 +71,7 @@ pub mod plugin_views;
 pub mod plugins_pane;
 pub mod profile_cleanup;
 pub mod prompts;
+pub mod renderer;
 pub mod saver;
 pub mod settings_nav;
 pub mod settings_panes;

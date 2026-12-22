@@ -65,7 +65,8 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity(), EngineHost {
     private lateinit var model: AppModel
-    private lateinit var browser: BrowserModel
+    internal lateinit var browser: BrowserModel
+        private set
     private lateinit var settings: SettingsModel
     private var launched = false
 
@@ -158,8 +159,10 @@ class MainActivity : ComponentActivity(), EngineHost {
 
     override fun onStart() {
         super.onStart()
-        model.startSyncing()
-        model.refreshBangs()
+        if (!BuildConfig.BAY_LAB) {
+            model.startSyncing()
+            model.refreshBangs()
+        }
         if (launched) cameBack() else launch()
         browser.returnToPreviews()
     }
@@ -221,7 +224,7 @@ class MainActivity : ComponentActivity(), EngineHost {
     }
 
     override fun onDestroy() {
-        browser.closeAllPages()
+        browser.dispose()
         super.onDestroy()
     }
 
