@@ -1,67 +1,104 @@
-//! What floats: dialogs, sheets, popovers, palettes and toasts, each with one corner, edge and depth.
+//! What floats: dialogs, sheets, popovers, palettes and toasts. The theme decides what each is made of
+//! (bay_theme::surface); this draws it: a shadow outside its edge, one backing, what's on it, and the edge.
 
-use bay_theme::design::{Depth, Roles, corner};
+use std::cell::Cell;
+
+use bay_theme::Theme;
+use bay_theme::design::Depth;
+use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled, Window,
-    div, px,
+    AnyElement, App, BackdropAppearance, Bounds, BoxShadow, Corners, Element, ElementId,
+    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement,
+    Pixels, RenderOnce, Styled, Window, canvas, div, liquid_glass, px,
 };
 
-use super::{ink, shadow};
+use super::ink;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SurfaceRole {
-    /// A question in the middle of the window.
-    Dialog,
-    /// A longer form over the window.
-    Sheet,
-    /// Beside the control that opened it.
-    Popover,
-    /// The command bar and the other large panels over a page.
-    Palette,
-    /// Something that happened, at the window's edge.
-    Toast,
+thread_local! {
+    static REDUCE_TRANSPARENCY: Cell<bool> = const { Cell::new(false) };
+    /// Whether what's being drawn is on glass.
+    static ON_GLASS: Cell<bool> = const { Cell::new(false) };
 }
 
-impl SurfaceRole {
-    pub const ALL: [Self; 5] = [
-        Self::Dialog,
-        Self::Sheet,
-        Self::Popover,
-        Self::Palette,
-        Self::Toast,
-    ];
+/// Reduce Transparency, as the system last had it (bay_platform::a11y).
+pub fn set_reduce_transparency(reduce: bool) {
+    REDUCE_TRANSPARENCY.set(reduce);
+}
 
-    pub const fn corner(self) -> f32 {
-        match self {
-            Self::Dialog | Self::Sheet => corner::DIALOG,
-            Self::Popover | Self::Toast => corner::CARD,
-            Self::Palette => corner::PALETTE,
-        }
-    }
+pub fn reduce_transparency() -> bool {
+    REDUCE_TRANSPARENCY.get()
+}
 
-    pub const fn depth(self) -> Depth {
-        match self {
-            Self::Dialog | Self::Sheet | Self::Palette => Depth::Modal,
-            Self::Popover | Self::Toast => Depth::Floating,
-        }
+/// How the Glass setting turns out in this window.
+pub fn glass_state(theme: &Theme, window: &Window) -> GlassState {
+    theme.glass_state(window.composites_liquid_glass(), reduce_transparency())
+}
+
+/// What a surface is made of in this window, and the colours of what goes on it.
+pub fn surface_look(role: SurfaceRole, theme: &Theme, window: &Window) -> SurfaceLook {
+    theme.surface(role, glass_state(theme, window))
+}
+
+/// How far a surface is open, from 0 to 1, or `None` while it's closed: it opens and closes in its role's time, turning
+/// back from where it is. Ask on every frame, open or not.
+pub fn surface_presence(
+    key: impl Into<ElementId>,
+    role: SurfaceRole,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<f32> {
+    let shown = super::progress_from(key, false, open, role.motion(), window, cx);
+    (open || shown > 0.).then_some(shown)
+}
+
+/// A depth's shadow.
+pub fn shadow(depth: Depth, dark: bool) -> Vec<BoxShadow> {
+    vec![box_shadow(depth.shadow(dark))]
+}
+
+fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
+    BoxShadow {
+        color: gpui::hsla(0., 0., 0., s.alpha),
+        offset: gpui::point(px(0.), px(s.down)),
+        blur_radius: px(s.blur),
+        spread_radius: px(0.),
+        inset: false,
     }
 }
 
 /// A floating surface round its children. It adds no padding.
 #[derive(IntoElement)]
 pub struct Surface {
-    role: SurfaceRole,
-    roles: Roles,
+    id: ElementId,
+    look: SurfaceLook,
+    shown: f32,
+    behind: Option<bay_theme::Rgba>,
     children: Vec<AnyElement>,
 }
 
 impl Surface {
-    pub fn new(role: SurfaceRole, roles: &Roles) -> Self {
+    /// `id` names the surface for as long as it's up, so another opening can't take its glass.
+    pub fn new(id: impl Into<ElementId>, look: &SurfaceLook) -> Self {
         Self {
-            role,
-            roles: *roles,
+            id: id.into(),
+            look: *look,
+            shown: 1.,
+            behind: None,
             children: Vec::new(),
         }
+    }
+
+    /// How far it's open, from 0 to 1 (`surface_presence`). It fades as one, and glass stays glass.
+    pub fn shown(mut self, shown: f32) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    /// The colour of the page the app draws itself behind the surface, which its glass can't see. Web pages it can.
+    pub fn behind(mut self, color: bay_theme::Rgba) -> Self {
+        self.behind = Some(color);
+        self
     }
 }
 
@@ -72,15 +109,123 @@ impl ParentElement for Surface {
 }
 
 impl RenderOnce for Surface {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let r = self.roles;
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let look = if ON_GLASS.get() {
+            self.look.solid()
+        } else {
+            self.look
+        };
+        let r = look.roles;
+        let radius = px(look.role.corner());
+        let shadows: Vec<BoxShadow> = look.shadows().into_iter().map(box_shadow).collect();
+        let edge = if r.contrast {
+            px(1.)
+        } else {
+            px(1. / window.scale_factor())
+        };
+        let content = div()
+            .rounded(radius)
+            .border(edge)
+            .border_color(ink(r.panel_edge));
+        let body = if let Some(tint) = look.tint {
+            let mut glass = liquid_glass()
+                .fades()
+                .tint(ink(tint))
+                .appearance(if r.dark {
+                    BackdropAppearance::Dark
+                } else {
+                    BackdropAppearance::Light
+                })
+                .rounded(radius);
+            if let Some(behind) = self.behind {
+                glass = glass.backing(ink(behind));
+            }
+            glass
+                .id("glass")
+                .child(content.child(OnGlass(div().children(self.children).into_any_element())))
+                .into_any_element()
+        } else {
+            content
+                .bg(ink(r.panel))
+                .children(self.children)
+                .into_any_element()
+        };
         div()
+            .id(self.id)
             .occlude()
-            .rounded(px(self.role.corner()))
-            .bg(ink(r.panel))
-            .border(px(1.))
-            .border_color(ink(r.panel_edge))
-            .shadow(shadow(self.role.depth(), r.dark))
-            .children(self.children)
+            .relative()
+            .opacity(self.shown.clamp(0., 1.))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| {
+                        window.paint_outside_shadows(bounds, Corners::all(radius), &shadows);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(body)
+    }
+}
+
+/// What's on a glass surface: a surface in there is solid, since glass can't sit on glass.
+struct OnGlass(AnyElement);
+
+impl OnGlass {
+    fn mark<T>(draw: impl FnOnce() -> T) -> T {
+        let before = ON_GLASS.replace(true);
+        let drawn = draw();
+        ON_GLASS.set(before);
+        drawn
+    }
+}
+
+impl Element for OnGlass {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (Self::mark(|| self.0.request_layout(window, cx)), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // A view that kept its layout draws its elements here.
+        Self::mark(|| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
