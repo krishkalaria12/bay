@@ -52,6 +52,24 @@ pub const ALL_METHODS: &[MethodSpec] = &[
         params_schema: r#"{}"#,
         result_schema: r#"{"state":"string","port":"integer?","ws":"string?","active":"string?","generation":"integer?"}"#,
     },
+    MethodSpec {
+        name: "events.list",
+        area: "events",
+        mutates: false,
+        shows_pill: false,
+        description: "List every push event type Bay emits over the native control socket.",
+        params_schema: r#"{}"#,
+        result_schema: r#"{"events":["string"]}"#,
+    },
+    MethodSpec {
+        name: "events.subscribe",
+        area: "events",
+        mutates: false,
+        shows_pill: false,
+        description: "Subscribe this connection to live typed Bay lifecycle events (query/fragment stripped unless fullUrls=true; private windows never emit).",
+        params_schema: r#"{"events":["string"],"fullUrls":"boolean?"}"#,
+        result_schema: r#"{"subscribed":true,"events":["string"],"fullUrls":"boolean"}"#,
+    },
     // 2. Workspace & Atomic Layout Engine
     MethodSpec {
         name: "workspace.get",

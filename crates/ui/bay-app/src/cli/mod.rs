@@ -6,6 +6,7 @@
 
 mod dev;
 mod dispatch;
+mod events;
 mod pill;
 mod plugins;
 mod scripts;
@@ -151,8 +152,11 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
+    events::seed(shell, cx);
+    events::emit("app.launched", json!({}), cx);
     let (kick, mut kicked) = unbounded::<()>();
     cx.observe(shell, move |shell, cx| {
+        events::on_store_changed(&shell, cx);
         if state(cx).is_some_and(|s| {
             s.control.needs_shell_updates(control_on(&shell, cx))
                 || !s.agents.requests.is_empty()
@@ -195,6 +199,12 @@ pub fn engine_event(event: &Event, cx: &App) -> bool {
             .unbounded_send(Msg::Event(event.topic.clone(), event.payload.clone()));
     }
     true
+}
+
+/// Emits an out-of-band lifecycle event (`tab.crashed`, `media.started`, `app.*`, `system.*`, `user.*`)
+/// to any native control socket event subscribers.
+pub fn emit_control_event(event: &str, payload: Value, cx: &mut App) {
+    events::emit(event, payload, cx);
 }
 
 /// An engine service call; `reply` gets its answer on the app's queue.

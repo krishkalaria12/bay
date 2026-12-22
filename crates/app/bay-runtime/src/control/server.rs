@@ -4,7 +4,7 @@
 //! `bay-runtime`). Verified requests are forwarded over `async_channel` to the desktop app's
 //! main thread, which replies through a one-shot `async_channel::Sender<Value>`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -48,6 +48,7 @@ pub enum ControlEvent {
 type OpenStreams = Arc<Mutex<HashMap<u64, std::os::unix::net::UnixStream>>>;
 #[cfg(not(unix))]
 type OpenStreams = Arc<Mutex<HashMap<u64, std::net::TcpStream>>>;
+type Subscribers = Arc<Mutex<HashSet<u64>>>;
 
 /// Handle to a running native control server. Dropping it stops the listener, closes active
 /// client sockets, and removes the socket file (if its inode still matches).
@@ -55,6 +56,7 @@ pub struct ControlServer {
     path: PathBuf,
     stop: Arc<AtomicBool>,
     open: OpenStreams,
+    subscribers: Subscribers,
     #[cfg(unix)]
     socket_identity: Option<(u64, u64)>,
     #[cfg(unix)]
@@ -94,8 +96,36 @@ impl ControlServer {
         &self.path
     }
 
+    /// Marks `connection_id` as an event subscriber so idle read timeouts keep the stream open.
+    pub fn mark_subscriber(&self, connection_id: u64) {
+        if let Ok(mut guard) = self.subscribers.lock() {
+            guard.insert(connection_id);
+        }
+    }
+
+    /// Pushes one NDJSON event frame directly to a connected subscriber. Returns `false` if the
+    /// connection is gone or writing failed.
+    pub fn push_frame(&self, connection_id: u64, frame: &Value) -> bool {
+        let Ok(mut encoded) = serde_json::to_vec(frame) else {
+            return false;
+        };
+        encoded.push(b'\n');
+        let stream_clone = self
+            .open
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(&connection_id).and_then(|s| s.try_clone().ok()));
+        let Some(mut stream) = stream_clone else {
+            return false;
+        };
+        stream.write_all(&encoded).is_ok() && stream.flush().is_ok()
+    }
+
     /// Forcefully disconnects one client connection (e.g. after revocation).
     pub fn disconnect(&self, connection_id: u64) {
+        if let Ok(mut subs) = self.subscribers.lock() {
+            subs.remove(&connection_id);
+        }
         if let Ok(mut guard) = self.open.lock()
             && let Some(stream) = guard.remove(&connection_id)
         {
@@ -138,6 +168,7 @@ impl Drop for ControlServer {
 }
 
 /// Shared per-connection NDJSON request/reply loop used by both Unix and Windows transports.
+#[allow(clippy::too_many_arguments)]
 fn serve_stream<S>(
     connection_id: u64,
     peer: PeerIdentity,
@@ -145,6 +176,7 @@ fn serve_stream<S>(
     tx: async_channel::Sender<ControlEvent>,
     stop: Arc<AtomicBool>,
     open: OpenStreams,
+    subscribers: Subscribers,
     active_count: Arc<AtomicUsize>,
 ) where
     S: io::Read + io::Write,
@@ -163,6 +195,13 @@ fn serve_stream<S>(
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
+                let is_sub = subscribers
+                    .lock()
+                    .ok()
+                    .is_some_and(|s| s.contains(&connection_id));
+                if is_sub {
+                    continue;
+                }
                 break;
             }
             Err(_) => break,
@@ -210,6 +249,9 @@ fn serve_stream<S>(
         }
     }
     let _ = tx.send_blocking(ControlEvent::Disconnected(connection_id));
+    if let Ok(mut subs) = subscribers.lock() {
+        subs.remove(&connection_id);
+    }
     if let Ok(mut guard) = open.lock() {
         guard.remove(&connection_id);
     }
@@ -340,17 +382,20 @@ mod unix_impl {
 
         let stop = Arc::new(AtomicBool::new(false));
         let open: OpenStreams = Arc::new(Mutex::new(HashMap::new()));
+        let subscribers: Subscribers = Arc::new(Mutex::new(HashSet::new()));
         let stop_clone = Arc::clone(&stop);
         let open_clone = Arc::clone(&open);
+        let subs_clone = Arc::clone(&subscribers);
 
         let thread = std::thread::Builder::new()
             .name("bay-control-sock".into())
-            .spawn(move || accept_loop(listener, woken, tx, stop_clone, open_clone))?;
+            .spawn(move || accept_loop(listener, woken, tx, stop_clone, open_clone, subs_clone))?;
 
         Ok(ControlServer {
             path: socket_path,
             stop,
             open,
+            subscribers,
             socket_identity: Some(socket_identity),
             wake: Some(wake),
             _lock: lock_file,
@@ -454,6 +499,7 @@ mod unix_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
+        subscribers: Subscribers,
     ) {
         let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
@@ -512,11 +558,12 @@ mod unix_impl {
                         let tx = tx.clone();
                         let stop = Arc::clone(&stop);
                         let open = Arc::clone(&open);
+                        let subs = Arc::clone(&subscribers);
                         let active = Arc::clone(&active_count);
                         let _ = std::thread::Builder::new()
                             .name(format!("bay-ctrl-{conn_id}"))
                             .spawn(move || {
-                                serve_stream(conn_id, peer, stream, tx, stop, open, active);
+                                serve_stream(conn_id, peer, stream, tx, stop, open, subs, active);
                             });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
@@ -663,19 +710,29 @@ mod tcp_impl {
 
         let stop = Arc::new(AtomicBool::new(false));
         let open: OpenStreams = Arc::new(Mutex::new(HashMap::new()));
+        let subscribers: Subscribers = Arc::new(Mutex::new(HashSet::new()));
         let stop_clone = Arc::clone(&stop);
         let open_clone = Arc::clone(&open);
+        let subs_clone = Arc::clone(&subscribers);
         let expected_token = token;
         let thread = std::thread::Builder::new()
             .name("bay-control-tcp".into())
             .spawn(move || {
-                accept_loop(listener, expected_token, tx, stop_clone, open_clone);
+                accept_loop(
+                    listener,
+                    expected_token,
+                    tx,
+                    stop_clone,
+                    open_clone,
+                    subs_clone,
+                );
             })?;
 
         Ok(ControlServer {
             path: descriptor_path,
             stop,
             open,
+            subscribers,
             addr: Some(addr),
             thread: Some(thread),
         })
@@ -687,6 +744,7 @@ mod tcp_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
+        subscribers: Subscribers,
     ) {
         let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
@@ -712,16 +770,18 @@ mod tcp_impl {
             let tx = tx.clone();
             let stop = Arc::clone(&stop);
             let open = Arc::clone(&open);
+            let subs = Arc::clone(&subscribers);
             let active = Arc::clone(&active_count);
             let token = expected_token.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("bay-ctrl-{conn_id}"))
                 .spawn(move || {
-                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, open, active);
+                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, open, subs, active);
                 });
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn serve_authenticated_tcp(
         conn_id: u64,
         mut stream: TcpStream,
@@ -729,6 +789,7 @@ mod tcp_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
+        subscribers: Subscribers,
         active: Arc<AtomicUsize>,
     ) {
         // First line must be `AUTH <token>\n` before NDJSON requests start.
@@ -754,7 +815,7 @@ mod tcp_impl {
             return;
         }
         let peer = PeerIdentity::from_process(0, None, None, true);
-        serve_stream(conn_id, peer, stream, tx, stop, open, active);
+        serve_stream(conn_id, peer, stream, tx, stop, open, subscribers, active);
     }
 
     fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

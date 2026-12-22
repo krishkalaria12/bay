@@ -9,11 +9,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bay_runtime::control::peer::DoorbellQuestion;
 use bay_runtime::control::{
-    ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
-    ControlReply, ControlServer, Doorbell, DoorbellStatus, InboundRequest, PillDisplay,
-    check_client_protocol, control_channel, control_socket_path, hello_payload,
-    method_catalog_filtered_json, method_mutates, reply_err, reply_ok, sanitize_caller,
-    shows_control_pill,
+    ALL_EVENT_NAMES, ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent,
+    ControlPillState, ControlReply, ControlServer, Doorbell, DoorbellStatus, EventBus,
+    InboundRequest, LifecycleEvent, PillDisplay, StoreEventTracker, check_client_protocol,
+    control_channel, control_socket_path, hello_payload, method_catalog_filtered_json,
+    method_mutates, reply_err, reply_ok, sanitize_caller, shows_control_pill,
 };
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use gpui::App;
@@ -32,6 +32,8 @@ pub(super) struct SocketRuntime {
     waiting_requests: HashMap<u64, Vec<InboundRequest>>,
     pill: ControlPillState,
     linger_scheduled: bool,
+    events: EventBus,
+    tracker: StoreEventTracker,
 }
 
 impl SocketRuntime {
@@ -64,12 +66,45 @@ impl SocketRuntime {
         self.pill.linger_remaining(now)
     }
 
+    pub(super) fn seed_events(&mut self, browser: &bay_state::Browser) {
+        self.tracker.seed(browser);
+    }
+
+    pub(super) fn diff_and_publish(&mut self, browser: &bay_state::Browser) {
+        let emitted = self.tracker.diff(browser);
+        if self.events.is_empty() {
+            return;
+        }
+        for ev in emitted {
+            self.publish_event(&ev);
+        }
+    }
+
+    pub(super) fn publish_event(&mut self, event: &LifecycleEvent) {
+        if self.events.is_empty() {
+            return;
+        }
+        let Some(server) = self.server.as_ref() else {
+            return;
+        };
+        let mut dropped = Vec::new();
+        for (conn_id, frame) in self.events.deliveries(event) {
+            if !server.push_frame(conn_id, &frame) {
+                dropped.push(conn_id);
+            }
+        }
+        for conn_id in dropped {
+            self.events.unsubscribe(conn_id);
+        }
+    }
+
     pub(super) fn stop_all(&mut self) {
         if let Some(mut server) = self.server.take() {
             server.stop();
         }
         self.admitted.clear();
         self.callers.clear();
+        self.events.clear();
         for resolved in self.doorbell.clear_pending() {
             for conn in resolved.connections {
                 if let Some(reqs) = self.waiting_requests.remove(&conn) {
@@ -195,6 +230,7 @@ fn handle_event(event: ControlEvent, cx: &mut App) {
                 s.socket.admitted.remove(&conn_id);
                 s.socket.callers.remove(&conn_id);
                 s.socket.waiting_requests.remove(&conn_id);
+                s.socket.events.unsubscribe(conn_id);
                 s.socket.doorbell.leave(conn_id);
                 let now = now_secs();
                 s.socket.pill.note_native_disconnect(conn_id, now);
@@ -492,6 +528,33 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
             Ok(json!({ "ok": true }))
         }
         "control.devtoolsEndpoint" => read_devtools_endpoint(cx),
+        "events.list" => Ok(json!({ "events": ALL_EVENT_NAMES })),
+        "events.subscribe" => {
+            let filters: Vec<String> = params
+                .get("events")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            let full_urls = params
+                .get("fullUrls")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            with(cx, |s| {
+                if let Some(server) = s.socket.server.as_ref() {
+                    server.mark_subscriber(conn_id);
+                }
+                s.socket
+                    .events
+                    .subscribe(conn_id, filters.clone(), full_urls);
+            });
+            Ok(json!({
+                "subscribed": true,
+                "events": filters,
+                "fullUrls": full_urls,
+            }))
+        }
         _ => {
             super::dispatch::dispatch(
                 super::dispatch::DispatchContext {
@@ -622,6 +685,7 @@ fn method_area(method: &str) -> &'static str {
     }
     match method.split('.').next().unwrap_or("") {
         "plugins" => "plugins",
+        "events" => "events",
         "workspace" | "apply" => "workspace",
         "tabs" => "tabs",
         "groups" | "folders" | "localFiles" => "groups",

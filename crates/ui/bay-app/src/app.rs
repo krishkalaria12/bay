@@ -2264,7 +2264,12 @@ impl Shell {
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
-            Inbound::App(AppEvent::Quit) => self.quit(cx),
+            Inbound::App(AppEvent::Quit) => {
+                cx.defer(|cx| {
+                    crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
+                });
+                self.quit(cx);
+            }
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -2292,7 +2297,18 @@ impl Shell {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
                 }
-                cx.defer(move |cx| crate::extensions::set_active(active, cx));
+                cx.defer(move |cx| {
+                    crate::extensions::set_active(active, cx);
+                    crate::cli::emit_control_event(
+                        if active {
+                            "app.activated"
+                        } else {
+                            "app.deactivated"
+                        },
+                        serde_json::json!({}),
+                        cx,
+                    );
+                });
             }
             Inbound::App(AppEvent::Pressure(level)) => {
                 use bay_runtime::lifecycle::Pressure;

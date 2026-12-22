@@ -103,6 +103,31 @@ impl ControlClient {
         Ok(client)
     }
 
+    /// Reads the next pushed NDJSON event frame from a subscribed control connection.
+    /// Returns `Ok(None)` cleanly on EOF (e.g. Bay quit or disabled control).
+    pub async fn next_event(&mut self) -> Result<Option<Value>, ControlClientError> {
+        let mut line = String::new();
+        match self.reader.read_line(&mut line).await {
+            Ok(0) => Ok(None),
+            Ok(_) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    return Ok(Some(Value::Null));
+                }
+                serde_json::from_str::<Value>(trimmed)
+                    .map(Some)
+                    .map_err(|err| {
+                        ControlClientError::ConnectionLost(format!(
+                            "Bay sent malformed event JSON: {err}"
+                        ))
+                    })
+            }
+            Err(err) => Err(ControlClientError::ConnectionLost(format!(
+                "Event stream disconnected ({err})."
+            ))),
+        }
+    }
+
     /// Sends one NDJSON RPC request and awaits its reply within `timeout`.
     pub async fn call(
         &mut self,
