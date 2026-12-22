@@ -12,16 +12,16 @@ pub fn status_line(
 ) -> String {
     let since = last_synced_at.map(&ago);
     let line = match status {
-        SyncStatus::Starting => "starting up".to_owned(),
-        SyncStatus::Updating => "updating".to_owned(),
-        SyncStatus::Offline => "offline".to_owned(),
+        SyncStatus::Starting => "Starting up".to_owned(),
+        SyncStatus::Updating => "Updating".to_owned(),
+        SyncStatus::Offline => "Offline".to_owned(),
         SyncStatus::Stalled | SyncStatus::Locked => match &since {
-            Some(since) => format!("not syncing · last synced {since}"),
-            None => "not syncing".to_owned(),
+            Some(since) => format!("Not syncing · last synced {since}"),
+            None => "Not syncing".to_owned(),
         },
         _ => match since.filter(|s| s != "just now") {
-            Some(since) => format!("updated {since}"),
-            None => "updated just now".to_owned(),
+            Some(since) => format!("Updated {since}"),
+            None => "Updated just now".to_owned(),
         },
     };
     match pending {
@@ -80,7 +80,7 @@ pub fn kit_text(words: &[String], date: &str, device: &str) -> String {
         String::new(),
     ];
     for (i, step) in [
-        "Open Bay › Settings › Sync, and choose the same sync folder.",
+        "Open Bay › Settings › Spaces & Sync, and choose the same sync folder.",
         "Click Enter Recovery Phrase.",
         "Paste the 24 words below.",
     ]
