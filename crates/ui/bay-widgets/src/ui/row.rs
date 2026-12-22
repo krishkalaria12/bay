@@ -49,6 +49,8 @@ pub fn group(roles: &Roles, rows: impl IntoIterator<Item = AnyElement>) -> Div {
         .border(px(1.))
         .border_color(ink(r.group_edge))
         .overflow_hidden()
+        // What's cut to its corners could otherwise be squeezed shorter than its rows.
+        .flex_shrink_0()
         .children(rows.into_iter().enumerate().flat_map(move |(index, row)| {
             let line = (index > 0).then(|| {
                 div()
@@ -274,12 +276,15 @@ impl RenderOnce for Row {
     }
 }
 
-/// A row in a menu, a popover or a palette: a symbol, a title, and its shortcut or a word about it at the end.
+/// A row in a menu, a popover, a palette or a sidebar: a symbol, a title, and its shortcut or a word about it at the
+/// end.
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
     title: SharedString,
-    icon: Option<SharedString>,
+    role: gpui::Role,
+    lead: Option<AnyElement>,
+    under: Option<SharedString>,
     detail: Option<SharedString>,
     keys: Option<SharedString>,
     selected: bool,
@@ -295,7 +300,9 @@ impl MenuRow {
         Self {
             id: id.into(),
             title: title.into(),
-            icon: None,
+            role: gpui::Role::MenuItem,
+            lead: None,
+            under: None,
             detail: None,
             keys: None,
             selected: false,
@@ -305,8 +312,33 @@ impl MenuRow {
         }
     }
 
-    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
-        self.icon = Some(icon.into());
+    pub fn icon(self, icon: impl Into<SharedString>) -> Self {
+        let symbol = Icon::new(icon.into()).size(13.).color(ink(self.roles.icon));
+        self.lead(
+            div()
+                .size(px(space::BLOCK))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(symbol),
+        )
+    }
+
+    /// What stands before the title when it's more than a symbol.
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    /// What it is to a screen reader when it isn't in a menu.
+    pub fn role(mut self, role: gpui::Role) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// A line under the title: where it is. The title takes the lines it needs.
+    pub fn under(mut self, under: impl Into<SharedString>) -> Self {
+        self.under = Some(under.into());
         self
     }
 
@@ -333,9 +365,11 @@ impl MenuRow {
 impl RenderOnce for MenuRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
+        let one_line = self.under.is_none();
         let frame = div()
             .id(self.id)
-            .h(px(Self::HEIGHT))
+            .when(one_line, |d| d.h(px(Self::HEIGHT)))
+            .when(!one_line, |d| d.py(px(space::LABEL)))
             .px(px(space::SMALL))
             .flex()
             .items_center()
@@ -348,27 +382,23 @@ impl RenderOnce for MenuRow {
             .aria_selected(self.selected);
         pressable(
             frame,
-            gpui::Role::MenuItem,
+            self.role,
             self.title.clone(),
             Ring::Around(corner::SMALL),
             self.disabled,
             &r,
             self.click,
         )
-        .children(self.icon.map(|icon| {
-            div()
-                .flex_none()
-                .size(px(space::BLOCK))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(icon).size(13.).color(ink(r.icon)))
-        }))
+        .children(self.lead.map(|lead| div().flex_none().child(lead)))
         .child(
-            text(TextRole::Body, r.text, self.title)
+            div()
                 .flex_1()
                 .min_w_0()
-                .truncate(),
+                .child(text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()))
+                .children(
+                    self.under
+                        .map(|under| text(TextRole::Support, r.text_second, under)),
+                ),
         )
         .children(
             self.detail

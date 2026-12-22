@@ -124,7 +124,11 @@ impl RenderOnce for Surface {
         } else {
             px(1. / window.scale_factor())
         };
+        // Where the surface is held to a height, what's on it shrinks to it, so a list in it can scroll.
         let content = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
             .rounded(radius)
             .border(edge)
             .border_color(ink(r.panel_edge));
@@ -155,6 +159,9 @@ impl RenderOnce for Surface {
             .id(self.id)
             .occlude()
             .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
             .group_opacity(self.shown)
             .child(
                 canvas(
