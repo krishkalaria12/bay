@@ -67,7 +67,9 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
             "mcp",
             match &args.command {
                 McpCommand::Serve { data_dir, .. } => data_dir.as_deref(),
-                McpCommand::Install { .. } => None,
+                McpCommand::Install { .. }
+                | McpCommand::Uninstall { .. }
+                | McpCommand::Status { .. } => None,
             },
         ),
         Command::On(args) => ("on", args.data_dir.as_deref()),
@@ -88,6 +90,9 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
         Command::Browse(args) => ("browse", args.data_dir.as_deref()),
         Command::Repl(args) => ("repl", args.data_dir.as_deref()),
         Command::Notes(args) => ("notes", args.data_dir.as_deref()),
+        Command::Events(args) => ("events", args.data_dir.as_deref()),
+        Command::Hooks(args) => ("hooks", args.data_dir.as_deref()),
+        Command::Computer(args) => ("computer", args.data_dir.as_deref()),
     }
 }
 

@@ -106,35 +106,19 @@ pub struct ReplArgs {
     pub json: bool,
 }
 
-/// Runs a single TS/JS script against the warm `bay browse` daemon in QuickJS and returns `(exit_code, result_or_trace)`.
-pub fn run_script(code: &str, opts: &BrowseClientOptions, timeout: Duration, as_json: bool) -> i32 {
-    let prepared = match prepare(code, "script.ts") {
-        Ok(js) => js,
-        Err(err) => return fail(2, &format!("bay browse script: syntax error: {}", err.0)).status,
-    };
-
-    let rt = match Runtime::new() {
-        Ok(r) => {
-            r.set_memory_limit(DEFAULT_SCRIPT_MEMORY_CAP_BYTES as usize);
-            r
-        }
-        Err(err) => {
-            return fail(1, &format!("bay browse script: QuickJS init failed: {err}")).status;
-        }
-    };
-    let ctx = match Context::full(&rt) {
-        Ok(c) => c,
-        Err(err) => {
-            return fail(
-                1,
-                &format!("bay browse script: QuickJS context failed: {err}"),
-            )
-            .status;
-        }
-    };
-
+/// Runs a single TS/JS script against the warm `bay browse` daemon in QuickJS and returns the
+/// JSON result value (used by `bay mcp`'s `browser_repl` tool).
+pub fn run_script_capture(
+    code: &str,
+    opts: &BrowseClientOptions,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let prepared = prepare(code, "script.ts").map_err(|e| format!("syntax error: {}", e.0))?;
+    let rt = Runtime::new().map_err(|e| format!("QuickJS init failed: {e}"))?;
+    rt.set_memory_limit(DEFAULT_SCRIPT_MEMORY_CAP_BYTES as usize);
+    let ctx = Context::full(&rt).map_err(|e| format!("QuickJS context failed: {e}"))?;
     let bridge_opts = opts.clone();
-    let outcome: Result<Value, String> = ctx.with(|ctx| {
+    ctx.with(|ctx| {
         install_bridge(&ctx, bridge_opts, timeout)?;
         ctx.eval::<(), _>(SCRIPT_PRELUDE)
             .map_err(|e| format!("prelude error: {e}"))?;
@@ -153,7 +137,12 @@ pub fn run_script(code: &str, opts: &BrowseClientOptions, timeout: Duration, as_
                 Err(format!("{err} (trace: {trace})"))
             }
         }
-    });
+    })
+}
+
+/// Runs a single TS/JS script against the warm `bay browse` daemon in QuickJS and returns `(exit_code, result_or_trace)`.
+pub fn run_script(code: &str, opts: &BrowseClientOptions, timeout: Duration, as_json: bool) -> i32 {
+    let outcome = run_script_capture(code, opts, timeout);
 
     match outcome {
         Ok(payload) => {
