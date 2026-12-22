@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::*, px,
 };
 
-use super::{Click, Ring, blend, ink, pressable, progress, round, text, typed};
+use super::{Click, Ring, blend, explained, ink, pressable, progress, round, text, typed};
 use crate::Icon;
 
 const fn toggled(on: bool) -> Toggled {
@@ -20,6 +20,7 @@ const fn toggled(on: bool) -> Toggled {
 pub struct Switch {
     id: ElementId,
     name: SharedString,
+    about: Option<SharedString>,
     on: bool,
     roles: Roles,
     disabled: bool,
@@ -40,11 +41,18 @@ impl Switch {
         Self {
             id: id.into(),
             name: name.into(),
+            about: None,
             on,
             roles: *roles,
             disabled: false,
             click: None,
         }
+    }
+
+    /// What it does, for a screen reader.
+    pub fn about(mut self, about: Option<SharedString>) -> Self {
+        self.about = about;
+        self
     }
 
     press_builders!();
@@ -66,7 +74,7 @@ impl RenderOnce for Switch {
             .bg(blend(r.track, r.accent, t))
             .aria_toggled(toggled(self.on));
         pressable(
-            frame,
+            explained(frame, self.about),
             gpui::Role::Switch,
             self.name,
             Ring::Around(round(Self::HEIGHT)),
