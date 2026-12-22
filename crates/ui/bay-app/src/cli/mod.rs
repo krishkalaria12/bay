@@ -5,6 +5,7 @@
 //! (cli); Settings › Advanced draws them (settings/panes/coding_agents.rs).
 
 mod dev;
+mod dispatch;
 mod pill;
 mod plugins;
 mod scripts;

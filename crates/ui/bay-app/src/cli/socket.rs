@@ -12,7 +12,8 @@ use bay_runtime::control::{
     ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
     ControlReply, ControlServer, Doorbell, DoorbellStatus, InboundRequest, PillDisplay,
     check_client_protocol, control_channel, control_socket_path, hello_payload,
-    method_catalog_json, method_mutates, reply_err, reply_ok, sanitize_caller, shows_control_pill,
+    method_catalog_filtered_json, method_mutates, reply_err, reply_ok, sanitize_caller,
+    shows_control_pill,
 };
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use gpui::App;
@@ -466,8 +467,9 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
         }
         "ping" => Ok(json!({ "ok": true })),
         "methods" => {
-            let filter = params.get("name").and_then(Value::as_str);
-            method_catalog_json(filter)
+            let filter_name = params.get("name").and_then(Value::as_str);
+            let filter_area = params.get("area").and_then(Value::as_str);
+            method_catalog_filtered_json(filter_name, filter_area)
         }
         "caller" => {
             let active = params
@@ -490,7 +492,22 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
             Ok(json!({ "ok": true }))
         }
         "control.devtoolsEndpoint" => read_devtools_endpoint(cx),
-        other => Err(ControlError::unknown_method(other)),
+        _ => {
+            super::dispatch::dispatch(
+                super::dispatch::DispatchContext {
+                    id,
+                    method,
+                    params,
+                    reply,
+                    area,
+                    mutates,
+                    started,
+                    caller_kind,
+                },
+                cx,
+            );
+            return;
+        }
     };
 
     let caller_kind = state(cx)
@@ -570,7 +587,7 @@ fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     }))
 }
 
-fn send_error(
+pub(super) fn send_error(
     id: Value,
     error: ControlError,
     reply: &ControlReply,
@@ -607,23 +624,28 @@ fn method_area(method: &str) -> &'static str {
         "plugins" => "plugins",
         "workspace" | "apply" => "workspace",
         "tabs" => "tabs",
-        "groups" | "folders" => "groups",
+        "groups" | "folders" | "localFiles" => "groups",
         "spaces" | "profiles" => "spaces",
         "windows" => "windows",
+        "splits" | "peeks" => "splits",
         "commands" | "run" => "commands",
         "bookmarks" => "bookmarks",
         "history" => "history",
-        "downloads" => "downloads",
+        "downloads" | "closed" => "downloads",
         "settings" | "search" => "settings",
-        "sites" => "sites",
+        "sites" | "adaptiveDark" | "passwords" | "autofill" => "sites",
         "shields" => "shields",
         "extensions" => "extensions",
         "media" => "media",
+        "boosts" => "boosts",
+        "easels" => "easels",
+        "live" => "live",
+        "sync" => "sync",
         _ => "other",
     }
 }
 
-fn record_telemetry(
+pub(super) fn record_telemetry(
     area: &'static str,
     mutates: bool,
     ipc_ms: u128,

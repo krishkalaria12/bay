@@ -473,7 +473,29 @@
       "fields": {
         "duration_ms": "number",
         "success": "boolean",
-        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback", "call", "methods"]
+        "command": [
+          "exec",
+          "plugins",
+          "skills",
+          "scripts",
+          "mcp",
+          "on",
+          "feedback",
+          "call",
+          "methods",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "apply",
+          "commands",
+          "run",
+          "history",
+          "bookmarks",
+          "downloads",
+          "config",
+          "theme"
+        ]
       }
     },
     "control_request": {
@@ -488,6 +510,7 @@
           "groups",
           "spaces",
           "windows",
+          "splits",
           "commands",
           "bookmarks",
           "history",
@@ -497,6 +520,10 @@
           "shields",
           "extensions",
           "media",
+          "boosts",
+          "easels",
+          "live",
+          "sync",
           "other"
         ],
         "mutates": "boolean",
