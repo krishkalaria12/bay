@@ -1,24 +1,23 @@
 //! Settings › Shortcuts (components/settings/panes/Shortcuts.tsx): the menu bar's actions by menu, each with its
 //! keys, searched and filtered; a click records new keys, which the menu bar takes at once.
 
-use bay_runtime::shortcuts::{
-    self as keys, Combo, Filter, MenuShortcut, Overrides, effective, format_shortcut,
-};
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-};
-
-use super::kit::{self, Choice, WARNING, description, push_button, rich_row};
+use super::kit::{self, description, rich_row};
 use super::pane_state::{RecordTarget, Recording};
 use crate::Host;
 use crate::SettingsWindow;
-use crate::controls::text_in;
-use crate::controls::{group, section_header, set_setting};
-use crate::focus_ring::Focus;
+use crate::controls::{
+    Choice, centered, group, search_field, section_header, set_setting, text_in,
+};
+use bay_runtime::shortcuts::{
+    self as keys, Combo, Filter, MenuShortcut, Overrides, effective, format_shortcut,
+};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{ButtonSize, Notice, Ring, focus_ring, ink};
+use gpui::{AnyElement, App, Context, Rgba, SharedString, div, prelude::*, px};
+
+/// The least room a shortcut's keys have.
+const FIELD_WIDTH: f32 = 110.;
 
 /// The person's shortcuts, as the store has them.
 pub(super) fn overrides(host: &Host, cx: &App) -> Overrides {
@@ -76,26 +75,23 @@ pub(super) fn shortcut_field(
     combo: &Combo,
     remappable: bool,
     recording: bool,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
     record: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
     clear: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> AnyElement {
-    let form = form_colors(theme.dark);
     let text = if recording {
         "Type Shortcut".to_owned()
     } else {
         format_shortcut(combo)
     };
     if !remappable {
-        return div()
+        return text_in(TextRole::Body, roles.text_second)
             .id(SharedString::from(format!("keys-{field_id}")))
-            .min_w(px(110.))
+            .min_w(px(FIELD_WIDTH))
             .flex()
             .justify_end()
-            .tooltip(bay_widgets::tooltip("(not remappable)"))
-            .text_size(px(13.))
-            .text_color(color(&theme.text_tertiary))
+            .tooltip(bay_widgets::tooltip("macOS keeps these keys"))
             .child(SharedString::from(if text.is_empty() {
                 "—".to_owned()
             } else {
@@ -105,37 +101,41 @@ pub(super) fn shortcut_field(
     }
     let hovered = view.pane_state.hovered_field.as_deref() == Some(field_id);
     let owned_id = field_id.to_owned();
-    let accent = form.accent;
+    let accent = ink(roles.accent);
+    let radius = corner::SMALL;
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
         .relative()
         .child(crate::controls::probe(format!("shortcut-{field_id}")))
-        .min_w(px(110.))
-        .h(px(24.))
-        .px(px(8.))
-        .rounded(px(6.))
+        .min_w(px(FIELD_WIDTH))
+        .h(px(ButtonSize::Small.height()))
+        .px(px(space::SMALL))
+        .rounded(px(radius))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .bg(color(&if recording {
-            format!("{accent}33")
+        .gap(px(space::TIGHT))
+        .bg(if recording {
+            Rgba { a: 0.2, ..accent }
         } else if hovered {
-            form.control_hover.to_owned()
+            ink(roles.control_hover)
         } else {
-            form.control.to_owned()
-        }))
-        .border(px(if recording { 1.5 } else { 1. }))
-        .border_color(color(if recording {
+            ink(roles.control)
+        })
+        .border(px(1.))
+        .border_color(if recording {
             accent
         } else {
-            form.control_border
-        }))
+            ink(roles.control_edge)
+        })
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(format!("Shortcut for {label}")))
         .aria_value(SharedString::from(text.clone()))
         .aria_description("Press to record a shortcut")
-        .focus_ring(theme.dark)
+        .focusable()
+        .tab_stop(true)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(focus_ring(Ring::Around(radius), roles))
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
             let now = on.then(|| owned_id.clone());
             if this.pane_state.hovered_field != now
@@ -153,33 +153,28 @@ pub(super) fn shortcut_field(
             }))
         })
         .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_center()
-                .text_size(px(13.))
-                .text_color(color(if recording {
-                    accent
-                } else if text.is_empty() {
-                    &theme.text_tertiary
+            text_in(
+                TextRole::Body,
+                if text.is_empty() {
+                    roles.text_second
                 } else {
-                    &theme.text_primary
-                }))
-                .child(SharedString::from(if text.is_empty() {
-                    "None".to_owned()
-                } else {
-                    text
-                })),
+                    roles.text
+                },
+            )
+            .flex_1()
+            .flex()
+            .justify_center()
+            .child(SharedString::from(if text.is_empty() {
+                "None".to_owned()
+            } else {
+                text
+            })),
         )
         .when(hovered && !recording && !combo.key.is_empty(), |d| {
             d.child(
-                div()
+                centered()
                     .id(SharedString::from(format!("clear-{field_id}")))
-                    .focus_ring(theme.dark)
                     .size(px(14.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .tooltip(bay_widgets::tooltip("Remove Shortcut"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -188,7 +183,7 @@ pub(super) fn shortcut_field(
                     .child(
                         Icon::new("xmark.circle.fill")
                             .size(11.)
-                            .color(color(&theme.text_tertiary)),
+                            .color(ink(roles.icon)),
                     ),
             )
         })
@@ -200,7 +195,7 @@ fn action_row(
     items: &[MenuShortcut],
     overrides: &Overrides,
     item: &MenuShortcut,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let host = view.host.clone();
@@ -214,7 +209,7 @@ fn action_row(
                 "arrow.uturn.backward",
                 "Reset to Default",
                 false,
-                theme,
+                roles,
             )
             .on_click(move |_, _, cx| set_shortcut(&host, &id, None, cx))
             .into_any_element(),
@@ -245,7 +240,7 @@ fn action_row(
         &effective(item, overrides),
         item.remappable,
         recording,
-        theme,
+        roles,
         cx,
         record,
         clear,
@@ -254,9 +249,9 @@ fn action_row(
         .relative()
         .child(crate::controls::probe(format!("row-shortcut-{}", item.id)))
         .child(rich_row(
-            theme,
+            roles,
             SharedString::from(item.title.clone()),
-            text.map(|t| description(theme, t, clash.then_some(WARNING))),
+            text.map(|t| description(roles, t, clash.then_some(roles.problem))),
             controls,
         ))
         .into_any_element()
@@ -265,7 +260,7 @@ fn action_row(
 /// Settings › Shortcuts (ShortcutsPane).
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let query = view
@@ -281,68 +276,61 @@ pub(super) fn pane(
     let shown = keys::shown(&items, &overrides, &typed, filter);
     let menus = keys::menus(&shown);
     let this = cx.entity().downgrade();
-    let filter_pop_up = kit::pop_up(
+    let filter_pop_up = kit::pop_up_control(
         "shortcut-filter",
+        "Show",
         Filter::CHOICES
             .iter()
             .map(|(v, t)| Choice::Option((*v).to_owned(), (*t).to_owned()))
             .collect(),
         filter.id(),
-        170.,
-        false,
-        theme,
+        roles,
         move |v, cx| {
             let _ = this.update(cx, |view, cx| {
                 view.pane_state.shortcut_filter = Filter::of(v);
                 cx.notify();
             });
         },
-    );
+    )
+    .into_any_element();
     let reset_all = {
         let host = host.clone();
-        push_button(
+        kit::action(
             "reset-all-shortcuts",
             "Reset All Shortcuts",
-            false,
-            overrides.is_empty(),
-            theme,
-            move |_, cx| save(&host, &Overrides::new(), cx),
+            kit::Kind::Normal,
+            !overrides.is_empty(),
+            roles,
+            move |_, _, cx| save(&host, &Overrides::new(), cx),
         )
     };
     let mut out = vec![
-        text_in(12.5, &theme.text_secondary)
-            .mt(px(20.))
-            .line_height(px(17.))
-            .child("Perform common actions in Bay faster and from anywhere. Select an action to customize its keyboard shortcut.")
+        text_in(TextRole::Support, roles.text_second)
+            .mt(px(space::GROUP))
+            .px(px(space::ROW))
+            .child("Click an action's keys, then press the ones you want.")
             .into_any_element(),
         div()
-            .mt(px(14.))
+            .mt(px(space::ROW))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(div().flex_1().child(crate::controls::search_field(theme, &query, cx)))
+            .gap(px(space::SMALL))
+            .child(div().flex_1().child(search_field(roles, &query, cx)))
             .child(filter_pop_up)
             .child(reset_all)
             .into_any_element(),
     ];
     if shown.is_empty() {
-        out.push(
-            text_in(13., &theme.text_tertiary)
-                .mt(px(30.))
-                .flex()
-                .justify_center()
-                .child("No matching actions")
-                .into_any_element(),
-        );
+        out.push(Notice::empty("magnifyingglass", "No matching actions", roles).into_any_element());
     }
     for menu in menus {
-        out.push(section_header(theme, &menu, None));
+        out.push(section_header(roles, &menu, None));
         let rows = shown
             .iter()
             .filter(|i| i.path.first().map(String::as_str).unwrap_or_default() == menu)
-            .map(|item| action_row(view, &items, &overrides, item, theme, cx))
+            .map(|item| action_row(view, &items, &overrides, item, roles, cx))
             .collect();
-        out.push(group(theme, rows));
+        out.push(group(roles, rows));
     }
     out
 }

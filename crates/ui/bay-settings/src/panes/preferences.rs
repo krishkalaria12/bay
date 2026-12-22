@@ -7,11 +7,10 @@ use crate::controls::{group, row, switch_row};
 use bay_core::settings::transfer::{MAX_BYTES, PreferencePlan, PreferenceRow};
 use bay_host::FeatureOutcome;
 use bay_runtime::preference_transfer::{self as transfer, Patch};
-use bay_theme::Theme;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, TextRole};
+use bay_widgets::ui;
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -27,7 +26,7 @@ const STALE: &str = "Settings changed. Open the file again to review.";
 
 pub(super) fn section(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let enabled = !view.data.transferring;
@@ -37,25 +36,25 @@ pub(super) fn section(
         .child(kit::action(
             "preferences-import",
             "Import…",
-            Kind::Default,
+            Kind::Normal,
             enabled,
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| start(view, true, cx)),
         ))
         .child(kit::action(
             "preferences-export",
             "Export…",
-            Kind::Default,
+            Kind::Normal,
             enabled,
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| start(view, false, cx)),
         ))
         .into_any_element();
     group(
-        theme,
+        roles,
         vec![row(
-            theme,
-            "Transfer preferences",
+            roles,
+            Setting::Preferences,
             Some(
                 view.data.preference_status.unwrap_or(
                     "Choose shortcuts, appearance, search, privacy and blocking settings.",
@@ -154,7 +153,7 @@ fn review(bytes: Option<Vec<u8>>, cx: &mut Context<SettingsWindow>) {
 
 pub(super) fn sheet(
     review: &Review,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let importing = review.plan.is_import();
@@ -165,7 +164,7 @@ pub(super) fn sheet(
     })];
     if review.rows.is_empty() {
         body.push(
-            kit::note("No changes to apply.", 13., &theme.text_secondary)
+            ui::text(TextRole::Body, roles.text_second, "No changes to apply.")
                 .mt(px(8.))
                 .into_any_element(),
         );
@@ -181,7 +180,7 @@ pub(super) fn sheet(
                 );
                 let on = review.selected.contains(&key);
                 switch_row(
-                    theme,
+                    roles,
                     SharedString::from(format!("preferences-choice-{key}")),
                     &entry.label,
                     Some(&detail),
@@ -204,7 +203,7 @@ pub(super) fn sheet(
                 .mt(px(10.))
                 .max_h(px(380.))
                 .overflow_y_scroll()
-                .child(group(theme, rows))
+                .child(group(roles, rows))
                 .into_any_element(),
         );
     }
@@ -212,8 +211,7 @@ pub(super) fn sheet(
         body.push(
             kit::note(
                 &format!("Skipped {} unavailable preferences.", review.plan.skipped()),
-                12.,
-                &theme.text_secondary,
+                roles.text_second,
             )
             .mt(px(8.))
             .into_any_element(),
@@ -222,8 +220,8 @@ pub(super) fn sheet(
     let mut buttons = vec![kit::close_button(
         "preferences-cancel",
         "Cancel",
-        Kind::Default,
-        theme,
+        Kind::Normal,
+        roles,
         cx,
     )];
     if !review.rows.is_empty() {
@@ -234,14 +232,14 @@ pub(super) fn sheet(
             } else {
                 "Save…"
             },
-            Kind::Primary,
+            Kind::Main,
             !review.selected.is_empty(),
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| confirm(view, cx)),
         ));
     }
     body.push(kit::buttons(vec![], buttons));
-    kit::sheet_frame("preferences", 460., theme, body, cx)
+    kit::sheet_frame("preferences", 460., roles, body, cx)
 }
 
 fn confirm(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {

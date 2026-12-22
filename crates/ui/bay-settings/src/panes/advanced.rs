@@ -1,77 +1,76 @@
 //! Settings › Advanced (components/settings/panes/Advanced.tsx).
 
-use bay_runtime::kill_switches::switch_title;
-use bay_theme::Theme;
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+use super::kit;
+use crate::controls::{
+    group, row, section_header, set_setting, setting_on, setting_toggle, switch_row, text_in,
 };
+use crate::{Host, Place, SettingsWindow};
+use bay_runtime::kill_switches::switch_title;
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, TextRole};
+use gpui::{AnyElement, Context, SharedString, prelude::*};
 use serde_json::json;
 
-use crate::controls::push_button as button;
-use crate::controls::text_in;
-use crate::controls::{group, row, section_header, set_setting, setting_toggle, switch_row};
-use crate::{Host, Place, SettingsWindow};
-
 /// What Bay's kill switches have off in this version, and why (TurnedOffByBay); nothing while they're all on.
-fn turned_off(host: &Host, theme: &Theme) -> Vec<AnyElement> {
+fn turned_off(host: &Host, roles: &Roles) -> Vec<AnyElement> {
     let active = host.kill_switches();
     if active.is_empty() {
         return Vec::new();
     }
     let rows = active
         .iter()
-        .map(|s| row(theme, switch_title(&s.feature), Some(&s.reason), None))
+        .map(|s| row(roles, switch_title(&s.feature), Some(&s.reason), None))
         .collect();
     vec![
         section_header(
-            theme,
-            "Turned Off by Bay",
+            roles,
+            "Turned off by Bay",
             Some("Until a fix ships, these are off in this version. They come back by themselves."),
         ),
-        group(theme, rows),
+        group(roles, rows),
     ]
 }
 
 /// Settings › Advanced (AdvancedPane): browsing preferences, and the way to History and Downloads.
 pub(super) fn advanced(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let show_import = !crate::controls::setting_on(&host, "hideBookmarksBarImport", cx);
+    let show_import = !setting_on(&host, "hideBookmarksBarImport", cx);
     let open_page = |id: &'static str, title: &'static str, page: &'static str| {
         let host = host.clone();
-        button(id, title, false, theme)
+        kit::button(id, title, kit::Kind::Normal, true, roles)
             .on_click(move |_, _, cx| host.open_internal_page(page, cx))
             .into_any_element()
     };
-    let mut out = turned_off(&host, theme);
+    let mut out = turned_off(&host, roles);
     out.extend([
-        section_header(theme, "Browsing", None),
+        section_header(roles, "Browsing", None),
         group(
-            theme,
+            roles,
             vec![
                 setting_toggle(
                     &host,
-                    theme,
+                    roles,
                     "showFullUrl",
-                    "Show full URL in the address bar",
+                    Setting::ShowFullUrl,
                     Some("Instead of the site alone."),
                     cx,
                 ),
                 setting_toggle(
                     &host,
-                    theme,
+                    roles,
                     "warnBeforeMovingTabsToSpace",
-                    "Warn before moving tabs between spaces",
+                    Setting::WarnBeforeMovingTabsToSpace,
                     Some("Some site data doesn't come along."),
                     cx,
                 ),
                 switch_row(
-                    theme,
+                    roles,
                     "setting-showBookmarksImport",
-                    "Show the Import bookmarks button",
+                    Setting::ShowBookmarksImport,
                     Some("On an empty bookmarks bar."),
                     show_import,
                     true,
@@ -88,22 +87,22 @@ pub(super) fn advanced(
     out.extend(
         view.host
             .clone()
-            .sections(Place::AdvancedWebsites, view, theme, cx),
+            .sections(Place::AdvancedWebsites, view, roles, cx),
     );
     out.extend([
-        section_header(theme, "Data", None),
+        section_header(roles, "Data", None),
         group(
-            theme,
+            roles,
             vec![
                 row(
-                    theme,
-                    "History",
+                    roles,
+                    Setting::History,
                     Some("Every page you visited, by day."),
                     Some(open_page("advanced-history", "Show History", "history")),
                 ),
                 row(
-                    theme,
-                    "Downloads",
+                    roles,
+                    Setting::Downloads,
                     Some("Files you downloaded, with where they're saved."),
                     Some(open_page(
                         "advanced-downloads",
@@ -117,25 +116,20 @@ pub(super) fn advanced(
     out.extend(
         view.host
             .clone()
-            .sections(Place::AdvancedTerminal, view, theme, cx),
+            .sections(Place::AdvancedTerminal, view, roles, cx),
     );
     out.extend([
-        section_header(theme, "Web engine", None),
+        section_header(roles, "Web engine", None),
         group(
-            theme,
+            roles,
             vec![
-                row(
-                    theme,
-                    "Chromium",
-                    view.chromium_version.is_some().then_some("NNCore"),
-                    Some(
-                        text_in(13., &theme.text_secondary)
+                row(roles, Setting::Chromium, view.chromium_version.is_some().then_some("NNCore"), Some(
+                        text_in(TextRole::Body, roles.text_second)
                             .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
                             .into_any_element(),
-                    ),
-                ),
+                    )),
                 row(
-                    theme,
+                    roles,
                     "Widevine (protected video)",
                     Some(&match &view.widevine {
                         None => "Checking…".to_owned(),

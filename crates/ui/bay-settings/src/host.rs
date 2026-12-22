@@ -11,6 +11,7 @@ use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
 use bay_state::Browser;
 use bay_theme::Theme;
+use bay_theme::design::Roles;
 use gpui::{AnyElement, AnyView, App, Context, KeyDownEvent, Window};
 use serde_json::{Map, Value};
 
@@ -26,6 +27,17 @@ pub enum Place {
     AdvancedWebsites,
     /// Advanced › Terminal: the bay command and coding agents.
     AdvancedTerminal,
+}
+
+/// How a search of the settings ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchEnd {
+    /// It led to a setting or a pane.
+    Opened,
+    /// It led to the setting another one needs first.
+    NeedsAnother,
+    /// It was given up, having found nothing.
+    NotFound,
 }
 
 /// What the app gives Settings. One per app, shared by every Settings window it opens.
@@ -80,6 +92,10 @@ pub trait SettingsHost: bay_host::AppHost {
     fn calendar_fixture(&self) -> Option<Vec<Value>>;
     /// Settings showed a pane.
     fn pane_shown(&self, pane: &str);
+    /// Whether sync is on (None: this build has none).
+    fn syncing(&self) -> Option<bool>;
+    /// A search of the settings came to an end.
+    fn search_ended(&self, end: SearchEnd);
     fn sharing_error(&self) -> Option<String>;
     fn diagnostic_id(&self) -> Option<String>;
     fn reset_diagnostic_id(&self, cx: &mut App);
@@ -104,7 +120,7 @@ pub trait SettingsHost: bay_host::AppHost {
     fn pane(
         &self,
         view: &mut SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<Vec<AnyElement>>;
     /// Sections a feature adds to a built-in pane.
@@ -112,14 +128,14 @@ pub trait SettingsHost: bay_host::AppHost {
         &self,
         place: Place,
         view: &SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Vec<AnyElement>;
     /// A feature's sheet over the window, while one shows.
     fn sheet(
         &self,
         view: &mut SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<AnyElement>;
     /// Return or Escape in a feature's sheet: whether it was handled.

@@ -1,16 +1,14 @@
 //! What Privacy, Passwords, Autofill and Extensions read from the engine while Settings is open, the sheet one of them
 //! shows, and the way their engine calls answer back into the window.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
+use crate::SettingsWindow;
 use bay_runtime::settings_panes::{autofill, extensions, passwords, privacy};
-use bay_theme::Theme;
+use bay_theme::design::Roles;
 use bay_widgets::text_input::TextInput;
 use gpui::{AnyElement, Context, Entity, Image};
 use serde_json::{Value, json};
-
-use crate::SettingsWindow;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A value read for one key (a profile, mostly): asked once per key, and an answer for a key since left dropped.
 pub struct Slot<T> {
@@ -199,22 +197,22 @@ pub fn profile_of(view: &SettingsWindow, space: &str, cx: &gpui::App) -> String 
 /// The sheet one of these panes shows, drawn over Settings.
 pub fn sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let pane = view.nav.pane.clone();
     view.data.follow(&pane);
     let kind = view.data.sheet.as_ref()?;
     Some(match kind {
-        Sheet::Preferences(review) => super::preferences::sheet(review, theme, cx),
+        Sheet::Preferences(review) => super::preferences::sheet(review, roles, cx),
         Sheet::FilterLists
         | Sheet::Site(_)
         | Sheet::AddList(_)
         | Sheet::MyFilters(_)
         | Sheet::DnsTemplate(_)
-        | Sheet::WhatsSent => super::privacy::sheet(view, theme, cx)?,
-        Sheet::Password(_) => super::passwords::sheet(view, theme, cx)?,
-        Sheet::Address(_) | Sheet::Card(_) => super::autofill::sheet(view, theme, cx)?,
+        | Sheet::WhatsSent => super::privacy::sheet(view, roles, cx)?,
+        Sheet::Password(_) => super::passwords::sheet(view, roles, cx)?,
+        Sheet::Address(_) | Sheet::Card(_) => super::autofill::sheet(view, roles, cx)?,
     })
 }
 

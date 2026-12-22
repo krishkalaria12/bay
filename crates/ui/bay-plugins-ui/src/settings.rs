@@ -1,30 +1,27 @@
 //! Settings › Plugins (components/settings/panes/Plugins.tsx): the plugins in Bay's plugins folder, each on or off, its
 //! details and settings, Add Plugin…, and the folders there Bay can't run. The plugin service owns their state.
 
-use std::collections::BTreeMap;
-
+use crate as plugins;
+use crate::{Entry, recovery};
 use bay_platform::files::FileAction;
 use bay_platform::files::file_action;
 use bay_plugins::manifest::Setting;
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugin_resources::inspector;
 use bay_runtime::plugins_pane::summary;
-use bay_theme::Theme;
-use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder, px,
-};
-use serde_json::{Value, json};
-
-use crate as plugins;
-use crate::{Entry, recovery};
+use bay_runtime::settings_nav::Setting as SettingName;
 use bay_settings::SettingsWindow;
-use bay_settings::controls::centered;
-use bay_settings::controls::{group, icon_row, row, toggle};
-use bay_settings::kit::{self, Choice, push_button, rich_row};
+use bay_settings::controls::{
+    Choice, Title, centered, field_box, group, icon_row, next_group, row, switch_row,
+};
+use bay_settings::kit::{self, rich_row};
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::Icon;
+use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::{self, Switch, ink};
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// What Plugins keeps while Settings is open: the details sheet.
 #[derive(Default)]
@@ -55,7 +52,7 @@ fn open_sheet(
             "text" => {
                 let value = setting_value(&id, setting);
                 let field = kit::text_field("", value.as_str().unwrap_or_default(), cx);
-                let focus = field.focus_handle(cx);
+                let focus = gpui::Focusable::focus_handle(&field, cx);
                 blurs.push(cx.on_blur(&focus, window, |view, _, cx| save_texts(view, cx)));
                 fields.insert(setting.key.clone(), field);
             }
@@ -150,28 +147,28 @@ fn save_secret(view: &mut SettingsWindow, key: &str, cx: &mut Context<SettingsWi
     cx.notify();
 }
 
-fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
+fn plugin_row(entry: &Entry, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let manifest = &entry.manifest;
     let id = manifest.id.clone();
     let on = entry.enabled;
-    let details = bay_settings::controls::push_button(
+    let details = kit::button(
         SharedString::from(format!("plugin-details-{id}")),
         "Details…",
-        false,
-        theme,
+        kit::Kind::Normal,
+        true,
+        roles,
     )
     .on_click(cx.listener({
         let entry = entry.clone();
         move |this, _, window, cx| open_sheet(this, &entry, window, cx)
     }))
     .into_any_element();
-    let switch = toggle(
+    let switch = Switch::new(
         SharedString::from(format!("plugin-on-{id}")),
+        manifest.name.clone(),
         on,
-        false,
-        theme,
+        roles,
     )
-    .aria_label(SharedString::from(manifest.name.clone()))
     .on_click(move |_, _, cx| plugins::set_enabled(&id, !on, cx))
     .into_any_element();
     let icon = centered()
@@ -179,13 +176,13 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
         .child(
             Icon::new("puzzlepiece.extension")
                 .size(14.)
-                .color(color(&theme.text_secondary)),
+                .color(ink(roles.text_second)),
         )
         .into_any_element();
     icon_row(
-        theme,
+        roles,
         icon,
-        &format!("{} {}", manifest.name, manifest.version),
+        format!("{} {}", manifest.name, manifest.version),
         Some(&status_text(
             on,
             entry.status,
@@ -200,7 +197,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(space::SMALL))
                 .child(details)
                 .child(switch)
                 .into_any_element(),
@@ -212,7 +209,7 @@ fn plugin_row(entry: &Entry, theme: &Theme, cx: &mut Context<SettingsWindow>) ->
 fn setting_field(
     field: &Entity<TextInput>,
     width: f32,
-    theme: &Theme,
+    roles: &Roles,
     save: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -224,7 +221,7 @@ fn setting_field(
                 save(view, cx);
             }
         }))
-        .child(bay_settings::controls::field_box(theme, field, None))
+        .child(field_box(roles, field, None))
         .into_any_element()
 }
 
@@ -233,7 +230,7 @@ fn setting_row(
     id: &str,
     setting: &Setting,
     field: Option<&Entity<TextInput>>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let about = setting.description.as_deref();
@@ -242,32 +239,29 @@ fn setting_row(
     let control = match (setting.kind.as_str(), field) {
         ("toggle", _) => {
             let on = value == Value::Bool(true);
-            toggle(
+            Switch::new(
                 SharedString::from(format!("plugin-setting-{id}-{key}")),
+                setting.title.clone(),
                 on,
-                false,
-                theme,
+                roles,
             )
-            .aria_label(SharedString::from(setting.title.clone()))
-            .when_some(about, |d, hint| {
-                d.aria_description(SharedString::from(hint.to_owned()))
-            })
+            .about(about.map(|hint| SharedString::from(hint.to_owned())))
             .on_click(move |_, _, cx| set(&pid, &key, json!(!on), cx))
             .into_any_element()
         }
-        ("choice", _) => kit::pop_up(
+        ("choice", _) => kit::pop_up_control(
             format!("plugin-choice-{id}-{key}"),
+            setting.title.clone(),
             setting
                 .options
                 .iter()
                 .map(|o| Choice::Option(o.value.clone(), o.title.clone()))
                 .collect(),
             value.as_str().unwrap_or_default(),
-            120.,
-            false,
-            theme,
+            roles,
             move |v, cx| set(&pid, &key, json!(v), cx),
-        ),
+        )
+        .into_any_element(),
         ("secret", Some(field)) => {
             let kept = plugins::secret_set(id, &key);
             let empty = field.read(cx).text().is_empty();
@@ -280,31 +274,31 @@ fn setting_row(
             let (k1, k2) = (key.clone(), key.clone());
             let this = cx.entity().downgrade();
             let forget = kept.then(|| {
-                push_button(
+                kit::action(
                     SharedString::from(format!("plugin-forget-{id}-{key}")),
                     "Forget",
-                    false,
-                    false,
-                    theme,
-                    move |_, cx| {
+                    kit::Kind::Normal,
+                    true,
+                    roles,
+                    move |_, _, cx| {
                         let _ = plugins::set_secret(&pid, &k2, None, cx);
                     },
                 )
             });
-            let save = push_button(
+            let save = kit::action(
                 SharedString::from(format!("plugin-save-{id}-{key}")),
                 "Save",
-                false,
-                empty,
-                theme,
-                move |_, cx| {
+                kit::Kind::Normal,
+                !empty,
+                roles,
+                move |_, _, cx| {
                     let _ = this.update(cx, |view, cx| save_secret(view, &key, cx));
                 },
             );
             let field = setting_field(
                 field,
                 150.,
-                theme,
+                roles,
                 move |view, cx| save_secret(view, &k1, cx),
                 cx,
             );
@@ -316,23 +310,23 @@ fn setting_row(
             let controls = div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(space::SMALL))
                 .child(field)
                 .children(forget)
                 .child(save)
                 .into_any_element();
-            return row(theme, &setting.title, Some(about), Some(controls));
+            return row(roles, &setting.title, Some(about), Some(controls));
         }
-        (_, Some(field)) => setting_field(field, 180., theme, save_texts, cx),
-        (_, None) => return row(theme, &setting.title, about, None),
+        (_, Some(field)) => setting_field(field, 180., roles, save_texts, cx),
+        (_, None) => return row(roles, &setting.title, about, None),
     };
-    row(theme, &setting.title, about, Some(control))
+    row(roles, &setting.title, about, Some(control))
 }
 
 /// A plugin's details (PluginSheet), while they show.
 pub fn plugin_sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = view.slot::<PluginsPane>().sheet.as_ref()?;
@@ -357,69 +351,62 @@ pub fn plugin_sheet(
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join(" · ");
-    let small = |text: String, ink: &str, top: f32| {
-        div()
-            .mt(px(top))
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .text_color(color(ink))
-            .child(SharedString::from(text))
-            .into_any_element()
-    };
+    let small = |text: &str, color, top: f32| kit::note(text, color).mt(px(top)).into_any_element();
     let reload_id = manifest.id.clone();
-    let reload = push_button(
+    let reload = kit::action(
         "plugin-reload",
         "Reload",
-        false,
-        !entry.enabled || recovery::safe_mode() || plugins::halted(),
-        theme,
-        move |_, cx| recovery::restart(&reload_id, cx),
+        kit::Kind::Normal,
+        entry.enabled && !recovery::safe_mode() && !plugins::halted(),
+        roles,
+        move |_, _, cx| recovery::restart(&reload_id, cx),
     );
     let enabled = entry.enabled;
     let id = manifest.id.clone();
-    let switch = push_button(
+    let switch = kit::action(
         "plugin-toggle",
         if enabled { "Disable" } else { "Enable" },
-        false,
-        false,
-        theme,
-        move |_, cx| plugins::set_enabled(&id, !enabled, cx),
+        kit::Kind::Normal,
+        true,
+        roles,
+        move |_, _, cx| plugins::set_enabled(&id, !enabled, cx),
     );
     let mut body = vec![
         kit::sheet_title(format!("{} {}", manifest.name, manifest.version)),
         div()
-            .mt(px(10.))
+            .mt(px(space::ITEM))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(div().flex_1().child(SharedString::from(format!(
-                "Inspector · v{}",
-                manifest.manifest_version
-            ))))
+            .gap(px(space::SMALL))
+            .child(
+                kit::note("", roles.text_second)
+                    .flex_1()
+                    .child(SharedString::from(format!(
+                        "Inspector · v{}",
+                        manifest.manifest_version
+                    ))),
+            )
             .child(reload)
             .child(switch)
             .into_any_element(),
     ];
     let heading = |title: &'static str| {
-        div()
-            .mt(px(12.))
-            .text_size(px(12.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(title)
+        ui::text(TextRole::Label, roles.text, title)
+            .mt(px(space::ROW))
             .into_any_element()
     };
     let mut details = vec![heading("Runtime activity")];
     if let Some(error) = entry.error {
         details.push(small(
-            inspector::status(&manifest, &error),
-            &theme.text_primary,
-            6.,
+            &inspector::status(&manifest, &error),
+            roles.text,
+            space::LABEL,
         ));
     }
     details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
-        kit::note(&line, 11., &theme.text_secondary)
+        kit::note(&line, roles.text_second)
             .font_family(bay_widgets::tokens::mono_font())
-            .mt(px(3.))
+            .mt(px(space::HAIR))
             .into_any_element()
     }));
     let contributions = plugins::ui::contributions(&manifest);
@@ -428,15 +415,15 @@ pub fn plugin_sheet(
     }
     for (key, off) in contributions {
         let id = manifest.id.clone();
-        let button = push_button(
+        let button = kit::action(
             SharedString::from(format!("mute-{key}")),
             if off { "Unmute" } else { "Mute" },
-            false,
-            false,
-            theme,
+            kit::Kind::Normal,
+            true,
+            roles,
             {
                 let key = key.clone();
-                move |_, cx| {
+                move |_, _, cx| {
                     if let Err(e) = plugins::ui::mute(&id, &key, !off, cx) {
                         eprintln!("bay: {e}");
                     }
@@ -445,7 +432,7 @@ pub fn plugin_sheet(
         );
         details.push(
             div()
-                .mt(px(6.))
+                .mt(px(space::LABEL))
                 .flex()
                 .items_center()
                 .child(div().flex_1().child(key))
@@ -454,24 +441,24 @@ pub fn plugin_sheet(
         );
     }
     details.extend([
-        small(byline, &theme.text_secondary, 12.),
+        small(&byline, roles.text_second, space::ROW),
         heading("Access and contributions"),
     ]);
     details.extend(
         summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
             .into_iter()
-            .map(|line| small(format!("• {line}"), &theme.text_secondary, 3.)),
+            .map(|line| small(&format!("• {line}"), roles.text_second, space::HAIR)),
     );
     let settings: Vec<AnyElement> = manifest
         .settings
         .iter()
-        .map(|s| setting_row(&manifest.id, s, fields.get(&s.key), theme, cx))
+        .map(|s| setting_row(&manifest.id, s, fields.get(&s.key), roles, cx))
         .collect();
     if !settings.is_empty() {
         details.push(
             div()
-                .mt(px(14.))
-                .child(group(theme, settings))
+                .mt(px(space::ROW))
+                .child(group(roles, settings))
                 .into_any_element(),
         );
     }
@@ -481,39 +468,42 @@ pub fn plugin_sheet(
                 "plugin-details-scroll-{}",
                 manifest.id
             )))
-            .mt(px(8.))
-            .max_h(px(380.))
+            .mt(px(space::SMALL))
+            .min_h_0()
             .overflow_y_scroll()
             .children(details)
             .into_any_element(),
     );
     let remove = {
         let (this, id) = (cx.entity().downgrade(), manifest.id.clone());
-        kit::destructive_button("plugin-remove", "Remove Plugin", theme, move |_, cx| {
-            let _ = this.update(cx, |view, cx| {
-                view.slot::<PluginsPane>().sheet = None;
-                cx.notify();
-            });
-            plugins::delete(&id, cx);
-        })
+        kit::sheet_action(
+            "plugin-remove",
+            "Remove Plugin",
+            kit::Kind::Destructive,
+            true,
+            roles,
+            move |_, _, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    view.slot::<PluginsPane>().sheet = None;
+                    cx.notify();
+                });
+                plugins::delete(&id, cx);
+            },
+        )
     };
-    body.push(
-        div()
-            .mt(px(18.))
-            .flex()
-            .gap(px(8.))
-            .child(remove)
-            .child(div().flex_1())
-            .child(
-                bay_settings::controls::push_button("plugin-done", "Done", true, theme)
-                    .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx))),
-            )
-            .into_any_element(),
+    let done = kit::sheet_action(
+        "plugin-done",
+        "Done",
+        kit::Kind::Main,
+        true,
+        roles,
+        cx.listener(|this, _, _, cx| close_sheet(this, cx)),
     );
+    body.push(kit::buttons(vec![remove], vec![done]));
     Some(kit::sheet(
         "plugin-sheet",
         460.,
-        theme,
+        roles,
         body,
         close_sheet,
         cx,
@@ -523,37 +513,37 @@ pub fn plugin_sheet(
 /// Settings › Plugins (PluginsPane).
 pub fn pane(
     _view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let (entries, problems) = (plugins::entries(), plugins::problems());
     let halted = plugins::halted();
     let actions = vec![
-        push_button(
+        kit::action(
             "plugins-reveal",
             "Show in Finder",
-            false,
-            plugins::root().is_none(),
-            theme,
-            |_, _| {
+            kit::Kind::Normal,
+            plugins::root().is_some(),
+            roles,
+            |_, _, _| {
                 if let Some(root) = plugins::root() {
                     let _ = std::fs::create_dir_all(&root);
                     file_action(FileAction::Reveal, &root.to_string_lossy());
                 }
             },
         ),
-        push_button(
+        kit::action(
             "plugins-add",
             "Add Plugin…",
-            true,
-            halted || plugins::root().is_none(),
-            theme,
-            |_, cx| plugins::add::choose(cx),
+            kit::Kind::Main,
+            !halted && plugins::root().is_some(),
+            roles,
+            |_, _, cx| plugins::add::choose(cx),
         ),
     ];
     let mut out = vec![kit::header_with_action(
-        theme,
-        "Plugins",
+        roles,
+        Title::named(SettingName::Plugins, "Added to Bay"),
         Some(
             "Review each plugin’s access before adding it. Open Details to inspect activity, reload a plugin or change its settings.",
         ),
@@ -568,34 +558,29 @@ pub fn pane(
     } else {
         "Pause all plugins until you turn Safe Mode off. Your enabled plugins and settings stay saved."
     };
-    let safe_mode = toggle("plugin-safe-mode", paused, forced, theme)
-        .aria_label("Plugin Safe Mode")
-        .when(!forced, |control| {
-            control.on_click(move |_, _, cx| {
-                recovery::set_safe_mode(!paused, cx);
-            })
-        })
-        .into_any_element();
-    let mut recovery_rows = vec![row(
-        theme,
+    let mut recovery_rows = vec![switch_row(
+        roles,
+        "plugin-safe-mode",
         "Plugin Safe Mode",
         Some(explanation),
-        Some(safe_mode),
+        paused,
+        !forced,
+        move |_, _, cx| recovery::set_safe_mode(!paused, cx),
     )];
     if let Some(error) = recovery::error() {
         recovery_rows.push(row(
-            theme,
+            roles,
             "Recovery setting unavailable",
             Some(&error),
             None,
         ));
     }
-    out.push(group(theme, recovery_rows));
+    out.push(group(roles, recovery_rows));
     if halted {
-        out.push(group(
-            theme,
+        out.push(next_group(
+            roles,
             vec![row(
-                theme,
+                roles,
                 "Bay turned plugins off for this release",
                 Some("Settings › Advanced says why. They start again when Bay turns them back on."),
                 None,
@@ -604,7 +589,7 @@ pub fn pane(
     }
     let rows = if entries.is_empty() {
         vec![row(
-            theme,
+            roles,
             if plugins::loaded() {
                 "No plugins yet"
             } else {
@@ -616,12 +601,12 @@ pub fn pane(
             None,
         )]
     } else {
-        entries.iter().map(|e| plugin_row(e, theme, cx)).collect()
+        entries.iter().map(|e| plugin_row(e, roles, cx)).collect()
     };
-    out.push(group(theme, rows));
+    out.push(next_group(roles, rows));
     out.push(kit::header_with_action(
-        theme,
-        "Plugin Catalog",
+        roles,
+        "Plugin catalog",
         Some("These signed examples are bundled with Bay. Review their access before installing."),
         vec![],
     ));
@@ -644,14 +629,7 @@ pub fn pane(
                 }
                 _ => "Installed",
             };
-            let button = push_button(
-                SharedString::from(format!("catalog-{id}")),
-                status,
-                false,
-                halted || !matches!(status, "Install…" | "Update"),
-                theme,
-                move |_, cx| plugins::distribution::select(id, update, cx),
-            );
+            let button = kit::action(SharedString::from(format!("catalog-{id}")), status, kit::Kind::Normal, !halted && matches!(status, "Install…" | "Update"), roles, move |_, _, cx| plugins::distribution::select(id, update, cx));
             let title =
                 version.map_or_else(|| item.name.to_owned(), |v| format!("{} {}", item.name, v));
             let description = if current.is_some_and(|old| !old.catalog) {
@@ -659,36 +637,34 @@ pub fn pane(
             } else {
                 item.description
             };
-            row(theme, &title, Some(description), Some(button))
+            row(roles, &title, Some(description), Some(button))
         })
         .collect();
-    out.push(group(theme, catalog));
+    out.push(group(roles, catalog));
     if !problems.is_empty() {
-        let again = div()
-            .id("plugins-check-again")
-            .child(bay_settings::controls::push_button(
-                "plugins-check-again-button",
-                "Check Again",
-                false,
-                theme,
-            ))
-            .on_click(|_, _, cx| plugins::reload(cx))
-            .into_any_element();
+        let again = kit::action(
+            "plugins-check-again",
+            "Check Again",
+            kit::Kind::Normal,
+            true,
+            roles,
+            |_, _, cx| plugins::reload(cx),
+        );
         out.push(kit::header_with_action(
-            theme,
-            "Folders Bay Can't Run",
+            roles,
+            "Folders Bay can't run",
             Some("These folders in the plugins folder aren't plugins this Bay reads."),
             vec![again],
         ));
         out.push(group(
-            theme,
+            roles,
             problems
                 .iter()
                 .map(|(folder, error)| {
                     rich_row(
-                        theme,
+                        roles,
                         SharedString::from(folder.clone()),
-                        Some(kit::description(theme, error.clone(), None)),
+                        Some(kit::description(roles, error.clone(), None)),
                         Vec::new(),
                     )
                 })

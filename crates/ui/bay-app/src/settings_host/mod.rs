@@ -1,30 +1,28 @@
 //! The app's side of Settings: the browser state, engine, dialogs and services Settings reaches through
 //! [`SettingsHost`], and the panes the app's own features add (Sync, Live Folders, Plugins, Boosts, the terminal).
 
-mod advanced;
-mod coding_agents;
-mod live_folders;
-use bay_plugins_ui::settings as plugins;
-pub mod sync;
-
+use crate::app::{Shell, update_store};
+use crate::extensions::SETTINGS_WINDOW;
 use crate::host::ShellHost;
-
+use crate::prompts::SETTINGS;
+use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
+use bay_plugins_ui::settings as plugins;
 use bay_runtime::kill_switches::Active;
-
 use bay_runtime::settings_panes::extensions::Extension;
 use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
 use bay_state::Browser;
 use bay_theme::Theme;
-use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, Global, KeyDownEvent, Window};
-use serde_json::{Map, Value};
-
-use crate::app::{Shell, update_store};
-use crate::extensions::SETTINGS_WINDOW;
-use crate::prompts::SETTINGS;
-use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
+use bay_theme::design::Roles;
+use gpui::{AnyElement, AnyView, App, Context, Entity, Global, KeyDownEvent, Window, prelude::*};
 use live_folders::LivePane;
 use plugins::PluginsPane;
+use serde_json::{Map, Value};
+
+mod advanced;
+mod coding_agents;
+mod live_folders;
+pub mod sync;
 
 /// The shell the moved panes hand off to (a sign-in, a page, a folder's delete).
 struct AppShell(Entity<Shell>);
@@ -177,6 +175,11 @@ impl SettingsHost for ShellHost {
         crate::little_bay::shortcut_taken()
     }
 
+    fn syncing(&self) -> Option<bool> {
+        let sync = crate::sync::ui();
+        (sync.status != bay_sync_engine::SyncStatus::Unavailable).then_some(sync.enabled)
+    }
+
     fn calendar_fixture(&self) -> Option<Vec<Value>> {
         crate::calendar::with(|c| {
             (c.access == crate::calendar::Access::Fixture).then(|| {
@@ -196,6 +199,10 @@ impl SettingsHost for ShellHost {
             _ => {}
         }
         crate::telemetry::settings(pane);
+    }
+
+    fn search_ended(&self, end: bay_settings::SearchEnd) {
+        crate::telemetry::settings_search(end);
     }
 
     fn diagnostic_id(&self) -> Option<String> {
@@ -239,13 +246,13 @@ impl SettingsHost for ShellHost {
     fn pane(
         &self,
         view: &mut SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<Vec<AnyElement>> {
         match view.nav.pane.as_str() {
-            "sync" => Some(sync::pane(view, theme, cx)),
-            "liveFolders" => Some(live_folders::pane(view, theme, cx)),
-            "plugins" => Some(plugins::pane(view, theme, cx)),
+            "sync" => Some(sync::pane(view, roles, cx)),
+            "liveFolders" => Some(live_folders::pane(view, roles, cx)),
+            "plugins" => Some(plugins::pane(view, roles, cx)),
             _ => None,
         }
     }
@@ -254,26 +261,26 @@ impl SettingsHost for ShellHost {
         &self,
         place: Place,
         view: &SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Vec<AnyElement> {
         match place {
-            Place::AdvancedWebsites => advanced::websites(theme, cx),
-            Place::AdvancedTerminal => advanced::terminal(view, theme, cx),
+            Place::AdvancedWebsites => advanced::websites(roles, cx),
+            Place::AdvancedTerminal => advanced::terminal(view, roles, cx),
         }
     }
 
     fn sheet(
         &self,
         view: &mut SettingsWindow,
-        theme: &Theme,
+        roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<AnyElement> {
-        crate::feedback::sheet(view, theme, cx)
-            .or_else(|| sync::sync_sheet(view, theme, cx))
-            .or_else(|| plugins::plugin_sheet(view, theme, cx))
-            .or_else(|| live_folders::connect_sheet(view, theme, cx))
-            .or_else(|| coding_agents::spaces_sheet(view, theme, cx))
+        crate::feedback::sheet(view, roles, cx)
+            .or_else(|| sync::sync_sheet(view, roles, cx))
+            .or_else(|| plugins::plugin_sheet(view, roles, cx))
+            .or_else(|| live_folders::connect_sheet(view, roles, cx))
+            .or_else(|| coding_agents::spaces_sheet(view, roles, cx))
     }
 
     fn sheet_key(

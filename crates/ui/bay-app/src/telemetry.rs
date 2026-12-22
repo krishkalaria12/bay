@@ -476,6 +476,17 @@ pub fn settings(section: &str) {
     });
 }
 
+/// How a search in Settings ended, never what was searched for.
+pub fn settings_search(end: bay_settings::SearchEnd) {
+    use bay_settings::SearchEnd;
+    let result = match end {
+        SearchEnd::Opened => "opened",
+        SearchEnd::NeedsAnother => "needs_another",
+        SearchEnd::NotFound => "not_found",
+    };
+    record("settings_search_ended", json!({ "result": result }));
+}
+
 fn cancel_request() {
     let token = CLIENT.with_borrow_mut(|c| {
         let c = c.as_mut()?;

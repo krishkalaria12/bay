@@ -1,11 +1,10 @@
 //! The Return and Escape handlers explicitly wired by Settings' TextFields.
 
-use bay_widgets::text_input::TextInput;
-use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
-
 use super::data::Sheet;
 use super::{autofill, links, privacy};
 use crate::SettingsWindow;
+use bay_widgets::text_input::TextInput;
+use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
 fn focused(field: &Entity<TextInput>, window: &Window, cx: &App) -> bool {
     field.focus_handle(cx).is_focused(window)

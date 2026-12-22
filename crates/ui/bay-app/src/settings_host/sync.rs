@@ -2,31 +2,26 @@
 //! with the recovery phrase, the folder, the status, phones, which spaces and what sync, the devices; the recovery kit,
 //! the phrase, connecting another device, adding a phone, stopping. Sync itself is crate::sync's thread.
 
+use crate::app::Shell;
+use crate::settings::SettingsWindow;
+use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::sync as model;
+use bay_settings::controls::{centered, group, icon_row, row, section_header, switch_row};
+use bay_settings::kit::{self, Kind};
+use bay_sync_engine::ui::{phone_problem, status_line, word_count};
+use bay_sync_engine::{FolderInfo, PhraseOutcome, SyncStatus, SyncUi};
+use bay_theme::design::{Roles, space};
+use bay_widgets::MenuItem;
+use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::{Notice, Switch, ink};
+use bay_widgets::{Icon, color};
+use gpui::{AnyElement, Context, Entity, Image, SharedString, Window, div, prelude::*, px};
+pub use sheets::{check_sheet, open_sheet};
+use std::sync::Arc;
 mod probe;
 mod sheets;
 
 pub(super) use sheets::sync_sheet;
-pub use sheets::{check_sheet, open_sheet};
-
-use std::sync::Arc;
-
-use bay_runtime::settings_panes::sync as model;
-use bay_sync_engine::ui::{phone_problem, status_line, word_count};
-use bay_sync_engine::{FolderInfo, PhraseOutcome, SyncStatus, SyncUi};
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, MenuItem, color};
-use gpui::{
-    AnyElement, Context, Entity, Image, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
-};
-
-use crate::app::Shell;
-use crate::settings::SettingsWindow;
-use crate::settings::controls::centered;
-use crate::settings::controls::{group, icon_row, row, section_header, toggle};
-use crate::settings::kit::{self, Kind};
 
 /// The words of a recovery phrase.
 const WORDS: usize = 24;
@@ -94,7 +89,6 @@ fn answered<T: Send + 'static>(
     .detach();
 }
 
-/// Shows a sheet; the ones that draw the key ask for it.
 /// A step is running.
 fn busy(view: &SettingsWindow) -> bool {
     view.slot_ref::<SyncPane>().is_some_and(|pane| pane.busy)
@@ -107,6 +101,7 @@ fn still_offered(view: &SettingsWindow, enabled: bool) -> bool {
         && crate::sync::ui().enabled == enabled
 }
 
+/// Shows a sheet; the ones that draw the key ask for it.
 pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWindow>) {
     probe::clear();
     let sheet = match name {
@@ -235,74 +230,68 @@ fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 }
 
 /// Sync's round icon, filled with the accent when on (SyncIcon).
-fn sync_icon(on: bool, theme: &Theme) -> AnyElement {
-    let form = form_colors(theme.dark);
-    let d = centered().size(px(28.)).rounded(px(14.));
+fn sync_icon(on: bool, roles: &Roles) -> AnyElement {
+    let d = centered().size(px(28.)).rounded_full();
     let d = if on {
-        d.bg(color(form.accent))
+        d.bg(ink(roles.accent))
     } else {
-        d.bg(color(form.control))
+        d.bg(ink(roles.control))
             .border(px(1.))
-            .border_color(color(form.control_border))
+            .border_color(ink(roles.control_edge))
     };
     d.child(
         Icon::new("arrow.triangle.2.circlepath")
             .size(13.)
             .weight(600)
-            .color(if on {
-                gpui::white().into()
-            } else {
-                color(&theme.icon)
-            }),
+            .color(ink(if on { roles.on_accent } else { roles.icon })),
     )
     .into_any_element()
 }
 
-fn symbol(name: &str, theme: &Theme) -> AnyElement {
+fn symbol(name: &str, roles: &Roles) -> AnyElement {
     centered()
         .w(px(24.))
         .h(px(20.))
         .flex_none()
-        .child(Icon::new(name).size(15.).color(color(&theme.icon)))
+        .child(Icon::new(name).size(15.).color(ink(roles.icon)))
         .into_any_element()
 }
 
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ui = crate::sync::ui();
     let info = crate::sync::folder_info();
     if ui.status == SyncStatus::Unavailable {
         return vec![
-            kit::note(
-                "Sync isn’t available in this build.",
-                12.5,
-                &theme.text_secondary,
+            Notice::empty(
+                "arrow.triangle.2.circlepath",
+                "Sync isn’t available in this build",
+                roles,
             )
-            .mt(px(20.))
             .into_any_element(),
         ];
     }
     let mut out = vec![
-        kit::note(model::INTRO, 12.5, &theme.text_secondary)
-            .line_height(px(17.))
-            .mt(px(20.))
+        kit::note(model::INTRO, roles.text_second)
+            .mt(px(space::GROUP))
+            .px(px(space::ROW))
             .into_any_element(),
     ];
     if ui.enabled {
-        out.extend(on(view, &ui, &info, theme, cx));
+        out.extend(on(view, &ui, &info, roles, cx));
     } else {
-        out.extend(off(view, &ui, &info, theme, cx));
+        out.extend(off(view, &ui, &info, roles, cx));
     }
     out
 }
 
-fn folder_row(info: &FolderInfo, theme: &Theme, control: Option<AnyElement>) -> AnyElement {
+fn folder_row(info: &FolderInfo, roles: &Roles, control: Option<AnyElement>) -> AnyElement {
     row(
-        theme,
-        "Sync folder",
+        roles,
+        Setting::SyncFolder,
         Some(&model::folder_label(&info.path)),
         control,
     )
@@ -368,10 +357,9 @@ fn off(
     view: &SettingsWindow,
     ui: &SyncUi,
     info: &FolderInfo,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
     let no_icloud = crate::platform::capabilities::CURRENT.mac_integration
         && info.is_default
         && !info.icloud_available;
@@ -387,18 +375,16 @@ fn off(
             "Enter Recovery Phrase…",
             kind,
             enabled,
-            theme,
+            roles,
         )
-        .when(enabled, |b| {
-            b.on_click(cx.listener(|view, _, _, cx| show(view, "phrase", cx)))
-        })
+        .on_click(cx.listener(|view, _, _, cx| show(view, "phrase", cx)))
     };
     let buttons = if has_data {
         div()
             .flex()
-            .gap(px(12.))
+            .gap(px(space::SMALL))
             .child(
-                kit::button("sync-other", "Other Options", Kind::Default, true, theme).on_click(
+                kit::button("sync-other", "Other Options", Kind::Normal, true, roles).on_click(
                     cx.listener(move |_, _, window, cx| {
                         let items = [
                             MenuItem::action("new", "Set Up Without Another Device")
@@ -428,12 +414,12 @@ fn off(
                     }),
                 ),
             )
-            .child(phrase(Kind::Primary, true))
+            .child(phrase(Kind::Main, true))
     } else {
         div()
             .flex()
-            .gap(px(12.))
-            .child(phrase(Kind::Default, !no_icloud))
+            .gap(px(space::SMALL))
+            .child(phrase(Kind::Normal, !no_icloud))
             .child(
                 kit::button(
                     "sync-turn-on",
@@ -442,45 +428,43 @@ fn off(
                     } else {
                         "Turn On Sync"
                     },
-                    Kind::Primary,
+                    Kind::Main,
                     !no_icloud && !busy(view),
-                    theme,
+                    roles,
                 )
-                .when(!no_icloud && !busy(view), |b| {
-                    b.on_click(cx.listener(|view, _, _, cx| turn_on(view, cx)))
-                }),
+                .on_click(cx.listener(|view, _, _, cx| turn_on(view, cx))),
             )
     };
     let mut rows = vec![
-        kit::wide_icon_row(
-            theme,
-            sync_icon(false, theme),
+        icon_row(
+            roles,
+            sync_icon(false, roles),
             "Sync",
             Some(&description),
             Some(buttons.into_any_element()),
         ),
         folder_row(
             info,
-            theme,
+            roles,
             Some(kit::action(
                 "sync-folder",
                 "Choose…",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx.listener(|_, _, _, cx| choose_folder(cx)),
             )),
         ),
     ];
     if no_icloud {
         rows.push(icon_row(
-            theme,
+            roles,
             centered().w(px(28.)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
                 .size(14.)
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
-            Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Default, true, theme, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
+            Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Normal, true, roles, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
         ));
     }
     let failure = view
@@ -488,21 +472,22 @@ fn off(
         .and_then(|pane| pane.failure.clone());
     let mut out = vec![
         div()
-            .mt(px(18.))
-            .child(group(theme, rows))
+            .mt(px(space::GROUP))
+            .child(group(roles, rows))
             .into_any_element(),
     ];
     if let Some(failure) = failure {
         out.push(
-            kit::note(&failure, 12., form.destructive)
-                .mt(px(8.))
+            kit::note(&failure, roles.problem)
+                .mt(px(space::SMALL))
+                .px(px(space::ROW))
                 .into_any_element(),
         );
     }
     out.push(
-        kit::note(model::NO_SERVER, 11.5, &theme.text_tertiary)
-            .line_height(px(15.))
-            .mt(px(12.))
+        kit::note(model::NO_SERVER, roles.text_second)
+            .mt(px(space::ROW))
+            .px(px(space::ROW))
             .into_any_element(),
     );
     out
@@ -558,10 +543,9 @@ fn on(
     view: &mut SettingsWindow,
     ui: &SyncUi,
     info: &FolderInfo,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
     let locked = ui.status == SyncStatus::Locked;
     let line = status_line(ui.status, ui.last_synced_at, ui.pending, ago);
     let exists = info.exists;
@@ -569,39 +553,39 @@ fn on(
         kit::button(
             "sync-phrase",
             "Enter Recovery Phrase…",
-            Kind::Primary,
+            Kind::Main,
             true,
-            theme,
+            roles,
         )
         .on_click(cx.listener(|view, _, _, cx| show(view, "phrase", cx)))
     } else {
         kit::button(
             "sync-connect",
             "Connect Another Device…",
-            Kind::Default,
+            Kind::Normal,
             true,
-            theme,
+            roles,
         )
         .on_click(cx.listener(|view, _, _, cx| show(view, "connect", cx)))
     };
-    let buttons = div().flex().gap(px(12.)).child(first).child(
-        kit::button("sync-advanced", "Advanced…", Kind::Default, true, theme)
+    let buttons = div().flex().gap(px(space::SMALL)).child(first).child(
+        kit::button("sync-advanced", "Advanced…", Kind::Normal, true, roles)
             .on_click(cx.listener(move |_, _, window, cx| advanced(exists, window, cx))),
     );
     let mut out = vec![
         div()
-            .mt(px(18.))
+            .mt(px(space::GROUP))
             .child(group(
-                theme,
+                roles,
                 vec![
-                    kit::wide_icon_row(
-                        theme,
-                        sync_icon(!locked, theme),
+                    icon_row(
+                        roles,
+                        sync_icon(!locked, roles),
                         "Sync",
                         Some(&line),
                         Some(buttons.into_any_element()),
                     ),
-                    folder_row(info, theme, None),
+                    folder_row(info, roles, None),
                 ],
             ))
             .into_any_element(),
@@ -613,54 +597,53 @@ fn on(
     {
         out.push(
             div()
-                .mt(px(8.))
-                .px(px(2.))
+                .mt(px(space::SMALL))
+                .px(px(space::ROW))
                 .flex()
-                .gap(px(6.))
+                .gap(px(space::LABEL))
                 .child(
                     centered().w(px(14.)).h(px(15.)).flex_none().child(
                         Icon::new("exclamationmark.circle.fill")
                             .size(11.)
-                            .color(color(form.destructive)),
+                            .color(ink(roles.problem)),
                     ),
                 )
-                .child(kit::note(error, 11.5, &theme.text_secondary).flex_1())
+                .child(kit::note(error, roles.text_second).flex_1())
                 .into_any_element(),
         );
     }
     // Phones.
     out.push(section_header(
-        theme,
+        roles,
         "Phones",
         Some("Your iPhone or Android phone syncs through Bay’s relay, which keeps the same encrypted files as your sync folder and can’t read them."),
     ));
     let relay_off = locked;
     let relay_on = ui.relay;
     out.push(group(
-        theme,
+        roles,
         vec![
             icon_row(
-                theme,
-                symbol("iphone", theme),
-                "Add a Phone",
+                roles,
+                symbol("iphone", roles),
+                "Add a phone",
                 Some("Type the code your phone shows, check the digits match, and let it in."),
                 Some(
                     kit::button(
                         "sync-add-phone",
                         "Add a Phone…",
-                        Kind::Default,
+                        Kind::Normal,
                         !relay_off,
-                        theme,
+                        roles,
                     )
-                    .when(!relay_off, |b| {
-                        b.on_click(cx.listener(|view, _, _, cx| show(view, "addPhone", cx)))
-                    })
+                    .on_click(cx.listener(|view, _, _, cx| show(view, "addPhone", cx)))
                     .into_any_element(),
                 ),
             ),
-            row(
-                theme,
-                "Sync Through Bay’s Relay",
+            switch_row(
+                roles,
+                "sync-relay",
+                "Sync through Bay’s relay",
                 Some(if relay_on {
                     if cfg!(target_os = "macos") {
                         "On: phones see what this Mac syncs."
@@ -670,24 +653,19 @@ fn on(
                 } else {
                     "Off: only devices on your sync folder sync."
                 }),
-                Some(
-                    toggle("sync-relay", relay_on, relay_off, theme)
-                        .aria_label("Sync Through Bay’s Relay")
-                        .when(!relay_off, |t| {
-                            t.on_click(move |_, _, _| {
-                                if let Some(handle) = crate::sync::handle() {
-                                    handle.set_relay(!relay_on);
-                                }
-                            })
-                        })
-                        .into_any_element(),
-                ),
+                relay_on,
+                !relay_off,
+                move |_, _, _| {
+                    if let Some(handle) = crate::sync::handle() {
+                        handle.set_relay(!relay_on);
+                    }
+                },
             ),
         ],
     ));
     // Spaces.
     out.push(section_header(
-        theme,
+        roles,
         "Spaces",
         Some(if cfg!(target_os = "macos") {
             "Choose which spaces sync on this Mac. Each syncs on its own."
@@ -724,23 +702,21 @@ fn on(
             let synced = link.is_some_and(|l| l.enabled);
             let space = id.clone();
             row_with_icon(
-                theme,
+                roles,
                 kit::space_badge(name, colour, theme_colour.as_deref(), icon.as_deref(), 24.),
                 name,
                 None,
-                toggle(
+                Switch::new(
                     SharedString::from(format!("sync-space-{id}")),
+                    name.clone(),
                     synced,
-                    link.is_none(),
-                    theme,
+                    roles,
                 )
-                .aria_label(SharedString::from(name.to_owned()))
-                .when(link.is_some(), |t| {
-                    t.on_click(move |_, _, _| {
-                        if let Some(handle) = crate::sync::handle() {
-                            handle.set_profile(&space, !synced);
-                        }
-                    })
+                .disabled(link.is_none())
+                .on_click(move |_, _, _| {
+                    if let Some(handle) = crate::sync::handle() {
+                        handle.set_profile(&space, !synced);
+                    }
                 })
                 .into_any_element(),
             )
@@ -749,7 +725,7 @@ fn on(
     for p in &ui.remote_profiles {
         let sync_id = p.sync_id.clone();
         space_rows.push(row_with_icon(
-            theme,
+            roles,
             kit::space_badge(&p.name, &p.color, None, p.icon.as_deref(), 24.),
             &p.name,
             Some("On your other devices"),
@@ -760,9 +736,9 @@ fn on(
                 } else {
                     "Add to This Device"
                 },
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 move |_, _, _| {
                     if let Some(handle) = crate::sync::handle() {
                         drop(handle.add_remote_profile(&sync_id));
@@ -771,45 +747,37 @@ fn on(
             ),
         ));
     }
-    out.push(group(theme, space_rows));
+    out.push(group(roles, space_rows));
     // What syncs.
-    out.push(section_header(theme, "What Syncs", None));
+    out.push(section_header(roles, Setting::SyncContents, None));
     out.push(group(
-        theme,
+        roles,
         model::DATA_TYPES
             .iter()
             .map(|(id, title, description)| {
                 let on = ui.types.get(id);
                 let kind = *id;
-                row(
-                    theme,
-                    title,
+                switch_row(
+                    roles,
+                    SharedString::from(format!("sync-type-{id}")),
+                    *title,
                     Some(description),
-                    Some(
-                        toggle(
-                            SharedString::from(format!("sync-type-{id}")),
-                            on,
-                            false,
-                            theme,
-                        )
-                        .aria_label(*title)
-                        .aria_description(*description)
-                        .on_click(move |_, _, _| {
-                            if let Some(handle) = crate::sync::handle() {
-                                handle.set_type(kind, !on);
-                            }
-                        })
-                        .into_any_element(),
-                    ),
+                    on,
+                    true,
+                    move |_, _, _| {
+                        if let Some(handle) = crate::sync::handle() {
+                            handle.set_type(kind, !on);
+                        }
+                    },
                 )
             })
             .collect(),
     ));
     // Devices.
-    out.push(section_header(theme, "Devices", None));
+    out.push(section_header(roles, Setting::SyncDevices, None));
     let device_rows: Vec<AnyElement> = if ui.devices.is_empty() {
         vec![row(
-            theme,
+            roles,
             if cfg!(target_os = "macos") {
                 "Just this Mac so far"
             } else {
@@ -840,8 +808,8 @@ fn on(
                     )
                 };
                 icon_row(
-                    theme,
-                    symbol("laptopcomputer", theme),
+                    roles,
+                    symbol("laptopcomputer", roles),
                     &title,
                     Some(&description),
                     None,
@@ -849,25 +817,25 @@ fn on(
             })
             .collect()
     };
-    out.push(group(theme, device_rows));
+    out.push(group(roles, device_rows));
     out
 }
 
 fn row_with_icon(
-    theme: &Theme,
+    roles: &Roles,
     icon: AnyElement,
     title: &str,
     description: Option<&str>,
     control: AnyElement,
 ) -> AnyElement {
-    kit::wide_icon_row(theme, icon, title, description, Some(control))
+    icon_row(roles, icon, title, description, Some(control))
 }
 
 // MARK: Sheets
 
-fn body(text: &str, theme: &Theme) -> AnyElement {
-    kit::note(text, 12.5, &theme.text_secondary)
-        .mt(px(6.))
+fn body(text: &str, roles: &Roles) -> AnyElement {
+    kit::note(text, roles.text_second)
+        .mt(px(space::LABEL))
         .into_any_element()
 }
 
@@ -876,13 +844,13 @@ fn sheet_button(
     title: &str,
     kind: Kind,
     enabled: bool,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
     pressed: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> AnyElement {
-    probe::track(id, kit::button(id, title, kind, enabled, theme))
-        .when(enabled, |b| {
-            b.on_click(cx.listener(move |view, _, _, cx| pressed(view, cx)))
-        })
-        .into_any_element()
+    let press = cx.listener(move |view, _, _, cx| pressed(view, cx));
+    probe::track(
+        id,
+        kit::sheet_action(id, title, kind, enabled, roles, press),
+    )
 }

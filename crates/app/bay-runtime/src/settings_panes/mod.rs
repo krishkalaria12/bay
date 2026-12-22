@@ -11,7 +11,6 @@ pub mod reorder;
 pub mod scroll;
 pub mod spaces;
 pub mod sync;
-pub mod toggle;
 
 use serde_json::Value;
 

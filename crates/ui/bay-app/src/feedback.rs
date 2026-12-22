@@ -2,23 +2,18 @@
 //! never become telemetry properties. A retry retains the original submission.
 mod recording;
 mod send;
-use crate::{
-    settings::{
-        SettingsWindow, controls,
-        kit::{self, Kind},
-    },
-    telemetry,
-};
+use crate::settings::SettingsWindow;
+use crate::telemetry;
+use bay_settings::controls::{icon_row, row, switch_row};
+use bay_settings::kit::{self, Kind};
 use bay_telemetry::{
     archive, disclosure,
     feedback::{Attachment, Report},
 };
-use bay_theme::Theme;
+use bay_theme::design::{Roles, space};
 use bay_widgets::text_input::TextInput;
-use gpui::{
-    AnyElement, App, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
-};
+use bay_widgets::ui::{Field, Segmented};
+use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*, px};
 use send::Submission;
 use serde_json::json;
 use std::{
@@ -450,7 +445,7 @@ fn failure_message(error: &str) -> &'static str {
 }
 
 fn field(
-    theme: &Theme,
+    roles: &Roles,
     label: &str,
     input: &Entity<TextInput>,
     limit: usize,
@@ -459,78 +454,62 @@ fn field(
 ) -> AnyElement {
     let length = input.read(cx).text().trim().chars().count();
     let invalid = blocked && (length > limit || (limit != 200 && length == 0));
-    let form = bay_theme::form::form_colors(theme.dark);
     let control = if limit == 4000 {
-        div()
-            .h(px(83.))
-            .p(px(4.))
-            .rounded(px(6.))
-            .bg(bay_widgets::color(form.field))
-            .border_1()
-            .border_color(bay_widgets::color(form.field_border))
-            .child(input.clone())
-            .into_any_element()
+        kit::text_area(input, 83., invalid, roles).into_any_element()
     } else {
-        controls::field_box(theme, input, None)
+        let problem = invalid.then(|| {
+            if length == 0 {
+                "Fill this in".into()
+            } else {
+                format!("Use up to {limit} characters").into()
+            }
+        });
+        Field::new(input, roles).problem(problem).into_any_element()
     };
-    let control = div()
-        .when(invalid, |d| {
-            d.rounded(px(6.))
-                .border_1()
-                .border_color(gpui::rgb(0xd34444))
-        })
-        .child(control)
-        .into_any_element();
     kit::labelled(
-        theme,
+        roles,
         &format!("{label}   {length} / {limit}"),
         control,
         None,
     )
 }
 
-fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
+fn form(draft: &Draft, roles: &Roles, cx: &mut Cx) -> AnyElement {
     let mut form = div()
         .id("feedback-form")
         .min_h_0()
         .overflow_y_scroll()
-        .mt(px(12.))
+        .mt(px(space::ROW))
         .flex()
         .flex_col();
-    let kinds = [
+    const KINDS: [(&str, &str); 4] = [
         ("bug", "Bug"),
         ("slow", "Slow"),
         ("idea", "Idea"),
         ("other", "Other"),
     ];
+    let chosen = KINDS.iter().position(|(kind, _)| *kind == draft.kind);
+    let this = cx.entity().downgrade();
+    let kinds = Segmented::new(
+        "feedback-kind",
+        "Kind of report",
+        KINDS.map(|(_, label)| label),
+        chosen.unwrap_or_default(),
+        roles,
+    )
+    .on_pick(move |picked, _, cx| {
+        let _ = this.update(cx, |view, cx| {
+            if let Some(draft) = view.slot::<Pane>().as_mut().filter(|draft| !draft.busy) {
+                draft.kind = KINDS[picked].0;
+                cx.notify();
+            }
+        });
+    });
     form = form
-        .child(
-            div()
-                .flex()
-                .gap(px(6.))
-                .children(kinds.map(|(kind, label)| {
-                    kit::action(
-                        kind,
-                        label,
-                        if draft.kind == kind {
-                            Kind::Primary
-                        } else {
-                            Kind::Default
-                        },
-                        !draft.busy,
-                        theme,
-                        cx.listener(move |view, _, _, cx| {
-                            if let Some(draft) = view.slot::<Pane>().as_mut() {
-                                draft.kind = kind;
-                                cx.notify();
-                            }
-                        }),
-                    )
-                })),
-        )
-        .child(field(theme, "Title", &draft.title, 67, draft.blocked, cx))
+        .child(div().flex().child(kinds))
+        .child(field(roles, "Title", &draft.title, 67, draft.blocked, cx))
         .child(field(
-            theme,
+            roles,
             "What happened?",
             &draft.description,
             4000,
@@ -538,7 +517,7 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
             cx,
         ))
         .child(field(
-            theme,
+            roles,
             "Contact (optional)",
             &draft.contact,
             200,
@@ -548,32 +527,32 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
     let can_add = draft.files.len() < 8 && !draft.busy;
     let has = |kind: &str| draft.files.iter().any(|f| f.meta.kind == kind);
     let mut buttons = div()
-        .mt(px(12.))
+        .mt(px(space::ROW))
         .flex()
-        .gap(px(6.))
+        .gap(px(space::SMALL))
         .child(kit::action(
             "feedback-attach",
-            "Attach file…",
-            Kind::Default,
+            "Attach File…",
+            Kind::Normal,
             can_add,
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| attach(view, false, cx)),
         ))
         .child(kit::action(
             "feedback-local",
-            "Add local events",
-            Kind::Default,
+            "Add Local Events",
+            Kind::Normal,
             can_add && !has("events"),
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| attach(view, true, cx)),
         ));
     if draft.kind == "slow" {
         buttons = buttons.child(kit::action(
             "feedback-trace",
-            "Trace 30 seconds",
-            Kind::Default,
+            "Trace 30 Seconds",
+            Kind::Normal,
             can_add && !has("trace"),
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| trace(view, cx)),
         ));
     }
@@ -582,13 +561,13 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
         let warning =
             "The page area is hidden by default. Tab titles and controls can still appear.";
         let label = if draft.recording {
-            "Stop recording"
+            "Stop Recording"
         } else {
-            "Record Bay window (up to 60 s)"
+            "Record Bay Window (up to 60 s)"
         };
         form = form
-            .child(controls::switch_row(
-                theme,
+            .child(switch_row(
+                roles,
                 "feedback-pages",
                 "Include page contents",
                 Some(warning),
@@ -604,9 +583,9 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
             .child(kit::action(
                 "feedback-record",
                 label,
-                Kind::Default,
+                Kind::Normal,
                 can_add || draft.recording,
-                theme,
+                roles,
                 cx.listener(|view, _, _, cx| recording::toggle(view, cx)),
             ));
     }
@@ -617,19 +596,19 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
                     .w(px(360.))
                     .h(px(202.))
                     .flex_none()
-                    .mt(px(10.)),
+                    .mt(px(space::ITEM)),
             );
         }
-        form = form.child(controls::row(
-            theme,
+        form = form.child(row(
+            roles,
             &file.label,
             Some(&format!("{} · {} bytes", file.meta.kind, file.meta.bytes)),
             Some(kit::action(
                 ("remove-report-file", i),
                 "Remove",
-                Kind::Default,
+                Kind::Normal,
                 !draft.busy,
-                theme,
+                roles,
                 cx.listener(move |view, _, _, cx| {
                     if let Some(draft) = view.slot::<Pane>().as_mut()
                         && i < draft.files.len()
@@ -642,19 +621,18 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
         ));
     }
     let privacy = "Files are sent as selected. Review crash files and recordings for private details. Bay keeps attachments for 180 days and report text indefinitely.";
-    form = form.child(kit::note(privacy, 11.5, &theme.text_secondary).mt(px(8.)));
+    form = form.child(kit::note(privacy, roles.text_second).mt(px(space::SMALL)));
     if telemetry::sharing() {
         form = form.child(
             kit::note(
                 "For 14 days your shared diagnostics will include the report reference.",
-                11.5,
-                &theme.text_secondary,
+                roles.text_second,
             )
-            .mt(px(8.)),
+            .mt(px(space::SMALL)),
         );
     } else {
-        form = form.child(controls::switch_row(
-            theme,
+        form = form.child(switch_row(
+            roles,
             "feedback-watch",
             "Help confirm the fix",
             Some("Share crash reports and usage with this report reference for 14 days."),
@@ -671,51 +649,51 @@ fn form(draft: &Draft, theme: &Theme, cx: &mut Cx) -> AnyElement {
     form.into_any_element()
 }
 
-pub fn sheet(view: &mut SettingsWindow, theme: &Theme, cx: &mut Cx) -> Option<AnyElement> {
+pub fn sheet(view: &mut SettingsWindow, roles: &Roles, cx: &mut Cx) -> Option<AnyElement> {
     let draft = view.slot_ref::<Pane>()?.as_ref()?;
     let mut body = vec![kit::sheet_title("Report a Problem")];
     let finished = draft.sent.is_some();
     if let Some((reference, seed)) = &draft.sent {
-        body.push(controls::icon_row(
-            theme,
+        body.push(icon_row(
+            roles,
             kit::diagnostic_avatar(seed),
-            &disclosure::name(seed),
+            disclosure::name(seed),
             Some(&format!("Report sent. Your reference is {reference}.")),
             None,
         ));
     } else {
         if draft.retry.is_none() && !(draft.busy && draft.status == Some("Sending report…")) {
-            body.push(form(draft, theme, cx));
+            body.push(form(draft, roles, cx));
         }
         if let Some(status) = draft.status {
             body.push(
-                kit::note(status, 12., &theme.text_secondary)
-                    .mt(px(10.))
+                kit::note(status, roles.text_second)
+                    .mt(px(space::ITEM))
                     .into_any_element(),
             );
         }
     }
-    let mut buttons = vec![kit::action(
+    let mut buttons = vec![kit::sheet_action(
         "feedback-close",
         if finished { "Done" } else { "Cancel" },
-        Kind::Default,
+        Kind::Normal,
         !draft.busy,
-        theme,
+        roles,
         cx.listener(|view, _, _, cx| {
             dismiss(view, cx);
         }),
     )];
     if !finished {
-        buttons.push(kit::action(
+        buttons.push(kit::sheet_action(
             "feedback-send",
             if draft.retry.is_some() {
                 "Retry"
             } else {
                 "Send"
             },
-            Kind::Primary,
+            Kind::Main,
             !draft.busy,
-            theme,
+            roles,
             cx.listener(|view, _, _, cx| submit(view, cx)),
         ));
     }
@@ -723,7 +701,7 @@ pub fn sheet(view: &mut SettingsWindow, theme: &Theme, cx: &mut Cx) -> Option<An
     Some(kit::sheet(
         "report-problem",
         500.,
-        theme,
+        roles,
         body,
         |view, cx| {
             dismiss(view, cx);

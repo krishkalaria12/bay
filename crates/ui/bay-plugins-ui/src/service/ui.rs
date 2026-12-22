@@ -598,13 +598,13 @@ pub fn root(
         native::render(&v, emit(v.clone()), None, theme, cx)
     };
     UI.with_borrow_mut(|ui| ui.roots.insert(id.into(), v.plugin.clone()));
-    let restore = bay_settings::kit::push_button(
+    let restore = bay_settings::kit::action(
         "restore-stock",
         "Restore Bay",
-        false,
-        false,
-        theme,
-        |_, cx| recovery::set_safe_mode(true, cx),
+        bay_settings::kit::Kind::Normal,
+        true,
+        &theme.roles(bay_theme::design::Ground::Window),
+        |_, _, cx| recovery::set_safe_mode(true, cx),
     );
     Some((
         div()

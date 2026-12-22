@@ -1,30 +1,24 @@
 //! Settings › Appearance (components/settings/panes/Appearance.tsx).
 
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::color;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
-};
-use serde_json::json;
-
-use super::{choice_card, mini_window};
+use super::{choice_card, choice_cards, mini_window};
 use crate::SettingsWindow;
-use crate::controls::text_in;
-use crate::controls::{group, section_header, set_setting, setting_toggle};
-use crate::focus_ring::{Focus, toggled};
+use crate::controls::{group, next_group, section_header, set_setting, setting_toggle};
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, corner};
+use bay_widgets::color;
+use bay_widgets::ui::{RadioCard, ink};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
+use serde_json::json;
 
 /// Settings › Appearance (AppearancePane): the light or dark mode, density, the window's material, the sidebar's
 /// side and the address bar's place.
 pub(super) fn appearance(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let form = form_colors(theme.dark);
-    let accent = color(form.accent);
+    let accent = ink(roles.accent);
     let (mode, density, material, side, address, top) = {
         let s = &host.store(cx).settings;
         let get = |k: &str, d: &str| s.str(k).unwrap_or(d).to_owned();
@@ -43,7 +37,8 @@ pub(super) fn appearance(
     };
     let modes =
         [("auto", "Automatic"), ("light", "Light"), ("dark", "Dark")].map(|(value, title)| {
-            let radius = px(if mode == value { 6.5 } else { 8. });
+            // Inside the picture's edge.
+            let radius = px(corner::CONTROL - 1.);
             let picture = match value {
                 "auto" => div()
                     .flex()
@@ -54,7 +49,7 @@ pub(super) fn appearance(
             };
             choice_card(
                 format!("mode-{value}"),
-                theme,
+                roles,
                 picture,
                 title,
                 mode == value,
@@ -70,28 +65,16 @@ pub(super) fn appearance(
         ("compact", "Compact", "30-point rows, 14-point icons"),
     ]
     .map(|(value, title, detail)| {
-        let selected = density == value;
         let chosen = set("density", value);
-        div()
-            .id(SharedString::from(format!("density-{value}")))
-            .flex_1()
-            .p(px(12.))
-            .rounded(px(9.))
-            .border(px(if selected { 2. } else { 1. }))
-            .border_color(if selected {
-                accent
-            } else {
-                color(form.group_border)
-            })
-            .role(gpui::Role::RadioButton)
-            .aria_label(title)
-            .aria_description(detail)
-            .aria_toggled(toggled(selected))
-            .focus_ring(theme.dark)
-            .on_click(move |_, _, cx| chosen(cx))
-            .child(text_in(13., &theme.text_primary).child(title))
-            .child(text_in(12., &theme.text_secondary).mt(px(4.)).child(detail))
-            .into_any_element()
+        RadioCard::new(
+            SharedString::from(format!("density-{value}")),
+            title,
+            density == value,
+            roles,
+        )
+        .detail(detail)
+        .on_click(move |_, _, cx| chosen(cx))
+        .into_any_element()
     });
     let materials =
         [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
@@ -99,7 +82,7 @@ pub(super) fn appearance(
                 if value == "glass" {
                     div()
                         .relative()
-                        .bg(color(if theme.dark { "#3A2F45" } else { "#D9D2EC" }))
+                        .bg(color(if roles.dark { "#3A2F45" } else { "#D9D2EC" }))
                         .child(
                             div()
                                 .absolute()
@@ -118,20 +101,20 @@ pub(super) fn appearance(
                                 .rounded(px(45.))
                                 .bg(color("#6FA8F266")),
                         )
-                        .child(div().absolute().inset_0().bg(color(if theme.dark {
+                        .child(div().absolute().inset_0().bg(color(if roles.dark {
                             "rgba(30,30,33,0.45)"
                         } else {
                             "rgba(235,235,237,0.45)"
                         })))
                         .child(div().absolute().inset_0().flex().child(
-                            mini_window(theme.dark, None, accent).bg(gpui::transparent_black()),
+                            mini_window(roles.dark, None, accent).bg(gpui::transparent_black()),
                         ))
                 } else {
-                    div().flex().child(mini_window(theme.dark, None, accent))
+                    div().flex().child(mini_window(roles.dark, None, accent))
                 };
             choice_card(
                 format!("material-{value}"),
-                theme,
+                roles,
                 picture,
                 title,
                 material == value,
@@ -139,7 +122,7 @@ pub(super) fn appearance(
             )
         });
     let sides = [("left", "On the left"), ("right", "On the right")].map(|(value, title)| {
-        let picture = side_picture(theme, value == "right", accent);
+        let picture = side_picture(roles, value == "right", accent);
         let selected = if value == "right" {
             side == "right"
         } else {
@@ -147,7 +130,7 @@ pub(super) fn appearance(
         };
         choice_card(
             format!("side-{value}"),
-            theme,
+            roles,
             picture,
             title,
             selected,
@@ -156,7 +139,7 @@ pub(super) fn appearance(
     });
     let addresses =
         [("sidebar", "In the sidebar"), ("toolbar", "Above the page")].map(|(value, title)| {
-            let picture = address_picture(theme, value == "sidebar", accent);
+            let picture = address_picture(roles, value == "sidebar", accent);
             let selected = if value == "sidebar" {
                 address == "sidebar"
             } else {
@@ -164,55 +147,52 @@ pub(super) fn appearance(
             };
             choice_card(
                 format!("address-{value}"),
-                theme,
+                roles,
                 picture,
                 title,
                 selected,
                 set("addressBar", value),
             )
         });
-    let row_of =
-        |cards: Vec<AnyElement>| div().flex().gap(px(14.)).children(cards).into_any_element();
     let mut out = vec![
         section_header(
-            theme,
-            "Appearance Theme",
+            roles,
+            Setting::Appearance,
             Some("Also in View › Appearance. Incognito windows are always dark."),
         ),
-        row_of(modes.into_iter().collect()),
-        div()
-            .mt(px(14.))
-            .child(group(
-                theme,
-                vec![setting_toggle(
-                    &host,
-                    theme,
-                    "adaptiveDarkMode",
-                    "Adaptive Dark Mode",
-                    Some("Darkens light websites while Bay is dark. Sites with their own dark style, or that ask to stay light, are left as they are. Turn it on or off for one site in Site Controls."),
-                    cx,
-                )],
-            ))
-            .into_any_element(),
+        choice_cards(modes.into_iter().collect()),
+        next_group(
+            roles,
+            vec![setting_toggle(
+                &host,
+                roles,
+                "adaptiveDarkMode",
+                Setting::AdaptiveDarkMode,
+                Some(
+                    "Darkens light websites while Bay is dark. Sites with their own dark style, or that ask to stay light, are left as they are. Turn it on or off for one site in Site Controls.",
+                ),
+                cx,
+            )],
+        ),
         section_header(
-            theme,
-            "Density",
+            roles,
+            Setting::Density,
             Some("Resize sidebar rows, pinned tiles and the address field together."),
         ),
-        row_of(densities.into_iter().collect()),
+        choice_cards(densities.into_iter().collect()),
         section_header(
-            theme,
-            "Window",
+            roles,
+            Setting::WindowMaterial,
             Some(if cfg!(target_os = "macos") {
-                "Solid fills the window with the page\u{2019}s colour, or your space\u{2019}s when it has none. Glass lets the desktop show through it."
+                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Glass lets the desktop show through it."
             } else {
-                "Solid fills the window with the page\u{2019}s colour, or your space\u{2019}s when it has none. Translucent Glass is available on macOS; this platform renders an opaque surface while keeping your choice."
+                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Translucent Glass is available on macOS; this platform renders an opaque surface while keeping your choice."
             }),
         ),
-        row_of(materials.into_iter().collect()),
+        choice_cards(materials.into_iter().collect()),
         section_header(
-            theme,
-            "Sidebar",
+            roles,
+            Setting::SidebarPosition,
             Some(if top {
                 "Tabs are across the top of the window. With tabs in the sidebar, it docks on the side you choose."
             } else if cfg!(target_os = "macos") {
@@ -221,54 +201,28 @@ pub(super) fn appearance(
                 "Choose which side of the window the sidebar docks on."
             }),
         ),
-        row_of(sides.into_iter().collect()),
+        choice_cards(sides.into_iter().collect()),
     ];
     if !top {
         let mut sidebar_rows = Vec::new();
         if cfg!(target_os = "macos") {
-            sidebar_rows.push(setting_toggle(
-                &host,
-                theme,
-                "showSidebarOnOption",
-                "Hold Option to show the hidden sidebar",
-                Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."),
-                cx,
-            ));
+            sidebar_rows.push(setting_toggle(&host, roles, "showSidebarOnOption", Setting::ShowSidebarOnOption, Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."), cx));
         }
-        sidebar_rows.push(setting_toggle(
-            &host,
-            theme,
-            "hideSingleSpaceHeader",
-            "Hide the space header with only one space",
-            Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."),
-            cx,
-        ));
-        out.push(
-            div()
-                .mt(px(14.))
-                .child(group(theme, sidebar_rows))
-                .into_any_element(),
-        );
+        sidebar_rows.push(setting_toggle(&host, roles, "hideSingleSpaceHeader", Setting::HideSingleSpaceHeader, Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."), cx));
+        out.push(next_group(roles, sidebar_rows));
     }
-    out.push(section_header(
-        theme,
-        "Address Bar",
-        Some(if top {
+    out.push(section_header(roles, Setting::AddressBar, Some(if top {
             "Tabs are across the top of the window, so the address bar stays in the toolbar. Also in View › Show Address Bar in Sidebar."
         } else {
             "Choose where the address bar appears. When the sidebar is hidden, it moves above the page. Also in View › Show Address Bar in Sidebar."
-        }),
-    ));
-    out.push(row_of(addresses.into_iter().collect()));
+        })));
+    out.push(choice_cards(addresses.into_iter().collect()));
     if bay_platform::capabilities::CURRENT.mac_integration {
-        out.push(section_header(theme, "Dock", None));
-        out.push(group(theme, vec![setting_toggle(
-            &host, theme, "dockWindowCount", "Show window count on the Dock icon",
-            Some("Counts open browser windows, including minimized windows. Little Bay windows are separate."), cx,
-        )]));
+        out.push(section_header(roles, "Dock", None));
+        out.push(group(roles, vec![setting_toggle(&host, roles, "dockWindowCount", Setting::DockWindowCount, Some("Counts open browser windows, including minimized windows. Little Bay windows are separate."), cx)]));
     }
     if bay_platform::capabilities::CURRENT.app_icon {
-        out.extend(super::app_icon::section(theme, cx));
+        out.extend(super::app_icon::section(roles, cx));
     }
     out
 }
@@ -305,8 +259,8 @@ fn mode_window(dark: bool) -> gpui::Div {
 }
 
 /// The bars and page the sidebar and address bar pictures share: their colours, light or dark.
-fn picture_inks(theme: &Theme) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    let pick = |dark: &str, light: &str| color(if theme.dark { dark } else { light });
+fn picture_inks(roles: &Roles) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
+    let pick = |dark: &str, light: &str| color(if roles.dark { dark } else { light });
     (
         pick("rgba(255,255,255,0.22)", "rgba(0,0,0,0.16)"),
         pick("rgba(255,255,255,0.08)", "#FFFFFF"),
@@ -315,8 +269,8 @@ fn picture_inks(theme: &Theme) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
 }
 
 /// The sidebar on one side (SidebarPositionChoice): the window buttons top left either way, faint over the page.
-fn side_picture(theme: &Theme, right: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(theme);
+fn side_picture(roles: &Roles, right: bool, accent: gpui::Rgba) -> gpui::Div {
+    let (bar, page, fill) = picture_inks(roles);
     div()
         .relative()
         .p(px(6.))
@@ -349,9 +303,9 @@ fn side_picture(theme: &Theme, right: bool, accent: gpui::Rgba) -> gpui::Div {
 }
 
 /// The address bar in the sidebar or above the page (AddressBarChoice).
-fn address_picture(theme: &Theme, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(theme);
-    let field = color(if theme.dark {
+fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
+    let (bar, page, fill) = picture_inks(roles);
+    let field = color(if roles.dark {
         "rgba(255,255,255,0.14)"
     } else {
         "rgba(0,0,0,0.08)"
