@@ -1,0 +1,22 @@
+---
+/**
+ * The sun from the icon: a flat half-disc cut by the horizon, nothing more. It fills its box; the box's width
+ * is the disc's diameter and its height the radius.
+ */
+interface Props {
+  class?: string;
+  id: string;
+}
+
+const { class: className, id } = Astro.props;
+---
+
+<svg viewBox="0 0 200 100" preserveAspectRatio="xMidYMax meet" aria-hidden="true" class={className}>
+  <defs>
+    <linearGradient id={`${id}-g`} x1="0" y1="0" x2="0" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F47B4C" />
+      <stop offset="1" stop-color="#E5582F" />
+    </linearGradient>
+  </defs>
+  <path d="M0 100A100 100 0 0 1 200 100Z" fill={`url(#${id}-g)`} />
+</svg>

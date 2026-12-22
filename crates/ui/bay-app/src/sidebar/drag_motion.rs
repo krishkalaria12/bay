@@ -44,6 +44,18 @@ pub fn anchor(window: &str, key: &str, indent: f64, gap: f64, lead: f64) -> impl
     .inset_0()
 }
 
+/// Where the row was last drawn in the window.
+pub fn row_rect(window: &str, key: &str, cx: &App) -> Option<bay_runtime::clear_specks::RowRect> {
+    let anchors = &cx.try_global::<Anchors>()?.0;
+    let r = anchors.get(&(window.to_owned(), key.to_owned()))?;
+    Some(bay_runtime::clear_specks::RowRect {
+        x: r.x,
+        y: r.y,
+        width: r.w,
+        height: r.h,
+    })
+}
+
 #[derive(Default)]
 pub struct State {
     pub motion: Motion,

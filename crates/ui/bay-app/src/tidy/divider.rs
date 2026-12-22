@@ -9,12 +9,13 @@ use bay_state::Browser;
 use bay_theme::Theme;
 use bay_widgets::color;
 use gpui::{
-    AnyElement, App, Entity, FontWeight, PathBuilder, Rgba, Role, SharedString, canvas, div, point,
-    prelude::*, px,
+    AnyElement, App, Entity, FontWeight, PathBuilder, Rgba, Role, SharedString, Window, canvas,
+    div, point, prelude::*, px,
 };
 
 use super::STATE;
 use crate::app::{Shell, update_store};
+use crate::window::BrowserWindow;
 use bay_widgets::tokens::sidebar_tokens;
 
 /// The room under the line while Tidy or Clear shows: their text reaches below it (CLEAR_GAP).
@@ -159,7 +160,7 @@ pub fn divider(
         label("clear-tabs", "Clear", false)
             .aria_label("Clear")
             .tooltip(bay_widgets::tooltip("Put away every tab but this one"))
-            .on_click(move |_, _, cx| clear_tabs(&shell, &w, cx))
+            .on_click(move |_, window, cx| clear_tabs(&shell, &w, window, cx))
     });
     div()
         .relative()
@@ -204,7 +205,15 @@ pub fn divider(
 }
 
 /// Clear (clearTabs.ts): every tab but the one shown is put away, as Clean Up does, and Recently Cleaned has them.
-fn clear_tabs(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+/// Their rows break into pixels as they go.
+fn clear_tabs(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &mut App) {
+    crate::diagnostics::hit("tabs_cleared");
+    // From the window itself: its handle can't be read while it runs this click.
+    if let Some(view) = window.root::<BrowserWindow>().flatten() {
+        view.update(cx, |view, cx| {
+            crate::sidebar::clear::start(view, window, cx)
+        });
+    }
     update_store(shell, cx, |b| {
         b.record_sidebar_edit(Some(window_id), |b| {
             b.clean_up_tabs(window_id, Some(0.), None);

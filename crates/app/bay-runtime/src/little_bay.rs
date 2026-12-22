@@ -182,7 +182,7 @@ fn open_in_main_window_for(b: &mut Browser, url: &str, space_id: &str) -> String
 }
 
 /// Open in Bay (⌘O): a Little Bay's page moves into the frontmost main window on its space (a new window when
-/// there's none), and the Little Bay goes with it; one with no page just closes. The window to bring forward.
+/// there's none). An empty Little Bay takes you to its chosen space without moving a blank tab.
 pub fn open_in_main_window(b: &mut Browser, window_id: &str) -> Option<String> {
     let w = b.windows.get(window_id)?;
     if !w.is_small() || w.incognito {
@@ -199,12 +199,15 @@ pub fn open_in_main_window(b: &mut Browser, window_id: &str) -> Option<String> {
         Some(tab) => b.move_tabs_to_window(&[tab.id], main.as_deref()),
         None => {
             b.close_window(window_id);
-            Some(main.unwrap_or_else(|| {
-                b.create_window(CreateWindow {
+            if let Some(main) = main {
+                b.switch_space(&main, &space);
+                Some(main)
+            } else {
+                Some(b.create_window(CreateWindow {
                     space_id: Some(space),
                     ..Default::default()
-                })
-            }))
+                }))
+            }
         }
     };
     if let Some(id) = &target {
@@ -509,6 +512,59 @@ mod tests {
         assert!(!b.windows.contains_key(&small));
         assert_eq!(b.tabs[&tab].window_id, main);
         assert_eq!(open_in_main_window(&mut b, &main), None);
+    }
+
+    #[test]
+    fn choosing_a_space_before_typing_keeps_the_command_bar_and_main_window() {
+        let mut b = browser();
+        let main = b.main_window_for(None).unwrap();
+        let original = b.windows[&main].space_id.clone();
+        let work = b.create_space("Work", None, None, None, None);
+        let small = open_new(&mut b);
+        let panel = b.window_ui[&small].panel.clone();
+        let tab = b.active_tab_id(&small, None).unwrap();
+
+        assert!(!b.switch_little_bay_space(&main, &work));
+        assert!(!b.switch_little_bay_space(&small, "missing"));
+        assert!(!b.switch_little_bay_space(&small, &original));
+        assert!(b.switch_little_bay_space(&small, &work));
+        assert_eq!(b.windows[&main].space_id, original);
+        assert_eq!(b.windows[&small].space_id, work);
+        assert_eq!(b.active_tab_id_ref(&small, Some(&original)), None);
+        assert_eq!(b.active_tab_id_ref(&small, None), Some(tab.as_str()));
+        assert_eq!(b.tabs[&tab].space_id, work);
+        assert!(b.tabs[&tab].navigation.is_none());
+        assert_eq!(b.window_ui[&small].panel, panel);
+        assert_eq!(b.ui.focused_window_id.as_deref(), Some(small.as_str()));
+
+        assert_eq!(open_in_main_window(&mut b, &small), Some(main.clone()));
+        assert_eq!(b.windows[&main].space_id, work);
+        assert!(!b.tabs.contains_key(&tab));
+    }
+
+    #[test]
+    fn switching_spaces_keeps_the_page_in_little_bay_until_open_in_bay() {
+        let mut b = browser();
+        let main = b.main_window_for(None).unwrap();
+        let work = b.create_space("Work", None, None, None, None);
+        let other = b.create_window(CreateWindow {
+            space_id: Some(work.clone()),
+            ..Default::default()
+        });
+        b.set_focused_window(&main);
+        let small = open_external(&mut b, &["https://example.com/".into()], None).unwrap();
+        let tab = b.active_tab_id(&small, None).unwrap();
+        assert!(b.switch_little_bay_space(&small, &work));
+        assert_eq!(b.view_tab_ids(&small, None), std::slice::from_ref(&tab));
+        for window in [&main, &other] {
+            assert!(!b.view_tab_ids(window, None).contains(&tab));
+        }
+        assert_eq!(route_command(&mut b, "openFile", &small), Routed::Done);
+        assert!(!b.windows.contains_key(&small));
+        assert_eq!(b.ui.focused_window_id.as_deref(), Some(other.as_str()));
+        assert_eq!(b.active_tab_id_ref(&other, None), Some(tab.as_str()));
+        assert_eq!(b.tabs[&tab].space_id, work);
+        assert!(!b.switch_little_bay_space(&small, &work));
     }
 
     #[test]

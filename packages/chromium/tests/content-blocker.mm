@@ -11,6 +11,7 @@ static NSMutableArray<NSURLProtocol *> *pending;
 + (NSString *)dataDirectory { return [testRoot stringByAppendingPathComponent:@"Chromium"]; }
 + (void (^)(NSString *, NSDictionary<NSString *, id> *))eventHandler { return nil; }
 @end
+static NNCoreResponseCookieGate gCookieGate;
 static NNCoreResponseFilter gResponseFilter;
 static NNCoreBodyFilterGate gBodyGate;
 static NNCoreBodyFilter gBodyFilter;
@@ -19,6 +20,7 @@ static NNCoreRequestHeaderFilter gHeaderFilter;
 static NNCoreCnameFilter gCnameFilter;
 @implementation NNCoreEngine
 + (void)setRequestFilter:(NNCoreRequestFilter)filter {}
++ (void)setResponseCookieGate:(NNCoreResponseCookieGate)gate { gCookieGate = gate; }
 + (void)setResponseFilter:(NNCoreResponseFilter)filter { gResponseFilter = filter; }
 + (void)setBodyFilterGate:(NNCoreBodyFilterGate)gate filter:(NNCoreBodyFilter)filter {
   gBodyGate = gate;
@@ -237,13 +239,39 @@ int main(int argc, char **argv) {
             "a document gets its Permissions-Policy");
     free(answer);
     const char *stream = "https://stream.example/";
+    Require(gCookieGate && !gCookieGate("cdn.example", policyPage), "other response rules skip the cookie client");
+    Require(gCookieGate("stream.example", stream) && gCookieGate("sub.stream.example", policyPage),
+            "the host and subdomains need the cookie client");
+    Require(!gCookieGate("stream.example", opener), "a paused top page skips cookie filtering");
     answer = gResponseFilter(stream, stream, stream, "document", "GET", nullptr, "[[\"Set-Cookie\",\"a=b\"]]");
     Require(answer && strstr(answer, "\"remove\":[\"set-cookie\"]"), "a response header is removed");
     free(answer);
+    const auto &hooks = bay_blocker::kFilterHooks;
+    const char *site = "https://site.example/";
+    int reads = 0;
+    auto headers = [](void *context) {
+      ++*static_cast<int *>(context);
+      return "[[\"Server\",\"nginx\"]]";
+    };
+    auto *hop = hooks.prepare("https://other.example/app.js", site, "script", "GET", 0);
+    Require(!hooks.response(hop, site, nullptr, &reads, headers) && reads == 0,
+            "an unrelated response never asks Chromium to serialize its headers");
+    hooks.release(hop);
+    hop = hooks.prepare(asset, site, "script", "GET", 0);
+    answer = hooks.response(hop, site, nullptr, &reads, headers);
+    Require(answer && strstr(answer, "\"blocked\":true") && reads == 1, "the redirect target reads headers once");
+    free(answer);
+    Require(!hooks.response(hop, "https://policy.example/", nullptr, &reads, headers) && reads == 1,
+            "a paused site skips headers even with an existing hop");
+    hooks.release(hop);
+    Require(hooks.discards_cookies(stream, site) && !hooks.discards_cookies(asset, site), "cookie policy is host specific");
+    puts("PASS: desktop hooks skip unrelated headers and read matching headers once");
+    puts("PASS: cookie policy checks the host without a response JSON round trip");
     const char *plain = "||ads.example^\n";
     gEngine = std::make_shared<Engine>(bay_blocker_new(&plain, nullptr, 1));
     PublishLive();
     Require(gResponseFilter == nullptr, "lists without response rules register none");
+    Require(!gCookieGate("stream.example", stream), "a list update drops the old cookie rule");
     puts("PASS: response rules block, add and remove headers, and plain exceptions lift them");
 
     // Body rules: $replace and HTML filtering, gated per response, and lifted on a paused site.

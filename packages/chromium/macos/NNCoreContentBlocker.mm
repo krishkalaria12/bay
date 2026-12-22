@@ -124,6 +124,8 @@ void PublishLive() {
   live->enabled = [settings[@"enabled"] boolValue];
   for (NSString *host in settings[@"allowed"]) live->allowed.emplace_back(host.UTF8String);
   for (NSString *host in settings[@"pages"]) live->pages.emplace_back(host.UTF8String);
+  if ([NNCoreEngine respondsToSelector:@selector(setResponseCookieGate:)])
+    [NNCoreEngine setResponseCookieGate:bay_blocker::DiscardsResponseCookies];
   // Only engines with response rules need every response's headers marshalled to the host.
   if ([NNCoreEngine respondsToSelector:@selector(setResponseFilter:)])
     [NNCoreEngine setResponseFilter:live->enabled && live->engine && bay_blocker_has_response_modifiers(live->engine->blocker())
@@ -332,6 +334,7 @@ namespace nncore_host {
 void PrepareContentBlocker() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    if ([NNCoreEngine respondsToSelector:@selector(setFilterHooks:)]) [NNCoreEngine setFilterHooks:&bay_blocker::kFilterHooks];
     if ([NNCoreEngine respondsToSelector:@selector(setRequestFilter:)]) [NNCoreEngine setRequestFilter:Filter];
     else NSLog(@"[blocker] this engine has no request filter: nothing is blocked");
     if ([NNCoreEngine respondsToSelector:@selector(setContentSecurityPolicySource:)])

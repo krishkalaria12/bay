@@ -154,6 +154,15 @@ class PlatformRoutingTests(unittest.TestCase):
             self.assertNotIn('"chromium"', text)
             self.assertTrue(series.is_applied(step, directory))
 
+    def test_mac_keeps_the_key_older_profiles_were_saved_with(self):
+        text = (HERE / "chromium-safe-storage-name.patch").read_text()
+        # Chromium 158 gives "v10" only to its own default data folder, which Bay's isn't: the cookies and passwords of
+        # every earlier version would be dropped.
+        self.assertIn('-              "v11", kCustomUserDataSalt));', text)
+        self.assertIn("-            features::kKeychainKeyProviderUserDataDirProtection) ||", text)
+        for name in ('+const char kDefaultServiceName[] = "Bay Safe Storage"', '+const char kDefaultAccountName[] = "Bay"'):
+            self.assertIn(name, text)
+
     def test_android_takes_no_desktop_step(self):
         steps = series.read_series("android")
         self.assertFalse([step for step in steps if step.kind == "cef"])

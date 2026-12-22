@@ -54,6 +54,8 @@ pub struct PageOffer {
     pub frame: Option<WindowFrame>,
     /// Requested popup size `[width, height]` in DIPs when screen origin is unavailable.
     pub size: Option<WindowSize>,
+    /// A page of the window Chrome opens by itself as Bay starts.
+    pub launch: bool,
 }
 impl PageOffer {
     pub fn decode(json: &str) -> Option<Self> {
@@ -108,6 +110,7 @@ impl PageOffer {
             disposition: disposition.to_owned(),
             frame,
             size,
+            launch: value["launch"].as_bool().unwrap_or(false),
         })
     }
 }

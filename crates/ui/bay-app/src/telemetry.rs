@@ -548,6 +548,7 @@ pub fn tick(b: &bay_state::Browser) {
         {
             let mut props = diagnostics::launch();
             props["previous_session"] = json!(launch.previous);
+            props["profile_cleanup_pending"] = json!(!b.orphaned_profile_data.is_empty());
             if let Some(matched) = launch.engine_match {
                 props["engine_match"] = json!(matched);
             }

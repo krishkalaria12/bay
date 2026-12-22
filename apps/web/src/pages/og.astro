@@ -3,23 +3,44 @@
 import { Image } from "astro:assets";
 import Layout from "../layouts/Layout.astro";
 import heroShot from "../assets/shots/bay-browser-for-mac.webp";
+import sky from "../assets/dusk-sky.webp";
 import appIcon from "../assets/app-icon.svg?url";
 ---
 
-<Layout title="Bay social card" noindex>
-  <div class="relative flex h-[630px] w-[1200px] overflow-hidden bg-paper">
-    <div class="flex w-[520px] shrink-0 flex-col justify-center pl-[72px]">
-      <div class="flex items-center gap-3 text-[30px] font-bold tracking-tight">
-        <img src={appIcon} alt="" width="52" height="52" class="size-[52px]" />
-        Bay
-      </div>
-      <p class="mt-8 text-[56px] leading-[1.02] font-bold tracking-[-0.04em]">
-        Your tabs, finally <span class="marker">in order</span>.
-      </p>
-      <p class="mt-6 text-[22px] leading-snug text-muted">The sidebar browser for Mac, on Chrome’s own engine.</p>
+<Layout title="Bay social card" noindex chrome={false}>
+  <div class="og relative h-[630px] w-[1200px] overflow-hidden bg-paper text-ink">
+    <!-- The real window on the dusk sky, bleeding off the right edge. -->
+    <div class="absolute top-[36px] bottom-[36px] left-[560px] w-[680px] overflow-hidden rounded-[28px]">
+      <Image src={sky} alt="" width={1200} class="absolute inset-0 size-full object-cover" />
+      <Image
+        src={heroShot}
+        alt=""
+        width={900}
+        class="absolute top-[60px] left-[52px] block h-auto w-[820px] max-w-none rounded-[14px] shadow-[0_40px_80px_-30px_rgb(28_18_52/0.6)]"
+      />
     </div>
-    <div class="absolute top-[70px] left-[560px] w-[860px]">
-      <Image src={heroShot} alt="" width={860} class="h-auto w-full [filter:drop-shadow(0_30px_40px_rgba(30,32,60,0.3))]" />
+
+    <div class="relative z-10 flex h-full w-[540px] flex-col justify-between p-[60px] pr-[24px]">
+      <div class="flex items-center gap-3">
+        <img src={appIcon} alt="" width="46" height="46" class="size-[46px] rounded-[12px]" />
+        <span class="text-[30px] leading-none font-semibold tracking-[-0.035em]">Bay</span>
+      </div>
+
+      <p class="og-title text-ink">
+        Your tabs, finally <span class="relative inline-block">in order.<svg viewBox="0 0 400 22" preserveAspectRatio="none" class="absolute top-[96%] left-[-2%] h-[0.16em] w-[104%] overflow-visible"><path d="M3 13C46 7 96 5 150 8C178 9.5 196 13 206 15C214 16.5 214 9 222 8.5C252 6.5 300 9 397 14" fill="none" stroke="#f47b4c" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke" /></svg></span>
+      </p>
+
+      <p class="text-[20px] leading-snug text-muted">A calmer browser for Mac and Linux, on Chrome’s own engine.</p>
     </div>
   </div>
 </Layout>
+
+<style>
+  .og-title {
+    font-family: var(--font-display);
+    font-size: 108px;
+    line-height: 0.8;
+    letter-spacing: -0.02em;
+    text-transform: lowercase;
+  }
+</style>

@@ -108,14 +108,20 @@ NativeMenuBar::NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                              ActionFactory actions,
                              Selection selected,
                              SaveFocus save_focus,
-                             base::RepeatingClosure on_idle)
+                             base::RepeatingClosure on_idle,
+                             bool auto_hide,
+                             base::RepeatingClosure on_visibility_changed)
     : actions_(std::move(actions)),
       selected_(std::move(selected)),
       save_focus_(std::move(save_focus)),
-      on_idle_(std::move(on_idle)) {
+      on_idle_(std::move(on_idle)),
+      auto_hide_(auto_hide),
+      on_visibility_changed_(std::move(on_visibility_changed)) {
   SetLayoutManager(std::make_unique<views::BoxLayout>());
   GetViewAccessibility().SetRole(ax::mojom::Role::kMenuBar);
   GetViewAccessibility().SetName(u"Application menu");
+  if (auto_hide_)
+    SetVisible(false);
   model_ = std::make_unique<nncore::ShellMenuModel>(
       items, actions_.Run(),
       base::BindRepeating(&NativeMenuBar::Selected,
@@ -200,10 +206,19 @@ void NativeMenuBar::UpdateMnemonics() {
         show && entry->mnemonic_index != std::u16string::npos);
   }
 }
+void NativeMenuBar::UpdateVisibility() {
+  const bool visible = !fullscreen_ && (!auto_hide_ || entered_ || tracking());
+  if (GetVisible() == visible)
+    return;
+  SetVisible(visible);
+  if (on_visibility_changed_)
+    on_visibility_changed_.Run();
+}
 void NativeMenuBar::Enter() {
   if (entered_ || entries_.empty())
     return;
   entered_ = true;
+  UpdateVisibility();
   UpdateMnemonics();
   restore_focus_ = save_focus_.Run();
   GetFocusManager()->StoreFocusedView(false);
@@ -222,6 +237,7 @@ void NativeMenuBar::Leave() {
       std::move(restore_focus_).Run();
   }
   restore_focus_.Reset();
+  UpdateVisibility();
 }
 void NativeMenuBar::Cancel() {
   pending_selection_.reset();
@@ -235,7 +251,7 @@ void NativeMenuBar::SetFullscreen(bool fullscreen) {
     return;
   fullscreen_ = fullscreen;
   Cancel();
-  SetVisible(!fullscreen);
+  UpdateVisibility();
 }
 void NativeMenuBar::ResetRunner() {
   // MenuRunner owns the active root and every sibling adopted via

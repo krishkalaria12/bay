@@ -167,6 +167,43 @@ mod tests {
     }
 
     #[test]
+    fn a_diagonal_start_keeps_all_the_horizontal_travel() {
+        let mut swipe = Swipe::default();
+        swipe.begin(1., 3.);
+        assert_eq!(swipe.push(1., 1.), None);
+        assert_eq!(swipe.push(7., 0.), Some(9.));
+        assert_eq!(swipe.push(5., 20.), Some(14.));
+    }
+
+    #[test]
+    fn vertical_scrolling_never_switches_spaces_mid_gesture() {
+        let mut swipe = Swipe::default();
+        swipe.begin(0., 0.);
+        assert_eq!(swipe.push(2., -10.), None);
+        assert_eq!(swipe.push(30., 0.), None);
+        swipe.begin(0., 0.);
+        assert_eq!(swipe.push(-8., 0.), Some(-8.));
+    }
+
+    #[test]
+    fn only_completed_horizontal_swipes_own_their_momentum() {
+        let mut swipe = Swipe::default();
+        swipe.begin(0., 0.);
+        swipe.push(12., 1.);
+        assert_eq!(swipe.finish(false), Some(12.));
+        assert!(matches!(swipe, Swipe::Coasting));
+        assert_eq!(swipe.push(15., 0.), None);
+        swipe.begin(0., 0.);
+        swipe.push(0., 20.);
+        assert_eq!(swipe.finish(false), None);
+        assert!(matches!(swipe, Swipe::Idle));
+        swipe.begin(0., 0.);
+        swipe.push(-20., 0.);
+        assert_eq!(swipe.finish(true), Some(-20.));
+        assert!(matches!(swipe, Swipe::Idle));
+    }
+
+    #[test]
     fn drag_threshold_overshoot_reversal_and_commit_follow_centres() {
         let mut cells = Switcher::default();
         let ids = ids();
@@ -183,6 +220,61 @@ mod tests {
             Some(vec!["b".into(), "a".into(), "c".into()])
         );
         assert_eq!(cells.offset("a", 0.09), 0.);
+    }
+}
+
+/// Keep an ambiguous diagonal start undecided. Once a vertical scroll wins,
+/// later sideways drift in the same gesture must never turn into a page.
+#[derive(Default)]
+pub enum Swipe {
+    #[default]
+    Idle,
+    Pending {
+        x: f64,
+        y: f64,
+    },
+    Horizontal(f64),
+    /// After a horizontal lift, keep momentum out of the vertical tab list.
+    Coasting,
+}
+
+impl Swipe {
+    pub fn begin(&mut self, x: f64, y: f64) {
+        *self = Self::Pending { x, y };
+    }
+
+    pub fn travel(&self) -> Option<f64> {
+        match self {
+            Self::Horizontal(x) => Some(*x),
+            _ => None,
+        }
+    }
+
+    pub fn finish(&mut self, cancelled: bool) -> Option<f64> {
+        let travel = self.travel();
+        *self = if !cancelled && travel.is_some() {
+            Self::Coasting
+        } else {
+            Self::Idle
+        };
+        travel
+    }
+
+    pub fn push(&mut self, dx: f64, dy: f64) -> Option<f64> {
+        match self {
+            Self::Idle | Self::Coasting => return None,
+            Self::Horizontal(x) => *x += dx,
+            Self::Pending { x, y } => {
+                *x += dx;
+                *y += dy;
+                if x.abs() >= 4. && x.abs() > y.abs() {
+                    *self = Self::Horizontal(*x);
+                } else if y.abs() >= 8. && y.abs() > x.abs() {
+                    *self = Self::Idle;
+                }
+            }
+        }
+        self.travel()
     }
 }
 

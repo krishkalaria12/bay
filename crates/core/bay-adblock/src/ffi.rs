@@ -2,10 +2,12 @@
 //! links it as a static library (`bay_blocker_*`). Strings returned to the caller are owned by Rust; release them with
 //! `bay_string_free`, and bytes with `bay_bytes_free`.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
+use crate::modifiers::BayFilterRequest;
 use serde::Deserialize;
 
 use crate::{Blocker, FilterList, TrackingParams, content_blocking_rules};
@@ -299,12 +301,116 @@ pub unsafe extern "C" fn bay_blocker_match(
             borrow(kind),
             borrow(method),
         );
-        BayBlockerMatch {
-            blocked: result.blocked,
-            redirect: result.redirect.map_or(std::ptr::null_mut(), give),
-            rewrite: result.rewrite.map_or(std::ptr::null_mut(), give),
-            rewrite_any_origin: result.rewrite_any_origin,
+        match_answer(result)
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_match`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_match(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+) -> BayBlockerMatch {
+    unsafe { match_answer((*blocker).match_prepared(&*hop)) }
+}
+
+fn match_answer(result: crate::RequestMatch) -> BayBlockerMatch {
+    BayBlockerMatch {
+        blocked: result.blocked,
+        redirect: result.redirect.map_or(std::ptr::null_mut(), give),
+        rewrite: result.rewrite.map_or(std::ptr::null_mut(), give),
+        rewrite_any_origin: result.rewrite_any_origin,
+    }
+}
+
+// The UI throttle sees the initial navigation first; on a server redirect the
+// loader sees the next hop first. Either can lend its parse to the other. The
+// map never owns a request, and ordinary subresources never take this lock.
+static NAVIGATIONS: LazyLock<Mutex<HashMap<i64, Weak<BayFilterRequest>>>> =
+    LazyLock::new(Default::default);
+
+/// Copy a loader hop's inputs. It can move to another thread and outlive a list update.
+///
+/// # Safety
+/// All strings must be null or NUL-terminated. Release each result with `bay_filter_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_new(
+    url: *const c_char,
+    source: *const c_char,
+    kind: *const c_char,
+    method: *const c_char,
+    navigation_id: i64,
+) -> *const BayFilterRequest {
+    let (url, source, kind, method) =
+        unsafe { (borrow(url), borrow(source), borrow(kind), borrow(method)) };
+    if navigation_id == 0 {
+        return Arc::into_raw(Arc::new(BayFilterRequest::new(url, source, kind, method)));
+    }
+    let mut active = NAVIGATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hop) = active.get(&navigation_id).and_then(Weak::upgrade)
+        && hop.url == url
+        && hop.source == source
+        && hop.kind == kind
+        && hop.method == method
+    {
+        return Arc::into_raw(hop);
+    }
+    let mut hop = BayFilterRequest::new(url, source, kind, method);
+    hop.navigation_id = navigation_id;
+    let hop = Arc::new(hop);
+    active.insert(navigation_id, Arc::downgrade(&hop));
+    Arc::into_raw(hop)
+}
+
+/// # Safety
+/// Release one reference returned by [`bay_filter_new`] after its last use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_free(hop: *const BayFilterRequest) {
+    let hop = unsafe { Arc::from_raw(hop) };
+    let id = hop.navigation_id;
+    if id != 0 {
+        let mut active = NAVIGATIONS.lock().unwrap_or_else(|e| e.into_inner());
+        drop(hop);
+        if active
+            .get(&id)
+            .is_some_and(|entry| entry.strong_count() == 0)
+        {
+            active.remove(&id);
         }
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Free the result with `bay_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_csp(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+) -> *mut c_char {
+    unsafe {
+        (*blocker)
+            .csp_prepared(&*hop)
+            .map_or(std::ptr::null_mut(), give)
+    }
+}
+
+/// Cookie storage runs independently of the loader. Only domain-based header removals matter.
+///
+/// # Safety
+/// The blocker must be live and the URL NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_discards_cookies(
+    blocker: *const Blocker,
+    url: *const c_char,
+) -> bool {
+    unsafe {
+        (*blocker)
+            .modifiers
+            .removed_headers(&crate::modifiers::host_of(borrow(url)))
+            .iter()
+            .any(|name| name == "set-cookie")
     }
 }
 
@@ -315,6 +421,22 @@ pub unsafe extern "C" fn bay_blocker_match(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_blocker_has_response_modifiers(blocker: *const Blocker) -> bool {
     unsafe { (*blocker).has_response_modifiers() }
+}
+
+/// Checks a canonical lowercase hostname before the network loader starts.
+///
+/// # Safety
+/// `blocker` must be live and `host` a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_blocker_discards_response_cookies(
+    blocker: *const Blocker,
+    host: *const c_char,
+) -> bool {
+    let host = unsafe { CStr::from_ptr(host) }.to_bytes();
+    let discard = std::str::from_utf8(host)
+        .is_ok_and(|host| unsafe { (*blocker).discards_response_cookies(host) });
+    crate::cookie_metrics::record(discard);
+    discard
 }
 
 /// Applies response rules. `headers_json` is `[["Name","value"], ...]`; `ip` is the remote address or null. Returns
@@ -334,17 +456,49 @@ pub unsafe extern "C" fn bay_blocker_response(
     headers_json: *const c_char,
 ) -> *mut c_char {
     unsafe {
-        let headers: Vec<(String, String)> =
-            serde_json::from_str(borrow(headers_json)).unwrap_or_default();
-        let ip = (!ip.is_null()).then(|| borrow(ip));
-        let result = (*blocker).response(
+        let hop = BayFilterRequest::new(
             borrow(url),
             borrow(source_url),
             borrow(kind),
             borrow(method),
-            ip,
-            &headers,
         );
+        response(&*blocker, &hop, ip, || borrow(headers_json))
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live, IP null or NUL-terminated. `headers` may be
+/// called once synchronously and must return JSON valid until this call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_response(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+    ip: *const c_char,
+    context: *mut c_void,
+    headers: unsafe extern "C" fn(*mut c_void) -> *const c_char,
+) -> *mut c_char {
+    unsafe {
+        let mut requested = false;
+        let result = response(&*blocker, &*hop, ip, || {
+            requested = true;
+            borrow(headers(context))
+        });
+        crate::metrics::response((*hop).period, requested);
+        result
+    }
+}
+
+unsafe fn response<'a>(
+    blocker: &Blocker,
+    hop: &BayFilterRequest,
+    ip: *const c_char,
+    headers: impl FnOnce() -> &'a str,
+) -> *mut c_char {
+    unsafe {
+        let ip = (!ip.is_null()).then(|| borrow(ip));
+        let result = blocker.response_prepared(hop, ip, || {
+            std::borrow::Cow::Owned(serde_json::from_str(headers()).unwrap_or_default())
+        });
         if !result.blocked && result.headers.is_empty() && result.removed_headers.is_empty() {
             return std::ptr::null_mut();
         }
@@ -515,12 +669,31 @@ pub unsafe extern "C" fn bay_blocker_body_filter_applies(
     content_disposition: *const c_char,
 ) -> bool {
     unsafe {
+        let hop = BayFilterRequest::new(
+            borrow(url),
+            borrow(source_url),
+            borrow(kind),
+            borrow(method),
+        );
+        bay_filter_wants_body(blocker, &hop, status, content_type, content_disposition)
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_body_filter_applies`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_wants_body(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+    status: i32,
+    content_type: *const c_char,
+    content_disposition: *const c_char,
+) -> bool {
+    unsafe {
         !blocker.is_null()
-            && (*blocker).body_filter_applies(
-                borrow(url),
-                borrow(source_url),
-                borrow(kind),
-                borrow(method),
+            && (*blocker).modifiers.body_filter_applies(
+                &*hop,
                 status,
                 borrow(content_type),
                 borrow(content_disposition),
@@ -549,6 +722,29 @@ pub unsafe extern "C" fn bay_blocker_body_filter(
     out_length: *mut usize,
 ) -> *mut u8 {
     unsafe {
+        let hop = BayFilterRequest::new(
+            borrow(url),
+            borrow(source_url),
+            borrow(kind),
+            borrow(method),
+        );
+        bay_filter_body(blocker, &hop, content_type, body, length, out_length)
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_body_filter`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_body(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+    content_type: *const c_char,
+    body: *const u8,
+    length: usize,
+    out_length: *mut usize,
+) -> *mut u8 {
+    unsafe {
         *out_length = 0;
         if blocker.is_null() {
             return std::ptr::null_mut();
@@ -559,14 +755,9 @@ pub unsafe extern "C" fn bay_blocker_body_filter(
             std::slice::from_raw_parts(body, length)
         };
         let filtered = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            (*blocker).filter_body(
-                borrow(url),
-                borrow(source_url),
-                borrow(kind),
-                borrow(method),
-                borrow(content_type),
-                body,
-            )
+            (*blocker)
+                .modifiers
+                .filter_body(&*hop, borrow(content_type), body)
         }));
         let Ok(Some(filtered)) = filtered else {
             return std::ptr::null_mut();
@@ -599,12 +790,26 @@ pub unsafe extern "C" fn bay_blocker_request_header_names(
     method: *const c_char,
 ) -> *mut c_char {
     unsafe {
-        let names = (*blocker).request_header_names(
+        let hop = BayFilterRequest::new(
             borrow(url),
             borrow(source_url),
             borrow(kind),
             borrow(method),
         );
+        bay_filter_request_header_names(blocker, &hop)
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_request_header_names`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_request_header_names(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+) -> *mut c_char {
+    unsafe {
+        let names = (*blocker).modifiers.request_header_names(&*hop);
         if names.is_empty() {
             return std::ptr::null_mut();
         }
@@ -626,15 +831,31 @@ pub unsafe extern "C" fn bay_blocker_request_headers_blocked(
     headers_json: *const c_char,
 ) -> bool {
     unsafe {
-        let headers: Vec<(String, String)> =
-            serde_json::from_str(borrow(headers_json)).unwrap_or_default();
-        (*blocker).request_headers_blocked(
+        let hop = BayFilterRequest::new(
             borrow(url),
             borrow(source_url),
             borrow(kind),
             borrow(method),
-            &headers,
-        )
+        );
+        bay_filter_request_headers_blocked(blocker, &hop, headers_json)
+    }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_request_headers_blocked`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_request_headers_blocked(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+    headers_json: *const c_char,
+) -> bool {
+    unsafe {
+        let headers: Vec<(String, String)> =
+            serde_json::from_str(borrow(headers_json)).unwrap_or_default();
+        (*blocker)
+            .modifiers
+            .request_headers_blocked(&*hop, &headers)
     }
 }
 
@@ -652,14 +873,26 @@ pub unsafe extern "C" fn bay_blocker_cname_blocked(
     method: *const c_char,
 ) -> bool {
     unsafe {
-        (*blocker).cname_blocked(
+        let hop = BayFilterRequest::new(
             borrow(url),
-            borrow(alias),
             borrow(source_url),
             borrow(kind),
             borrow(method),
-        )
+        );
+        bay_filter_cname_blocked(blocker, &hop, alias)
     }
+}
+
+/// # Safety
+/// The blocker and hop must be live. Other arguments have the same requirements as
+/// [`bay_blocker_cname_blocked`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_filter_cname_blocked(
+    blocker: *const Blocker,
+    hop: *const BayFilterRequest,
+    alias: *const c_char,
+) -> bool {
+    unsafe { (*blocker).cname_prepared(&*hop, borrow(alias)) }
 }
 
 #[cfg(test)]
@@ -674,6 +907,130 @@ mod tests {
             .into_owned();
         unsafe { bay_string_free(text) };
         value
+    }
+
+    #[test]
+    fn navigation_throttle_and_loader_share_only_the_same_hop() {
+        unsafe {
+            let prepare = |url: &CStr, method: &CStr| {
+                bay_filter_new(
+                    url.as_ptr(),
+                    url.as_ptr(),
+                    c"document".as_ptr(),
+                    method.as_ptr(),
+                    42,
+                )
+            };
+            let start = c"https://site.example/start";
+            let first = prepare(start, c"POST");
+            let loader = prepare(start, c"POST");
+            assert_eq!(loader, first);
+            let changed = prepare(start, c"GET");
+            assert_ne!(changed, first);
+            let next = prepare(c"https://site.example/next", c"GET");
+            assert_ne!(changed, next);
+            bay_filter_free(first);
+            bay_filter_free(loader);
+            bay_filter_free(changed);
+            let throttle = prepare(c"https://site.example/next", c"GET");
+            assert_eq!(next, throttle);
+            bay_filter_free(next);
+            assert!((*throttle).parsed().is_some());
+            bay_filter_free(throttle);
+            assert!(!NAVIGATIONS.lock().unwrap().contains_key(&42));
+        }
+    }
+
+    #[test]
+    fn desktop_hop_reuses_one_parse_and_only_requests_headers_on_a_match() {
+        unsafe extern "C" fn headers(context: *mut c_void) -> *const c_char {
+            unsafe {
+                *context.cast::<usize>() += 1;
+            }
+            c"[[\"Server\",\"nginx\"]]".as_ptr()
+        }
+        let rules = c"||cdn.example^$script,header=server:nginx\n||cdn.example^$script,header=server:apache\n||cdn.example^$script,requestheader=x-test:deny\n||cdn.example^$replace=/old/new/g\n*$script,ipaddress=192.0.2.1\n@@||cdn.example/ok.js^$script\n";
+        let source = c"https://site.example/".as_ptr();
+        let mut reads = 0usize;
+        let context = std::ptr::addr_of_mut!(reads).cast();
+        unsafe {
+            let blocker = bay_blocker_new(&rules.as_ptr(), std::ptr::null(), 1);
+            let prepare = |url: &CStr| {
+                bay_filter_new(url.as_ptr(), source, c"script".as_ptr(), c"GET".as_ptr(), 0)
+            };
+            let first = prepare(c"https://other.example/start");
+            assert!(!bay_filter_match(blocker, first).blocked);
+            assert!(
+                bay_filter_response(blocker, first, c"192.0.2.2".as_ptr(), context, headers)
+                    .is_null()
+            );
+            assert_eq!(reads, 0);
+            let ip = bay_filter_response(blocker, first, c"192.0.2.1".as_ptr(), context, headers);
+            assert!(take(ip).contains("\"blocked\":true"));
+            assert_eq!(reads, 0);
+            bay_filter_free(first);
+
+            let hop = prepare(c"https://cdn.example/ad.js");
+            assert!(!bay_filter_match(blocker, hop).blocked);
+            let original = (*hop).parsed().unwrap();
+            assert_eq!(
+                take(bay_filter_request_header_names(blocker, hop)),
+                r#"["x-test"]"#
+            );
+            assert!(bay_filter_request_headers_blocked(
+                blocker,
+                hop,
+                c"[[\"X-Test\",\"deny\"]]".as_ptr()
+            ));
+            let verdict = bay_filter_response(blocker, hop, std::ptr::null(), context, headers);
+            assert!(take(verdict).contains("\"blocked\":true"));
+            assert_eq!(reads, 1);
+            assert!(bay_filter_wants_body(
+                blocker,
+                hop,
+                200,
+                c"text/plain".as_ptr(),
+                std::ptr::null()
+            ));
+            let mut len = 0;
+            let body = bay_filter_body(
+                blocker,
+                hop,
+                c"text/plain".as_ptr(),
+                b"old".as_ptr(),
+                3,
+                &mut len,
+            );
+            assert_eq!(len, 3);
+            assert_eq!(std::slice::from_raw_parts(body, len), b"new");
+            bay_bytes_free(body, len);
+            assert!(std::ptr::eq(original, (*hop).parsed().unwrap()));
+            bay_filter_free(hop);
+
+            let allowed = prepare(c"https://cdn.example/ok.js");
+            assert!(
+                bay_filter_response(blocker, allowed, std::ptr::null(), context, headers).is_null()
+            );
+            assert_eq!(reads, 2);
+            bay_filter_free(allowed);
+            bay_blocker_free(blocker);
+        }
+    }
+
+    #[test]
+    fn cookie_policy_obeys_domain_exceptions_without_network_rules() {
+        let rules = c"stream.example##^responseheader(set-cookie,location)\nkeep.stream.example#@#^responseheader(set-cookie)\n*$doc,permissions=compute-pressure=()\n";
+        unsafe {
+            let blocker = bay_blocker_new(&rules.as_ptr(), std::ptr::null(), 1);
+            for (url, discard) in [
+                (c"https://cdn.stream.example/", true),
+                (c"https://keep.stream.example/", false),
+                (c"https://other.example/", false),
+            ] {
+                assert_eq!(bay_blocker_discards_cookies(blocker, url.as_ptr()), discard);
+            }
+            bay_blocker_free(blocker);
+        }
     }
 
     #[test]

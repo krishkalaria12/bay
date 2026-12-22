@@ -1,16 +1,12 @@
 ---
 import Layout from "../layouts/Layout.astro";
-import Header from "../components/Header.astro";
-import Footer from "../components/Footer.astro";
+import PageHero from "../components/PageHero.astro";
 import { ids, site, type JsonLd } from "../site";
 
 const url = `${site.url}/privacy/`;
-
 const title = "Privacy";
-
 const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
-
 const updated = "2026-12-12";
 
 // The app's own list (crates/ui/bay-app/src/settings/panes/privacy.rs, WHATS_SENT) says the same in
@@ -72,7 +68,7 @@ const sections = [
     id: "website",
     heading: "This website",
     body: [
-      "Bay counts page views by category and download clicks by platform. We measure page speed, visual stability and whether a script failed. These requests omit cookies, referrers and error messages. Each event has its own random ID. We keep no visitor ID or session recording. Cloudflare hosts the site.",
+      "Bay counts page views by category, download clicks by platform, and which of the page’s demos you use, such as switching a space or copying a command. We measure page speed, visual stability and whether a script failed. These requests omit cookies, referrers and error messages. Each event has its own random ID. We keep no visitor ID or session recording. Cloudflare hosts the site.",
     ],
   },
   {
@@ -90,6 +86,12 @@ const sections = [
     ],
   },
 ] as const;
+
+const toc = [
+  { id: "crash-reports", label: "Crash reports and usage stats" },
+  ...sections.map((s) => ({ id: s.id, label: s.heading })),
+  { id: "contact", label: "Questions" },
+];
 
 const schema: JsonLd[] = [
   {
@@ -116,90 +118,209 @@ const schema: JsonLd[] = [
 ---
 
 <Layout title={`${title} | Bay`} description={description} schema={schema}>
-  <Header />
+  <main class="pb-28 sm:pb-40">
+    <PageHero
+      number="01"
+      label="Privacy"
+      lines={["Your browsing", "stays yours."]}
+      lead="Bay keeps what you do on your computer. It sends a little to baybrowser.in so it can update and so we can fix what breaks, and only what this page lists. We don’t sell data, show ads or share it with advertisers."
+    >
+      <nav aria-label="Breadcrumb" data-fade style="--d:220ms" class="mt-8 font-mono text-[12px] tracking-[0.04em] text-faint">
+        <ol class="flex flex-wrap gap-2">
+          <li><a href="/" class="link">Bay</a></li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page" class="text-muted">Privacy</li>
+          <li aria-hidden="true" class="ml-2">·</li>
+          <li>Updated <time datetime={updated}>12 December 2026</time></li>
+        </ol>
+      </nav>
+    </PageHero>
 
-  <main class="mx-auto max-w-3xl px-5 pt-10 pb-24 sm:pt-16">
-    <nav aria-label="Breadcrumb" class="text-[13px] text-muted">
-      <ol class="flex gap-2">
-        <li><a href="/" class="hover:text-ink">Bay</a></li>
-        <li aria-hidden="true">›</li>
-        <li aria-current="page" class="text-ink">Privacy</li>
-      </ol>
-    </nav>
+    <div class="bay-container mt-20 sm:mt-28">
+      <div class="bay-grid items-start gap-y-12">
+        <!-- Contents: an index pill per section; the one you're reading lights up. -->
+        <nav aria-label="On this page" class="toc lg:col-span-3 lg:col-start-1">
+          <p class="eyebrow text-faint">On this page</p>
+          <ol class="mt-5 flex flex-col items-start gap-2">
+            {
+              toc.map((item, i) => (
+                <li>
+                  <a href={`#${item.id}`} data-toc={item.id} class="index-pill toc__pill">
+                    <span class="index-pill__n">{String(i + 1).padStart(2, "0")}</span>
+                    {item.label}
+                  </a>
+                </li>
+              ))
+            }
+          </ol>
+        </nav>
 
-    <article>
-      <header class="mt-6">
-        <h1 class="text-[40px] leading-[1.04] font-bold tracking-[-0.04em] text-balance sm:text-[56px]">
-          Your browsing stays <span class="marker">yours</span>.
-        </h1>
-        <p class="mt-6 text-[18px] leading-relaxed text-pretty text-muted">
-          Bay keeps what you do on your computer. It sends a little to baybrowser.in so it can update and so we can fix
-          what breaks, and only what this page lists. We don’t sell data, show ads or share it with advertisers.
-        </p>
-        <p class="mt-4 text-[13px] text-faint">Updated <time datetime={updated}>12 December 2026</time></p>
-      </header>
+        <article class="prose-col lg:col-span-7 lg:col-start-5">
+          <section id="crash-reports" class="scroll-mt-28" aria-labelledby="crash-reports-h">
+            <p class="eyebrow text-faint">01</p>
+            <h2 id="crash-reports-h" class="title mt-3 text-ink">Crash reports and usage stats</h2>
+            <p>
+              Crash reports and usage stats are off until you enable sharing in Settings under Privacy or when Bay first
+              opens on desktop. They go to our own collector at baybrowser.in/otel/v1/logs, hosted by Cloudflare. Turning
+              sharing off stops it at once and deletes anything still waiting to be sent.
+            </p>
+            <p>
+              Even with sharing off, the desktop and phone apps send a daily count with a fresh random ID, version, channel,
+              operating system family and major version, processor type and first-use, weekly and monthly flags. We keep
+              only totals for this count.
+            </p>
+            <p>
+              We keep individual events for 14 days on our current plan, up to 30 days if we upgrade. Crashes, freezes and
+              logs expire after 90 days. We keep daily totals indefinitely. Reports you submit at baybrowser.in/api/feedback
+              can include your description, contact details and selected files. We keep reports indefinitely and delete
+              attachments after 180 days.
+            </p>
+            <p>
+              On phones, automatic crash reporting sends a fixed category and, when available, the length of a freeze. Your
+              ten most recent crash reports can include messages and stacks. They stay on the phone unless you choose to
+              share a report. Bay keeps a separate local diagnostics log for up to seven days.
+            </p>
 
-      <section class="mt-14" aria-labelledby="crash-reports">
-        <h2 id="crash-reports" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Crash reports and usage stats</h2>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">
-          Crash reports and usage stats are off until you enable sharing in Settings under Privacy or when Bay first opens on desktop. They go to our own
-          collector at baybrowser.in/otel/v1/logs, hosted by Cloudflare. Turning sharing off stops it at once and deletes anything
-          still waiting to be sent.
-        </p>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">
-          Even with sharing off, the desktop and phone apps send a daily count with a fresh random ID, version, channel,
-          operating system family and major version, processor type and first-use, weekly and monthly flags.
-          We keep only totals for this count.
-        </p>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">
-          We keep individual events for 14 days on our current plan, up to 30 days if we upgrade.
-          Crashes, freezes and logs expire after 90 days. We keep daily totals indefinitely.
-          Reports you submit at baybrowser.in/api/feedback can include your description, contact details and
-          selected files. We keep reports indefinitely and delete attachments after 180 days.
-        </p>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">
-          On phones, automatic crash reporting sends a fixed category and, when available, the length of a freeze.
-          Your ten most recent crash reports can include messages and stacks. They stay on the phone unless
-          you choose to share a report. Bay keeps a separate local diagnostics log for up to seven days.
-        </p>
-        <div class="mt-6 grid gap-3 sm:grid-cols-2">
-          <div class="card p-5">
-            <h3 class="text-[17px] font-semibold">What’s sent</h3>
-            <ul class="mt-3 list-disc space-y-2 pl-5 text-[15px] leading-relaxed text-muted">
-              {shared.map((item) => <li>{item}</li>)}
-            </ul>
-          </div>
-          <div class="card p-5">
-            <h3 class="text-[17px] font-semibold">Never</h3>
-            <ul class="mt-3 list-disc space-y-2 pl-5 text-[15px] leading-relaxed text-muted">
-              {never.map((item) => <li>{item}</li>)}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {
-        sections.map((section) => (
-          <section class="mt-14" aria-labelledby={section.id}>
-            <h2 id={section.id} class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">
-              {section.heading}
-            </h2>
-            {section.body.map((paragraph) => (
-              <p class="mt-3 text-[16px] leading-relaxed text-muted">{paragraph}</p>
-            ))}
+            <div class="mt-10 grid gap-x-10 gap-y-8 border-t border-ink pt-8 sm:grid-cols-2">
+              <div>
+                <h3 class="eyebrow text-dusk-ink">What’s sent</h3>
+                <ul class="ledger-list">
+                  {shared.map((item) => <li>{item}</li>)}
+                </ul>
+              </div>
+              <div>
+                <h3 class="eyebrow text-ink">Never sent</h3>
+                <ul class="ledger-list ledger-list--never">
+                  {never.map((item) => <li>{item}</li>)}
+                </ul>
+              </div>
+            </div>
           </section>
-        ))
-      }
 
-      <section class="mt-14" aria-labelledby="contact">
-        <h2 id="contact" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Questions</h2>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">
-          Ask about this page, or about data Bay has sent, by opening an issue on
-          <a href={`${site.github}/issues`} class="underline underline-offset-4 hover:text-ink">Bay’s GitHub</a>.
-        </p>
-      </section>
-    </article>
+          {
+            sections.map((section, i) => (
+              <section id={section.id} class="mt-20 scroll-mt-28" aria-labelledby={`${section.id}-h`}>
+                <p class="eyebrow text-faint">{String(i + 2).padStart(2, "0")}</p>
+                <h2 id={`${section.id}-h`} class="title mt-3 text-ink">
+                  {section.heading}
+                </h2>
+                {section.body.map((paragraph) => (
+                  <p>{paragraph}</p>
+                ))}
+              </section>
+            ))
+          }
+
+          <section id="contact" class="mt-20 scroll-mt-28" aria-labelledby="contact-h">
+            <p class="eyebrow text-faint">{String(toc.length).padStart(2, "0")}</p>
+            <h2 id="contact-h" class="title mt-3 text-ink">Questions</h2>
+            <p>
+              Ask about this page, or about data Bay has sent, by opening an issue on{" "}
+              <a href={`${site.github}/issues`} class="link text-ink">Bay’s GitHub</a>.
+            </p>
+          </section>
+        </article>
+      </div>
+    </div>
   </main>
-
-  <Footer />
 </Layout>
+
+<style>
+  .prose-col p {
+    max-width: 62ch;
+    margin-top: 1.1em;
+    font-size: 16.5px;
+    line-height: 1.7;
+    color: var(--color-muted);
+    text-wrap: pretty;
+  }
+
+  .ledger-list {
+    margin-top: 14px;
+  }
+
+  .ledger-list li {
+    position: relative;
+    padding: 12px 0 12px 22px;
+    border-bottom: 1px solid var(--color-hairline);
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--color-ink-2);
+    text-wrap: pretty;
+  }
+
+  .ledger-list li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 21px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-dusk-1);
+  }
+
+  .ledger-list--never li::before {
+    top: 24px;
+    height: 1.5px;
+    width: 10px;
+    border-radius: 2px;
+    background: var(--color-ink);
+  }
+
+  @media (min-width: 1024px) {
+    .toc {
+      position: sticky;
+      top: 112px;
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .toc ol {
+      flex-direction: row;
+      flex-wrap: wrap;
+    }
+  }
+
+  .toc__pill {
+    transition:
+      background-color 300ms ease,
+      border-color 300ms ease,
+      color 300ms ease;
+  }
+
+  .toc__pill:hover,
+  .toc__pill[aria-current="true"] {
+    border-color: var(--color-ink);
+    color: var(--color-ink);
+  }
+
+  .toc__pill[aria-current="true"] .index-pill__n {
+    background: var(--color-dusk-2);
+    color: var(--color-paper-raised);
+  }
+</style>
+
+<script>
+  // Light the contents pill of the section that's crossing the middle of the window.
+  function initToc() {
+    const pills = [...document.querySelectorAll<HTMLAnchorElement>("[data-toc]")];
+    if (!pills.length) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          for (const p of pills) p.setAttribute("aria-current", String(p.dataset.toc === e.target.id));
+        }
+      },
+      { rootMargin: "-45% 0px -50% 0px" },
+    );
+    for (const p of pills) {
+      const section = document.getElementById(p.dataset.toc ?? "");
+      if (section) io.observe(section);
+    }
+    document.addEventListener("astro:before-swap", () => io.disconnect(), { once: true });
+  }
+
+  document.addEventListener("astro:page-load", initToc);
+</script>

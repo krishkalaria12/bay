@@ -215,6 +215,18 @@ feed_builds() { sed -n 's/.*<sparkle:version>\([^<]*\)<.*/\1/p' "$base_feed"; }
 # Stable items carry no channel; their builds are whole numbers.
 newest_stable_build="$(feed_builds | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
 newest_listed="$(feed_builds | sort -V | tail -1 || true)"
+# A rollback marks an older stable latest (docs/releasing.md › Rolling back), so the feed it serves leaves the newer
+# stables out. A nightly still follows the newest stable shipped (scripts/release/next-nightly.sh), from its own feed.
+if [ "$channel" = nightly ] && [ -z "${APPCAST_BASE:-}" ]; then
+  newest_tag="$(git ls-remote --tags --refs "https://github.com/$repo.git" 'refs/tags/v*' \
+    | sed -n 's|.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -1)"
+  newest_feed="$(mktemp "${TMPDIR:-/tmp}/nn-appcast.XXXXXX")"
+  cleanup+=("$newest_feed")
+  if [ -n "$newest_tag" ] && curl -fsL "https://github.com/$repo/releases/download/$newest_tag/appcast.xml" -o "$newest_feed"; then
+    newest_stable_build="$( { [ -z "$newest_stable_build" ] || echo "$newest_stable_build"
+      sed -n 's/.*<sparkle:version>\([^<]*\)<.*/\1/p' "$newest_feed" | grep -E '^[0-9]+$' || true; } | sort -n | tail -1)"
+  fi
+fi
 
 # The version ships from the tagged commit: bump it in scripts/gpui/version.env first. A candidate is <version> with the next
 # build number, so it sorts after the published release in Sparkle. A nightly is <version> with the build after the

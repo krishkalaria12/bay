@@ -104,6 +104,7 @@ unsafe extern "C" {
         g: f64,
         b: f64,
         a: f64,
+        opacity: f64,
     );
     fn bay_shell_window_is_fullscreen(window: *mut c_void) -> bool;
     fn bay_shell_window_toggle_fullscreen(window: *mut c_void);
@@ -331,6 +332,7 @@ mod stub {
     pub(super) unsafe fn bay_shell_window_set_lights_mode(
         _: *mut c_void,
         _: i32,
+        _: f64,
         _: f64,
         _: f64,
         _: f64,
@@ -922,10 +924,20 @@ impl ChromeWindow {
 
     /// The traffic lights shown, shown while the pointer is over the window's top (a strip of `color`, sRGB, behind
     /// them then), or hidden.
-    pub fn set_lights_mode(&self, mode: LightsMode, color: [f32; 4]) {
+    pub fn set_lights_mode(&self, mode: LightsMode, color: [f32; 4], opacity: f32) {
         let [r, g, b, a] = color.map(f64::from);
         // SAFETY: a live window, main thread.
-        unsafe { bay_shell_window_set_lights_mode(self.0.as_ptr(), mode as i32, r, g, b, a) }
+        unsafe {
+            bay_shell_window_set_lights_mode(
+                self.0.as_ptr(),
+                mode as i32,
+                r,
+                g,
+                b,
+                a,
+                opacity.into(),
+            )
+        }
     }
 
     pub fn is_fullscreen(&self) -> bool {

@@ -162,6 +162,12 @@ void PageInteractionEvents::State() {
   for (const auto& [id, url] : helper->GetBlockedPopupRequests())
     BlockedUrlAdded(id, url);
 }
+// The popup helper belongs to the tab's features, which go before its
+// WebContents does.
+void PageInteractionEvents::OnUrlListManagerDestroying(
+    blocked_content::UrlListManager* manager) {
+  popups_.Reset();
+}
 void PageInteractionEvents::BlockedUrlAdded(int32_t id, const GURL& url) {
   if (!web_contents() || !reported_popups_.insert(id).second)
     return;

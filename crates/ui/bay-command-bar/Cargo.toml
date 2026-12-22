@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The desktop command bar and its menus, suggestions and navigation."
+description = "The desktop command bar and its suggestions and navigation."
 
 # The engine framework loads only inside the app bundle.
 [lib]

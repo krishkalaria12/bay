@@ -13,6 +13,12 @@
 # (release.sh's flatpak and nixpkgs folders hold the files).
 #
 #   scripts/linux/publish.sh --packages dist/linux-release --version X.Y.Z [--dry-run]
+#   scripts/linux/publish.sh --packages DIR --version X.Y.Z --republish [--dry-run]
+#
+# --republish points the repositories, the AppImage update file and the AUR back at an earlier linux-v<version>, to
+# withdraw a bad release: it downloads that release's signed .deb, .rpm and zsync file into DIR, checks their
+# signatures and restores the AUR's own commit for that version. The release and the snap are left alone. apt, dnf and
+# pacman don't downgrade a newer installed copy, so this only changes what new installs get.
 #
 # BAY_GPG_KEY names the signing key in gpg's keyring. AUR_SSH_KEY is the file holding the AUR account's private key.
 # Everything goes in <packages>/publish first; --dry-run stops there, uploads nothing and needs neither gh nor the AUR
@@ -22,53 +28,74 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 github=${GITHUB_REPOSITORY:-krishkalaria12/bay}
 site=https://baybrowser.in/linux
-packages="" version="" dry=false
+packages="" version="" dry=false republish=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --packages) packages=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --dry-run) dry=true; shift ;;
+    --republish) republish=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "publish: $*" >&2; exit 1; }
-[[ -n "$packages" && -n "$version" ]] || { echo "usage: $0 --packages DIR --version X.Y.Z [--dry-run]" >&2; exit 2; }
+[[ -n "$packages" && -n "$version" ]] || { echo "usage: $0 --packages DIR --version X.Y.Z [--republish] [--dry-run]" >&2; exit 2; }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z: $version" >&2; exit 2; }
 [[ -n "${BAY_GPG_KEY:-}" ]] || die "set BAY_GPG_KEY to the signing key"
 for tool in gpg rpmsign apt-ftparchive createrepo_c gzip python3; do
   command -v "$tool" >/dev/null || die "needs $tool on PATH"
 done
-if [[ $dry == false ]]; then
+if [[ $dry == false || $republish == true ]]; then
   command -v gh >/dev/null || die "needs gh on PATH"
+fi
+if [[ $dry == false ]]; then
   [[ -f "${AUR_SSH_KEY:-}" ]] || die "set AUR_SSH_KEY to the AUR account's private key file"
 fi
 
 tag="linux-v$version"
-packages=$(cd "$packages" && pwd)
 deb="bay-browser_${version}_amd64.deb" rpm="bay-browser-$version-1.x86_64.rpm" image="Bay-$version-x86_64.AppImage"
-for file in SHA256SUMS "$deb" "$rpm" "bay-$version-linux-x64.tar.xz" "$image" "$image.zsync" aur/PKGBUILD aur/.SRCINFO; do
-  [[ -f "$packages/$file" ]] || die "$packages has no $file: build it with release.sh --version $version"
-done
-grep -qxF $'\tpkgver = '"$version" "$packages/aur/.SRCINFO" || die "aur/.SRCINFO isn't for $version"
 sign() { gpg --batch --yes --local-user "$BAY_GPG_KEY" --digest-algo SHA512 "$@"; }
+if [[ $republish == true ]]; then
+  mkdir -p "$packages"
+  packages=$(cd "$packages" && pwd)
+  gh release download "$tag" -R "$github" -D "$packages" --clobber \
+    -p "$deb" -p "$deb.asc" -p "$rpm" -p "$rpm.asc" -p "$image.zsync" -p "$image.zsync.asc" \
+    || die "couldn't download $tag's packages"
+  fpr=$(gpg --with-colons --fingerprint "$BAY_GPG_KEY" | awk -F: '$1 == "fpr" && !n++ { print $10 }')
+  for file in "$deb" "$rpm" "$image.zsync"; do
+    status=$(gpg --batch --status-fd 1 --verify "$packages/$file.asc" "$packages/$file" 2>/dev/null || true)
+    grep -q "^\[GNUPG:\] VALIDSIG $fpr " <<<"$status" || die "$file on $tag isn't signed by $BAY_GPG_KEY"
+  done
+else
+  packages=$(cd "$packages" && pwd)
+  for file in SHA256SUMS "$deb" "$rpm" "bay-$version-linux-x64.tar.xz" "$image" "$image.zsync" aur/PKGBUILD aur/.SRCINFO; do
+    [[ -f "$packages/$file" ]] || die "$packages has no $file: build it with release.sh --version $version"
+  done
+  grep -qxF $'\tpkgver = '"$version" "$packages/aur/.SRCINFO" || die "aur/.SRCINFO isn't for $version"
+fi
 
 out="$packages/publish"
 rm -rf "$out"
 mkdir -p "$out/release" "$out/repo"
-# What release.sh checksummed: the packages, the AppImage's own zsync file and any NixOS closure with its README.
-artifacts=()
-while read -r _ name; do artifacts+=("$name"); done <"$packages/SHA256SUMS"
-for name in "${artifacts[@]}"; do cp "$packages/$name" "$out/release/"; done
+if [[ $republish == true ]]; then
+  # Already signed and published: only the repositories need them.
+  cp "$packages/$deb" "$packages/$rpm" "$out/release/"
+else
+  # What release.sh checksummed: the packages, the AppImage's own zsync file and any NixOS closure with its README.
+  artifacts=()
+  while read -r _ name; do artifacts+=("$name"); done <"$packages/SHA256SUMS"
+  for name in "${artifacts[@]}"; do cp "$packages/$name" "$out/release/"; done
 
-# dnf and zypper check each package's own signature (gpgcheck) as well as the repository's.
-# Ubuntu's rpm looks for gpg2.
-rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_name $BAY_GPG_KEY" --define "_gpg_digest_algo sha512" \
-  --addsign "$out/release/$rpm" >/dev/null
-sums="bay-$version-linux-SHA256SUMS"
-(cd "$out/release" && sha256sum "${artifacts[@]}" >"$sums")
-for name in "${artifacts[@]}" "$sums"; do
-  sign --armor --detach-sign --output "$out/release/$name.asc" "$out/release/$name"
-done
+  # dnf and zypper check each package's own signature (gpgcheck) as well as the repository's.
+  # Ubuntu's rpm looks for gpg2.
+  rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_name $BAY_GPG_KEY" --define "_gpg_digest_algo sha512" \
+    --addsign "$out/release/$rpm" >/dev/null
+  sums="bay-$version-linux-SHA256SUMS"
+  (cd "$out/release" && sha256sum "${artifacts[@]}" >"$sums")
+  for name in "${artifacts[@]}" "$sums"; do
+    sign --armor --detach-sign --output "$out/release/$name.asc" "$out/release/$name"
+  done
+fi
 
 gpg --export --export-options export-minimal "$BAY_GPG_KEY" >"$out/repo/bay.gpg"
 gpg --armor --export --export-options export-minimal "$BAY_GPG_KEY" >"$out/repo/bay.asc"
@@ -135,12 +162,16 @@ if [[ $dry == true ]]; then
   ls "$out/release"
   echo "For linux-repo:"
   ls "$out/repo"
-  echo "For the AUR (bay-browser-bin):"
-  ls -A "$packages/aur"
+  if [[ $republish == true ]]; then
+    echo "For the AUR: bay-browser-bin back to its $version commit"
+  else
+    echo "For the AUR (bay-browser-bin):"
+    ls -A "$packages/aur"
+  fi
   exit 0
 fi
 
-if ! gh release view "$tag" -R "$github" >/dev/null 2>&1; then
+if [[ $republish == false ]] && ! gh release view "$tag" -R "$github" >/dev/null 2>&1; then
   notes="$repo/release-notes/linux/$version.md"
   if [[ ! -f "$notes" ]]; then
     notes="$out/notes.md"
@@ -149,7 +180,7 @@ if ! gh release view "$tag" -R "$github" >/dev/null 2>&1; then
   gh release create "$tag" -R "$github" --latest=false --target "${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}" \
     --title "Bay $version for Linux" --notes-file "$notes"
 fi
-gh release upload "$tag" -R "$github" --clobber "$out/release"/*
+[[ $republish == true ]] || gh release upload "$tag" -R "$github" --clobber "$out/release"/*
 
 if ! gh release view linux-repo -R "$github" >/dev/null 2>&1; then
   gh release create linux-repo -R "$github" --prerelease --latest=false --target "${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}" \
@@ -179,8 +210,14 @@ trap 'rm -rf "$aur"' EXIT
 echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" >"$aur/known_hosts"
 export GIT_SSH_COMMAND="ssh -i $AUR_SSH_KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$aur/known_hosts -o StrictHostKeyChecking=yes"
 git clone -q ssh://aur@aur.archlinux.org/bay-browser-bin.git "$aur/bay-browser-bin"
-cp "$packages/aur/PKGBUILD" "$packages/aur/.SRCINFO" "$aur/bay-browser-bin/"
 cd "$aur/bay-browser-bin"
+if [[ $republish == true ]]; then
+  rev=$(git log -1 --format=%H --grep="^bay-browser-bin $version\$")
+  [[ -n "$rev" ]] || die "the AUR has no bay-browser-bin $version commit"
+  git checkout -q "$rev" -- PKGBUILD .SRCINFO
+else
+  cp "$packages/aur/PKGBUILD" "$packages/aur/.SRCINFO" .
+fi
 git add PKGBUILD .SRCINFO
 if git diff --cached --quiet; then
   echo "The AUR already has bay-browser-bin $version"
@@ -190,6 +227,10 @@ else
 fi
 cd "$packages"
 snap="bay-browser_${version}_amd64.snap"
+if [[ $republish == true ]]; then
+  echo "Republished Bay $version for Linux: the repositories, AppImage update file and AUR point at $tag"
+  exit 0
+fi
 if [[ -n "${SNAPCRAFT_STORE_CREDENTIALS:-}" && -f "$snap" ]]; then
   snapcraft upload --release=stable "$snap"
 elif [[ -f "$snap" ]]; then

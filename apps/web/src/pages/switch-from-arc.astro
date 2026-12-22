@@ -1,9 +1,13 @@
 ---
+import { Image } from "astro:assets";
 import Layout from "../layouts/Layout.astro";
-import Header from "../components/Header.astro";
-import Footer from "../components/Footer.astro";
-import Sticky from "../components/Sticky.astro";
-import { faqPage, fromArc, ids, downloadLink, site, type JsonLd } from "../site";
+import PageHero from "../components/PageHero.astro";
+import Bars from "../components/Bars.astro";
+import RollText from "../components/RollText.astro";
+import Rise from "../components/Rise.astro";
+import { inline } from "../releases";
+import importShot from "../assets/shots/bay-import.webp";
+import { downloadLink, faqPage, fromArc, ids, site, type JsonLd } from "../site";
 
 const url = `${site.url}/switch-from-arc/`;
 const title = "How to switch from Arc to Bay";
@@ -12,18 +16,17 @@ const description =
   "Move from Arc to Bay in a few minutes: import your spaces, tabs, pinned tabs, folders, favorites, bookmarks, history and passwords, then pick up where you left off.";
 
 const published = "2026-10-09";
-const updated = "2026-10-09";
+const updated = "2026-12-21";
 
 const steps = [
-  ["Download Bay and open it", `Bay runs on ${"macOS 14 Sonoma or later"}. Keep Arc installed: Bay reads Arc’s data where it is.`],
-  ["Open the importer", "Go to Settings › General › Import from another browser, and choose Arc."],
-  ["Pick your spaces", "Bay lists Arc’s spaces. Select the ones you want; each becomes a Bay space with its own tabs."],
-  [
-    "Choose what comes with them",
-    "Spaces and tabs, pinned tabs and folders, favorites, bookmarks, history and passwords. Arc’s pinned tabs and folders land in each space’s pinned section.",
+  ["Download Bay and open it", `Bay runs on ${site.requirement}. Keep Arc installed: Bay reads Arc’s data right where it lives.`],
+  ["Say goodbye to Arc", "The first time you open Bay, it finds Arc and offers to bring everything over. Drag Arc’s icon into Bay to start. Already past that screen? Go to Settings › General › Import from another browser."],
+  ["Pick your Spaces", "Bay lists Arc’s spaces. Select the ones you want; each becomes a Bay Space with its own tabs."],
+  ["Choose what comes with them",
+    "Spaces and tabs, pinned tabs and folders, Favorites, bookmarks, history and passwords. Arc’s pinned tabs and folders land in each space’s pinned section.",
   ],
-  ["Add your extensions", "Extensions aren’t part of an import. Install them again from the Chrome Web Store; they work as they did in Arc."],
-  ["Make Bay your default browser", "So links from other apps open in Bay. Bay offers this when it first opens, or use System Settings › Desktop & Dock › Default web browser."],
+  ["Add your extensions", "Extensions aren’t part of an import. Install them again from the Chrome Web Store; they work just as they did in Arc."],
+  ["Make Bay your default browser", "So links from other apps open in Bay. Bay offers this on first launch, or use System Settings › Desktop & Dock › Default web browser."],
 ] as const;
 
 const faqs = [
@@ -40,8 +43,8 @@ const faqs = [
     a: "Not automatically. Bay runs Chrome extensions, so install the ones you use from the Chrome Web Store.",
   },
   {
-    q: "Is there anything from Arc that Bay doesn’t have?",
-    a: "Boosts. Bay doesn’t restyle sites itself; a user-style extension from the Chrome Web Store does the same job.",
+    q: "Does Bay have Boosts?",
+    a: "Yes. Open a site and choose Boost This Site in Site Controls or the command bar to change its colours and fonts, hide parts of the page, or add your own CSS and JavaScript.",
   },
   {
     q: "Can I import from other browsers too?",
@@ -79,116 +82,217 @@ const schema: JsonLd[] = [
 ---
 
 <Layout title={`${title} | Bay`} description={description} type="article" schema={schema}>
-  <Header />
-
-  <main class="mx-auto max-w-3xl px-5 pt-10 pb-24 sm:pt-16">
-    <nav aria-label="Breadcrumb" class="text-[13px] text-muted">
-      <ol class="flex gap-2">
-        <li><a href="/" class="hover:text-ink">Bay</a></li>
-        <li aria-hidden="true">›</li>
-        <li aria-current="page" class="text-ink">Switch from Arc</li>
-      </ol>
-    </nav>
-
-    <article>
-      <header class="mt-6">
-        <h1 class="text-[40px] leading-[1.04] font-bold tracking-[-0.04em] text-balance sm:text-[56px]">
-          How to switch from Arc to <span class="marker">Bay</span>.
-        </h1>
-        <p class="mt-6 text-[18px] leading-relaxed text-pretty text-muted">
-          Bay is a beautiful, fast browser for the Mac with everything you loved about Arc: the sidebar, spaces, pinned
-          tabs, folders, Peek and Split View. Its importer brings your Arc spaces over in one go, and most people are
-          set up in a few minutes.
-        </p>
-        <p class="mt-4 text-[13px] text-faint">Updated <time datetime={updated}>9 October 2026</time></p>
-        <p class="mt-4 text-[15px] leading-relaxed text-muted">
-          Arc Search on your phone: its sign-in and sync stop on 23 November 2026 and the Android app leaves the Play Store on
-          22 December, so export your open tabs from Arc Search and bring them into Bay while you still can.
-        </p>
-      </header>
-
-      <section class="mt-14" aria-labelledby="steps">
-        <h2 id="steps" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Switching, step by step</h2>
-        <ol class="mt-6 space-y-3">
-          {
-            steps.map(([t, d], i) => (
-              <li class="card flex gap-4 p-5">
-                <span class="grid size-8 shrink-0 place-items-center rounded-full bg-ink text-[14px] font-bold text-white" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span>
-                  <span class="block text-[17px] font-semibold">{t}</span>
-                  <span class="mt-1 block text-[15px] leading-relaxed text-muted">{d}</span>
-                </span>
-              </li>
-            ))
-          }
+  <main class="pb-28 sm:pb-40">
+    <PageHero
+      number="01"
+      label="Switch from Arc"
+      lines={["From Arc", "to Bay."]}
+      lead="Bay has what you loved about Arc: the sidebar, Spaces, pinned tabs, folders, Peek and Split View. Its importer brings your Arc Spaces over in one go, and most people are set up in a few minutes."
+    >
+      <nav aria-label="Breadcrumb" data-fade style="--d:220ms" class="mt-8 font-mono text-[12px] tracking-[0.04em] text-faint">
+        <ol class="flex flex-wrap gap-2">
+          <li><a href="/" class="link">Bay</a></li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page" class="text-muted">Switch from Arc</li>
+          <li aria-hidden="true" class="ml-2">·</li>
+          <li>Updated <time datetime={updated}>21 December 2026</time></li>
         </ol>
-      </section>
+      </nav>
+      <p data-fade style="--d:280ms" class="mt-8 max-w-[60ch] border-l-2 border-dusk-1 py-1 pl-5 text-[15px] leading-[1.6] text-ink-2 text-pretty">
+        Using Arc Search on your phone? Its sign-in and sync stopped on 23 November 2026, and the Android app leaves the
+        Play Store on 22 December. Export your open tabs from it and bring them into Bay while you still can.
+      </p>
+    </PageHero>
 
-      <section class="mt-16" aria-labelledby="map">
-        <h2 id="map" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Where Arc’s features are in Bay</h2>
-        <p class="mt-3 text-[16px] leading-relaxed text-muted">Most have the same name. A few you’ll know by another.</p>
-        <div class="card mt-6 overflow-x-auto">
-          <table class="w-full min-w-[520px] text-left text-[15px]">
-            <thead>
-              <tr class="border-b border-line text-[13px] text-muted">
-                <th scope="col" class="px-5 py-3 font-medium">In Arc</th>
-                <th scope="col" class="px-5 py-3 font-medium">In Bay</th>
-                <th scope="col" class="px-5 py-3 font-medium">What it does</th>
+    <!-- Steps beside the importer, which holds still while they scroll. -->
+    <section class="bay-container mt-24 sm:mt-32" aria-labelledby="steps">
+      <div class="bay-grid gap-y-10">
+        <div class="lg:col-span-6 lg:col-start-3" data-reveal>
+          <h2 id="steps" class="display-m text-ink"><Rise text="Switching, step by step." /></h2>
+          <ol class="mt-10 border-t border-hairline">
+            {
+              steps.map(([stepTitle, body], i) => (
+                <li class="arc-step" data-fade style={`--d:${i * 60}ms`}>
+                  <span class="numeral arc-step__n" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                  <span>
+                    <h3 class="font-semibold text-[clamp(22px,2.2vw,28px)] leading-[1.15] tracking-[-0.02em] text-ink">{stepTitle}</h3>
+                    <p class="mt-2 max-w-[52ch] text-[15.5px] leading-[1.6] text-muted text-pretty">{body}</p>
+                  </span>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+        <figure class="lg:col-span-4 lg:col-start-9">
+          <div class="lg:sticky lg:top-28">
+            <Image
+              src={importShot}
+              alt="Bay's welcome screen saying a farewell to Arc, ready to bring its tabs over, with Chrome and Safari as other choices"
+              widths={[420, 840]}
+              sizes="(min-width: 1024px) 420px, calc(100vw - 40px)"
+              class="shot block h-auto w-full rounded-[16px]"
+              loading="eager"
+            />
+            <figcaption class="mt-4 font-mono text-[12px] text-faint">The first thing Bay shows you</figcaption>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Arc's names on the left, Bay's on the right, an arrow drawn between them. -->
+    <section class="bay-container mt-28 sm:mt-40" aria-labelledby="map">
+      <div class="bay-grid">
+        <div class="lg:col-span-10 lg:col-start-3" data-reveal>
+          <h2 id="map" class="display-m text-ink"><Rise text="Where Arc’s features live." /></h2>
+          <p data-fade class="mt-4 text-[16px] text-muted">Most have the same name. A few you’ll know by another.</p>
+          <table class="arc-map mt-10 w-full text-left">
+            <thead class="sr-only">
+              <tr>
+                <th scope="col">In Arc</th>
+                <th scope="col">In Bay</th>
+                <th scope="col">What it does</th>
               </tr>
             </thead>
             <tbody>
               {
-                fromArc.map(([arc, bay, what]) => (
-                  <tr class="border-b border-line last:border-0">
-                    <th scope="row" class="px-5 py-3.5 font-medium text-muted">{arc}</th>
-                    <td class="px-5 py-3.5 font-semibold whitespace-nowrap">{bay}</td>
-                    <td class="px-5 py-3.5 text-muted">{what}</td>
+                fromArc.map(([arc, bay, what], i) => (
+                  <tr data-fade style={`--d:${i * 45}ms`}>
+                    <th scope="row" class="arc-map__from">
+                      {arc}
+                      <svg viewBox="0 0 48 12" class="arc-map__arrow" fill="none" aria-hidden="true">
+                        <path d="M1 6h44M40 1.5 46 6l-6 4.5" pathLength="1" />
+                      </svg>
+                    </th>
+                    <td class="arc-map__to">{bay}</td>
+                    <td class="arc-map__what">{what}</td>
                   </tr>
                 ))
               }
             </tbody>
           </table>
         </div>
-      </section>
-
-      <div class="my-16 px-2">
-        <Sticky color="green" tilt={-1.5} class="mx-auto max-w-md px-8 py-7">
-          <p class="text-[28px] leading-[1.1]">Tip: keep Arc around for a week. You won’t open it.</p>
-        </Sticky>
       </div>
+    </section>
 
-      <section aria-labelledby="questions">
-        <h2 id="questions" class="text-[28px] font-bold tracking-[-0.03em] sm:text-[32px]">Questions about switching</h2>
-        <div class="mt-6 space-y-3">
+    <aside class="bay-container mt-28 text-center sm:mt-40" data-reveal>
+      <p class="display-m mx-auto max-w-[18ch] text-ink"><Rise text="Tip: keep Arc around for a week. You won’t open it." /></p>
+      <Bars id="arc-tip-bars" class="mx-auto mt-8 w-24" />
+    </aside>
+
+    <section class="bay-container mt-28 sm:mt-40" aria-labelledby="questions">
+      <div class="bay-grid gap-y-10">
+        <h2 id="questions" class="display-m text-ink lg:col-span-8 lg:col-start-3" data-reveal><Rise text="Questions about switching." /></h2>
+        <div class="border-t border-hairline lg:col-span-8 lg:col-start-3" data-reveal>
           {
             faqs.map((f, i) => (
-              <details class="reveal faq card group px-6 py-1" open={i === 0}>
-                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[17px] font-semibold [&::-webkit-details-marker]:hidden">
-                  {f.q}
-                  <span class="grid size-7 shrink-0 place-items-center rounded-full bg-paper text-muted transition duration-300 ease-out group-open:rotate-45 group-hover:bg-line" aria-hidden="true">
-                    +
-                  </span>
+              <details name="arc-faq" class="disclose border-b border-hairline" open={i === 0} data-fade style={`--d:${i * 50}ms`}>
+                <summary class="grid grid-cols-[2.5rem_1fr_auto] items-center gap-x-3 py-6 sm:py-7">
+                  <span class="font-mono text-[12px] text-faint">{String(i + 1).padStart(2, "0")}</span>
+                  <span class="font-semibold text-[clamp(20px,2vw,24px)] leading-[1.25] tracking-[-0.02em] text-ink">{f.q}</span>
+                  <span class="plus text-ink" aria-hidden="true"></span>
                 </summary>
-                <p class="pb-5 text-[15px] leading-relaxed text-muted">{f.a}</p>
+                <p class="max-w-[62ch] pb-7 pl-[3.25rem] text-[16px] leading-[1.68] text-muted text-pretty" set:html={inline(f.a)} />
               </details>
             ))
           }
         </div>
-      </section>
+      </div>
+    </section>
 
-      <section class="mt-20 text-center">
-        <h2 class="text-[32px] leading-[1.05] font-bold tracking-[-0.04em] sm:text-[44px]">
-          Ready when your <span class="marker">spaces</span> are.
-        </h2>
-        <a href={site.downloadUrl} {...downloadLink} data-download-location="switch-from-arc" class="btn mt-7 px-7 py-3.5 text-[16px]">Download for Mac</a>
-        <p class="mt-4 text-[13px] text-muted">
-          For {site.requirement}. Or see <a href="/#inside" class="underline underline-offset-4 hover:text-ink">everything Bay kept from Arc</a>.
-        </p>
-      </section>
-    </article>
+    <section class="bay-container mt-28 sm:mt-40">
+      <div class="bay-grid">
+        <div class="lg:col-span-10 lg:col-start-3" data-reveal>
+          <h2 class="display-l text-ink"><Rise text="Ready when" /><br /><Rise text="your Spaces are." start={2} /></h2>
+          <div data-fade style="--d:200ms" class="mt-10 flex flex-wrap items-center gap-3">
+            <a href={site.downloadUrl} {...downloadLink} data-download-location="switch-from-arc" data-os-download class="btn-sun btn-sun--lg">
+              <RollText text="Download for Mac" os />
+            </a>
+            <a href="/#inside" class="btn-line !min-h-14 !px-6"><RollText text="See everything inside" /></a>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
-
-  <Footer />
 </Layout>
+
+<style>
+  .arc-step {
+    display: grid;
+    grid-template-columns: clamp(64px, 7vw, 104px) 1fr;
+    align-items: baseline;
+    gap: 16px;
+    padding-block: 28px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .arc-step__n {
+    font-size: clamp(40px, 4.6vw, 64px);
+    color: var(--color-dusk-2);
+  }
+
+  .arc-map tr {
+    display: grid;
+    gap: 6px 24px;
+    padding-block: 22px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .arc-map tbody tr:first-child {
+    border-top: 1px solid var(--color-ink);
+  }
+
+  @media (min-width: 768px) {
+    .arc-map tr {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 5fr);
+      align-items: baseline;
+    }
+  }
+
+  .arc-map__from {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-weight: 500;
+    font-size: clamp(20px, 2.2vw, 26px);
+    letter-spacing: -0.025em;
+    color: var(--color-faint);
+  }
+
+  .arc-map__to {
+    font-weight: 600;
+    font-size: clamp(20px, 2.2vw, 26px);
+    letter-spacing: -0.025em;
+    color: var(--color-ink);
+  }
+
+  .arc-map__what {
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--color-muted);
+    text-wrap: pretty;
+  }
+
+  .arc-map__arrow {
+    flex: none;
+    width: 48px;
+    height: 12px;
+    margin-left: auto;
+    stroke: var(--color-dusk-1);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 900ms var(--ease-expo) calc(var(--d, 0ms) + 250ms);
+  }
+
+  html.motion .arc-map tr:not(.is-in) .arc-map__arrow {
+    stroke-dashoffset: 1;
+  }
+
+  @media (max-width: 767px) {
+    .arc-map__arrow {
+      margin-left: 0;
+    }
+  }
+</style>

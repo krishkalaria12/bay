@@ -422,6 +422,9 @@ const DEFS: &[Def] = &[
     )
     .keywords(&["import bookmarks", "import passwords"]),
     def("keyboardShortcuts", "Keyboard Shortcuts", "keyboard").keywords(&["shortcuts", "hotkeys"]),
+    def("sendFeedback", "Report a Problem", "text.bubble").keywords(&["feedback", "bug report"]),
+    def("showOnboarding", "Set up Bay", "checklist").keywords(&["onboarding", "welcome"]),
+    def("changelog", "Changelog", "doc.text").keywords(&["release notes", "what's new"]),
     def("mergeAllWindows", "Merge All Windows", "rectangle.stack").needs(Needs::Spaces),
     def("newSpace", "New Space", "plus.square.on.square")
         .keywords(&["create space", "new profile", "create profile"])
@@ -820,6 +823,22 @@ mod tests {
         let actions = bar_actions(&b, &w, false, |_| true);
         assert!(actions.iter().all(|a| a.id != "clearCookiesAndCache"));
         assert!(actions.iter().any(|a| a.id == "pinExtensions"));
+    }
+
+    #[test]
+    fn help_is_found_by_typing_it() {
+        let (b, w) = browser("");
+        let actions = bar_actions(&b, &w, false, |_| true);
+        for (typed, id) in [
+            ("report a problem", "sendFeedback"),
+            ("set up bay", "showOnboarding"),
+            ("changelog", "changelog"),
+            ("keyboard shortcuts", "keyboardShortcuts"),
+            ("settings", "openSettings"),
+        ] {
+            let (lead, _) = shown_actions(typed, &actions);
+            assert_eq!(lead.map(|a| a.id), Some(id.into()), "{typed}");
+        }
     }
 
     #[test]

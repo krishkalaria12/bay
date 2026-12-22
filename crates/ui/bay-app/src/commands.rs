@@ -131,6 +131,7 @@ const RUNS: &[&str] = &[
     "siteControls",
     "toolTour",
     "sendFeedback",
+    "changelog",
     "copyLastFreeze",
     "toggleDeveloperMode",
     "autofill",
@@ -146,7 +147,19 @@ fn split(id: &str) -> (&str, Option<&str>) {
 }
 
 pub fn runs(command: &str) -> bool {
-    RUNS.contains(&command) && crate::platform::capabilities::command(command)
+    RUNS.contains(&command)
+        && crate::platform::capabilities::command(command)
+        && (command != "changelog" || changelog_url().is_some())
+}
+
+/// The release notes page for this version, when the build names one (releaseNotesUrl).
+fn changelog_url() -> Option<String> {
+    let page = crate::platform::about::release_notes_url()
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
+    Some(match crate::platform::about::version() {
+        Some(version) => format!("{page}#{version}"),
+        None => page,
+    })
 }
 
 /// The focused window, else the frontmost one (store/model.ts resolveWindowId).
@@ -788,6 +801,17 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             b.set_downloads_open(&window_id, !open);
         }
         "sendFeedback" => cx.defer(|cx| bay_host::host(cx).open_feedback(cx)),
+        "changelog" => {
+            if let Some(url) = changelog_url() {
+                b.new_tab(
+                    &window_id,
+                    NewTab {
+                        url: Some(url),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
         "openLibrary" => crate::library::open_library_in(b, &window_id, arg, cx),
         "undoPinnedFolderMove" => {
             if let Some(Some((kind, data))) = b.undo_sidebar_edit(&window_id) {
@@ -958,7 +982,10 @@ fn states_in(
     ids.iter()
         .map(|id| {
             let (command, _) = split(id);
-            if matches!(command, "setAppearance" | "setBookmarksBar") {
+            if matches!(
+                command,
+                "setAppearance" | "setBookmarksBar" | "switchSpace" | "moveTabToSpace"
+            ) {
                 return state_of(id);
             }
             by_command
@@ -997,6 +1024,7 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         .or(b.settings.str("tabLayout"))
         .unwrap_or("sidebar");
     Some(match command {
+        "switchSpace" | "moveTabToSpace" => w.map(|window| window.space_id.as_str()) == Some(arg?),
         "setAppearance" => b.settings.str("appearance").unwrap_or("auto") == arg?,
         "setBookmarksBar" => b.settings.str("bookmarksBar").unwrap_or("never") == arg?,
         "toggleFullUrl" => flag("showFullUrl"),
