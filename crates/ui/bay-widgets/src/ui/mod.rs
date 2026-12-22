@@ -24,6 +24,7 @@ mod button;
 mod choice;
 mod field;
 mod mark;
+mod page;
 mod row;
 mod surface;
 
@@ -31,6 +32,7 @@ pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Sel
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, style_field};
 pub use mark::{Spinner, key_hint, letter_tile};
+pub use page::{Notice, page_header};
 pub use row::{MenuRow, Row, group, section_header};
 pub use surface::{Surface, SurfaceRole};
 
