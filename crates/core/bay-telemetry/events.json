@@ -495,8 +495,22 @@
           "downloads",
           "config",
           "theme",
-          "browse"
+          "browse",
+          "repl",
+          "notes"
         ]
+      }
+    },
+    "browse_perf": {
+      "group": "Speed",
+      "line": "Browse snapshot length and diff flag, batch coalesced count and parallel flag, fast-read tier and stale-ref heal count, without page addresses, page contents or user text.",
+      "fields": {
+        "snapshot_chars": "number",
+        "snapshot_diff": "boolean",
+        "batch_lines_held": "number",
+        "batch_parallel": "boolean",
+        "read_method": ["accept_markdown", "md_sibling", "dom_readability", "dom_scroll", "embedded_data", "other"],
+        "stale_ref_healed": "number"
       }
     },
     "control_request": {

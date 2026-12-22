@@ -4,10 +4,22 @@
 //! build_stamp)` holding a warm CDP WebSocket, flat tab sessions, isolated worlds (`bay-browse`),
 //! `@eN` ref tables, tracked mouse coordinates, and tab ownership across shell commands.
 
+pub mod act;
+pub mod batch;
 pub mod cdp;
+pub mod changes;
 pub mod cli;
 pub mod client;
 pub mod daemon;
+pub mod debug;
+pub mod flows;
+pub mod locators;
+pub mod notes;
+pub mod read;
+pub mod render;
+pub mod sandbox;
+pub mod script_runner;
+pub mod snapshot;
 pub mod state;
 
 use std::path::{Path, PathBuf};

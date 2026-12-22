@@ -86,6 +86,8 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
         Command::Config(args) => ("config", args.data_dir.as_deref()),
         Command::Theme(args) => ("theme", args.data_dir.as_deref()),
         Command::Browse(args) => ("browse", args.data_dir.as_deref()),
+        Command::Repl(args) => ("repl", args.data_dir.as_deref()),
+        Command::Notes(args) => ("notes", args.data_dir.as_deref()),
     }
 }
 

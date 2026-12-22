@@ -13,6 +13,8 @@ use clap::{Args, Parser, Subcommand};
 
 use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
 use bay_cli::browse::cli::{self as browse_cli, BrowseArgs};
+use bay_cli::browse::notes::{self as notes_cli, NotesArgs};
+use bay_cli::browse::script_runner::{self as repl_cli, ReplArgs};
 use bay_cli::browser::Session;
 use bay_cli::call_cli::{self, CallArgs, MethodsArgs};
 use bay_cli::config_cli::{self, ConfigArgs, ThemeArgs};
@@ -120,6 +122,10 @@ enum Command {
     /// fast persistent-session page automation backed by a warm background daemon
     #[command(long_about = browse_cli::BROWSE_DESCRIPTION)]
     Browse(BrowseArgs),
+    /// interactive persistent JS/TS REPL connected to the warm `bay browse` daemon
+    Repl(ReplArgs),
+    /// read, write, list, or delete per-site plain-text notes auto-injected into snapshots
+    Notes(NotesArgs),
 }
 
 #[derive(Subcommand)]
@@ -493,6 +499,8 @@ fn run(args: &[String]) -> i32 {
         Command::Config(args) => block_on(config_cli::run_config(args)),
         Command::Theme(args) => block_on(config_cli::run_theme(args)),
         Command::Browse(args) => block_on(async move { browse_cli::run_browse(args).await.0 }),
+        Command::Repl(args) => repl_cli::run_repl(args),
+        Command::Notes(args) => notes_cli::run_notes(args),
     };
 
     lease.release();

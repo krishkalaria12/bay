@@ -16,13 +16,26 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, Notify};
 
+use super::act::{
+    browse_here, clone_tab, confirmed_check, confirmed_click, confirmed_fill, confirmed_select,
+    drag_and_drop, edit_cell, fill_otp,
+};
+use super::batch::execute_batch;
 use super::cdp::{BrowseError, WarmCdp};
+use super::debug::{
+    cmd_a11y, cmd_console, cmd_diff, cmd_issues, cmd_network, cmd_pdf, cmd_perf, cmd_raw_cdp,
+    cmd_styles, cmd_vitals, cmd_webmcp,
+};
+use super::flows::{SavedFlow, delete_flow, list_flows, run_flow, save_flow};
+use super::read::{cmd_form, cmd_links, cmd_query, cmd_read, cmd_read_urls};
+use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 use super::{DAEMON_PROTOCOL, DaemonConfig, ensure_private_browse_dir};
 
 struct DaemonCore {
     cdp: WarmCdp,
     state: SessionState,
+    data_dir: Option<String>,
     last_activity: Instant,
     stop_requested: bool,
 }
@@ -73,6 +86,7 @@ pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
     let core = Arc::new(Mutex::new(DaemonCore {
         cdp: WarmCdp::new(config.clone()),
         state: SessionState::new(config.session.clone(), config.browse_dir.clone()),
+        data_dir: config.data_dir.clone(),
         last_activity: Instant::now(),
         stop_requested: false,
     }));
@@ -348,7 +362,13 @@ async fn execute_command(
     cmd: &str,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let DaemonCore { cdp, state, .. } = core;
+    let DaemonCore {
+        cdp,
+        state,
+        data_dir,
+        ..
+    } = core;
+    let data_dir_opt = data_dir.as_deref();
 
     match cmd {
         "status" => Ok(state.status_json()),
@@ -478,8 +498,272 @@ async fn execute_command(
         }
         "get" => cmd_get(cdp, state, params).await,
         "eval" => cmd_eval(cdp, state, params).await,
-        "click" => cmd_click(cdp, state, params).await,
-        "fill" => cmd_fill(cdp, state, params).await,
+        "snapshot" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let opts = SnapshotOptions::from_params(params);
+            capture_snapshot(cdp, state, &tid, &opts, data_dir_opt).await
+        }
+        "find" => {
+            let query = req_str(params, "query")?;
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let mut opts = SnapshotOptions::from_params(params);
+            opts.find_query = Some(query.to_owned());
+            capture_snapshot(cdp, state, &tid, &opts, data_dir_opt).await
+        }
+        "here" => browse_here(cdp, state, params, data_dir_opt).await,
+        "clone" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            clone_tab(cdp, state, &tid).await
+        }
+        "click" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let include_changes = params
+                .get("changes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            confirmed_click(cdp, state, &tid, params, include_changes, data_dir_opt).await
+        }
+        "fill" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let locator = req_str(params, "selector")?;
+            let value = params
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BrowseError::bad_request("fill requires value."))?;
+            let include_changes = params
+                .get("changes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            confirmed_fill(
+                cdp,
+                state,
+                &tid,
+                locator,
+                value,
+                include_changes,
+                data_dir_opt,
+            )
+            .await
+        }
+        "select" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let locator = req_str(params, "selector")?;
+            let value = req_str(params, "value")?;
+            let include_changes = params
+                .get("changes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            confirmed_select(
+                cdp,
+                state,
+                &tid,
+                locator,
+                value,
+                include_changes,
+                data_dir_opt,
+            )
+            .await
+        }
+        "check" | "uncheck" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let locator = req_str(params, "selector")?;
+            let include_changes = params
+                .get("changes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            confirmed_check(
+                cdp,
+                state,
+                &tid,
+                locator,
+                cmd == "check",
+                include_changes,
+                data_dir_opt,
+            )
+            .await
+        }
+        "fill-otp" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let code = req_str(params, "code")?;
+            fill_otp(cdp, state, &tid, code, str_opt(params, "scope")).await
+        }
+        "edit-cell" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let locator = req_str(params, "selector")?;
+            let value = params
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or_else(|| BrowseError::bad_request("edit-cell requires value."))?;
+            edit_cell(cdp, state, &tid, locator, value).await
+        }
+        "drag" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let from = req_str(params, "from")?;
+            let to = req_str(params, "to")?;
+            drag_and_drop(cdp, state, &tid, from, to).await
+        }
+        "batch" => execute_batch(cdp, state, params, data_dir_opt).await,
+        "read" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_read(cdp, state, &tid, params).await
+        }
+        "read-urls" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_read_urls(cdp, state, &tid, params).await
+        }
+        "query" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_query(cdp, state, &tid, params).await
+        }
+        "form" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_form(cdp, state, &tid).await
+        }
+        "links" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_links(cdp, state, &tid).await
+        }
+        "flow.list" => Ok(list_flows(data_dir_opt)),
+        "flow.save" => {
+            let flow_val = params
+                .get("flow")
+                .ok_or_else(|| BrowseError::bad_request("flow.save requires a 'flow' object."))?;
+            let flow: SavedFlow = serde_json::from_value(flow_val.clone())
+                .map_err(|e| BrowseError::bad_request(format!("invalid flow definition: {e}")))?;
+            let path = save_flow(data_dir_opt, &flow)?;
+            Ok(json!({ "saved": flow.name, "path": path.to_string_lossy() }))
+        }
+        "flow.delete" => {
+            let name = req_str(params, "name")?;
+            delete_flow(data_dir_opt, name)
+        }
+        "flow.run" | "flow.heal" => {
+            let name = req_str(params, "name")?;
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let vars = params
+                .get("vars")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            run_flow(
+                cdp,
+                state,
+                &tid,
+                data_dir_opt,
+                name,
+                &vars,
+                cmd == "flow.heal",
+            )
+            .await
+        }
+        "console" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_console(cdp, state, &tid, params).await
+        }
+        "errors" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            let mut p = params.clone();
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("errorsOnly".into(), json!(true));
+            }
+            cmd_console(cdp, state, &tid, &p).await
+        }
+        "issues" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_issues(cdp, state, &tid, params).await
+        }
+        "styles" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_styles(cdp, state, &tid, params).await
+        }
+        "vitals" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_vitals(cdp, state, &tid).await
+        }
+        "perf" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_perf(cdp, state, &tid).await
+        }
+        "a11y" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_a11y(cdp, state, &tid).await
+        }
+        "network" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_network(cdp, state, &tid, params).await
+        }
+        "diff" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_diff(cdp, state, &tid, data_dir_opt).await
+        }
+        "pdf" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_pdf(cdp, state, &tid, params).await
+        }
+        "cdp" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_raw_cdp(cdp, state, &tid, params).await
+        }
+        "tools" | "tool" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_webmcp(cdp, state, &tid, params).await
+        }
         "type" => cmd_type(cdp, state, params).await,
         "press" => cmd_press(cdp, state, params).await,
         "hover" => cmd_hover(cdp, state, params).await,
@@ -759,56 +1043,6 @@ async fn resolve_click_point(
     Ok((x, y))
 }
 
-async fn cmd_click(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    params: &Value,
-) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
-    let (x, y) = resolve_click_point(cdp, state, &tid, params).await?;
-    let button = str_opt(params, "button").unwrap_or("left");
-    let count = params.get("count").and_then(Value::as_u64).unwrap_or(1);
-
-    state.mouse = (x, y);
-    state.held.target_session = Some(session.clone());
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchMouseEvent",
-            &json!({ "type": "mouseMoved", "x": x, "y": y }),
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?;
-    state.held.mouse_button = Some(button.to_owned());
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchMouseEvent",
-            &json!({ "type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": count }),
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchMouseEvent",
-            &json!({ "type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": count }),
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?;
-    state.held.mouse_button = None;
-    Ok(json!({ "clicked": true, "targetId": tid, "x": x, "y": y }))
-}
-
 async fn cmd_hover(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -831,46 +1065,6 @@ async fn cmd_hover(
         )
         .await?;
     Ok(json!({ "hovered": true, "targetId": tid, "x": x, "y": y }))
-}
-
-async fn cmd_fill(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    params: &Value,
-) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
-    let selector = req_str(params, "selector")?;
-    let value = params
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| BrowseError::bad_request("fill requires value."))?;
-    // Focus and clear existing value, then insert text natively through CDP Input.insertText.
-    let focus_expr = format!(
-        "(() => {{ const el = document.querySelector({}); if (!el) return false; el.focus(); if ('select' in el) el.select(); if ('value' in el) {{ el.value = ''; el.dispatchEvent(new Event('input', {{ bubbles: true }})); }} return true; }})()",
-        serde_json::to_string(selector).unwrap_or_default()
-    );
-    let ok = eval_in_tab(cdp, state, &tid, &focus_expr, true, true, 10_000).await?;
-    if ok != json!(true) {
-        return Err(BrowseError::failed(format!(
-            "No element matched selector '{selector}'."
-        )));
-    }
-    if !value.is_empty() {
-        let _ = cdp
-            .cdp_call(
-                state,
-                "Input.insertText",
-                &json!({ "text": value }),
-                Some(&session),
-                true,
-                10_000,
-            )
-            .await?;
-    }
-    Ok(json!({ "filled": true, "targetId": tid }))
 }
 
 async fn cmd_type(

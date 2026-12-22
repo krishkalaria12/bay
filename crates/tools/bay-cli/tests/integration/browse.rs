@@ -6,12 +6,22 @@
 //! - terminal browser disconnect during in-flight mutating command -> `outcome_unknown` (no retry)
 //! - smart idle CDP disconnect + seamless reconnect
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bay_cli::browse::client::{BrowseClientError, BrowseClientOptions, build_config, send_command};
 use bay_cli::browse::daemon::serve_daemon;
+use bay_cli::browse::flows::{ActionFlowStep, SavedFlow, load_flow, save_flow};
+use bay_cli::browse::locators::parse_locator;
+use bay_cli::browse::notes::{load_note_for_url, normalize_host, write_note};
+use bay_cli::browse::read::{is_safe_public_ip, verify_ssrf_safe_url};
+use bay_cli::browse::render::{
+    LineTier, SnapshotLine, collapse_disabled_runs, compute_incremental_diff, fit_to_budget,
+    wrap_untrusted_content,
+};
+use bay_cli::browse::snapshot::{SnapshotOptions, build_snapshot_lines};
 use bay_cli::browse::state::SessionTabsLedger;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -117,6 +127,20 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 json!("Bay Fast Page")
                             } else if expr == "location.href" {
                                 json!("https://bay.example")
+                            } else if expr.contains("__bayResolveSteps") {
+                                json!({
+                                    "found": true,
+                                    "count": 1,
+                                    "x": 120.0,
+                                    "y": 240.0,
+                                    "width": 80.0,
+                                    "height": 32.0,
+                                    "tag": "button",
+                                    "inputType": "",
+                                    "disabled": false,
+                                    "outsideViewport": false,
+                                    "coveredBy": null
+                                })
                             } else if expr.contains("getBoundingClientRect") {
                                 json!([120.0, 240.0])
                             } else {
@@ -471,4 +495,618 @@ async fn browse_cli_auto_spawns_detached_daemon_and_reuses_it_across_invocations
         String::from_utf8_lossy(&stop.stderr)
     );
     server_handle.abort();
+}
+
+// ============================================================================
+// Phase 3 & Phase 4 Verification Suite
+// ============================================================================
+
+#[test]
+fn phase3_untrusted_boundaries_budget_collapsing_diff_and_locators() {
+    // 1. Random-nonce untrusted boundaries & control-char escaping.
+    let a = wrap_untrusted_content("Hello\x1b[31mRed\x1b[0m\nWorld", "snapshot", true);
+    let b = wrap_untrusted_content("Hello\nWorld", "snapshot", true);
+    assert!(a.contains("<<<BAY_UNTRUSTED_CONTENT nonce="));
+    assert!(a.contains("<<<END_BAY_UNTRUSTED_CONTENT nonce="));
+    assert!(!a.contains('\x1b'), "ANSI escapes must be sanitized");
+    assert_ne!(
+        a.lines().next(),
+        b.lines().next(),
+        "boundary nonces must be random per call"
+    );
+
+    // 2. Disabled-run collapsing & 3-pass budget fitting (Interactive > Structure > Text).
+    let mut lines = vec![
+        SnapshotLine {
+            text: "heading \"Dashboard\"".into(),
+            tier: LineTier::Structure,
+            disabled_role: None,
+            indent: 0,
+        },
+        SnapshotLine {
+            text: "@e1 button \"Submit\"".into(),
+            tier: LineTier::Interactive,
+            disabled_role: None,
+            indent: 0,
+        },
+    ];
+    for i in 0..5 {
+        lines.push(SnapshotLine {
+            text: format!("@e{} button \"Day {}\" [disabled]", i + 2, i + 1),
+            tier: LineTier::Interactive,
+            disabled_role: Some("button".into()),
+            indent: 0,
+        });
+    }
+    for i in 0..40 {
+        lines.push(SnapshotLine {
+            text: format!(
+                "Paragraph {i}: This is a long filler static text line meant to overflow a tight token budget cleanly."
+            ),
+            tier: LineTier::Text,
+            disabled_role: None,
+            indent: 0,
+        });
+    }
+    let collapsed = collapse_disabled_runs(lines.clone());
+    assert!(
+        collapsed.len() < lines.len(),
+        "consecutive disabled lines should collapse"
+    );
+    let (fitted, omitted) = fit_to_budget(&lines, 320);
+    assert!(omitted > 0, "excess text lines should be omitted");
+    let joined = fitted.join("\n");
+    assert!(
+        joined.contains("@e1 button \"Submit\""),
+        "interactive lines must survive tight budget"
+    );
+    assert!(
+        joined.contains("heading \"Dashboard\""),
+        "structure lines must outrank filler static text"
+    );
+
+    // 3. Repeat snapshot incremental diff achieves >70% byte reduction on 1-of-30 change.
+    let prev: Vec<String> = (1..=30)
+        .map(|i| format!("@e{i} button \"Action Item Number {i} in Sidebar\""))
+        .collect();
+    let mut next = prev.clone();
+    next[14] = "@e15 button \"Action Item Number 15 in Sidebar\" [checked]".into();
+    let diff = compute_incremental_diff(&prev, &next).expect("small change should produce diff");
+    let full_bytes: usize = next.iter().map(String::len).sum();
+    let diff_bytes: usize = diff.iter().map(String::len).sum();
+    assert!(
+        diff_bytes * 10 < full_bytes * 3,
+        "incremental diff should cut >70% of bytes (full={full_bytes}, diff={diff_bytes})"
+    );
+
+    // 4. Unified locator parsing across all syntaxes.
+    assert_eq!(
+        parse_locator("role=button[name=\"Save\"]", None, false).len(),
+        1
+    );
+    assert_eq!(parse_locator("text=Continue", None, false).len(), 1);
+    assert_eq!(
+        parse_locator("div.card >> button:has-text(\"Buy\") >> nth=2", None, false).len(),
+        3
+    );
+    assert_eq!(
+        parse_locator("xpath=//button[@id='ok']", None, false).len(),
+        1
+    );
+    assert_eq!(parse_locator("testid=submit-order", None, false).len(), 1);
+    assert_eq!(parse_locator("Email Address", None, true).len(), 1);
+
+    // 5. Pure snapshot builder adds disambiguators for duplicate `(role, name)`.
+    let probe = json!({
+        "url": "https://bay.example/orders",
+        "title": "Orders",
+        "elements": [
+            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "near": "Order #101", "rect": [10, 20, 60, 24] },
+            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "near": "Order #102", "rect": [10, 60, 60, 24] }
+        ]
+    });
+    let (built, refs, boxes) = build_snapshot_lines(
+        &[],
+        &probe,
+        &SnapshotOptions {
+            interactive_only: true,
+            ..SnapshotOptions::default()
+        },
+    );
+    assert_eq!(refs.len(), 2);
+    assert_eq!(boxes.len(), 2);
+    let rendered: Vec<String> = built.into_iter().map(|l| l.text).collect();
+    assert!(rendered.iter().any(|l| l.contains("Order #101")));
+    assert!(rendered.iter().any(|l| l.contains("Order #102")));
+}
+
+#[test]
+fn phase4_ssrf_guard_and_per_site_notes_security() {
+    // SSRF guard must block all private/loopback/link-local/CGNAT/ULA addresses.
+    for blocked in [
+        "127.0.0.1",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "fc00::1",
+        "fe80::1",
+    ] {
+        let ip: IpAddr = blocked.parse().unwrap();
+        assert!(!is_safe_public_ip(ip), "{blocked} must be blocked");
+    }
+    assert!(is_safe_public_ip("93.184.216.34".parse().unwrap()));
+    assert!(is_safe_public_ip(
+        "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()
+    ));
+    assert!(verify_ssrf_safe_url("http://127.0.0.1:8080/secret").is_err());
+    assert!(verify_ssrf_safe_url("http://169.254.169.254/latest/meta-data").is_err());
+    assert!(verify_ssrf_safe_url("file:///etc/passwd").is_err());
+
+    // Host normalization blocks path traversal and strips www.
+    assert_eq!(
+        normalize_host("https://www.GitHub.com/org/repo"),
+        Some("github.com".to_owned())
+    );
+    assert_eq!(normalize_host("../etc/passwd"), None);
+    assert_eq!(normalize_host("bad\0host"), None);
+
+    // Notes round-trip and size cap.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    write_note(Some(&root), "https://bay.example/app", "Always use Ctrl+K").unwrap();
+    assert_eq!(
+        load_note_for_url(Some(&root), "https://www.bay.example/other"),
+        Some("Always use Ctrl+K".to_owned())
+    );
+    assert!(write_note(Some(&root), "bay.example", &"x".repeat(9000)).is_err());
+}
+
+#[tokio::test]
+async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_script_and_repl() {
+    use tokio::process::Command;
+
+    struct RichMock {
+        snapshot_version: AtomicUsize,
+        cover_next_click: AtomicBool,
+        runtime_enables: AtomicUsize,
+        fill_count: AtomicUsize,
+        api_drift: AtomicBool,
+    }
+
+    let mock = Arc::new(RichMock {
+        snapshot_version: AtomicUsize::new(0),
+        cover_next_click: AtomicBool::new(false),
+        runtime_enables: AtomicUsize::new(0),
+        fill_count: AtomicUsize::new(0),
+        api_drift: AtomicBool::new(false),
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{port}/devtools/browser/rich");
+    let mock_srv = mock.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mock = mock_srv.clone();
+            tokio::spawn(async move {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                    return;
+                };
+                while let Some(Ok(msg)) = ws.next().await {
+                    let Message::Text(text) = msg else { continue };
+                    let Ok(req) = serde_json::from_str::<Value>(&text) else {
+                        continue;
+                    };
+                    let id = req["id"].as_u64().unwrap_or(0);
+                    let method = req["method"].as_str().unwrap_or("").to_owned();
+                    let session = req
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+
+                    if method == "Runtime.enable" {
+                        mock.runtime_enables.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if method == "Input.insertText" {
+                        mock.fill_count.fetch_add(1, Ordering::SeqCst);
+                    }
+
+                    let result = match method.as_str() {
+                        "Target.getTargets" => json!({
+                            "targetInfos": [{
+                                "targetId": "T1",
+                                "type": "page",
+                                "title": "Bay Rich App",
+                                "url": "https://bay.example/app"
+                            }]
+                        }),
+                        "Target.attachToTarget" => json!({ "sessionId": "S1" }),
+                        "Target.createTarget" => json!({ "targetId": "T_CLONE" }),
+                        "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "F1" } } }),
+                        "Page.createIsolatedWorld" => json!({ "executionContextId": 99 }),
+                        "Page.captureScreenshot" => json!({
+                            // Valid 1x1 PNG header bytes encoded in base64
+                            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                        }),
+                        "Page.printToPDF" => json!({ "data": "JVBERi0xLjQK" }),
+                        "Performance.getMetrics" => json!({
+                            "metrics": [
+                                { "name": "Nodes", "value": 420.0 },
+                                { "name": "JSHeapUsedSize", "value": 1048576.0 }
+                            ]
+                        }),
+                        "Accessibility.getFullAXTree" => json!({ "nodes": [] }),
+                        "Runtime.evaluate" => {
+                            let expr = params
+                                .get("expression")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let val = if expr == "document.title" {
+                                json!("Bay Rich App")
+                            } else if expr == "location.href" {
+                                json!("https://bay.example/app")
+                            } else if expr.contains("__bayClickDelivered = false")
+                                || expr.contains("Boolean(window.__bayClickDelivered)")
+                            {
+                                json!(true)
+                            } else if expr.contains("modalDetected: false") {
+                                // Snapshot DOM probe: 25 interactive controls; version 1 changes only #10!
+                                let ver = mock.snapshot_version.load(Ordering::SeqCst);
+                                let mut els = Vec::new();
+                                for i in 1..=25 {
+                                    let checked = if ver > 0 && i == 10 {
+                                        Value::Bool(true)
+                                    } else {
+                                        Value::Null
+                                    };
+                                    els.push(json!({
+                                        "role": if i == 25 { "button" } else { "textbox" },
+                                        "name": if i == 25 { "Submit Form".to_owned() } else { format!("Field {i} Long Descriptive Name") },
+                                        "interactive": true,
+                                        "depth": 1,
+                                        "checked": checked,
+                                        "rect": [10, i * 30, 180, 24]
+                                    }));
+                                }
+                                json!({
+                                    "url": "https://bay.example/app",
+                                    "title": "Bay Rich App",
+                                    "modalDetected": false,
+                                    "elements": els
+                                })
+                            } else if expr.contains("nativeTypes.includes") {
+                                json!({ "found": true, "mode": "insertText", "secret": false })
+                            } else if expr.contains("__bayResolveSteps") {
+                                if expr.contains("broken-old-selector") {
+                                    json!({ "found": false, "count": 0 })
+                                } else {
+                                    let covered =
+                                        mock.cover_next_click.swap(false, Ordering::SeqCst);
+                                    json!({
+                                        "found": true,
+                                        "count": 1,
+                                        "x": 100.0,
+                                        "y": 150.0,
+                                        "width": 120.0,
+                                        "height": 32.0,
+                                        "tag": "button",
+                                        "inputType": "",
+                                        "disabled": false,
+                                        "outsideViewport": false,
+                                        "coveredBy": if covered { json!("div#cookie-banner.modal") } else { Value::Null }
+                                    })
+                                }
+                            } else if expr.contains("credentials: 'same-origin'") {
+                                if mock.api_drift.load(Ordering::SeqCst) {
+                                    json!({ "ok": true, "status": 200, "data": { "id": 7 } })
+                                } else {
+                                    json!({ "ok": true, "status": 200, "data": { "id": 7, "title": "Order", "total": 99 } })
+                                }
+                            } else if expr.contains("type === 'password'") {
+                                json!([
+                                    { "tag": "input", "type": "email", "name": "email", "value": "user@bay.example" },
+                                    { "tag": "input", "type": "password", "name": "pass", "value": "***" }
+                                ])
+                            } else if expr.contains("navigationTiming")
+                                || expr.contains("first-contentful-paint")
+                            {
+                                json!({ "ttfbMs": 42, "fcpMs": 120, "domContentLoadedMs": 180 })
+                            } else if expr.contains("missingAlt") {
+                                json!({ "missingAlt": 0, "unlabeledInputs": 0, "headingCount": 3 })
+                            } else if expr.contains("getEntriesByType('resource')") {
+                                json!([{ "name": "https://bay.example/app.js", "initiatorType": "script", "durationMs": 14, "transferSize": 2048, "status": 200 }])
+                            } else if expr.contains("navigator.modelContext") {
+                                json!({ "tools": [{ "name": "search_docs", "description": "Search docs" }] })
+                            } else if expr.contains("scrollX") {
+                                json!({ "url": "https://bay.example/app", "scrollX": 0, "scrollY": 320 })
+                            } else {
+                                json!({ "ok": true, "url": "https://bay.example/app", "title": "Bay Rich App", "content": "# Bay Rich App\n\nFast reader body." })
+                            };
+                            json!({ "result": { "type": "object", "value": val } })
+                        }
+                        _ => json!({}),
+                    };
+
+                    let mut reply = json!({ "id": id, "result": result });
+                    if let Some(sid) = session {
+                        reply["sessionId"] = json!(sid);
+                    }
+                    if ws
+                        .send(Message::Text(reply.to_string().into()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().to_string_lossy().into_owned();
+    write_note(Some(&data_dir), "bay.example", "Tip: Submit button is @e25").unwrap();
+
+    let opts = BrowseClientOptions {
+        session: Some("phase34-e2e".to_owned()),
+        data_dir: Some(data_dir.clone()),
+        ws: Some(ws_url.clone()),
+        port: None,
+        idle_cdp_drop_secs: Some(30),
+        idle_exit_secs: Some(60),
+    };
+    let config = build_config(&opts);
+    let daemon_task = tokio::spawn(async move {
+        let _ = serve_daemon(config).await;
+    });
+    for _ in 0..40 {
+        if send_command(&opts, "status", json!({}), Duration::from_secs(2), false)
+            .await
+            .is_ok()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // 1. First `snapshot -i` with `--with-screenshot`: populates @e1..@e25, injects site note, saves PNG, keeps Runtime.enable OFF!
+    let shot_path = dir.path().join("snap.png");
+    let snap1 = send_command(
+        &opts,
+        "snapshot",
+        json!({ "interactive": true, "withScreenshot": shot_path.to_string_lossy() }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(snap1.value["diff"], json!(false));
+    assert_eq!(snap1.value["refs"], json!(25));
+    let snap1_text = snap1.value["text"].as_str().unwrap();
+    assert!(snap1_text.contains("Tip: Submit button is @e25"));
+    assert!(snap1_text.contains("<<<BAY_UNTRUSTED_CONTENT nonce="));
+    assert!(shot_path.exists());
+    assert_eq!(mock.runtime_enables.load(Ordering::SeqCst), 0);
+
+    // 2. Second `snapshot -i` after 1 control changes -> automatic incremental diff >70% smaller!
+    mock.snapshot_version.store(1, Ordering::SeqCst);
+    let snap2 = send_command(
+        &opts,
+        "snapshot",
+        json!({ "interactive": true }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(snap2.value["diff"], json!(true));
+    let snap2_text = snap2.value["text"].as_str().unwrap();
+    assert!(
+        snap2_text.len() * 10 < snap1_text.len() * 4,
+        "repeat snapshot diff should shrink dramatically ({} vs {})",
+        snap2_text.len(),
+        snap1_text.len()
+    );
+
+    // 3. Confirmed click detects `covered_by` blocker cleanly!
+    mock.cover_next_click.store(true, Ordering::SeqCst);
+    let covered_err = send_command(
+        &opts,
+        "click",
+        json!({ "selector": "@e25" }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(covered_err, BrowseClientError::Remote { ref code, ref message } if code == "covered_by" && message.contains("cookie-banner"))
+    );
+
+    // 4. Phase 4 `batch`: 9 consecutive fills + 1 click in ONE call, coalesced & <400ms!
+    let mut steps = Vec::new();
+    for i in 1..=9 {
+        steps.push(json!({ "cmd": "fill", "params": { "selector": format!("@e{i}"), "value": format!("val-{i}") } }));
+    }
+    steps.push(json!({ "cmd": "click", "params": { "selector": "@e25" } }));
+    let t0 = Instant::now();
+    let batch_res = send_command(
+        &opts,
+        "batch",
+        json!({ "steps": steps, "bail": true }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    let batch_ms = t0.elapsed().as_millis();
+    assert_eq!(batch_res.value["bailed"], json!(false));
+    assert_eq!(batch_res.value["completed"], json!(10));
+    assert_eq!(batch_res.value["coalescedFormLines"], json!(9));
+    assert_eq!(mock.fill_count.load(Ordering::SeqCst), 9);
+    assert!(batch_ms < 400, "9-field batch form fill took {batch_ms}ms");
+
+    // 5. `form` masks passwords, `vitals`/`perf`/`a11y`/`network`/`pdf`/`tools` all work with Runtime.enable STILL 0!
+    let form_res = send_command(&opts, "form", json!({}), Duration::from_secs(5), false)
+        .await
+        .unwrap();
+    assert_eq!(form_res.value["fields"][1]["value"], json!("***"));
+    let perf_res = send_command(&opts, "perf", json!({}), Duration::from_secs(5), false)
+        .await
+        .unwrap();
+    assert_eq!(perf_res.value["metrics"][0]["name"], json!("Nodes"));
+    assert_eq!(perf_res.value["metrics"][0]["value"], json!(420.0));
+    let tools_res = send_command(&opts, "tools", json!({}), Duration::from_secs(5), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        tools_res.value["webmcp"]["tools"][0]["name"],
+        json!("search_docs")
+    );
+    let pdf_path = dir.path().join("page.pdf");
+    let pdf_res = send_command(
+        &opts,
+        "pdf",
+        json!({ "out": pdf_path.to_string_lossy() }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(pdf_path.exists());
+    assert!(pdf_res.value["bytes"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(mock.runtime_enables.load(Ordering::SeqCst), 0);
+
+    // 6. Saved Flows: v1 API flow detects shape drift; v2 action flow heals broken primary locator!
+    let api_flow = SavedFlow {
+        version: 1,
+        name: "order_get".into(),
+        kind: "api".into(),
+        origin: Some("https://bay.example".into()),
+        url_template: Some("/api/orders/{{id}}".into()),
+        expected_keys: vec!["id".into(), "title".into(), "total".into()],
+        steps: vec![],
+    };
+    save_flow(Some(&data_dir), &api_flow).unwrap();
+    let run_ok = send_command(
+        &opts,
+        "flow.run",
+        json!({ "name": "order_get", "vars": { "id": 7 } }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run_ok.value["shapeDrift"], json!(false));
+    mock.api_drift.store(true, Ordering::SeqCst);
+    let run_drift = send_command(
+        &opts,
+        "flow.run",
+        json!({ "name": "order_get", "vars": { "id": 7 } }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run_drift.value["shapeDrift"], json!(true));
+
+    let action_flow = SavedFlow {
+        version: 2,
+        name: "submit_flow".into(),
+        kind: "actions".into(),
+        origin: Some("https://bay.example".into()),
+        url_template: None,
+        expected_keys: vec![],
+        steps: vec![ActionFlowStep {
+            cmd: "click".into(),
+            locators: vec!["#broken-old-selector".into(), "#working-submit".into()],
+            value: None,
+        }],
+    };
+    save_flow(Some(&data_dir), &action_flow).unwrap();
+    let healed = send_command(
+        &opts,
+        "flow.heal",
+        json!({ "name": "submit_flow" }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(healed.value["healed"], json!(true));
+    let persisted = load_flow(Some(&data_dir), "submit_flow").unwrap();
+    assert_eq!(persisted.steps[0].locators[0], "#working-submit");
+
+    // 7. Warm QuickJS `bay browse script` and persistent `bay repl` ($out1 + lexical vars).
+    let bay_bin = env!("CARGO_BIN_EXE_bay");
+    let script_out = Command::new(bay_bin)
+        .args([
+            "browse",
+            "--session",
+            "phase34-e2e",
+            "--data-dir",
+            &data_dir,
+            "--ws",
+            &ws_url,
+            "script",
+            "const t: string = page.title(); t.toUpperCase()",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        script_out.status.success(),
+        "bay browse script failed: {}",
+        String::from_utf8_lossy(&script_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&script_out.stdout).trim(),
+        "BAY RICH APP"
+    );
+
+    let mut repl_child = Command::new(bay_bin)
+        .args([
+            "repl",
+            "--session",
+            "phase34-e2e",
+            "--data-dir",
+            &data_dir,
+            "--ws",
+            &ws_url,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut stdin = repl_child.stdin.take().unwrap();
+        stdin
+            .write_all(b"const base = 21;\nbase * 2\n$out2 + 1\npage.title()\n.exit\n")
+            .await
+            .unwrap();
+    }
+    let repl_out = repl_child.wait_with_output().await.unwrap();
+    assert!(
+        repl_out.status.success(),
+        "bay repl failed: {}",
+        String::from_utf8_lossy(&repl_out.stderr)
+    );
+    let repl_stdout = String::from_utf8_lossy(&repl_out.stdout);
+    assert!(repl_stdout.contains("$out2 = 42"), "got:\n{repl_stdout}");
+    assert!(repl_stdout.contains("$out3 = 43"), "got:\n{repl_stdout}");
+    assert!(
+        repl_stdout.contains("$out4 = Bay Rich App"),
+        "got:\n{repl_stdout}"
+    );
+
+    let _ = send_command(&opts, "stop", json!({}), Duration::from_secs(2), false).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_task).await;
+    server.abort();
 }

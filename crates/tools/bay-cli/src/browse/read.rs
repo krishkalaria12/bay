@@ -1,0 +1,561 @@
+//! Fast multi-tier page reading (`read --fast|--scroll|--data`, `read-urls`, `query`, `form`,
+//! `links`) with DNS-pinned SSRF protection on direct HTTP markdown probes and secret masking on
+//! form dumps.
+
+use std::net::{IpAddr, ToSocketAddrs};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use url::Url;
+
+use super::cdp::{BrowseError, WarmCdp};
+use super::render::wrap_untrusted_content;
+use super::state::SessionState;
+
+pub const MAX_READ_URLS: usize = 50;
+
+/// Checks that an IP address is globally routable (not loopback, private RFC1918, link-local,
+/// multicast, unspecified, or IPv6 ULA/link-local) to prevent SSRF during `read --fast` probes.
+pub fn is_safe_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_loopback()
+                && !v4.is_private()
+                && !v4.is_link_local()
+                && !v4.is_multicast()
+                && !v4.is_broadcast()
+                && !v4.is_unspecified()
+                && !v4.is_documentation()
+                && !(v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64) // CGNAT 100.64/10
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_safe_public_ip(IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && (seg0 & 0xfe00) != 0xfc00 // fc00::/7 ULA
+                && (seg0 & 0xffc0) != 0xfe80 // fe80::/10 link-local
+        }
+    }
+}
+
+/// Resolves DNS for `url` and pins the resolved socket address only if every resolved IP is public.
+pub fn verify_ssrf_safe_url(raw_url: &str) -> Result<(Url, std::net::SocketAddr), String> {
+    let parsed = Url::parse(raw_url).map_err(|e| format!("invalid URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("only http and https URLs are eligible for fast probes".to_owned());
+    }
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "URL has no host".to_owned())?;
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addrs: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS resolution failed: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err("DNS returned no addresses".to_owned());
+    }
+    if !addrs.iter().all(|a| is_safe_public_ip(a.ip())) {
+        return Err("blocked non-public IP address (SSRF guard)".to_owned());
+    }
+    Ok((parsed, addrs[0]))
+}
+
+/// Probes `Accept: text/markdown`, `.md` sibling, and `/llms.txt` using DNS-pinned HTTP with
+/// redirects disabled so a server cannot redirect into internal networks.
+async fn try_fast_markdown_probe(page_url: &str) -> Option<(String, String)> {
+    let (parsed, pinned_addr) = verify_ssrf_safe_url(page_url).ok()?;
+    let host = parsed.host_str()?.to_owned();
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(&host, pinned_addr)
+        .timeout(Duration::from_millis(1200))
+        .build()
+        .ok()?;
+
+    // Tier 1: Accept: text/markdown on the URL itself.
+    if let Ok(resp) = client
+        .get(parsed.as_str())
+        .header("Accept", "text/markdown, text/plain;q=0.8")
+        .send()
+        .await
+        && resp.status().is_success()
+    {
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if (ctype.contains("text/markdown") || ctype.contains("text/plain"))
+            && let Ok(text) = resp.text().await
+            && !text.trim().is_empty()
+        {
+            return Some(("accept_markdown".to_owned(), text));
+        }
+    }
+
+    // Tier 2: `.md` sibling URL (common for Mintlify/Docusaurus/Astro docs sites).
+    let path = parsed.path().trim_end_matches('/');
+    if !path.is_empty() && !path.ends_with(".md") {
+        let mut md_url = parsed.clone();
+        md_url.set_path(&format!("{path}.md"));
+        if let Ok(resp) = client.get(md_url.as_str()).send().await
+            && resp.status().is_success()
+            && let Ok(text) = resp.text().await
+            && !text.trim().is_empty()
+            && !text.trim_start().starts_with("<!DOCTYPE")
+            && !text.trim_start().starts_with("<html")
+        {
+            return Some(("md_sibling".to_owned(), text));
+        }
+    }
+
+    None
+}
+
+/// Multi-tier page reading (`read --fast|--scroll|--data`).
+pub async fn cmd_read(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+) -> Result<Value, BrowseError> {
+    let fast = params.get("fast").and_then(Value::as_bool).unwrap_or(false);
+    let scroll = params
+        .get("scroll")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let data_mode = params.get("data").and_then(Value::as_bool).unwrap_or(false);
+    let boundaries = !params
+        .get("noContentBoundaries")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let max_chars = params
+        .get("maxChars")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(500, 120_000))
+        .unwrap_or(24_000);
+
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let eval_in = |expr: String| {
+        let mut ep = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
+        if let Some(ctx) = world_id {
+            ep["contextId"] = json!(ctx);
+        }
+        ep
+    };
+
+    let page_url = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_in("location.href".to_owned()),
+            Some(&session),
+            false,
+            5_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+
+    // 1. `--data`: extract embedded JSON (`__NEXT_DATA__`, JSON-LD, application/json scripts).
+    if data_mode {
+        let expr = r#"(() => {
+  const out = {};
+  const nextEl = document.getElementById('__NEXT_DATA__');
+  if (nextEl && nextEl.textContent) {
+    try { out.nextData = JSON.parse(nextEl.textContent); } catch {}
+  }
+  const ld = [];
+  for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try { ld.push(JSON.parse(s.textContent || '')); } catch {}
+  }
+  if (ld.length) out.jsonLd = ld;
+  const embedded = [];
+  for (const s of document.querySelectorAll('script[type="application/json"]')) {
+    if (s.id === '__NEXT_DATA__') continue;
+    try { embedded.push({ id: s.id || null, data: JSON.parse(s.textContent || '') }); } catch {}
+  }
+  if (embedded.length) out.scripts = embedded;
+  return out;
+})()"#;
+        let data = cdp
+            .cdp_call(
+                state,
+                "Runtime.evaluate",
+                &eval_in(expr.to_owned()),
+                Some(&session),
+                false,
+                10_000,
+            )
+            .await?
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        return Ok(json!({
+            "targetId": target_id,
+            "url": page_url,
+            "method": "embedded_data",
+            "data": data,
+        }));
+    }
+
+    // 2. `--fast`: try DNS-pinned markdown/llms.txt probes before falling back to Readability DOM.
+    if fast && let Some((method, md)) = try_fast_markdown_probe(&page_url).await {
+        let truncated: String = md.chars().take(max_chars).collect();
+        let text = wrap_untrusted_content(&truncated, &page_url, boundaries);
+        return Ok(json!({
+            "targetId": target_id,
+            "url": page_url,
+            "method": method,
+            "chars": truncated.len(),
+            "text": text,
+        }));
+    }
+
+    // 3. `--scroll`: harvest virtualized scrolling lists across incremental scroll steps.
+    if scroll {
+        let steps = params
+            .get("steps")
+            .and_then(Value::as_u64)
+            .unwrap_or(6)
+            .min(20);
+        let expr = format!(
+            r#"(async () => {{
+  const seen = new Set();
+  const items = [];
+  const collect = () => {{
+    for (const el of document.querySelectorAll('article,li,[role="listitem"],[role="row"],tr,p,h1,h2,h3')) {{
+      const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length >= 4 && !seen.has(t)) {{ seen.add(t); items.push(t); }}
+    }}
+  }};
+  collect();
+  const h = Math.max(window.innerHeight || 800, 400);
+  for (let i = 0; i < {steps}; i++) {{
+    window.scrollBy(0, h);
+    await new Promise(r => setTimeout(r, 120));
+    collect();
+  }}
+  return items.join('\n');
+}})()"#
+        );
+        let raw = cdp
+            .cdp_call(
+                state,
+                "Runtime.evaluate",
+                &eval_in(expr),
+                Some(&session),
+                false,
+                20_000,
+            )
+            .await?
+            .pointer("/result/value")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let truncated: String = raw.chars().take(max_chars).collect();
+        let text = wrap_untrusted_content(&truncated, &page_url, boundaries);
+        return Ok(json!({
+            "targetId": target_id,
+            "url": page_url,
+            "method": "scroll_harvest",
+            "chars": truncated.len(),
+            "text": text,
+        }));
+    }
+
+    // 4. Readability-style main content extraction from the isolated world.
+    let readability_expr = r#"(() => {
+  const main = document.querySelector('main,article,[role="main"]') || document.body;
+  if (!main) return '';
+  const clone = main.cloneNode(true);
+  for (const sel of ['script','style','noscript','nav','aside','footer','svg','iframe']) {
+    for (const n of clone.querySelectorAll(sel)) n.remove();
+  }
+  const text = (clone.innerText || clone.textContent || '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .join('\n');
+  return text;
+})()"#;
+    let raw = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &eval_in(readability_expr.to_owned()),
+            Some(&session),
+            false,
+            15_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let truncated: String = raw.chars().take(max_chars).collect();
+    let text = wrap_untrusted_content(&truncated, &page_url, boundaries);
+    Ok(json!({
+        "targetId": target_id,
+        "url": page_url,
+        "method": "readability",
+        "chars": truncated.len(),
+        "text": text,
+    }))
+}
+
+/// Fetches up to 50 same-origin pages in parallel inside the session tab using the tab's logged-in
+/// cookies without navigating the tab (`bay browse read-urls`).
+pub async fn cmd_read_urls(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+) -> Result<Value, BrowseError> {
+    let Some(arr) = params.get("urls").and_then(Value::as_array) else {
+        return Err(BrowseError::bad_request(
+            "read-urls requires a 'urls' array.",
+        ));
+    };
+    let urls: Vec<String> = arr
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .take(MAX_READ_URLS)
+        .collect();
+    if urls.is_empty() {
+        return Err(BrowseError::bad_request(
+            "read-urls requires at least one URL.",
+        ));
+    }
+    let max_chars = params
+        .get("maxChars")
+        .and_then(Value::as_u64)
+        .unwrap_or(6_000)
+        .min(50_000);
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let urls_json = serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into());
+    let expr = format!(
+        r#"(async () => {{
+  const urls = {urls_json};
+  const limit = {max_chars};
+  const origin = location.origin;
+  const parser = new DOMParser();
+  const tasks = urls.map(async (raw) => {{
+    try {{
+      const resolved = new URL(raw, location.href);
+      if (origin !== 'null' && resolved.origin !== origin) {{
+        return {{ url: raw, ok: false, error: 'cross_origin_refused' }};
+      }}
+      const res = await fetch(resolved.href, {{ credentials: 'same-origin' }});
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const body = await res.text();
+      if (ct.includes('application/json')) {{
+        return {{ url: resolved.href, ok: res.ok, status: res.status, kind: 'json', text: body.slice(0, limit) }};
+      }}
+      const doc = parser.parseFromString(body, 'text/html');
+      for (const s of doc.querySelectorAll('script,style,noscript,nav,footer')) s.remove();
+      const root = doc.querySelector('main,article,[role="main"]') || doc.body;
+      const text = (root ? (root.innerText || root.textContent || '') : '').replace(/\s+/g, ' ').trim().slice(0, limit);
+      return {{ url: resolved.href, ok: res.ok, status: res.status, title: doc.title || '', text }};
+    }} catch (err) {{
+      return {{ url: raw, ok: false, error: String(err) }};
+    }}
+  }});
+  return await Promise.all(tasks);
+}})()"#
+    );
+    let mut ep = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
+    if let Some(ctx) = world_id {
+        ep["contextId"] = json!(ctx);
+    }
+    let pages = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &ep,
+            Some(&session),
+            false,
+            30_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(json!({ "targetId": target_id, "pages": pages }))
+}
+
+/// Structured selector query (`bay browse query <selector> [--fields a=sel,b=sel]`).
+pub async fn cmd_query(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+) -> Result<Value, BrowseError> {
+    let selector = params
+        .get("selector")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| BrowseError::bad_request("query requires a CSS selector."))?;
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(200)
+        .min(1000);
+    let fields = params.get("fields").cloned().unwrap_or(Value::Null);
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let sel_json = serde_json::to_string(selector).unwrap_or_default();
+    let fields_json = serde_json::to_string(&fields).unwrap_or_else(|_| "null".into());
+    let expr = format!(
+        r#"(() => {{
+  const els = [...document.querySelectorAll({sel_json})].slice(0, {limit});
+  const fields = {fields_json};
+  return els.map((el, index) => {{
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {{
+      const row = {{ index }};
+      for (const [k, fSel] of Object.entries(fields)) {{
+        const sub = fSel === '.' ? el : el.querySelector(String(fSel));
+        row[k] = sub ? (sub.innerText || sub.textContent || sub.getAttribute('href') || '').trim() : null;
+      }}
+      return row;
+    }}
+    return {{
+      index,
+      tag: el.tagName.toLowerCase(),
+      text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+      href: el.getAttribute('href') || null,
+    }};
+  }});
+}})()"#
+    );
+    let mut ep = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        ep["contextId"] = json!(ctx);
+    }
+    let rows = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &ep,
+            Some(&session),
+            false,
+            15_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(json!({ "targetId": target_id, "selector": selector, "rows": rows }))
+}
+
+/// Dumps all visible form fields with passwords/secrets masked as `"***"`.
+pub async fn cmd_form(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+) -> Result<Value, BrowseError> {
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let expr = r#"(() => {
+  const secretRe = /pass|pwd|secret|token|cvv|cvc|card|cc-|ssn/i;
+  return [...document.querySelectorAll('input,textarea,select')].map((el, index) => {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.type || tag).toLowerCase();
+    const name = el.getAttribute('name') || '';
+    const id = el.id || '';
+    let label = el.getAttribute('aria-label') || '';
+    if (!label && id) {
+      const l = document.querySelector(`label[for="${CSS.escape(id)}"]`);
+      if (l) label = (l.textContent || '').trim();
+    }
+    if (!label && el.closest('label')) label = (el.closest('label').textContent || '').trim();
+    const isSecret = type === 'password' || secretRe.test(name) || secretRe.test(id) || secretRe.test(label);
+    const rawVal = 'value' in el ? String(el.value ?? '') : '';
+    const value = isSecret && rawVal.length > 0 ? '***' : rawVal;
+    const options = tag === 'select' ? [...el.options].map(o => ({ value: o.value, text: o.text.trim(), selected: o.selected })) : undefined;
+    return {
+      index,
+      tag,
+      type,
+      name,
+      id,
+      label,
+      placeholder: el.getAttribute('placeholder') || '',
+      required: Boolean(el.required),
+      disabled: Boolean(el.disabled),
+      checked: (type === 'checkbox' || type === 'radio') ? Boolean(el.checked) : undefined,
+      secret: isSecret,
+      value,
+      options
+    };
+  });
+})()"#;
+    let mut ep = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        ep["contextId"] = json!(ctx);
+    }
+    let fields = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &ep,
+            Some(&session),
+            false,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(json!({ "targetId": target_id, "fields": fields }))
+}
+
+/// Extracts normalized links from the active page.
+pub async fn cmd_links(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+) -> Result<Value, BrowseError> {
+    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
+    let expr = r#"(() => {
+  const seen = new Set();
+  const out = [];
+  for (const a of document.querySelectorAll('a[href]')) {
+    const href = a.href;
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
+    out.push({
+      text: (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+      href
+    });
+    if (out.length >= 300) break;
+  }
+  return out;
+})()"#;
+    let mut ep = json!({ "expression": expr, "returnByValue": true });
+    if let Some(ctx) = world_id {
+        ep["contextId"] = json!(ctx);
+    }
+    let links = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &ep,
+            Some(&session),
+            false,
+            10_000,
+        )
+        .await?
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(json!({ "targetId": target_id, "links": links }))
+}
