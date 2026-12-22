@@ -1,5 +1,5 @@
-//! Settings › Passwords (components/settings/panes/Passwords.tsx): the password manager, CSV import and export, and a
-//! space's saved logins behind Touch ID, each opening its sheet.
+//! Settings › Privacy & Passwords › Passwords: the password manager, CSV import and export, and a space's saved logins
+//! behind Touch ID, each opening its sheet.
 
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
@@ -329,9 +329,8 @@ pub(super) fn pane(
                     ),
                 ),
             ];
-            // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
-            rows.extend(super::engines::passkeys(view, roles, cx));
             if bay_platform::capabilities::CURRENT.mac_integration {
+                super::engines::read_passkeys(view);
                 if let Some(access) = view.pane_state.passkey_access {
                     let note = if access.status == model::PasskeyStatus::Unavailable {
                         "This build can’t connect Apple’s iCloud Passwords extension to the Passwords app."

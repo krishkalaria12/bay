@@ -1,5 +1,5 @@
-//! Settings › Autofill (components/settings/panes/Autofill.tsx): whether addresses and cards are saved and filled, and
-//! a space's saved ones, each opening its sheet.
+//! Settings › Privacy & Passwords › Addresses and cards: whether they're saved and filled, and a space's saved ones,
+//! each opening its sheet.
 
 use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};

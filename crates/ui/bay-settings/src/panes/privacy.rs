@@ -1,11 +1,12 @@
-//! Settings › Privacy (components/settings/panes/Privacy.tsx, OwnFilters.tsx, SecureDns.tsx, ShareDiagnostics.tsx):
-//! content blocking and its lists, sites without blocking, Secure DNS, site permissions, apps allowed to open links,
-//! zoom levels and diagnostics.
+//! Settings › Privacy & Passwords, and the pages it opens for lists and filters, site permissions, and apps allowed to
+//! open links.
 
 use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::controls::{group, icon_row, row, row_with, section_header, switch_row};
+use crate::controls::{
+    count_on, group, icon_row, page_row, row, row_with, section_header, switch_row,
+};
 use crate::{Host, SettingsWindow};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
@@ -67,13 +68,17 @@ pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &
     }
 }
 
-/// Reads what the pane shows that it hasn't yet.
-fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+/// Reads the content blocker's state, unless it's read already.
+fn load_blocker(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.blocker.want("") {
         blocker("state", json!({}), cx, |this, answer, _| {
             this.data.blocker.answer("", Blocker::parse(&answer));
         });
     }
+}
+
+/// Reads the engine's Secure DNS setting, unless it's read already.
+fn load_dns(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.dns.want("") {
         let (tx, rx) = futures::channel::oneshot::channel::<Value>();
         let (mode_tx, mode_rx) = futures::channel::oneshot::channel::<Value>();
@@ -111,6 +116,10 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         })
         .detach();
     }
+}
+
+/// Reads the sites with a permission and those with a zoom level, for the spaces shown.
+fn load_sites(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let sites = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
     let origins = "nn_site_settings_origins";
     fetch(
@@ -120,17 +129,6 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         &sites,
         json!({}),
         model::origins,
-        cx,
-    );
-    let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
-    let allowances = "nn_external_apps_allowances";
-    fetch(
-        view,
-        |d| &mut d.apps,
-        allowances,
-        &apps,
-        json!({}),
-        AppAllowance::parse_list,
         cx,
     );
     let zoom = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
@@ -148,6 +146,21 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     } else if view.data.zoom.want(&zoom) {
         view.data.zoom.answer(&zoom, Vec::new());
     }
+}
+
+/// Reads the apps that open without asking, for the space shown.
+fn load_apps(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
+    let allowances = "nn_external_apps_allowances";
+    fetch(
+        view,
+        |d| &mut d.apps,
+        allowances,
+        &apps,
+        json!({}),
+        AppAllowance::parse_list,
+        cx,
+    );
 }
 
 /// Runs content blocker changes in order, stopping at one that fails, then reads the blocker again: a change that
@@ -210,24 +223,33 @@ fn toggle_list(view: &SettingsWindow, id: &str, on: bool, cx: &mut Context<Setti
     blocker_steps(steps, cx);
 }
 
+/// Settings › Privacy & Passwords: what's saved, what's blocked, what sites may do, and what Bay sends.
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    load(view, cx);
+    load_blocker(view, cx);
+    load_dns(view, cx);
     let state = view.data.blocker.value.clone().flatten();
-    let ready = state.is_some();
-    let mut out = vec![section_header(
-        roles,
-        "Content blocking",
-        Some(if cfg!(target_os = "macos") {
-            "Built on EasyList and EasyPrivacy. Blocking happens on this Mac."
-        } else {
-            "Built on EasyList and EasyPrivacy. Blocking happens on this device."
-        }),
-    )];
-    let mut rows: Vec<AnyElement> = CATEGORIES
+    let mut saved = vec![
+        page_row(
+            roles,
+            "passwords",
+            Some("Your saved logins, and which password manager fills them in."),
+            None,
+            cx,
+        ),
+        page_row(
+            roles,
+            "autofill",
+            Some("What Bay fills in forms and at checkout."),
+            None,
+            cx,
+        ),
+    ];
+    saved.extend(super::engines::passkeys(view, roles, cx));
+    let mut blocking: Vec<AnyElement> = CATEGORIES
         .iter()
         .filter_map(|c| {
             let setting = c.toggle?;
@@ -239,62 +261,146 @@ pub(super) fn pane(
                 setting,
                 None,
                 on,
-                ready,
+                state.is_some(),
                 cx.listener(move |this, _, _, cx| toggle_category(this, id, !on, cx)),
             ))
         })
         .collect();
-    rows.push(row(
+    blocking.push(page_row(
+        roles,
+        "filters",
+        Some("Cookie banners, annoyances, scams, your own rules, and sites without blocking."),
+        state
+            .as_ref()
+            .map(|s| count_on(s.lists.iter().map(|list| s.enabled && list.enabled))),
+        cx,
+    ));
+    let mut sites = vec![
+        page_row(
+            roles,
+            "sitePermissions",
+            Some("Camera, location, pop-ups and zoom levels, site by site."),
+            None,
+            cx,
+        ),
+        page_row(
+            roles,
+            "appLinks",
+            Some("Sites that open another app without asking first."),
+            None,
+            cx,
+        ),
+    ];
+    sites.extend(secure_dns(view, roles, cx));
+    sites.extend(super::engines::fraud_warnings(view, roles, cx));
+    let mut out = vec![
+        section_header(roles, "Passwords and autofill", None),
+        group(roles, saved),
+        section_header(
+            roles,
+            "Blocking",
+            Some(if cfg!(target_os = "macos") {
+                "Built on EasyList and EasyPrivacy. Blocking happens on this Mac."
+            } else {
+                "Built on EasyList and EasyPrivacy. Blocking happens on this device."
+            }),
+        ),
+        group(roles, blocking),
+        section_header(roles, "Sites", None),
+        group(roles, sites),
+    ];
+    out.extend(diagnostics(&view.host, roles, cx));
+    out
+}
+
+/// Privacy & Passwords › Lists and filters: the person's own, the sites blocking leaves alone, and the built-in lists.
+pub(super) fn filters(
+    view: &mut SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    load_blocker(view, cx);
+    let state = view.data.blocker.value.clone().flatten();
+    let mut out = own_filters(view, state.as_ref(), roles, cx);
+    let Some(state) = state else {
+        return out;
+    };
+    out.extend(host_section(
+        view,
+        roles,
+        "Sites without blocking",
+        "Turned off from a site's controls. Blocking applies to subdomains too.",
+        &state.allowed_hosts,
+        "setAllowed",
+        cx,
+    ));
+    out.extend(host_section(
+        view,
+        roles,
+        "Blocked sites you allowed",
+        "You chose to visit these despite a filter list. Bay still blocks ads on them.",
+        &state.allowed_pages,
+        "setPageAllowed",
+        cx,
+    ));
+    out.extend(built_in_lists(&state, roles, cx));
+    let about = format!("{} {}", state.rules_loaded(), state.footnote());
+    out.push(
+        kit::note(about.trim_end(), roles.text_second)
+            .mt(px(space::ROW))
+            .px(px(space::ROW))
+            .into_any_element(),
+    );
+    out
+}
+
+/// Every built-in list, each with its checkbox, a group for each kind under its name.
+fn built_in_lists(
+    state: &Blocker,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let mut out = vec![section_header(
         roles,
         Setting::ContentBlockerFilters,
-        Some("Block common components found across the web by using additional rules and filters."),
-        Some(kit::action(
-            "filter-lists",
-            "Advanced…",
-            Kind::Normal,
-            ready,
-            roles,
-            cx.listener(|this, _, _, cx| {
-                this.data.sheet = Some(Sheet::FilterLists);
-                cx.notify();
-            }),
-        )),
-    ));
-    out.push(group(roles, rows));
-    out.extend(own_filters(view, state.as_ref(), roles, cx));
-    if let Some(s) = state.as_ref() {
-        out.extend(host_section(
-            view,
-            roles,
-            "Sites without blocking",
-            "Turned off from a site's controls. Blocking applies to subdomains too.",
-            &s.allowed_hosts,
-            "setAllowed",
-            cx,
-        ));
-        out.extend(host_section(
-            view,
-            roles,
-            "Blocked sites you allowed",
-            "You chose to visit these despite a filter list. Bay still blocks ads on them.",
-            &s.allowed_pages,
-            "setPageAllowed",
-            cx,
-        ));
-    }
-    if let Some(s) = state.as_ref() {
+        Some(
+            "The ones on by default suit most people. More lists block more, and can break sites.",
+        ),
+    )];
+    for category in &CATEGORIES {
+        let rows: Vec<AnyElement> = state
+            .lists_in(category.id)
+            .map(|list| {
+                let (id, on) = (list.id.clone(), list.enabled);
+                let check = Checkbox::new(
+                    SharedString::from(format!("list-{id}")),
+                    list.title.clone(),
+                    on,
+                    roles,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)));
+                kit::rich_row(
+                    roles,
+                    check,
+                    Some(SharedString::from(model::list_description(list)).into_any_element()),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        // The heading above has its own room under it.
+        let room = if out.len() == 1 { 0. } else { space::GROUP };
         out.push(
-            kit::note(&s.rules_loaded(), roles.text_second)
-                .mt(px(space::ROW))
+            kit::note(category.section, roles.text_second)
+                .mt(px(room))
+                .mb(px(space::TIGHT))
                 .px(px(space::ROW))
                 .into_any_element(),
         );
+        out.push(group(roles, rows));
     }
-    out.extend(secure_dns(view, roles, cx));
-    out.extend(site_permissions(view, roles, cx));
-    out.extend(app_links(view, roles, cx));
-    out.extend(zoom_levels(view, roles, cx));
-    out.extend(diagnostics(&view.host, roles, cx));
     out
 }
 
@@ -455,15 +561,13 @@ fn apply_dns(view: &SettingsWindow, mode: &str, templates: &str, cx: &mut Contex
     );
 }
 
-/// Network › Secure DNS (SecureDnsSection): hidden until Chrome's setting is read.
+/// The Secure DNS row (SecureDnsSection): hidden until Chrome's setting is read.
 fn secure_dns(
     view: &SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
-) -> Vec<AnyElement> {
-    let Some(Some(dns)) = view.data.dns.value.clone() else {
-        return Vec::new();
-    };
+) -> Option<AnyElement> {
+    let dns = view.data.dns.value.clone().flatten()?;
     let choice = dns.choice();
     let options = model::dns_options();
     let shown = options
@@ -508,26 +612,21 @@ fn secure_dns(
                 });
             });
         });
-    vec![
-        section_header(roles, "Network", None),
-        group(
-            roles,
-            vec![row(
-                roles,
-                Setting::SecureDns,
-                Some(&dns.description()),
-                Some(control.into_any_element()),
-            )],
-        ),
-    ]
+    Some(row(
+        roles,
+        Setting::SecureDns,
+        Some(&dns.description()),
+        Some(control.into_any_element()),
+    ))
 }
 
-/// Site permissions (SitePermissions): the sites with a setting, each opening its sheet.
-fn site_permissions(
+/// Privacy & Passwords › Site permissions: the sites with a setting, each opening its sheet, and the zoom levels.
+pub(super) fn sites(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
+    load_sites(view, cx);
     let picker = kit::space_picker(view, "privacy.sites", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
     let rows: Vec<AnyElement> = match view.data.origins.value.clone() {
@@ -552,15 +651,17 @@ fn site_permissions(
             })
             .collect(),
     };
-    vec![
+    let mut out = vec![
         kit::header(
             roles,
-            Setting::SitePermissions,
-            Some("Pop-ups, camera, location and other permissions you've set for sites."),
+            "Sites you allowed or blocked something for",
+            Some("Pop-ups, camera, location and other permissions."),
             picker,
         ),
         group(roles, rows),
-    ]
+    ];
+    out.extend(zoom_levels(view, roles, cx));
+    out
 }
 
 fn open_site(
@@ -612,12 +713,13 @@ fn site_changed(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     this.data.origins.reset();
 }
 
-/// Apps allowed to open links (AppLinks).
-fn app_links(
+/// Privacy & Passwords › Apps allowed to open links (AppLinks).
+pub(super) fn app_links(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
+    load_apps(view, cx);
     let picker = kit::space_picker(view, "privacy.apps", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
     let rows: Vec<AnyElement> = match view.data.apps.value.clone() {
@@ -663,8 +765,8 @@ fn app_links(
     vec![
         kit::header(
             roles,
-            Setting::ExternalAppAllowances,
-            Some("Sites that open another app without asking first."),
+            "Always allowed",
+            Some("These sites open another app without asking first."),
             picker,
         ),
         group(roles, rows),
@@ -805,7 +907,6 @@ pub(super) fn sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     Some(match view.data.sheet.as_ref()? {
-        Sheet::FilterLists => filter_lists_sheet(view, roles, cx),
         Sheet::Site(_) => site_sheet(view, roles, cx),
         Sheet::AddList(_) => add_list_sheet(view, roles, cx),
         Sheet::MyFilters(_) => my_filters_sheet(view, roles, cx),
@@ -1048,73 +1149,6 @@ fn my_filters_sheet(
 }
 
 const MY_FILTERS_HELP: &str = "One rule a line, in adblock syntax: ||ads.example.com^ blocks a host, example.com##.banner hides an element, @@||example.com^ allows one.";
-
-/// Advanced Ad Block Settings (FilterListsSheet): every list by category, each with its checkbox.
-fn filter_lists_sheet(
-    view: &SettingsWindow,
-    roles: &Roles,
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
-    let state = view
-        .data
-        .blocker
-        .value
-        .clone()
-        .flatten()
-        .unwrap_or_default();
-    let mut sections: Vec<AnyElement> = Vec::new();
-    for c in CATEGORIES {
-        let lists: Vec<_> = state.lists_in(c.id).cloned().collect();
-        if lists.is_empty() {
-            continue;
-        }
-        sections.push(section_header(roles, c.section, None));
-        sections.push(group(
-            roles,
-            lists
-                .iter()
-                .map(|l| {
-                    let (id, on) = (l.id.clone(), l.enabled);
-                    let check = Checkbox::new(
-                        SharedString::from(format!("list-{id}")),
-                        l.title.clone(),
-                        on,
-                        roles,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)));
-                    kit::rich_row(
-                        roles,
-                        check,
-                        Some(SharedString::from(model::list_description(l)).into_any_element()),
-                        Vec::new(),
-                    )
-                })
-                .collect(),
-        ));
-    }
-    let body = vec![
-        kit::sheet_title("Advanced Ad Block Settings"),
-        kit::note(
-            "Block common components found across the web by using additional rules and filters.",
-            roles.text_second,
-        )
-        .mt(px(space::TIGHT))
-        .into_any_element(),
-        kit::scrolling("filter-lists-scroll", sections),
-        kit::noted_buttons(
-            Vec::new(),
-            kit::note(&state.footnote(), roles.text_second),
-            vec![kit::close_button(
-                "filter-lists-done",
-                "Done",
-                Kind::Main,
-                roles,
-                cx,
-            )],
-        ),
-    ];
-    kit::sheet_frame("filter-lists", 500., roles, body, cx)
-}
 
 fn site_sheet(
     view: &mut SettingsWindow,

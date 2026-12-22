@@ -1,10 +1,7 @@
-//! Settings › Advanced (components/settings/panes/Advanced.tsx).
+//! Settings › Advanced.
 
-use super::kit;
-use crate::controls::{
-    group, row, section_header, set_setting, setting_on, setting_toggle, switch_row, text_in,
-};
-use crate::{Host, Place, SettingsWindow};
+use crate::controls::{group, row, section_header, set_setting, setting_on, switch_row, text_in};
+use crate::{Host, SettingsWindow};
 use bay_runtime::kill_switches::switch_title;
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole};
@@ -31,7 +28,7 @@ fn turned_off(host: &Host, roles: &Roles) -> Vec<AnyElement> {
     ]
 }
 
-/// Settings › Advanced (AdvancedPane): browsing preferences, and the way to History and Downloads.
+/// The section: what Bay turned off, the page engines, and the browser's own parts.
 pub(super) fn advanced(
     view: &SettingsWindow,
     roles: &Roles,
@@ -39,107 +36,52 @@ pub(super) fn advanced(
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
     let show_import = !setting_on(&host, "hideBookmarksBarImport", cx);
-    let open_page = |id: &'static str, title: &'static str, page: &'static str| {
-        let host = host.clone();
-        kit::button(id, title, kit::Kind::Normal, true, roles)
-            .on_click(move |_, _, cx| host.open_internal_page(page, cx))
-            .into_any_element()
+    let version = view.chromium_version.clone();
+    let widevine = match &view.widevine {
+        None => "Checking…".to_owned(),
+        Some(Some(version)) => format!("Version {version}"),
+        Some(None) => {
+            "Not available in this build: video that needs it, like Netflix or Disney+, won't play."
+                .to_owned()
+        }
     };
     let mut out = turned_off(&host, roles);
+    out.extend(super::engines::sections(view, roles, cx));
     out.extend([
-        section_header(roles, "Browsing", None),
+        section_header(roles, "Bookmarks bar", None),
         group(
             roles,
-            vec![
-                setting_toggle(
-                    &host,
-                    roles,
-                    "showFullUrl",
-                    Setting::ShowFullUrl,
-                    Some("Instead of the site alone."),
-                    cx,
-                ),
-                setting_toggle(
-                    &host,
-                    roles,
-                    "warnBeforeMovingTabsToSpace",
-                    Setting::WarnBeforeMovingTabsToSpace,
-                    Some("Some site data doesn't come along."),
-                    cx,
-                ),
-                switch_row(
-                    roles,
-                    "setting-showBookmarksImport",
-                    Setting::ShowBookmarksImport,
-                    Some("On an empty bookmarks bar."),
-                    show_import,
-                    true,
-                    {
-                        let host = host.clone();
-                        move |_, _, cx| {
-                            set_setting(&host, "hideBookmarksBarImport", json!(show_import), cx)
-                        }
-                    },
-                ),
-            ],
+            vec![switch_row(
+                roles,
+                "setting-showBookmarksImport",
+                Setting::ShowBookmarksImport,
+                Some("On an empty bookmarks bar."),
+                show_import,
+                true,
+                move |_, _, cx| {
+                    set_setting(&host, "hideBookmarksBarImport", json!(show_import), cx)
+                },
+            )],
         ),
-    ]);
-    out.extend(
-        view.host
-            .clone()
-            .sections(Place::AdvancedWebsites, view, roles, cx),
-    );
-    out.extend([
-        section_header(roles, "Data", None),
+        section_header(roles, "Components", None),
         group(
             roles,
             vec![
                 row(
                     roles,
-                    Setting::History,
-                    Some("Every page you visited, by day."),
-                    Some(open_page("advanced-history", "Show History", "history")),
-                ),
-                row(
-                    roles,
-                    Setting::Downloads,
-                    Some("Files you downloaded, with where they're saved."),
-                    Some(open_page(
-                        "advanced-downloads",
-                        "Show Downloads",
-                        "downloads",
-                    )),
-                ),
-            ],
-        ),
-    ]);
-    out.extend(
-        view.host
-            .clone()
-            .sections(Place::AdvancedTerminal, view, roles, cx),
-    );
-    out.extend([
-        section_header(roles, "Web engine", None),
-        group(
-            roles,
-            vec![
-                row(roles, Setting::Chromium, view.chromium_version.is_some().then_some("NNCore"), Some(
+                    Setting::Chromium,
+                    version.is_some().then_some("NNCore"),
+                    Some(
                         text_in(TextRole::Body, roles.text_second)
-                            .child(SharedString::from(view.chromium_version.clone().unwrap_or_else(|| "…".to_owned())))
+                            .child(SharedString::from(
+                                version.unwrap_or_else(|| "…".to_owned()),
+                            ))
                             .into_any_element(),
-                    )),
-                row(
-                    roles,
-                    "Widevine (protected video)",
-                    Some(&match &view.widevine {
-                        None => "Checking…".to_owned(),
-                        Some(Some(version)) => format!("Version {version}"),
-                        Some(None) => "Not available in this build: video that needs it, like Netflix or Disney+, won't play.".to_owned(),
-                    }),
-                    None,
+                    ),
                 ),
+                row(roles, "Widevine (protected video)", Some(&widevine), None),
             ],
-        )
+        ),
     ]);
     out
 }

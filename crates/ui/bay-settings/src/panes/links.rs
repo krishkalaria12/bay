@@ -1,5 +1,4 @@
-//! Settings › Links (components/settings/panes/Links.tsx): link rules (LinkRules.tsx) with their editor, Little Bay
-//! (LittleBaySettings.tsx), and clicking links.
+//! Settings › Tabs & Windows › Links and Little Bay: link rules with their editor, Little Bay, and clicking links.
 
 use super::kit::{self, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
@@ -556,7 +555,7 @@ fn little_bay(
     ]
 }
 
-/// Settings › Links (LinksPane).
+/// The page.
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,

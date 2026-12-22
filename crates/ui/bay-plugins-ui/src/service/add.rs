@@ -108,7 +108,7 @@ pub(super) fn review(prepared: Prepared, cx: &mut App) {
             manifest.name, manifest.version
         ),
         can.join("\n"),
-        "Settings › Plugins turns it off or removes it.".to_owned(),
+        "Settings › Extensions & Apps › Plugins turns it off or removes it.".to_owned(),
     ]
     .into_iter()
     .filter(|s| !s.is_empty())

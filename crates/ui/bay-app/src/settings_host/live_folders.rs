@@ -4,9 +4,8 @@
 
 use crate::live;
 use crate::settings::SettingsWindow;
-use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::live_folders as live_text;
-use bay_settings::controls::{Title, group, icon_row, section_header};
+use bay_settings::controls::{group, icon_row, section_header};
 use bay_settings::kit::{self, rich_row};
 use bay_theme::design::{Roles, space};
 use bay_widgets::text_input::TextInput;
@@ -413,7 +412,7 @@ pub(super) fn pane(
     });
     let mut out = vec![section_header(
         roles,
-        Title::named(Setting::LiveFolders, "Adding one"),
+        "Adding one",
         Some(
             "Right-click empty space in the sidebar and choose New Live Folder to add one. Live folders refresh every few minutes; items open as tabs that stay in the folder.",
         ),

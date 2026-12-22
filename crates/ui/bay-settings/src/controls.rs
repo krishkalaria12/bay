@@ -4,19 +4,19 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_nav::{Page, Setting};
 use bay_theme::Rgba;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{self, ButtonSize, IconButton, IconButtonSize, Row, Select, Switch, ink};
 use gpui::{
-    AnyElement, App, Bounds, Div, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    Pixels, SharedString, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 
-use crate::Host;
+use crate::{Host, SettingsWindow};
 
 thread_local! {
     /// The setting a search led to, and where its row was last drawn.
@@ -232,6 +232,48 @@ pub fn group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
 /// A group that comes straight after another, or after cards, with no title between.
 pub fn next_group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
     ui::group(roles, rows).mt(px(space::ROW)).into_any_element()
+}
+
+/// A group at the top of a page, with no title over it.
+pub fn first_group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
+    ui::group(roles, rows)
+        .mt(px(space::GROUP))
+        .into_any_element()
+}
+
+/// A row that opens one of Settings' pages, named as the page is: what it's for, and how it's set at its end.
+pub fn page_row(
+    roles: &Roles,
+    page: &'static str,
+    detail: Option<&str>,
+    value: Option<String>,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let title = Page::of(page).title;
+    let value = value.map(SharedString::from);
+    row_with(roles, title, |row| {
+        described(row, detail, None)
+            .when_some(value, |row, value| {
+                row.status(value.clone()).control(
+                    text_in(TextRole::Body, roles.text_second)
+                        .flex_none()
+                        .child(value),
+                )
+            })
+            .opens()
+            .on_click(
+                SharedString::from(format!("open-{page}")),
+                cx.listener(move |this, _, _, cx| this.go(page, cx)),
+            )
+    })
+}
+
+/// How many of a page's switches are on, for the row that opens it.
+pub fn count_on(on: impl IntoIterator<Item = bool>) -> String {
+    match on.into_iter().filter(|on| *on).count() {
+        0 => "Off".to_owned(),
+        count => format!("{count} on"),
+    }
 }
 
 /// A row made with `build`: its words, its control, or what a click on it does.

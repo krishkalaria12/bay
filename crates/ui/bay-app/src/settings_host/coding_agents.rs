@@ -1,13 +1,13 @@
-//! Settings › Advanced › Coding agents (components/settings/panes/CodingAgents.tsx): the agents with their own access,
+//! Settings › Extensions & Apps › Coding agents: how one connects, the agents with their own access,
 //! where they reach, and the ones still waiting for an answer; the sheet that picks an agent's spaces.
 
 use crate::settings::SettingsWindow;
 use bay_runtime::cli::agents;
-use bay_settings::controls::{group, row, text_in};
+use bay_settings::controls::{group, row, section_header, text_in};
 use bay_settings::kit;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::ui::Checkbox;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
     div()
@@ -18,16 +18,27 @@ fn buttons(children: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// The group (CodingAgents): nothing when no agent has access or is waiting.
-pub(super) fn coding_agents(
+/// How many agents have access or are waiting, for the row that opens the page.
+pub(super) fn count(cx: &App) -> Option<String> {
+    let found = crate::cli::agents(cx);
+    let count = found.agents.len() + found.requests.len();
+    (count > 0).then(|| count.to_string())
+}
+
+/// The page: how an agent connects, then those with access or waiting for an answer.
+pub(super) fn pane(
     view: &SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
-) -> Option<AnyElement> {
+) -> Vec<AnyElement> {
     let found = crate::cli::agents(cx);
-    if found.agents.is_empty() && found.requests.is_empty() {
-        return None;
-    }
+    let mut out = vec![section_header(
+        roles,
+        "Connecting an agent",
+        Some(
+            "In a terminal: bay mcp install --agent claude-code (or codex, cursor, vscode). Bay asks the first time an agent connects, and lets it use only the spaces you allow, never private windows. “Let the bay command control Bay” has to be on.",
+        ),
+    )];
     let b = view.host.store(cx);
     let mut rows = Vec::new();
     for request in &found.requests {
@@ -86,7 +97,16 @@ pub(super) fn coding_agents(
             ])),
         ));
     }
-    Some(group(roles, rows))
+    if rows.is_empty() {
+        rows.push(row(
+            roles,
+            "No agents yet",
+            Some("One that asks to use Bay shows up here."),
+            None,
+        ));
+    }
+    out.push(group(roles, rows));
+    out
 }
 
 /// A checkbox with its label; a turned-off one doesn't change.

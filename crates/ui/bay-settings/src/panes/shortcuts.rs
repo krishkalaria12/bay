@@ -1,4 +1,4 @@
-//! Settings › Shortcuts (components/settings/panes/Shortcuts.tsx): the menu bar's actions by menu, each with its
+//! Settings › Search & Shortcuts › Keyboard shortcuts: the menu bar's actions by menu, each with its
 //! keys, searched and filtered; a click records new keys, which the menu bar takes at once.
 
 use super::kit::{self, description, rich_row};
@@ -257,7 +257,7 @@ fn action_row(
         .into_any_element()
 }
 
-/// Settings › Shortcuts (ShortcutsPane).
+/// Keyboard shortcuts, by menu.
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,

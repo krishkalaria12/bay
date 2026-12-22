@@ -1,4 +1,4 @@
-//! Settings › General's Updates and Spelling sections. Updates use the Swift AppUpdater.
+//! Settings › General's Updates section and spelling row. Updates use the Swift AppUpdater.
 //! Spelling is Chromium's checker in every space's engine profile.
 
 use super::kit;
@@ -132,7 +132,7 @@ pub(super) fn spelling(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
-) -> Vec<AnyElement> {
+) -> Option<AnyElement> {
     if !view.pane_state.asked_spelling {
         view.pane_state.asked_spelling = true;
         let first = profiles(view, cx).into_iter().next().unwrap_or_default();
@@ -159,9 +159,7 @@ pub(super) fn spelling(
         })
         .detach();
     }
-    let Some(on) = view.pane_state.spell_check else {
-        return Vec::new();
-    };
+    let on = view.pane_state.spell_check?;
     let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
         view.pane_state.spell_check = Some(!on);
         for profile in profiles(view, cx) {
@@ -175,23 +173,17 @@ pub(super) fn spelling(
         }
         cx.notify();
     });
-    vec![
-        section_header(roles, "Spelling", None),
-        group(
-            roles,
-            vec![switch_row(
-                roles,
-                "setting-spellCheck",
-                Setting::SpellCheck,
-                Some(if cfg!(target_os = "macos") {
-                    "Uses the languages in System Settings › Keyboard › Text Input."
-                } else {
-                    "Uses the languages in your system settings."
-                }),
-                on,
-                true,
-                click,
-            )],
-        ),
-    ]
+    Some(switch_row(
+        roles,
+        "setting-spellCheck",
+        Setting::SpellCheck,
+        Some(if cfg!(target_os = "macos") {
+            "Uses the languages in System Settings › Keyboard › Text Input."
+        } else {
+            "Uses the languages in your system settings."
+        }),
+        on,
+        true,
+        click,
+    ))
 }

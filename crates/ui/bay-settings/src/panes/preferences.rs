@@ -24,7 +24,8 @@ pub struct Review {
 const INVALID: &str = "Choose a valid Bay preferences file up to 64 KB.";
 const STALE: &str = "Settings changed. Open the file again to review.";
 
-pub(super) fn section(
+/// General's row that moves settings in and out of a file.
+pub(super) fn transfer_row(
     view: &SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
@@ -50,18 +51,15 @@ pub(super) fn section(
             cx.listener(|view, _, _, cx| start(view, false, cx)),
         ))
         .into_any_element();
-    group(
+    row(
         roles,
-        vec![row(
-            roles,
-            Setting::Preferences,
-            Some(
-                view.data.preference_status.unwrap_or(
-                    "Choose shortcuts, appearance, search, privacy and blocking settings.",
-                ),
-            ),
-            Some(actions),
-        )],
+        Setting::Preferences,
+        Some(
+            view.data
+                .preference_status
+                .unwrap_or("Choose shortcuts, appearance, search, privacy and blocking settings."),
+        ),
+        Some(actions),
     )
 }
 

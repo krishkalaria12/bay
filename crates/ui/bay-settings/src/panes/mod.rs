@@ -1,8 +1,9 @@
-//! The settings' panes (components/settings/panes), one file each: a list of sections over grouped rows.
+//! What Settings' sections and pages show: headings over grouped rows.
 
 mod advanced;
 mod app_icon;
 mod appearance;
+mod apps;
 mod autofill;
 mod calendar;
 pub mod data;
@@ -23,6 +24,7 @@ mod shortcuts;
 mod spaces;
 mod tabs;
 
+use bay_runtime::settings_nav::Page;
 use bay_theme::design::{Roles, corner, space};
 use bay_widgets::color;
 use bay_widgets::ui::{Notice, RadioCard, ink, letter_tile};
@@ -57,10 +59,16 @@ pub fn pane(
     }
     match view.nav.pane.as_str() {
         "general" => general::general(view, roles, cx),
-        "tabs" => tabs::tabs(view, roles, cx),
-        "search" => search::search(view, roles, cx),
+        "askBefore" => general::ask_before(view, roles, cx),
         "appearance" => appearance::appearance(view, roles, cx),
-        "advanced" => advanced::advanced(view, roles, cx),
+        "tabs" => tabs::tabs(view, roles, cx),
+        "previews" => tabs::previews(view, roles, cx),
+        "links" => links::pane(view, roles, cx),
+        "cleanUp" => tabs::clean_up(view, roles, cx),
+        "search" => search::search(view, roles, cx),
+        "searchEngine" => search::engines(view, roles, cx),
+        "siteShortcuts" => search::site_shortcuts(view, roles, cx),
+        "shortcuts" => shortcuts::pane(view, roles, cx),
         "spaces" => match view.nav.space_id.clone() {
             Some(space) => spaces::space_details(view, &space, roles, cx),
             None => spaces::spaces(view, roles, cx),
@@ -68,14 +76,18 @@ pub fn pane(
         "privacy" => privacy::pane(view, roles, cx),
         "passwords" => passwords::pane(view, roles, cx),
         "autofill" => autofill::pane(view, roles, cx),
+        "filters" => privacy::filters(view, roles, cx),
+        "sitePermissions" => privacy::sites(view, roles, cx),
+        "appLinks" => privacy::app_links(view, roles, cx),
+        "apps" => apps::pane(view, roles, cx),
         "extensions" => extensions::pane(view, roles, cx),
-        "engines" => engines::pane(view, roles, cx),
-        "shortcuts" => shortcuts::pane(view, roles, cx),
-        "links" => links::pane(view, roles, cx),
         "calendar" => calendar::pane(view, roles, cx),
+        "advanced" => advanced::advanced(view, roles, cx),
+        "siteRules" => engines::site_rules(view, roles, cx),
+        "streaming" => engines::streaming(view, roles, cx),
         other => {
-            let item = bay_runtime::settings_nav::item_of(other);
-            vec![missing(item.icon, item.title, roles)]
+            let page = Page::of(other);
+            vec![missing(page.look().icon, page.title, roles)]
         }
     }
 }

@@ -9,7 +9,7 @@ mod note;
 mod panes;
 mod search;
 
-use bay_runtime::settings_nav::{Nav, Setting, item_of};
+use bay_runtime::settings_nav::{Found, Nav, Page, SECTIONS, Setting, moved};
 use bay_runtime::settings_panes::awake_sites;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
@@ -40,6 +40,8 @@ pub struct SettingsWindow {
     _observing: gpui::Subscription,
     pub host: Host,
     focus: gpui::FocusHandle,
+    /// The page under the toolbar, focused when the control that opened it is gone: Tab then reaches its first one.
+    page_focus: gpui::FocusHandle,
     modal_focus: gpui::FocusHandle,
     modal_active: bool,
     background_focus: Option<gpui::FocusHandle>,
@@ -102,7 +104,8 @@ pub fn window(cx: &App) -> Option<WindowHandle<SettingsWindow>> {
     cx.try_global::<Registry>().and_then(|r| r.window)
 }
 
-/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+/// Opens Settings at a section or page (and a space's, for Spaces, Passwords and Addresses and cards), or brings it
+/// forward. A former pane's name leads to where its settings are now.
 pub fn open(host: &Host, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
     open_then(host, pane, space_id, cx, |_, _, _| {});
 }
@@ -121,9 +124,7 @@ pub fn open_then(
         && handle
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
-                    view.nav.go(pane, space_id);
-                    view.pane_state.recording = None;
-                    view.forget_mark();
+                    view.arrive(pane, space_id, cx);
                 }
                 window.activate_window();
                 cx.notify();
@@ -175,7 +176,7 @@ pub fn open_then(
             cx.new(|cx| {
                 let mut view = SettingsWindow::new(host_for_view, window, cx);
                 if let Some(pane) = pane.as_deref() {
-                    view.nav.go(pane, space_id.as_deref());
+                    view.arrive(pane, space_id.as_deref(), cx);
                 }
                 view
             })
@@ -268,8 +269,8 @@ pub fn dev(request: &serde_json::Value, host: &Host, cx: &mut App) {
     }
     let setting = request["setting"].as_str().and_then(Setting::from_id);
     if let Some(setting) = setting {
-        open_then(host, Some(setting.pane()), None, cx, move |view, _, cx| {
-            view.go_setting(setting, cx)
+        open_then(host, None, None, cx, move |view, _, cx| {
+            view.go_found(Found::Setting(setting), cx)
         });
     }
 }
@@ -352,6 +353,12 @@ impl SettingsWindow {
             |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
         )
         .detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !this.modal_active {
+                window.focus(&this.page_focus, cx);
+            }
+        })
+        .detach();
         use bay_host::HostExt;
         let observing = host.observe_in(window, cx, |_, _, cx| cx.notify());
         let host_for_close = host.clone();
@@ -371,6 +378,7 @@ impl SettingsWindow {
             _closed: closed,
             _observing: observing,
             host,
+            page_focus: cx.focus_handle().tab_stop(false),
             modal_focus: cx.focus_handle().tab_stop(false),
             modal_active: false,
             background_focus: Some(focus.clone()),
@@ -755,8 +763,21 @@ impl SettingsWindow {
         ))
     }
 
-    pub(crate) fn go(&mut self, pane: &str, cx: &mut Context<Self>) {
-        // Passwords and Autofill keep the space they were opened for.
+    /// Where a link from outside Settings leads.
+    fn arrive(&mut self, pane: &str, space: Option<&str>, cx: &mut Context<Self>) {
+        match moved(pane).map(Found::Setting) {
+            Some(found) if self.offers(found, cx) => self.go_found(found, cx),
+            _ => {
+                self.nav.go(pane, space);
+                self.pane_state.recording = None;
+                self.forget_mark();
+            }
+        }
+    }
+
+    /// To a section, or a page one of its rows opens.
+    pub fn go(&mut self, pane: &str, cx: &mut Context<Self>) {
+        // Passwords and Addresses and cards keep the space they were opened for.
         let space = matches!(pane, "passwords" | "autofill")
             .then(|| self.nav.space_id.clone())
             .flatten();
@@ -806,37 +827,124 @@ impl SettingsWindow {
             )
             .child(match results {
                 Some(results) => list.child(results),
-                None => list.children(self.pane_list(&roles, cx)),
+                None => list.child(self.section_list(&roles, cx)),
             })
     }
 
-    /// Every pane, in its sections.
-    fn pane_list(&self, roles: &Roles, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        bay_runtime::settings_nav::SECTIONS
-            .iter()
-            .enumerate()
-            .map(|(index, panes)| {
-                div()
-                    .when(index > 0, |d| d.mt(px(space::GROUP)))
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::HAIR))
-                    .children(
-                        panes
-                            .iter()
-                            .filter(|pane| bay_platform::capabilities::settings_pane(pane.id))
-                            .map(|pane| {
-                                let id = pane.id;
-                                ui::MenuRow::new(id, pane.title, roles)
-                                    .role(gpui::Role::Button)
-                                    .lead(pane_tile(pane))
-                                    .selected(id == self.nav.pane)
-                                    .on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect()
+    /// The sections, the shown page's selected.
+    fn section_list(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let shown = self.nav.page().section().id;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::HAIR))
+            .children(SECTIONS.map(|section| {
+                let id = section.id;
+                ui::MenuRow::new(id, section.title, roles)
+                    .role(gpui::Role::Button)
+                    .lead(section_tile(section))
+                    .selected(id == shown)
+                    .on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// Where the window is, under the toolbar's height: the page's title, after the way back up to what it opened from.
+    fn trail(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::Div {
+        let page = self.nav.page();
+        let store = self.host.store(cx);
+        let space = self
+            .nav
+            .space_id
+            .as_ref()
+            .filter(|_| page.id == "spaces")
+            .and_then(|space| store.spaces.get(space))
+            .map(|space| space.name.clone());
+        let mut above = Vec::new();
+        if !page.is_section() {
+            above.push(page.section());
+        }
+        let detail = space.or_else(|| self.data.extension_name(page.id));
+        if detail.is_some() {
+            above.push(page);
+        }
+        let title = detail.unwrap_or_else(|| page.title.to_owned());
+        // A name's button has this much each side of it, so the first starts where a section's title does and every
+        // mark sits midway between two names.
+        let room = px(ui::ButtonSize::Small.padding());
+        let deep = !above.is_empty();
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .when(deep, |d| d.ml(-room))
+            .children(above.into_iter().flat_map(|up| {
+                let to = ui::Button::new(
+                    gpui::SharedString::from(format!("settings-up-{}", up.id)),
+                    up.title,
+                    roles,
+                )
+                .kind(ui::ButtonKind::Plain)
+                .size(ui::ButtonSize::Small)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.data.extension = None;
+                    this.go(up.id, cx);
+                }));
+                let mark = Icon::new("chevron.right")
+                    .size(TextRole::Badge.size())
+                    .weight(600)
+                    .color(ink(roles.text_faint));
+                [
+                    div().flex_none().child(to).into_any_element(),
+                    div().flex_none().child(mark).into_any_element(),
+                ]
+            }))
+            .child(
+                ui::text(TextRole::PanelTitle, roles.text, title)
+                    .when(deep, |d| d.ml(room))
+                    .min_w_0()
+                    .truncate(),
+            )
+    }
+
+    fn can_turn_back(&self) -> bool {
+        self.data.extension_name(&self.nav.pane).is_some() || self.nav.can_go_back()
+    }
+
+    /// Back to the page before, or from an extension's details to the list they opened from.
+    fn turn_back(&mut self, cx: &mut Context<Self>) {
+        if self.data.extension_name(&self.nav.pane).is_some() {
+            self.data.extension = None;
+        } else {
+            self.nav.go_back();
+        }
+        self.forget_mark();
+        cx.notify();
+    }
+
+    fn turn_forward(&mut self, cx: &mut Context<Self>) {
+        self.nav.go_forward();
+        self.forget_mark();
+        cx.notify();
+    }
+
+    /// The browser's own keys for Back and Forward turn Settings' pages. True when it's one of them.
+    fn turn_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        let modifiers = keystroke.modifiers;
+        let (held, back, forward) = if cfg!(target_os = "macos") {
+            (gpui::Modifiers::command(), "[", "]")
+        } else {
+            (gpui::Modifiers::alt(), "left", "right")
+        };
+        if modifiers != held {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            key if key == back => self.turn_back(cx),
+            key if key == forward => self.turn_forward(cx),
+            _ => return false,
+        }
+        true
     }
 
     fn back_forward(&self, roles: &Roles, cx: &mut Context<Self>) -> impl IntoElement {
@@ -846,21 +954,13 @@ impl SettingsWindow {
             .gap(px(space::HAIR))
             .child(
                 IconButton::new("settings-back", "chevron.left", "Back", roles)
-                    .disabled(!self.nav.can_go_back())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.go_back();
-                        this.forget_mark();
-                        cx.notify();
-                    })),
+                    .disabled(!self.can_turn_back())
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_back(cx))),
             )
             .child(
                 IconButton::new("settings-forward", "chevron.right", "Forward", roles)
                     .disabled(!self.nav.can_go_forward())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.go_forward();
-                        this.forget_mark();
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_forward(cx))),
             )
     }
 }
@@ -908,16 +1008,6 @@ impl Render for SettingsWindow {
         let theme = self.theme(window, cx);
         let roles = theme.roles(Ground::Page);
         ui::style_field(self.search.field(), &roles, cx);
-        let title = {
-            let b = self.host.store(cx);
-            match (&self.nav.space_id, self.nav.pane.as_str()) {
-                (Some(space), "spaces") => b
-                    .spaces
-                    .get(space)
-                    .map_or_else(|| "Spaces".to_owned(), |s| s.name.clone()),
-                (_, pane) => item_of(pane).title.to_owned(),
-            }
-        };
         let query = self
             .pane_state
             .shortcut_query
@@ -1024,6 +1114,8 @@ impl Render for SettingsWindow {
                         window.focus_next(cx);
                     }
                     cx.stop_propagation();
+                } else if !this.modal_active && this.turn_key(&e.keystroke, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
@@ -1059,16 +1151,13 @@ impl Render for SettingsWindow {
                                 bay_platform::caption::on_titlebar_right_click,
                             )
                             .child(self.back_forward(&roles, cx))
-                            .child(
-                                ui::text(TextRole::PanelTitle, roles.text, title)
-                                    .min_w_0()
-                                    .truncate(),
-                            ),
+                            .child(self.trail(&roles, cx)),
                     )
                     .children(needed.map(|needed| in_column(vec![needed]).pb(px(space::SMALL))))
                     .child(
                         position
                             .measured("settings-pane", controls::row_tops)
+                            .track_focus(&self.page_focus)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -1101,17 +1190,18 @@ fn in_column(content: Vec<gpui::AnyElement>) -> gpui::Div {
         .children(content)
 }
 
-/// A pane's symbol in white on its colour, as the sidebar lists it.
-fn pane_tile(item: &bay_runtime::settings_nav::PaneItem) -> gpui::Div {
+/// A section's symbol in white on its colour, as the sidebar lists it and a search leads its pages.
+fn section_tile(page: Page) -> gpui::Div {
+    let look = page.look();
     div()
         .size(px(20.))
         .rounded(px(corner::SMALL))
-        .bg(color(item.color))
+        .bg(color(look.color))
         .flex()
         .items_center()
         .justify_center()
         .child(
-            Icon::new(item.icon)
+            Icon::new(look.icon)
                 .size(11.)
                 .weight(600)
                 .color(gpui::white().into()),
