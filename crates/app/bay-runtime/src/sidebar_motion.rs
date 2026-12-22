@@ -9,6 +9,38 @@ const MAX_WIDTH: f64 = 400.;
 const BAND: f64 = 36.;
 const BAND_SCALE: f64 = 90.;
 
+/// Geometry shared by the sidebar and the window controls in its header.
+/// The inset is measured from the docked edge and goes negative as it slides out.
+#[derive(Clone, Copy, Debug)]
+pub struct SidebarFrame {
+    pub inset: f32,
+    pub opacity: f32,
+}
+
+impl SidebarFrame {
+    pub fn dock(progress: f32, width: f32, gutter: f32) -> Self {
+        Self {
+            inset: -(1. - progress) * (width - gutter),
+            opacity: (progress / 0.6).clamp(0., 1.),
+        }
+    }
+
+    pub fn peek(progress: f32, width: f32) -> Self {
+        Self {
+            inset: 6. - (1. - progress) * (width + 12.),
+            opacity: progress,
+        }
+    }
+
+    pub fn left(self, right: bool, viewport: f32, width: f32) -> f32 {
+        if right {
+            viewport - self.inset - width
+        } else {
+            self.inset
+        }
+    }
+}
+
 /// A reversible timing run. Retargeting starts at the currently displayed value.
 #[derive(Clone, Copy, Debug)]
 pub struct Slide {
@@ -121,5 +153,41 @@ impl Resize {
 
     pub fn moving(&self, now: f64) -> bool {
         self.from != self.target && now < self.start + RESIZE_SECONDS
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn closing_and_reversing_keep_the_header_on_the_sliding_edge() {
+        let mut slide = Slide::new(1.);
+        slide.set_target(0., 0., false);
+        let halfway = slide.value(0.09);
+        slide.set_target(1., 0.09, false);
+        assert_eq!(slide.value(0.09), halfway);
+        for progress in [1., halfway as f32, 0.] {
+            let dock = SidebarFrame::dock(progress, 250., 7.);
+            let peek = SidebarFrame::peek(progress, 250.);
+            for frame in [dock, peek] {
+                assert_eq!(frame.left(false, 1000., 250.), frame.inset);
+                assert_eq!(frame.left(true, 1000., 250.), 750. - frame.inset);
+                assert_eq!(frame.opacity == 0., progress == 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_peek_frame_and_reduced_motion_hide_the_controls_immediately() {
+        for reduced in [false, true] {
+            let mut slide = Slide::new(1.);
+            slide.set_target(0., 0., reduced);
+            let end = if reduced { 0. } else { SLIDE_SECONDS };
+            let frame = SidebarFrame::peek(slide.value(end) as f32, 250.);
+            assert!(!slide.moving(end));
+            assert_eq!(frame.opacity, 0.);
+            assert!(frame.left(true, 1000., 250.) >= 1000.);
+        }
     }
 }

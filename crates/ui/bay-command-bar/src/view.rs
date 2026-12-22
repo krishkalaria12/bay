@@ -1,32 +1,29 @@
 //! The palette's pieces (commandBar/CommandBarSurface.tsx, CommandBarContent.tsx, Keycaps.tsx, ScopeChip.tsx,
-//! CalculationAnswer.tsx): its surface, keycaps, the footer's buttons, a result row's parts and a site's icon.
+//! CalculationAnswer.tsx): its surface, keycaps, a result row's parts and a site's icon.
 
 use bay_runtime::bar_actions::keycap_tokens;
 use bay_runtime::command_bar::presentation::highlights;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, BoxShadow, Div, FontWeight, ImageSource, IntoElement, ParentElement,
-    RenderOnce, Rgba, SharedString, Styled, Window, div, hsla, img, liquid_glass, point,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, FontWeight, ImageSource, IntoElement, ParentElement, RenderOnce,
+    Rgba, SharedString, Styled, Window, div, hsla, img, liquid_glass, point, px,
 };
 
 /// The palette's surface (PaletteSurface): Liquid Glass in a glass window, else the theme's panel; a hairline edge and
-/// a soft shadow either way. A raised one (a menu over the palette) casts a tighter shadow.
+/// a soft shadow either way.
 #[derive(IntoElement)]
 pub struct PaletteSurface {
     theme: Theme,
     radius: f32,
-    raised: bool,
     children: Vec<AnyElement>,
 }
 
 impl PaletteSurface {
-    pub fn new(theme: &Theme, radius: f32, raised: bool) -> Self {
+    pub fn new(theme: &Theme, radius: f32) -> Self {
         Self {
             theme: theme.clone(),
             radius,
-            raised,
             children: Vec::new(),
         }
     }
@@ -54,8 +51,8 @@ impl RenderOnce for PaletteSurface {
                     _ => 0.20,
                 },
             ),
-            offset: point(px(0.), px(if self.raised { 8. } else { 16. })),
-            blur_radius: px(if self.raised { 22. } else { 36. }),
+            offset: point(px(0.), px(16.)),
+            blur_radius: px(36.),
             spread_radius: px(0.),
             inset: false,
         }];
@@ -81,14 +78,7 @@ impl RenderOnce for PaletteSurface {
             .pointer_events_none();
         let mac_glass = cfg!(target_os = "macos") && t.glass;
         if glass {
-            let tint = match (t.dark, self.raised) {
-                // The raised menu sits over labels and shortcuts. Keep them from
-                // showing through its own text when both surfaces use glass.
-                (true, true) => "#353238F2",
-                (false, true) => "#F5F4F5F2",
-                (true, false) => "#1E1C24B0",
-                (false, false) => "#F5F4F5B0",
-            };
+            let tint = if t.dark { "#1E1C24B0" } else { "#F5F4F5B0" };
             return liquid_glass()
                 .tint(color(tint))
                 .corner_radius(radius)
@@ -146,59 +136,6 @@ pub fn keycaps(theme: &Theme, hint: &str, tint: Option<Rgba>) -> AnyElement {
                 .child(SharedString::from(key.to_string()))
         }))
         .into_any_element()
-}
-
-/// A footer button (FooterButton): a label and its keycaps, or the round Bay menu button with its icon.
-pub fn footer_button(
-    id: &'static str,
-    theme: &Theme,
-    label: &str,
-    icon: Option<&str>,
-    hint: Option<&str>,
-) -> gpui::Stateful<Div> {
-    let round = icon.is_some();
-    let hover = color(&theme.row_hover);
-    div()
-        .id(id)
-        .h(px(28.))
-        .flex_none()
-        .when(round, |d| {
-            d.w(px(28.))
-                .bg(color(if theme.dark { "#FFFFFF0C" } else { "#00000006" }))
-                .border(px(0.5))
-                .border_color(color(if theme.dark { "#FFFFFF16" } else { "#00000010" }))
-        })
-        .when(!round, |d| d.px(px(10.)))
-        .rounded(px(14.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(7.))
-        .hover(move |s| s.bg(hover))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(label.to_owned()))
-        .map(|d| match icon {
-            Some(icon) => d.child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new(icon)
-                            .size(13.)
-                            .color(color(&theme.text_secondary)),
-                    ),
-            ),
-            None => d.child(
-                div()
-                    .whitespace_nowrap()
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_primary))
-                    .child(SharedString::from(label.to_owned())),
-            ),
-        })
-        .children(hint.map(|hint| keycaps(theme, hint, None)))
 }
 
 /// A section's title over its rows ("Open Tabs", "Recent", "Frequent").

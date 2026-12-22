@@ -7,9 +7,16 @@ impl BrowserWindow {
     pub(super) fn drag_events(&self, cx: &mut Context<Self>) -> AnyElement {
         let moving = cx.entity().downgrade();
         let released = moving.clone();
+        let scrolling = moving.clone();
         gpui::canvas(
             |_, _, _| {},
             move |_, _, window, _| {
+                let scrolling = scrolling.clone();
+                window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = scrolling.update(cx, |view, cx| view.continue_swipe(event, cx));
+                    }
+                });
                 let moving = moving.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {

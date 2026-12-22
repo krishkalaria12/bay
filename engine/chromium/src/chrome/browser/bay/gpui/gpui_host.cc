@@ -13,6 +13,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr_exclusion.h"
 #include "base/path_service.h"
+#include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
@@ -523,7 +524,7 @@ void Host::StartApp() {
   auto launch_windows = std::move(launch_windows_);
   for (const auto& window : launch_windows)
     if (window)
-      HoldShow(window.get(), true);
+      HoldShow(window.get(), true, /*launch=*/true);
 }
 void Host::Stop() {
   if (stopping_)
@@ -756,7 +757,8 @@ std::string Host::OfferPage(base::WeakPtr<content::WebContents> contents,
                             const std::string& source_key,
                             const std::string& disposition,
                             const std::string& source_offer,
-                            const std::string& source_window) {
+                            const std::string& source_window,
+                            bool launch) {
   if (!app_ || stopping_ || !contents ||
       TabBroker::Get().HasPageKey(contents.get()))
     return {};
@@ -777,6 +779,7 @@ std::string Host::OfferPage(base::WeakPtr<content::WebContents> contents,
   payload.Set("sourceOffer", source_offer);
   payload.Set("sourceWindow", source_window);
   payload.Set("disposition", disposition);
+  payload.Set("launch", launch);
   if (disposition == "popup") {
     auto* browser = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
         contents.get());
@@ -812,14 +815,20 @@ std::string Host::OfferPage(base::WeakPtr<content::WebContents> contents,
   app_->app_event(app_->context, &event);
   return offer.adopt_id;
 }
-bool Host::HoldShow(BrowserWindowInterface* browser, bool focus) {
+bool Host::HoldShow(BrowserWindowInterface* browser,
+                    bool focus,
+                    bool launch) {
   if (!WindowRegistry::Get().IdFor(browser).empty())
     return true;
+  // Chrome opens its startup window before the main loop runs; a relaunch's
+  // comes from a task.
+  launch = launch || !base::RunLoop::IsRunningOnCurrentThread();
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(
           [](base::WeakPtr<Host> self,
-             base::WeakPtr<BrowserWindowInterface> browser, bool focus) {
+             base::WeakPtr<BrowserWindowInterface> browser, bool focus,
+             bool launch) {
             if (!self || !browser || self->stopping_)
               return;
             if (!self->app_) {
@@ -861,12 +870,12 @@ bool Host::HoldShow(BrowserWindowInterface* browser, bool focus) {
               auto offer = self->OfferPage(
                   page, "",
                   focus && page.get() == active ? "window" : "background",
-                  first_offer);
+                  first_offer, "", launch);
               if (first_offer.empty())
                 first_offer = std::move(offer);
             }
           },
-          GetWeakPtr(), browser->GetWeakPtr(), focus));
+          GetWeakPtr(), browser->GetWeakPtr(), focus, launch));
   return true;
 }
 void Host::PostTask(nncore_gpui_task_fn task, void* context) {

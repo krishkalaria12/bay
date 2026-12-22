@@ -1420,6 +1420,12 @@ void TabBridge::EnsurePopupsObserved() {
   }
 }
 
+// The popup helper belongs to the tab's features, which go before its WebContents does.
+void TabBridge::OnUrlListManagerDestroying(blocked_content::UrlListManager* manager) {
+  manager->RemoveObserver(this);
+  popups_ = nullptr;
+}
+
 void TabBridge::BlockedUrlAdded(int32_t popup_id, const GURL& url) {
   // JS BlockedPopup: {id, url, origin} (the page's origin, which "always allow" applies to).
   // On the next turn: Chrome is still adding it (the host may open it at once).

@@ -18,12 +18,7 @@ pub fn paged(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    // Toward the Library, before the first space, the whole sidebar is the page that moves (library_slide.rs).
-    let offset = if view.motion.pager.lead_reveal() > 0. {
-        0.
-    } else {
-        view.motion.pager_offset()
-    };
+    let offset = view.motion.pager_offset();
     if offset.abs() < 0.001 {
         return list;
     }
@@ -98,6 +93,8 @@ fn neighbour_rows(
             let next = rows.get(i + 1).map_or(r.y + r.height, |n| n.y);
             div()
                 .flex_none()
+                // Match the active list's top spacer when a space slides in or out.
+                .when(i == 0, |row| row.mt(px(r.y as f32)))
                 .h(px((next - r.y) as f32))
                 .child(ctx.row(r, window, cx))
                 .into_any_element()

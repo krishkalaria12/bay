@@ -32,6 +32,9 @@ class NNMainDelegate : public ChromeMainDelegate {
   std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override;
 #endif
   void PreSandboxStartup() override;
+#if BUILDFLAG(IS_WIN)
+  void SandboxInitialized(InvokedIn invoked_in) override;
+#endif
   void CreateThreadPool(std::string_view name) override;
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;

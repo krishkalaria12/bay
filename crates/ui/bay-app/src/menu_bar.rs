@@ -137,9 +137,23 @@ impl Dynamic {
 
 impl Dynamic {
     fn same_except_history(&self, other: &Self) -> bool {
-        self.small == other.small
-            && self.spaces == other.spaces
+        self.same_structure(other)
             && (Rc::ptr_eq(&self.bookmarks, &other.bookmarks) || self.bookmarks == other.bookmarks)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn same_except_bookmarks(&self, other: &Self) -> bool {
+        self.closed == other.closed
+            && self.closed_groups == other.closed_groups
+            && self.same_structure(other)
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        self.small == other.small
+            // The selection checkmarks are command states. Reinstalling the
+            // native menu on each swipe delays the first settling frame.
+            && self.spaces.iter().map(|(id, name, _)| (id, name))
+                .eq(other.spaces.iter().map(|(id, name, _)| (id, name)))
             && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
             && self.windows.len() == other.windows.len()
@@ -352,10 +366,16 @@ impl BarState {
                         self.ids = command_ids(&items);
                         self.states.clear();
                         let items = with_shortcuts(items, &dynamic.shortcuts);
-                        let sender = (*sender).clone();
-                        set_menu_bar(&items, move |id| {
-                            let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
-                        });
+                        let bookmarks_only = self
+                            .built
+                            .as_ref()
+                            .is_some_and(|old| old.same_except_bookmarks(&dynamic));
+                        if !bookmarks_only || !replace_bookmark_menus(&items) {
+                            let sender = (*sender).clone();
+                            set_menu_bar(&items, move |id| {
+                                let _ = sender.unbounded_send(Inbound::Menu(id.to_owned()));
+                            });
+                        }
                     }
                 }
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -405,6 +425,20 @@ impl BarState {
             self.states = states;
         }
     }
+}
+
+/// Each space has its own bookmark roots, even when empty. Refresh both
+/// the folder destinations under Tabs and the Bookmarks tree, keeping the
+/// native application, Services, Window and Help menus installed.
+#[cfg(target_os = "macos")]
+fn replace_bookmark_menus(items: &[MenuItem]) -> bool {
+    ["Tabs", "Bookmarks"].into_iter().all(|title| {
+        items
+            .iter()
+            .find(|item| item.title == title)
+            .and_then(|item| item.children.as_deref())
+            .is_some_and(|children| bay_widgets::replace_submenu(title, children))
+    })
 }
 
 /// Every command id the bar holds, sorted, for crate::commands::states.
@@ -1341,6 +1375,49 @@ mod tests {
                 None => out.push(item),
             }
         }
+    }
+
+    #[test]
+    fn menu_shape_ignores_selection_but_tracks_space_names_and_order() {
+        let mut a = Dynamic::default();
+        a.spaces.push(("one".into(), "Home".into(), true));
+        a.spaces.push(("two".into(), "Work".into(), false));
+        let mut b = a.clone();
+        b.spaces[0].2 = false;
+        b.spaces[1].2 = true;
+        assert_eq!(a, b);
+        b.spaces.swap(0, 1);
+        assert_ne!(a, b);
+        b.spaces.swap(0, 1);
+        b.spaces[0].1 = "Personal".into();
+        assert_ne!(a, b);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn space_checkmarks_move_in_both_menus() {
+        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let window = b.create_window(Default::default());
+        let home = b.windows[&window].space_id.clone();
+        let work = b.create_space("Work", None, None, None, None);
+        let facts = commands::AppFacts {
+            back_to_new_tab: &|_| false,
+            on_top: &|_| false,
+            app_dark: false,
+        };
+        let ids = ["switchSpace", "moveTabToSpace"]
+            .into_iter()
+            .flat_map(|command| [format!("{command}|{home}"), format!("{command}|{work}")])
+            .collect::<Vec<_>>();
+        let checks = |b: &Browser| {
+            commands::states(b, &facts, &ids)
+                .iter()
+                .map(|state| state.checked)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(checks(&b), [Some(true), Some(false)].repeat(2));
+        b.switch_space(&window, &work);
+        assert_eq!(checks(&b), [Some(false), Some(true)].repeat(2));
     }
 
     #[test]

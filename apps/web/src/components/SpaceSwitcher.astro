@@ -1,0 +1,418 @@
+---
+import { Image } from "astro:assets";
+import IndexPill from "./IndexPill.astro";
+import Rise from "./Rise.astro";
+import spaceStudio from "../assets/shots/bay-spaces-studio.webp";
+import spaceHome from "../assets/shots/bay-spaces-home.webp";
+import spaceLisbon from "../assets/shots/bay-spaces-lisbon.webp";
+
+// `tint` is each screenshot's dominant color (sharp's stats().dominant); the page leans toward it while the Space
+// is showing, by `mix`.
+const spaces = [
+  {
+    id: "studio",
+    name: "Studio",
+    phrase: "your work.",
+    tag: "Work",
+    headline: "Your work, signed in as work.",
+    body: "Pinned tabs and folders sit at the top, today’s tabs below. Each Space keeps its own logins, so work accounts never meet personal ones.",
+    src: spaceStudio,
+    alt: "Bay in a lavender Studio space: favorites, a Launch folder of pinned tabs, and a restaurant's booking page open",
+    tint: "rgb(206 186 236)",
+    mix: "24%",
+    dot: "#9a7cf0",
+  },
+  {
+    id: "home",
+    name: "Home",
+    phrase: "your evenings.",
+    tag: "Personal",
+    headline: "Evenings, with the work tabs out of sight.",
+    body: "Every Space has its own colours and icon. Swipe two fingers across the sidebar and you’re somewhere else.",
+    src: spaceHome,
+    alt: "Bay in a peach Home space with its own favorites, showing NASA's Astronomy Picture of the Day",
+    tint: "rgb(240 196 170)",
+    mix: "26%",
+    dot: "#ee8a6a",
+  },
+  {
+    id: "lisbon",
+    name: "Lisbon",
+    phrase: "a trip to Lisbon.",
+    tag: "A trip",
+    headline: "The whole trip, in one place.",
+    body: "Make a Space for a trip or a side project, and choose how long its tabs stay before they tidy themselves away.",
+    src: spaceLisbon,
+    alt: "Bay in a pale blue Lisbon space, with a four-day trip guide open",
+    tint: "rgb(176 208 236)",
+    mix: "26%",
+    dot: "#5fa6dc",
+  },
+] as const;
+---
+
+<section id="spaces" data-spaces class="scroll-mt-0" aria-labelledby="spaces-title">
+  <div data-spaces-track data-progress="pin" class="spaces-track">
+    <div class="spaces-stage">
+      <div class="bay-container w-full">
+        <div class="bay-grid items-center gap-y-12">
+          <div class="lg:col-span-5" data-reveal>
+            <IndexPill number="01" label="Spaces" />
+            <h2 id="spaces-title" class="spaces-title mt-7 text-ink">
+              <Rise text="A Space for" />
+              <span class="spaces-roller" aria-live="polite">
+                {
+                  spaces.map((s, i) => (
+                    <span data-space-phrase={i} class:list={["spaces-roller__line", i === 0 && "is-current"]} aria-hidden={i !== 0 ? "true" : undefined}>
+                      {s.phrase}
+                    </span>
+                  ))
+                }
+              </span>
+            </h2>
+
+            <div role="tablist" aria-label="Spaces" class="jelly mt-9" data-space-tabs>
+              <span class="jelly__thumb" aria-hidden="true"></span>
+              {
+                spaces.map((s, i) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`space-tab-${s.id}`}
+                    aria-controls={`space-panel-${s.id}`}
+                    aria-selected={i === 0 ? "true" : "false"}
+                    tabindex={i === 0 ? 0 : -1}
+                    data-space-tab={i}
+                    class="jelly__btn"
+                  >
+                    <span class="size-2 rounded-full" style={`background:${s.dot}`} aria-hidden="true"></span>
+                    {s.name}
+                  </button>
+                ))
+              }
+            </div>
+
+            <div class="spaces-panels mt-8">
+              {
+                spaces.map((s, i) => (
+                  <div
+                    id={`space-panel-${s.id}`}
+                    role="tabpanel"
+                    aria-labelledby={`space-tab-${s.id}`}
+                    data-space-panel={i}
+                    class:list={["spaces-panel", i === 0 && "is-current"]}
+                    tabindex="0"
+                  >
+                    <p class="eyebrow text-muted">
+                      0{i + 1} / 03 · {s.tag}
+                    </p>
+                    <p class="mt-4 max-w-[28ch] text-[20px] leading-[1.35] font-semibold tracking-[-0.02em] text-ink text-pretty">{s.headline}</p>
+                    <p class="mt-3 max-w-[40ch] text-[16px] leading-[1.6] text-muted text-pretty">{s.body}</p>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+
+          <div class="lg:col-span-7" data-reveal>
+            <div data-space-cards class="spaces-cards">
+              {
+                spaces.map((s, i) => (
+                  <div data-space-card={i} data-pos={["center", "right", "left"][i]} class="spaces-card">
+                    <Image
+                      src={s.src}
+                      alt={s.alt}
+                      widths={[640, 960, 1440, 1920]}
+                      sizes="(min-width: 1320px) 720px, (min-width: 1024px) 55vw, 92vw"
+                      class="block h-auto w-full select-none"
+                      loading="lazy"
+                      decoding="async"
+                      draggable="false"
+                    />
+                  </div>
+                ))
+              }
+            </div>
+            <div class="mt-7 flex justify-center gap-2" aria-hidden="true">
+              {spaces.map((s, i) => <span data-space-dot={i} class:list={["spaces-dot", i === 0 && "is-current"]} style={`--c:${s.dot}`} />)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <template data-space-tints>{JSON.stringify(spaces.map((s) => ({ tint: s.tint, mix: s.mix })))}</template>
+</section>
+
+<style is:global>
+  .spaces-track {
+    position: relative;
+  }
+
+  .spaces-stage {
+    display: flex;
+    align-items: center;
+    padding-block: 96px;
+  }
+
+  /* Desktop: a tall track with a sticky stage; scrolling through it moves through the Spaces. */
+  @media (min-width: 1024px) {
+    .spaces-track {
+      height: 300vh;
+    }
+
+    .spaces-stage {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      height: 100svh;
+      padding-block: 72px 32px;
+    }
+  }
+
+  .spaces-title {
+    font-family: var(--font-display);
+    font-size: clamp(3rem, 5vw, 5.25rem);
+    line-height: 0.84;
+    letter-spacing: -0.015em;
+    text-transform: lowercase;
+  }
+
+  .spaces-roller {
+    display: grid;
+    overflow: clip;
+    padding-block: 0.08em 0.16em;
+    margin-block: -0.08em -0.16em;
+  }
+
+  .spaces-roller__line {
+    grid-area: 1 / 1;
+    text-wrap: balance;
+    transform: translateY(115%);
+    transition: transform 900ms var(--ease-expo);
+  }
+
+  .spaces-roller__line.is-current {
+    transform: none;
+  }
+
+  .spaces-roller__line.is-past {
+    transform: translateY(-115%);
+  }
+
+  html.motion [data-spaces]:not(:has(.is-in)) .spaces-roller__line.is-current {
+    transform: translateY(115%);
+  }
+
+  .spaces-panels {
+    display: grid;
+  }
+
+  .spaces-panel {
+    grid-area: 1 / 1;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(10px);
+    transition:
+      opacity 400ms ease,
+      transform 600ms var(--ease-expo),
+      visibility 0s linear 400ms;
+  }
+
+  .spaces-panel.is-current {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition-delay: 120ms, 120ms, 0s;
+  }
+
+  /* A deck of real windows: the Space showing in front, the next one peeking out behind it, the last one gone. */
+  .spaces-cards {
+    position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    padding-top: 5%;
+    touch-action: pan-y;
+  }
+
+  .spaces-card {
+    grid-area: 1 / 1;
+    min-height: 0;
+    border-radius: clamp(10px, 1.4vw, 18px);
+    overflow: hidden;
+    box-shadow:
+      0 50px 90px -40px rgb(40 24 60 / 0.45),
+      0 0 0 1px rgb(27 24 20 / 0.06);
+    transform-origin: 50% 0%;
+    transition:
+      transform 950ms var(--ease-expo),
+      opacity 600ms ease,
+      filter 600ms ease;
+  }
+
+  .spaces-card[data-pos="center"] {
+    z-index: 3;
+    transform: none;
+  }
+
+  .spaces-card[data-pos="right"] {
+    z-index: 2;
+    transform: translateY(-6%) scale(0.92);
+    opacity: 0.7;
+    filter: saturate(0.85) brightness(0.97);
+    cursor: pointer;
+  }
+
+  .spaces-card[data-pos="left"] {
+    z-index: 1;
+    transform: translate3d(-6%, 4%, 0) scale(0.96) rotate(-2deg);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .spaces-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--color-hairline-strong);
+    transition:
+      width 520ms var(--ease-jelly),
+      background-color 300ms ease;
+  }
+
+  .spaces-dot.is-current {
+    width: 22px;
+    background: var(--c);
+  }
+</style>
+
+<script>
+  import { reducedMotion, scrollToTarget, track } from "../scripts/site-motion";
+
+  function initSpaces() {
+    const root = document.querySelector<HTMLElement>("[data-spaces]");
+    const track_ = root?.querySelector<HTMLElement>("[data-spaces-track]");
+    if (!root || !track_ || root.dataset.bound) return;
+    root.dataset.bound = "true";
+
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-space-tab]")];
+    const panels = [...root.querySelectorAll<HTMLElement>("[data-space-panel]")];
+    const phrases = [...root.querySelectorAll<HTMLElement>("[data-space-phrase]")];
+    const cards = [...root.querySelectorAll<HTMLElement>("[data-space-card]")];
+    const dots = [...root.querySelectorAll<HTMLElement>("[data-space-dot]")];
+    const cardsBox = root.querySelector<HTMLElement>("[data-space-cards]");
+    const tints = JSON.parse(root.querySelector("template[data-space-tints]")?.innerHTML ?? "[]") as Array<{ tint: string; mix: string }>;
+    const sheet = document.querySelector<HTMLElement>("[data-page-sheet]");
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const n = tabs.length;
+    let current = 0;
+    let tinted = false;
+
+    const paint = () => {
+      if (!sheet) return;
+      const t = tints[current];
+      if (tinted && t) sheet.style.setProperty("--sheet-bg", `color-mix(in oklab, ${t.tint} ${t.mix}, var(--color-paper))`);
+      else sheet.style.removeProperty("--sheet-bg");
+    };
+
+    const select = (i: number) => {
+      i = Math.max(0, Math.min(n - 1, i));
+      if (i === current) return;
+      current = i;
+      tabs.forEach((t, k) => {
+        t.setAttribute("aria-selected", String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      panels.forEach((p, k) => p.classList.toggle("is-current", k === i));
+      phrases.forEach((p, k) => {
+        p.classList.toggle("is-current", k === i);
+        p.classList.toggle("is-past", k < i);
+        if (k === i) p.removeAttribute("aria-hidden");
+        else p.setAttribute("aria-hidden", "true");
+      });
+      dots.forEach((d, k) => d.classList.toggle("is-current", k === i));
+      cards.forEach((c, k) => {
+        const d = (k - i + n) % n;
+        c.dataset.pos = d === 0 ? "center" : d === 1 ? "right" : "left";
+      });
+      paint();
+    };
+
+    // Desktop: where you are in the tall track picks the Space.
+    const onProgress = (e: Event) => {
+      if (!desktop.matches) return;
+      const p = (e as CustomEvent<number>).detail;
+      select(Math.min(n - 1, Math.floor(p * n * 0.999)));
+    };
+    track_.addEventListener("progress", onProgress);
+
+    // Go to a Space: on desktop by scrolling to its stretch of the track, elsewhere directly.
+    const go = (i: number) => {
+      i = Math.max(0, Math.min(n - 1, i));
+      if (i !== current) track("space_switch");
+      if (!desktop.matches) {
+        select(i);
+        return;
+      }
+      const top = track_.getBoundingClientRect().top + window.scrollY;
+      const travel = track_.offsetHeight - window.innerHeight;
+      scrollToTarget(top + travel * ((i + 0.5) / n), 0, reducedMotion());
+    };
+
+    tabs.forEach((t, i) => t.addEventListener("click", () => go(i)));
+    root.querySelector("[data-space-tabs]")?.addEventListener("keydown", (e) => {
+      const k = (e as KeyboardEvent).key;
+      if (k !== "ArrowRight" && k !== "ArrowLeft") return;
+      e.preventDefault();
+      const next = current + (k === "ArrowRight" ? 1 : -1);
+      go(next);
+      tabs[Math.max(0, Math.min(n - 1, next))]?.focus();
+    });
+    cards.forEach((c, i) => c.addEventListener("click", () => go(i)));
+
+    // A sideways trackpad swipe moves one Space, as it does in Bay's sidebar.
+    let swipe = 0;
+    let cooldown = 0;
+    root.addEventListener(
+      "wheel",
+      (e) => {
+        if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+        swipe += e.deltaX;
+        if (Math.abs(swipe) < 60 || performance.now() < cooldown) return;
+        go(current + (swipe > 0 ? 1 : -1));
+        swipe = 0;
+        cooldown = performance.now() + 700;
+      },
+      { passive: true },
+    );
+
+    // Touch and pen: a horizontal drag on the cards.
+    let startX = 0;
+    cardsBox?.addEventListener("pointerdown", (e) => (startX = e.clientX));
+    cardsBox?.addEventListener("pointerup", (e) => {
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 40) go(current + (dx < 0 ? 1 : -1));
+    });
+
+    // Tint the page while the stage is mid-screen.
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        tinted = !!entry?.isIntersecting;
+        paint();
+      },
+      { rootMargin: "-45% 0px -45% 0px" },
+    );
+    io.observe(track_);
+
+    document.addEventListener(
+      "astro:before-swap",
+      () => {
+        io.disconnect();
+        sheet?.style.removeProperty("--sheet-bg");
+      },
+      { once: true },
+    );
+  }
+
+  document.addEventListener("astro:page-load", initSpaces);
+</script>

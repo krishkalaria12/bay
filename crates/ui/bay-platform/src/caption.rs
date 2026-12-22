@@ -10,9 +10,10 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_widgets::{Icon, color, layout};
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
     Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
@@ -28,7 +29,15 @@ pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
 
 const CLOSE_HOVER: &str = "#C42B1C";
 const CLOSE_PRESSED: &str = "#C42B1CE6";
+const CLOSE_HOVER_GLYPH: &str = "#FFFFFF";
 const GLYPH: f32 = 10.;
+
+static BUTTON_OBSERVER: OnceLock<fn(WindowButton)> = OnceLock::new();
+
+/// Registers a consent-gated telemetry observer for window caption button clicks.
+pub fn set_button_observer(observer: fn(WindowButton)) {
+    let _ = BUTTON_OBSERVER.set(observer);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowButton {
@@ -212,8 +221,65 @@ pub fn window_button_room(layout: &WindowButtonLayout, has_traffic_lights: bool)
     }
 }
 
+/// Resolved caption bar geometry for a browser window.
+///
+/// Follows Arc for Windows and Zen Browser's Single Toolbar layout: when the address bar lives in
+/// the sidebar on Windows or Linux, window controls sit flush at `y = 0` in a compact, always-visible
+/// `CAPTION_BAR_HEIGHT` (`34 pt`) bar instead of hiding behind hover-reveal or sitting under a menu bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrowserCaptionMetrics {
+    /// Whether a dedicated top caption strip sits above the page card.
+    pub caption_bar: bool,
+    /// Whether the sidebar starts below `height` so caption buttons on the same edge never collide
+    /// with sidebar header controls (e.g., right-hand sidebar on Windows or left-hand buttons on Linux).
+    pub sidebar_under_caption: bool,
+    /// Caption button hit-test and render height.
+    pub height: f32,
+    /// Vertical center of the caption button glyphs from `y = 0`.
+    pub glyph_center: f32,
+}
+
+/// Computes browser window caption strip placement and height for any desktop button layout.
+#[allow(clippy::too_many_arguments)]
+pub fn browser_caption_metrics(
+    layout: &WindowButtonLayout,
+    fullscreen_page: bool,
+    small: bool,
+    tab_layout_top: bool,
+    sidebar_open: bool,
+    sidebar_right: bool,
+    address_in_sidebar: bool,
+    small_bar_height: f32,
+    toolbar_height: f32,
+) -> BrowserCaptionMetrics {
+    let caption_bar =
+        !fullscreen_page && !small && !tab_layout_top && address_in_sidebar && !layout.is_empty();
+    let sidebar_under_caption = caption_bar
+        && sidebar_open
+        && ((sidebar_right && !layout.right.is_empty())
+            || (!sidebar_right && !layout.left.is_empty()));
+    let (height, glyph_center) = if small {
+        (small_bar_height, small_bar_height / 2.)
+    } else if tab_layout_top && sidebar_open {
+        (layout::TOP_STRIP_HEIGHT, layout::TOP_STRIP_HEIGHT / 2.)
+    } else if caption_bar {
+        (layout::CAPTION_BAR_HEIGHT, layout::CAPTION_BAR_HEIGHT / 2.)
+    } else {
+        (
+            layout::CARD_TOP + toolbar_height,
+            layout::CARD_TOP + toolbar_height / 2.,
+        )
+    };
+    BrowserCaptionMetrics {
+        caption_bar,
+        sidebar_under_caption,
+        height,
+        glyph_center,
+    }
+}
+
 /// The maximize button's rect `[x, y, w, h]` in window content DIPs, for Windows `HTMAXBUTTON`.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 pub fn maximize_rect(layout: &WindowButtonLayout, width: f32, height: f32) -> Option<[f32; 4]> {
     if let Some(index) = layout
         .left
@@ -387,9 +453,12 @@ pub fn render_buttons(
                 &theme.toolbar_pressed
             });
             let icon_color = color(&theme.icon);
+            let close_hover_icon = color(CLOSE_HOVER_GLYPH);
+            let close_group = SharedString::from(format!("caption-close-{window_id}"));
             let close_cb = on_close.clone();
             let mut el = div()
                 .id(SharedString::from(format!("caption-{window_id}-{id_part}")))
+                .when(is_close, |d| d.group(close_group.clone()))
                 .relative()
                 .w(px(CAPTION_BUTTON_WIDTH))
                 .h(px(height))
@@ -398,10 +467,15 @@ pub fn render_buttons(
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| match button {
-                    WindowButton::Minimize => window.minimize_window(),
-                    WindowButton::Maximize => window.zoom_window(),
-                    WindowButton::Close => close_cb(window, cx),
+                .on_click(move |_, window, cx| {
+                    if let Some(observer) = BUTTON_OBSERVER.get() {
+                        observer(button);
+                    }
+                    match button {
+                        WindowButton::Minimize => window.minimize_window(),
+                        WindowButton::Maximize => window.zoom_window(),
+                        WindowButton::Close => close_cb(window, cx),
+                    }
                 })
                 .child(
                     div()
@@ -412,13 +486,36 @@ pub fn render_buttons(
                         .flex()
                         .items_center()
                         .justify_center()
+                        .when(is_close, |d| {
+                            d.group_hover(close_group.clone(), |s| s.opacity(0.))
+                        })
                         .child(
                             Icon::new(icon_name)
                                 .size(GLYPH)
                                 .weight(300)
                                 .color(icon_color),
                         ),
-                );
+                )
+                .when(is_close, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(glyph_top))
+                            .left(px((CAPTION_BUTTON_WIDTH - GLYPH) / 2.))
+                            .size(px(GLYPH))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.)
+                            .group_hover(close_group.clone(), |s| s.opacity(1.))
+                            .child(
+                                Icon::new(icon_name)
+                                    .size(GLYPH)
+                                    .weight(300)
+                                    .color(close_hover_icon),
+                            ),
+                    )
+                });
             if show_tooltip {
                 el = el.tooltip(bay_widgets::tooltip(label));
             }
@@ -437,4 +534,176 @@ pub fn render_buttons(
             .children(groups)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windows_layout() -> WindowButtonLayout {
+        WindowButtonLayout {
+            left: Vec::new(),
+            right: vec![
+                WindowButton::Minimize,
+                WindowButton::Maximize,
+                WindowButton::Close,
+            ],
+        }
+    }
+
+    fn linux_left_layout() -> WindowButtonLayout {
+        WindowButtonLayout {
+            left: vec![
+                WindowButton::Close,
+                WindowButton::Minimize,
+                WindowButton::Maximize,
+            ],
+            right: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn windows_default_left_sidebar_places_compact_caption_bar_at_top() {
+        let m = browser_caption_metrics(
+            &windows_layout(),
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(m.caption_bar);
+        assert!(!m.sidebar_under_caption);
+        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+        assert_eq!(m.glyph_center, layout::CAPTION_BAR_HEIGHT / 2.);
+    }
+
+    #[test]
+    fn windows_right_sidebar_starts_below_caption_bar_to_avoid_button_overlap() {
+        let m = browser_caption_metrics(
+            &windows_layout(),
+            false,
+            false,
+            false,
+            true,
+            true,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(m.caption_bar);
+        assert!(m.sidebar_under_caption);
+        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+    }
+
+    #[test]
+    fn windows_collapsed_sidebar_keeps_caption_bar_visible() {
+        let m = browser_caption_metrics(
+            &windows_layout(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(m.caption_bar);
+        assert!(!m.sidebar_under_caption);
+        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+    }
+
+    #[test]
+    fn linux_left_buttons_offset_left_sidebar_below_caption_bar() {
+        let m = browser_caption_metrics(
+            &linux_left_layout(),
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(m.caption_bar);
+        assert!(m.sidebar_under_caption);
+        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+    }
+
+    #[test]
+    fn macos_and_top_layouts_never_add_dedicated_caption_bar() {
+        let macos = browser_caption_metrics(
+            &WindowButtonLayout::default(),
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(!macos.caption_bar);
+        assert!(!macos.sidebar_under_caption);
+
+        let top_tabs = browser_caption_metrics(
+            &windows_layout(),
+            false,
+            false,
+            true,
+            true,
+            false,
+            false,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(!top_tabs.caption_bar);
+        assert_eq!(top_tabs.height, layout::TOP_STRIP_HEIGHT);
+
+        let toolbar = browser_caption_metrics(
+            &windows_layout(),
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(!toolbar.caption_bar);
+        assert_eq!(toolbar.height, layout::CARD_TOP + layout::TOOLBAR_HEIGHT);
+
+        let fullscreen = browser_caption_metrics(
+            &windows_layout(),
+            true,
+            false,
+            false,
+            true,
+            false,
+            true,
+            40.,
+            layout::TOOLBAR_HEIGHT,
+        );
+        assert!(!fullscreen.caption_bar);
+    }
+
+    #[test]
+    fn maximize_rect_aligns_with_top_right_caption_bar() {
+        let rect = maximize_rect(&windows_layout(), 1280., layout::CAPTION_BAR_HEIGHT);
+        assert_eq!(
+            rect,
+            Some([
+                1280. - 2. * CAPTION_BUTTON_WIDTH,
+                0.,
+                CAPTION_BUTTON_WIDTH,
+                34.
+            ])
+        );
+    }
 }

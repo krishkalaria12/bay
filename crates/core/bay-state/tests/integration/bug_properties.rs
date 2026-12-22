@@ -1009,6 +1009,7 @@ fn prop_1_7_nullable_settings_restoration_and_hydration_invariants() {
                 space_id: "gone_space".to_owned(),
                 incognito: false,
                 private_context: None,
+                first_offer: None,
                 active_tab_ids: Default::default(),
                 sidebar_open: true,
                 tab_layout: None,

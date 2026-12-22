@@ -60,6 +60,20 @@ Or on this Mac, as before: `bash scripts/release.sh <version>` (with
 A nightly by hand: `gh workflow run release.yml` (`-f force=true` even if nothing changed), or locally
 `bash scripts/release.sh "$(scripts/release/next-nightly.sh)" --channel nightly` and `publish.sh`.
 
+## Rolling back
+
+To stop offering a bad stable release, serve an earlier one again. Neither way downgrades a copy already on the newer
+version: Sparkle, apt, dnf and pacman only offer a higher one, and an older Chromium can't safely open a newer
+profile. Ship the fix forward as the next version.
+
+- **Mac.** Mark the earlier release latest: `gh release edit v<version> --latest`. `/download` and the feed follow it,
+  and its feed lists nothing newer. Nightlies keep numbering after the newest stable tag (`next-nightly.sh`, and
+  `release.sh` reads that release's feed for its build), and put their item on the earlier release's feed, so Nightly
+  copies keep updating. The next stable becomes latest again; `gh release edit v<newer> --latest` undoes it sooner.
+- **Linux.** `gh workflow run linux-republish.yml -f version=<version>` (`publish.sh --republish`) points the APT and
+  RPM repositories, the AppImage update file and the AUR back at `linux-v<version>`'s signed packages. Set
+  `linuxVersion` in `apps/web/src/downloads.ts` to it and push `main`. The next Linux release replaces them all.
+
 ## GPUI distribution preparation
 
 GPUI is the desktop runtime for both nightly and stable releases. The workflow selects it directly; there is no

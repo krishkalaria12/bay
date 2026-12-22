@@ -1,6 +1,6 @@
 # Bay
 
-> Bay is a beautiful, fast browser for the Mac built around a sidebar: spaces, pinned tabs, folders, Peek, Split View, a small window for links from other apps, and ads and trackers blocked out of the box. It runs on Chrome's own engine, so every site works and Chrome Web Store extensions install. It needs macOS 14 Sonoma or later.
+> Bay is a browser for Mac and Linux built around a sidebar: spaces, pinned tabs, folders, Peek, Split View, a small window for links from other apps, and ads and trackers blocked out of the box. It runs on Chrome's own engine, so every site works and Chrome Web Store extensions install. On the Mac it needs Apple silicon and macOS 14 Sonoma or later; on Linux, x86_64.
 
 Bay is an independent browser. It is not made by, or affiliated with, The Browser Company or Arc.
 
@@ -25,5 +25,19 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 
 - Built-in blocking of ads and trackers, with a per-site switch.
 - Chrome extensions from the Chrome Web Store.
+- Boosts: change a site's colours and fonts, hide parts of a page, or add your own CSS and JavaScript.
 - End-to-end encrypted sync through a folder you choose, such as one in iCloud Drive.
 - Importing from Arc, Chrome, Safari, Firefox and Dia.
+
+## The bay command
+
+On Macs with Apple silicon, Bay can be driven from the terminal.
+
+1. In Bay, open Settings › Advanced › Terminal and click Install beside "Install the bay command".
+2. Turn on "Let the bay command control Bay" in the same place.
+3. In a new terminal window, run `bay exec 'await tab.title()'`: it prints the title of the page in front of you.
+4. To let a coding agent use Bay, run `bay mcp install --agent claude-code` (or codex, cursor, vscode). Bay asks the first time the agent connects, and which spaces it may use. Private windows are never reachable.
+
+## Benchmarks
+
+- [Bay measured against Chrome, Dia, Helium and Ardia](https://baybrowser.in/#benchmarks): launch, tabs, memory, idle CPU and wakeups on one MacBook Air (M5), with the method.

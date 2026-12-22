@@ -15,8 +15,7 @@ pub struct Hooks {
     /// Marks the main run loop active after wake and idle before waiting.
     #[cfg(target_os = "macos")]
     pub run_loop_busy: fn(bool),
-    /// Queues a redraw after a native callback, including one delivered during a GPUI update.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    /// Queues a redraw after a native or background callback, including one delivered during a GPUI update.
     pub refresh_later: fn(),
     /// Shows a toast with `title` and `message` in browser window `window`.
     pub toast: fn(cx: &mut gpui::App, window: &str, title: &'static str, message: &'static str),
@@ -40,4 +39,9 @@ pub(crate) fn hooks() -> &'static Hooks {
     HOOKS
         .get()
         .expect("the app installs bay_platform::hooks before it starts")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn try_hooks() -> Option<&'static Hooks> {
+    HOOKS.get()
 }
