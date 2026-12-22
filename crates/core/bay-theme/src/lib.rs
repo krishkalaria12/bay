@@ -54,7 +54,8 @@ pub struct Theme {
     pub pinned_resting: String,
     pub pinned_resting_stroke: String,
     pub pinned_selected_fill: String,
-    pub pinned_selected_rim: String,
+    /// The 2 pt ring round the shown tile.
+    pub pinned_selected_ring: String,
     pub pinned_selected_outline: String,
     pub toolbar_hover: String,
     pub toolbar_pressed: String,
@@ -154,7 +155,7 @@ fn base(dark: bool) -> Theme {
             pinned_resting: s("rgba(255,255,255,0.1)"),
             pinned_resting_stroke: s("rgba(255,255,255,0.14)"),
             pinned_selected_fill: s("rgba(255,255,255,0.25)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.85)"),
+            pinned_selected_ring: s("rgba(255,255,255,0.45)"),
             pinned_selected_outline: s("rgba(255,255,255,0.2)"),
             toolbar_hover: s("rgba(255,255,255,0.1)"),
             toolbar_pressed: s("rgba(255,255,255,0.18)"),
@@ -207,7 +208,7 @@ fn base(dark: bool) -> Theme {
             pinned_resting: s("rgba(0,0,0,0.05)"),
             pinned_resting_stroke: s("rgba(0,0,0,0.18)"),
             pinned_selected_fill: s("rgba(255,255,255,0.7)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.12)"),
+            pinned_selected_ring: s("rgba(0,0,0,0.3)"),
             pinned_selected_outline: s("rgba(255,255,255,0.98)"),
             toolbar_hover: s("rgba(0,0,0,0.06)"),
             toolbar_pressed: s("rgba(0,0,0,0.1)"),
@@ -492,6 +493,7 @@ fn contrasted(mut t: Theme) -> Theme {
         *field = s(edge);
     }
     t.tab_selected_border = [s(ink), s(ink)];
+    t.pinned_selected_ring = s(ink);
     t.pinned_selected_outline = s(ink);
     t
 }

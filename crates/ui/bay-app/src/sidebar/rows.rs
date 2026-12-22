@@ -136,7 +136,7 @@ impl RowContext {
                 ids,
                 columns,
                 tile_width,
-            } => self.tiles(ids, *columns, *tile_width, window, cx),
+            } => self.tiles(ids, *columns, *tile_width, cx),
             RowKind::SpaceTitle => self.space_title(cx),
             RowKind::Tab(id) => self.tab(r, id, cx),
             RowKind::Split { tabs, .. } => self.split(r, tabs, cx),
@@ -390,7 +390,6 @@ impl RowContext {
         ids: &[String],
         columns: usize,
         tile_width: f64,
-        window: &mut Window,
         cx: &mut Context<BrowserWindow>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -425,8 +424,6 @@ impl RowContext {
                         }),
                     )
                 };
-                let glass =
-                    cfg!(target_os = "macos") && theme.glass && window.liquid_glass_available();
                 let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
                 let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
                 let badge = self.badges.value(id, crate::motion::now()) as f32;
@@ -435,7 +432,7 @@ impl RowContext {
                     if super::tab_icon::pull_request(&tab).is_some() { return None; }
                     let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
                     let image = tab.custom_icon.is_none().then(|| page_icon(&self.shell, &tab.space_id, &tab.url, tab.favicon.as_deref(), theme.dark, cx)).flatten();
-                    super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme, glass)
+                    super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme)
                 }).flatten();
                 let icon = self.favicon(id, cx);
                 let icon =
@@ -443,8 +440,8 @@ impl RowContext {
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
                 let tokens = sidebar_tokens(theme.dark);
                 let (back_window, back_tab) = (self.window_id.clone(), id.clone());
-                // PinnedGrid.tsx PinnedTile: the shown tile is a raised card (a dark rim round a light fill with a
-                // brighter top edge); the others rest on a faint fill and hairline.
+                // The shown tile is a raised card in a 2 pt ring; the others rest on a faint fill and hairline. They
+                // are painted the same in a glass window, where the frame under them is the glass.
                 let tile = div()
                     .id(SharedString::from(format!("tile:{id}")))
                     .group("tile")
@@ -457,14 +454,6 @@ impl RowContext {
                     .when(self.keyboard_row.as_deref() == Some(format!("t:{id}").as_str()), |tile| tile.aria_active_descendant())
                     .aria_label(SharedString::from(title.clone()))
                     .map(|t| {
-                        if glass {
-                            let fill = if selected { &theme.pinned_selected_fill } else if pressed { &theme.tab_pressed } else if hovered || multi { &theme.tab_hover } else { &theme.pinned_resting };
-                            return t.flex().items_center().justify_center()
-                                .child(gpui::liquid_glass().absolute().inset_0().corner_radius(px(10.)).tint(color(&bay_widgets::glass_tint(theme, fill, selected && !pressed, theme.dark))).pointer_events_none())
-                                .when_some(selected_tile, |t, (image, _)| t.child(div().absolute().inset_0().child(img(image).size_full()).pointer_events_none()))
-                                .when(multi && !selected, |t| t.child(div().absolute().inset_0().rounded(px(10.)).border(px(1.)).border_color(tokens.drag_border).pointer_events_none()))
-                                .child(icon);
-                        }
                         if let Some((image, template)) = selected_tile {
                             return t.flex().items_center().justify_center()
                                 .child(div().absolute().inset_0().rounded(px(10.)).overflow_hidden().child(img(image).size_full()).pointer_events_none())
@@ -490,31 +479,13 @@ impl RowContext {
                                 .active(|t| t.bg(color(&theme.tab_pressed)))
                                 .child(icon);
                         }
-                        t.p(px(1.))
-                            .bg(color(&theme.pinned_selected_rim))
-                            .shadow(vec![gpui::BoxShadow {
-                                color: if theme.dark {
-                                    gpui::hsla(0., 0., 1., 0.15)
-                                } else {
-                                    gpui::hsla(0., 0., 0., 0.12)
-                                },
-                                offset: gpui::point(px(0.), px(0.5)),
-                                blur_radius: px(1.5),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
-                            .child(
-                                div()
-                                    .size_full()
-                                    .rounded(px(9.))
-                                    .bg(color(&theme.pinned_selected_fill))
-                                    .border_t(px(1.))
-                                    .border_color(color(&theme.pinned_selected_outline))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon),
-                            )
+                        t.flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(color(&theme.pinned_selected_fill))
+                            .border(px(2.))
+                            .border_color(color(&theme.pinned_selected_ring))
+                            .child(icon)
                     })
                     .when(keyboard, |t| {
                         t.child(
@@ -602,7 +573,7 @@ impl RowContext {
                 }).on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = press_view.update(cx, |view, cx| { view.sidebar.pressed_tile = Some(press_id.clone()); cx.notify(); });
                 });
-                super::dev::record(|| serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed,"glass":glass}));
+                super::dev::record(|| serde_json::json!({"kind":"tile", "window":self.window_id,"tab":id,"at":crate::motion::now(),"away":away,"badge":badge,"selected":selected,"hovered":hovered,"pressed":pressed}));
                 let cell=self.drag.cell(&format!("t:{id}"),tile_width,crate::motion::now());
                 div().relative().flex_none().w(px(cell.width as f32)).h(px(self.metrics.tile as f32)).ml(px(cell.lead as f32)).mr(px(if cell.source {-6.}else{0.})).overflow_hidden().opacity(if cell.source {0.}else{1.})
                     .child(self.tab_handlers(tile,id,&title,true))
