@@ -2020,13 +2020,24 @@ impl Render for CommandBar {
         if self.presence.moving(now, cx.reduce_motion()) {
             window.request_animation_frame();
         }
+        let nothing = if self.search_tabs {
+            let typed = self.field.read(cx).text().trim().to_owned();
+            if typed.is_empty() {
+                "No open tabs".to_owned()
+            } else {
+                format!("No open tabs match “{typed}”")
+            }
+        } else {
+            "Type an address or search.".to_owned()
+        };
         let empty = (!has_rows).then(|| {
             div()
                 .px(px(12.))
                 .py(px(10.))
                 .text_size(px(13.))
                 .text_color(color(&theme.text_tertiary))
-                .child("Type an address or search.")
+                .truncate()
+                .child(SharedString::from(nothing))
         });
         let palette = div()
             .id("command-bar")
