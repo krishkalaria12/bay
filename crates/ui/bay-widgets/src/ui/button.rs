@@ -41,7 +41,8 @@ impl ButtonSize {
         }
     }
 
-    const fn padding(self) -> f32 {
+    /// The room each side of its words.
+    pub const fn padding(self) -> f32 {
         match self {
             Self::Small => space::ITEM,
             Self::Regular => space::ROW,
@@ -320,7 +321,7 @@ impl Select {
         self
     }
 
-    /// Everything it can hold: it's as wide as the longest, up to half its row, whichever is chosen.
+    /// Everything it can hold: it's as wide as the longest, within `WIDEST`, whichever is chosen.
     pub fn choices(mut self, choices: impl IntoIterator<Item = SharedString>) -> Self {
         self.choices = choices.into_iter().collect();
         self
@@ -333,6 +334,8 @@ impl Select {
 
     /// The chevrons at its end.
     const MARK: f32 = 12.;
+    /// The widest it grows for its choices, leaving a row's title its room.
+    const WIDEST: f32 = 300.;
 
     /// How wide it is to hold its longest choice.
     fn width(&self, window: &Window) -> Option<f32> {
@@ -353,7 +356,7 @@ impl Select {
             })
             .reduce(f32::max)?;
         let room = self.size.padding() + space::LABEL + Self::MARK + space::SMALL;
-        Some((longest + room).ceil())
+        Some((longest + room).ceil().min(Self::WIDEST))
     }
 
     press_builders!();
@@ -366,7 +369,7 @@ impl RenderOnce for Select {
         let radius = self.size.corner();
         let frame = typed(div().id(self.id), TextRole::Body)
             .min_w_0()
-            .when_some(width, |d, width| d.w(px(width)).max_w(gpui::relative(0.5)))
+            .when_some(width, |d, width| d.w(px(width)))
             .h(px(self.size.height()))
             .pl(px(self.size.padding()))
             .pr(px(space::SMALL))

@@ -77,6 +77,9 @@ pub fn found_tint(roles: &Roles, inset: f32, strength: f32) -> Div {
         .bg(ink(accent))
 }
 
+/// The tick's size at the end of a list's chosen row.
+const TICK: f32 = 12.;
+
 /// How strong the tint over a found row is.
 const FOUND: f32 = 0.18;
 
@@ -92,6 +95,7 @@ pub struct Row {
     found: f32,
     status: Option<SharedString>,
     opens: bool,
+    chosen: Option<bool>,
     selected: bool,
     disabled: bool,
     roles: Roles,
@@ -111,6 +115,7 @@ impl Row {
             found: 0.,
             status: None,
             opens: false,
+            chosen: None,
             selected: false,
             disabled: false,
             roles: *roles,
@@ -146,7 +151,7 @@ impl Row {
         self
     }
 
-    /// How things stand, for a screen reader, in a row with no control to say it.
+    /// How things stand, for a screen reader, in a row whose control doesn't say it.
     pub fn status(mut self, status: impl Into<SharedString>) -> Self {
         self.status = Some(status.into());
         self
@@ -155,6 +160,12 @@ impl Row {
     /// It leads somewhere: a chevron at its end.
     pub fn opens(mut self) -> Self {
         self.opens = true;
+        self
+    }
+
+    /// One of a list of which one is chosen: a tick at the end of that one. For a row that takes a click.
+    pub fn choice(mut self, chosen: bool) -> Self {
+        self.chosen = Some(chosen);
         self
     }
 
@@ -202,6 +213,8 @@ impl RenderOnce for Row {
                     .child(detail)
             }));
         let found = (self.found > 0.).then(|| found_tint(&r, space::TIGHT, self.found));
+        // A row that takes a click fades whole.
+        let faded = self.disabled && self.click.is_none();
         // The words have the room above and below, so a taller control doesn't make its row taller than the others.
         let lead = move |inset: f32| {
             div()
@@ -211,7 +224,7 @@ impl RenderOnce for Row {
                 .flex()
                 .items_center()
                 .gap(px(space::ITEM))
-                .when(self.disabled, |d| d.opacity(DISABLED))
+                .when(faded, |d| d.opacity(DISABLED))
                 .children(self.icon)
                 .child(words)
         };
@@ -231,6 +244,16 @@ impl RenderOnce for Row {
                     .weight(600)
                     .color(ink(r.text_faint)),
             )
+        });
+        let tick = self.chosen.map(|chosen| {
+            div().flex_none().size(px(TICK)).when(chosen, |d| {
+                d.child(
+                    Icon::new("checkmark")
+                        .size(TICK)
+                        .weight(600)
+                        .color(ink(r.accent)),
+                )
+            })
         });
         let Some((id, click)) = self.click else {
             let row = line(0.)
@@ -261,16 +284,23 @@ impl RenderOnce for Row {
             .aria_selected(self.selected);
         pressable(
             frame,
-            gpui::Role::Button,
+            if self.chosen.is_some() {
+                gpui::Role::RadioButton
+            } else {
+                gpui::Role::Button
+            },
             self.title,
             Ring::Within(radius),
             self.disabled,
             &r,
             Some(click),
         )
+        .when_some(self.status, |d, status| d.aria_description(status))
+        .when_some(self.chosen, |d, chosen| d.aria_toggled(chosen.into()))
         .children(found.map(|tint| tint.inset_0()))
         .child(lead(space::TIGHT))
         .children(self.control)
+        .children(tick)
         .children(chevron)
         .into_any_element()
     }
