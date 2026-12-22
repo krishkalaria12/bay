@@ -71,6 +71,8 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
             },
         ),
         Command::On(args) => ("on", args.data_dir.as_deref()),
+        Command::Call(args) => ("call", args.data_dir.as_deref()),
+        Command::Methods(args) => ("methods", args.data_dir.as_deref()),
     }
 }
 

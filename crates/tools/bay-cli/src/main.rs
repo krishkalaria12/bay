@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand};
 
 use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
 use bay_cli::browser::Session;
+use bay_cli::call_cli::{self, CallArgs, MethodsArgs};
 use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
 use bay_cli::hooks::{self, HookEvent, HookOptions, WatchOutcome, hook_filter, watch_hooks};
@@ -80,6 +81,12 @@ enum Command {
     /// run a program when something happens in Bay
     #[command(long_about = hooks::ON_DESCRIPTION)]
     On(OnArgs),
+    /// call any method on Bay over its native control socket
+    #[command(long_about = call_cli::CALL_DESCRIPTION)]
+    Call(CallArgs),
+    /// list every method Bay offers over its native control socket
+    #[command(long_about = call_cli::METHODS_DESCRIPTION)]
+    Methods(MethodsArgs),
 }
 
 #[derive(Subcommand)]
@@ -435,6 +442,8 @@ fn run(args: &[String]) -> i32 {
         Command::Scripts(args) => run_scripts(args.command),
         Command::Mcp(args) => run_mcp(args.command),
         Command::On(args) => block_on(run_on(args)),
+        Command::Call(args) => block_on(call_cli::run_call(args)),
+        Command::Methods(args) => block_on(call_cli::run_methods(args)),
     };
 
     lease.release();
@@ -615,7 +624,15 @@ fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
     let top = args.first().map(String::as_str).filter(|arg| {
         matches!(
             *arg,
-            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins" | "feedback"
+            "exec"
+                | "skills"
+                | "scripts"
+                | "mcp"
+                | "on"
+                | "plugins"
+                | "feedback"
+                | "call"
+                | "methods"
         )
     });
     let command = match top {
