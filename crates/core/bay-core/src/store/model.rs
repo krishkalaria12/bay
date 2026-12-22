@@ -230,7 +230,11 @@ fn unique_by<T, K: std::hash::Hash + Eq>(entries: Vec<T>, key: impl Fn(&T) -> K)
 }
 
 /// Newest first, one entry per address: archiving a page again replaces its older copy.
-fn archive_tabs(archive: &[ArchivedTab], tabs: &[BrowserTab], now: i64) -> Vec<ArchivedTab> {
+pub(super) fn archive_tabs(
+    archive: &[ArchivedTab],
+    tabs: &[BrowserTab],
+    now: i64,
+) -> Vec<ArchivedTab> {
     let urls: HashSet<&str> = tabs.iter().map(|tab| tab.url.as_str()).collect();
     let ids: HashSet<&str> = tabs.iter().map(|tab| tab.id.as_str()).collect();
     let mut next: Vec<ArchivedTab> = unique_by(tabs.to_vec(), |tab| tab.url.clone())
@@ -421,6 +425,9 @@ pub struct DownloadEvent {
     #[serde(default)]
     pub waiting: Option<String>,
     pub private: bool,
+    /// Only set for repeatable requests, by the engine that owns the request.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 /// Every change to the browsing state.
@@ -564,6 +571,12 @@ pub enum Action {
         id: String,
         beside: String,
         #[serde(default)]
+        after: bool,
+    },
+    /// Reorder a card without changing its Space or which page is selected.
+    ReorderTab {
+        id: String,
+        beside: String,
         after: bool,
     },
     MoveTab {
@@ -1258,6 +1271,23 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
         }
 
+        Action::ReorderTab { id, beside, after } => {
+            let from = next
+                .tabs
+                .iter()
+                .position(|tab| &tab.id == id && !tab.private)?;
+            let tab = next.tabs.remove(from);
+            let beside = next
+                .tabs
+                .iter()
+                .position(|other| &other.id == beside && other.space_id == tab.space_id)?;
+            let target = beside + usize::from(*after);
+            if target == from {
+                return None;
+            }
+            next.tabs.insert(target, tab);
+        }
+
         Action::MoveTab {
             id,
             space_id,
@@ -1697,6 +1727,8 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 waiting: non_empty(&update.waiting).filter(|_| state == DownloadState::Downloading),
                 started_at: previous.map_or(*now, |item| item.started_at),
                 private: update.private,
+                profile: previous
+                    .map_or_else(|| non_empty(&update.profile), |item| item.profile.clone()),
             };
             // Engines repeat unchanged progress; keep the same state so nothing re-renders.
             if previous == Some(&item) {

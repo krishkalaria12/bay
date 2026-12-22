@@ -42,6 +42,9 @@ std::string& Script() {
   return *script;
 }
 
+constexpr char kPausedBoostStyle[] = R"({"pauseForRepair":true})";
+constexpr char kResumeBoostStyle[] = R"({"pauseForRepair":false})";
+
 std::vector<Boost>& BoostList() {
   static base::NoDestructor<std::vector<Boost>> boosts;
   return *boosts;
@@ -207,6 +210,10 @@ void SendBoosts(content::RenderProcessHost* host) {
 }
 
 bool BoostInverts(content::WebContents* contents) {
+  if (auto* channel = PageChannel::FromWebContents(contents);
+      channel && channel->BoostsPaused()) {
+    return false;
+  }
   const std::string host =
       BoostHost(contents->GetPrimaryMainFrame()->GetLastCommittedURL());
   if (host.empty()) {
@@ -260,18 +267,31 @@ void PageChannel::ReadyToCommitNavigation(
       navigation->IsSameDocument()) {
     return;
   }
+  if (BoostsPaused() && BoostHost(navigation->GetURL()) != paused_boost_host_) {
+    paused_boost_host_.clear();
+  }
   if (auto page = PageOf(navigation->GetRenderFrameHost())) {
-    page->SetBoostStyle(boost_style_);
+    page->SetBoostStyle(BoostsPaused() ? kPausedBoostStyle : boost_style_);
   }
 }
 
 void PageChannel::SetBoostStyle(const std::string& descriptor) {
-  if (boost_style_ == descriptor) {
-    return;
+  if (descriptor == kPausedBoostStyle || descriptor == kResumeBoostStyle) {
+    paused_boost_host_ = descriptor == kPausedBoostStyle
+                             ? BoostHost(web_contents()->GetLastCommittedURL())
+                             : std::string();
+    web_contents()->OnWebPreferencesChanged();
+  } else {
+    if (boost_style_ == descriptor) {
+      return;
+    }
+    boost_style_ = descriptor;
+    if (BoostsPaused()) {
+      return;
+    }
   }
-  boost_style_ = descriptor;
   if (mojom::NNPage* page = MainPage()) {
-    page->SetBoostStyle(descriptor);
+    page->SetBoostStyle(BoostsPaused() ? kPausedBoostStyle : boost_style_);
   }
 }
 

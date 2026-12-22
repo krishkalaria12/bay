@@ -880,11 +880,35 @@ impl RowContext {
                     .color(color(&theme.text_secondary)),
             )
         });
+        let percent = self.shell.read(cx).reading_percent(tab_id, false);
+        let accessible = if percent > 0 {
+            format!("{title}, {percent}% read")
+        } else {
+            title.clone()
+        };
         let frame = self
             .row_frame(&r.key, selected)
             .role(Role::Tab)
             .aria_selected(selected)
-            .aria_label(SharedString::from(title.clone()))
+            .aria_label(SharedString::from(accessible))
+            .when(percent > 0 && !renaming, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left(px(32.))
+                        .right(px(24.))
+                        .bottom(px(2.))
+                        .pointer_events_none()
+                        .child(
+                            div()
+                                .w(gpui::relative(percent as f32 / 100.))
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(color(&theme.accent))
+                                .opacity(0.7),
+                        ),
+                )
+            })
             .when(multi, |row| {
                 row.bg(tokens.multi_selected)
                     .border(px(0.5))

@@ -140,12 +140,14 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
                 )
                 RowDivider()
                 ZoomRow(strings, browser.pageZoom, browser::setZoom)
-                RowDivider()
-                val pinned = browser.isPinned
-                ActionRow(
-                    strings.t(if (pinned) "pageMenu.unpin" else "pageMenu.pinToStart"), "page-pin", icon = if (pinned) BayIcon.UNPIN else BayIcon.PIN,
-                    onClick = act(browser::togglePin),
-                )
+                if (browser.activeTab?.private != true) {
+                    RowDivider()
+                    val pinned = browser.isPinned
+                    ActionRow(
+                        strings.t(if (pinned) "pageMenu.unpin" else "pageMenu.pinToStart"), "page-pin", icon = if (pinned) BayIcon.UNPIN else BayIcon.PIN,
+                        onClick = act(browser::togglePin),
+                    )
+                }
             }
             RowGroup {
                 // The site's row says what blocking did here, the thing its sheet is most often opened to see.
@@ -419,6 +421,8 @@ fun BlockingCard(browser: BrowserModel, strings: Strings, blocking: PageBlocking
     }
 }
 
+internal val FIND_BAR_HEIGHT = 44.dp + Space.sm * 2
+
 /** Find on page: sits above the keyboard in place of the bar. */
 @Composable
 fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifier) {
@@ -426,7 +430,7 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
     val colors = Theme.colors
     val matches = (find.count ?: 0) > 0
     val status = when {
-        find.query.isEmpty() || find.count == null || find.foundFor != find.query -> ""
+        find.query.isEmpty() || find.count == null -> ""
         find.count == 0 -> strings.t("find.noMatches")
         else -> strings.t("find.matchCount", mapOf("index" to "${find.index + 1}", "count" to "${find.count}"))
     }
@@ -438,10 +442,11 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).height(44.dp).background(colors.fill, CircleShape).padding(start = Space.lg, end = Space.md),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            Modifier.weight(1f).height(44.dp).background(colors.fill, CircleShape).padding(end = Space.md),
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            FindOptions(browser, find, strings)
             BasicTextField(
                 find.query,
                 browser::findChanged,
@@ -459,14 +464,59 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
                 },
             )
             // TalkBack reads each new count as it changes.
-            BayText(status, Modifier.testTag("find-count").semantics { liveRegion = LiveRegionMode.Polite }, variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+            BayText(status, Modifier.testTag("find-count").semantics { liveRegion = LiveRegionMode.Polite }, variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, maxLines = 1)
         }
         FindButton("find-previous", BayIcon.UP, strings.t("find.previous"), matches) { browser.findStep(-1) }
         FindButton("find-next", BayIcon.DOWN, strings.t("find.next"), matches) { browser.findStep(1) }
+        FindButton("find-done", BayIcon.CLOSE, strings.t("find.done"), true, browser::endFind)
+    }
+}
+
+@Composable
+private fun FindOptions(browser: BrowserModel, find: FindState, strings: Strings) {
+    var open by remember { mutableStateOf(false) }
+    val active = find.matchCase || find.wholeWords
+    Box {
         Box(
-            Modifier.height(44.dp).testTag("find-done").semantics(mergeDescendants = true) {}.pressFeedback(onClick = browser::endFind).padding(horizontal = Space.md),
+            Modifier.size(44.dp).testTag("find-options")
+                .semantics { contentDescription = strings.t("find.options"); selected = active }
+                .pressFeedback { open = true },
             contentAlignment = Alignment.Center,
-        ) { BayText(strings.t("find.done"), variant = TextVariant.CALLOUT, weight = FontWeight.SemiBold) }
+        ) { BayIconView(BayIcon.TUNE, size = 22.dp, color = if (active) Theme.colors.accent else Theme.colors.muted) }
+        if (open) {
+            val lift = with(androidx.compose.ui.platform.LocalDensity.current) { 112.dp.roundToPx() }
+            androidx.compose.ui.window.Popup(
+                alignment = Alignment.TopStart,
+                offset = androidx.compose.ui.unit.IntOffset(0, -lift),
+                onDismissRequest = { open = false },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+            ) {
+                Column(Modifier.width(220.dp).baySurface(Radius.card).padding(vertical = Space.xs)) {
+                    FindOption("find-match-case", strings.t("find.matchCase"), find.matchCase) {
+                        open = false
+                        browser.findOptions(!find.matchCase, find.wholeWords)
+                    }
+                    FindOption("find-whole-words", strings.t("find.wholeWords"), find.wholeWords) {
+                        open = false
+                        browser.findOptions(find.matchCase, !find.wholeWords)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FindOption(id: String, label: String, checked: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(id)
+            .semantics(mergeDescendants = true) { selected = checked }
+            .pressFeedback(onClick = onClick).padding(horizontal = Space.lg),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BayText(label, Modifier.weight(1f))
+        if (checked) BayIconView(BayIcon.CHECK, size = IconSize.small, color = Theme.colors.accent)
     }
 }
 

@@ -109,6 +109,12 @@ public enum Engine {
 
   // MARK: Downloads, images, media and voice
 
+  /// Resolves a repeatable request before WebKit creates a new file.
+  @MainActor public static var checkDownload: (@MainActor (String, String, Bool, @escaping (Bool) -> Void) -> Void)?
+  public static func downloadExists(_ path: String) -> Bool {
+    BayDownloads.current(path) != nil
+  }
+
   /// Shows a downloaded file in Quick Look.
   public static func openDownload(_ path: String) throws {
     try BayDownloads.shared.open(path)

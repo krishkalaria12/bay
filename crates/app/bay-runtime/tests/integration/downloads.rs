@@ -159,3 +159,45 @@ fn the_panel_filters_by_kind_and_picks_the_return_action() {
     assert_eq!(primary_of(Some(&zip), true), Primary::Open);
     assert_eq!(primary_of(Some(&zip), false), Primary::Remove);
 }
+
+#[test]
+fn duplicate_downloads_require_a_repeatable_request_and_live_file_in_this_profile() {
+    use bay_runtime::downloads::duplicate;
+    let item = |id: &str, profile: &str, state: &str, repeatable: bool| {
+        parse_download(
+            &json!({
+                "id": id, "url": "https://example.org/file?key=x#page=2", "state": state,
+                "path": "/saved/file", "repeatable": repeatable,
+            }),
+            profile,
+        )
+        .unwrap()
+    };
+    let mut request = item("next", "work", "downloading", true);
+    request.url = "https://example.org/file?key=x".into();
+    let mut previous = vec![
+        item("private", "incognito-w", "downloading", true),
+        item("post", "work", "downloading", false),
+        item("saved", "work", "finished", true),
+    ];
+    assert!(duplicate(&request, &previous, |_| false).is_none());
+    assert_eq!(
+        duplicate(&request, &previous, |_| true).unwrap().id,
+        "saved"
+    );
+    previous.push(item("existing", "work", "downloading", true));
+    assert_eq!(
+        duplicate(&request, &previous, |_| true).unwrap().id,
+        "existing"
+    );
+    request.url.push('y');
+    assert!(duplicate(&request, &previous, |_| true).is_none());
+    assert!(
+        duplicate(
+            &item("post2", "work", "downloading", false),
+            &previous,
+            |_| true
+        )
+        .is_none()
+    );
+}

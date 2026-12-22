@@ -2,6 +2,7 @@ import BayCore
 import BayDesign
 import BayEngine
 import SwiftUI
+import UIKit
 
 /// How many history entries the sheet lists at once.
 private let historyShown: UInt32 = 200
@@ -26,31 +27,35 @@ struct HistoryPanel: View {
     let any = !app.store.history(spaceId: space, query: "", offset: 0, limit: 1).isEmpty
     let entries = app.store.history(spaceId: space, query: query.trimmingCharacters(in: .whitespaces), offset: 0, limit: historyShown)
     PanelSheet(title: title, testID: "history-screen", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      SheetSearchField(text: $query, placeholder: strings.t("history.search"), testID: "history-search")
-      if !any {
-        EmptyNote(title: strings.t("history.empty"), detail: strings.t("history.emptyDetail"), testID: "history-empty")
-      } else if entries.isEmpty {
-        NoMatches(text: strings.t("history.noMatches", ["query": query.trimmingCharacters(in: .whitespaces)]), testID: "history-no-matches")
-      } else {
-        ForEach(dayGroups(entries, at: \.lastVisit), id: \.id) { group in
-          SectionLabel(strings.t("history.group.\(group.id)"))
-          ForEach(group.entries, id: \.url) { entry in
-            let rowTitle = pageTitle(title: entry.title, url: entry.url)
-            SiteRow(
-              url: entry.url, title: rowTitle, detail: "\(siteName(url: entry.url)) · \(clockTime(entry.lastVisit, strings.locale))",
-              openLabel: strings.t("history.openLabel", ["title": rowTitle]), removeLabel: strings.t("history.removeLabel", ["title": rowTitle]),
-              testID: "history-open-\(entry.url)", removeTestID: "history-remove-\(entry.url)",
-              onOpen: { browser.openListed(entry.url) },
-              onRemove: { app.dispatch(.removeHistory(spaceId: space, url: entry.url)) })
+      VStack(alignment: .leading, spacing: 0) {
+        SheetSearchField(text: $query, placeholder: strings.t("history.search"), testID: "history-search")
+        if !any {
+          EmptyNote(title: strings.t("history.empty"), detail: strings.t("history.emptyDetail"), testID: "history-empty")
+        } else if entries.isEmpty {
+          NoMatches(text: strings.t("history.noMatches", ["query": query.trimmingCharacters(in: .whitespaces)]), testID: "history-no-matches")
+        } else {
+          ForEach(dayGroups(entries, at: \.lastVisit), id: \.id) { group in
+            SectionLabel(strings.t("history.group.\(group.id)"))
+            ForEach(group.entries, id: \.url) { entry in
+              let rowTitle = pageTitle(title: entry.title, url: entry.url)
+              SiteRow(
+                url: entry.url, title: rowTitle, detail: "\(siteName(url: entry.url)) · \(clockTime(entry.lastVisit, strings.locale))",
+                openLabel: strings.t("history.openLabel", ["title": rowTitle]), removeLabel: strings.t("history.removeLabel", ["title": rowTitle]),
+                testID: "history-open-\(entry.url)", removeTestID: "history-remove-\(entry.url)",
+                onOpen: { browser.openListed(entry.url) },
+                onRemove: { app.dispatch(.removeHistory(spaceId: space, url: entry.url)) })
+              .panelRow(entry.url)
+            }
           }
         }
+        if any {
+          ClearFooter(
+            confirming: $confirming, label: strings.t("history.clear"), confirmLabel: strings.t("history.clearAll"),
+            detail: strings.t("history.clearAll.detail"), keepLabel: strings.t("history.keep"), testID: "history-clear"
+          ) { app.dispatch(.clearHistory(spaceId: space)) }
+        }
       }
-      if any {
-        ClearFooter(
-          confirming: $confirming, label: strings.t("history.clear"), confirmLabel: strings.t("history.clearAll"),
-          detail: strings.t("history.clearAll.detail"), keepLabel: strings.t("history.keep"), testID: "history-clear"
-        ) { app.dispatch(.clearHistory(spaceId: space)) }
-      }
+      .panelPosition(browser, panel: "history-\(space)", query: query, cleared: !any)
     }
   }
 }
@@ -91,6 +96,7 @@ struct ArchiveList: View {
                 browser.restoreArchived(item.tab.id)
               },
               onRemove: { app.dispatch(.removeArchived(id: item.tab.id)) })
+            .panelRow(item.tab.id)
           }
         }
         if needle.isEmpty {
@@ -129,18 +135,21 @@ struct DownloadsPanel: View {
     // While private tabs are locked, their downloads stay out of sight too.
     let items = browser.locked ? app.downloads.filter { !$0.private } : app.downloads
     PanelSheet(title: title, testID: "downloads-panel", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      if items.isEmpty {
-        BayText(strings.t("downloads.empty"), tone: .muted).frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier("downloads-empty")
-      } else {
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-          DownloadRow(item: item, index: index, browser: browser)
-        }
-        if items.contains(where: { $0.state != .downloading }) {
-          ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
-            .padding(.top, Space.md)
+      VStack(alignment: .leading, spacing: 0) {
+        if items.isEmpty {
+          BayText(strings.t("downloads.empty"), tone: .muted).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("downloads-empty")
+        } else {
+          ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            DownloadRow(item: item, index: index, browser: browser).panelRow(item.id)
+          }
+          if items.contains(where: { $0.state != .downloading }) {
+            ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
+              .padding(.top, Space.md)
+          }
         }
       }
+      .panelPosition(browser, panel: "downloads", query: String(browser.locked), cleared: app.downloads.isEmpty)
     }
   }
 }
@@ -801,6 +810,10 @@ struct BookmarksDrawer: View {
             }
             .padding(.horizontal, Space.sm)
             .padding(.bottom, 80)
+            .panelPosition(
+              browser, panel: (browser.drawerArchive ? "archive-" : "bookmarks-") + app.activeSpaceId, query: needle,
+              cleared: browser.drawerArchive ? app.store.archive(spaceId: app.activeSpaceId).isEmpty : rows.isEmpty
+            )
           }
           .coordinateSpace(name: "drawer-list")
           .onPreferenceChange(DrawerRowFrames.self) { frames = $0 }
@@ -908,6 +921,7 @@ struct BookmarksDrawer: View {
       Color.clear.preference(key: DrawerRowFrames.self, value: [row.id: proxy.frame(in: .named("drawer-list"))])
     })
     .gesture(hold(row, rows: rows))
+    .panelRow(row.id)
   }
 
   /// Holding a row: lifted and moved, it goes where it's let go; let go where it was, its actions are offered.
@@ -1018,6 +1032,7 @@ struct BookmarksDrawer: View {
           searching = false
           open.insert(id)
         }
+        .panelRow(id)
       }
     }
   }
@@ -1304,5 +1319,154 @@ private struct DrawerToggle: View {
     .accessibilityLabel(Text(verbatim: label))
     .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
     .accessibilityIdentifier(testID)
+  }
+}
+
+// MARK: Panel scroll positions
+
+/// Keep only the session's row fingerprints and offsets, never query text or history URLs.
+private struct PanelKey: Hashable {
+  let panel: String
+  let filter: Int
+}
+
+@MainActor
+private final class PanelPositions {
+  static let sessions = NSMapTable<BrowserModel, PanelPositions>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
+  static func session(_ browser: BrowserModel) -> PanelPositions {
+    if let positions = sessions.object(forKey: browser) { return positions }
+    let positions = PanelPositions()
+    sessions.setObject(positions, forKey: browser)
+    return positions
+  }
+
+  private var recent: [PanelKey] = []
+  private var positions: [PanelKey: PanelPosition] = [:]
+
+  func position(_ key: PanelKey, cleared: Bool) -> PanelPosition {
+    if cleared {
+      recent.removeAll { $0.panel == key.panel }
+      positions = positions.filter { $0.key.panel != key.panel }
+    }
+    recent.removeAll { $0 == key }
+    recent.append(key)
+    if recent.count > 32 { positions.removeValue(forKey: recent.removeFirst()) }
+    let position = positions[key] ?? PanelPosition()
+    positions[key] = position
+    return position
+  }
+}
+
+@MainActor
+private final class PanelPosition {
+  var top: CGFloat = 0
+  var rows: [Int: CGFloat] = [:]
+
+  func restoredTop(_ next: [Int: CGFloat]) -> CGFloat {
+    guard top > 0, !rows.isEmpty, rows != next else { return top }
+    let ordered = rows.sorted { $0.value < $1.value }
+    let at = ordered.lastIndex { $0.value <= top } ?? 0
+    let offset = top - ordered[at].value
+    // If the original row disappeared, prefer the following row in a tie.
+    for distance in ordered.indices {
+      for i in [at + distance, at - distance] where ordered.indices.contains(i) {
+        if let y = next[ordered[i].key] { return max(0, y + offset) }
+      }
+    }
+    return 0
+  }
+}
+
+private struct PanelRows: PreferenceKey {
+  static let defaultValue: [Int: CGFloat] = [:]
+  static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+  }
+}
+
+extension View {
+  func panelRow(_ id: String) -> some View {
+    background(GeometryReader { geometry in
+      Color.clear.preference(key: PanelRows.self, value: [id.hashValue: geometry.frame(in: .named("panel-content")).minY])
+    })
+  }
+
+  /// Attach to the scrollable content so row positions don't change during a drag.
+  @MainActor func panelPosition(_ browser: BrowserModel, panel: String, query: String = "", cleared: Bool = false) -> some View {
+    let key = PanelKey(panel: panel, filter: query.trimmingCharacters(in: .whitespaces).lowercased().hashValue)
+    let positions = PanelPositions.session(browser)
+    return coordinateSpace(name: "panel-content").backgroundPreferenceValue(PanelRows.self) { rows in
+      PanelScrollProbe(positions: positions, key: key, rows: rows, cleared: cleared).allowsHitTesting(false)
+    }
+  }
+}
+
+/// ScrollViewReader cannot restore a partial row on iOS 15. Observe the existing scroll view without replacing
+/// its delegate, so SwiftUI keeps ownership of keyboard adjustments, accessibility and gestures.
+private struct PanelScrollProbe: UIViewRepresentable {
+  let positions: PanelPositions
+  let key: PanelKey
+  let rows: [Int: CGFloat]
+  let cleared: Bool
+
+  func makeUIView(context: Context) -> Probe { Probe() }
+
+  func updateUIView(_ view: Probe, context: Context) {
+    view.prepare(self)
+  }
+
+  final class Probe: UIView {
+    private var pending: PanelScrollProbe?
+    private var key: PanelKey?
+    private var observation: NSKeyValueObservation?
+    private var scheduled = false
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil { schedule() } else { observation = nil }
+    }
+
+    func prepare(_ update: PanelScrollProbe) {
+      // A new filter can shrink the scroll view before the next layout. Its clamp belongs to the new list.
+      if key != update.key { observation = nil }
+      pending = update
+      schedule()
+    }
+
+    private func schedule() {
+      guard !scheduled else { return }
+      scheduled = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        scheduled = false
+        apply()
+      }
+    }
+
+    private func apply() {
+      guard window != nil, let pending, pending.cleared || !pending.rows.isEmpty else { return }
+      var parent = superview
+      while let view = parent, !(view is UIScrollView) { parent = view.superview }
+      guard let scroll = parent as? UIScrollView else { return }
+      let position = pending.positions.position(pending.key, cleared: pending.cleared)
+      guard key != pending.key || position.rows != pending.rows || observation == nil else { return }
+      observation = nil
+      key = pending.key
+      let top = position.restoredTop(pending.rows)
+      position.rows = pending.rows
+      scroll.layoutIfNeeded()
+      let inset = scroll.adjustedContentInset
+      let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+      let y = min(maxY, top - inset.top)
+      if !scroll.isDragging && !scroll.isDecelerating && abs(scroll.contentOffset.y - y) > 0.5 {
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+      }
+      observation = scroll.observe(\.contentOffset, options: [.initial, .new]) { scroll, _ in
+        MainActor.assumeIsolated {
+          position.top = max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)
+        }
+      }
+    }
   }
 }

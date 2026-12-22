@@ -39,6 +39,9 @@ pub struct TabSite {
     pub popover: Option<Popover>,
     /// Site Controls shows its details (Zoom and Site Settings).
     pub details_open: bool,
+    pub repair_open: bool,
+    /// A temporary Boost pause belongs to one tab and follows it only on the same site.
+    pub paused_boost_host: Option<String>,
     pub certificate_open: bool,
     /// Copy Clean Link was pressed: its tile says so until this time (ms).
     pub copied_until: f64,
@@ -120,6 +123,7 @@ impl SiteTabs {
         tab.popover = open.then_some(popover);
         if open && popover == Popover::SiteControls {
             tab.details_open = false;
+            tab.repair_open = false;
             tab.certificate_open = false;
             tab.cleared = None;
         }
@@ -206,6 +210,10 @@ impl SiteTabs {
                 // Another page: what was about the last one goes (TabPageCard's navigated).
                 *tab = TabSite {
                     page: Some(key),
+                    paused_boost_host: tab
+                        .paused_boost_host
+                        .take()
+                        .filter(|host| controls::boost_site(url).as_ref() == Some(host)),
                     security: tab.security.take(),
                     ..Default::default()
                 };
@@ -273,6 +281,27 @@ mod tests {
 
     fn selection(text: &str) -> Value {
         json!({"kind": "selection", "data": {"text": text, "rect": {"x": 10, "y": 100, "width": 50, "height": 14}}})
+    }
+
+    #[test]
+    fn repair_pause_follows_only_its_site_and_tab() {
+        let mut tabs = SiteTabs::default();
+        let visit = |tabs: &mut SiteTabs, url: &str| {
+            tabs.page_event("one", "navigation", &json!({"url": url}), 0.);
+        };
+        visit(&mut tabs, "https://www.example.com/");
+        tabs.tab("one").paused_boost_host = Some("example.com".into());
+        tabs.tab("one").repair_open = true;
+        visit(&mut tabs, "https://example.com/next");
+        assert!(!tabs.tab("one").repair_open);
+        assert_eq!(
+            tabs.tab("one").paused_boost_host.as_deref(),
+            Some("example.com")
+        );
+        assert!(tabs.tab("two").paused_boost_host.is_none());
+        visit(&mut tabs, "https://example.com.other.test/");
+        visit(&mut tabs, "https://example.com/");
+        assert!(tabs.tab("one").paused_boost_host.is_none());
     }
 
     #[test]

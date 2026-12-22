@@ -23,6 +23,7 @@ pub trait PagesHost: AppHost {
     ) -> Option<AnyView>;
     fn show_bookmark_dialog(&self, request: DialogRequest, cx: &mut App);
     fn close_bookmark_dialog(&self, request: &DialogRequest, cx: &mut App);
+    fn clear_reading(&self, space: &str, cx: &App);
     fn take_clear_request(&self, window_id: &str, cx: &mut App) -> bool;
     fn download_command(&self, command: &str, id: &str, cx: &mut App);
     fn open_when_done(&self, id: &str, cx: &App) -> bool;

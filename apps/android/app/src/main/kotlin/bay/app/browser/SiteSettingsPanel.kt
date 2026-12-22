@@ -30,7 +30,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import bay.app.AppModel
 import bay.app.Strings
+import bay.core.BrowserAction
+import bay.core.isWebUrl
 import bay.core.SiteBlockGroup
 import bay.core.SwipeMode
 import bay.core.siteFontLabel
@@ -70,6 +73,11 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
     val setting = browser.siteSetting
     val close = { browser.panel = null }
     val global = app.preferences.siteFont
+    var repairPage by remember(visible, browser.activeTab?.id, browser.activeTab?.spaceId, url) { mutableStateOf(false) }
+    if (repairPage) {
+        RepairSite(browser, strings, visible, close) { repairPage = false }
+        return
+    }
     if (fontPage) {
         val title = strings.t("site.font")
         PanelSheet(visible, title, "site-settings", strings.sheetWords(title), close, onBack = { fontPage = false }) {
@@ -123,6 +131,11 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
                 BlockingCard(browser, strings, blocking) {
                     browser.panel = null
                     browser.restoreOriginal()
+                }
+            }
+            if (isWebUrl(url)) {
+                RowGroup {
+                    ActionRow(strings.t("site.repair"), "site-repair", icon = BayIcon.RELOAD, chevron = true) { repairPage = true }
                 }
             }
             RowGroup(strings.t("site.bayHere")) {
@@ -212,6 +225,70 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
                 ActionRow(strings.t("site.settings"), "site-bay-settings", icon = BayIcon.SETTINGS, chevron = true) {
                     browser.panel = null
                     onSettings()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepairSite(browser: BrowserModel, strings: Strings, visible: Boolean, close: () -> Unit, back: () -> Unit) {
+    val tab = browser.activeTab ?: return
+    val url = browser.activeUrl
+    val host = android.net.Uri.parse(url).host ?: return
+    var confirming by remember(tab.id, tab.spaceId, url) { mutableStateOf(false) }
+    fun repair(action: BrowserAction, perform: () -> Unit) {
+        if (browser.activeTab?.id != tab.id || browser.activeTab?.spaceId != tab.spaceId || browser.activeUrl != url) return
+        if (!tab.private) browser.app.telemetry.browserAction(action, AppModel.now())
+        close()
+        perform()
+    }
+    val title = strings.t("site.repair")
+    PanelSheet(visible, title, "site-repair-sheet", strings.sheetWords(title), close, onBack = {
+        if (confirming) confirming = false else back()
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            if (confirming) {
+                BayText(strings.t("site.repair.confirm", mapOf("host" to host)), variant = TextVariant.HEADLINE)
+                BayText(strings.t("site.repair.clear.android"), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+                RowGroup {
+                    ActionRow(strings.t("site.repair.clear"), "site-repair-confirm", icon = BayIcon.DELETE, destructive = true) {
+                        repair(BrowserAction.REPAIR_CLEAR) { browser.clearSiteData(url, tab.id, tab.spaceId) }
+                    }
+                    RowDivider()
+                    ActionRow(strings.t("pageRequest.cancel"), "site-repair-cancel") { confirming = false }
+                }
+            } else {
+                BayText(host, variant = TextVariant.HEADLINE)
+                RowGroup {
+                    ActionRow(strings.t("site.repair.reload"), "site-repair-reload", icon = BayIcon.RELOAD) {
+                        repair(BrowserAction.REPAIR_RELOAD) { browser.repairReload() }
+                    }
+                    if (browser.blocking == PageBlocking.ON) {
+                        RowDivider()
+                        ActionRow(strings.t("site.repair.blocking"), "site-repair-blocking", icon = BayIcon.SHIELD) {
+                            repair(BrowserAction.REPAIR_BLOCKER) { browser.restoreOriginal() }
+                        }
+                    }
+                }
+                RowGroup {
+                    ActionRow(strings.t("site.repair.display"), "site-repair-display", icon = BayIcon.FONT) {
+                        repair(BrowserAction.REPAIR_DISPLAY) {
+                            browser.changeSiteSetting {
+                                it.copy(textSize = null, reader = false, desktopMode = false, font = null, fullscreen = false, forceDark = false)
+                            }
+                        }
+                    }
+                    RowDivider()
+                    ActionRow(
+                        strings.t("site.repair.permissions"), "site-repair-permissions", icon = BayIcon.SETTINGS,
+                        detail = strings.t("site.repair.permissions.note"),
+                    ) { repair(BrowserAction.REPAIR_PERMISSIONS) { browser.resetPagePermissions() } }
+                }
+                RowGroup {
+                    ActionRow(strings.t("site.repair.clear"), "site-repair-clear", icon = BayIcon.DELETE, chevron = true, destructive = true) {
+                        confirming = true
+                    }
                 }
             }
         }

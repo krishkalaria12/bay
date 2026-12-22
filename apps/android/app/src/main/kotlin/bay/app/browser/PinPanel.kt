@@ -36,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.BrowserTab
 import bay.core.PinKind
+import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
 import bay.design.PanelSheet
+import bay.design.RowDivider
+import bay.design.RowGroup
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -126,6 +129,22 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                             contentAlignment = Alignment.Center,
                         ) { BayIconView(BayIcon.ADD, size = IconSize.small, color = Theme.colors.muted) }
                     }
+                }
+            }
+        }
+        browser.toast?.takeIf { it.editor == Panel.PIN }?.let { Toast(it, browser::dismissToast) }
+        val tabs = browser.switcherTabs
+        val index = tabs.indexOfFirst { it.id == tab.id }
+        if (tabs.size > 1 && index >= 0) {
+            RowGroup(strings.t("pin.position"), Modifier.padding(top = Space.lg)) {
+                ActionRow(strings.t("pin.earlier"), "tab-earlier", icon = BayIcon.BACK, enabled = index > 0) {
+                    close()
+                    browser.reorderTab(tab.id, tabs[index - 1].id, after = false)
+                }
+                RowDivider()
+                ActionRow(strings.t("pin.later"), "tab-later", icon = BayIcon.FORWARD, enabled = index < tabs.lastIndex) {
+                    close()
+                    browser.reorderTab(tab.id, tabs[index + 1].id, after = true)
                 }
             }
         }

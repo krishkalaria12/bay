@@ -3,6 +3,7 @@ import Foundation
 /// The page scripts Bay runs in pages: one copy of each, shared with Android (packages/mobile-pagescripts, D13),
 /// bundled as `pagescripts.json`. A script that takes arguments reads them from `args`.
 public enum PageScript: String, CaseIterable, Sendable {
+  case clearSiteData = "clear-site-data"
   case closeReader = "close-reader"
   case favicon
   case find
@@ -25,6 +26,8 @@ public enum PageScript: String, CaseIterable, Sendable {
   case toggleMedia = "toggle-media"
   case updateReader = "update-reader"
   case watchImages = "watch-images"
+  case watchReading = "watch-reading"
+  case watchSelection = "watch-selection"
   case watchMedia = "watch-media"
 
   private static let sources: [String: String] = {

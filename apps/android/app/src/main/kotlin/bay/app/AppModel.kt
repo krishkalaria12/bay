@@ -24,6 +24,8 @@ import bay.core.PinnedSite
 import bay.core.StoreObserver
 import bay.core.SyncObserver
 import bay.core.SyncView
+import bay.core.TabClose
+import bay.core.TabEdit
 import bay.core.resolveLink
 import bay.engine.Engine
 import bay.engine.MediaControl
@@ -44,6 +46,7 @@ import kotlinx.coroutines.launch
  */
 class AppModel(context: Context, barTitle: String) {
     private val documents = context.filesDir.absolutePath
+    val reading = bay.core.ReadingProgress(documents)
     val store: BrowserStore = BrowserStore.open(documents, UUID.randomUUID().toString(), now())
     val http = UrlConnectionHttp()
     val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null)
@@ -135,10 +138,12 @@ class AppModel(context: Context, barTitle: String) {
         // Downloads keep reporting after their tab closes, so the store hears them here.
         Engine.start(
             downloads = { update ->
-                main.post {
+                // Record a start before another request can check this profile on the UI thread.
+                val report = Runnable {
                     store.dispatch(Action.Download(update, now()))
                     downloadUpdated?.invoke(update)
                 }
+                if (Looper.myLooper() == Looper.getMainLooper()) report.run() else main.post(report)
             },
             media = { control -> mediaControl?.invoke(control) },
         )
@@ -162,7 +167,30 @@ class AppModel(context: Context, barTitle: String) {
      * comes a turn later. A tab opened from a link at launch read the old active tab and mounted it, and that tab's
      * page took the window's compositor from the link's for a frame, which left the link's page blank.
      */
-    fun dispatch(action: Action): Boolean = store.dispatch(action).also { changed -> if (changed) refresh() }
+    fun dispatch(action: Action): Boolean {
+        if (action is Action.ClearHistory) reading.clearSpace(action.spaceId)
+        return store.dispatch(action).also { changed -> if (changed) refresh() }
+    }
+
+    fun editTabs(action: Action): TabEdit? = store.editTabs(action)?.also { refresh() }
+
+    fun undoTabEdit(edit: TabEdit) {
+        if (!store.undoTabEdit(edit)) return
+        refresh()
+        if (tabs.firstOrNull { it.id == activeTabId }?.private == false) {
+            telemetry.browserAction(bay.core.BrowserAction.EDIT_UNDONE, now())
+        }
+    }
+
+    fun closeTabs(ids: List<String>, fallback: BrowserTab, archive: Boolean): TabClose? =
+        store.closeTabs(ids, fallback, archive, now()).also { refresh() }
+
+    fun undoClose(close: TabClose) {
+        val count = store.undoClose(close)
+        if (count == 0u) return
+        refresh()
+        telemetry.tabsReopened(count, now())
+    }
 
     /** Saves at once: as the app leaves the foreground. */
     fun flush() {

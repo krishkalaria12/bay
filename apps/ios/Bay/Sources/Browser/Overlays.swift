@@ -258,3 +258,46 @@ struct TabMorph: View {
     }
   }
 }
+
+/// Keep native text selection and its handles available while offering actions in the thumb area.
+struct SelectionActions: View {
+  @EnvironmentObject private var strings: Strings
+  let browser: BrowserModel
+  let selection: BrowserModel.PageSelection
+
+  var body: some View {
+    HStack(spacing: 0) {
+      if let address = selection.address {
+        Button { browser.useSelection(selection) } label: {
+          VStack(alignment: .leading, spacing: 0) {
+            BayText(strings.t("selection.open"), variant: .footnote, tone: .muted)
+            Text(verbatim: address.host).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+          }
+          .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        }.accessibilityIdentifier("selection-open")
+        action("eye", "selection.preview", "selection-preview") { browser.useSelection(selection, preview: true) }
+        action("magnifyingglass", "bar.search", "selection-search") { browser.searchSelection(selection) }
+      } else {
+        Button { browser.searchSelection(selection) } label: {
+          Label(strings.t("bar.search"), systemImage: "magnifyingglass")
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        }.accessibilityIdentifier("selection-search")
+      }
+      action("doc.on.doc", "selection.copy", "selection-copy") {
+        UIPasteboard.general.string = selection.text
+        browser.selection = nil
+      }
+      action("xmark", "tabSheet.close", "selection-close") { browser.selection = nil }
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(BayColor.foreground)
+    .padding(.leading, Space.lg).padding(.trailing, Space.xs).padding(.vertical, Space.xs)
+    .baySurface(radius: Radius.card)
+  }
+
+  private func action(_ image: String, _ key: String, _ id: String, perform: @escaping () -> Void) -> some View {
+    Button(action: perform) { Image(systemName: image).frame(width: 44, height: 44) }
+      .accessibilityIdentifier(id)
+      .accessibilityLabel(Text(verbatim: strings.t(key)))
+  }
+}

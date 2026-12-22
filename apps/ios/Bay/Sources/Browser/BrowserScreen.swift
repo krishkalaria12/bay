@@ -55,7 +55,7 @@ struct BrowserScreen: View {
 
   /// Fixed site controls follow the bar's visibility and always clear the home indicator.
   private var coveredBottom: CGFloat {
-    guard !browser.fullscreen else { return 0 }
+    guard !browser.fullscreen, browser.find == nil else { return 0 }
     if reading { return safeBottom }
     return max(safeBottom, Space.md) + Space.xs + Self.barHeight + Space.sm
   }
@@ -69,7 +69,9 @@ struct BrowserScreen: View {
         let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
         ReadingPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
           .animation(reduceMotion ? nil : barAnimation, value: reading)
-          .ignoresSafeArea(edges: .bottom)
+          // Give Find the actual visible viewport so even the last line can clear the keyboard.
+          .padding(.bottom, browser.find == nil ? 0 : FindBar.height + Space.xs)
+          .ignoresSafeArea(browser.find == nil ? .all : [], edges: .bottom)
           .offset(x: browser.spaceSlide + browser.swipeOffset)
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
@@ -118,7 +120,12 @@ struct BrowserScreen: View {
           if let item = browser.downloadToast {
             DownloadToast(browser: browser, item: item)
           }
-          if let toast = browser.toast {
+          if let selection = browser.selection, selection.tabId == app.activeTabId, browser.overlay == .none,
+             browser.panel == nil, !browser.covered, !browser.fullscreen, browser.find == nil,
+             browser.picking == nil, !(browser.locked && browser.activeTab?.private == true) {
+            SelectionActions(browser: browser, selection: selection)
+          }
+          if let toast = browser.toast, toast.editor == nil || toast.editor != browser.panel {
             ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
           }
           if browser.tip == .bar {
@@ -230,6 +237,7 @@ struct BrowserScreen: View {
       browser.refreshMounted()
     }
     .onChange(of: app.activeTabId) { _ in
+      browser.selection = nil
       browser.resetBarScroll()
       browser.refreshMounted()
       browser.pauseMediaLeft()

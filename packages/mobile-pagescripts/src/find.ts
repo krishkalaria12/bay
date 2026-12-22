@@ -1,113 +1,184 @@
-// Find on page: matches in the page's visible text are highlighted with the CSS Custom Highlight API, which marks
-// ranges without changing the page's DOM, through a constructed style sheet (a page's Content Security Policy can't
-// block one). Engines without highlights select the current match instead. Matching ignores case and stays within one
-// text node. State lives under Symbol.for("bay.find").
+// Find on page keeps the matching DOM ranges in the isolated script world. Counting, painting and
+// stepping all use this one list. CSS custom highlights leave the page and its selection intact.
 import { withArgs } from "./args.ts";
 
 /** At most this many matches are marked, so a huge page stays responsive. */
 export const MAX_MATCHES = 1000;
 
 export interface FindResult {
-  /** Matches on the page (at most MAX_MATCHES). */
   count: number;
   /** The current match, from 0; -1 when there are none. */
   index: number;
 }
 
-const HELPERS = `
+const STATE = `
 const state = (window[Symbol.for("bay.find")] ??= {});
-const highlights = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
-const show = () => {
-  const current = state.ranges[state.index];
+const highlights = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function" &&
+  typeof CSSStyleSheet !== "undefined" && CSSStyleSheet.prototype.replaceSync && document.adoptedStyleSheets;
+`;
+
+const CLEAR = `
+clearTimeout(state.flash);
+if (highlights) {
+  CSS.highlights.delete("bay-find");
+  CSS.highlights.delete("bay-find-current");
+  CSS.highlights.delete("bay-find-flash");
+  for (const root of state.roots || []) {
+    root.adoptedStyleSheets = root.adoptedStyleSheets.filter(sheet => sheet !== state.sheet);
+  }
+} else if (state.selection) {
+  const selection = getSelection();
+  if (selection?.rangeCount && selection.getRangeAt(0) === state.selection) selection.removeAllRanges();
+}
+state.selection = null;
+state.roots = new Set();
+state.ranges = [];
+state.index = -1;
+`;
+
+const SHOW = `
+const current = state.ranges[state.index];
+if (current) {
+  // Work outwards, measuring again after each scroll. A match inside a panel can look onscreen
+  // in window coordinates even while the panel clips it.
+  const reveal = (target, left, top, width, height) => {
+    const rect = current.getBoundingClientRect();
+    const dx = rect.left < left || rect.right > left + width ? rect.left + (rect.width - width) / 2 - left : 0;
+    const dy = rect.top < top || rect.bottom > top + height ? rect.top + (rect.height - height) / 2 - top : 0;
+    if (dx || dy) target.scrollBy({ left: dx, top: dy, behavior: "instant" });
+  };
+  let child = current.startContainer;
+  while (child) {
+    child = child.assignedSlot || child.parentElement || child.getRootNode().host;
+    if (!child || child === document.scrollingElement) break;
+    if (child.scrollHeight <= child.clientHeight && child.scrollWidth <= child.clientWidth) continue;
+    const rect = child.getBoundingClientRect();
+    reveal(child, rect.left + child.clientLeft, rect.top + child.clientTop, child.clientWidth, child.clientHeight);
+  }
+  const viewport = window.visualViewport;
+  reveal(window, viewport?.offsetLeft ?? 0, viewport?.offsetTop ?? 0, viewport?.width ?? innerWidth, viewport?.height ?? innerHeight);
+  if (highlights) {
+    clearTimeout(state.flash);
+    CSS.highlights.delete("bay-find-flash");
+    CSS.highlights.set("bay-find-current", new Highlight(current));
+    if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      CSS.highlights.set("bay-find-flash", new Highlight(current));
+      state.flash = setTimeout(() => CSS.highlights.delete("bay-find-flash"), 380);
+    }
+  } else {
+    const selection = getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(current);
+    state.selection = current;
+  }
+}
+return { count: state.ranges.length, index: state.index };
+`;
+
+/** Index visible runs of inline text, with the original UTF-16 offsets needed by Range. */
+export const FIND_SCRIPT = String.raw`
+${STATE}
+${CLEAR}
+if (!args.query.trim()) return { count: 0, index: -1 };
+const limit = ${MAX_MATCHES};
+const escaped = args.query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replace(/\s+/gu, "\\s+");
+const pattern = new RegExp(escaped, args.matchCase ? "gu" : "giu");
+const wordBefore = /[\p{L}\p{M}\p{N}_]$/u;
+const wordAfter = /^[\p{L}\p{M}\p{N}_]/u;
+let text = "";
+let parts = [];
+const flush = () => {
+  if (!text) return;
+  let part = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (state.ranges.length >= limit) break;
+    const start = match.index;
+    const end = start + match[0].length;
+    if (args.wholeWords && (wordBefore.test(text.slice(Math.max(0, start - 2), start)) ||
+                            wordAfter.test(text.slice(end, end + 2)))) continue;
+    while (parts[part].end <= start) part++;
+    const range = document.createRange();
+    range.setStart(parts[part].node, start - parts[part].start);
+    while (parts[part].end < end) part++;
+    range.setEnd(parts[part].node, end - parts[part].start);
+    if (!Array.from(range.getClientRects()).some(rect => rect.width && rect.height)) continue;
+    state.ranges.push(range);
+    state.roots.add(range.startContainer.getRootNode());
+  }
+  text = "";
+  parts = [];
+};
+
+// Range cannot cross a shadow boundary. Follow assigned slots once, skipping unrendered light DOM.
+const skip = new Set(["script", "style", "template", "noscript", "input", "textarea", "select", "option"]);
+const walk = node => {
+  if (state.ranges.length >= limit) return;
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (!node.length) return;
+    parts.push({ node, start: text.length, end: text.length + node.length });
+    text += node.data;
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE || skip.has(node.localName)) return;
+  const style = getComputedStyle(node);
+  if (node.hidden || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" ||
+      style.contentVisibility === "hidden" || style.opacity === "0") return;
+  const boundary = node.shadowRoot || node.localName === "slot" || node.localName === "br" ||
+    (style.display && style.display !== "inline" && style.display !== "contents");
+  if (boundary) flush();
+  if (node.localName === "details" && !node.open) {
+    const summary = node.querySelector(":scope > summary");
+    if (summary) walk(summary);
+  } else {
+    const assigned = node.assignedNodes?.({ flatten: true });
+    const children = assigned?.length ? assigned : (node.shadowRoot || node).childNodes;
+    for (const child of children) {
+      if (state.ranges.length >= limit) break;
+      walk(child);
+    }
+  }
+  if (boundary) flush();
+};
+walk(document.body || document.documentElement);
+flush();
+if (state.ranges.length) {
+  const first = state.ranges.findIndex(range => range.getBoundingClientRect().bottom >= (window.visualViewport?.offsetTop ?? 0));
+  state.index = Math.max(first, 0);
   if (highlights) {
     if (!state.sheet) {
       state.sheet = new CSSStyleSheet();
-      state.sheet.replaceSync("::highlight(bay-find){background-color:#FFE066;color:#1C1C1E}::highlight(bay-find-current){background-color:#FF9F0A;color:#1C1C1E}");
+      state.sheet.replaceSync(
+        "::highlight(bay-find){background-color:#FFE066;color:#1C1C1E}" +
+        "::highlight(bay-find-current){background-color:#FF9F0A;color:#1C1C1E}" +
+        "::highlight(bay-find-flash){background-color:#713800;color:white}"
+      );
     }
-    if (!document.adoptedStyleSheets.includes(state.sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, state.sheet];
+    for (const root of state.roots) root.adoptedStyleSheets = [...root.adoptedStyleSheets, state.sheet];
     CSS.highlights.set("bay-find", new Highlight(...state.ranges));
-    CSS.highlights.set("bay-find-current", current ? new Highlight(current) : new Highlight());
-  } else if (current) {
-    const selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(current);
-  }
-  if (current) {
-    const rect = current.getBoundingClientRect();
-    if (rect.top < innerHeight * 0.15 || rect.bottom > innerHeight * 0.6) {
-      scrollBy({ top: rect.top - innerHeight * 0.3, behavior: "instant" });
-    }
-  }
-  return { count: state.ranges.length, index: current ? state.index : -1 };
-};
-const clear = () => {
-  if (highlights) {
-    CSS.highlights.delete("bay-find");
-    CSS.highlights.delete("bay-find-current");
-  }
-  if (state.sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== state.sheet);
-  if (!highlights && state.ranges && state.ranges.length) getSelection().removeAllRanges();
-  state.ranges = [];
-  state.index = 0;
-};
-`;
-
-/** Marks every match of `args.query` and scrolls to the first one at or below the top of the screen. */
-export const FIND_SCRIPT = `
-const QUERY = args.query;
-${HELPERS}
-clear();
-const needle = QUERY.toLocaleLowerCase();
-if (!needle.trim()) return { count: 0, index: -1 };
-const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "SELECT", "OPTION"]);
-const hidden = new Map();
-const isHidden = (element) => {
-  if (!element) return false;
-  if (hidden.has(element)) return hidden.get(element);
-  const style = getComputedStyle(element);
-  const result = SKIP.has(element.tagName.toUpperCase()) || style.display === "none" || style.visibility === "hidden" || isHidden(element.parentElement);
-  hidden.set(element, result);
-  return result;
-};
-const ranges = [];
-const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-for (let node = walker.nextNode(); node && ranges.length < ${MAX_MATCHES}; node = walker.nextNode()) {
-  const text = node.nodeValue.toLocaleLowerCase();
-  let at = text.indexOf(needle);
-  if (at < 0 || isHidden(node.parentElement)) continue;
-  while (at >= 0 && ranges.length < ${MAX_MATCHES}) {
-    const range = document.createRange();
-    range.setStart(node, at);
-    range.setEnd(node, at + needle.length);
-    ranges.push(range);
-    at = text.indexOf(needle, at + needle.length);
   }
 }
-state.ranges = ranges;
-const first = ranges.findIndex((range) => range.getBoundingClientRect().bottom >= 0);
-state.index = first < 0 ? 0 : first;
-return show();
+${SHOW}
 `;
 
-export function findScript(query: string): string {
-  return withArgs(FIND_SCRIPT, { query });
+export function findScript(query: string, options: { matchCase?: boolean; wholeWords?: boolean } = {}): string {
+  return withArgs(FIND_SCRIPT, { query, ...options });
 }
 
-/** Moves to the next (`args.step` 1) or previous (-1) match, wrapping around. */
+/** Moves to the next (1) or previous (-1) match, wrapping around. */
 export const FIND_STEP_SCRIPT = `
-${HELPERS}
-if (!state.ranges || !state.ranges.length) return { count: 0, index: -1 };
+${STATE}
+if (!state.ranges?.length) return { count: 0, index: -1 };
 state.index = (state.index + args.step + state.ranges.length) % state.ranges.length;
-return show();
+${SHOW}
 `;
 
 export function findStepScript(step: 1 | -1): string {
   return withArgs(FIND_STEP_SCRIPT, { step });
 }
 
-/** Removes the marks. */
+/** Removes Find's highlights and releases the ranges, including those in shadow roots. */
 export const FIND_CLEAR_SCRIPT = `
-${HELPERS}
-clear();
+${STATE}
+${CLEAR}
 return true;
 `;

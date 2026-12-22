@@ -19,8 +19,8 @@ use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Image, ImageFormat, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, img, prelude::FluentBuilder, px, relative,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, img, prelude::FluentBuilder, px, relative,
 };
 
 use super::{empty_state, open_from_page, page_header, page_theme, search_box};
@@ -175,7 +175,7 @@ pub struct DownloadsPage {
     host: Host,
     window_id: String,
     search: Entity<TextInput>,
-    scroll: ScrollHandle,
+    positions: bay_widgets::PanelPositions,
 }
 
 impl DownloadsPage {
@@ -188,7 +188,7 @@ impl DownloadsPage {
             host,
             window_id: window_id.to_owned(),
             search,
-            scroll: ScrollHandle::new(),
+            positions: Default::default(),
         }
     }
 }
@@ -198,12 +198,12 @@ impl Render for DownloadsPage {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
         super::style_search(&self.search, &theme, cx);
         let query = self.search.read(cx).text().to_owned();
-        let (downloads, all_running) = {
+        let (downloads, all_running, cleared) = {
             let b = self.host.store(cx);
             let all = b.downloads_in(&self.window_id);
             let running = all.iter().all(|d| d.state == "downloading");
             let shown: Vec<Download> = matching(&all, &query).into_iter().cloned().collect();
-            (shown, running)
+            (shown, running, all.is_empty())
         };
         let actions: Vec<AnyElement> = if all_running {
             Vec::new()
@@ -229,7 +229,12 @@ impl Render for DownloadsPage {
             .flex_col()
             .line_height(gpui::relative(1.2))
             .child(header);
+        let scroll = self.positions.get("downloads", &query);
         if downloads.is_empty() {
+            scroll.clear();
+            if cleared {
+                self.positions.clear("downloads");
+            }
             let title = if query.trim().is_empty() {
                 "Files you download appear here"
             } else {
@@ -250,7 +255,7 @@ impl Render for DownloadsPage {
         page.child(div().flex_1().min_h_0().child(virtual_list(
             "downloads-list",
             &items,
-            &self.scroll,
+            scroll.list(&items),
             {
                 move |range, _, cx| {
                     range

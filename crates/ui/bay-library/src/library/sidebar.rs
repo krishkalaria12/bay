@@ -104,6 +104,7 @@ pub struct LibrarySidebar {
     search: Entity<TextInput>,
     width: f32,
     only_small: bool,
+    positions: bay_widgets::PanelPositions,
 }
 
 impl LibrarySidebar {
@@ -121,6 +122,7 @@ impl LibrarySidebar {
             search,
             width: 300.,
             only_small: false,
+            positions: Default::default(),
         }
     }
 
@@ -390,14 +392,32 @@ impl Render for LibrarySidebar {
             .children(action);
         let query = self.search.read(cx).text().to_owned();
         let contents: AnyElement = match section {
-            Section::Downloads => downloads(&self.host, &self.window_id, &theme, &query, cx),
-            Section::Spaces => spaces(&self.host, &self.window_id, &theme, &query, cx),
+            Section::Downloads => downloads(
+                &self.host,
+                &self.window_id,
+                &theme,
+                &query,
+                &mut self.positions,
+                cx,
+            ),
+            Section::Spaces => spaces(
+                &self.host,
+                &self.window_id,
+                &theme,
+                &query,
+                &mut self.positions,
+                cx,
+            ),
             _ => {
                 let this = cx.entity();
                 let b = Body {
                     host: self.host.clone(),
                     window_id: self.window_id.clone(),
                     theme: theme.clone(),
+                    scroll: self.positions.get(
+                        section.id(),
+                        (&query, section == Section::Archive && self.only_small),
+                    ),
                     query,
                     width: self.width,
                     compact: true,
@@ -481,13 +501,22 @@ impl Render for LibrarySidebar {
 }
 
 /// The sidebar's Downloads (SidebarDownloads): a row each, its kind and site once done.
-fn downloads(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut App) -> AnyElement {
+fn downloads(
+    host: &Host,
+    window_id: &str,
+    theme: &Theme,
+    query: &str,
+    positions: &mut bay_widgets::PanelPositions,
+    cx: &mut App,
+) -> AnyElement {
     let shown: Vec<bay_state::model::Download> = {
         let b = host.store(cx);
         let all = b.downloads_in(window_id);
         matching(&all, query).into_iter().cloned().collect()
     };
+    let scroll = positions.get("downloads", query);
     if shown.is_empty() {
+        scroll.clear();
         return div()
             .flex_1()
             .flex()
@@ -625,8 +654,11 @@ fn downloads(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut 
                 .into_any_element()
         })
         .collect();
-    div()
-        .id("library-side-downloads")
+    scroll
+        .children(
+            "library-side-downloads",
+            shown.iter().map(|d| &d.id).enumerate(),
+        )
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -638,7 +670,14 @@ fn downloads(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut 
 
 /// The spaces side by side, a column each with its folders and pinned tabs over a line and its open tabs below, and
 /// a + for a new one after them (LibrarySpaces).
-fn spaces(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut App) -> AnyElement {
+fn spaces(
+    host: &Host,
+    window_id: &str,
+    theme: &Theme,
+    query: &str,
+    positions: &mut bay_widgets::PanelPositions,
+    cx: &mut App,
+) -> AnyElement {
     let columns = space_columns(host.store(cx), query);
     if columns.is_empty() {
         return empty(
@@ -762,6 +801,21 @@ fn spaces(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut App
             let nothing = folders.is_empty() && pinned.is_empty() && open.is_empty();
             let (menu_host, w2, space2) = (host.clone(), window_id.to_owned(), c.space_id.clone());
             let menu_switch = switch.clone();
+            let position = positions.get(&c.space_id, query);
+            if nothing {
+                position.clear();
+            }
+            let keys =
+                c.folders
+                    .iter()
+                    .map(|(id, _)| id)
+                    .chain(&c.pinned)
+                    .enumerate()
+                    .chain(
+                        c.open.iter().enumerate().map(|(i, id)| {
+                            (i + folders.len() + pinned.len() + usize::from(line), id)
+                        }),
+                    );
             div()
                 .flex_none()
                 .w(px(SPACE_COLUMN as f32))
@@ -823,11 +877,11 @@ fn spaces(host: &Host, window_id: &str, theme: &Theme, query: &str, cx: &mut App
                         ),
                 )
                 .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "library-col-list-{}",
-                            c.space_id
-                        )))
+                    position
+                        .children(
+                            SharedString::from(format!("library-col-list-{}", c.space_id)),
+                            keys,
+                        )
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()

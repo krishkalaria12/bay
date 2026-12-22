@@ -4,7 +4,10 @@
 #ifndef BAY_MOBILE_BROWSER_BAY_DOWNLOAD_MANAGER_DELEGATE_H_
 #define BAY_MOBILE_BROWSER_BAY_DOWNLOAD_MANAGER_DELEGATE_H_
 
+#include <map>
 #include <string>
+
+#include "base/functional/callback.h"
 
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
@@ -31,6 +34,7 @@ class BayDownloadManagerDelegate : public content::DownloadManagerDelegate, publ
 
   // Cancels the download with this id (its GUID) in whichever profile has it.
   static void Cancel(const std::string& guid);
+  static void Decide(const std::string& guid, bool proceed);
 
   // content::DownloadManagerDelegate:
   void Shutdown() override;
@@ -46,6 +50,7 @@ class BayDownloadManagerDelegate : public content::DownloadManagerDelegate, publ
                       download::DownloadTargetCallback callback,
                       const base::FilePath& target_path);
 
+  std::map<std::string, base::OnceCallback<void(bool)>> pending_;
   raw_ptr<content::DownloadManager> download_manager_;
   base::ScopedMultiSourceObservation<download::DownloadItem, download::DownloadItem::Observer> observations_{this};
   base::WeakPtrFactory<BayDownloadManagerDelegate> weak_factory_{this};

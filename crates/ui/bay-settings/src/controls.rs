@@ -55,6 +55,20 @@ pub fn geometry() -> serde_json::Value {
     }).collect()))
 }
 
+/// Translate the same probes used by search into the pane's unscrolled coordinates.
+pub fn row_tops(scroll: &gpui::ScrollHandle) -> Vec<(String, f32)> {
+    let origin = scroll.bounds().top() + scroll.offset().y;
+    let mut rows = BOUNDS.with_borrow(|bounds| {
+        bounds
+            .iter()
+            .filter(|(id, _)| id.starts_with("row-") || id.starts_with("section-"))
+            .map(|(id, bounds)| (id.clone(), f32::from(bounds.top() - origin)))
+            .collect::<Vec<_>>()
+    });
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    rows
+}
+
 pub fn probe(id: impl Into<String>) -> AnyElement {
     let id = id.into();
     gpui::canvas(

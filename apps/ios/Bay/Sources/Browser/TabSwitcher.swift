@@ -86,6 +86,7 @@ struct TabSwitcher: View {
   @State private var folderLift: CGFloat = 0
   @State private var folderTarget: String?
 
+  private enum GridAnchor { case bottom }
   private static let columns = 2
   private static let essentialColumns = 3
   private static let gap: CGFloat = 10
@@ -127,6 +128,7 @@ struct TabSwitcher: View {
                 TabCard(
                   tab: tab, index: index, count: tabs.count, width: cardWidth, height: cardHeight,
                   active: tab.id == app.activeTabId, browser: browser)
+                  .id(browser.restoredCards[tab.id]?.uuidString ?? tab.id)
                   .transition(.opacity)
               }
             }
@@ -136,17 +138,20 @@ struct TabSwitcher: View {
           .padding(.horizontal, Space.gutter)
           .padding(.top, Space.sm)
           .padding(.bottom, 52 + Space.xxl)
+          // A permanent target outside the lazy grid includes the clearance for the bottom controls.
+          Color.clear.frame(height: 1).id(GridAnchor.bottom)
         }
         // Opened from a page, on that page's card, so the page has its card to shrink into.
         .onAppear {
-          if browser.opening != nil { reader.scrollTo(app.activeTabId, anchor: .center) }
+          if browser.opening != nil { reader.scrollTo(browser.restoredCards[app.activeTabId]?.uuidString ?? app.activeTabId, anchor: .center) }
         }
-        // Undo appends a new active card. An entire row may have disappeared on close,
-        // leaving the restored card underneath the switcher's bottom controls.
-        .onChange(of: tabs.map(\.id)) { [count = tabs.count, space = app.activeSpaceId] ids in
-          guard space == app.activeSpaceId, ids.count > count, ids.last == app.activeTabId else { return }
-          withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            reader.scrollTo(app.activeTabId, anchor: .center)
+        // A middle insertion leaves the current viewport alone. When the last row returns, reveal
+        // its entire height, including the bottom controls, after the grid has committed its layout.
+        .onChange(of: browser.restoredCards) { restored in
+          guard let last = browser.switcherTabs.last?.id, let key = restored[last] else { return }
+          DispatchQueue.main.async {
+            guard browser.restoredCards[last] == key, browser.switcherTabs.last?.id == last else { return }
+            reader.scrollTo(GridAnchor.bottom, anchor: .bottom)
           }
         }
         }
@@ -251,6 +256,7 @@ struct TabSwitcher: View {
       .buttonStyle(.pressFeedback)
       .accessibilityLabel(Text(verbatim: strings.t("space.edit.title", ["name": name])))
       .accessibilityIdentifier("tab-switcher-icon")
+      if browser.activeTab?.private != true { readingMenu }
       Button(action: onSettings) {
         BayIconView(.settings, size: IconSize.small, color: BayColor.muted)
           .frame(width: 40, height: 40)
@@ -261,6 +267,33 @@ struct TabSwitcher: View {
       .accessibilityIdentifier("tab-switcher-settings")
     }
     .frame(minHeight: 44)
+  }
+
+  private var readingMenu: some View {
+    Menu {
+      let unfinished = app.tabs.filter { browser.readingPercent($0, unfinishedOnly: true) > 0 }
+      if !unfinished.isEmpty {
+        Section(header: Text(verbatim: strings.t("reading.continue"))) {
+          ForEach(unfinished.sorted { $0.lastVisit > $1.lastVisit }.prefix(3), id: \.id) { tab in
+            Button { browser.continueReading(tab) } label: {
+              Text(verbatim: tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title)
+              Text(verbatim: strings.t("reading.percent", ["percent": "\(browser.readingPercent(tab))"]))
+            }
+            .accessibilityIdentifier("reading-continue-\(tab.id)")
+          }
+        }
+      }
+      Toggle(isOn: Binding(get: { app.reading.enabled() }, set: { browser.setReadingEnabled($0) })) {
+        Text(verbatim: strings.t("reading.progress"))
+      }
+      .accessibilityIdentifier("reading-progress")
+    } label: {
+      BayIconView(.reader, size: IconSize.small, color: BayColor.muted)
+        .frame(width: 40, height: 40)
+        .background(BayColor.fill, in: Circle())
+    }
+    .accessibilityLabel(Text(verbatim: strings.t("reading.options")))
+    .accessibilityIdentifier("reading-options")
   }
 
   private func essentialTiles(_ pins: [PinnedSite], width: CGFloat) -> some View {
@@ -683,6 +716,8 @@ private struct TabCard: View {
 
   var body: some View {
     let title = tab.title.isEmpty ? (tab.url.isEmpty ? strings.t("tabs.newTab") : displayUrl(url: tab.url)) : tab.title
+    let percent = browser.readingPercent(tab)
+    let position = strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])
     let site = tab.url.isEmpty ? title : String(displayUrl(url: tab.url).replacingOccurrences(of: "www.", with: "", options: .anchored).split(separator: "/").first ?? "")
     VStack(alignment: .leading, spacing: Space.xs) {
       ZStack(alignment: .topTrailing) {
@@ -696,6 +731,15 @@ private struct TabCard: View {
         } label: {
           picture
             .frame(width: width, height: height)
+            .overlay(alignment: .bottomLeading) {
+              if percent > 0 {
+                Capsule().fill(BayColor.accent)
+                  .frame(width: (width - 2 * Space.md) * CGFloat(percent) / 100, height: 3)
+                  .background(Color.black.opacity(0.12), in: Capsule())
+                  .padding(Space.md)
+                  .allowsHitTesting(false)
+              }
+            }
             .background(tab.private ? Color(RGBA(0x17, 0x17, 0x17)) : (scheme == .dark ? Color(RGBA(0x17, 0x17, 0x17)) : .white))
             .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
             .overlay(
@@ -709,8 +753,7 @@ private struct TabCard: View {
         .scaleEffect(held && carried == nil ? 1.03 : 1)
         .shadow(color: .black.opacity(carried == nil ? 0.12 : 0.3), radius: carried == nil ? 10 : 18, y: carried == nil ? 4 : 10)
         .accessibilityLabel(Text(verbatim: strings.t("tabs.openLabel", ["title": title])))
-        .accessibilityValue(
-          Text(verbatim: strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])))
+        .accessibilityValue(Text(verbatim: percent > 0 ? position + ", " + strings.t("reading.percent", ["percent": "\(percent)"]) : position))
         .accessibilityAddTraits(active ? .isSelected : [])
         // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
         .accessibilityAction(named: Text(verbatim: strings.t("tabs.archiveLabel", ["title": title]))) { dismiss(archive: true) }
