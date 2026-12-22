@@ -777,6 +777,14 @@ fragment float4 polychrome_sprite_fragment(
   return color;
 }
 
+// A group's picture is already multiplied by its own alpha, so it fades as a whole.
+fragment float4 group_fragment(
+    PolychromeSpriteFragmentInput input [[stage_in]],
+    texture2d<float> picture [[texture(SpriteInputIndex_AtlasTexture)]]) {
+  constexpr sampler picture_sampler(filter::nearest);
+  return picture.sample(picture_sampler, input.tile_position) * input.opacity;
+}
+
 struct PathTileFragmentInput {
   float4 position [[position]];
   uint tile_id [[flat]];

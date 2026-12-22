@@ -266,6 +266,10 @@ impl WindowInvalidator {
         self.inner.borrow().draw_phase == DrawPhase::None
     }
 
+    pub fn is_painting(&self) -> bool {
+        matches!(self.inner.borrow().draw_phase, DrawPhase::Paint)
+    }
+
     #[track_caller]
     pub fn debug_assert_paint(&self) {
         debug_assert!(
@@ -1628,6 +1632,8 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Whether what's drawn now goes into a group's picture.
+    pub(crate) grouped: bool,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2915,6 +2921,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            grouped: false,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -5642,6 +5649,42 @@ impl Window {
         result
     }
 
+    /// Fades what `f` draws by `style`'s opacities.
+    pub(crate) fn with_style_opacity<R>(
+        &mut self,
+        style: &Style,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_element_opacity(style.opacity, |window| {
+            window.with_group_opacity(style.group_opacity, f)
+        })
+    }
+
+    /// Fades what `f` draws as one picture. Everything in it is drawn whole, whatever the opacity around it.
+    fn with_group_opacity<R>(&mut self, opacity: Option<f32>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(opacity) = opacity else {
+            return f(self);
+        };
+        let faded = self.element_opacity() * opacity;
+        if faded.is_nan() || faded <= 0. || faded >= 1. {
+            return self.with_element_opacity(Some(opacity), f);
+        }
+
+        let painting = self.invalidator.is_painting();
+        let previous_opacity = mem::replace(&mut self.element_opacity, 1.);
+        let previously_grouped = mem::replace(&mut self.grouped, true);
+        if painting {
+            self.next_frame.scene.push_group(faded);
+        }
+        let result = f(self);
+        if painting {
+            self.next_frame.scene.pop_group();
+        }
+        self.grouped = previously_grouped;
+        self.element_opacity = previous_opacity;
+        result
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -6410,7 +6453,10 @@ impl Window {
             return false;
         }
 
-        if self.platform_window.background_appearance() != WindowBackgroundAppearance::Opaque {
+        // Subpixel text blends each color by itself, which a group's picture can't keep.
+        if self.grouped
+            || self.platform_window.background_appearance() != WindowBackgroundAppearance::Opaque
+        {
             return false;
         }
 

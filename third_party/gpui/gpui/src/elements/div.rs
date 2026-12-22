@@ -2566,7 +2566,7 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = window.with_element_opacity(style.opacity, |window| {
+                            let result = window.with_style_opacity(&style, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
                             (result, element_state)
@@ -2737,7 +2737,7 @@ impl Interactivity {
 
                 let (scale, rotation, origin) = self.prepainted_transform;
                 let transform = window.push_transform(origin, scale.unwrap_or((1., 1.)), rotation);
-                window.with_element_opacity(style.opacity, |window| {
+                window.with_style_opacity(&style, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(

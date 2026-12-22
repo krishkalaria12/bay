@@ -1472,6 +1472,14 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     return blend_color(color, input.opacity * saturate(0.5 - distance));
 }
 
+// --- groups --- //
+
+// A group's picture is already multiplied by its own alpha, so it fades as a whole.
+@fragment
+fn fs_group(input: PolySpriteVarying) -> @location(0) vec4<f32> {
+    return textureSample(t_sprite, s_sprite, input.tile_position) * input.opacity;
+}
+
 // --- surfaces --- //
 
 struct SurfaceParams {
