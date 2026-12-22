@@ -1,5 +1,5 @@
 //! `cargo xtask design`: finds text sizes, corners, shadows, colours and animation lengths typed into the desktop
-//! app's screens, which belong to the design values (`bay_theme::design`) and the shared controls
+//! app's screens, and glass they draw themselves, which belong to the design values (`bay_theme::design`) and the shared controls
 //! (`bay_widgets::ui`). What was there before the check is listed in `design.txt`, which can only get shorter.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +47,7 @@ macro_rules! kind {
     };
 }
 
-static KINDS: [Kind; 5] = [
+static KINDS: [Kind; 6] = [
     kind!(
         "text",
         "bay_widgets::ui::text or typed, with a TextRole",
@@ -72,6 +72,11 @@ static KINDS: [Kind; 5] = [
         "motion",
         "bay_theme::design::motion",
         r"\bAnimation::new\(\s*(?:std::time::)?Duration::from_\w+\(\s*[\d.]|[(,]\s*\d*\.\d+,\s*(?:\w+::)*Curve::"
+    ),
+    kind!(
+        "glass",
+        "bay_widgets::ui::Surface",
+        r"\bliquid_glass\(|\bvisual_effect\(|\bGlassPanel::new\(|\.glass\b"
     ),
 ];
 
@@ -297,6 +302,15 @@ mod tests {
     fn named_values_comments_and_tests_are_not_cases() {
         let text = "// text_size(px(13.)) was here\nlet a = div().text_size(px(role.size())).rounded(px(corner::CARD)); // \"#FFFFFF\"\nmotion.set(on, motion::SWITCH, Curve::OutQuad, now);\n\n#[cfg(test)]\nmod tests {\n    const INK: &str = \"#FFFFFF\";\n}\n";
         assert!(values(text).is_empty());
+    }
+
+    #[test]
+    fn glass_outside_the_shared_surface_is_found() {
+        let kinds = values(
+            "liquid_glass().tint(tint)\nvisual_effect()\nGlassPanel::new(&theme)\nif theme.glass {}\nSurface::new(\"menu\", &look)\nsettings.str(\"windowMaterial\")\n",
+        );
+        assert_eq!(kinds["glass"], [1, 2, 3, 4]);
+        assert!(exempt("crates/ui/bay-widgets/src/ui/surface.rs"));
     }
 
     #[test]

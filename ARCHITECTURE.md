@@ -105,7 +105,11 @@ gives a control's colours on what's behind it, checked for contrast in every spa
 shared controls with them. A screen uses those controls and names; it types no values of its own.
 
 - `bay://design`, in development builds, shows every control in every state, in light, dark and high contrast.
-- `cargo xtask design` fails on a new typed-in value. `crates/tools/xtask/design.txt` lists the ones from before the
+- What floats (dialogs, sheets, popovers, palettes, toasts) is a `Surface`. `Theme::surface` decides what it's made of
+  from its role, the Glass setting and what the window can show: only palettes and popovers are glass, a surface on
+  glass is solid, and Reduce Transparency and Increase Contrast make everything solid. Glass sees web pages but not
+  what the app draws, so over an app page a surface is told the page's colour (`Surface::behind`).
+- `cargo xtask design` fails on a new typed-in value, and on glass drawn outside `Surface` and the window's backdrop. `crates/tools/xtask/design.txt` lists the ones from before the
   rule, and only gets shorter: after moving a screen to the shared controls, run `cargo xtask design --update`.
 - A picture's own numbers (icons, the postcard, a power-up) aren't design values. `design.rs` names those files.
 

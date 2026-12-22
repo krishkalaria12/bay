@@ -10,6 +10,7 @@ crates/ui/bay-app/src/bookmarks_bar.rs corner 2
 crates/ui/bay-app/src/bookmarks_bar.rs text 2
 crates/ui/bay-app/src/card.rs color 18
 crates/ui/bay-app/src/card.rs corner 13
+crates/ui/bay-app/src/card.rs glass 2
 crates/ui/bay-app/src/card.rs motion 2
 crates/ui/bay-app/src/card.rs shadow 3
 crates/ui/bay-app/src/card.rs text 15
@@ -93,6 +94,7 @@ crates/ui/bay-app/src/site/preview.rs shadow 1
 crates/ui/bay-app/src/site/preview.rs text 3
 crates/ui/bay-app/src/site/selection.rs color 5
 crates/ui/bay-app/src/site/selection.rs corner 3
+crates/ui/bay-app/src/site/selection.rs glass 1
 crates/ui/bay-app/src/site/selection.rs motion 1
 crates/ui/bay-app/src/site/selection.rs shadow 1
 crates/ui/bay-app/src/site/selection.rs text 1
@@ -109,6 +111,7 @@ crates/ui/bay-app/src/toast.rs shadow 1
 crates/ui/bay-app/src/toast.rs text 3
 crates/ui/bay-app/src/window.rs color 5
 crates/ui/bay-app/src/window.rs corner 4
+crates/ui/bay-app/src/window.rs glass 3
 crates/ui/bay-app/src/window.rs shadow 3
 crates/ui/bay-app/src/window.rs text 3
 crates/ui/bay-calendar/src/alert.rs color 1
@@ -130,10 +133,12 @@ crates/ui/bay-capture/src/markup.rs motion 1
 crates/ui/bay-capture/src/markup.rs shadow 1
 crates/ui/bay-command-bar/src/lib.rs color 9
 crates/ui/bay-command-bar/src/lib.rs corner 5
+crates/ui/bay-command-bar/src/lib.rs glass 2
 crates/ui/bay-command-bar/src/lib.rs motion 2
 crates/ui/bay-command-bar/src/lib.rs text 7
 crates/ui/bay-command-bar/src/view.rs color 13
 crates/ui/bay-command-bar/src/view.rs corner 2
+crates/ui/bay-command-bar/src/view.rs glass 4
 crates/ui/bay-command-bar/src/view.rs shadow 1
 crates/ui/bay-command-bar/src/view.rs text 4
 crates/ui/bay-extensions/src/overlays.rs color 6
@@ -148,6 +153,7 @@ crates/ui/bay-extensions/src/toolbar.rs corner 1
 crates/ui/bay-extensions/src/toolbar.rs text 1
 crates/ui/bay-import-ui/src/window.rs color 11
 crates/ui/bay-import-ui/src/window.rs corner 10
+crates/ui/bay-import-ui/src/window.rs glass 1
 crates/ui/bay-import-ui/src/window.rs motion 3
 crates/ui/bay-import-ui/src/window.rs text 29
 crates/ui/bay-library/src/boosts/view.rs color 13
@@ -217,6 +223,7 @@ crates/ui/bay-onboarding/src/intro.rs color 8
 crates/ui/bay-onboarding/src/intro.rs text 2
 crates/ui/bay-onboarding/src/lib.rs color 1
 crates/ui/bay-onboarding/src/lib.rs corner 1
+crates/ui/bay-onboarding/src/lib.rs glass 1
 crates/ui/bay-onboarding/src/lib.rs shadow 1
 crates/ui/bay-onboarding/src/steps.rs color 2
 crates/ui/bay-onboarding/src/steps.rs corner 27
@@ -243,9 +250,11 @@ crates/ui/bay-pages/src/downloads.rs corner 3
 crates/ui/bay-pages/src/downloads.rs text 3
 crates/ui/bay-pages/src/downloads_panel.rs color 23
 crates/ui/bay-pages/src/downloads_panel.rs corner 11
+crates/ui/bay-pages/src/downloads_panel.rs glass 1
 crates/ui/bay-pages/src/downloads_panel.rs text 14
 crates/ui/bay-pages/src/downloads_panel/menu.rs color 2
 crates/ui/bay-pages/src/downloads_panel/menu.rs corner 2
+crates/ui/bay-pages/src/downloads_panel/menu.rs glass 1
 crates/ui/bay-pages/src/downloads_panel/menu.rs text 5
 crates/ui/bay-pages/src/history.rs text 4
 crates/ui/bay-pages/src/lib.rs color 2
@@ -325,6 +334,7 @@ crates/ui/bay-widgets/src/controls.rs color 1
 crates/ui/bay-widgets/src/controls.rs corner 7
 crates/ui/bay-widgets/src/controls.rs text 3
 crates/ui/bay-widgets/src/glass.rs color 1
+crates/ui/bay-widgets/src/glass.rs glass 2
 crates/ui/bay-widgets/src/glass.rs shadow 1
 crates/ui/bay-widgets/src/lib.rs color 1
 crates/ui/bay-widgets/src/palette.rs color 4
@@ -332,6 +342,7 @@ crates/ui/bay-widgets/src/palette.rs corner 2
 crates/ui/bay-widgets/src/palette.rs text 1
 crates/ui/bay-widgets/src/popover.rs color 26
 crates/ui/bay-widgets/src/popover.rs corner 10
+crates/ui/bay-widgets/src/popover.rs glass 1
 crates/ui/bay-widgets/src/popover.rs motion 2
 crates/ui/bay-widgets/src/popover.rs shadow 1
 crates/ui/bay-widgets/src/popover.rs text 5
