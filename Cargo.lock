@@ -1369,7 +1369,6 @@ dependencies = [
  "bay-host",
  "bay-platform",
  "bay-runtime",
- "bay-settings",
  "bay-state",
  "bay-theme",
  "bay-widgets",
