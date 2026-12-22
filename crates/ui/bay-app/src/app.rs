@@ -2733,6 +2733,8 @@ impl Shell {
             changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))
