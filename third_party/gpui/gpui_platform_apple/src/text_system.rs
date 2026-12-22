@@ -199,6 +199,25 @@ impl PlatformTextSystem for AppleTextSystem {
         font_kit_metrics_to_metrics(self.0.read().fonts[font_id.0].metrics())
     }
 
+    fn prewarm_fonts(&self, font_ids: &[FontId]) {
+        const UI_SIZES: [f32; 5] = [11.0, 12.0, 13.0, 14.0, 15.0];
+        const SAMPLE: &str = "AaMm0123456789";
+        for &font_id in font_ids {
+            let mut state = self.0.write();
+            if font_id.0 >= state.fonts.len() {
+                continue;
+            }
+            for size in UI_SIZES {
+                let _ = state.sized_font(font_id, px(size));
+            }
+            let run = FontRun {
+                len: SAMPLE.len(),
+                font_id,
+            };
+            let _ = state.layout_line(SAMPLE, px(13.0), &[run]);
+        }
+    }
+
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
         Ok(bounds_from_rect(
             self.0.read().fonts[font_id.0].typographic_bounds(glyph_id.0)?,

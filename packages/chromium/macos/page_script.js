@@ -143,7 +143,8 @@
   };
 
   const actions = new Map();
-  let positionState = null;
+  // What the page last told Media Session: the length, and how many seconds its own time is ahead of the element's.
+  let positionState = { el: null, duration: undefined, ahead: 0 };
   // Now playing is media the user has heard, as in Chrome's media controls: never a muted autoplay (X's feed), and
   // never a sound effect (chess.com's moves) shorter than Chrome's 5 s floor for a media session.
   const heard = new WeakSet();
@@ -267,7 +268,7 @@
     let state = null;
 
     if (el) {
-      const duration = positionState?.duration ?? el.duration;
+      const duration = positionState.duration ?? el.duration;
       const sessionState = session ? session.playbackState : "none";
       const elementState = el.paused || el.ended ? "paused" : "playing";
       state = {
@@ -277,9 +278,9 @@
         album: md?.album || "",
         artwork: artworkOf(md),
         playbackState: sessionState !== "none" ? sessionState : elementState,
-        position: positionState?.position ?? el.currentTime,
+        position: el.currentTime + (positionState.el === el ? positionState.ahead : 0),
         duration: Number.isFinite(duration) ? duration : null,
-        playbackRate: positionState?.playbackRate ?? el.playbackRate,
+        playbackRate: el.playbackRate,
         hasVideo: el.tagName === "VIDEO" && el.videoWidth > 0,
         actions: [...actions.keys()],
         live: isLive(el),
@@ -425,7 +426,8 @@
     };
   }
 
-  const proto = window.MediaSession && MediaSession.prototype;
+  // From the session itself: Blink adds window.MediaSession only after this script has run.
+  const proto = navigator.mediaSession && getPrototypeOf(navigator.mediaSession);
 
   if (proto) {
     const wrapSetter = (name) => {
@@ -457,10 +459,24 @@
 
     const setPositionState = proto.setPositionState;
     proto.setPositionState = function (state) {
-      positionState = state || null;
-      reportNowPlaying();
+      const result = setPositionState.apply(this, arguments);
+      const { duration, position = 0 } = state || {};
+      // The page says where it is only now and then, and in its own time (a player can run many tracks through one
+      // element): keep how far ahead that is, and the element's time does the rest. Read once the page's own code is
+      // done, as some say where they are about to seek.
+      queueMicrotask(
+        guard(() => {
+          const before = positionState;
+          const el = pickMedia();
+          const ahead = el && duration !== undefined ? position - el.currentTime : 0;
+          positionState = { el, duration, ahead };
 
-      return setPositionState.apply(this, arguments);
+          // Some pages call this every second. The app's clock runs by itself, so only a change is worth telling it.
+          if (el !== before.el || duration !== before.duration || Math.abs(ahead - before.ahead) > 1) reportNowPlaying();
+        }),
+      );
+
+      return result;
     };
   }
 
@@ -1683,13 +1699,21 @@
       c.a >= 1 ? c : { r: c.r * c.a + under.r * (1 - c.a), g: c.g * c.a + under.g * (1 - c.a), b: c.b * c.a + under.b * (1 - c.a), a: 1 };
 
     const headerColor = (page) => {
-      const scrolled = window.scrollY > 4;
+      // A body that scrolls by itself (the root clips) leaves window.scrollY at 0.
+      const scrolled = window.scrollY > 4 || document.body.scrollTop > 4;
 
       for (const x of [innerWidth / 2, innerWidth * 0.2, innerWidth * 0.8]) {
         let pinned = false;
         let color = null;
 
         for (let el = document.elementFromPoint(x, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+          // A colour inside a scrolled box (a chat's transcript) is content passing the edge, not a header, unless
+          // something between them holds it there. A fixed shell further out doesn't: the box scrolls inside it.
+          if (color && !pinned && el.scrollTop > 4) {
+            color = null;
+            break;
+          }
+
           const cs = getComputedStyle(el);
 
           if (cs.position === "fixed" || cs.position === "sticky") pinned = true;

@@ -1,5 +1,6 @@
 ---
-// A terminal window of commands with a copy button. Comment lines (# …) are shown faint and left out of the copy.
+// A dark night terminal window of commands with a rolling Copy button.
+// Comment lines (# …) are shown faint and left out of the copy payload.
 import type { Commands } from "../downloads";
 
 interface Props {
@@ -8,22 +9,27 @@ interface Props {
   class?: string;
 }
 
-const { commands, title = "Terminal", class: className } = Astro.props;
+const { commands, title = "zsh", class: className } = Astro.props;
 const copy = commands.filter((line) => !line.startsWith("#")).join("\n");
 ---
 
-<figure class:list={["overflow-hidden rounded-2xl bg-ink text-white shadow-[0_24px_48px_-28px_rgba(20,22,28,0.6)]", className]}>
-  <figcaption class="flex items-center gap-3 border-b border-white/10 px-4 py-2.5">
+<figure
+  class:list={[
+    "overflow-hidden rounded-[20px] border border-white/10 bg-night-2 text-night-ink shadow-[0_28px_60px_-28px_rgba(0,0,0,0.65)]",
+    className,
+  ]}
+>
+  <figcaption class="flex items-center gap-3 border-b border-white/8 px-4 py-3">
     <span class="flex gap-1.5" aria-hidden="true">
-      <span class="size-3 rounded-full bg-[#ff5f57]"></span>
-      <span class="size-3 rounded-full bg-[#febc2e]"></span>
-      <span class="size-3 rounded-full bg-[#28c840]"></span>
+      <span class="size-2.5 rounded-full bg-white/18"></span>
+      <span class="size-2.5 rounded-full bg-white/18"></span>
+      <span class="size-2.5 rounded-full bg-white/18"></span>
     </span>
-    <span class="flex-1 truncate text-center font-mono text-[12px] text-white/50">{title}</span>
+    <span class="flex-1 truncate text-center font-mono text-[11.5px] tracking-[0.04em] text-night-muted">{title}</span>
     <button
       type="button"
       data-copy={copy}
-      class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12.5px] font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
+      class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 font-mono text-[11.5px] font-medium text-night-ink/85 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
     >
       <svg viewBox="0 0 24 24" class="size-3.5" fill="none" aria-hidden="true">
         <rect x="8" y="8" width="12" height="12" rx="2.5" stroke="currentColor" stroke-width="2"></rect>
@@ -35,10 +41,19 @@ const copy = commands.filter((line) => !line.startsWith("#")).join("\n");
   <pre class="overflow-x-auto px-5 py-4 font-mono text-[13px] leading-[1.9]"><code>{
     commands.map((line) =>
       line.startsWith("#") ? (
-        <span class="block text-white/40">{line}</span>
+        <span class="block text-night-muted/65">{line}</span>
       ) : (
-        <span class="block whitespace-pre"><span class="text-note-green select-none" aria-hidden="true">$ </span>{line}</span>
+        <span class="term-cmd block whitespace-pre">{line}</span>
       ),
     )
   }</code></pre>
 </figure>
+
+<style>
+  /* The prompt is drawn, not typed, so it never lands in a selection or the copy. */
+  .term-cmd::before {
+    content: "$ ";
+    color: var(--color-dusk-1);
+    user-select: none;
+  }
+</style>

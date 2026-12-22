@@ -33,7 +33,7 @@ export function inline(text: string): string {
   return escape(text)
     .replace(/`([^`]+)`/g, '<kbd class="kbd">$1</kbd>')
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a class="underline decoration-line underline-offset-4 hover:decoration-ink" href="$2">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a class="link text-ink" href="$2">$1</a>');
 }
 
 // What follows a bold title, as a sentence of its own: "**Spaces**, each with…" reads "Each with…".

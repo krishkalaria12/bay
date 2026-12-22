@@ -24,7 +24,163 @@ fn offer(id: &str) -> Offer<'_> {
         disposition: "window",
         frame: None,
         size: None,
+        launch: false,
     }
+}
+#[test]
+fn chromes_startup_new_tab_page_never_joins_the_session() {
+    let mut b = browser();
+    b.create_window(CreateWindow::default());
+    for url in [
+        "chrome://newtab/",
+        "bay://newtab/",
+        "chrome://new-tab-page/",
+    ] {
+        let startup = Offer {
+            url,
+            launch: true,
+            ..offer("bay-tab:startup")
+        };
+        assert!(!adoption::accept(&mut b, startup), "{url}");
+    }
+    assert_eq!((b.windows.len(), b.tabs.len()), (1, 1));
+}
+#[test]
+fn starting_bay_again_opens_its_own_empty_window() {
+    let mut b = browser();
+    let first = b.create_window(CreateWindow::default());
+    let again = Offer {
+        url: "bay://newtab/",
+        ..offer("bay-tab:again")
+    };
+    assert!(
+        !adoption::accept(&mut b, again),
+        "chrome's page is released"
+    );
+    assert_eq!(b.windows.len(), 2);
+    let opened = b.windows.keys().find(|id| **id != first).unwrap().clone();
+    let tab = &b.tabs[&b.active_tab_id(&opened, None).unwrap()];
+    assert_eq!((tab.url.as_str(), tab.adopt_id.as_deref()), ("", None));
+}
+
+fn offer_blank_window(b: &mut Browser, launch: bool, private: bool) -> String {
+    assert!(!adoption::accept(
+        b,
+        Offer {
+            url: "chrome://newtab/",
+            launch,
+            private,
+            ..offer("bay-tab:blank")
+        },
+    ));
+    // HoldShow sends the active page first, then every sibling refers to that same offer.
+    let expected: Vec<_> = (0..12).map(|i| format!("bay-tab:{i}")).collect();
+    for id in &expected {
+        assert!(adoption::accept(
+            b,
+            Offer {
+                launch,
+                private,
+                disposition: "background",
+                source_offer: Some("bay-tab:blank"),
+                ..offer(id)
+            },
+        ));
+    }
+    let mut adopted = b.tabs.values().filter(|t| t.adopt_id.is_some());
+    let window = adopted.next().unwrap().window_id.clone();
+    assert!(adopted.all(|t| t.window_id == window));
+    let ordered: Vec<_> = b
+        .view_tab_ids(&window, None)
+        .iter()
+        .filter_map(|id| b.tabs[id].adopt_id.clone())
+        .collect();
+    assert_eq!(ordered, expected);
+    assert!(!b.to_session_json().unwrap().contains("bay-tab:blank"));
+    window
+}
+
+#[test]
+fn blank_startup_groups_siblings_without_replacing_the_active_tab() {
+    let mut b = browser();
+    let window = b.create_window(CreateWindow {
+        url: Some("https://saved.test".into()),
+        ..Default::default()
+    });
+    let active = b.active_tab_id(&window, None);
+    assert_eq!(offer_blank_window(&mut b, true, false), window);
+    assert_eq!((b.windows.len(), b.tabs.len()), (1, 13));
+    assert_eq!(b.active_tab_id(&window, None), active);
+}
+
+#[test]
+fn blank_startup_without_a_matching_main_window_opens_only_one() {
+    let mut b = browser();
+    let other = b.create_space("Work", None, None, None, None);
+    b.create_window(CreateWindow {
+        space_id: Some(other),
+        ..Default::default()
+    });
+    b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    b.create_window(CreateWindow {
+        small: true,
+        space_id: Some(bay_state::store::DEFAULT_SPACE_ID.into()),
+        ..Default::default()
+    });
+    let window = offer_blank_window(&mut b, true, false);
+    assert_eq!(b.windows.len(), 4);
+    let dest = &b.windows[&window];
+    assert!(!dest.incognito && !dest.is_small());
+    assert_eq!(b.engine_profile(&dest.space_id), "");
+}
+
+#[test]
+fn blank_relaunch_groups_siblings_behind_bays_new_tab() {
+    let mut b = browser();
+    let first = b.create_window(CreateWindow::default());
+    let window = offer_blank_window(&mut b, false, false);
+    assert_eq!((b.windows.len(), b.tabs.len()), (2, 14));
+    assert_ne!(window, first);
+    let active = &b.tabs[&b.active_tab_id(&window, None).unwrap()];
+    assert_eq!(
+        (active.url.as_str(), active.adopt_id.as_deref()),
+        ("", None)
+    );
+}
+
+#[test]
+fn blank_private_launch_groups_siblings_in_the_new_private_window() {
+    let mut b = browser();
+    b.create_window(CreateWindow::default());
+    let window = offer_blank_window(&mut b, true, true);
+    assert_eq!(b.windows.len(), 2);
+    assert!(b.windows[&window].incognito);
+}
+
+#[test]
+fn launch_keeps_an_address_and_a_private_window() {
+    let mut b = browser();
+    let page = Offer {
+        launch: true,
+        ..offer("bay-tab:page")
+    };
+    assert!(adoption::accept(&mut b, page));
+    let private = Offer {
+        url: "chrome://newtab/",
+        private: true,
+        launch: true,
+        ..offer("bay-tab:private")
+    };
+    assert!(!adoption::accept(&mut b, private));
+    assert!(b.windows.values().any(|w| w.incognito));
+    assert!(
+        b.tabs
+            .values()
+            .any(|t| t.url == "https://example.test/form")
+    );
 }
 #[test]
 fn external_private_launch_retains_offer_in_a_private_window() {

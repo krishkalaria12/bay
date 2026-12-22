@@ -214,15 +214,51 @@ private enum TemplateIcon {
 }
 
 final class DockSelectionView: NSView {
-  var source: IconSource? { didSet { if source != oldValue { apply() } } }
-  var kind = "" { didSet { apply() } }
-  var fill: NSColor? { didSet { apply() } }
-  var stroke: NSColor? { didSet { apply() } }
-  var cornerRadius: Double = 10 { didSet { apply() } }
-  var strokeWidth: Double = 3 { didSet { apply() } }
-  var dark = true { didSet { apply() } }
-  var iconSize: Double = 16 { didSet { apply() } }
-  var glass = false { didSet { if glass != oldValue { apply() } } }
+  var source: IconSource? { didSet { if !batching && source != oldValue { apply() } } }
+  var kind = "" { didSet { if !batching { apply() } } }
+  var fill: NSColor? { didSet { if !batching { apply() } } }
+  var stroke: NSColor? { didSet { if !batching { apply() } } }
+  var cornerRadius: Double = 10 { didSet { if !batching { apply() } } }
+  var strokeWidth: Double = 3 { didSet { if !batching { apply() } } }
+  var dark = true { didSet { if !batching { apply() } } }
+  var iconSize: Double = 16 { didSet { if !batching { apply() } } }
+  var glass = false { didSet { if !batching && glass != oldValue { apply() } } }
+  private var batching = false
+
+  /// Runs image decoding, theme classification, and Core Image blur/glow precomputation off the main thread.
+  static func prepare(source: IconSource, glass: Bool) -> IconTheme? {
+    guard let image = source.load(), let theme = IconTheme.generate(image) else { return nil }
+    switch theme {
+    case .blur:
+      if let blurred = BlurredIcon.of(source), glass {
+        _ = GlassGlow.of(source, blurred: blurred.plain)
+      }
+    case .template:
+      _ = TemplateIcon.of(source)
+    }
+    return theme
+  }
+
+  /// Applies all tile properties in one layout pass instead of rebuilding Core Animation layers per setter.
+  func configure(source: IconSource, dark: Bool, glass: Bool, theme: IconTheme) {
+    batching = true
+    self.source = source
+    self.dark = dark
+    self.glass = glass
+    self.strokeWidth = glass ? 1 : 3
+    switch theme {
+    case .blur:
+      self.kind = "blur"
+      self.fill = nil
+      self.stroke = nil
+    case let .template(fill, stroke):
+      self.kind = "template"
+      self.fill = NSColor(cgColor: fill)
+      self.stroke = stroke.flatMap(NSColor.init(cgColor:))
+    }
+    batching = false
+    apply()
+  }
 
   private let tile = CALayer()
   private let background = CALayer()

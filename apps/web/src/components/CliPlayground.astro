@@ -1,0 +1,404 @@
+---
+// The bay command. Setting names are the app's (Settings › Advanced › Terminal) and every command is one
+// crates/tools/bay-cli accepts. Output shown is an example and says so.
+import IndexPill from "./IndexPill.astro";
+import Rise from "./Rise.astro";
+
+const steps = [
+  ["Install the command", "In Bay, open Settings › Advanced. Under Terminal, click Install beside “Install the bay command”."],
+  ["Let it in", "Just below, turn on “Let the bay command control Bay”. It’s off until you say so."],
+  ["Say hello", "Open a new terminal window and run the first command. It prints the title of the page you’re on."],
+] as const;
+
+const agents = ["claude-code", "codex", "cursor", "vscode"] as const;
+
+type Line = { kind: "comment" | "cmd" | "out"; text: string };
+const tabs: Array<{ id: string; label: string; about: string; lines: Line[] }> = [
+  {
+    id: "exec",
+    label: "exec",
+    about: "Run TypeScript against your open tabs: read, click, type, take screenshots.",
+    lines: [
+      { kind: "comment", text: "# The title of the page you're on" },
+      { kind: "cmd", text: "bay exec 'await tab.title()'" },
+      { kind: "out", text: "Golden Gate Bridge - Wikipedia" },
+      { kind: "comment", text: "# The address of every open tab, as JSON" },
+      { kind: "cmd", text: "bay exec --json 'await Promise.all(tabs.map(t => t.url()))'" },
+      { kind: "comment", text: "# A picture of the page" },
+      { kind: "cmd", text: `bay exec 'await tab.screenshot("/tmp/page.png")'` },
+    ],
+  },
+  {
+    id: "scripts",
+    label: "scripts",
+    about: "Write, test and install userscripts that change how a site looks or works.",
+    lines: [
+      { kind: "comment", text: "# Start a userscript in this folder" },
+      { kind: "cmd", text: "bay scripts new hide-sidebar" },
+      { kind: "comment", text: "# Run it in a background tab and report what happened" },
+      { kind: "cmd", text: "bay scripts test hide-sidebar.user.ts" },
+      { kind: "comment", text: "# Turn it on in Bay" },
+      { kind: "cmd", text: "bay scripts install hide-sidebar.user.ts" },
+    ],
+  },
+  {
+    id: "on",
+    label: "on",
+    about: "Start a program of yours when a tab opens, loads or closes. It gets BAY_URL and BAY_TITLE.",
+    lines: [
+      { kind: "comment", text: "# Run a program each time a GitHub page finishes loading" },
+      { kind: "cmd", text: "bay on page-loaded --match 'https://github.com/*' -- ./notify.sh" },
+      { kind: "comment", text: "# Or tab-opened, tab-navigated, tab-closed" },
+    ],
+  },
+  {
+    id: "mcp",
+    label: "mcp",
+    about: "Hand Bay to a coding agent. Bay asks the first time it connects and you choose which Spaces it may use; private windows stay out of reach.",
+    lines: [
+      { kind: "comment", text: "# Or codex, cursor, vscode" },
+      { kind: "cmd", text: "bay mcp install --agent " },
+    ],
+  },
+];
+
+const copyOf = (lines: Line[]) =>
+  lines
+    .filter((l) => l.kind === "cmd")
+    .map((l) => (l.text.endsWith("--agent ") ? `${l.text}${agents[0]}` : l.text))
+    .join("\n");
+---
+
+<section id="cli" data-cli class="scroll-mt-0 bg-night py-24 text-night-ink sm:py-36" aria-labelledby="cli-title">
+  <div class="bay-container">
+    <div class="text-center" data-reveal>
+      <IndexPill number="04" label="The bay command" variant="night" />
+      <h2 id="cli-title" class="display-l mt-7">
+        <Rise text="Your browser," /><br /><Rise text="from the terminal." start={2} />
+      </h2>
+      <p data-fade class="mx-auto mt-7 max-w-[50ch] text-[17px] leading-[1.6] text-night-muted text-pretty">
+        Script the Bay you already have open, with your tabs and sign-ins, or hand it to a coding agent. For Macs with
+        Apple silicon.
+      </p>
+    </div>
+
+    <div class="bay-grid mt-16 gap-y-14 sm:mt-20">
+      <ol class="grid content-start gap-10 lg:col-span-4 lg:col-start-2" aria-label="Setting up the bay command" data-reveal>
+        {
+          steps.map(([title, detail], i) => (
+            <li data-fade style={`--d:${i * 90}ms`} class="grid grid-cols-[auto_1fr] gap-x-5 border-t border-white/10 pt-6">
+              <span class="font-display text-[72px] leading-[0.8] text-dusk-1">0{i + 1}</span>
+              <span>
+                <span class="block text-[18px] font-medium text-night-ink">{title}</span>
+                <span class="mt-1.5 block text-[15px] leading-[1.6] text-night-muted text-pretty">{detail}</span>
+              </span>
+            </li>
+          ))
+        }
+      </ol>
+
+      <div class="min-w-0 lg:col-span-6" data-reveal>
+        <div data-fade class="overflow-hidden rounded-[22px] border border-white/10 bg-night-2 shadow-[0_40px_90px_-30px_rgb(0_0_0/0.9)]">
+          <div class="flex items-center gap-3 border-b border-white/8 px-3 py-2.5 sm:px-4">
+            <span class="hidden gap-1.5 sm:flex" aria-hidden="true">
+              <span class="size-2.5 rounded-full bg-white/15"></span>
+              <span class="size-2.5 rounded-full bg-white/15"></span>
+              <span class="size-2.5 rounded-full bg-white/15"></span>
+            </span>
+            <div role="tablist" aria-label="bay commands" class="jelly jelly--night mx-auto">
+              <span class="jelly__thumb" aria-hidden="true"></span>
+              {
+                tabs.map((t, i) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`cli-tab-${t.id}`}
+                    aria-controls={`cli-panel-${t.id}`}
+                    aria-selected={i === 0 ? "true" : "false"}
+                    tabindex={i === 0 ? 0 : -1}
+                    data-cli-tab={i}
+                    class="jelly__btn !min-h-8 !px-3 font-mono !text-[12.5px]"
+                  >
+                    {t.label}
+                  </button>
+                ))
+              }
+            </div>
+            <button
+              type="button"
+              data-copy={copyOf(tabs[0]!.lines)}
+              data-track="cli_copy"
+              data-cli-copy
+              class="ml-auto inline-flex h-8 shrink-0 items-center rounded-full border border-white/12 px-3 font-mono text-[11.5px] text-night-ink/85 transition hover:border-white/30 hover:text-white sm:ml-0"
+            >
+              <span data-copy-label>Copy</span>
+            </button>
+          </div>
+
+          <div class="cli-screen" data-lenis-prevent>
+            {
+              tabs.map((t, i) => (
+                <div
+                  id={`cli-panel-${t.id}`}
+                  role="tabpanel"
+                  aria-labelledby={`cli-tab-${t.id}`}
+                  data-cli-panel={i}
+                  data-copy-text={copyOf(t.lines)}
+                  hidden={i !== 0}
+                  tabindex="0"
+                >
+                  <pre class="font-mono text-[13px] leading-[1.9] sm:text-[13.5px]"><code>{t.lines.map((l) =>
+                    l.kind === "comment" ? (
+                      <span class="block text-night-muted">{l.text}</span>
+                    ) : l.kind === "out" ? (
+                      <span class="cli-out my-1.5 block rounded-[10px] border border-white/8 px-3 py-2 text-[#9fd8c4]"><span class="mr-3 text-[10.5px] tracking-[0.08em] text-night-muted uppercase select-none">Example</span>{l.text}</span>
+                    ) : (
+                      <span class="block whitespace-pre-wrap break-all text-night-ink"><span class="text-dusk-1 select-none" aria-hidden="true">$ </span><span data-type={l.text}>{l.text}</span>{l.text.endsWith("--agent ") && (
+                        <span class="cli-agent" data-agent-roller>{agents.map((a, k) => <span class:list={["cli-agent__name", k === 0 && "is-current"]}>{a}</span>)}</span>
+                      )}</span>
+                    ),
+                  )}</code></pre>
+                </div>
+              ))
+            }
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-5 py-4">
+            <p data-cli-about class="max-w-[52ch] text-[14px] leading-[1.55] text-night-muted">{tabs[0]!.about}</p>
+            <div data-agents hidden class="flex flex-wrap gap-1.5" role="group" aria-label="Agent">
+              {
+                agents.map((a, i) => (
+                  <button
+                    type="button"
+                    data-agent={a}
+                    aria-pressed={i === 0 ? "true" : "false"}
+                    class="rounded-full border border-white/12 px-2.5 py-1 font-mono text-[11.5px] text-night-muted transition hover:text-night-ink aria-pressed:border-dusk-1/60 aria-pressed:text-dusk-1"
+                  >
+                    {a}
+                  </button>
+                ))
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <template data-cli-about-list>{JSON.stringify(tabs.map((t) => t.about))}</template>
+</section>
+
+<style is:global>
+  .cli-screen {
+    min-height: 268px;
+    padding: 22px 22px 18px;
+    overflow-x: auto;
+  }
+
+  .cli-screen [data-typing] {
+    border-right: 0.55em solid var(--color-dusk-1);
+    animation: bay-caret 900ms steps(1) infinite;
+  }
+
+  @keyframes bay-caret {
+    50% {
+      border-right-color: transparent;
+    }
+  }
+
+  .cli-screen [data-pending] {
+    visibility: hidden;
+  }
+
+  .cli-agent {
+    display: inline-grid;
+    overflow: clip;
+    vertical-align: bottom;
+    height: 1.9em;
+    color: var(--color-dusk-1);
+  }
+
+  .cli-agent__name {
+    grid-area: 1 / 1;
+    transform: translateY(100%);
+    transition: transform 600ms var(--ease-expo);
+  }
+
+  .cli-agent__name.is-current {
+    transform: none;
+  }
+
+  .cli-agent__name.is-past {
+    transform: translateY(-100%);
+  }
+</style>
+
+<script>
+  import { reducedMotion, track } from "../scripts/site-motion";
+
+  function initCli() {
+    const root = document.querySelector<HTMLElement>("[data-cli]");
+    if (!root || root.dataset.bound) return;
+    root.dataset.bound = "true";
+
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-cli-tab]")];
+    const panels = [...root.querySelectorAll<HTMLElement>("[data-cli-panel]")];
+    const copy = root.querySelector<HTMLButtonElement>("[data-cli-copy]");
+    const about = root.querySelector<HTMLElement>("[data-cli-about]");
+    const abouts = JSON.parse(root.querySelector("template[data-cli-about-list]")?.innerHTML ?? "[]") as string[];
+    const agentGroup = root.querySelector<HTMLElement>("[data-agents]");
+    const agentButtons = [...root.querySelectorAll<HTMLButtonElement>("[data-agent]")];
+    const roller = root.querySelector<HTMLElement>("[data-agent-roller]");
+    const names = [...(roller?.querySelectorAll<HTMLElement>(".cli-agent__name") ?? [])];
+    const reduced = reducedMotion();
+    let current = 0;
+    let visible = false;
+    let typingRun = 0;
+    let agent = 0;
+    let agentPinned = false;
+    let agentTimer = 0;
+
+    // Type each command of a panel, 18ms a character; comments and output appear when their turn comes.
+    const type = (panel: HTMLElement) => {
+      const run = ++typingRun;
+      const rows = [...panel.querySelectorAll<HTMLElement>("code > span")];
+      if (reduced || !visible) {
+        rows.forEach((r) => r.removeAttribute("data-pending"));
+        panel.querySelectorAll<HTMLElement>("[data-type]").forEach((el) => {
+          el.textContent = el.dataset.type ?? "";
+          el.removeAttribute("data-typing");
+        });
+        return;
+      }
+      rows.forEach((r) => r.setAttribute("data-pending", ""));
+      let i = 0;
+      const next = () => {
+        if (run !== typingRun) return;
+        const row = rows[i++];
+        if (!row) return;
+        row.removeAttribute("data-pending");
+        const target = row.querySelector<HTMLElement>("[data-type]");
+        if (!target) {
+          setTimeout(next, 120);
+          return;
+        }
+        const text = target.dataset.type ?? "";
+        let n = 0;
+        target.textContent = "";
+        target.setAttribute("data-typing", "");
+        const tick = () => {
+          if (run !== typingRun) return;
+          target.textContent = text.slice(0, ++n);
+          if (n < text.length) setTimeout(tick, 18);
+          else {
+            target.removeAttribute("data-typing");
+            setTimeout(next, 260);
+          }
+        };
+        tick();
+      };
+      next();
+    };
+
+    const finish = () => {
+      typingRun++;
+      panels.forEach((p) => {
+        p.querySelectorAll("[data-pending]").forEach((r) => r.removeAttribute("data-pending"));
+        p.querySelectorAll<HTMLElement>("[data-type]").forEach((el) => {
+          el.textContent = el.dataset.type ?? "";
+          el.removeAttribute("data-typing");
+        });
+      });
+    };
+
+    const setAgent = (i: number) => {
+      agent = (i + names.length) % names.length;
+      names.forEach((n, k) => {
+        n.classList.toggle("is-current", k === agent);
+        n.classList.toggle("is-past", k !== agent && k === (agent - 1 + names.length) % names.length);
+      });
+      agentButtons.forEach((b, k) => b.setAttribute("aria-pressed", String(k === agent)));
+      const name = agentButtons[agent]?.dataset.agent ?? "claude-code";
+      const panel = panels[current];
+      if (copy && panel?.querySelector("[data-agent-roller]")) copy.dataset.copy = `bay mcp install --agent ${name}`;
+    };
+
+    const cycleAgents = () => {
+      window.clearInterval(agentTimer);
+      if (reduced || agentPinned) return;
+      agentTimer = window.setInterval(() => visible && setAgent(agent + 1), 1800);
+    };
+
+    const select = (i: number) => {
+      current = i;
+      tabs.forEach((t, k) => {
+        t.setAttribute("aria-selected", String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      panels.forEach((p, k) => (p.hidden = k !== i));
+      const panel = panels[i];
+      if (copy && panel) copy.dataset.copy = panel.dataset.copyText ?? "";
+      if (about) about.textContent = abouts[i] ?? "";
+      const isMcp = !!panel?.querySelector("[data-agent-roller]");
+      if (agentGroup) agentGroup.hidden = !isMcp;
+      if (isMcp) setAgent(agent);
+      if (panel) type(panel);
+    };
+
+    tabs.forEach((t, i) =>
+      t.addEventListener("click", () => {
+        if (i === current) return;
+        select(i);
+        track("cli_example");
+      }),
+    );
+    root.querySelector('[role="tablist"]')?.addEventListener("keydown", (e) => {
+      const k = (e as KeyboardEvent).key;
+      if (k !== "ArrowRight" && k !== "ArrowLeft") return;
+      e.preventDefault();
+      const next = (current + (k === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      select(next);
+      tabs[next]?.focus();
+    });
+    agentButtons.forEach((b, i) =>
+      b.addEventListener("click", () => {
+        agentPinned = true;
+        window.clearInterval(agentTimer);
+        setAgent(i);
+        track("mcp_agent");
+      }),
+    );
+
+    // Type only while the terminal is on screen; leaving it finishes the lines at once.
+    const screen = root.querySelector<HTMLElement>(".cli-screen");
+    let started = false;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        visible = !!entry?.isIntersecting;
+        if (visible && !started) {
+          started = true;
+          const panel = panels[current];
+          if (panel) type(panel);
+        } else if (!visible) finish();
+      },
+      { threshold: 0.4 },
+    );
+    if (screen) io.observe(screen);
+    if (!reduced) {
+      // Start blank so the first lines type in rather than flash full and clear.
+      panels[0]?.querySelectorAll("code > span").forEach((r) => r.setAttribute("data-pending", ""));
+    }
+    cycleAgents();
+
+    document.addEventListener(
+      "astro:before-swap",
+      () => {
+        io.disconnect();
+        window.clearInterval(agentTimer);
+        typingRun++;
+      },
+      { once: true },
+    );
+  }
+
+  document.addEventListener("astro:page-load", initCli);
+</script>

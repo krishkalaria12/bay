@@ -1,11 +1,9 @@
 ---
 import Layout from "../../../layouts/Layout.astro";
-import Header from "../../../components/Header.astro";
-import Footer from "../../../components/Footer.astro";
-import Sticky from "../../../components/Sticky.astro";
-import Circled from "../../../components/Circled.astro";
-import Marker from "../../../components/TimelineMarker.astro";
-import { counts, longDate, notesPath, platformIds, platforms, releases, shortDate, type Platform } from "../../../releases";
+import PageHero from "../../../components/PageHero.astro";
+import RollText from "../../../components/RollText.astro";
+import Day from "../../../components/Day.astro";
+import { counts, notesPath, platformIds, platforms, releases, shortDate, type Platform } from "../../../releases";
 import { ids, site } from "../../../site";
 
 export function getStaticPaths() {
@@ -16,7 +14,6 @@ interface Props {
   platform: Platform;
 }
 
-// The app's Bay › Release Notes opens its platform's page at #<version>: each version keeps its anchor here.
 const { platform } = Astro.props;
 const { name, updates } = platforms[platform];
 const all = releases(platform);
@@ -41,82 +38,137 @@ const schema = [
 ---
 
 <Layout title={title} description={description} schema={schema}>
-  <Header />
-
-  <main class="mx-auto max-w-4xl px-5 pt-14 pb-24 sm:pt-20">
-    <div class="flex flex-col gap-10 sm:flex-row sm:items-start sm:justify-between sm:pl-28">
-      <div class="max-w-md animate-rise">
-        <h1 class="text-[44px] leading-[1.02] font-bold tracking-[-0.04em] sm:text-[56px]">What’s <span class="marker">new</span></h1>
-        <p class="mt-4 text-[17px] leading-relaxed text-pretty text-muted">
-          Every version of Bay for {name}, newest first. {updates}
-        </p>
-        <nav class="mt-7 inline-flex gap-1 rounded-full bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)]" aria-label="Platforms">
+  <main class="pb-28 sm:pb-40">
+    <PageHero number="01" label="Changelog" lines={["What’s new."]} lead={`Every version of Bay for ${name}, newest first. ${updates}`}>
+      <div data-fade style="--d:240ms" class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
+        <nav class="jelly" aria-label="Platforms" data-hold="switch">
+          <span class="jelly__thumb" aria-hidden="true"></span>
           {
             platformIds.map((id) => (
-              <a
-                href={notesPath(id)}
-                aria-current={id === platform ? "page" : undefined}
-                class="rounded-full px-4 py-1.5 text-[14.5px] font-semibold text-muted transition hover:text-ink aria-[current=page]:bg-ink aria-[current=page]:text-white aria-[current=page]:shadow-[0_6px_16px_-6px_rgba(20,22,28,0.5)]"
-              >
+              <a href={notesPath(id)} aria-current={id === platform ? "page" : undefined} class="jelly__btn">
                 {platforms[id].name}
               </a>
             ))
           }
         </nav>
+        <a href={issues} class="link text-[14.5px] text-muted">Found a bug, or want something? Tell us on GitHub</a>
       </div>
-      <Sticky tilt={3} class="w-56 shrink-0 animate-rise self-end p-5 text-[24px] leading-[1.15] [animation-delay:120ms] sm:self-auto">
-        Found a bug, or want something?
-        <a href={issues} class="mt-2 block text-[22px] text-pen hover:underline">tell us on GitHub →</a>
-      </Sticky>
-    </div>
+    </PageHero>
 
-    {!latest && <p class="mt-16 text-[17px] text-muted sm:pl-28">No release of Bay for {name} yet.</p>}
+    <div class="bay-container mt-20 sm:mt-28">
+      <div class="bay-grid">
+        <div class="lg:col-span-10 lg:col-start-3">
+          {!latest && <p class="lead text-muted">No release of Bay for {name} yet. It’s on its way.</p>}
 
-    {
-      latest && (
-        <ol class="relative mt-16 sm:pl-28" aria-label="Versions">
-          <span class="absolute top-6 bottom-6 left-[88px] hidden w-[2px] rounded-full bg-pen/70 sm:block" aria-hidden="true" />
-
-          <li id={latest.version} class="relative scroll-mt-24">
-            <Marker date={latest.date} top="top-9" />
-            <article transition:name={`release-card-${latest.version}`} class="release-glow animate-rise rounded-3xl border border-line p-7 shadow-[0_24px_48px_-32px_rgba(30,32,60,0.35)] [animation-delay:160ms] sm:p-9">
-              <p class="hand text-[24px]">the latest</p>
-              <h2 transition:name={`release-title-${latest.version}`} class="mt-1 w-fit text-[34px] leading-tight font-bold tracking-[-0.03em]">
-                Bay <Circled>{latest.version}</Circled>
-              </h2>
-              <p class="mt-1 text-[14px] text-muted">{longDate(latest.date)}</p>
-              <p class="mt-5 max-w-lg text-[18px] leading-relaxed text-ink-soft text-pretty">{latest.headline}</p>
-              <p class="mt-4 text-[14px] text-faint">{counts(latest)}</p>
-              <a href={notesPath(platform, latest.version)} class="mt-6 inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)] transition hover:-translate-y-px hover:shadow-[0_0_0_1px_#d3d6dc,0_10px_22px_-12px_rgba(30,32,60,0.4)]">
-                Read more <span aria-hidden="true">›</span>
+          {
+            latest && (
+              <a href={notesPath(platform, latest.version)} class="latest group block border-t border-ink pt-8" data-reveal>
+                <span class="flex flex-wrap items-center gap-3">
+                  <span class="rounded-full bg-dusk-wash px-2.5 py-1 font-mono text-[11px] tracking-[0.06em] text-dusk-ink uppercase">Latest</span>
+                  <span class="font-mono text-[12.5px] text-muted">
+                    <Day date={latest.date} />
+                  </span>
+                </span>
+                <span class="mt-6 grid gap-8 lg:grid-cols-10 lg:items-end">
+                  <span transition:name={`release-title-${latest.version}`} class="numeral block w-fit text-ink lg:col-span-6">
+                    {latest.version}
+                  </span>
+                  <span class="block lg:col-span-4 lg:pb-4">
+                    <span class="block font-semibold text-[clamp(22px,2.2vw,28px)] leading-[1.25] tracking-[-0.02em] text-ink text-pretty">{latest.headline}</span>
+                    <span class="mt-4 block font-mono text-[12px] text-faint uppercase">{counts(latest)}</span>
+                    <span class="btn-line mt-6 group-hover:border-ink">
+                      <RollText text="Read the notes">
+                        <span slot="after" aria-hidden="true">→</span>
+                      </RollText>
+                    </span>
+                  </span>
+                </span>
               </a>
-            </article>
-          </li>
+            )
+          }
 
-          {earlier.length > 0 && (
-            <li class="mt-12">
-              <p class="eyebrow mb-3">Earlier</p>
-              <ol class="card divide-y divide-line overflow-hidden">
-                {earlier.map((r) => (
-                  <li id={r.version} class="relative scroll-mt-24">
-                    <Marker date={r.date} top="top-1/2 -translate-y-1/2" />
-                    <a href={notesPath(platform, r.version)} class="flex items-center gap-6 px-5 py-4 transition hover:bg-paper/60">
-                      <span class="w-32 shrink-0">
-                        <span transition:name={`release-title-${r.version}`} class="block w-fit text-[16px] font-semibold">Bay {r.version}</span>
-                        <span class="block text-[13px] text-muted">{shortDate(r.date)}</span>
-                      </span>
-                      <span class="line-clamp-2 flex-1 text-[15px] leading-relaxed text-muted">{r.headline}</span>
-                      <span class="text-faint" aria-hidden="true">›</span>
-                    </a>
-                  </li>
-                ))}
-              </ol>
-            </li>
-          )}
-        </ol>
-      )
-    }
+          {
+            earlier.length > 0 && (
+              <section aria-labelledby="earlier" class="mt-24">
+                <h2 id="earlier" class="eyebrow text-muted">Earlier versions</h2>
+                <ol class="mt-5 border-t border-hairline">
+                  {earlier.map((r) => (
+                    <li id={r.version} class="scroll-mt-28">
+                      <a href={notesPath(platform, r.version)} class="ledger group">
+                        <span transition:name={`release-title-${r.version}`} class="w-fit font-display text-[clamp(40px,4vw,60px)] leading-[0.85] text-ink">
+                          {r.version}
+                        </span>
+                        <span class="font-mono text-[12px] text-faint">
+                          <Day date={r.date} />
+                          <span class="sr-only"> ({shortDate(r.date)})</span>
+                        </span>
+                        <span class="line-clamp-2 text-[15.5px] leading-[1.55] text-ink-2 text-pretty">{r.headline}</span>
+                        <span class="ledger__arrow" aria-hidden="true">→</span>
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )
+          }
+        </div>
+      </div>
+    </div>
   </main>
-
-  <Footer />
 </Layout>
+
+<style>
+  .latest .numeral {
+    font-size: clamp(5.5rem, 15vw, 13rem);
+    transition: color 500ms var(--ease-expo);
+  }
+
+  @media (hover: hover) {
+    .latest:hover .numeral {
+      color: var(--color-dusk-2);
+    }
+  }
+
+  .ledger {
+    display: grid;
+    gap: 8px 24px;
+    padding: 26px 12px;
+    margin-inline: -12px;
+    border-bottom: 1px solid var(--color-hairline);
+    border-radius: 4px;
+    transition: background-color 300ms ease;
+  }
+
+  @media (min-width: 768px) {
+    .ledger {
+      grid-template-columns: 8rem 9rem 1fr 2rem;
+      align-items: baseline;
+    }
+  }
+
+  .ledger__arrow {
+    display: none;
+    justify-self: end;
+    color: var(--color-faint);
+    transition:
+      translate 400ms var(--ease-expo),
+      color 300ms ease;
+  }
+
+  @media (min-width: 768px) {
+    .ledger__arrow {
+      display: block;
+    }
+  }
+
+  @media (hover: hover) {
+    .ledger:hover {
+      background-color: color-mix(in oklab, var(--color-dusk-wash) 45%, transparent);
+    }
+
+    .ledger:hover .ledger__arrow {
+      translate: 4px 0;
+      color: var(--color-dusk-ink);
+    }
+  }
+</style>

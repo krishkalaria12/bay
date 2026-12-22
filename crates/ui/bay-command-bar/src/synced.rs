@@ -1,13 +1,13 @@
-//! Synced tabs use the normal result list, keyboard navigation and actions menu. All filtering is local.
+//! Synced tabs use the normal result list, keyboard navigation and platform menu. All filtering is local.
 use bay_core::input::suggest::{Suggestion, display_url};
 use bay_core::sync::tab_search::SyncedTabMatch;
 use bay_host::HostExt;
-use bay_runtime::palette_menu::PaletteAction;
 use bay_runtime::settings_panes::sync::ago;
 use bay_state::store::{CreateWindow, NewTab};
+use bay_widgets::MenuItem;
 use gpui::{App, Context, Window};
 
-use super::{CommandBar, Disposition, Side, title_of};
+use super::{CommandBar, Disposition};
 
 impl CommandBar {
     pub(super) fn add_synced_tabs(&mut self, query: &str, cx: &App) {
@@ -35,7 +35,6 @@ impl CommandBar {
                 image: None,
                 url: tab.url.clone(),
             });
-            self.details.push(None);
             self.hosts.push(None);
         }
     }
@@ -60,29 +59,49 @@ impl CommandBar {
         let mut actions = Vec::new();
         for source in &tab.sources {
             let age = ago(source.active_ms as f64, now);
-            actions.push(PaletteAction::new(
-                &format!("device:{}", source.device_id),
-                format!("Open from {} · {age}", source.name),
-                "plus.square.on.square",
-            ));
+            actions.push(
+                MenuItem::action(
+                    format!("device:{}", source.device_id),
+                    format!("Open from {} · {age}", source.name),
+                )
+                .symbol("plus.square.on.square"),
+            );
             if source.percent > 0 {
-                actions.push(PaletteAction::new(
-                    &format!("resume:{}", source.device_id),
-                    format!("Resume at {}% · {}", source.percent, source.name),
-                    "book",
-                ));
+                actions.push(
+                    MenuItem::action(
+                        format!("resume:{}", source.device_id),
+                        format!("Resume at {}% · {}", source.percent, source.name),
+                    )
+                    .symbol("book"),
+                );
             }
         }
+        actions.push(MenuItem::separator());
         actions.push(
-            PaletteAction::new(
-                &format!("behind:{}", tab.sources[0].device_id),
+            MenuItem::action(
+                format!("behind:{}", tab.sources[0].device_id),
                 "Open in Background Tab",
-                "plus",
             )
-            .separator(true),
+            .symbol("plus"),
         );
-        actions.push(PaletteAction::new("copy", "Copy Link", "link"));
-        self.open_menu(Side::Right, title_of(&row), actions, Some(row), window, cx);
+        actions.push(MenuItem::action("copy", "Copy Link").symbol("link"));
+        let bar = cx.weak_entity();
+        let session = self.session.clone();
+        bay_platform::menus::show(window, actions, cx, move |answer, cx| {
+            let Ok(Some(action)) = answer else { return };
+            let _ = bar.update(cx, |bar, cx| {
+                if bar.session != session || !bar.is_open(cx) {
+                    return;
+                }
+                if action == "copy" {
+                    if let Some(tab) = bar.synced_row(&row) {
+                        bay_widgets::copy_text(&tab.url, cx);
+                    }
+                } else if !bar.open_synced(&row, &action, Disposition::NewTab, cx) {
+                    bar.refresh(cx);
+                }
+            });
+        });
     }
 
     /// A device can disconnect while its menu is visible. Look up the ID again before creating a tab.

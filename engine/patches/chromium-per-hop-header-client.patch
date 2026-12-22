@@ -1,0 +1,321 @@
+diff --git a/services/network/cors/cors_url_loader.cc b/services/network/cors/cors_url_loader.cc
+index 2e3b7bb..98f1776 100644
+--- a/services/network/cors/cors_url_loader.cc
++++ b/services/network/cors/cors_url_loader.cc
+@@ -712,6 +712,12 @@ void CorsURLLoader::FollowRedirect(
+   if (request_.method == net::HttpRequestHeaders::kGetMethod)
+     request_.request_body = nullptr;
+
++  // CORS may start a new inner URLLoader instead of following in place.
++  options_ &= ~mojom::kURLLoadOptionUseHeaderClientForHop;
++  if (headers_update_params.use_header_client_for_hop) {
++    options_ |= mojom::kURLLoadOptionUseHeaderClientForHop;
++  }
++
+   const bool original_fetch_cors_flag = fetch_cors_flag_;
+   SetCorsFlagIfNeeded();
+
+diff --git a/services/network/cors/cors_url_loader.h b/services/network/cors/cors_url_loader.h
+index 5451d0f..0943eac 100644
+--- a/services/network/cors/cors_url_loader.h
++++ b/services/network/cors/cors_url_loader.h
+@@ -250,7 +250,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) CorsURLLoader
+   // We need to save these for redirect, and DevTools.
+   const OriginatingProcessId process_id_;
+   const int32_t request_id_;
+-  const uint32_t options_;
++  uint32_t options_;
+
+   DeleteCallback delete_callback_;
+
+diff --git a/services/network/network_context_unittest.cc b/services/network/network_context_unittest.cc
+index e2b582e..680f90e 100644
+--- a/services/network/network_context_unittest.cc
++++ b/services/network/network_context_unittest.cc
+@@ -8287,6 +8287,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+  public:
+   class TestHeaderClient : public mojom::TrustedHeaderClient {
+    public:
++    bool strip_cookies = false;
++
+     TestHeaderClient() {}
+
+     TestHeaderClient(const TestHeaderClient&) = delete;
+@@ -8313,6 +8315,9 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+       new_headers->SetHeader("baz", "qux");
+
+       on_headers_received_ssl_info_ = ssl_info;
++      if (strip_cookies) {
++        new_headers->RemoveHeader("Set-Cookie");
++      }
+       std::move(callback).Run(on_headers_received_result_,
+                               new_headers->raw_headers(), GURL());
+     }
+@@ -8348,6 +8353,8 @@ class TestURLLoaderHeaderClient : public mojom::TrustedURLLoaderHeaderClient {
+     mojo::Receiver<mojom::TrustedHeaderClient> receiver_{this};
+   };
+
++  void StripCookies() { header_client_.strip_cookies = true; }
++
+   explicit TestURLLoaderHeaderClient(
+       mojo::PendingReceiver<mojom::TrustedURLLoaderHeaderClient> receiver)
+       : receiver_(this, std::move(receiver)) {}
+@@ -8456,6 +8463,66 @@ TEST_F(NetworkContextTest, HeaderClientModifiesHeaders) {
+   }
+ }
+
++TEST_F(NetworkContextTest, HeaderClientFollowsPerHopAndChainOptions) {
++  net::EmbeddedTestServer server;
++  net::test_server::RegisterDefaultHandlers(&server);
++  ASSERT_TRUE(server.Start());
++  const GURL final_url = server.GetURL("/echoheader?Cookie");
++  const GURL middle = server.GetURL(
++      "/server-redirect-with-cookie?" +
++      base::EscapeAllExceptUnreserved(final_url.spec()));
++  ResourceRequest request;
++  request.url = server.GetURL("/server-redirect-307?" +
++                              base::EscapeAllExceptUnreserved(middle.spec()));
++  request.site_for_cookies = net::SiteForCookies::FromUrl(request.url);
++
++  // Only the middle response sets a cookie. Give each chain a fresh cookie jar.
++  for (uint32_t options : {mojom::kURLLoadOptionNone,
++                           mojom::kURLLoadOptionUseHeaderClientForHop,
++                           mojom::kURLLoadOptionUseHeaderClient}) {
++    SCOPED_TRACE(options);
++    auto context =
++        CreateContextWithParams(CreateNetworkContextParamsForTesting());
++    mojo::Remote<mojom::URLLoaderFactory> factory;
++    auto params = mojom::URLLoaderFactoryParams::New();
++    params->process_id = OriginatingProcessId::browser();
++    params->is_orb_enabled = false;
++    TestURLLoaderHeaderClient header_client(
++        params->header_client.InitWithNewPipeAndPassReceiver());
++    header_client.StripCookies();
++    context->CreateURLLoaderFactory(factory.BindNewPipeAndPassReceiver(),
++                                    std::move(params));
++
++    TestURLLoaderClient client;
++    mojo::Remote<mojom::URLLoader> loader;
++    factory->CreateLoaderAndStart(
++        loader.BindNewPipeAndPassReceiver(), 0, options, request,
++        client.CreateRemote(),
++        net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS));
++    client.RunUntilRedirectReceived();
++    ASSERT_EQ(middle, client.redirect_info().new_url);
++    EXPECT_EQ(options != 0, client.response_head()->headers->HasHeader("baz"));
++    client.ClearHasReceivedRedirect();
++
++    HttpRequestHeadersUpdateParams update;
++    update.use_header_client_for_hop = options == mojom::kURLLoadOptionNone;
++    loader->FollowRedirect(std::move(update), std::nullopt);
++    client.RunUntilRedirectReceived();
++    ASSERT_EQ(final_url, client.redirect_info().new_url);
++    const bool stripped = options != mojom::kURLLoadOptionUseHeaderClientForHop;
++    EXPECT_EQ(stripped, client.response_head()->headers->HasHeader("baz"));
++
++    loader->FollowRedirect({}, std::nullopt);
++    client.RunUntilComplete();
++    ASSERT_EQ(net::OK, client.completion_status().error_code);
++    EXPECT_EQ(options == mojom::kURLLoadOptionUseHeaderClient,
++              client.response_head()->headers->HasHeader("baz"));
++    std::string body;
++    ASSERT_TRUE(mojo::BlockingCopyToString(client.response_body_release(), &body));
++    EXPECT_EQ(stripped ? "None" : "server-redirect=true", body);
++  }
++}
++
+ TEST_F(NetworkContextTest, HeaderClientReceivesSslInfo) {
+   net::EmbeddedTestServer test_server(
+       net::test_server::EmbeddedTestServer::Type::TYPE_HTTPS);
+diff --git a/services/network/public/cpp/http_request_headers_mojom_traits.cc b/services/network/public/cpp/http_request_headers_mojom_traits.cc
+index c0342cf..a27e086 100644
+--- a/services/network/public/cpp/http_request_headers_mojom_traits.cc
++++ b/services/network/public/cpp/http_request_headers_mojom_traits.cc
+@@ -53,6 +53,8 @@ bool StructTraits<network::mojom::HttpRequestHeadersUpdateParamsDataView,
+                   network::HttpRequestHeadersUpdateParams>::
+     Read(network::mojom::HttpRequestHeadersUpdateParamsDataView data,
+          network::HttpRequestHeadersUpdateParams* headers_update_params) {
++  headers_update_params->use_header_client_for_hop =
++      data.use_header_client_for_hop();
+   return data.ReadRemovedHeaders(&headers_update_params->removed_headers) &&
+          data.ReadModifiedHeaders(&headers_update_params->modified_headers) &&
+          data.ReadModifiedCorsExemptHeaders(
+diff --git a/services/network/public/cpp/http_request_headers_mojom_traits.h b/services/network/public/cpp/http_request_headers_mojom_traits.h
+index 89a7fbc..0dc759a 100644
+--- a/services/network/public/cpp/http_request_headers_mojom_traits.h
++++ b/services/network/public/cpp/http_request_headers_mojom_traits.h
+@@ -44,6 +44,10 @@ template <>
+ struct COMPONENT_EXPORT(NETWORK_CPP_HTTP_REQUEST_HEADERS)
+     StructTraits<network::mojom::HttpRequestHeadersUpdateParamsDataView,
+                  network::HttpRequestHeadersUpdateParams> {
++  static bool use_header_client_for_hop(
++      const network::HttpRequestHeadersUpdateParams& data) {
++    return data.use_header_client_for_hop;
++  }
+   static const std::vector<std::string>& removed_headers(
+       const network::HttpRequestHeadersUpdateParams& data) {
+     return data.removed_headers;
+diff --git a/services/network/public/cpp/http_request_headers_update_params.cc b/services/network/public/cpp/http_request_headers_update_params.cc
+index 2819e4a..f4f6c18 100644
+--- a/services/network/public/cpp/http_request_headers_update_params.cc
++++ b/services/network/public/cpp/http_request_headers_update_params.cc
+@@ -44,6 +44,7 @@ HttpRequestHeadersUpdateParams::ApplyAndReturnInverse(
+
+ void HttpRequestHeadersUpdateParams::MergeFrom(
+     HttpRequestHeadersUpdateParams other) {
++  use_header_client_for_hop |= other.use_header_client_for_hop;
+   for (std::string& removed_header : other.removed_headers) {
+     // TODO(crbug.com/511306597): To turn this into composition, we have to do:
+     // ```
+@@ -60,6 +61,7 @@ void HttpRequestHeadersUpdateParams::MergeFrom(
+
+ void HttpRequestHeadersUpdateParams::MergeFromInChain(
+     const HttpRequestHeadersUpdateParams& other) {
++  use_header_client_for_hop |= other.use_header_client_for_hop;
+   // The code below would break if we get `*this` as `other`.
+   // `a.MergeFromInChain(a)` is a no-op, so handle that case early.
+   if (this == &other) {
+@@ -134,6 +136,7 @@ void HttpRequestHeadersUpdateParams::RemoveHeader(std::string_view key) {
+ }
+
+ void HttpRequestHeadersUpdateParams::Clear() {
++  use_header_client_for_hop = false;
+   removed_headers.clear();
+   modified_headers.Clear();
+   modified_cors_exempt_headers.Clear();
+diff --git a/services/network/public/cpp/http_request_headers_update_params.h b/services/network/public/cpp/http_request_headers_update_params.h
+index 11d6d99..6c8b177 100644
+--- a/services/network/public/cpp/http_request_headers_update_params.h
++++ b/services/network/public/cpp/http_request_headers_update_params.h
+@@ -101,6 +101,8 @@ struct COMPONENT_EXPORT(NETWORK_CPP_HTTP_REQUEST_HEADERS)
+   std::vector<std::string> removed_headers;
+   net::HttpRequestHeaders modified_headers;
+   net::HttpRequestHeaders modified_cors_exempt_headers;
++  // FollowRedirect metadata only. Never serialized as an HTTP header.
++  bool use_header_client_for_hop = false;
+
+  private:
+   HttpRequestHeadersUpdateParams Inverse(
+diff --git a/services/network/public/mojom/http_request_headers.mojom b/services/network/public/mojom/http_request_headers.mojom
+index d321cc9..c3625d8 100644
+--- a/services/network/public/mojom/http_request_headers.mojom
++++ b/services/network/public/mojom/http_request_headers.mojom
+@@ -29,4 +29,5 @@ struct HttpRequestHeadersUpdateParams {
+   array<string> removed_headers;
+   HttpRequestHeaders modified_headers;
+   HttpRequestHeaders modified_cors_exempt_headers;
++  bool use_header_client_for_hop = false;
+ };
+diff --git a/services/network/public/mojom/url_loader_factory.mojom b/services/network/public/mojom/url_loader_factory.mojom
+index 2a57cdc..c1afd1b 100644
+--- a/services/network/public/mojom/url_loader_factory.mojom
++++ b/services/network/public/mojom/url_loader_factory.mojom
+@@ -63,6 +63,10 @@ const uint32 kURLLoadOptionBlockLocalRequest = 256;
+ // be used together.
+ const uint32 kURLLoadOptionReadAndDiscardBody = 512;
+
++// Like kURLLoadOptionUseHeaderClient, but only for this hop. A redirect
++// supplies a fresh decision without affecting a chain-wide client.
++const uint32 kURLLoadOptionUseHeaderClientForHop = 1024;
++
+ // URLLoaderFactory is an interface for requesting URLs. It creates URLLoader
+ // instances. One URLLoader instance can load one URL.
+ interface URLLoaderFactory {
+diff --git a/services/network/url_loader.cc b/services/network/url_loader.cc
+index 8cff0e9..bd0c9a1 100644
+--- a/services/network/url_loader.cc
++++ b/services/network/url_loader.cc
+@@ -353,6 +353,7 @@ URLLoader::URLLoader(
+       factory_params_(context.GetFactoryParams()),
+       coep_reporter_(context.GetCoepReporter()),
+       dip_reporter_(context.GetDipReporter()),
++      factory_header_client_(context.GetUrlLoaderHeaderClient()),
+       request_id_(request_id),
+       keepalive_request_size_(keepalive_request_size),
+       keepalive_(request.keepalive),
+@@ -444,22 +445,9 @@ URLLoader::URLLoader(
+     }
+   }
+
+-  mojom::TrustedURLLoaderHeaderClient* url_loader_header_client =
+-      context.GetUrlLoaderHeaderClient();
+-  if (url_loader_header_client &&
+-      (options_ & mojom::kURLLoadOptionUseHeaderClient)) {
+-    if (options_ & mojom::kURLLoadOptionAsCorsPreflight) {
+-      url_loader_header_client->OnLoaderForCorsPreflightCreated(
+-          request, header_client_.BindNewPipeAndPassReceiver());
+-    } else {
+-      url_loader_header_client->OnLoaderCreated(
+-          request_id_, header_client_.BindNewPipeAndPassReceiver());
+-    }
+-    // Make sure the loader dies if |header_client_| has an error, otherwise
+-    // requests can hang.
+-    header_client_.set_disconnect_handler(
+-        base::BindOnce(&URLLoader::OnMojoDisconnect, base::Unretained(this)));
+-  }
++  UpdateHeaderClient(options_ & mojom::kURLLoadOptionUseHeaderClientForHop,
++                     options_ & mojom::kURLLoadOptionAsCorsPreflight ? &request
++                                                                    : nullptr);
+   receiver_.set_disconnect_handler(
+       base::BindOnce(&URLLoader::OnMojoDisconnect, base::Unretained(this)));
+
+@@ -775,6 +763,30 @@ URLLoader::~URLLoader() {
+ // static
+ const void* const URLLoader::kUserDataKey = &URLLoader::kUserDataKey;
+
++void URLLoader::UpdateHeaderClient(bool for_hop,
++                                   const ResourceRequest* preflight) {
++  if (!factory_header_client_) {
++    return;
++  }
++  if (!for_hop && !(options_ & mojom::kURLLoadOptionUseHeaderClient)) {
++    header_client_.reset();
++    return;
++  }
++  if (header_client_) {
++    return;
++  }
++  if (preflight) {
++    factory_header_client_->OnLoaderForCorsPreflightCreated(
++        *preflight, header_client_.BindNewPipeAndPassReceiver());
++  } else {
++    factory_header_client_->OnLoaderCreated(
++        request_id_, header_client_.BindNewPipeAndPassReceiver());
++  }
++  // A disconnected client must fail the request rather than leave it hanging.
++  header_client_.set_disconnect_handler(
++      base::BindOnce(&URLLoader::OnMojoDisconnect, base::Unretained(this)));
++}
++
+ void URLLoader::FollowRedirect(
+     network::HttpRequestHeadersUpdateParams headers_update_params,
+     const std::optional<GURL>& new_url) {
+@@ -840,6 +852,7 @@ void URLLoader::FollowRedirect(
+       std::move(headers_update_params.modified_headers);
+   merged_modified_headers.MergeFrom(
+       headers_update_params.modified_cors_exempt_headers);
++  UpdateHeaderClient(headers_update_params.use_header_client_for_hop, nullptr);
+   url_request_->FollowDeferredRedirect(headers_update_params.removed_headers,
+                                        merged_modified_headers);
+   new_redirect_url_.reset();
+diff --git a/services/network/url_loader.h b/services/network/url_loader.h
+index bf23e05..9d30703 100644
+--- a/services/network/url_loader.h
++++ b/services/network/url_loader.h
+@@ -472,6 +472,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
+   // value from the request (if present), the URLLoaderFactoryParams, or null.
+   const mojom::ClientSecurityState* GetClientSecurityState();
+
++  void UpdateHeaderClient(bool for_hop, const ResourceRequest* preflight);
++
+   // Resets raw headers retrieved from underlying net::URLRequest before
+   // starting another network transaction (such as following a redirect).
+   void ResetRawHeadersForRedirect();
+@@ -496,6 +498,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
+   // The following also belong to URLLoaderFactory and outlives this loader.
+   const raw_ptr<mojom::CrossOriginEmbedderPolicyReporter> coep_reporter_;
+   const raw_ptr<mojom::DocumentIsolationPolicyReporter> dip_reporter_;
++  const raw_ptr<mojom::TrustedURLLoaderHeaderClient> factory_header_client_;
+
+   const int32_t request_id_;
+   const int keepalive_request_size_;

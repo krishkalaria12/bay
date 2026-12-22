@@ -41,3 +41,55 @@ pub fn redraw_after(delay: Duration, window: &Window, cx: &mut App) {
     })
     .detach();
 }
+
+/// The root view and its frame observer share one slot per window. A redraw
+/// before submission replaces the sample along with the frame it describes.
+#[derive(Clone, Default)]
+pub struct LayoutTiming(std::rc::Rc<std::cell::Cell<[Duration; 3]>>);
+
+impl LayoutTiming {
+    pub fn begin(&self) -> RenderTiming {
+        RenderTiming {
+            timing: self.clone(),
+            start: Instant::now(),
+            sidebar: Duration::ZERO,
+            content: Duration::ZERO,
+        }
+    }
+
+    /// Root render (inclusive), sidebar and content, in microseconds.
+    pub fn take(&self) -> [u64; 3] {
+        self.0.take().map(|d| d.as_micros() as u64)
+    }
+}
+
+pub struct RenderTiming {
+    timing: LayoutTiming,
+    start: Instant,
+    sidebar: Duration,
+    content: Duration,
+}
+
+impl RenderTiming {
+    pub fn sidebar<T>(&mut self, build: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let value = build();
+        self.sidebar += start.elapsed();
+        value
+    }
+
+    pub fn content<T>(&mut self, build: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let value = build();
+        self.content += start.elapsed();
+        value
+    }
+}
+
+impl Drop for RenderTiming {
+    fn drop(&mut self) {
+        self.timing
+            .0
+            .set([self.start.elapsed(), self.sidebar, self.content]);
+    }
+}

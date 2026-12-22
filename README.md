@@ -129,8 +129,9 @@ Download them from [baybrowser.in/downloads](https://baybrowser.in/downloads/#li
 - **Peek.** A link opens over the page. Keep it as a tab or move it beside the page.
 - **Split View.** Two or more tabs side by side in one tab.
 - **Little Bay.** Links from Slack, Mail or Discord open in a small window of their own. Open one from any app
-  with a shortcut or the menu bar (Settings › Links). Windows left alone are put away after six hours, into the
-  Library's archive.
+  with a shortcut or the menu bar (Settings › Links). Use the Space picker to switch Spaces in Little Bay
+  or choose Open in Bay to send the page to a Space in the main window. Idle windows move to the Library's
+  archive after six hours.
 - **Command bar.** One place for addresses, searches, open tabs and the ones put away (⌘L, or ⌘T for a
   new tab). ⇧↩ on a search opens its top result.
 - **Capture.** ⇧⌘2 lights up the part of the page under the pointer. Click it, or drag over any area, then copy,

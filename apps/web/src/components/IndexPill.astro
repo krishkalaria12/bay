@@ -1,0 +1,17 @@
+---
+import Odo from "./Odo.astro";
+
+interface Props {
+  number: string;
+  label: string;
+  variant?: "paper" | "night";
+  class?: string;
+}
+
+const { number, label, variant = "paper", class: className } = Astro.props;
+---
+
+<span class:list={["index-pill", variant === "night" && "index-pill--night", className]}>
+  <span class="index-pill__n"><Odo value={number} label={`Section ${number}`} /></span>
+  {label}
+</span>

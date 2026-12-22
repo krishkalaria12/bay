@@ -2060,11 +2060,16 @@ pub(super) unsafe fn route_key_down(
     }
 }
 
-/// Whether the window is routing the current key equivalent itself.
-pub(super) fn is_routing_key_equivalent(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
-    window_state
-        .try_lock()
-        .is_some_and(|lock| lock.native_views.routing_key_equivalent)
+/// Whether the window is taking the current key to a native view itself.
+///
+/// A hosted window's own class can ask its views to perform a key press as an
+/// equivalent without going through the routed method. The GPUI view would then
+/// give the key to the input context, which is the native view's, and a key with
+/// Option held would be typed into it as a control character.
+pub(super) fn is_routing_key_to_native_view(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
+    window_state.try_lock().is_some_and(|lock| {
+        lock.native_views.routing_key_equivalent || lock.native_views.delivering_key_down
+    })
 }
 
 /// Whether assistive technology should treat the GPUI view as focused, which

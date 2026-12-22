@@ -13,6 +13,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tabActivatedByChrome:(BOOL)chromes;
 - (void)devToolsChanged:(nullable NSView *)devToolsView;
 - (void)emit:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload;
+// The same eligibility check governs the early frame copy and the actual PiP request.
+- (BOOL)wantsAutoPictureInPicture:(BOOL *_Nullable)document;
+// The window or tab left full screen before automatic Picture in Picture could hand the video back.
+- (void)cancelFullScreenReturn;
 // Leaves video Picture in Picture in one frame (a frame id from the page script), else the main frame's.
 - (void)exitPictureInPictureInFrame:(nullable NSString *)frameId;
 // The Picture in Picture window's speed ("rate"), subtitles (a track's index, -1 for off) or Live ("live") choice, for

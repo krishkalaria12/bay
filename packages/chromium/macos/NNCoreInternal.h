@@ -27,6 +27,11 @@ bool IsIncognito(NSString *name);
 int BrowserId(NNCoreTab *tab);
 NNCoreTab *_Nullable TabWithBrowserId(int browserId);
 
+// A tab whose view closed, still in Chrome's strip until the app has drawn without it (NNCoreWebView.mm).
+bool IsClosingTab(NNCoreTab *_Nullable tab);
+// Closes those tabs now: before a window or the engine goes, or a restore reads Chrome's closed tabs.
+void FinishClosingTabs();
+
 // What the engine's dispositions mean to the app (OpenWindowRequest.disposition).
 NSString *AppDisposition(NSString *chromeDisposition);
 
@@ -81,6 +86,10 @@ NSUInteger PopupWindowCount();
 // Whether the user sees `window`: not covered or left for another app; its own full-screen transitions never count
 // (NNWindowFullScreen, NNCoreChromeWindow.mm). NNCoreWindowSeenDidChange (object: the window) tells of each change.
 + (BOOL)userSees:(nullable NSWindow *)window;
+// Keep this tab's presentation while automatic Picture in Picture temporarily exits element full screen.
+- (nullable dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab;
+- (BOOL)needsFullScreenRestore:(NNCoreTab *)tab;
+- (void)endFullScreenReturn:(NNCoreTab *)tab;
 @end
 extern NSNotificationName const NNCoreWindowSeenDidChange;
 

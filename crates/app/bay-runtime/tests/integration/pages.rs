@@ -38,6 +38,50 @@ fn event(name: &str, payload: serde_json::Value) -> PageEvent {
 }
 
 #[test]
+fn little_bay_only_hands_off_the_live_page_within_a_profile() {
+    let mut b = browser();
+    let small = b.create_window(CreateWindow {
+        small: true,
+        url: Some("https://example.com/".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&small, None).unwrap();
+    let original = b.windows[&small].space_id.clone();
+    let shared = b.create_space("Shared", None, None, None, Some(&original));
+    let work = b.create_space("Work", None, None, None, None);
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    b.live.get_mut(&tab).unwrap().playing_audio = true;
+
+    assert!(b.switch_little_bay_space(&small, &shared));
+    let ops = pages.plan(&b, false, &|_| true);
+    let [PageOp::Remove { hand_off: true, .. }, PageOp::Create(spec)] = ops.as_slice() else {
+        panic!("expected a live handoff, got {ops:?}");
+    };
+    assert_eq!(spec.profile, b.engine_profile(&original));
+    assert!(b.live[&tab].playing_audio);
+
+    assert!(b.switch_little_bay_space(&small, &work));
+    let ops = pages.plan(&b, false, &|_| true);
+    let [
+        PageOp::Remove {
+            hand_off: false, ..
+        },
+        PageOp::Create(spec),
+        PageOp::Release { tab_id },
+    ] = ops.as_slice()
+    else {
+        panic!("expected to release the old profile’s page, got {ops:?}");
+    };
+    assert_eq!(tab_id, &tab);
+    assert_eq!(spec.window_id, small);
+    assert_eq!(spec.profile, b.engine_profile(&work));
+    assert_eq!(spec.url.as_deref(), Some("https://example.com/"));
+    assert!(spec.adopt_id.is_none());
+    assert!(!b.live[&tab].playing_audio);
+}
+
+#[test]
 fn forbidden_recovery_tracks_only_the_current_chromium_document() {
     let mut b = browser();
     b.set_webkit_on(true);
@@ -80,6 +124,47 @@ fn forbidden_recovery_tracks_only_the_current_chromium_document() {
         pages.apply(&mut b, &tab, refused(url), false),
         Change::Nothing
     );
+}
+
+#[test]
+fn a_discarded_tab_keeps_its_icon_through_restore_without_loading() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.example/");
+    b.new_tab(
+        &w,
+        NewTab {
+            url: Some("https://b.example/".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    let mut life = bay_runtime::lifecycle::Lifecycle::default();
+    let icon = "https://a.example/icon.png";
+    for report in [
+        PageEvent::Favicon(icon.into()),
+        PageEvent::Discarded {
+            url: b.tabs[&tab].url.clone(),
+        },
+        PageEvent::Favicon(String::new()),
+    ] {
+        if life.accept_page_event(&tab, &report) {
+            pages.apply(&mut b, &tab, report, false);
+        }
+    }
+    assert!(life.discarded.contains(&tab));
+    assert_eq!(b.tabs[&tab].favicon.as_deref(), Some(icon));
+    assert!(pages.plan(&b, false, &|_| true).is_empty());
+
+    let mut restored = browser();
+    let session = b.to_session_json().unwrap();
+    restored.hydrate(serde_json::from_str(&session).unwrap(), true);
+    assert_eq!(restored.tabs[&tab].favicon.as_deref(), Some(icon));
+    assert!(!restored.tabs[&tab].wants_page());
+
+    assert!(life.accept_page_event(&tab, &event("ready", json!({}))));
+    assert!(life.accept_page_event(&tab, &PageEvent::Favicon(String::new())));
 }
 
 #[test]
@@ -398,53 +483,75 @@ fn a_window_not_on_screen_yet_gets_its_pages_once_it_is() {
 }
 
 #[test]
-fn a_neighbouring_spaces_shown_tab_is_kept_warm_until_its_space_shows() {
+fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
+    use bay_runtime::lifecycle::{FREEZE_AFTER_MS, Lifecycle};
+
     let mut b = browser();
-    let (w, home) = window(&mut b, "https://a.com");
-    let work = b.create_space("Work", None, None, None, None);
-    b.switch_space(&w, &work);
-    let there = b
-        .new_tab(
+    let (w, left) = window(&mut b, "https://a.com");
+    let middle = b.create_space("Work", None, None, None, None);
+    let right = b.create_space("Reading", None, None, None, None);
+    let mut open = |space: &str, url: &str| {
+        b.advance(100.);
+        b.switch_space(&w, space);
+        b.new_tab(
             &w,
             NewTab {
-                url: Some("https://b.com".into()),
+                url: Some(url.into()),
                 ..Default::default()
             },
         )
-        .unwrap();
-    b.switch_space(&w, b.settings.default_space_id().to_owned().as_str());
+        .unwrap()
+    };
+    let right_tab = open(&right, "https://c.com");
+    let center = open(&middle, "https://b.com");
+    let (other, _) = window(&mut b, "https://d.com");
+    b.switch_space(&other, &middle);
     let mut pages = Pages::default();
-    let ops = pages.plan(&b, false, &|_| true);
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == there && spec.warm)),
-        "{ops:?}"
-    );
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == home && !spec.warm)),
-        "{ops:?}"
-    );
-    for active in [true, false] {
-        pages.battery_saver_active = active;
-        assert_eq!(
-            pages.plan(&b, false, &|_| true),
-            [PageOp::SetWarm {
-                tab_id: there.clone(),
-                warm: !active
-            }]
+    let plan = |pages: &mut Pages, b: &Browser| pages.plan(b, false, &|_| true);
+    let initial = plan(&mut pages, &b);
+    for id in [&left, &center, &right_tab] {
+        assert!(
+            initial
+                .iter()
+                .any(|op| matches!(op, PageOp::Create(spec) if spec.tab_id == *id && !spec.warm)),
+            "{initial:?}"
         );
-        assert!(pages.plan(&b, false, &|_| true).is_empty());
     }
-    b.switch_space(&w, &work);
-    let ops = pages.plan(&b, false, &|_| true);
+    let mut neighbours = [left.clone(), right_tab];
+    neighbours.sort();
+    let previews = |warm| {
+        neighbours
+            .clone()
+            .map(|tab_id| PageOp::SetWarm { tab_id, warm })
+    };
+
+    pages.set_space_swiping(&w, true);
+    assert_eq!(plan(&mut pages, &b), previews(true));
+    assert!(plan(&mut pages, &b).is_empty());
+    pages.battery_saver_active = true;
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    pages.set_space_swiping(&w, false);
+    pages.set_space_swiping(&w, true);
+    assert!(plan(&mut pages, &b).is_empty());
+    pages.battery_saver_active = false;
+    assert_eq!(plan(&mut pages, &b), previews(true));
+
+    // Cancelling leaves both neighbours hidden and the oldest eligible to freeze.
+    pages.set_space_swiping(&w, false);
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    let mut life = Lifecycle::new(0.);
+    life.track_shown(&b, &neighbours, 0.);
     assert!(
-        ops.contains(&PageOp::SetWarm {
-            tab_id: there,
-            warm: false
-        }),
-        "{ops:?}"
+        life.freeze_candidates(&b, &neighbours, FREEZE_AFTER_MS)
+            .contains(&left)
     );
+
+    pages.set_space_swiping(&w, true);
+    assert_eq!(plan(&mut pages, &b), previews(true));
+    pages.set_space_swiping(&w, false);
+    b.switch_space(&w, &right);
+    assert_eq!(plan(&mut pages, &b), previews(false));
+    assert!(plan(&mut pages, &b).is_empty());
 }
 
 #[test]
@@ -549,6 +656,18 @@ fn a_report_says_how_far_it_reached() {
     );
     assert_eq!(
         apply(&mut b, "fullscreen", json!({ "fullscreen": false })),
+        Change::Nothing
+    );
+    assert_eq!(
+        event("fullscreenPip", json!({ "frame": true })),
+        PageEvent::FullscreenPip { frame: true }
+    );
+    assert_eq!(
+        apply(&mut b, "fullscreenPip", json!({ "frame": false })),
+        Change::Nothing
+    );
+    assert_eq!(
+        apply(&mut b, "fullscreenReturn", json!({ "restored": true })),
         Change::Nothing
     );
     assert_eq!(apply(&mut b, "unresponsive", json!({})), Change::Facts);

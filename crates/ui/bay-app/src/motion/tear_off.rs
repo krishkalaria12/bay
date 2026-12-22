@@ -166,7 +166,10 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
                     gesture_phase: phase,
                     ..Default::default()
                 };
-                let _ = view.update(cx, |view, cx| view.swipe(&event, cx));
+                let _ = view.update(cx, |view, cx| {
+                    view.continue_swipe(&event, cx);
+                    view.swipe(&event, cx);
+                });
             }
         }
     }
