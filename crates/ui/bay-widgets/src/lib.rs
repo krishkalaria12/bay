@@ -24,6 +24,7 @@ mod panel_scroll;
 pub mod text_input;
 pub mod tokens;
 mod tooltip;
+pub mod ui;
 mod virtual_list;
 
 pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
