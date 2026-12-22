@@ -1203,7 +1203,14 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         ),
                 )
                 .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| b.open_panel(&window_id, ""))
+                    update_store(&shell, cx, |b| {
+                        if cfg!(target_os = "linux")
+                            && b.windows.get(&window_id).is_some_and(|w| !w.incognito)
+                        {
+                            crate::diagnostics::hit("new_tab_search_activations");
+                        }
+                        b.open_panel(&window_id, "")
+                    })
                 }),
         )
         .into_any_element()

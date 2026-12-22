@@ -53,6 +53,7 @@
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
@@ -419,6 +420,16 @@ class InputView final : public views::Textfield {
                               ? std::string_view(input.surrounding_text.data,
                                                  input.surrounding_text.length)
                               : std::string_view()));
+#if BUILDFLAG(IS_LINUX)
+    // Ctrl+L can open a GPUI field before the first mouse press. Give its
+    // input client native focus once, without taking it back on caret updates.
+    if (previous_type == ui::TEXT_INPUT_TYPE_NONE &&
+        GetTextInputType() != ui::TEXT_INPUT_TYPE_NONE && !HasFocus() &&
+        GetWidget() && GetWidget()->IsActive() &&
+        !(owner_->menu_bar_ && owner_->menu_bar_->tracking())) {
+      RequestFocus();
+    }
+#endif
     if (auto* ime = GetInputMethod()) {
       if (previous_type != GetTextInputType() ||
           previous_focus != snapshot_.input.focus_token)
@@ -552,6 +563,13 @@ bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   event_source_ = widget_->GetNativeWindow()->GetHost()->GetEventSource();
   event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
+#if BUILDFLAG(IS_LINUX)
+  // The shell WebView has no document, but its full-size native child still
+  // intercepts Aura input. Hide only that child. GPUI's InputView and the
+  // page WebViews mounted inside it remain interactive.
+  if (auto* shell_view = views::AsViewClass<views::WebView>(parent))
+    shell_view->holder()->SetVisible(false);
+#endif
   root_ = parent->AddChildView(std::make_unique<InputView>(*this));
   a11y_ = std::make_unique<GpuiA11y>(
       root_,
@@ -820,15 +838,6 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
   RemoveMenuBar();
   menu_generation_ = generation;
   auto weak = weak_factory_.GetWeakPtr();
-  // On Windows, keep the classic menu bar hidden until Alt / F10 / mnemonic
-  // activation so GPUI owns y = 0 and the caption controls sit at the window's
-  // top-right corner (matching Arc for Windows and Zen Browser).
-  const bool auto_hide =
-#if BUILDFLAG(IS_WIN)
-      true;
-#else
-      false;
-#endif
   menu_bar_ = widget_->GetClientContentsView()->AddChildView(
       std::make_unique<NativeMenuBar>(
           items,
@@ -849,7 +858,6 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                   self->FlushPendingMenuBar();
               },
               weak),
-          auto_hide,
           base::BindRepeating(
               [](base::WeakPtr<HostWindow> self) {
                 if (!self || self->detached_)

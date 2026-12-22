@@ -124,6 +124,7 @@ if (is_win || is_linux) {
       "//ui/gfx",
       "//ui/native_theme",
       "//ui/views",
+      "//ui/views/controls/webview",
     ]
   }
 }
