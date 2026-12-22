@@ -19,7 +19,7 @@ WebKit fallback does not apply to Windows or Linux.
 
 ## Reproduce on a release build
 
-1. Record the Bay version and macOS version. In Settings → Engines, select automatic mode,
+1. Record the Bay version and macOS version. In Settings → Advanced, select automatic mode,
    enable streaming in WebKit and remove any Netflix override.
 2. Open Netflix in Bay, sign in and start a full episode or film. Check the tab’s engine.
 3. Confirm that video and audio continue inside Bay after seeking and resuming. Record

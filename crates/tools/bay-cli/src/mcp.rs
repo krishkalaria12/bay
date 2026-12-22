@@ -22,9 +22,9 @@ pub const MCP_DESCRIPTION: &str = "Bay as an MCP server for coding agents: list,
   bay mcp serve [--agent AGENT]     speak MCP on stdin and stdout (what an agent runs)
   bay mcp install --agent AGENT     add Bay to an agent's MCP servers, changing nothing else there
 
-Agents: claude-code, codex, cursor, vscode. Needs Settings › Advanced › Let the bay command control Bay, as bay exec does,
+Agents: claude-code, codex, cursor, vscode. Needs Settings › Extensions & Apps › Let the bay command control Bay, as bay exec does,
 and reaches only web page tabs, never private windows. With --agent (what install writes), Bay asks you the
-first time whether the agent may use it and in which spaces; Settings › Advanced changes or takes that back.";
+first time whether the agent may use it and in which spaces; Settings › Extensions & Apps changes or takes that back.";
 
 pub fn tools_list() -> Value {
     let tab_arg = json!({

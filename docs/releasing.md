@@ -98,7 +98,7 @@ profile. Without the grant, Chromium still supports a phone or security key and 
 
 On a signed candidate with the grant, use a test account and check both paths independently.
 
-- In Settings › Passwords, open iCloud Passwords in the Web Store, install Apple's extension in the selected
+- In Settings › Privacy & Passwords › Passwords, open iCloud Passwords in the Web Store, install Apple's extension in the selected
   space and pair it with the Mac. Check filling in Chromium and the password manager setting after disabling the extension.
 - Allow passkeys in Settings, then register and sign in with a passkey in Chromium and WebKit. Cancel a request
   and check the site can offer another sign-in method. Change access in System Settings and check Bay updates on return.

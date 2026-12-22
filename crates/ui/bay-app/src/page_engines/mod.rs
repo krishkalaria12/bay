@@ -227,7 +227,7 @@ pub fn end_private_session(shell: &Shell, space_id: &str) {
 
 // MARK: Following the store
 
-/// Each sync: Settings › Engines' changes move open tabs, tabs coming on screen take a move left for them, and WebKit's
+/// Each sync: Settings › Advanced's changes move open tabs, tabs coming on screen take a move left for them, and WebKit's
 /// fraud warnings follow their setting.
 pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
     if !crate::platform::capabilities::CURRENT.webkit_pages {

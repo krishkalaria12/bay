@@ -29,7 +29,7 @@ In scope:
 
 Exit status: 0 done, 1 your code raised or timed out (`--timeout`, default 300 s), 2 Bay can't be reached or
 stopped the connection.
-On exit 2, tell the user to open Bay and turn on Settings › "Let the bay command control Bay".
+On exit 2, tell the user to open Bay and turn on Settings › Extensions & Apps › "Let the bay command control Bay".
 
 ## Etiquette
 

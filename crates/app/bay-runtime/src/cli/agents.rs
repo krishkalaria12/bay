@@ -1,6 +1,6 @@
 //! Coding agents asking for access of their own (components/cli/agentApprovals.ts, `bay mcp serve --agent …`, the
 //! engine's nn_cli_agents.h): the app asks the person once, in the window they're using, and an allowed agent reaches
-//! only that window's space until Settings › Advanced gives it more. Its tools never reach private windows.
+//! only that window's space until Settings › Extensions & Apps gives it more. Its tools never reach private windows.
 
 use std::collections::HashSet;
 
@@ -167,7 +167,7 @@ fn question(name: &str, space: &str) -> ConfirmOptions {
     let mut options = ConfirmOptions::new(
         &format!("Allow {name} to use Bay?"),
         &format!(
-            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never private windows. Settings › Advanced can give it more spaces, or take this back."
+            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never private windows. Settings › Extensions & Apps can give it more spaces, or take this back."
         ),
         &format!("Allow in {space}"),
     );
