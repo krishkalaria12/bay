@@ -5,9 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-    TimedTransformation, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, BackdropAppearance, Background, Bounds, ContentMask, Corners, Edges,
+    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels,
+    Size, TimedTransformation, bounds_tree::BoundsTree, point,
 };
 use smallvec::{SmallVec, smallvec};
 use std::{
@@ -1108,7 +1108,23 @@ pub struct Shadow {
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
-    pub pad: u32, // align to 8 bytes
+    /// For a drop shadow kept outside its element, how far the shadow sits from the element, as
+    /// [`Shadow::outside`] packs it. 0 for one that's drawn whole.
+    pub knockout: u32,
+}
+
+impl Shadow {
+    /// The packed offset's steps to a device pixel, as the shaders read them.
+    const KNOCKOUT_STEPS: f32 = 64.;
+
+    /// Packs how far a shadow's shape sits from the element it leaves clear.
+    pub(crate) fn outside(offset: Point<ScaledPixels>) -> u32 {
+        let pack = |value: ScaledPixels| {
+            let steps = (value.0 * Self::KNOCKOUT_STEPS).round();
+            (steps.clamp(-32767., 32767.) as i32 + 32768) as u32
+        };
+        pack(offset.x) | (pack(offset.y) << 16)
+    }
 }
 
 impl From<Shadow> for Primitive {
@@ -1498,6 +1514,10 @@ pub struct LiquidGlassRegion {
     pub group_id: Option<u64>,
     /// The native glass view's alpha, from 0 to 1. Regions with different alphas never merge.
     pub alpha: f32,
+    /// A color under the glass, below the native views it reaches over.
+    pub backing: Option<Rgba>,
+    /// Whether the glass is light or dark, or `None` for the window's own.
+    pub appearance: Option<BackdropAppearance>,
 }
 
 #[allow(missing_docs)]

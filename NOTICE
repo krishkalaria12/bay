@@ -37,5 +37,5 @@ Bay builds on and ships third-party software under its own licenses, including:
 - GPUI (Apache-2.0, Copyright Zed Industries, https://github.com/zed-industries/gpui), the desktop app's UI framework,
   version 0.3.0 from crates.io; the crates Bay changes are forked in third_party/gpui (see its README.md)
   with changes from Ardia (Apache-2.0, Copyright 2026 Mantra Patel, https://github.com/ardia-browser/ardia): native
-  views under GPUI's drawing, hosting in another app's windows and run loop, Liquid Glass and system materials,
-  gestures and frame timing. Bay's own changes to it follow under Apache-2.0
+  views under GPUI's drawing, hosting in another app's windows and run loop, Liquid Glass and system materials (with
+  colours behind glass, glass that fades with its panel, and shadows kept outside a panel), gestures and frame timing. Bay's own changes to it follow under Apache-2.0

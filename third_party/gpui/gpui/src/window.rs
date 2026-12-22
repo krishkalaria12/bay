@@ -5974,17 +5974,43 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.insert_drop_shadows(bounds, corner_radii, shadows, false);
+    }
+
+    /// Paints the drop shadows from `shadows` around `bounds` and leaves what's inside clear, for a
+    /// panel that shows what's behind it. Their spread is ignored.
+    /// Direct3D's published renderer draws them whole, so there they show through a panel as it fades.
+    pub fn paint_outside_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+    ) {
+        self.insert_drop_shadows(bounds, corner_radii, shadows, true);
+    }
+
+    fn insert_drop_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        outside: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let element = self.cover_bounds(bounds);
         for shadow in shadows {
             if shadow.inset {
                 continue;
             }
-            let shape_bounds =
-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+            let shape_bounds = if outside {
+                element + shadow.offset.scale(scale_factor)
+            } else {
+                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius))
+            };
             if shape_bounds.is_empty() {
                 continue;
             }
@@ -6000,7 +6026,11 @@ impl Window {
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),
                 inset: false.into(),
-                pad: 0,
+                knockout: if outside {
+                    Shadow::outside(shape_bounds.origin - element.origin)
+                } else {
+                    0
+                },
             });
         }
     }
@@ -6045,7 +6075,7 @@ impl Window {
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
-                pad: 0,
+                knockout: 0,
             });
         }
     }

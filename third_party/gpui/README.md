@@ -8,8 +8,9 @@ and `gpui_renderer_wgpu`. Every other GPUI crate (`gpui_macros`, `gpui_util`, `g
 crates depend on one another with `=0.3.0`.
 
 What the forks add: native views drawn under GPUI and hit-tested with it, hosting in another app's windows and run
-loop (the Chromium host on Windows and Linux, the attached NSApp on macOS), Liquid Glass and system materials,
-gestures, input latency and frame timing, and Bay's image atlas and text changes.
+loop (the Chromium host on Windows and Linux, the attached NSApp on macOS), Liquid Glass and system materials (glass can
+fade as real glass with the element it's on, have a color behind it, and be light or dark whatever the window is),
+shadows kept outside the element that casts them, gestures, input latency and frame timing, and Bay's image atlas and text changes.
 
 On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) and the display-link rebuild on show
 (#67878) are reverted: Bay presents its frames from CAMetalDisplayLink's drawables.

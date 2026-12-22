@@ -1009,7 +1009,8 @@ struct Shadow {
     shape_corner_radii: Corners,
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
-    pad: u32, // align to 8 bytes
+    // A drop shadow kept outside its element: the offset between them, packed. 0 for a whole one.
+    knockout: u32,
 }
 
 struct ShadowVarying {
@@ -1105,6 +1106,11 @@ fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) ins
     return out;
 }
 
+// Unpacks one side of Shadow::outside's offset.
+fn shadow_offset(packed: u32) -> f32 {
+    return f32(i32(packed & 0xffffu) - 32768) / 64.0;
+}
+
 @fragment
 fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
     let shadow = load_shadow(input.shadow_id);
@@ -1126,6 +1132,12 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha = 1.0 - alpha;
         let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else if (shadow.knockout != 0u) {
+        // A drop shadow kept outside its element, which is the shape moved back by the offset.
+        var element = shadow.shape_bounds;
+        element.origin.x -= shadow_offset(shadow.knockout);
+        element.origin.y -= shadow_offset(shadow.knockout >> 16u);
+        alpha *= saturate(0.5 + quad_sdf(input.position.xy, element, shadow.shape_corner_radii));
     }
 
     return blend_color(input.color, alpha);

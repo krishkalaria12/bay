@@ -1,7 +1,8 @@
 use crate::{
-    BorderStyle, Bounds, BoxShadow, Corners, Edges, Hsla, LiquidGlassRegion, LiquidGlassStyle,
-    Path, PathBuilder, Pixels, Rgba, Window, WindowAppearance, WindowBackgroundAppearance, fill,
-    hsla, linear_color_stop, linear_gradient, point, px, quad, transparent_black,
+    BackdropAppearance, BorderStyle, Bounds, BoxShadow, Corners, Edges, Hsla, LiquidGlassRegion,
+    LiquidGlassStyle, Path, PathBuilder, Pixels, Rgba, Window, WindowAppearance,
+    WindowBackgroundAppearance, fill, hsla, linear_color_stop, linear_gradient, point, px, quad,
+    transparent_black,
 };
 
 const IMPLICIT_ID: u64 = 1 << 63;
@@ -17,6 +18,14 @@ pub struct PaintLiquidGlass {
     pub group_id: Option<u64>,
     /// The native glass view's alpha, from 0 to 1. Non-finite values mean 1.
     pub alpha: f32,
+    /// Whether the glass fades with the element, as real glass, rather than turning into painted
+    /// frost while the element is translucent.
+    pub fades: bool,
+    /// A color under the glass, for where it reaches over what this window paints: painted content
+    /// is above the glass, so the glass can't show it. Pages under the glass stay in front of it.
+    pub backing: Option<Rgba>,
+    /// Whether the glass is light or dark, or `None` for the window's own.
+    pub appearance: Option<BackdropAppearance>,
 }
 
 #[allow(missing_docs)]
@@ -41,7 +50,7 @@ impl Window {
             .corner_radius
             .max(Pixels::ZERO)
             .min(glass.bounds.size.width.min(glass.bounds.size.height) / 2.);
-        if opacity < 1. || !self.composites_liquid_glass() {
+        if (opacity < 1. && !glass.fades) || !self.composites_liquid_glass() {
             self.with_element_opacity(Some(alpha), |window| {
                 window.paint_frosted_glass(&glass, corner_radius)
             });
@@ -64,9 +73,16 @@ impl Window {
             tint: glass.tint,
             style: glass.style,
             group_id: glass.group_id,
-            alpha,
+            alpha: alpha * opacity.min(1.),
+            backing: glass.backing,
+            appearance: glass.appearance,
         };
         self.next_frame.scene.insert_liquid_glass(region);
+    }
+
+    /// The liquid glass the window last drew.
+    pub fn drawn_liquid_glass(&self) -> &[LiquidGlassRegion] {
+        &self.rendered_frame.scene.liquid_glass_regions
     }
 
     fn paint_frosted_glass(&mut self, glass: &PaintLiquidGlass, corner_radius: Pixels) {
