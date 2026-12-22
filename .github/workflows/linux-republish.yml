@@ -1,0 +1,56 @@
+name: Linux republish
+# Points the APT and RPM repositories, the AppImage update file and the AUR back at an earlier linux-v<version>, to
+# withdraw a bad Linux release (scripts/linux/publish.sh --republish, docs/releasing.md › Rolling back):
+#   gh workflow run linux-republish.yml -f version=X.Y.Z
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The published Linux version to serve again (1.0.1)"
+        type: string
+        required: true
+      dry_run:
+        description: Build and sign the repositories without uploading them
+        type: boolean
+        default: false
+
+concurrency:
+  group: linux-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  republish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      # Only the scripts: nothing else runs next to the keys.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install signing and repository tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q apt-utils createrepo-c rpm gnupg
+      - name: Republish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          export GNUPGHOME="$keys/gnupg" AUR_SSH_KEY="$keys/aur"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$LINUX_GPG_PRIVATE_KEY"
+          BAY_GPG_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          export BAY_GPG_KEY
+          (umask 077 && printf '%s\n' "$AUR_SSH_PRIVATE_KEY" >"$AUR_SSH_KEY")
+          # shellcheck disable=SC2086 # DRY_RUN is empty or one flag.
+          scripts/linux/publish.sh --packages "$RUNNER_TEMP/linux-republish" --version "$VERSION" --republish $DRY_RUN

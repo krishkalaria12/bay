@@ -33,10 +33,13 @@ bool bay_symbol_draw(const char *name, double points, int weight, double pixel_s
     size_t w = (size_t)ceil(size.width * pixel_scale), h = (size_t)ceil(size.height * pixel_scale);
     if (!w || !h) return false;
     uint8_t *pixels = calloc(w * h, 4);
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    static CGColorSpaceRef space = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      space = CGColorSpaceCreateDeviceRGB();
+    });
     CGContextRef context = CGBitmapContextCreate(pixels, w, h, 8, w * 4, space,
                                                  kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(space);
     if (!context) {
       free(pixels);
       return false;

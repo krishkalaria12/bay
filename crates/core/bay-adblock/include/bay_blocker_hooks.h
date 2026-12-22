@@ -1,8 +1,8 @@
 // Bay's content blocker as the engine asks it about each request (nncore's request filter hooks), on any thread: the
 // engine and settings in force, replaced whole when a list or a setting changes, and the hooks that read them. One
 // copy for the macOS host (packages/chromium/macos/NNCoreContentBlocker.mm) and Windows and Linux
-// (desktop/content_blocker.cc). It needs only bay_adblock.h's C ABI and the standard library, so each build compiles it
-// as it is.
+// (desktop/content_blocker.cc). It uses the C ABI, the shared loader hook table and the standard library, so each build
+// compiles it as it is.
 //
 // Every string a hook hands the engine is malloc'd (the engine frees it with free()); the library's own strings go
 // back to the library.
@@ -24,6 +24,11 @@
 #include <vector>
 
 #include "bay_adblock.h"
+#if __has_include("bay/filter/nn_filter_hooks.h")
+#include "bay/filter/nn_filter_hooks.h"
+#else
+#include "../../../../engine/shared/src/bay/filter/nn_filter_hooks.h"
+#endif
 
 namespace bay_blocker {
 
@@ -133,15 +138,16 @@ inline char* CopyOf(char* text) {
 
 // The request filter: whether to fail the request, and in `redirect` a blocked request's stand-in or an allowed
 // one's URL without its tracking parameters ($removeparam; `any_origin` when the rewrite may cross origins).
-inline bool Filter(const char* url, const char* source, const char* top, const char* type, const char* method,
-                   char** redirect, bool* any_origin) {
+inline bool Match(const BayFilterRequest* hop, const char* url, const char* source, const char* top, const char* type,
+                  const char* method, char** redirect, bool* any_origin) {
   if (redirect) *redirect = nullptr;
   if (any_origin) *any_origin = false;
   std::shared_ptr<const Live> live = Filtering(top, source);
   if (!live) return false;
   const auto start = std::chrono::steady_clock::now();
   BayBlockerMatch match =
-      bay_blocker_match(live->engine->blocker(), url, Or(source, ""), Or(type, "other"), Or(method, "GET"));
+      hop ? bay_filter_match(live->engine->blocker(), hop)
+          : bay_blocker_match(live->engine->blocker(), url, Or(source, ""), Or(type, "other"), Or(method, "GET"));
   const char* answer = match.blocked ? match.redirect : match.rewrite;
   if (redirect && answer) *redirect = strdup(answer);
   if (any_origin && !match.blocked && match.rewrite_any_origin) *any_origin = true;
@@ -171,6 +177,17 @@ inline bool Filter(const char* url, const char* source, const char* top, const c
   return match.blocked;
 }
 
+inline bool Filter(const char* url, const char* source, const char* top, const char* type, const char* method,
+                   char** redirect, bool* any_origin) {
+  return Match(nullptr, url, source, top, type, method, redirect, any_origin);
+}
+
+// The trusted header client uses the factory's top page (or its source when opaque).
+inline bool DiscardsResponseCookies(const char* host, const char* top) {
+  auto live = Filtering(top, nullptr);
+  return live && bay_blocker_discards_response_cookies(live->engine->blocker(), host);
+}
+
 // $header, $ipaddress, $permissions and ##^responseheader: the response's verdict as JSON, or null.
 inline char* Response(const char* url, const char* source, const char* top, const char* type, const char* method,
                       const char* ip, const char* headers) {
@@ -190,6 +207,17 @@ inline bool BodyFilterApplies(const char* url, const char* source, const char* t
                                                  Or(content_disposition, ""));
 }
 
+inline uint8_t* CopyBody(uint8_t* filtered, size_t filtered_length, size_t* out_length) {
+  if (!filtered) return nullptr;
+  auto* copy = static_cast<uint8_t*>(malloc(std::max<size_t>(filtered_length, 1)));
+  if (copy) {
+    memcpy(copy, filtered, filtered_length);
+    *out_length = filtered_length;
+  }
+  bay_bytes_free(filtered, filtered_length);
+  return copy;
+}
+
 // A whole body the gate asked for. Holds the engine, which a list update may replace while this runs.
 inline uint8_t* BodyFiltered(const char* url, const char* source, const char* top, const char* type,
                              const char* method, const char* content_type, const uint8_t* body, size_t length,
@@ -200,14 +228,7 @@ inline uint8_t* BodyFiltered(const char* url, const char* source, const char* to
   size_t filtered_length = 0;
   uint8_t* filtered = bay_blocker_body_filter(live->engine->blocker(), url, Or(source, ""), Or(type, "other"),
                                               Or(method, "GET"), Or(content_type, ""), body, length, &filtered_length);
-  if (!filtered) return nullptr;
-  auto* copy = static_cast<uint8_t*>(malloc(std::max<size_t>(filtered_length, 1)));
-  if (copy) {
-    memcpy(copy, filtered, filtered_length);
-    *out_length = filtered_length;
-  }
-  bay_bytes_free(filtered, filtered_length);
-  return copy;
+  return CopyBody(filtered, filtered_length, out_length);
 }
 
 // What $requestheader rules read for this request, nearly always nothing.
@@ -249,6 +270,58 @@ inline char* Scriptlets(const char* frame_url, const char* top_origin) {
   if (!live) return nullptr;
   return CopyOf(bay_blocker_scriptlets(live->engine->blocker(), frame_url));
 }
+
+// A hop caches only URL parsing. Re-read the live policy for every stage, just
+// like the standalone hooks above (also used by older NNCore frameworks).
+inline constexpr NNFilterHooks kFilterHooks{
+    .prepare = bay_filter_new,
+    .release = bay_filter_free,
+    .match = [](const BayFilterRequest* hop, const char* url, const char* top, const char* type, char** redirect,
+                bool* any_origin) { return Match(hop, url, nullptr, top, type, nullptr, redirect, any_origin); },
+    .names =
+        [](const BayFilterRequest* hop, const char* top) {
+          auto live = Filtering(top, nullptr);
+          return live ? CopyOf(bay_filter_request_header_names(live->engine->blocker(), hop)) : nullptr;
+        },
+    .blocked =
+        [](const BayFilterRequest* hop, const char* top, const char* headers) {
+          auto live = Filtering(top, nullptr);
+          return live && bay_filter_request_headers_blocked(live->engine->blocker(), hop, headers);
+        },
+    .cname =
+        [](const BayFilterRequest* hop, const char* top, const char* alias) {
+          auto live = Filtering(top, nullptr);
+          return live && bay_filter_cname_blocked(live->engine->blocker(), hop, alias);
+        },
+    .csp =
+        [](const BayFilterRequest* hop, const char* top) {
+          auto live = Filtering(top, nullptr);
+          return live ? CopyOf(bay_filter_csp(live->engine->blocker(), hop)) : nullptr;
+        },
+    .response =
+        [](const BayFilterRequest* hop, const char* top, const char* ip, void* context, const char* (*headers)(void*)) {
+          auto live = Filtering(top, nullptr);
+          return live ? CopyOf(bay_filter_response(live->engine->blocker(), hop, ip, context, headers)) : nullptr;
+        },
+    .discards_cookies =
+        [](const char* url, const char* top) {
+          auto live = Filtering(top, nullptr);
+          return live && bay_blocker_discards_cookies(live->engine->blocker(), url);
+        },
+    .wants_body =
+        [](const BayFilterRequest* hop, const char* top, int status, const char* type, const char* disposition) {
+          auto live = Filtering(top, nullptr);
+          return live && bay_filter_wants_body(live->engine->blocker(), hop, status, type, disposition);
+        },
+    .body = [](const BayFilterRequest* hop, const char* top, const char* type, const uint8_t* body, size_t length,
+               size_t* out_length) -> uint8_t* {
+      *out_length = 0;
+      auto live = Filtering(top, nullptr);
+      if (!live) return nullptr;
+      size_t size = 0;
+      auto* filtered = bay_filter_body(live->engine->blocker(), hop, type, body, length, &size);
+      return CopyBody(filtered, size, out_length);
+    }};
 
 }  // namespace bay_blocker
 

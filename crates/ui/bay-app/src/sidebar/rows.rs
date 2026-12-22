@@ -625,8 +625,11 @@ impl RowContext {
         let theme = &self.theme;
         let (space, name, icon, folded) = {
             let b = &self.shell.read(cx).store;
-            let w = b.windows.get(&self.window_id);
-            let space = w.and_then(|w| b.spaces.get(&w.space_id)).cloned();
+            let space = self
+                .space_id
+                .as_ref()
+                .or_else(|| b.windows.get(&self.window_id).map(|w| &w.space_id))
+                .and_then(|id| b.spaces.get(id));
             match space {
                 Some(s) => (
                     s.id.clone(),

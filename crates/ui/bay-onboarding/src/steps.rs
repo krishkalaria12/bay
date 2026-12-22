@@ -52,6 +52,9 @@ impl StepState {
         } else {
             Value::Null
         };
+        if state.step == Step::DefaultBrowser {
+            bay_platform::desktop::forget_status();
+        }
         let login = state.step == Step::DefaultBrowser
             && bay_import_ui::may_focus()
             && bay_platform::desktop::login_item() == bay_platform::desktop::LoginItem::On;

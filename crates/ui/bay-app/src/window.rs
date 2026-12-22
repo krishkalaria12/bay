@@ -111,6 +111,7 @@ pub struct BrowserWindow {
     /// The tabs the window showed when it opened: a blank one waits instead of opening the command bar.
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
+    layout_timing: bay_widgets::frames::LayoutTiming,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     last_placeholder: Option<gpui::Rgba>,
     /// The only bands outside the page area a masked report may show.
@@ -163,7 +164,8 @@ impl BrowserWindow {
             .windows
             .get(&id)
             .is_some_and(|w| w.is_small());
-        crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
+        let layout_timing =
+            crate::diagnostics::observe_frames(window, cx, Some((id.clone(), small)));
         let frame_pending = Rc::new(std::cell::Cell::new(None));
         let submitted = frame_pending.clone();
         window
@@ -190,6 +192,7 @@ impl BrowserWindow {
             if !window.is_window_active() {
                 this.dismiss_hover(cx);
                 this.hint_modifiers(gpui::Modifiers::default(), cx);
+                this.cancel_swipe(cx);
             }
         })
         .detach();
@@ -283,6 +286,7 @@ impl BrowserWindow {
             motion: Default::default(),
             launch_tabs,
             bar_was_open: false,
+            layout_timing,
             frame_pending,
             last_placeholder: None,
             report_bands: (0., 0., false),
@@ -467,12 +471,18 @@ impl BrowserWindow {
 
     /// Trackpad paging, or the mouse wheel's 1 pt threshold, 49 ms burst and 250 ms cooldown.
     pub fn swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
-        // The Library in the sidebar is the page before the first space: two fingers take it back there.
-        if crate::library::sidebar_section(&self.id, cx).is_some() {
-            self.library_scroll(event, cx);
+        use gpui::ScrollPhase;
+        if matches!(
+            event.gesture_phase,
+            ScrollPhase::MayBegin | ScrollPhase::Began
+        ) {
+            self.begin_swipe(event, cx);
             return;
         }
-        if self.pager_scroll(event, cx) || event.gesture_phase != gpui::ScrollPhase::None {
+        if event.gesture_phase != ScrollPhase::None
+            || event.momentum_phase != ScrollPhase::None
+            || crate::library::sidebar_section(&self.id, cx).is_some()
+        {
             return;
         }
         let delta = event.delta.pixel_delta(px(1.));
@@ -1107,6 +1117,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
         let period = crate::telemetry::epoch();
         if self
@@ -1117,6 +1128,8 @@ impl Render for BrowserWindow {
             crate::diagnostics::replaced_frame();
         }
         self.sync_pager(cx);
+        // Sample once before deriving the backdrop, rows and footer for this frame.
+        self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
@@ -1198,25 +1211,6 @@ impl Render for BrowserWindow {
         if self.animating(cx) {
             window.request_animation_frame();
         }
-        // Two fingers paging toward the Library from the first space, or taking it back there (Arc's).
-        let library_open = current_library.is_some();
-        if let Some((width, _)) = &current_library {
-            self.motion.library_width = *width;
-        }
-        let reveal = self.motion.pager.lead_reveal() * f64::from(self.motion.page_width);
-        let swipe = if let Some(back) = self.library_back().filter(|_| library_open) {
-            sidebar::library_slide::Swipe::Back(back)
-        } else if reveal > 0.5 && !library_open {
-            match crate::library::preview_sidebar(&library_host, &self.id, window, cx) {
-                Some((width, view, section)) => {
-                    self.motion.library_section = Some(section);
-                    sidebar::library_slide::Swipe::Reveal(reveal as f32, (width, view))
-                }
-                None => sidebar::library_slide::Swipe::None,
-            }
-        } else {
-            sidebar::library_slide::Swipe::None
-        };
         let extension_panel = crate::extensions::side_panel::render(self, &theme, window, cx);
         let plugin_panel = bay_plugins_ui::panel::render(&self.id, &theme, cx);
         let panel_room = [&extension_panel, &plugin_panel]
@@ -1254,7 +1248,7 @@ impl Render for BrowserWindow {
         let library =
             self.motion
                 .library
-                .follow(current_library, tabs_width, swipe, now, cx.reduce_motion());
+                .follow(current_library, tabs_width, now, cx.reduce_motion());
         if library.moving {
             window.request_animation_frame();
         }
@@ -1281,33 +1275,18 @@ impl Render for BrowserWindow {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
         let caption_layout = crate::platform::caption::layout();
-        let page_corner_left = !tab_layout_top && address_in_sidebar && (right || !sidebar_open);
-        let page_corner_right = !tab_layout_top && address_in_sidebar && (!right || !sidebar_open);
-        let caption_bar = !fullscreen_page
-            && !small
-            && !caption_layout.is_empty()
-            && ((page_corner_left && !caption_layout.left.is_empty())
-                || (page_corner_right && !caption_layout.right.is_empty()));
-        let caption_revealed = caption_bar && crate::platform::caption::revealed(&self.id);
-        let caption_height = if small {
-            crate::little_bay::BAR_HEIGHT
-        } else if tab_layout_top && w_sidebar_open {
-            layout::TOP_STRIP_HEIGHT
-        } else {
-            layout::CARD_TOP + card::TOOLBAR_HEIGHT
-        };
-        let caption_center = if small {
-            crate::little_bay::BAR_HEIGHT / 2.
-        } else if tab_layout_top && w_sidebar_open {
-            layout::TOP_STRIP_HEIGHT / 2.
-        } else {
-            layout::CARD_TOP + card::TOOLBAR_HEIGHT / 2.
-        };
-        let caption_bar_height = if caption_revealed {
-            caption_height
-        } else {
-            layout::CARD_TOP
-        };
+        let caption = crate::platform::caption::browser_caption_metrics(
+            &caption_layout,
+            fullscreen_page,
+            small,
+            tab_layout_top,
+            w_sidebar_open,
+            right,
+            address_in_sidebar,
+            crate::little_bay::BAR_HEIGHT,
+            card::TOOLBAR_HEIGHT,
+        );
+        let caption_bar = caption.caption_bar;
         let drag_gap = if fullscreen_page || small || caption_bar {
             0.
         } else {
@@ -1326,7 +1305,7 @@ impl Render for BrowserWindow {
                 layout::CARD_INSET,
             )
         } else if caption_bar {
-            (caption_bar_height, layout::CARD_INSET, layout::CARD_INSET)
+            (caption.height, layout::CARD_INSET, layout::CARD_INSET)
         } else {
             (drag_gap, layout::CARD_INSET, layout::CARD_INSET)
         };
@@ -1338,10 +1317,10 @@ impl Render for BrowserWindow {
                     &self.id,
                     &theme,
                     viewport_width,
-                    caption_height,
-                    caption_center,
-                    if caption_bar { caption_bar_height } else { 0. },
-                    caption_bar && !caption_revealed,
+                    caption.height,
+                    caption.glyph_center,
+                    0.,
+                    false,
                     window,
                     move |_, cx| {
                         shell.update(cx, |shell, cx| {
@@ -1365,58 +1344,6 @@ impl Render for BrowserWindow {
         if !cx.has_active_drag() {
             self.split_drop = None;
         }
-        let lights = {
-            use crate::platform::shell::LightsMode;
-            // App.tsx's trafficLightsMode: with the address bar in the sidebar the page has no toolbar to hold them.
-            // With the sidebar closed they show only with its peek, as Arc has it; with the top strip closed, only
-            // while the pointer is over the window's top, as Zen has it.
-            let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
-            let fullscreen = window.is_fullscreen();
-            let mode = if small || !in_sidebar || fullscreen || w_sidebar_open {
-                LightsMode::Shown
-            } else if tab_layout_top {
-                LightsMode::Hover
-            } else if self.peek_out {
-                LightsMode::Shown
-            } else {
-                LightsMode::Hidden
-            };
-            let width = f64::from(f32::from(viewport.width));
-            let sidebar = f64::from(sidebar_width);
-            // useSidebarLights: on the right, with the address bar in the sidebar, they sit in its header and go with it.
-            let center = if small && !fullscreen_page {
-                Some(crate::little_bay::LIGHTS_CENTER)
-            } else if mode == LightsMode::Hover {
-                Some((20., 14.))
-            } else if tab_layout_top && !fullscreen_page && !small {
-                Some(crate::tab_strip::LIGHTS_CENTER)
-            } else if right && in_sidebar && !fullscreen && self.peek_out && !w_sidebar_open {
-                Some((
-                    ((width - 6. - sidebar + 25.) * 2.).round() / 2.,
-                    f64::from(layout::CARD_TOP) + 27.,
-                ))
-            } else if right && in_sidebar && !fullscreen {
-                let left = width
-                    - (f64::from(layout::CARD_INSET)
-                        + f64::from(dock_progress) * (sidebar - f64::from(layout::CARD_INSET)));
-                Some((((left + 25.) * 2.).round() / 2., 27.))
-            } else {
-                None
-            };
-            crate::app::Lights {
-                mode,
-                center,
-                color: {
-                    let c = color(&theme.window_tint[0]);
-                    [c.r, c.g, c.b, c.a]
-                },
-            }
-        };
-        let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
-            let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
-            let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-            self.sidebar_swipe_area(slide, library.open, cx)
-        });
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
         if !can_peek {
@@ -1443,14 +1370,65 @@ impl Render for BrowserWindow {
         } else if !self.peek_target {
             self.peek_out = false;
         }
-        let peek = (can_peek && self.peek_out).then(|| {
+        // Resolve both layers before the native buttons, including the last
+        // frame where the peek unmounts and there may be no further redraw.
+        use bay_runtime::sidebar_motion::SidebarFrame;
+        let dock_frame = SidebarFrame::dock(dock_progress, sidebar_width, layout::CARD_INSET);
+        let peek_frame = SidebarFrame::peek(peek_progress, sidebar_width);
+        let peeking = can_peek && self.peek_out;
+        let lights = {
+            use crate::platform::shell::LightsMode;
+            let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
+            let fullscreen = window.is_fullscreen();
+            let follows_sidebar = address_in_sidebar && !small && !fullscreen;
+            let header = if peeking { peek_frame } else { dock_frame };
+            let opacity = if follows_sidebar { header.opacity } else { 1. };
+            let mode = if opacity == 0. {
+                LightsMode::Hidden
+            } else if tab_layout_top && !w_sidebar_open && in_sidebar && !small && !fullscreen {
+                LightsMode::Hover
+            } else {
+                LightsMode::Shown
+            };
+            let center = if small && !fullscreen_page {
+                Some(crate::little_bay::LIGHTS_CENTER)
+            } else if mode == LightsMode::Hover {
+                Some((20., 14.))
+            } else if tab_layout_top && !fullscreen_page && !small {
+                Some(crate::tab_strip::LIGHTS_CENTER)
+            } else if follows_sidebar && opacity > 0. {
+                let left = header.left(right, viewport_width, sidebar_width);
+                let top = if peeking { layout::CARD_TOP } else { 0. };
+                Some((
+                    f64::from(((left + 25.) * 2.).round() / 2.),
+                    f64::from(top + 27.),
+                ))
+            } else {
+                None
+            };
+            crate::app::Lights {
+                mode,
+                center,
+                opacity,
+                color: {
+                    let c = color(&theme.window_tint[0]);
+                    [c.r, c.g, c.b, c.a]
+                },
+            }
+        };
+        let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
+            let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
+            let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
+            self.sidebar_swipe_area(slide, cx)
+        });
+        let peek = peeking.then(|| {
             if tab_layout_top {
                 let width = (f32::from(viewport.width) - 13.).max(0.);
                 crate::tab_strip::render_floating(self, &theme, width, window, cx)
             } else {
-                let tabs = sidebar::render(self, &theme, tabs_width, window, cx);
+                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
                 let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-                self.sidebar_swipe_area(slide, library.open, cx)
+                self.sidebar_swipe_area(slide, cx)
             }
         });
         // Sidebar layout can start a fold after the earlier motion step.
@@ -1459,13 +1437,15 @@ impl Render for BrowserWindow {
         }
         let strip = (tab_layout_top && w_sidebar_open && !fullscreen_page && !small)
             .then(|| crate::tab_strip::render(self, &theme, window, cx));
-        let little_bay_bar =
-            (small && !fullscreen_page).then(|| crate::little_bay::bar(self, &theme, cx));
+        let little_bay_bar = (small && !fullscreen_page)
+            .then(|| crate::little_bay::bar(self, &theme, viewport_width, cx));
         if crate::little_bay::moving(&self.id) {
             window.request_animation_frame();
         }
-        self.make_pages(window, cx);
-        let card = card::render(self, &theme, &card_layout, window, cx);
+        let card = timing.content(|| {
+            self.make_pages(window, cx);
+            card::render(self, &theme, &card_layout, window, cx)
+        });
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
         let hover_card = if window.is_window_active()
@@ -1608,22 +1588,23 @@ impl Render for BrowserWindow {
                     .children(sidebar.map(|sidebar| {
                         div()
                             .absolute()
-                            .top_0()
+                            .top(px(if caption.sidebar_under_caption {
+                                caption.height
+                            } else {
+                                0.
+                            }))
                             .bottom_0()
                             .w(px(sidebar_width))
-                            .left(px(if right {
-                                0.
-                            } else {
-                                -(1. - dock_progress) * (sidebar_width - layout::CARD_INSET)
-                            }))
-                            .opacity((dock_progress / 0.6).clamp(0., 1.))
+                            .left(px(if right { 0. } else { dock_frame.inset }))
+                            .opacity(dock_frame.opacity)
                             .child(sidebar)
                     })),
             )
             .child(content)
             .children(strip)
             .children(little_bay_bar)
-            // Use only the space above the page, leaving the sidebar header to its own controls.
+            // Use only the space above the page, leaving the sidebar header to its own controls
+            // unless the sidebar itself sits underneath the caption strip.
             .when(caption_bar || drag_gap > 0., |root| {
                 root.child(
                     div()
@@ -1635,8 +1616,16 @@ impl Render for BrowserWindow {
                         .absolute()
                         .top_0()
                         .h(px(top))
-                        .left(px(if right { 0. } else { shown_width }))
-                        .right(px(if right { shown_width } else { 0. }))
+                        .left(px(if right || caption.sidebar_under_caption {
+                            0.
+                        } else {
+                            shown_width
+                        }))
+                        .right(px(if !right || caption.sidebar_under_caption {
+                            0.
+                        } else {
+                            shown_width
+                        }))
                         .on_mouse_down(MouseButton::Left, |event, window, _| {
                             if event.click_count == 2 {
                                 window.zoom_window();
@@ -1772,11 +1761,15 @@ impl Render for BrowserWindow {
                     div()
                         .id("sidebar-peek")
                         .absolute()
-                        .top(px(layout::CARD_TOP))
+                        .top(px(if caption_bar {
+                            caption.height
+                        } else {
+                            layout::CARD_TOP
+                        }))
                         .bottom(px(layout::CARD_INSET))
                         .w(px(sidebar_width))
-                        .when(right, |d| d.right(px(6.)))
-                        .when(!right, |d| d.left(px(6.)))
+                        .when(right, |d| d.right(px(peek_frame.inset)))
+                        .when(!right, |d| d.left(px(peek_frame.inset)))
                         .rounded(px(12.))
                         .overflow_hidden()
                         .bg(tint)
@@ -1792,13 +1785,7 @@ impl Render for BrowserWindow {
                                 this.hide_peek(cx)
                             }
                         }))
-                        .opacity(peek_progress)
-                        .ml(px((1. - peek_progress)
-                            * if right {
-                                sidebar_width + 12.
-                            } else {
-                                -(sidebar_width + 12.)
-                            }))
+                        .opacity(peek_frame.opacity)
                         .child(peek),
                 )
             })
@@ -1833,9 +1820,12 @@ impl Render for BrowserWindow {
             .child(self.downloads_panel.clone())
             .children(media_tabs)
             .children(sidebar::drag_motion::landing(self))
+            .children(sidebar::clear::render(self))
             .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(
-                panel_open || self.command_bar.read(cx).visible(cx),
+                // The deferred palette would cover a Space change confirmation.
+                !(small && crate::prompts::is_asking(&self.id, cx))
+                    && (panel_open || self.command_bar.read(cx).visible(cx)),
                 |root| {
                     self.command_bar
                         .update(cx, |bar, _| bar.set_sidebar_width(shown_width));

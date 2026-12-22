@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts Bay (an AppImage, or a staged app's bay-wrapper) on an X display and checks that it opens a window, keeps
-# running and that chrome://bay logs no errors. CI runs it under xvfb-run; it needs xdotool.
+# running, survives a tab closing and that chrome://bay logs no errors. CI runs it under xvfb-run; it needs xdotool,
+# curl and jq.
 #
 #   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
 #
@@ -15,7 +16,8 @@ log="$data/chrome_debug.log"
 [[ -n "${DISPLAY:-}" ]] || { echo "no X display; run under xvfb-run" >&2; exit 2; }
 
 failure=""
-BAY_DATA_DIR="$data" "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run about:blank &
+BAY_DATA_DIR="$data" "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
+  --remote-debugging-port=0 about:blank &
 pid=$!
 
 window=""
@@ -44,6 +46,27 @@ if [[ -z "$failure" ]]; then
   fi
 fi
 
+# A tab's observers outliving what they observe crash the browser when the tab closes (Chromium 158's popup blocker).
+if [[ -z "$failure" ]]; then
+  devtools="http://127.0.0.1:$(head -1 "$data/DevToolsActivePort" 2>/dev/null)/json"
+  tab=$(curl -fsS -m 10 -X PUT "$devtools/new?about:blank" | jq -r .id)
+  if [[ -z "$tab" || "$tab" == null ]]; then
+    failure="Bay didn't open a tab over DevTools"
+  else
+    sleep 3
+    curl -fsS -m 10 "$devtools/close/$tab" >/dev/null || true
+    sleep 3
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid"
+      failure="Bay exited when a tab closed: $?"
+    elif ! tabs=$(curl -fsS -m 10 "$devtools/list"); then
+      failure="Bay stopped answering when a tab closed"
+    elif jq -e --arg id "$tab" 'any(.[]; .id == $id)' <<<"$tabs" >/dev/null; then
+      failure="Bay didn't close a tab"
+    fi
+  fi
+fi
+
 if kill -0 "$pid" 2>/dev/null; then
   kill -TERM "$pid" 2>/dev/null
   for ((i = 0; i < 20; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
@@ -62,4 +85,4 @@ if [[ -n "$failure" ]]; then
   echo "::error::$failure"
   exit 1
 fi
-echo "Liveness passed: Bay opened a window, kept running and its UI logged no errors"
+echo "Liveness passed: Bay opened a window, kept running, closed a tab and its UI logged no errors"

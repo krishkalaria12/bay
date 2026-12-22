@@ -27,11 +27,15 @@ pub fn switch(b: &mut Browser, source: &'static str, window: &str, space: &str) 
     let different = b.windows.get(window).is_some_and(|w| w.space_id != space);
     b.switch_space(window, space);
     if different && b.windows.get(window).is_some_and(|w| w.space_id == space) {
-        if source != "command" {
-            hit("spaces_switched");
-        }
-        telemetry::record("space_switched", json!({"source":source}));
+        space_switched(source);
     }
+}
+
+pub fn space_switched(source: &'static str) {
+    if source != "command" {
+        hit("spaces_switched");
+    }
+    telemetry::record("space_switched", json!({"source":source}));
 }
 
 pub fn sync_changed(period: Option<u64>, enabled: bool) {

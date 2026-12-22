@@ -3,6 +3,13 @@
 use gpui::App;
 use serde_json::json;
 
+pub fn warn_before_space_move(b: &bay_state::Browser) -> bool {
+    b.settings
+        .value("warnBeforeMovingTabsToSpace")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+}
+
 /// Asks after the current store update, then moves with the destination's site data.
 pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
     let (tab, space, window) = (tab.to_owned(), space.to_owned(), window.to_owned());
@@ -14,7 +21,7 @@ pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
             || !b.spaces.contains_key(&space)
             || b.windows.get(&window).is_none_or(|w| w.incognito)
         { return; }
-        let warn = b.settings.value("warnBeforeMovingTabsToSpace").and_then(|v| v.as_bool()) == Some(true);
+        let warn = warn_before_space_move(b);
         let target_window = window.clone();
         let run = move |confirmed, suppressed, cx: &mut App| {
             super::change_store(cx, move |b| {

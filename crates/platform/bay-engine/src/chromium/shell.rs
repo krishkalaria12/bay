@@ -344,7 +344,7 @@ impl ChromeWindow {
     }
     pub fn set_lights_center(&self, _center: Option<(f64, f64)>) { /* Caption placement belongs to the native frame. */
     }
-    pub fn set_lights_mode(&self, _mode: LightsMode, _color: [f32; 4]) { /* Native Windows/Linux decorations stay host-owned. */
+    pub fn set_lights_mode(&self, _mode: LightsMode, _color: [f32; 4], _opacity: f32) { /* Native Windows/Linux decorations stay host-owned. */
     }
     pub fn grow_picture(&self, _from: WindowFrame, _png: &[u8]) -> bool {
         false

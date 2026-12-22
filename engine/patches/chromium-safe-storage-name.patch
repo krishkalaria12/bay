@@ -1,3 +1,72 @@
+diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
+index 2eb835e..a04274a 100644
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -320,33 +320,6 @@ static constexpr base::TimeDelta kEndSessionTimeout = base::Seconds(10);
+ #endif
+ // LINT.ThenChange(//chrome/browser/shutdown_watchdog_mac.cc:EndSessionTimeout)
+ 
+-#if BUILDFLAG(IS_MAC)
+-namespace {
+-
+-// A KeyProvider that always reports `kTemporarilyUnavailable` for a given tag
+-// and is never used for encryption. Used when running with a non-default user
+-// data directory so that default user data directory ("v10") encrypted data
+-// cannot be decrypted.
+-class UnavailableKeyProvider : public os_crypt_async::KeyProvider {
+- public:
+-  explicit UnavailableKeyProvider(std::string tag) : tag_(std::move(tag)) {}
+-  ~UnavailableKeyProvider() override = default;
+-
+-  // os_crypt_async::KeyProvider:
+-  void GetKey(KeyCallback callback) override {
+-    std::move(callback).Run(
+-        tag_, base::unexpected(KeyError::kTemporarilyUnavailable));
+-  }
+-
+-  bool UseForEncryption() override { return false; }
+-
+- private:
+-  const std::string tag_;
+-};
+-
+-}  // namespace
+-#endif  // BUILDFLAG(IS_MAC)
+-
+ using content::BrowserThread;
+ using content::ChildProcessSecurityPolicy;
+ 
+@@ -1701,22 +1674,14 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
+ 
+ #if BUILDFLAG(IS_MAC)
+   if (base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider)) {
+-    if (!base::FeatureList::IsEnabled(
+-            features::kKeychainKeyProviderUserDataDirProtection) ||
+-        chrome::IsUsingDefaultDataDirectory().value_or(false)) {
+-      providers.emplace_back(
+-          /*precedence=*/10u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>());
+-    } else {
+-      constexpr auto kCustomUserDataSalt =
+-          std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
+-      providers.emplace_back(
+-          /*precedence=*/10u, std::make_unique<UnavailableKeyProvider>("v10"));
+-      providers.emplace_back(
+-          /*precedence=*/15u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>(
+-              "v11", kCustomUserDataSalt));
+-    }
++    // Bay: every data folder keeps the "v10" key. Upstream gives it only to
++    // Chromium's own default folder, which Bay's never is, so the cookies and
++    // passwords saved before Chromium 158 would be dropped as unreadable. Bay's
++    // host keeps scratch folders and unsigned copies off the real key itself
++    // (NNCoreHost's mockKeychain).
++    providers.emplace_back(
++        /*precedence=*/10u,
++        std::make_unique<os_crypt_async::KeychainKeyProvider>());
+   }
+ #endif  // BUILDFLAG(IS_MAC)
+ 
 diff --git a/components/os_crypt/common/keychain_password_mac.mm b/components/os_crypt/common/keychain_password_mac.mm
 index 212b93095..42fd0897e 100644
 --- a/components/os_crypt/common/keychain_password_mac.mm

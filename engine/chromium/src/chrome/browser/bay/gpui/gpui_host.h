@@ -38,7 +38,10 @@ class Host final {
   static Host& Get();
   void Start(Profile* profile);
   void Stop();
-  bool HoldShow(BrowserWindowInterface* browser, bool focus);
+  // `launch`: Chrome's own startup window, held until the app started.
+  bool HoldShow(BrowserWindowInterface* browser,
+                bool focus,
+                bool launch = false);
   void Emit(const char* module, const char* event, const std::string& json);
   void WindowDetached(HostWindow* window);
   void CancelPage(HostWindow* window, uint64_t lease);
@@ -73,7 +76,8 @@ class Host final {
                         const std::string& source_key,
                         const std::string& disposition,
                         const std::string& source_offer = "",
-                        const std::string& source_window = "");
+                        const std::string& source_window = "",
+                        bool launch = false);
   ~Host();
   nncore_gpui_host_api api_{};
   RAW_PTR_EXCLUSION const nncore_gpui_app_api* app_ = nullptr;

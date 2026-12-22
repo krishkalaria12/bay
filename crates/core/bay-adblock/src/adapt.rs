@@ -200,17 +200,31 @@ pub(crate) fn split_rule(line: &str) -> Option<(&str, Vec<&str>)> {
 }
 
 fn split_options(text: &str) -> Vec<&str> {
-    let (mut options, mut start, mut in_regex) = (Vec::new(), 0, false);
-    let bytes = text.as_bytes();
-    for (at, &byte) in bytes.iter().enumerate() {
-        match byte {
-            b'/' if in_regex || (at > 0 && bytes[at - 1] == b'=') => {
-                // A regex ends at a `/` before a comma or the end.
-                if !in_regex || bytes.get(at + 1).is_none_or(|next| *next == b',') {
-                    in_regex = !in_regex;
-                }
+    let mut options = Vec::new();
+    let mut start = 0;
+    let mut delimiters = 0;
+    let mut escaped = false;
+    for (at, byte) in text.bytes().enumerate() {
+        if delimiters > 0 {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'/' {
+                delimiters -= 1;
             }
-            b',' if !in_regex => {
+            continue;
+        }
+        match byte {
+            // Count the pattern and replacement separately. Flags follow the final slash,
+            // so a comma after /g or /s still introduces a new option such as domain=.
+            b'/' if text[..at].ends_with('=') => {
+                delimiters = match text[start..at].trim_start() {
+                    "replace=" | "uritransform=" => 2,
+                    _ => 1,
+                };
+            }
+            b',' => {
                 options.push(text[start..at].trim());
                 start = at + 1;
             }
@@ -306,6 +320,21 @@ mod tests {
             ),
             "||ads.example^$all\n||ads.example/path^\n||ads.example^$script\n@@||ok.example^\n||tld^\n##.ad\n"
         );
+    }
+
+    #[test]
+    fn regex_flags_leave_following_options_intact() {
+        for value in [
+            r"replace=/a{1,3}b//sg",
+            r"replace=/a\/,b/,c\/d/gi",
+            r"uritransform=/a,b/c,d/g",
+            r"removeparam=/foo,bar/i",
+        ] {
+            assert_eq!(
+                split_options(&format!("{value},domain=site.example,1p")),
+                [value, "domain=site.example", "1p"]
+            );
+        }
     }
 
     #[test]

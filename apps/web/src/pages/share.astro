@@ -5,7 +5,7 @@ import { downloadLink, site } from "../site";
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class="bg-paper">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -15,35 +15,35 @@ import { downloadLink, site } from "../site";
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <meta name="theme-color" content="#edeef1" />
+    <meta name="theme-color" content="#f4f2ee" />
     <meta name="color-scheme" content="light" />
     <meta name="description" content="A collection of links shared from Bay. Preview them here or add them to your browser." />
     <link rel="icon" href="/favicon.svg?v=dusk" type="image/svg+xml" />
     <title>Shared collection | Bay</title>
   </head>
-  <body class="min-h-dvh">
+  <body class="min-h-dvh bg-paper text-ink">
     <header class="mx-auto flex h-20 max-w-3xl items-center justify-between gap-4 px-5">
-      <a href="/" class="flex items-center gap-2 text-[21px] font-bold tracking-tight" aria-label="Bay home">
-        <img src={appIcon} alt="" width="30" height="30" />
-        Bay
+      <a href="/" class="flex items-center gap-2.5 text-ink" aria-label="Bay home">
+        <img src={appIcon} alt="" width="28" height="28" class="rounded-[7px]" />
+        <span class="font-semibold text-[24px] leading-none tracking-[-0.03em]">Bay</span>
       </a>
-      <a href={site.downloadUrl} {...downloadLink} class="btn-ghost text-sm" rel="noreferrer">Download Bay for Mac</a>
+      <a href={site.downloadUrl} {...downloadLink} class="btn-sun btn-sun--sm" rel="noreferrer">Download Bay for Mac</a>
     </header>
 
     <main class="mx-auto max-w-3xl px-5 pt-10 pb-16 sm:pt-16">
-      <p class="mb-3 text-sm font-medium text-muted">Shared from Bay</p>
-      <h1 id="share-title" class="text-[clamp(2rem,6vw,3rem)] leading-[1.1] font-bold tracking-[-0.04em] break-words">
+      <p class="eyebrow mb-4 text-dusk-ink">Shared from Bay</p>
+      <h1 id="share-title" class="font-semibold text-[clamp(2.25rem,6vw,3.5rem)] leading-[1.02] tracking-[-0.04em] break-words text-ink">
         A collection of links
       </h1>
-      <p id="share-summary" class="mt-4 text-base leading-relaxed text-muted">Preview the links here, or save a copy in Bay.</p>
+      <p id="share-summary" class="mt-4 text-[16px] leading-relaxed text-muted">Preview the links here, or save a copy in Bay.</p>
 
-      <div class="mt-7 flex flex-wrap items-center gap-2">
-        <button id="share-import" type="button" class="btn" disabled>Add to Bay</button>
-        <button id="share-copy" type="button" class="btn-ghost" disabled>Copy shared link</button>
+      <div class="mt-7 flex flex-wrap items-center gap-2.5">
+        <button id="share-import" type="button" class="btn-sun" disabled>Add to Bay</button>
+        <button id="share-copy" type="button" class="btn-line" disabled>Copy shared link</button>
       </div>
       <p id="share-copy-status" class="mt-2 min-h-6 text-sm text-muted" role="status"></p>
 
-      <section class="card mt-6 overflow-hidden" aria-label="Shared links">
+      <section class="mt-6 overflow-hidden rounded-[24px] bg-paper-raised shadow-[0_0_0_1px_var(--color-hairline),0_24px_48px_-32px_rgb(60_36_16/0.25)]" aria-label="Shared links">
         <div id="share-state" class="px-6 py-8 text-base leading-relaxed text-muted" role="status">Opening shared collection…</div>
         <div id="share-contents" class="share-contents px-4 py-3 sm:px-6" hidden></div>
       </section>
@@ -55,7 +55,13 @@ import { downloadLink, site } from "../site";
       <aside class="mt-7 max-w-xl text-sm leading-relaxed text-muted" aria-label="About this shared collection">
         <p>This is a snapshot. Changes to the original collection will not appear here.</p>
         <p class="mt-2">Anyone with this link can read its contents. The collection stays in the link and is decoded in your browser.</p>
-        <p class="mt-2">Add to Bay saves a copy as a folder. You need <a href={site.downloadUrl} {...downloadLink} class="underline underline-offset-2" rel="noreferrer">Bay for Mac</a> installed.</p>
+        <p class="mt-2">
+          Add to Bay saves a copy as a folder. You need{" "}
+          <a href={site.downloadUrl} {...downloadLink} class="link text-ink" rel="noreferrer">
+            Bay for Mac
+          </a>{" "}
+          installed.
+        </p>
       </aside>
     </main>
 
@@ -99,13 +105,13 @@ import { downloadLink, site } from "../site";
     flex-shrink: 0;
     border: 1.5px solid var(--color-muted);
     border-radius: 2px;
-    box-shadow: -2px -3px 0 -1px white, -2px -3px 0 0 var(--color-muted);
+    box-shadow: -2px -3px 0 -1px var(--color-paper-raised), -2px -3px 0 0 var(--color-muted);
   }
 
   .share-contents .share-folder > ul {
     margin: 0.5rem 0 0 0.85rem;
     padding-left: 0.85rem;
-    border-left: 1px solid var(--color-line);
+    border-left: 1px solid var(--color-hairline);
   }
 
   .share-link {

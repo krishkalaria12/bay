@@ -72,7 +72,7 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     /// The regions erased for native views and glass: a view with rounded
-    /// corners has several.
+    /// corners has several, and one that is fully transparent has none.
     pub native_views: Vec<PaintNativeView>,
     /// The native views themselves, each once per occurrence.
     attached_views: Vec<PaintNativeView>,
@@ -445,6 +445,11 @@ impl Scene {
                     ..native_view
                 };
                 self.attached_views.push(native_view);
+                // A view kept attached but unseen has nothing to show through
+                // an opening, which would only uncover the window's background.
+                if native_view.opacity <= 0. {
+                    return;
+                }
                 let mask = native_view.content_mask.bounds;
                 self.native_views.extend(
                     rounded_cutouts(native_view.bounds, native_view.corner_radii)

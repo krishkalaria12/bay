@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use bay_state::Browser;
 
+use crate::PageEvent;
+
 /// The sweep's interval, the clean-up's, and how long a page has to say whether it holds unsaved input.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
 pub const CLEAN_UP_EVERY_MS: f64 = 30. * 60. * 1000.;
@@ -172,6 +174,22 @@ impl Lifecycle {
             active_since: now,
             ..Default::default()
         }
+    }
+
+    /// A discarded view can replay an empty icon while it has no live document.
+    /// Only a ready page can remove the tab's last known icon.
+    pub fn accept_page_event(&mut self, id: &str, event: &PageEvent) -> bool {
+        match event {
+            PageEvent::Discarded { .. } => {
+                self.discarded.insert(id.to_owned());
+            }
+            PageEvent::Ready { .. } => {
+                self.discarded.remove(id);
+            }
+            PageEvent::Favicon(url) if url.is_empty() => return !self.discarded.contains(id),
+            _ => {}
+        }
+        true
     }
 
     /// The app's active time: idle time counts only while Bay is in front.

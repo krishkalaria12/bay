@@ -28,7 +28,7 @@ pub struct PageSpec {
     /// A link to another site comes back as a peek instead of navigating (store/peeks.ts).
     pub peek_links: bool,
     pub muted: bool,
-    /// A neighbouring space's shown tab: hidden, but kept painting so a switch or swipe shows it at once.
+    /// A neighbouring space's shown tab, kept painting only during a horizontal swipe.
     pub warm: bool,
 }
 
@@ -161,6 +161,7 @@ pub struct Pages {
     background: HashMap<String, f64>,
     waiting: bool,
     pub system: crate::lifecycle::System,
+    swiping: HashSet<String>,
     /// Whether Chromium is currently throttling pages, independent of the saved preference.
     pub battery_saver_active: bool,
     /// Pages handed off, by tab, with the profile and engine they're of.
@@ -187,6 +188,19 @@ impl Pages {
 
     pub fn loading_in_background(&self, id: &str) -> bool {
         self.background.contains_key(id)
+    }
+
+    /// Only windows tracking a horizontal space swipe need their neighbours to paint.
+    pub fn set_space_swiping(&mut self, window_id: &str, active: bool) -> bool {
+        if active {
+            self.swiping.insert(window_id.to_owned())
+        } else {
+            self.swiping.remove(window_id)
+        }
+    }
+
+    pub fn warming_neighbours(&self, window_id: &str) -> bool {
+        !self.battery_saver_active && self.swiping.contains(window_id)
     }
 
     /// The window a tab's view is in.
@@ -251,16 +265,16 @@ impl Pages {
                 },
             );
         }
-        if self.battery_saver_active || b.space_order.len() < 2 {
+        if self.swiping.is_empty() || self.battery_saver_active || b.space_order.len() < 2 {
             return wanted;
         }
-        // The spaces either side of each main window's: their shown tabs paint, hidden, for a swipe (ContentCard's
-        // warm pages). A tab another window shows stays its.
-        for (window_id, w) in b
-            .windows
-            .iter()
-            .filter(|(id, w)| ready(id) && !w.incognito && !w.is_small())
-        {
+        // Keep both directions ready for a reversal, only in the window receiving the gesture.
+        for (window_id, w) in b.windows.iter().filter(|(id, w)| {
+            self.swiping.contains(*id)
+                && on_screen.contains(id.as_str())
+                && !w.incognito
+                && !w.is_small()
+        }) {
             let Some(at) = b.space_order.iter().position(|id| *id == w.space_id) else {
                 continue;
             };
@@ -308,6 +322,8 @@ impl Pages {
         quitting: bool,
         ready: &dyn Fn(&str) -> bool,
     ) -> Vec<PageOp> {
+        // Closing a window mid-gesture can drop its view before the lift arrives.
+        self.swiping.retain(|id| b.windows.contains_key(id));
         let wanted = self.wanted(b, ready);
         let mut ops = Vec::new();
         // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
@@ -700,7 +716,11 @@ impl Pages {
             }
             // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
             // commands).
-            PageEvent::Command { .. } | PageEvent::Swipe { .. } | PageEvent::Other => {
+            PageEvent::FullscreenPip { .. }
+            | PageEvent::FullscreenReturn(_)
+            | PageEvent::Command { .. }
+            | PageEvent::Swipe { .. }
+            | PageEvent::Other => {
                 return Change::Nothing;
             }
         }
@@ -972,6 +992,12 @@ pub enum PageEvent {
     },
     Status(String),
     Fullscreen(bool),
+    /// Automatic PiP interrupted page full screen. Was a frame available during the handoff?
+    FullscreenPip {
+        frame: bool,
+    },
+    /// The user came back to a page Picture in Picture took out of full screen: whether it went back in.
+    FullscreenReturn(bool),
     Crashed,
     /// A click into the page.
     Focus,
@@ -1065,6 +1091,10 @@ impl PageEvent {
             },
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),
+            "fullscreenPip" => Self::FullscreenPip {
+                frame: flag("frame"),
+            },
+            "fullscreenReturn" => Self::FullscreenReturn(flag("restored")),
             "crashed" => Self::Crashed,
             "unresponsive" => Self::Unresponsive(true),
             "responsive" => Self::Unresponsive(false),

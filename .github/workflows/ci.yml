@@ -131,6 +131,7 @@ jobs:
         run: |
           pnpm turbo run test --filter=@bay/mobile-pagescripts
           node --test "apps/android/scripts/*.test.ts"
+          node --test packages/chromium/macos/theme_sampler.test.mjs
       - name: Shell script syntax
         run: |
           for script in scripts/gpui/build-app.sh scripts/gpui/test-start.sh scripts/release/gpui-archive.sh scripts/release.sh; do
@@ -177,6 +178,7 @@ jobs:
             engine/patches/test_series.py \
             engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \
+            scripts/test_macos_engine.py \
             scripts/android/test_engine.py \
             scripts/android/test_package_aar.py \
             scripts/lib/test_browser_passkeys.py \

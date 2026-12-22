@@ -1,0 +1,536 @@
+---
+import { Image } from "astro:assets";
+import IndexPill from "./IndexPill.astro";
+import Rise from "./Rise.astro";
+import Odo from "./Odo.astro";
+import foldersShot from "../assets/shots/bay-folders.webp";
+import peekShot from "../assets/shots/bay-peek.webp";
+import splitShot from "../assets/shots/bay-split-view.webp";
+import commandShot from "../assets/shots/bay-command-bar.webp";
+import cleanUpShot from "../assets/shots/bay-clean-up.webp";
+
+const slides = [
+  {
+    id: "folders",
+    eyebrow: "Pinned tabs & folders",
+    title: "Tabs that stay put.",
+    body: "Favorites sit on top as tiles. Pinned tabs and folders keep their place, and when you fold a folder away, the tab you’re reading stays out.",
+    src: foldersShot,
+    alt: "Bay's sidebar with a Launch folder open and a Reading folder folded away, its Rust Book tab still showing",
+  },
+  {
+    id: "peek",
+    eyebrow: "Peek",
+    title: "Glance at a link.",
+    body: "A link opens over the page you’re on. Close it and you’re right where you were, or keep it as a tab, or open it beside the page.",
+    src: peekShot,
+    alt: "NASA's Astronomy Picture of the Day open in Peek over a restaurant's booking page, with buttons to close it, keep it or open it beside the page",
+  },
+  {
+    id: "split",
+    eyebrow: "Split View",
+    title: "Two pages, side by side.",
+    body: "Two tabs share one row in the sidebar. Click either half to work in it, drag the divider, or pull them apart when you’re done.",
+    src: splitShot,
+    alt: "Split View: a restaurant's booking page and NASA's Astronomy Picture of the Day side by side, sharing one row of the sidebar",
+  },
+  {
+    id: "tidy",
+    eyebrow: "Old tabs put away",
+    title: "Yesterday’s tabs, gone. Not lost.",
+    body: "Tabs you haven’t touched put themselves away after a time you choose, say twelve hours for work and a week for home. Pinned and playing tabs stay, and the rest wait under Recently Cleaned.",
+    src: cleanUpShot,
+    alt: "Bay's Tabs settings, set to clean up tabs not used in 12 hours",
+  },
+  {
+    id: "command",
+    eyebrow: "Command bar",
+    title: "⌘T, type, go.",
+    body: "Addresses, searches, open tabs and the ones put away, all in one bar. Type a page you already have open and Bay takes you to it instead of opening it twice.",
+    src: commandShot,
+    alt: "Bay's command bar with “ha” typed, offering the open Harbor & Pine tab among its suggestions",
+  },
+] as const;
+---
+
+<!-- #folders and #tidy open their card. -->
+<span id="folders" class="block scroll-mt-24" aria-hidden="true"></span>
+<span id="tidy" class="block scroll-mt-24" aria-hidden="true"></span>
+
+<section id="tour" data-tour class="scroll-mt-16 overflow-x-clip py-24 sm:py-36" aria-labelledby="tour-title">
+  <div class="bay-container">
+    <div class="text-center" data-reveal>
+      <IndexPill number="02" label="The tour" />
+      <h2 id="tour-title" class="display-l mt-7 text-ink">
+        <Rise text="Everything in its place." />
+      </h2>
+      <div class="mt-9 flex items-center justify-center gap-4">
+        <button type="button" data-tour-prev aria-label="Previous" class="tour-arrow">
+          <svg viewBox="0 0 16 16" class="size-4" fill="none" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+        <p class="font-mono text-[15px] text-ink" aria-hidden="true">
+          <Odo value="01" class="tour-count" />
+          <span class="mx-1 text-faint">/</span>
+          <span class="text-muted">0{slides.length}</span>
+        </p>
+        <button type="button" data-tour-next aria-label="Next" class="tour-arrow">
+          <svg viewBox="0 0 16 16" class="size-4" fill="none" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div
+    data-tour-stage
+    tabindex="0"
+    role="region"
+    aria-roledescription="carousel"
+    aria-label="Bay, feature by feature. Use the arrow keys to move, Enter to inspect."
+    class="tour-stage mt-12 sm:mt-16"
+    data-fade
+  >
+    <div class="tour-track" data-lenis-prevent-touch>
+      {
+        slides.map((s, i) => (
+          <figure
+            data-tour-slide={i}
+            data-slide-id={s.id}
+            role="group"
+            aria-roledescription="slide"
+            aria-label={`${i + 1} of ${slides.length}: ${s.eyebrow}`}
+            class="tour-slide"
+          >
+            <div class:list={["tour-card shot", s.id === "tidy" && "tour-card--compact"]}>
+              <Image
+                src={s.src}
+                alt={s.alt}
+                widths={[640, 960, 1440, 1920]}
+                sizes="(min-width: 1024px) 920px, 86vw"
+                class="block h-auto w-full select-none"
+                loading="lazy"
+                decoding="async"
+                draggable="false"
+              />
+            </div>
+            <figcaption class="tour-mobile-caption">
+              <p class="eyebrow text-dusk-ink">{s.eyebrow}</p>
+              <p class="title mt-2 text-ink">{s.title}</p>
+              <p class="mt-2 text-[15px] leading-[1.6] text-muted">{s.body}</p>
+            </figcaption>
+          </figure>
+        ))
+      }
+    </div>
+  </div>
+
+  <div class="tour-captions bay-container mt-10" aria-live="polite">
+    {
+      slides.map((s, i) => (
+        <div data-tour-caption={i} class:list={["tour-caption", i === 0 && "is-current"]}>
+          <p class="eyebrow text-dusk-ink">{s.eyebrow}</p>
+          <h3 class="title mt-3 text-ink">{s.title}</h3>
+          <p class="mx-auto mt-3 max-w-[54ch] text-[16px] leading-[1.6] text-muted text-pretty">{s.body}</p>
+        </div>
+      ))
+    }
+  </div>
+
+  <dialog data-tour-dialog class="tour-dialog" aria-label="Screenshot at full size">
+    <div class="flex items-center justify-between gap-4 px-2 pb-3">
+      <p data-dialog-title class="font-semibold text-[22px] tracking-[-0.02em] text-night-ink"></p>
+      <form method="dialog">
+        <button class="rounded-full border border-white/15 px-3.5 py-1.5 font-mono text-[11.5px] text-night-ink transition hover:bg-white/10">
+          Close · Esc
+        </button>
+      </form>
+    </div>
+    <div data-dialog-pan class="tour-dialog__pan" data-lenis-prevent>
+      <img data-dialog-img src="" alt="" class="block h-auto w-full rounded-[12px]" />
+    </div>
+  </dialog>
+</section>
+
+<style is:global>
+  .tour-arrow {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    border: 1px solid var(--color-hairline-strong);
+    color: var(--color-ink);
+    cursor: pointer;
+    transition:
+      background-color 200ms ease,
+      transform 160ms var(--ease-expo);
+  }
+
+  .tour-arrow:hover {
+    background: var(--color-paper-raised);
+  }
+
+  .tour-arrow:active {
+    transform: scale(0.94);
+  }
+
+  .tour-stage {
+    position: relative;
+    outline: none;
+  }
+
+  .tour-stage:focus-visible .tour-slide[data-active="true"] .tour-card {
+    outline: 2px solid var(--color-dusk-ink);
+    outline-offset: 6px;
+  }
+
+  .tour-card {
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--color-paper-sunk);
+    contain: layout paint;
+  }
+
+  .tour-mobile-caption {
+    display: none;
+  }
+
+  /* Desktop: a cylinder. Cards turn away 18° a step around a 1800px perspective, neighbors dim and shrink. */
+  @media (min-width: 768px) {
+    .tour-stage {
+      height: min(60vw, 620px);
+      perspective: 1800px;
+      cursor: grab;
+      touch-action: pan-y;
+      user-select: none;
+    }
+
+    .tour-stage[data-dragging="true"] {
+      cursor: grabbing;
+    }
+
+    .tour-track {
+      position: absolute;
+      inset: 0;
+      transform-style: preserve-3d;
+    }
+
+    .tour-slide {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      margin: 0;
+      width: min(72vw, 920px);
+      will-change: transform;
+      transition:
+        transform 820ms var(--ease-expo),
+        opacity 500ms ease,
+        filter 500ms ease;
+    }
+
+    .tour-stage[data-dragging="true"] .tour-slide {
+      transition: none;
+    }
+
+    .tour-card {
+      border-radius: 20px;
+    }
+
+    .tour-card--compact {
+      width: 64%;
+      margin-inline: auto;
+    }
+
+    .tour-slide:not([data-active="true"]) {
+      cursor: pointer;
+    }
+
+    .tour-slide[data-active="true"] .tour-card {
+      cursor: zoom-in;
+    }
+
+    .tour-captions {
+      display: grid;
+      text-align: center;
+    }
+
+    .tour-caption {
+      grid-area: 1 / 1;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(8px);
+      transition:
+        opacity 300ms ease,
+        transform 520ms var(--ease-expo),
+        visibility 0s linear 300ms;
+    }
+
+    .tour-caption.is-current {
+      opacity: 1;
+      visibility: visible;
+      transform: none;
+      transition-delay: 100ms, 100ms, 0s;
+    }
+  }
+
+  /* Phones and reduced motion: a plain row that snaps, each card with its own caption. */
+  @media (max-width: 767px) {
+    .tour-track {
+      display: flex;
+      gap: 16px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding-inline: clamp(16px, 4vw, 56px);
+      scroll-padding-inline: clamp(16px, 4vw, 56px);
+      scrollbar-width: none;
+    }
+
+    .tour-track::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tour-slide {
+      flex: 0 0 86%;
+      margin: 0;
+      scroll-snap-align: start;
+    }
+
+    .tour-mobile-caption {
+      display: block;
+      margin-top: 18px;
+    }
+
+    .tour-captions {
+      display: none;
+    }
+  }
+
+  .tour-dialog {
+    margin: auto;
+    width: min(96vw, 1400px);
+    max-height: 94dvh;
+    border-radius: 22px;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    background: var(--color-night);
+    padding: 14px;
+    box-shadow: 0 40px 100px rgb(0 0 0 / 0.7);
+  }
+
+  .tour-dialog::backdrop {
+    background: rgb(15 17 21 / 0.82);
+    backdrop-filter: blur(6px);
+  }
+
+  .tour-dialog[open] {
+    animation: bay-zoom 520ms var(--ease-expo);
+  }
+
+  @keyframes bay-zoom {
+    from {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+  }
+
+  .tour-dialog__pan {
+    max-height: calc(94dvh - 80px);
+    overflow: auto;
+    border-radius: 12px;
+    cursor: grab;
+  }
+</style>
+
+<script>
+  import { reducedMotion, track } from "../scripts/site-motion";
+  import { setOdo } from "../scripts/odo";
+
+  function initTour() {
+    const root = document.querySelector<HTMLElement>("[data-tour]");
+    const stage = root?.querySelector<HTMLElement>("[data-tour-stage]");
+    if (!root || !stage || stage.dataset.bound) return;
+    stage.dataset.bound = "true";
+
+    const slides = [...stage.querySelectorAll<HTMLElement>("[data-tour-slide]")];
+    const captions = [...root.querySelectorAll<HTMLElement>("[data-tour-caption]")];
+    const counter = root.querySelector<HTMLElement>(".tour-count");
+    const dialog = root.querySelector<HTMLDialogElement>("[data-tour-dialog]");
+    const dialogImg = dialog?.querySelector<HTMLImageElement>("[data-dialog-img]");
+    const dialogTitle = dialog?.querySelector<HTMLElement>("[data-dialog-title]");
+    const pan = dialog?.querySelector<HTMLElement>("[data-dialog-pan]");
+    const trackEl = stage.querySelector<HTMLElement>(".tour-track");
+    const wide = window.matchMedia("(min-width: 768px)");
+    const count = slides.length;
+    let index = 0;
+    let drag = 0;
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let lastX = 0;
+    let lastT = 0;
+    let velocity = 0;
+
+    const wrap = (d: number) => {
+      if (d > count / 2) d -= count;
+      if (d < -count / 2) d += count;
+      return d;
+    };
+
+    const render = () => {
+      if (!wide.matches) {
+        slides.forEach((s) => s.removeAttribute("style"));
+        return;
+      }
+      const step = Math.min(stage.clientWidth * 0.62, 760);
+      const frac = drag / step;
+      const reduced = reducedMotion();
+      slides.forEach((slide, i) => {
+        const d = wrap(i - index) + frac;
+        const a = Math.abs(d);
+        const x = d * step;
+        const rot = reduced ? 0 : Math.max(-36, Math.min(36, -d * 18));
+        const z = reduced ? 0 : -Math.min(a, 2) * 160;
+        const scale = a < 0.01 ? 1 : Math.max(0.78, 1 - a * 0.14);
+        slide.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, 0, ${z.toFixed(1)}px) rotateY(${rot.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+        slide.style.opacity = a > 2.2 ? "0" : String(Math.max(0, 1 - a * 0.28).toFixed(3));
+        slide.style.filter = `brightness(${(1 - Math.min(a, 1) * 0.08).toFixed(3)})`;
+        slide.style.zIndex = String(20 - Math.round(a * 4));
+        slide.style.pointerEvents = a < 1.5 ? "auto" : "none";
+        slide.dataset.active = String(i === index);
+        slide.setAttribute("aria-hidden", String(i !== index));
+      });
+    };
+
+    const go = (next: number, user = true) => {
+      const prev = index;
+      index = ((next % count) + count) % count;
+      drag = 0;
+      render();
+      captions.forEach((c, i) => c.classList.toggle("is-current", i === index));
+      if (counter) setOdo(counter, String(index + 1).padStart(2, "0"));
+      if (user && prev !== index) track("tour_slide");
+    };
+
+    const inspect = (i: number) => {
+      const img = slides[i]?.querySelector("img");
+      if (!dialog || !dialogImg || !img) return;
+      dialogImg.src = img.currentSrc || img.src;
+      dialogImg.alt = img.alt;
+      if (dialogTitle) dialogTitle.textContent = captions[i]?.querySelector("h3")?.textContent ?? "";
+      dialog.showModal();
+      track("tour_inspect");
+    };
+
+    root.querySelector("[data-tour-prev]")?.addEventListener("click", () => {
+      if (wide.matches) go(index - 1);
+      else trackEl?.scrollBy({ left: -trackEl.clientWidth * 0.86, behavior: "smooth" });
+    });
+    root.querySelector("[data-tour-next]")?.addEventListener("click", () => {
+      if (wide.matches) go(index + 1);
+      else trackEl?.scrollBy({ left: trackEl.clientWidth * 0.86, behavior: "smooth" });
+    });
+
+    slides.forEach((slide, i) =>
+      slide.addEventListener("click", () => {
+        if (moved) return;
+        if (!wide.matches || i === index) inspect(i);
+        else go(i);
+      }),
+    );
+
+    stage.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") go(index + 1);
+      else if (e.key === "ArrowLeft") go(index - 1);
+      else if (e.key === "Enter" || e.key === " ") inspect(index);
+      else return;
+      e.preventDefault();
+    });
+
+    // Drag with release velocity: about 180ms of the flick is projected forward, snapped, capped at two cards.
+    stage.addEventListener("pointerdown", (e) => {
+      if (!wide.matches || e.button !== 0) return;
+      dragging = true;
+      moved = false;
+      startX = lastX = e.clientX;
+      lastT = performance.now();
+      velocity = 0;
+      stage.setPointerCapture(e.pointerId);
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const now = performance.now();
+      velocity = (e.clientX - lastX) / Math.max(8, now - lastT);
+      lastX = e.clientX;
+      lastT = now;
+      drag = e.clientX - startX;
+      if (Math.abs(drag) > 6) {
+        moved = true;
+        stage.dataset.dragging = "true";
+      }
+      if (moved) render();
+    });
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      stage.dataset.dragging = "false";
+      const step = Math.min(stage.clientWidth * 0.62, 760);
+      const projected = (drag + velocity * 180) / step;
+      const steps = Math.max(-2, Math.min(2, Math.round(projected)));
+      if (steps) go(index - steps);
+      else {
+        drag = 0;
+        render();
+      }
+      setTimeout(() => (moved = false), 0);
+    };
+    stage.addEventListener("pointerup", end);
+    stage.addEventListener("pointercancel", end);
+
+    // Pan the full-size screenshot by dragging it.
+    if (pan) {
+      let px = 0;
+      let py = 0;
+      let panning = false;
+      pan.addEventListener("pointerdown", (e) => {
+        panning = true;
+        px = e.clientX;
+        py = e.clientY;
+        pan.setPointerCapture(e.pointerId);
+      });
+      pan.addEventListener("pointermove", (e) => {
+        if (!panning) return;
+        pan.scrollBy(px - e.clientX, py - e.clientY);
+        px = e.clientX;
+        py = e.clientY;
+      });
+      pan.addEventListener("pointerup", () => (panning = false));
+    }
+    dialog?.addEventListener("click", (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+
+    const fromHash = () => {
+      const i = slides.findIndex((s) => s.dataset.slideId === location.hash.slice(1));
+      if (i < 0) return;
+      if (wide.matches) go(i, false);
+      else slides[i]?.scrollIntoView({ inline: "start", block: "nearest" });
+    };
+    const onResize = () => render();
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("hashchange", fromHash);
+    wide.addEventListener("change", onResize);
+    document.addEventListener(
+      "astro:before-swap",
+      () => {
+        window.removeEventListener("resize", onResize);
+        window.removeEventListener("hashchange", fromHash);
+        wide.removeEventListener("change", onResize);
+      },
+      { once: true },
+    );
+
+    render();
+    fromHash();
+  }
+
+  document.addEventListener("astro:page-load", initTour);
+</script>

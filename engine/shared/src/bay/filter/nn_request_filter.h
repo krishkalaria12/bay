@@ -27,6 +27,7 @@
 
 #include "content/public/browser/content_browser_client.h"
 #include "bay/filter/nn_cookie_filter.h"
+#include "bay/filter/nn_filter_hooks.h"
 #include "services/service_manager/public/cpp/binder_registry.h"
 
 namespace content {
@@ -69,6 +70,7 @@ using RequestFilter = bool (*)(const char* url,
 // nullptr (the default) filters nothing; factories made before a filter was set pass their
 // requests to the one current when each request starts.
 void SetRequestFilter(RequestFilter filter);
+void SetFilterHooks(const NNFilterHooks* hooks);
 bool HasRequestFilter();
 
 // The Content-Security-Policy a document's response gets (type "document" or "subdocument"):
@@ -79,6 +81,10 @@ using ContentSecurityPolicySource = char* (*)(const char* url,
                                               const char* top,
                                               const char* type);
 void SetContentSecurityPolicySource(ContentSecurityPolicySource source);
+
+// Whether the current host needs the trusted header client for Set-Cookie removal.
+using ResponseCookieGate = bool (*)(const char* host, const char* top);
+void SetResponseCookieGate(ResponseCookieGate gate);
 
 // The response rules for a request ($header, $ipaddress, $permissions, ##^responseheader). `headers_json` is
 // [["Name","value"], ...]; `ip` is the remote address or null. Returns malloc-allocated JSON
@@ -170,7 +176,8 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
     const url::Origin& request_initiator,
     const net::IsolationInfo& isolation_info,
     network::URLLoaderFactoryBuilder& factory_builder,
-    content::RenderFrameHost* frame);
+    content::RenderFrameHost* frame,
+    int64_t navigation_id = 0);
 
 // From NNContentBrowserClient::CreateThrottlesForNavigation.
 void MaybeAddRequestFilterThrottle(content::NavigationThrottleRegistry& registry);

@@ -1,0 +1,29 @@
+---
+/**
+ * Slot-machine label: two stacked copies, the second aria-hidden, each character delayed 12ms so the roll ripples.
+ * `os` marks the label so the Linux rewrite in Layout can swap the words without breaking the roll.
+ */
+interface Props {
+  text: string;
+  class?: string;
+  os?: boolean;
+}
+
+const { text, class: className, os = false } = Astro.props;
+const before = Astro.slots.has("before") ? await Astro.slots.render("before") : "";
+const after = Astro.slots.has("after") ? await Astro.slots.render("after") : "";
+const chars = [...text];
+---
+
+<span class:list={["roll", className]}>
+  <span class="roll__line">
+    {before && <Fragment set:html={before} />}
+    <span data-roll-text={os ? "" : undefined}>{chars.map((c, i) => <span class="roll__c" style={`--i:${i}`}>{c}</span>)}</span>
+    {after && <Fragment set:html={after} />}
+  </span>
+  <span class="roll__line" aria-hidden="true">
+    {before && <Fragment set:html={before} />}
+    <span data-roll-text={os ? "" : undefined}>{chars.map((c, i) => <span class="roll__c" style={`--i:${i}`}>{c}</span>)}</span>
+    {after && <Fragment set:html={after} />}
+  </span>
+</span>

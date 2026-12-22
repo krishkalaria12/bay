@@ -4,10 +4,10 @@ export const site = {
   // The production origin; astro.config.mjs `site`, public/robots.txt and public/llms.txt repeat it.
   url: "https://baybrowser.in",
   // Under 60 characters: what Bay is, then what it brings.
-  title: "Bay: a beautiful, fast browser for Mac",
+  title: "Bay: your tabs, finally in order",
   // Around 155 characters, the answer first.
   description:
-    "Bay is a beautiful, fast browser for Mac: spaces, a sidebar of pinned tabs and folders, Peek, Split View and ads blocked out of the box, on Chrome’s engine.",
+    "Bay is a browser for Mac and Linux that keeps your tabs tidy: a Space for each part of your life, a sidebar that clears itself, and Chrome’s engine underneath.",
   // public/_redirects sends it to the latest GitHub release's Bay.dmg.
   downloadUrl: "/download",
   nightlyDownloadUrl: "/nightly",
@@ -18,7 +18,7 @@ export const site = {
 
 /** The hero's screenshot: public/screenshots has its stable copy, for search engines. */
 export const heroShotAlt =
-  "The Bay browser for Mac in a violet and pink theme: favorites, a Launch folder of pinned tabs and today's tabs in the sidebar, beside Wikipedia's Golden Gate Bridge article";
+  "The Bay browser for Mac in a lavender Studio space: favorites, a Launch folder of pinned tabs and today's tabs in the sidebar, beside a restaurant's booking page";
 
 export const heroShotUrl = `${site.url}/screenshots/bay-browser-for-mac.jpg`;
 
@@ -43,6 +43,8 @@ export const fromArc = [
   ["Split View", "Split View", "Two tabs side by side in one tab."],
   ["Little Arc", "Little Bay", "Links from Slack, Mail or Discord open in a small window."],
   ["Command Bar", "Command bar", "Addresses, searches, open tabs and the ones put away."],
+  ["Boosts", "Boosts", "Change a site’s colours and fonts, hide parts of a page, or add your own CSS and JavaScript."],
+  ["Easels", "Easels", "A whiteboard for captures, images, links, text and drawings."],
 ] as const;
 
 /** One JSON-LD node: string keys holding JSON values, nested as deep as a page's schema goes. */
@@ -51,35 +53,35 @@ export type JsonLd = { [key: string]: string | number | boolean | null | JsonLd 
 export const faqs = [
   {
     q: "What is Bay?",
-    a: "A browser for the Mac built around a sidebar: spaces for each part of your life, pinned tabs and folders that stay put, Peek, Split View, and ads and trackers blocked from the first page. It runs on Chrome’s engine, so every site and extension works.",
+    a: "A browser for Mac and Linux with your tabs down the side. Each part of your life gets its own Space, pinned tabs and folders stay put, old tabs tidy themselves away, and ads are blocked from the first page. It runs on Chrome’s engine, so every site and extension works.",
   },
   {
     q: "Is Bay built on Chromium?",
-    a: "Yes. Bay runs on Chrome’s own framework, so pages render, sign in and behave exactly as they do in Chrome. The window, sidebar and everything you touch are Bay’s.",
+    a: "Yes. Bay runs on Chrome’s own engine (built on ungoogled-chromium), so pages look, sign in and behave just as they do in Chrome. Everything around the page, from the sidebar to the command bar, is Bay’s own, drawn natively.",
   },
   {
     q: "Do my Chrome extensions work?",
-    a: "They do. Install them from the Chrome Web Store; their buttons sit in the toolbar and side panels open beside the page.",
+    a: "They do. Install them straight from the Chrome Web Store. Their buttons sit in the toolbar, and side panels open beside the page.",
   },
   {
     q: "Can I bring my bookmarks and passwords?",
-    a: "Yes. Bay imports bookmarks, history and passwords from Chrome, Safari, Firefox, Arc and Dia. From Arc, your spaces, pinned tabs, folders and favorites come over too.",
+    a: "Yes, and Bay offers to the first time you open it. Bookmarks, history and passwords come over from Chrome, Safari, Firefox, Arc and Dia. From Arc, your Spaces, pinned tabs, folders and Favorites come too.",
   },
   {
     q: "What happens to tabs I haven’t looked at in a while?",
-    a: "Bay puts them away after a time you choose for each space, say twelve hours for work and a week for home. They stay one search away, never lost.",
+    a: "Bay puts them away after a time you choose for each Space, say twelve hours for work and a week for home. Pinned and playing tabs stay. The rest are one search away, never lost.",
   },
   {
-    q: "Which Macs does Bay run on?",
-    a: "Any Mac running macOS 14 Sonoma or later.",
+    q: "Which computers does Bay run on?",
+    a: "Macs with Apple silicon running macOS 14 Sonoma or later, and x86_64 Linux distributions via signed APT/RPM repositories, AUR, AppImage, .deb, .rpm, tarball or NixOS.",
   },
   {
-    q: "Does Bay sync between my Macs?",
-    a: "Yes, with encryption you hold the key to: your data is sealed into files in a folder you choose, like one in iCloud Drive, and only your devices can read it.",
+    q: "Does Bay sync between my devices?",
+    a: "Yes, encrypted end to end with a key only you hold. Your data is sealed into files in a folder you choose, like one in iCloud Drive, and only your own devices can open them.",
   },
   {
     q: "Is Bay made by The Browser Company?",
-    a: "No. Bay is an independent browser and isn’t affiliated with The Browser Company or Arc.",
+    a: "No. Bay is made independently and isn’t affiliated with The Browser Company or Arc.",
   },
 ] as const;
 
@@ -121,7 +123,7 @@ export const graph = [
     image: `${site.url}/og.png`,
     screenshot: { "@type": "ImageObject", url: heroShotUrl, caption: heroShotAlt },
     applicationCategory: "BrowserApplication",
-    operatingSystem: "macOS 14 or later",
+    operatingSystem: "macOS 14 or later, Linux x86_64",
     downloadUrl: new URL(site.downloadUrl, site.url).href,
     publisher: { "@id": ids.org },
     featureList: fromArc.map(([, bay]) => bay).join(", "),

@@ -10,6 +10,19 @@ npx remotion render src/index.ts bay-1-5-4 out/bay-1-5-4-music-1440p60.mp4 \
   --codec=h264 --crf=12 --x264-preset=slow --image-format=png --audio-codec=aac --audio-bitrate=320k
 ```
 
+## Bay center cut
+
+Select `bay-center-cut` in Studio to preview the seven-second logo film. With Node 24, run
+`pnpm run render:center-cut` to synthesize the stereo score and export `out/bay-center-cut.mp4` at 1080p60.
+
+- [Timeline](src/center-cut/timeline.ts) sets each shot's start in 30ths of a second. After timing changes, run
+  `pnpm run score:center-cut` and refresh Studio to preview the updated [score](scripts/music/center-cut.ts).
+- [Scenes](src/center-cut/scenes.ts) draws the keyboard, staged profiles, app icons and type around the fixed sunset.
+  [Plates](src/center-cut/plates.ts) generates the moving water, gradients and halftone patterns.
+- [Artwork](public/center-cut/) includes the [Bay SVG](https://baybrowser.in/_astro/app-icon.iO4g6hEj.svg),
+  resized icons from installed Mac apps and Pablo Stanley’s [Open Peeps via DiceBear](https://www.dicebear.com/styles/open-peeps/) (CC0).
+  The original lettering uses Helvetica Neue, Apple Symbols and Arial Black.
+
 ## Bay 1.5.4
 
 `src/bay-1.5.4`: 60 fps at 2560 × 1440, laid out at 1080p and timed in 30ths of a second (`useBeat`). The scenes are

@@ -1,9 +1,11 @@
 ---
-import "@fontsource/caveat/latin-600.css";
 import "../styles/global.css";
-import handFont from "@fontsource/caveat/files/caveat-latin-600-normal.woff2?url";
+import displayFont from "../assets/fonts/vina-sans-latin.woff2?url";
+import textFont from "../assets/fonts/inter-latin.woff2?url";
 import { graph, site, type JsonLd } from "../site";
 import { ClientRouter } from "astro:transitions";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
 import Telemetry from "../components/Telemetry.astro";
 
 interface Props {
@@ -13,6 +15,8 @@ interface Props {
   imageAlt?: string;
   type?: "website" | "article";
   noindex?: boolean;
+  /** The floating header, the paper sheet and the night footer under it. Off only for /og. */
+  chrome?: boolean;
   /** This page's own JSON-LD nodes; the site's Organization, WebSite and app are added to the same graph. */
   schema?: JsonLd[];
 }
@@ -24,6 +28,7 @@ const {
   imageAlt = "Bay: your tabs, finally in order",
   type = "website",
   noindex = false,
+  chrome = true,
   schema = [],
 } = Astro.props;
 
@@ -42,8 +47,8 @@ const jsonLd = { "@context": "https://schema.org", "@graph": [...graph, ...schem
     {noindex ? <meta name="robots" content="noindex, nofollow" /> : <link rel="canonical" href={canonical} />}
     {!noindex && <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />}
 
-    <!-- The handwriting is above the fold on every page: fetch it with the HTML, not after the CSS. -->
-    <link rel="preload" href={handFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
 
     <!-- ?v= names the icon: browsers keep a favicon for weeks, so a new one needs a new address. -->
     <link rel="icon" href="/favicon.ico?v=dusk" sizes="16x16 32x32 48x48" />
@@ -52,7 +57,7 @@ const jsonLd = { "@context": "https://schema.org", "@graph": [...graph, ...schem
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="Bay, for language models" />
-    <meta name="theme-color" content="#edeef1" />
+    <meta name="theme-color" content="#f4f2ee" />
     <meta name="color-scheme" content="light" />
     <meta name="application-name" content={site.name} />
     <meta name="apple-mobile-web-app-title" content={site.name} />
@@ -72,24 +77,81 @@ const jsonLd = { "@context": "https://schema.org", "@graph": [...graph, ...schem
     <meta name="twitter:image:alt" content={imageAlt} />
 
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
-    <!-- Links between pages swap in place with a view transition (fade), prefetched on hover. -->
-    <ClientRouter />
+
+    <!-- Before first paint: words start masked only when a script will raise them, so without JS they just show. -->
+    <script is:inline>
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        document.documentElement.classList.add("motion");
+      }
+    </script>
+
+    {chrome && <ClientRouter />}
     <Telemetry />
   </head>
   <body class="min-h-dvh overflow-x-clip">
-    <slot />
-    <!-- On Linux, "Download for Mac" and What’s New lead to Linux’s downloads and notes instead. Inline, so it runs after each page swap. -->
-    <script is:inline>
-      if (/linux/i.test((navigator.userAgentData?.platform || navigator.platform || "") + navigator.userAgent) && !/android|cros/i.test(navigator.userAgent)) {
-        for (const link of document.querySelectorAll("[data-os-download]")) {
-          link.textContent = "Download for Linux";
-          link.href = "/downloads/#linux";
-          link.removeAttribute("data-astro-reload");
-          link.removeAttribute("data-os-download");
-        }
+    {
+      chrome ? (
+        <>
+          <Header />
+          <div data-page-sheet class="min-h-dvh">
+            <slot />
+          </div>
+          <Footer />
+        </>
+      ) : (
+        <slot />
+      )
+    }
 
-        for (const link of document.querySelectorAll("[data-os-notes]")) link.href = "/linux/release-notes/";
-      }
+    <!-- OS-aware download buttons: a Mac downloads the DMG; Linux goes to its packages; anything else (a phone, a
+         tablet, Windows) just says Download and opens the downloads page. What's new follows Linux too. -->
+    <script is:inline>
+      (() => {
+        const relabel = (el, label) => {
+          el.replaceChildren(
+            ...[...label].map((c, i) => {
+              const s = document.createElement("span");
+              s.className = "roll__c";
+              s.style.setProperty("--i", String(i));
+              s.textContent = c;
+              return s;
+            }),
+          );
+        };
+        const apply = () => {
+          const ua = navigator.userAgent || "";
+          const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+          const mobile = /android|iphone|ipad|ipod|mobile|cros/i.test(ua) || (navigator.userAgentData && navigator.userAgentData.mobile);
+          // iPadOS reports itself as a Mac; its touch screen gives it away.
+          const mac = /mac/i.test(platform) && navigator.maxTouchPoints < 2;
+          const linux = !mobile && /linux/i.test(platform + ua);
+          if (mac && !mobile) return;
+          const label = linux ? "Download for Linux" : "Download";
+          const href = linux ? "/downloads/#linux" : "/downloads/";
+          for (const link of document.querySelectorAll("[data-os-download]")) {
+            const labels = link.querySelectorAll("[data-roll-text]");
+            if (labels.length) labels.forEach((el) => relabel(el, label));
+            else link.textContent = label;
+            link.href = href;
+            link.removeAttribute("data-astro-reload");
+            link.removeAttribute("data-os-download");
+          }
+          if (linux) for (const link of document.querySelectorAll("[data-os-notes]")) link.href = "/linux/release-notes/";
+        };
+        apply();
+        if (!window.__bayOs) {
+          window.__bayOs = true;
+          document.addEventListener("astro:page-load", apply);
+        }
+      })();
     </script>
+
+    {
+      chrome && (
+        <script>
+          import "../scripts/site-motion";
+        </script>
+      )
+    }
   </body>
 </html>
