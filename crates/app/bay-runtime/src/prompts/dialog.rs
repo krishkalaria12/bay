@@ -104,7 +104,25 @@ pub struct DialogRequest {
     pub kind: DialogKind,
 }
 
+/// A dialog's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogButton {
+    Always,
+    Cancel,
+    Action,
+}
+
 impl DialogRequest {
+    /// The button ↩ presses while the keyboard is on none: Cancel when the action destroys something, so a quick ↩
+    /// can't.
+    pub fn default_button(&self) -> DialogButton {
+        if self.destructive() {
+            DialogButton::Cancel
+        } else {
+            DialogButton::Action
+        }
+    }
+
     pub fn title(&self) -> &str {
         match &self.kind {
             DialogKind::Confirm(o) => &o.title,
@@ -328,6 +346,7 @@ mod tests {
             ("Quit", "Cancel")
         );
         assert!(quit.destructive());
+        assert_eq!(quit.default_button(), DialogButton::Cancel);
         assert_eq!(
             quit.accepted("", true),
             DialogAnswer::Confirm {
@@ -347,6 +366,7 @@ mod tests {
         assert_eq!(name.confirm_title(), "OK");
         assert_eq!(name.value(), "Untitled");
         assert!(name.always().is_none() && !name.destructive());
+        assert_eq!(name.default_button(), DialogButton::Action);
         assert_eq!(
             name.accepted("Work", false),
             DialogAnswer::Prompt(Some("Work".into()))

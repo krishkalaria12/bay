@@ -392,6 +392,7 @@ extern "C" bool bay_shell_confirm_destructive(const char *title, const char *mes
   alert.informativeText = Text(message);
   NSButton *button = [alert addButtonWithTitle:Text(confirm)];
   if (@available(macOS 11.0, *)) button.hasDestructiveAction = YES;
+  button.keyEquivalent = @"";  // Return doesn't destroy anything.
   [alert addButtonWithTitle:@"Cancel"];
   return [alert runModal] == NSAlertFirstButtonReturn;
 }
