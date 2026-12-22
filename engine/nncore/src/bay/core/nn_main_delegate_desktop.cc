@@ -83,6 +83,25 @@ class BayRuntimeMainExtraParts final : public ChromeBrowserMainExtraParts {
   void PostProfileInit(Profile* profile, bool initial) override {
     if (initial) initial_profile_ = profile;
   }
+#if BUILDFLAG(IS_LINUX)
+  void PreBrowserStart() override {
+    // Bay restores its own windows. Don't also offer Chromium's implicit
+    // startup page as a new window. Wait until after singleton handoff so a
+    // second invocation still reaches the running browser unchanged.
+    auto* command = base::CommandLine::ForCurrentProcess();
+    if (command->GetArgs().empty() &&
+        command->GetSwitchValueNative(switches::kProfileDirectory) == "Default" &&
+        !command->HasSwitch(switches::kOpenInNewWindow) &&
+        !command->HasSwitch(switches::kIncognito) &&
+        !command->HasSwitch(switches::kGuest) &&
+        !command->HasSwitch(switches::kApp) &&
+        !command->HasSwitch(switches::kAppId) &&
+        !command->HasSwitch(switches::kRestoreLastSession) &&
+        !command->HasSwitch(switches::kNoStartupWindow)) {
+      command->AppendSwitch(switches::kNoStartupWindow);
+    }
+  }
+#endif
   void PostBrowserStart() override {
     bay::gpui::Start(initial_profile_);
   }
