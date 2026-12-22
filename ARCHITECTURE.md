@@ -98,6 +98,17 @@ During a `Shell` update, pass borrowed state directly (see `Shell::with_media`) 
 the update returns. Reading the same GPUI entity through its host during the update would panic. Use
 `HostExt::observe_in` for window-bound subscriptions so releasing the view also removes the observer.
 
+## How a screen looks
+
+Every size, gap, corner, shadow, colour and animation length has a name in `bay_theme::design`, and `Theme::roles`
+gives a control's colours on what's behind it, checked for contrast in every space's look. `bay_widgets::ui` draws the
+shared controls with them. A screen uses those controls and names; it types no values of its own.
+
+- `bay://design`, in development builds, shows every control in every state, in light, dark and high contrast.
+- `cargo xtask design` fails on a new typed-in value. `crates/tools/xtask/design.txt` lists the ones from before the
+  rule, and only gets shorter: after moving a screen to the shared controls, run `cargo xtask design --update`.
+- A picture's own numbers (icons, the postcard, a power-up) aren't design values. `design.rs` names those files.
+
 ## Boundaries between languages
 
 - **C ABI** (desktop engines): `bay-adblock`, `bay-lists`, `bay-import` and `bay-plugins` export `ffi.rs`. Their
@@ -119,7 +130,7 @@ From the repository root:
 cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
 cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app
-cargo xtask check        # layers and C headers
+cargo xtask check        # layers, C headers and typed-in design values
 ```
 
 The desktop UI libraries that link the engine framework disable library tests because the framework loads
