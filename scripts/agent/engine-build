@@ -2,7 +2,7 @@
 # The engine's edit → build loop in one command: copy our code into the Chromium tree and build it, holding the
 # chromium lock throughout.
 #
-#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [target…]
+#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--optimized] [target…]
 #   scripts/agent/engine-build -h | --help
 #
 # Steps, stopping at the first that fails (it names the step and exits with its status):
@@ -14,10 +14,11 @@
 #      dir; --no-series-check skips it while you're remaking a patch);
 #   5. autoninja -C out/Release_GN_arm64 <target…> in ~/chromium-build/chromium_git/chromium/src, with
 #      engine/patches/build/env.sh's environment (depot_tools on PATH, DEPOT_TOOLS_UPDATE=0).
-# Targets default to chrome_framework (NNCore's framework; the app's next build stages it, so say so).
+# Targets default to chrome_framework. --optimized builds an official ThinLTO + PGO candidate in a separate
+# out/Release_GN_arm64_optimized directory. Staging still uses the standard framework unless NNCORE_FRAMEWORK is set.
 # --wait is how long to wait for the lock (locked's default: 500 s). A real build can take far longer than the
 # Bash tool's 10 minutes: run this with run_in_background and act on the notification.
-# Incremental only: never gn clean, gclient sync or touch out/ by hand.
+# Requires a prepared standard build. Never gn clean, gclient sync or touch out/ by hand.
 # CHROMIUM_SRC moves the tree (default ~/chromium-build/chromium_git/chromium/src), as for apply.sh and series.py.
 set -uo pipefail
 
@@ -29,11 +30,11 @@ help() {
   exit 0
 }
 usage() {
-  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [target…]  (--help for more)" >&2
+  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--optimized] [target…]  (--help for more)" >&2
   exit 64
 }
 
-as="" wait="" series_check=1 targets=()
+as="" wait="" series_check=1 optimized="" targets=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h | --help) help ;;
@@ -42,6 +43,7 @@ while [[ $# -gt 0 ]]; do
       [[ $1 == --as ]] && as="$2" || wait="$2"
       shift 2
       ;;
+    --optimized) optimized=1; shift ;;
     --no-series-check) series_check=""; shift ;;
     --) shift; targets+=("$@"); break ;;
     -*) echo "engine-build: unknown option $1" >&2; usage ;;
@@ -58,6 +60,7 @@ if [[ -z "${NN_ENGINE_BUILD_LOCKED:-}" ]]; then
   [[ -n "$wait" ]] && lock+=(--wait "$wait")
   args=()
   [[ -z "$series_check" ]] && args+=(--no-series-check)
+  [[ -n "$optimized" ]] && args+=(--optimized)
   echo "engine-build: taking the chromium lock" >&2
   NN_ENGINE_BUILD_LOCKED=1 "$repo/scripts/agent/locked" "${lock[@]}" -- "$0" ${args[@]+"${args[@]}"} -- "${targets[@]}"
   status=$?
@@ -68,7 +71,7 @@ unset NN_ENGINE_BUILD_LOCKED
 
 source "$repo/engine/patches/build/env.sh" || exit 1
 src=$CHROMIUM_SRC
-out=out/Release_GN_arm64
+out=out/$GN_OUT_CONFIGS
 
 step() {
   local what="$1"
@@ -93,5 +96,17 @@ if [[ -n "$series_check" ]]; then
   step "engine/patches/series.py check" python3 "$repo/engine/patches/series.py" check
 fi
 step "cd $src" cd "$src"
+if [[ -n "$optimized" ]]; then
+  # Fetch the checkout's chrome/build/mac-arm.pgo.txt pin after domain substitution.
+  step "fetch arm64 PGO profile" python3 tools/update_pgo_profiles.py --target=mac-arm update \
+    --gs-url-base=chromium-optimization-profiles/pgo_profiles
+  # Import the exact CEF-merged baseline so both builds inherit the same Bay settings.
+  baseline=$out
+  out=${baseline}_optimized
+  step "gn gen $out" gn gen "$out" --args="import(\"//$baseline/args.gn\")
+is_official_build = true
+use_thin_lto = true
+chrome_pgo_phase = 2"
+fi
 step "autoninja -C $out ${targets[*]}" autoninja -C "$out" "${targets[@]}"
 echo "engine-build: built ${targets[*]} in $src/$out" >&2

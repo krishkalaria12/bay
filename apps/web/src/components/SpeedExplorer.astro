@@ -1,0 +1,390 @@
+---
+import IndexPill from "./IndexPill.astro";
+import Rise from "./Rise.astro";
+import Odo from "./Odo.astro";
+import { below, browsers, format, rows, type Row, type Unit } from "../benchmarks";
+
+interface MetricView {
+  id: string;
+  label: string;
+  unit: Unit;
+  context: string;
+  headlineFigure: string;
+  headlineUnit: string;
+  claim: string;
+  detail: string;
+  runs: string;
+  row: Row;
+}
+
+const views: MetricView[] = [
+  {
+    id: "memory",
+    label: "Memory",
+    unit: "MB",
+    context: "1 tab open · every process counted",
+    headlineFigure: format(rows.memory1.bay, "MB"),
+    headlineUnit: "MB",
+    claim: `${below(rows.memory1, "chrome")} less memory than Chrome`,
+    detail: `${below(rows.memory1, "dia")} less than Dia · 694 MB even at 20 tabs`,
+    runs: "Median of 5 runs. Lower is better.",
+    row: rows.memory1,
+  },
+  {
+    id: "launch",
+    label: "Cold launch",
+    unit: "ms",
+    context: "Open a link from another app, browser closed",
+    headlineFigure: format(rows.launchLink.bay, "ms"),
+    headlineUnit: "ms",
+    claim: `${below(rows.launchLink, "chrome")} faster than Chrome`,
+    detail: `${below(rows.launchLink, "dia")} faster than Dia · 309 ms to window`,
+    runs: "Median of 10 runs. Lower is better.",
+    row: rows.launchLink,
+  },
+  {
+    id: "cpu",
+    label: "Idle CPU",
+    unit: "%",
+    context: "1 tab open · total CPU across all processes",
+    headlineFigure: format(rows.cpu1.bay, "%"),
+    headlineUnit: "%",
+    claim: `${below(rows.cpu1, "chrome")} less CPU than Chrome`,
+    detail: `${below(rows.cpu1, "ardia")} less than Ardia · 0.07% settled`,
+    runs: "Median of 5 runs. Lower is better.",
+    row: rows.cpu1,
+  },
+  {
+    id: "wakeups",
+    label: "Wakeups",
+    unit: "/s",
+    context: "20 tabs open · idle wakeups per second",
+    headlineFigure: format(rows.wake20.bay, "/s"),
+    headlineUnit: "/s",
+    claim: `${below(rows.wake20, "chrome")} fewer wakeups than Chrome`,
+    detail: `${below(rows.wake20, "ardia")} fewer than Ardia · 10.9/s settled`,
+    runs: "Median of 5 runs. Lower is better.",
+    row: rows.wake20,
+  },
+];
+
+// Full 18-row honest ledger (including rows where Chrome or Helium leads)
+const allMeasurements: Array<{ label: string; unit: Unit; row: Row }> = [
+  { label: "Cold launch → page painted", unit: "ms", row: rows.launchLink },
+  { label: "Cold launch → window on screen", unit: "ms", row: rows.launchWindow },
+  { label: "Cold launch → restored tab painted", unit: "ms", row: rows.launchRestore },
+  { label: "New tab → first paint", unit: "ms", row: rows.newTab },
+  { label: "Tab switch → shown", unit: "ms", row: rows.tabSwitch },
+  { label: "New window → first paint", unit: "ms", row: rows.newWindow },
+  { label: "Memory, 1 tab", unit: "MB", row: rows.memory1 },
+  { label: "Memory, 10 tabs", unit: "MB", row: rows.memory10 },
+  { label: "Memory, 20 tabs", unit: "MB", row: rows.memory20 },
+  { label: "Memory, back to 1 tab after 20", unit: "MB", row: rows.memoryBack },
+  { label: "Idle CPU, 1 tab", unit: "%", row: rows.cpu1 },
+  { label: "Idle CPU, 20 tabs", unit: "%", row: rows.cpu20 },
+  { label: "Idle CPU, 1 tab (settled)", unit: "%", row: rows.cpu1Settled },
+  { label: "Idle CPU, 20 tabs (settled)", unit: "%", row: rows.cpu20Settled },
+  { label: "Idle wakeups, 1 tab", unit: "/s", row: rows.wake1 },
+  { label: "Idle wakeups, 20 tabs", unit: "/s", row: rows.wake20 },
+  { label: "Idle wakeups, 1 tab (settled)", unit: "/s", row: rows.wake1Settled },
+  { label: "Idle wakeups, 20 tabs (settled)", unit: "/s", row: rows.wake20Settled },
+];
+
+// What the page script needs to redraw the instrument for each measurement. Bars are a share of the slowest value.
+const data = views.map((v) => {
+  const max = Math.max(...browsers.map((b) => v.row[b.id] ?? 0));
+  return {
+    context: v.context,
+    figure: v.headlineFigure,
+    unit: v.headlineUnit,
+    claim: v.claim,
+    detail: v.detail,
+    runs: v.runs,
+    values: Object.fromEntries(
+      browsers.map((b) => {
+        const val = v.row[b.id];
+        return [b.id, val === null ? null : { text: `${format(val, v.unit)} ${v.unit}`, w: Math.max(3, (val / max) * 100) }];
+      }),
+    ),
+  };
+});
+---
+
+<section id="benchmarks" data-speed class="relative scroll-mt-16 py-24 sm:py-36" aria-labelledby="speed-title">
+  <!-- Old links to #speed still land here. -->
+  <span id="speed" class="absolute top-0" aria-hidden="true"></span>
+  <div class="bay-container">
+    <div class="text-center" data-reveal>
+      <IndexPill number="03" label="Benchmarks" />
+      <h2 id="speed-title" class="display-l mt-7 text-ink">
+        <Rise text="Quick to open," /><br /><Rise text="light to keep." start={3} />
+      </h2>
+      <p data-fade class="mx-auto mt-7 max-w-[50ch] text-[17px] leading-[1.6] text-muted text-pretty">
+        We timed Bay beside Chrome, Dia, Helium and Ardia on the same M5 MacBook Air. With one tab open or twenty, Bay
+        used the least memory and woke the Mac the least.
+      </p>
+    </div>
+
+    <div class="bay-grid mt-14 sm:mt-20">
+      <div class="lg:col-span-10 lg:col-start-2" data-reveal>
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-6">
+          <div role="tablist" aria-label="Measurement" class="jelly">
+            <span class="jelly__thumb" aria-hidden="true"></span>
+            {
+              views.map((v, i) => (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-controls="bench-panel"
+                  aria-selected={i === 0 ? "true" : "false"}
+                  tabindex={i === 0 ? 0 : -1}
+                  data-bench={i}
+                  class="jelly__btn"
+                >
+                  {v.label}
+                </button>
+              ))
+            }
+          </div>
+          <p class="eyebrow text-muted">Lower is better</p>
+        </div>
+
+        <div id="bench-panel" role="tabpanel" aria-live="polite" class="grid gap-12 pt-10 lg:grid-cols-12 lg:gap-8">
+          <div class="lg:col-span-5">
+            <p data-b="context" class="eyebrow text-muted">{views[0].context}</p>
+            <p class="mt-5 flex items-baseline gap-3 text-dusk-2">
+              <Odo value={views[0].headlineFigure} class="numeral" />
+              <span data-b="unit" class="font-mono text-[20px] font-medium text-muted">{views[0].headlineUnit}</span>
+            </p>
+            <p data-b="claim" class="mt-6 font-semibold text-[28px] leading-[1.15] tracking-[-0.02em] text-ink">{views[0].claim}</p>
+            <p data-b="detail" class="mt-2 text-[15px] text-muted">{views[0].detail}</p>
+            <p data-b="runs" class="mt-5 font-mono text-[12px] text-faint">{views[0].runs}</p>
+          </div>
+
+          <dl class="grid content-center gap-6 lg:col-span-7">
+            {
+              browsers.map((b) => (
+                <div data-bench-row={b.id} class:list={["bench-row", b.id === "bay" && "bench-row--bay"]}>
+                  <div class="flex items-baseline justify-between gap-4 text-[15px]">
+                    <dt class:list={[b.id === "bay" ? "font-medium text-ink" : "text-muted"]}>{b.name}</dt>
+                    <dd data-bench-value class:list={["font-mono text-[13.5px] tabular-nums", b.id === "bay" ? "text-ink" : "text-muted"]}>
+                      {data[0]?.values[b.id]?.text ?? "not measured"}
+                    </dd>
+                  </div>
+                  <div class="bench-track mt-2.5">
+                    <span class="bench-bar" style={`--w:${data[0]?.values[b.id]?.w ?? 0}%`} />
+                  </div>
+                </div>
+              ))
+            }
+          </dl>
+        </div>
+
+        <p class="mt-12 flex flex-col gap-2 border-t border-hairline pt-6 text-[14px] leading-relaxed text-muted sm:flex-row sm:items-baseline sm:justify-between">
+          <span class="max-w-[64ch]">
+            Bay’s numbers come from a test build made just before Bay 1.8, which carries the same speed work on a newer
+            Chromium we haven’t measured yet. The others ran four days earlier on the same Mac.
+          </span>
+          <span class="eyebrow shrink-0 text-faint">Dec 2026</span>
+        </p>
+
+        <div class="mt-10 border-t border-hairline">
+          <details class="disclose border-b border-hairline">
+            <summary class="flex items-center justify-between gap-6 py-5">
+              <span class="font-semibold text-[22px] tracking-[-0.02em] text-ink">All 18 measurements</span>
+              <span class="flex items-center gap-4 text-muted">
+                <span class="hidden text-[14px] sm:inline">Including where Chrome and Helium lead</span>
+                <span class="plus" aria-hidden="true"></span>
+              </span>
+            </summary>
+            <div class="overflow-x-auto pb-8" data-lenis-prevent>
+              <table class="w-full min-w-[580px] text-right font-mono text-[13px] tabular-nums">
+                <thead>
+                  <tr class="border-b border-hairline-strong text-[11.5px] text-muted uppercase">
+                    <th scope="col" class="py-2.5 text-left font-medium">Measurement</th>
+                    {
+                      browsers.map((b) => (
+                        <th
+                          scope="col"
+                          class:list={["py-2.5 pl-3", b.id === "bay" ? "font-semibold text-dusk-ink" : "font-medium"]}
+                        >
+                          {b.name}
+                        </th>
+                      ))
+                    }
+                  </tr>
+                </thead>
+                <tbody>
+                  {
+                    allMeasurements.map((m) => {
+                      const vals = browsers.flatMap((b) => (m.row[b.id] !== null ? [m.row[b.id]!] : []));
+                      const best = Math.min(...vals);
+                      return (
+                        <tr class="border-b border-hairline last:border-0">
+                          <th scope="row" class="py-3 text-left font-sans text-[14px] font-normal text-ink">
+                            {m.label}
+                          </th>
+                          {browsers.map((b) => {
+                            const val = m.row[b.id];
+                            const isBest = val === best;
+                            return (
+                              <td
+                                class:list={[
+                                  "py-3 pl-3",
+                                  b.id === "bay" && isBest
+                                    ? "font-semibold text-dusk-ink"
+                                    : isBest
+                                      ? "font-semibold text-ink"
+                                      : "text-muted",
+                                ]}
+                              >
+                                {val === null ? "–" : `${format(val, m.unit)} ${m.unit}`}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })
+                  }
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <details class="disclose border-b border-hairline">
+            <summary class="flex items-center justify-between gap-6 py-5">
+              <span class="font-semibold text-[22px] tracking-[-0.02em] text-ink">How we measured</span>
+              <span class="plus text-muted" aria-hidden="true"></span>
+            </summary>
+            <div class="max-w-[68ch] space-y-3 pb-8 text-[15px] leading-[1.65] text-muted">
+              <p>
+                A MacBook Air with an M5 and 16 GB of memory, on macOS 27.2.1. Chrome 157, Dia 1.60.1, Helium 0.22.7 and
+                Ardia 0.2.50 ran on December 10, 2026, taking turns. Bay ran by itself on December 14, with the same test
+                on the same Mac. The Mac was in everyday use while the other four ran.
+              </p>
+              <p>
+                Every browser showed its tabs in a sidebar and loaded the same local pages from a fresh copy of its own
+                profile. Memory, CPU and wakeups count every process the browser runs. Bay and Ardia ran in their test
+                modes, which keep them from taking focus; Chrome and Helium ran as they ship. Dia doesn’t show a
+                restored tab at launch, so that one has no result.
+              </p>
+              <p>
+                The test is Ardia’s, adapted for Bay. Each figure is the median of five or ten runs, and runs vary:
+                opening a link and opening a window overlapped between browsers, so read small gaps there as a tie.
+              </p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+  <template data-bench-data>{JSON.stringify(data)}</template>
+</section>
+
+<style is:global>
+  .bench-track {
+    position: relative;
+    height: 10px;
+  }
+
+  .bench-track::before {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 1px;
+    background: var(--color-hairline);
+  }
+
+  .bench-bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--w, 0%);
+    border-radius: 999px;
+    background: rgb(27 24 20 / 0.14);
+    transition: width 900ms var(--ease-expo);
+  }
+
+  .bench-row--bay .bench-bar {
+    background: linear-gradient(90deg, var(--color-dusk-1), var(--color-dusk-2));
+  }
+
+  /* Bay's bar ends in a small sun. */
+  .bench-row--bay .bench-bar::after {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 50%;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--color-dusk-2);
+    box-shadow: 0 0 0 5px rgb(229 88 47 / 0.16);
+    transform: translateY(-50%);
+  }
+
+  .bench-row[data-missing] .bench-track::before {
+    background-image: repeating-linear-gradient(90deg, var(--color-hairline-strong) 0 4px, transparent 4px 8px);
+    background-color: transparent;
+  }
+
+  html.motion [data-speed]:not(:has(.is-in)) .bench-bar {
+    width: 0;
+  }
+</style>
+
+<script>
+  import { setOdo } from "../scripts/odo";
+  import { track } from "../scripts/site-motion";
+
+  type View = { context: string; figure: string; unit: string; claim: string; detail: string; runs: string; values: Record<string, { text: string; w: number } | null> };
+
+  function initSpeed() {
+    const root = document.querySelector<HTMLElement>("[data-speed]");
+    if (!root || root.dataset.bound) return;
+    root.dataset.bound = "true";
+    const views = JSON.parse(root.querySelector("template[data-bench-data]")?.innerHTML ?? "[]") as View[];
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-bench]")];
+    const odo = root.querySelector<HTMLElement>(".odo.numeral");
+    const field = (k: string) => root.querySelector<HTMLElement>(`[data-b="${k}"]`);
+
+    const show = (i: number) => {
+      const v = views[i];
+      if (!v) return;
+      tabs.forEach((t, k) => {
+        t.setAttribute("aria-selected", String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      if (odo) setOdo(odo, v.figure);
+      for (const k of ["context", "unit", "claim", "detail", "runs"] as const) {
+        const el = field(k);
+        if (el) el.textContent = k === "unit" ? v.unit : v[k];
+      }
+      for (const row of root.querySelectorAll<HTMLElement>("[data-bench-row]")) {
+        const val = v.values[row.dataset.benchRow ?? ""];
+        const out = row.querySelector<HTMLElement>("[data-bench-value]");
+        const bar = row.querySelector<HTMLElement>(".bench-bar");
+        row.toggleAttribute("data-missing", !val);
+        if (out) out.textContent = val ? val.text : "not measured";
+        bar?.style.setProperty("--w", val ? `${val.w}%` : "0%");
+      }
+    };
+
+    tabs.forEach((t, i) =>
+      t.addEventListener("click", () => {
+        show(i);
+        track("bench_metric");
+      }),
+    );
+    root.querySelector('[role="tablist"]')?.addEventListener("keydown", (e) => {
+      const k = (e as KeyboardEvent).key;
+      if (k !== "ArrowRight" && k !== "ArrowLeft") return;
+      e.preventDefault();
+      const cur = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+      const next = (cur + (k === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      show(next);
+      tabs[next]?.focus();
+    });
+    show(0);
+  }
+
+  document.addEventListener("astro:page-load", initSpeed);
+</script>

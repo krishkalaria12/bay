@@ -171,6 +171,31 @@ fn closing_a_group_that_holds_the_shown_tab_shows_the_tab_just_above_the_group()
 }
 
 #[test]
+fn unloading_a_pin_only_keeps_an_icon_for_its_home_page() {
+    let mut b = reset(false);
+    let (_, tabs) = setup(&mut b, &["pin", "other"]);
+    let pin = &tabs[0];
+    b.toggle_pin(pin);
+    let home = b.tabs[pin].url.clone();
+    let icon = "https://pin.com/icon.png";
+    b.favicon_changed(pin, icon);
+    b.close_tab(pin);
+    assert_eq!(b.tabs[pin].favicon.as_deref(), Some(icon));
+    assert!(!b.tabs[pin].wants_page());
+
+    b.activate(pin, None);
+    b.navigated(pin, "https://away.com/", "Away", Default::default());
+    b.favicon_changed(pin, "https://away.com/icon.png");
+    b.close_tab(pin);
+    assert_eq!(b.tabs[pin].url, home);
+    assert!(
+        b.tabs[pin].favicon.is_none(),
+        "look up the pinned URL in Chrome"
+    );
+    assert!(!b.tabs[pin].wants_page());
+}
+
+#[test]
 fn closing_a_pinned_tab_selects_the_regular_tab_the_window_showed_last_not_the_neighbour() {
     let mut b = reset(false);
     let (w, t) = setup(&mut b, &["p", "q", "a", "b", "c"]);

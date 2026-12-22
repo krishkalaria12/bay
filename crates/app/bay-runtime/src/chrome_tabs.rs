@@ -687,6 +687,30 @@ mod tests {
         assert_eq!(b.list_of_tab(&ids[0]).unwrap().tab_ids, ids);
     }
     #[test]
+    fn chrome_selecting_a_new_peek_page_keeps_its_opener_shown() {
+        let (mut b, window, ids) = fixture();
+        let mut s = Strips::default();
+        let report = tx(1, json!(-1), &b, &window, &ids, 0);
+        s.receive(&mut b, report);
+        let peek = b
+            .open_peek(&ids[2], "https://peek.example/", None, None)
+            .unwrap();
+        let mut native = ids.clone();
+        native.push(peek.clone());
+        let mut report = tx(2, Value::Null, &b, &window, &native, 0);
+        report["strips"][0]["tabs"][2]["active"] = json!(false);
+        report["strips"][0]["tabs"][3]["active"] = json!(true);
+        s.receive(&mut b, report);
+        assert_eq!(b.active_tab_id_ref(&window, None), Some(ids[2].as_str()));
+        assert_eq!(b.shown_peek(&window).map(|p| &p.tab_id), Some(&peek));
+        let command = s.commands(&b).remove(0);
+        assert_eq!(command.1["op"], "activate");
+        assert_eq!(command.1["key"], json!(ids[2]));
+        let settled = tx(3, json!(command.0), &b, &window, &native, 0);
+        s.receive(&mut b, settled);
+        assert!(s.commands(&b).is_empty());
+    }
+    #[test]
     fn external_reorder_and_pin_become_workspace_order_and_pin() {
         let (mut b, window, ids) = fixture();
         let mut s = Strips::default();

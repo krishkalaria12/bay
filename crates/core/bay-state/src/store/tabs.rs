@@ -594,10 +594,9 @@ impl Browser {
             .and_then(|h| h.iter().find(|e| same_page(&e.url, &home)));
         if let Some(entry) = visited {
             t.title.clone_from(&entry.title);
-            if entry.favicon.is_some() {
-                t.favicon.clone_from(&entry.favicon);
-            }
         }
+        // Never prefer the departed page's icon over Chrome's cached icon for the pin.
+        t.favicon = visited.and_then(|entry| entry.favicon.clone());
         t.url = home;
         t
     }
@@ -759,7 +758,10 @@ impl Browser {
     }
 
     /// Shows the tab: in `window_id`, else the window `window_for` picks.
+    /// A peek's page shows only over its opener, so asking for it (Chrome does when it makes the page) shows the opener.
     pub fn activate(&mut self, id: &str, window_id: Option<&str>) {
+        let opener = self.tabs.get(id).and_then(|t| t.peek_of.clone());
+        let id = opener.as_deref().unwrap_or(id);
         let Some(tab) = self.tabs.get(id) else {
             return;
         };

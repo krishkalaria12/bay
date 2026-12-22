@@ -51,6 +51,8 @@ class PageInteractionEvents final
   friend void AddPageInteractionThrottles(content::NavigationThrottleRegistry& registry);
   void EmitPeek(const GURL& url);
   void BlockedUrlAdded(int32_t id, const GURL& url) override;
+  void OnUrlListManagerDestroying(
+      blocked_content::UrlListManager* manager) override;
   void ReportPopup(int32_t id, const GURL& url, const std::string& origin);
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void WebContentsDestroyed() override;

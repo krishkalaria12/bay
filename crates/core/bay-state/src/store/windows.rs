@@ -57,6 +57,40 @@ impl Browser {
         )
     }
 
+    /// Keep the single page in Little Bay's own list. Only a change of native
+    /// profile requires a fresh load instead of handing the live page across.
+    pub fn switch_little_bay_space(&mut self, window_id: &str, space_id: &str) -> bool {
+        let Some(w) = self.windows.get(window_id) else {
+            return false;
+        };
+        if !w.is_small()
+            || w.incognito
+            || w.space_id == space_id
+            || !self.spaces.contains_key(space_id)
+        {
+            return false;
+        }
+        let Some(id) = self.active_tab_id(window_id, None) else {
+            return false;
+        };
+        let tab = &self.tabs[&id];
+        if self.engine_profile_ref(&tab.space_id) != self.engine_profile_ref(space_id) {
+            let navigation = (!tab.url.is_empty()).then(|| self.navigation_to(&tab.url, false));
+            let tab = &mut self.tabs[&id];
+            tab.navigation = navigation;
+            tab.adopt_id = None;
+            tab.wake_adopt_id = None;
+            tab.new_tab_history = None;
+            self.live.insert(id.clone(), TabLive::default());
+        }
+        self.tabs[&id].space_id = space_id.to_owned();
+        let w = &mut self.windows[window_id];
+        w.space_id = space_id.to_owned();
+        w.active_tab_ids.clear();
+        w.active_tab_ids.insert(space_id.to_owned(), id);
+        true
+    }
+
     pub(crate) fn empty_window(
         &self,
         id: &str,
@@ -69,6 +103,7 @@ impl Browser {
             space_id: space_id.to_owned(),
             incognito,
             private_context: None,
+            first_offer: None,
             active_tab_ids: Default::default(),
             sidebar_open: true,
             tab_layout: None,

@@ -1,0 +1,32 @@
+---
+/**
+ * The icon's three reflection bars, widths 7 : 4.5 : 2 at 100% / 70% / 40%. `draw` strokes them in when they
+ * come into view.
+ */
+interface Props {
+  class?: string;
+  id: string;
+  draw?: boolean;
+  tone?: "dusk" | "ink" | "night";
+}
+
+const { class: className, id, draw = true, tone = "dusk" } = Astro.props;
+const grad = `${id}-g`;
+const stroke = tone === "dusk" ? `url(#${grad})` : tone === "ink" ? "var(--color-ink)" : "var(--color-night-ink)";
+---
+
+<svg viewBox="0 0 140 44" fill="none" aria-hidden="true" class:list={["bars", className]} data-draw={draw ? "" : undefined}>
+  {
+    tone === "dusk" && (
+      <defs>
+        <linearGradient id={grad} x1="0" y1="0" x2="140" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#F47B4C" />
+          <stop offset="1" stop-color="#E5582F" />
+        </linearGradient>
+      </defs>
+    )
+  }
+  <path d="M5 6H135" stroke={stroke} stroke-width="8" stroke-linecap="round" pathLength="1" />
+  <path d="M28.2 22H111.8" stroke={stroke} stroke-width="8" stroke-linecap="round" pathLength="1" opacity="0.7" />
+  <path d="M51.4 38H88.6" stroke={stroke} stroke-width="8" stroke-linecap="round" pathLength="1" opacity="0.4" />
+</svg>

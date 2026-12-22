@@ -77,6 +77,9 @@ pub struct BrowserWindow {
     /// Live Chromium OTR identity shared by an explicit private handoff. Never persisted.
     #[serde(skip)]
     pub private_context: Option<String>,
+    /// First offer from the Chromium window. Groups siblings even when Bay released that page.
+    #[serde(skip)]
+    pub first_offer: Option<String>,
     /// The tab each space last showed in this window, by space id.
     #[serde(default)]
     pub active_tab_ids: IndexMap<String, String>,

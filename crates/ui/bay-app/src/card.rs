@@ -406,6 +406,9 @@ fn pane(
     } else if let Some(page_name) = internal {
         body = body.child(internal_page(view, theme, tab_id, page_name));
     } else if let Some(page) = page {
+        // The native page and GPUI's opening can resize a frame apart as the sidebar slides.
+        // Match the exposed window to the sidebar without changing the site's own canvas.
+        page.set_background(color(&theme.window_tint[0]), cx);
         let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
         let top =
             if toolbar || compact || developer || share_bar.is_some() || bookmarks_bar.is_some() {

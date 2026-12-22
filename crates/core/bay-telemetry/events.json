@@ -7,7 +7,7 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, tab and window counts, engine match, previous session status and whether the computer restarted after an unclean exit.",
+      "line": "Launch time, memory size, tab and window counts, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
@@ -15,6 +15,7 @@
         "windows": "number",
         "rebooted_since": "boolean",
         "engine_match": "boolean",
+        "profile_cleanup_pending": "boolean",
         "previous_session": ["none", "clean", "unclean"]
       }
     },
@@ -90,11 +91,13 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, retries and engine switches requested after HTTP 403 responses, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar, commands, media, tools, settings, extensions and other browser features.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
         "windows_opened": "number",
+        "chromium_tabs_grouped": "number",
+        "chromium_sibling_windows_opened": "number",
         "dock_windows_selected": "number",
         "dock_show_all": "number",
         "dock_pins_repaired": "number",
@@ -135,12 +138,13 @@
         "little_windows_opened": "number",
         "easels_created": "number",
         "library_opened": "number",
-        "library_swiped": "number",
         "space_swipes_recovered": "number",
         "import_opened": "number",
         "extensions_opened": "number",
         "downloads_opened": "number",
         "download_flights": "number",
+        "tabs_cleared": "number",
+        "clear_animations": "number",
         "media_toggled": "number",
         "bookmarks_added": "number",
         "bookmarks_bar_toggled": "number",
@@ -152,6 +156,8 @@
         "pages_reloaded": "number",
         "pages_blocked": "number",
         "fullscreen_entered": "number",
+        "fullscreen_restored": "number",
+        "fullscreen_restore_failed": "number",
         "peeks_opened": "number",
         "split_links_opened": "number",
         "plugins_opened": "number",
@@ -171,7 +177,16 @@
         "imports_failed": "number",
         "sync_enabled": "number",
         "sync_disabled": "number",
-        "sidebar_drops": "number"
+        "sidebar_drops": "number",
+        "space_swipe_previews": "number",
+        "fullscreen_pip_with_frame": "number",
+        "fullscreen_pip_without_frame": "number",
+        "command_bar_new_tab_switches": "number",
+        "favicon_stale_replies": "number",
+        "window_caption_clicks": "number",
+        "open_tabs_menu_tabs": "number",
+        "open_tabs_menu_favicons": "number",
+        "open_tabs_menu_selected": "number"
       }
     },
     "setup_choices": {
@@ -229,7 +244,7 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, scroll and pinch latency, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
         "stall_250_500": "number",
         "stall_500_1000": "number",
@@ -253,8 +268,12 @@
         "pipe_lines": "number",
         "pipe_bytes": "number",
         "frame_scrolls": "number",
+        "frame_scroll_stalls": "number",
         "frame_pinches": "number",
         "frame_input_n": "number",
+        "frame_input_slow_delivery": "number",
+        "frame_input_slow_wait": "number",
+        "frame_input_slow_present": "number",
         "frame_input_max_ms": "number",
         "frame_input_under_17": "number",
         "frame_input_under_33": "number",
@@ -262,21 +281,37 @@
         "frame_input_under_100": "number",
         "frame_input_over_100": "number",
         "frame_browser_n": "number",
+        "frame_browser_slow_sidebar": "number",
+        "frame_browser_slow_content": "number",
+        "frame_browser_slow_render": "number",
+        "frame_browser_slow_elements": "number",
         "frame_browser_layout_max_us": "number",
         "frame_browser_prepaint_max_us": "number",
         "frame_browser_paint_max_us": "number",
         "frame_browser_present_max_us": "number",
         "frame_settings_n": "number",
+        "frame_settings_slow_sidebar": "number",
+        "frame_settings_slow_content": "number",
+        "frame_settings_slow_render": "number",
+        "frame_settings_slow_elements": "number",
         "frame_settings_layout_max_us": "number",
         "frame_settings_prepaint_max_us": "number",
         "frame_settings_paint_max_us": "number",
         "frame_settings_present_max_us": "number",
         "frame_welcome_n": "number",
+        "frame_welcome_slow_sidebar": "number",
+        "frame_welcome_slow_content": "number",
+        "frame_welcome_slow_render": "number",
+        "frame_welcome_slow_elements": "number",
         "frame_welcome_layout_max_us": "number",
         "frame_welcome_prepaint_max_us": "number",
         "frame_welcome_paint_max_us": "number",
         "frame_welcome_present_max_us": "number",
         "frame_little_n": "number",
+        "frame_little_slow_sidebar": "number",
+        "frame_little_slow_content": "number",
+        "frame_little_slow_render": "number",
+        "frame_little_slow_elements": "number",
         "frame_little_layout_max_us": "number",
         "frame_little_prepaint_max_us": "number",
         "frame_little_paint_max_us": "number",
@@ -329,7 +364,13 @@
         "omnibox_ok": "number",
         "omnibox_failed": "number",
         "omnibox_blocked": "number",
-        "omnibox_throttled": "number"
+        "omnibox_throttled": "number",
+        "blocker_responses": "number",
+        "blocker_header_reads": "number",
+        "blocker_scripts_rewritten": "number",
+        "blocker_cookie_checks": "number",
+        "blocker_cookie_matches": "number",
+        "blocker_max_prune_candidates": "number"
       }
     },
     "$exception": {
@@ -520,6 +561,13 @@
         "kind": ["script", "promise"]
       }
     },
+    "site_interaction": {
+      "group": "Even with sharing off",
+      "line": "The website counts which of its demos you use, such as switching a space or copying a command.",
+      "fields": {
+        "kind": ["space_switch", "tour_slide", "tour_inspect", "bench_metric", "cli_example", "cli_copy", "mcp_agent"]
+      }
+    },
     "split_view_opened": {
       "group": "Usage",
       "line": "How you opened Split View.",
@@ -529,9 +577,9 @@
     },
     "space_switched": {
       "group": "Usage",
-      "line": "How you switched spaces.",
+      "line": "How you switched spaces, including from Little Bay.",
       "fields": {
-        "source": ["command", "swipe", "sidebar", "menu", "strip"]
+        "source": ["command", "swipe", "sidebar", "menu", "strip", "little_bay"]
       }
     },
     "sync_toggled": {

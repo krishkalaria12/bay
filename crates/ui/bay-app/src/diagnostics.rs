@@ -80,9 +80,12 @@ pub fn launch() -> Value {
     STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows}))
 }
 pub fn hit(field: &'static str) {
+    add(field, 1);
+}
+pub fn add(field: &'static str, count: u64) {
     STATE.with_borrow_mut(|s| {
         if s.epoch.is_some() {
-            s.counts.hit(field);
+            s.counts.add(field, count);
         }
     });
 }
@@ -114,9 +117,16 @@ pub fn omnibox(start: bool) {
 }
 /// GPUI reports a frame after it is submitted to the platform. A draw
 /// superseded before submission has no callback, so track it at render entry.
-pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(String, bool)>) {
+pub fn observe_frames(
+    window: &gpui::Window,
+    cx: &gpui::App,
+    browser: Option<(String, bool)>,
+) -> bay_widgets::frames::LayoutTiming {
+    let layout = bay_widgets::frames::LayoutTiming::default();
+    let submitted = layout.clone();
     window
         .on_frame_presented(move |timing, _, cx| {
+            let render = submitted.take();
             let kind = match &browser {
                 None => "settings",
                 Some((_, true)) => "little",
@@ -147,7 +157,7 @@ pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(St
                     .target_presented_at
                     .is_some_and(|target| timing.submitted_at > target);
                 s.performance
-                    .frame(kind, duration.as_millis() as u64, stages, late);
+                    .frame(kind, duration.as_millis() as u64, stages, render, late);
                 if browser.is_some() {
                     for kind in [Journey::Switch, Journey::NewTab] {
                         s.performance.finish(kind, elapsed());
@@ -163,11 +173,24 @@ pub fn observe_frames(window: &gpui::Window, cx: &gpui::App, browser: Option<(St
                     s.performance.input(
                         sample.latency().as_millis() as u64,
                         sample.kind == gpui::InputLatencyKind::Magnify,
+                        [
+                            sample
+                                .received_time
+                                .saturating_duration_since(sample.event_time),
+                            sample
+                                .frame_start
+                                .saturating_duration_since(sample.received_time),
+                            sample
+                                .presented_time
+                                .saturating_duration_since(sample.frame_start),
+                        ]
+                        .map(|d| d.as_micros() as u64),
                     );
                 }
             });
         })
         .detach();
+    layout
 }
 pub fn replaced_frame() {
     STATE.with_borrow_mut(|s| {
@@ -198,6 +221,10 @@ pub fn page_event(
         }),
         PageEvent::ContentBlocked { count } if *count > 0 => hit("pages_blocked"),
         PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
+        PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
+        PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
+        PageEvent::FullscreenReturn(true) => hit("fullscreen_restored"),
+        PageEvent::FullscreenReturn(false) => hit("fullscreen_restore_failed"),
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
         PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
@@ -244,6 +271,22 @@ pub fn counts() -> Value {
 pub fn performance() -> Value {
     STATE.with_borrow_mut(|s| {
         let mut out = s.performance.take();
+        let responses = bay_adblock::metrics::take();
+        if s.epoch.is_some() && responses.checked > 0 {
+            out["blocker_responses"] = json!(responses.checked);
+            out["blocker_header_reads"] = json!(responses.headers);
+        }
+        if s.epoch.is_some() && responses.scripts_rewritten > 0 {
+            out["blocker_scripts_rewritten"] = json!(responses.scripts_rewritten);
+        }
+        let cookies = bay_adblock::cookie_metrics::take();
+        if s.epoch.is_some() && cookies.checks > 0 {
+            out["blocker_cookie_checks"] = json!(cookies.checks);
+            out["blocker_cookie_matches"] = json!(cookies.matches);
+        }
+        if let Some(max) = bay_adblock::take_max_prune_candidates() {
+            out["blocker_max_prune_candidates"] = json!(max);
+        }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);
         }
@@ -331,6 +374,9 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
             ..Default::default()
         };
     });
+    bay_adblock::metrics::set_period(epoch);
+    bay_adblock::cookie_metrics::set_enabled(epoch.is_some());
+    bay_adblock::set_prune_diagnostics(epoch.is_some());
     watchdog::period(epoch);
     if let Ok(mut hook) = HOOK.lock() {
         *hook = None;

@@ -3,6 +3,7 @@
 //! its footer (the Library button, the spaces' icons and +). Rows drag and drop as dnd.tsx's do, the edge resizes it,
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
+pub(crate) mod clear;
 pub(crate) mod dev;
 pub(crate) mod drag_motion;
 pub(crate) mod hints;
@@ -111,6 +112,8 @@ pub struct SidebarState {
     /// Last store revision `tiles::follow` scanned.
     pub badges_rev: Option<u64>,
     pub drag: drag_motion::State,
+    /// The rows Clear just put away, breaking into pixels.
+    pub clear: Option<bay_runtime::clear_specks::Burst>,
     pub spaces: bay_runtime::space_switcher::Switcher,
     pub badges: bay_runtime::sidebar_tiles::Badges,
     pub hovered_tile: Option<String>,
@@ -374,19 +377,14 @@ fn header_tools(
         (live, has_page, tab, history)
     };
     let top = LIGHTS_Y - BUTTON / 2.;
-    let room = crate::platform::caption::room();
-    // On the right, macOS centres the traffic lights in this header (window.rs's lights), so the toggle clears them
-    // as it does on the left; other desktops keep their caption buttons at the window's own edges.
-    let leading = if right && cfg!(target_os = "macos") {
+    // macOS draws its traffic lights inside this header (window.rs's lights), so the toggle clears them;
+    // Windows and Linux place window buttons in their own top caption strip above any same-side sidebar.
+    let leading = if cfg!(target_os = "macos") {
         crate::platform::caption::LIGHTS_WIDTH + 27.
-    } else if right {
-        EDGE + BUTTON / 2.
-    } else if room.left > 0. {
-        room.left + 27.
     } else {
         EDGE + BUTTON / 2.
     };
-    let trailing_room = if right { room.right } else { 0. };
+    let trailing_room = 0.;
     let toggle_x = leading;
     let nav_width = 3. * BUTTON + 2. * NAV_GAP;
     let mut out = Vec::new();

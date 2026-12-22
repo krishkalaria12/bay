@@ -192,6 +192,13 @@ pub fn layer(
         rect.height,
         at,
     );
+    // Page layers and the openings drawn for them reach the screen a frame or two apart, so a moving page would bare
+    // the undimmed opener under it. The card moves alone; its page stays attached, loading, and shows once it rests.
+    let page_opacity = if entry.motion.moving(now, reduced) {
+        0.
+    } else {
+        1.
+    };
     let width = rect.width as f32;
     let inset = (width * 0.09).max(48.).round();
     let button =
@@ -278,6 +285,8 @@ pub fn layer(
                 .id("peek-dim")
                 .absolute()
                 .inset_0()
+                // Else the opener's page under it takes the release, and no click on the dim or the buttons completes.
+                .occlude()
                 .rounded(px(layout::CARD_RADIUS))
                 .bg(color(if theme.dark {
                     "rgba(22,22,24,0.84)"
@@ -312,11 +321,14 @@ pub fn layer(
                 .opacity(opacity as f32)
                 .scale(scale as f32)
                 .children(page.map(|page| {
-                    crate::card::rounded_page(
-                        page,
-                        layout::CARD_RADIUS + 1.5,
-                        layout::CARD_RADIUS + 1.5,
-                    )
+                    div()
+                        .size_full()
+                        .opacity(page_opacity)
+                        .child(crate::card::rounded_page(
+                            page,
+                            layout::CARD_RADIUS + 1.5,
+                            layout::CARD_RADIUS + 1.5,
+                        ))
                 })),
         )
         .child(

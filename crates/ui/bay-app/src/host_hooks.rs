@@ -8,7 +8,6 @@ pub(crate) fn install_hooks() {
     install(Hooks {
         #[cfg(target_os = "macos")]
         run_loop_busy: crate::diagnostics::activity,
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
         refresh_later: crate::app::refresh_later,
         toast: |cx, window, title, message| {
             crate::toast::show(

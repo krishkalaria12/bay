@@ -1,0 +1,25 @@
+---
+/**
+ * Splits text into word masks on the server, so nothing flashes and nothing re-flows at runtime. Each word rises
+ * 120% → 0 with a 3° tilt, 70ms apart; `start` continues the stagger across several Rise runs in one heading.
+ */
+interface Props {
+  text: string;
+  start?: number;
+  class?: string;
+}
+
+const { text, start = 0, class: className } = Astro.props;
+const words = text.split(/\s+/).filter(Boolean);
+---
+
+{
+  words.map((w, i) => (
+    <>
+      <span class:list={["rise", className]} style={`--i:${start + i}`}>
+        <span>{w}</span>
+      </span>
+      {i < words.length - 1 ? " " : ""}
+    </>
+  ))
+}

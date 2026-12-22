@@ -1,88 +1,50 @@
 ---
 import { Image } from "astro:assets";
 import Layout from "../layouts/Layout.astro";
-import Header from "../components/Header.astro";
-import Footer from "../components/Footer.astro";
-import Feature from "../components/Feature.astro";
-import Shot from "../components/Shot.astro";
-import Sticky from "../components/Sticky.astro";
-import appIcon from "../assets/app-icon.svg?url";
-import heroShot from "../assets/shots/bay-browser-for-mac.webp";
-import spaceStudio from "../assets/shots/bay-spaces-studio.webp";
-import spaceHome from "../assets/shots/bay-spaces-home.webp";
-import spaceLisbon from "../assets/shots/bay-spaces-lisbon.webp";
-import foldersShot from "../assets/shots/bay-folders.webp";
-import peekShot from "../assets/shots/bay-peek.webp";
-import splitShot from "../assets/shots/bay-split-view.webp";
-import cleanUpShot from "../assets/shots/bay-clean-up.webp";
+import Hero from "../components/Hero.astro";
+import SpaceSwitcher from "../components/SpaceSwitcher.astro";
+import ProductTour from "../components/ProductTour.astro";
+import SpeedExplorer from "../components/SpeedExplorer.astro";
+import CliPlayground from "../components/CliPlayground.astro";
+import IndexPill from "../components/IndexPill.astro";
+import Rise from "../components/Rise.astro";
+import RollText from "../components/RollText.astro";
+import Sun from "../components/Sun.astro";
+import Bars from "../components/Bars.astro";
 import privacyShot from "../assets/shots/bay-privacy.webp";
-import commandShot from "../assets/shots/bay-command-bar.webp";
-import importShot from "../assets/shots/bay-import.webp";
-import { faqPage, faqs, heroShotAlt, ids, downloadLink, site } from "../site";
+import littleBayShot from "../assets/shots/bay-little-bay.webp";
+import { downloadLink, faqPage, faqs, ids, site } from "../site";
 
-const cards = [
-  {
-    title: "A sidebar that stays tidy",
-    marker: "var(--color-note-yellow)",
-    body: "Spaces, pinned tabs, folders, Peek, Split View and a little window for links from other apps. Everything has a place.",
-  },
-  {
-    title: "Chrome underneath",
-    marker: "var(--color-note-pink)",
-    body: "Chrome’s own engine, so every site works and every extension from the Chrome Web Store installs.",
-  },
-  {
-    title: "Moving in takes a minute",
-    marker: "var(--color-note-blue)",
-    body: "Bookmarks, history and passwords come over from Chrome, Safari, Firefox, Arc or Dia in one go.",
-  },
-];
+// Why Bay, as one paragraph that inks in word by word as it passes.
+const manifesto =
+  "Most browsers hand you a row of tabs and wish you luck. Bay gives every tab a place. What you pin stays where you put it, and what you forget quietly tidies itself away.";
 
-// What Bay is built around, ticked one by one; then the rest of it, opened in place.
-const kept = [
-  ["The sidebar", "Tabs down the side: favorites on top, pinned tabs under them, today’s below."],
-  ["Spaces", "Work, home, a trip. Each with its own tabs, theme and sign-ins."],
-  ["Pinned tabs", "The ones you keep open all day, a click away and never closed."],
-  ["Folders", "Tabs grouped under a name, opened right where they are."],
-  ["Peek", "A link opens over the page you’re on. Close it and you’re where you were."],
-  ["Split View", "Any two tabs side by side, in one tab."],
-  ["Little Bay", "Links from Slack, Mail or Discord open in a small window, not a pile of tabs."],
-  ["Old tabs put away", "Tabs you haven’t used leave on their own, after a time you set for each space."],
-];
+// The little things: a name and one line each, nothing louder.
+const little = [
+  { name: "Boosts", desc: "Restyle any site, hide what you never read, or add your own CSS." },
+  { name: "Every Chrome extension", desc: "Straight from the Chrome Web Store, toolbar buttons and side panels too." },
+  { name: "Encrypted sync", desc: "Sealed with a key only you hold, in a folder you pick." },
+  { name: "Task manager", desc: "See which tab is eating memory, and stop it." },
+  { name: "Touch ID", desc: "Saved passwords and cards stay hidden until your finger says so." },
+  { name: "Sits still", desc: "Under half a percent of CPU while it idles." },
+  { name: "Folder previews", desc: "Hover a closed folder to see what’s inside." },
+  { name: "Your next meeting", desc: "Today’s events a glance away, with a Join button." },
+  { name: "Picture in Picture", desc: "Leave a playing video and it floats along with you." },
+] as const;
 
 const more = [
+  "Easels",
   "Favorites in every window",
-  "Tab previews on hover",
   "Recent tabs on ⌃Tab",
-  "Command bar",
   "Mini player in the sidebar",
-  "Automatic Picture in Picture",
   "Live folders for pull requests",
-  "Your next meeting, with Join",
   "Developer Mode",
   "Theme editor, with grain",
-  "Sidebar on the left or right",
+  "Sidebar on either side",
   "Tab groups with ⌘-click",
-  "Shortcuts you already know",
+  "Per-site permissions",
   "Incognito windows",
-  "Import from any browser",
-];
-
-const extras = [
-  ["Ads and trackers blocked", "Built in, from a profile’s first page. One switch lets a site through."],
-  ["Every Chrome extension", "From the Chrome Web Store, with toolbar buttons and side panels."],
-  ["Encrypted sync", "Sealed in a folder you choose, like iCloud Drive. Only your devices can read it."],
-  ["Task manager", "See which tab is eating memory, and stop it."],
-  ["Touch ID", "Saved passwords and card numbers stay hidden until your finger says so."],
-  ["Sits still", "Idles under half a percent of CPU with a tab open."],
-];
-
-// One space's sidebar each, real and cropped from its window; the middle one sits a little higher.
-const spaceShots = [
-  { src: spaceStudio, alt: "Bay's sidebar in a violet and pink Studio space: favorites, a Launch folder of pinned tabs and today's tabs" },
-  { src: spaceHome, alt: "Bay's sidebar in dark mode, in an indigo Home space with its own favorites and pinned tabs", raised: true },
-  { src: spaceLisbon, alt: "Bay's sidebar in a green and blue Lisbon trip space with a Plans folder of pinned tabs" },
-];
+] as const;
 
 const schema = [
   {
@@ -101,321 +63,367 @@ const schema = [
 ---
 
 <Layout schema={schema}>
-  <Header />
-
   <main>
-    <!-- Hero -->
-    <section class="mx-auto max-w-6xl px-5 pt-14 pb-20 text-center sm:pt-20">
-      <h1 class="mx-auto max-w-4xl animate-rise text-[44px] leading-[1.02] font-bold tracking-[-0.04em] text-balance sm:text-[68px]">
-        Bay: your tabs, finally <span class="marker">in order</span>.
-      </h1>
-      <p class="mx-auto mt-6 max-w-xl animate-rise text-[17px] leading-relaxed text-pretty text-muted [animation-delay:80ms]">
-        Bay is a beautiful, fast browser for the Mac. Spaces for every part of your life, a sidebar that stays tidy,
-        Peek, Split View and ads blocked out of the box, all on Chrome’s own engine.
-      </p>
-      <div class="mt-8 flex animate-rise flex-wrap items-center justify-center gap-2 [animation-delay:120ms]">
-        <a href={site.downloadUrl} {...downloadLink} data-download-location="hero" data-os-download class="btn px-6 py-3.5 text-[16px]">Download for Mac</a>
-        <a href="#inside" class="btn-ghost">See what’s inside ›</a>
-      </div>
-      <p class="mt-3 animate-rise text-[13px] text-muted [animation-delay:140ms]">
-        For {site.requirement}. Coming from Arc? <a href="/switch-from-arc/" class="font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">Here’s how to switch</a>.
-      </p>
-      <p class="mx-auto mt-3 max-w-lg animate-rise text-[13px] text-muted [animation-delay:160ms]">
-        <a href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="hero-nightly" class="font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">Download Nightly</a>{" "}to
-        test the latest changes. Nightly builds may have bugs.
-      </p>
-      <figure class="relative mt-20 animate-rise [animation-delay:200ms]">
-        <figcaption class="hand absolute -top-10 right-4 rotate-[-3deg] text-[23px] leading-none sm:right-14 sm:text-[26px]">a real screenshot, no mockups</figcaption>
-        <Image
-          src={heroShot}
-          alt={heroShotAlt}
-          widths={[640, 960, 1280, 1600, 2240]}
-          sizes="(min-width: 1192px) 1112px, calc(100vw - 40px)"
-          class="h-auto w-full [filter:drop-shadow(0_30px_40px_rgba(30,32,60,0.3))]"
-          loading="eager"
-          fetchpriority="high"
-          decoding="async"
-        />
-      </figure>
-    </section>
+    <Hero />
 
-    <!-- Three ideas -->
-    <section id="features" class="mx-auto grid max-w-6xl scroll-mt-24 gap-5 px-5 pb-8 md:grid-cols-3" aria-label="Why Bay">
-      {
-        cards.map((c) => (
-          <article class="card p-6">
-            <h2 class="inline text-[18px] font-bold underline-note" style={`--marker: ${c.marker}`}>
-              {c.title}
-            </h2>
-            <p class="mt-3 text-[15px] leading-relaxed text-muted">{c.body}</p>
-          </article>
-        ))
-      }
-    </section>
-
-    <!-- Inside -->
-    <section id="inside" class="mx-auto max-w-6xl scroll-mt-24 px-5 py-16 sm:py-24" aria-labelledby="inside-title">
-      <p class="eyebrow">Inside Bay</p>
-      <h2 id="inside-title" class="mt-2 max-w-2xl text-[40px] leading-[1.02] font-bold tracking-[-0.04em] text-balance sm:text-[56px]">
-        Everything you need, <span class="marker">nothing in the way</span>.
-      </h2>
-      <ul class="mt-12 grid max-w-4xl gap-x-12 gap-y-7 sm:grid-cols-2">
-        {
-          kept.map(([t, d]) => (
-            <li class="flex gap-3">
-              <svg viewBox="0 0 24 24" class="mt-0.5 size-6 shrink-0 text-pen" fill="none" aria-hidden="true">
-                <path d="M4 12.5l5 5L20 5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span>
-                <span class="block text-[18px] font-semibold">{t}</span>
-                <span class="mt-0.5 block text-[15px] leading-relaxed text-muted">{d}</span>
-              </span>
-            </li>
-          ))
-        }
-      </ul>
-      <details class="reveal group mt-12 max-w-4xl">
-        <summary class="inline-flex cursor-pointer list-none items-center gap-2 rounded-full bg-white py-2.5 pr-4 pl-5 text-[15px] font-semibold shadow-[0_0_0_1px_var(--color-line),0_1px_2px_rgba(30,32,60,0.05)] transition-shadow select-none hover:shadow-[0_0_0_1px_#d3d6dc,0_10px_22px_-12px_rgba(30,32,60,0.4)] [&::-webkit-details-marker]:hidden">
-          <span class="group-open:hidden">And {more.length} more</span>
-          <span class="hidden group-open:inline">Fewer</span>
-          <svg viewBox="0 0 24 24" class="size-4 text-muted transition-transform duration-300 group-open:rotate-180" fill="none" aria-hidden="true">
-            <path d="M6 9.5l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </summary>
-        <ul class="flex flex-wrap gap-2.5 pt-6 pb-3" aria-label="More in Bay">
+    <!-- The thesis, inking in word by word as it passes. -->
+    <section id="features" class="scroll-mt-24 py-32 sm:py-48" aria-label="Why Bay">
+      <div class="bay-container">
+        <p data-ink-words data-progress="view" class="manifesto mx-auto max-w-[24ch] text-center text-ink">
           {
-            more.map((m, i) => (
-              <li class="chip" style={`--i: ${i}`}>
-                <svg viewBox="0 0 24 24" class="size-4 shrink-0 text-pen" fill="none" aria-hidden="true">
-                  <path d="M4.5 12.5l4.5 4.5L19.5 6.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                {m}
+            manifesto.split(" ").map((w) => (
+              <>
+                <span data-w>{w}</span>{" "}
+              </>
+            ))
+          }
+        </p>
+      </div>
+    </section>
+
+    <SpaceSwitcher />
+    <ProductTour />
+    <SpeedExplorer />
+    <CliPlayground />
+
+    <!-- [05] Privacy, and where links go: two cards side by side. -->
+    <section id="privacy" class="scroll-mt-16 pt-28 pb-12 sm:pt-40" aria-label="Privacy and links">
+      <div class="bay-container">
+        <div class="text-center" data-reveal>
+          <IndexPill number="05" label="Privacy & links" />
+        </div>
+
+        <div class="mt-12 grid gap-4 lg:grid-cols-2 lg:gap-5">
+          <article class="card" data-reveal>
+            <div class="card__text">
+              <h2 class="display-m text-ink"><Rise text="Ads stop before they load." /></h2>
+              <p data-fade class="mt-5 max-w-[44ch] text-[16.5px] leading-[1.6] text-muted text-pretty">
+                Bay blocks ads and trackers from the very first page. Click the address to see what it caught, and let a
+                site you trust through with one switch. Camera, microphone and location are asked for site by site, and
+                remembered the way you answered.
+              </p>
+            </div>
+            <figure data-fade style="--d:120ms" class="card__shot card__shot--window">
+              <Image
+                src={privacyShot}
+                alt="Bay's site panel open over NASA's Astronomy Picture of the Day, with Block Ads and Trackers switched on"
+                widths={[640, 960, 1440]}
+                sizes="(min-width: 1024px) 640px, 92vw"
+                class="block h-auto w-full"
+                loading="lazy"
+                decoding="async"
+              />
+            </figure>
+          </article>
+
+          <article id="links" class="card card--sky scroll-mt-24" data-reveal>
+            <div class="card__text">
+              <h2 class="display-m text-ink"><Rise text="Links know where to go." /></h2>
+              <p data-fade class="mt-5 max-w-[44ch] text-[16.5px] leading-[1.6] text-muted text-pretty">
+                Click a link in Slack or Mail and Bay checks your rules first: Linear goes to work, the trip page goes to
+                Lisbon. Everything else opens in Little Bay, a small window that stays out of your tabs and puts itself
+                away once you leave it alone. It’s Air Traffic Control, if you’re coming from Arc.
+              </p>
+            </div>
+            <figure data-fade style="--d:120ms" class="card__shot card__shot--little">
+              <Image
+                src={littleBayShot}
+                alt="A Little Bay window holding a restaurant's booking page, opened from a link in Slack, with Bay's lavender Studio colours around it"
+                widths={[640, 960, 1440]}
+                sizes="(min-width: 1024px) 560px, 88vw"
+                class="block h-auto w-full"
+                loading="lazy"
+                decoding="async"
+              />
+            </figure>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- [06] The little things: a calm grid of names and single lines, then the rest as one quiet sentence. -->
+    <section id="inside" class="scroll-mt-16 py-28 sm:py-40" aria-labelledby="inside-title">
+      <div class="bay-container">
+        <div class="text-center" data-reveal>
+          <IndexPill number="06" label="Everything else" />
+          <h2 id="inside-title" class="display-l mt-7 text-ink"><Rise text="And the little things." /></h2>
+        </div>
+
+        <ul class="little-grid mx-auto mt-14 max-w-[1120px] sm:mt-20" data-reveal>
+          {
+            little.map((l, i) => (
+              <li data-fade style={`--d:${(i % 3) * 80 + Math.floor(i / 3) * 40}ms`} class="little">
+                <h3 class="little__name">{l.name}</h3>
+                <p class="little__desc">{l.desc}</p>
               </li>
             ))
           }
         </ul>
-      </details>
+
+        <p class="mx-auto mt-16 max-w-[760px] text-center text-[15.5px] leading-[1.9] text-faint text-balance" data-reveal>
+          <span data-fade class="block">
+            <span class="text-muted">And</span>{" "}
+            {
+              more.map((m, i) => (
+                <>
+                  <span class="whitespace-nowrap">{m}</span>
+                  {i < more.length - 1 ? <span aria-hidden="true" class="px-1.5 text-hairline-strong">·</span> : "."}{" "}
+                </>
+              ))
+            }
+          </span>
+        </p>
+      </div>
     </section>
 
-    <!-- Spaces -->
-    <Feature id="spaces" eyebrow="Spaces" title={`One window. <span class="marker">Every</span> part of your life.`}>
-      <p>
-        Give each space its own icon, theme and profile, so work stays signed in to work and home stays home. Their
-        icons sit at the foot of the sidebar: click one, or swipe two fingers across the sidebar to move between them.
-      </p>
-      <p>Right-click a space for its theme. Press + and there’s a new one. Favorites and pinned tabs follow you into every window.</p>
-      <Fragment slot="visual">
-        <div class="grid grid-cols-3 items-center gap-3 sm:gap-5">
+    <!-- [07] Questions, as cards. -->
+    <section id="faq" class="scroll-mt-16 pb-28 sm:pb-40" aria-labelledby="faq-title">
+      <div class="bay-container">
+        <div class="text-center" data-reveal>
+          <IndexPill number="07" label="Questions" />
+          <h2 id="faq-title" class="display-l mt-7 text-ink"><Rise text="Good questions." /></h2>
+        </div>
+
+        <div class="mx-auto mt-14 grid max-w-[820px] gap-2.5" data-reveal>
           {
-            spaceShots.map((shot) => (
-              <Image
-                src={shot.src}
-                alt={shot.alt}
-                widths={[228, 456]}
-                sizes="(min-width: 1024px) 205px, 30vw"
-                class:list={["h-auto w-full rounded-xl [filter:drop-shadow(0_20px_24px_rgba(30,32,60,0.28))]", shot.raised && "-translate-y-5"]}
-                loading="lazy"
-                decoding="async"
-              />
+            faqs.map((f, i) => (
+              <details name="faq" class="disclose faq" data-fade style={`--d:${i * 40}ms`}>
+                <summary class="flex items-center gap-4 px-5 py-5 sm:px-6">
+                  <span class="plus text-ink" aria-hidden="true"></span>
+                  <span class="text-[17px] leading-[1.35] font-semibold tracking-[-0.02em] text-ink sm:text-[18px]">{f.q}</span>
+                </summary>
+                <p class="max-w-[62ch] pr-6 pb-6 pl-[4.25rem] text-[16px] leading-[1.65] text-muted text-pretty sm:pl-[4.5rem]">{f.a}</p>
+              </details>
             ))
           }
         </div>
-      </Fragment>
-    </Feature>
-
-    <!-- Pinned tabs and folders -->
-    <Feature id="folders" eyebrow="Pinned tabs & folders" title={`Tabs that <span class="marker" style="--marker: var(--color-note-green)">stay put</span>.`} flip>
-      <p>
-        Favorites sit on top as tiles. Pinned tabs and folders live under them and never close, so the trip, the
-        launch and the side project are always one click away.
-      </p>
-      <p>Folders open right where they are. The tab you’re in stays out when you fold one away.</p>
-      <Fragment slot="visual">
-        <Shot
-          src={foldersShot}
-          alt="Bay with pinned folders in the sidebar: Launch and Research open, a Reading folder inside Research, Side project folded away"
-          note="folders open in place"
-          noteClass="-bottom-12 left-2 rotate-[-2deg]"
-        />
-      </Fragment>
-    </Feature>
-
-    <!-- Peek and Split View -->
-    <section class="mx-auto max-w-6xl px-5 py-16 sm:py-24" aria-labelledby="two-pages">
-      <p class="eyebrow text-center">Peek &amp; Split View</p>
-      <h2 id="two-pages" class="mt-2 text-center text-[34px] leading-[1.05] font-bold tracking-[-0.03em] sm:text-[44px]">
-        Look at two things <span class="marker" style="--marker: var(--color-note-blue)">at once</span>.
-      </h2>
-      <div class="mt-16 grid gap-x-6 gap-y-16 lg:grid-cols-2">
-        <article>
-          <Shot
-            src={peekShot}
-            alt="A Wikipedia link open in Peek over the Golden Gate Bridge article, with buttons to close it, keep it or open it beside the page"
-            note="any link, over the page"
-            noteClass="-top-11 left-[30%] rotate-[-3deg]"
-            sizes="(min-width: 1024px) 540px, calc(100vw - 40px)"
-          />
-          <div class="px-3 pt-5">
-            <h3 class="text-[19px] font-bold">Peek at any link</h3>
-            <p class="mt-1.5 text-[15px] leading-relaxed text-muted">
-              It opens over the page you’re on. Close it and you’re right where you were, or keep it as a tab, or put
-              it beside the page.
-            </p>
-          </div>
-        </article>
-        <article>
-          <Shot
-            src={splitShot}
-            alt="Split View: Wikipedia's Lisbon and Alfama articles side by side, sharing one row of the sidebar"
-            note="one tab, two pages"
-            noteClass="-top-11 left-2 rotate-[-2deg]"
-            sizes="(min-width: 1024px) 540px, calc(100vw - 40px)"
-          />
-          <div class="px-3 pt-5">
-            <h3 class="text-[19px] font-bold">Any two, side by side</h3>
-            <p class="mt-1.5 text-[15px] leading-relaxed text-muted">
-              Split View puts two tabs in one row of the sidebar. Click either half to work in it, or pull them apart
-              when you’re done.
-            </p>
-          </div>
-        </article>
       </div>
     </section>
 
-    <!-- Tidy -->
-    <Feature id="tidy" eyebrow="Old tabs put away" title={`Yesterday’s tabs, <span class="marker" style="--marker: var(--color-note-pink)">gone</span>. Not lost.`}>
-      <p>
-        Bay clears out tabs you haven’t looked at, and you pick when, for each space: twelve hours for work, a week for
-        home.
-      </p>
-      <p>Pinned and playing tabs stay. Everything put away is one search away, under Recently Cleaned.</p>
-      <Fragment slot="visual">
-        <Shot
-          src={cleanUpShot}
-          alt="Bay's Settings for a Work space, set to clean up tabs not used in 12 hours"
-          note="a time for each space"
-          noteClass="-bottom-12 left-0 rotate-[2deg] sm:-left-4"
-          sizes="(min-width: 1024px) 520px, calc(100vw - 40px)"
-          class="mx-auto max-w-[520px]"
-        />
-      </Fragment>
-    </Feature>
-
-    <!-- Extras -->
-    <section id="more" class="mx-auto max-w-6xl scroll-mt-24 px-5 pt-16 sm:pt-24" aria-labelledby="more-title">
-      <p class="eyebrow">Extras</p>
-      <h2 id="more-title" class="mt-2 max-w-2xl text-[40px] leading-[1.02] font-bold tracking-[-0.04em] text-balance sm:text-[56px]">
-        Then we <span class="marker">kept going</span>.
-      </h2>
-      <ul class="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {
-          extras.map(([t, d]) => (
-            <li class="card p-5">
-              <span class="block text-[16px] font-semibold">{t}</span>
-              <span class="mt-1.5 block text-[14px] leading-relaxed text-muted">{d}</span>
-            </li>
-          ))
-        }
-      </ul>
-    </section>
-
-    <!-- Privacy -->
-    <Feature id="privacy" eyebrow="Privacy" title={`Ads stop <span class="marker">before</span> they load.`}>
-      <p>
-        Bay’s content blocker stops ads and trackers from a profile’s very first page. Click the address to see what it
-        caught, and one switch lets a site you trust through.
-      </p>
-      <p>Camera, microphone, location and notifications are asked for per site, and remembered the way you answered.</p>
-      <Fragment slot="visual">
-        <Shot
-          src={privacyShot}
-          alt="Bay's site panel open over a recipe page, with Block Ads and Trackers on and 29 blocked"
-          note="click the address, flip the switch"
-          noteClass="-top-11 left-2 rotate-[-3deg]"
-        />
-      </Fragment>
-    </Feature>
-
-    <!-- Command bar -->
-    <Feature eyebrow="Command bar" title={`<span class="marker" style="--marker: var(--color-note-blue)">⌘T</span>, type, go.`} flip>
-      <p>
-        One bar for addresses, searches, open tabs and the ones put away. Start typing a tab you already have open and
-        Bay takes you to it instead of opening another.
-      </p>
-      <p>Return switches to it. ⌘K shows everything else you can do with what’s selected.</p>
-      <Fragment slot="visual">
-        <Shot
-          src={commandShot}
-          alt="Bay's command bar with golden gate br typed: the open Golden Gate Bridge tab comes first, as Switch to Tab, above search suggestions"
-          note="type a tab’s name, or anything"
-          noteClass="-top-11 right-2 rotate-[2deg]"
-        />
-      </Fragment>
-    </Feature>
-
-    <!-- Import -->
-    <Feature id="import" eyebrow="Moving in" title={`Bring it all <span class="marker">with you</span>.`} flip>
-      <p>
-        Bookmarks, history and passwords come over from Chrome, Safari, Firefox, Arc and Dia. Coming from Arc? Your
-        spaces, pinned tabs and folders land right where you left them.
-      </p>
-      <p><a href="/switch-from-arc/" class="font-semibold text-ink underline decoration-note-yellow decoration-[3px] underline-offset-4">Switching from Arc, step by step ›</a></p>
-      <Fragment slot="visual">
-        <Shot
-          src={importShot}
-          alt="Bay's Import from Another Browser window listing Chrome, Arc, Dia, Safari, Firefox and Brave, with their profiles and spaces"
-          note="every browser on your Mac"
-          noteClass="-top-11 right-2 rotate-[2deg]"
-          sizes="(min-width: 1024px) 480px, calc(100vw - 40px)"
-          class="mx-auto max-w-[480px]"
-        />
-      </Fragment>
-    </Feature>
-
-    <!-- Note to self -->
-    <div class="px-5 py-12">
-      <Sticky tilt={-2} class="mx-auto max-w-md px-9 py-9">
-        <p class="text-[34px] leading-[1.05] sm:text-[38px]">“Forty tabs open. Somehow, calm.”</p>
-        <p class="mt-4 font-sans text-[13px] text-ink/70">— a note to self, finally true</p>
-      </Sticky>
-    </div>
-
-    <!-- FAQ -->
-    <section id="faq" class="mx-auto max-w-3xl scroll-mt-24 px-5 py-16 sm:py-24" aria-labelledby="faq-title">
-      <h2 id="faq-title" class="text-center text-[34px] leading-[1.05] font-bold tracking-[-0.03em] sm:text-[44px]">
-        Questions, answered.
-      </h2>
-      <div class="mt-10 space-y-3">
-        {
-          faqs.map((f, i) => (
-            <details class="reveal faq card group px-6 py-1" open={i === 0}>
-              <summary class="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[17px] font-semibold [&::-webkit-details-marker]:hidden">
-                {f.q}
-                <span class="grid size-7 shrink-0 place-items-center rounded-full bg-paper text-muted transition duration-300 ease-out group-open:rotate-45 group-hover:bg-line" aria-hidden="true">
-                  +
-                </span>
-              </summary>
-              <p class="pb-5 text-[15px] leading-relaxed text-muted">{f.a}</p>
-            </details>
-          ))
-        }
+    <!-- Finale: the sun on the horizon behind the last line. -->
+    <section id="download" data-progress="enter" class="finale relative overflow-x-clip pt-[clamp(150px,22vw,320px)] pb-28 sm:pb-40">
+      <div class="bay-container relative text-center" data-reveal>
+        <h2 class="finale__title display-xl text-ink">
+          <span class="finale__sky" aria-hidden="true">
+            <span class="finale__sun"><Sun id="finale-sun" class="block h-auto w-full" /></span>
+          </span>
+          <span class="finale__horizon" aria-hidden="true"></span>
+          <Rise text="Download Bay." />
+        </h2>
+        <div class="mx-auto mt-6 w-[min(40%,260px)]">
+          <Bars id="finale-bars" />
+        </div>
+        <p data-fade class="mx-auto mt-10 max-w-[44ch] text-[17px] leading-[1.6] text-muted text-pretty">
+          For Macs with Apple silicon on {site.requirement}, and for x86_64 Linux. Bring your tabs. Bay will find them a
+          place.
+        </p>
+        <div data-fade style="--d:80ms" class="mt-9 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={site.downloadUrl}
+            {...downloadLink}
+            data-download-location="closing"
+            data-os-download
+            class="btn-sun btn-sun--lg"
+          >
+            <RollText text="Download for Mac" os />
+          </a>
+          <a href="/downloads/" class="btn-line !min-h-[58px] !rounded-[14px] !px-6"><RollText text="All downloads" /></a>
+        </div>
+        <p data-fade style="--d:140ms" class="mt-6 text-[14px] text-muted">
+          Like trying things first?{" "}
+          <a href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="closing-nightly" class="link text-ink">Get Nightly</a>.
+          It updates itself and may have bugs.
+        </p>
       </div>
-    </section>
-
-    <!-- Closing -->
-    <section id="download" class="mx-auto max-w-6xl px-5 pt-10 pb-24 text-center">
-      <img src={appIcon} alt="Bay app icon" width="112" height="112" class="mx-auto size-28" loading="lazy" />
-      <h2 class="mt-6 text-[40px] leading-[1.02] font-bold tracking-[-0.04em] text-balance sm:text-[56px]">
-        Your spaces have a new <span class="marker">home</span>.
-      </h2>
-      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <a href={site.downloadUrl} {...downloadLink} data-download-location="closing" class="btn px-7 py-3.5 text-[16px]">Download for Mac</a>
-        <a href={site.nightlyDownloadUrl} {...downloadLink} data-download-location="closing-nightly" class="btn-ghost px-7 py-3.5 text-[16px]">Download Nightly</a>
-      </div>
-      <p class="mt-4 text-[13px] text-muted">For {site.requirement}. Bring your tabs; we’ll unpack them.</p>
-      <p class="mt-2 text-[13px] text-muted">Nightly builds update automatically as new builds arrive.</p>
     </section>
   </main>
-
-  <Footer />
 </Layout>
+
+<style>
+  .manifesto {
+    font-size: clamp(28px, 3.7vw, 50px);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+
+  .manifesto [data-w] {
+    color: var(--color-ink);
+    transition: color 400ms ease;
+  }
+
+  :global(html.motion) .manifesto [data-w]:not([data-lit]) {
+    color: color-mix(in oklab, var(--color-faint) 45%, var(--color-paper));
+  }
+
+  /* Cards: a soft block of paper with its words on top and a real screen bleeding off the bottom edge. */
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: clamp(20px, 2vw, 28px);
+    background: var(--color-paper-sunk);
+  }
+
+  /* A pale morning sky, the colour of the Links icon in Settings. */
+  .card--sky {
+    background:
+      radial-gradient(120% 80% at 100% 100%, rgb(186 214 246 / 0.75), transparent 60%),
+      radial-gradient(90% 70% at 0% 0%, rgb(226 220 250 / 0.8), transparent 70%),
+      #ecebf3;
+  }
+
+  .card__text {
+    padding: clamp(28px, 3.6vw, 48px) clamp(24px, 3.6vw, 48px) 0;
+  }
+
+  .card__shot {
+    margin-top: auto;
+    padding: clamp(32px, 4vw, 52px) clamp(24px, 3.6vw, 48px) 0;
+  }
+
+  .card__shot > :global(img) {
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 30px 60px -30px rgb(30 20 10 / 0.35);
+  }
+
+  /* The window bleeds off the right edge too, so the panel it shows stays large. */
+  .card__shot--window {
+    max-height: 420px;
+    overflow: hidden;
+    padding-right: 0;
+  }
+
+  .card__shot--window > :global(img) {
+    width: 190%;
+    max-width: none;
+    border-radius: 14px 0 0 0;
+  }
+
+  /* The whole Little Bay window, small, sinking into the card's bottom edge. */
+  .card__shot--little {
+    max-height: 420px;
+    overflow: hidden;
+  }
+
+  .card__shot--little > :global(img) {
+    border-radius: 0;
+    box-shadow: none;
+    filter: drop-shadow(0 30px 40px rgb(60 40 110 / 0.22));
+  }
+
+  /* Three quiet columns of a name and one line; a cell warms a little under the pointer. */
+  .little-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Two columns leave the ninth alone; let it take the whole row. */
+  .little:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  @media (min-width: 1024px) {
+    .little-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .little:last-child:nth-child(odd) {
+      grid-column: auto;
+    }
+  }
+
+  .little {
+    padding: clamp(22px, 3vw, 44px) clamp(14px, 2.4vw, 36px);
+    text-align: center;
+    border-radius: 22px;
+    transition: background-color 400ms ease;
+  }
+
+  @media (hover: hover) {
+    .little:hover {
+      background-color: color-mix(in oklab, var(--color-paper-sunk) 80%, transparent);
+    }
+  }
+
+  .little__name {
+    font-size: clamp(18px, 2vw, 27px);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+    color: var(--color-ink);
+    text-wrap: balance;
+  }
+
+  .little__desc {
+    margin: 10px auto 0;
+    max-width: 30ch;
+    font-size: clamp(14px, 1.2vw, 16px);
+    line-height: 1.55;
+    color: var(--color-faint);
+    text-wrap: pretty;
+  }
+
+  .faq {
+    border-radius: 18px;
+    background: var(--color-paper-sunk);
+    transition: background-color 250ms ease;
+  }
+
+  .faq:hover,
+  .faq[open] {
+    background: color-mix(in oklab, var(--color-paper-sunk) 70%, var(--color-hairline-strong));
+  }
+
+  .faq[open] {
+    background: var(--color-paper-raised);
+    box-shadow: 0 0 0 1px var(--color-hairline);
+  }
+
+  .faq .plus {
+    border-color: var(--color-hairline-strong);
+    background: var(--color-paper-raised);
+  }
+
+  /* The finale's sun sits on a horizon at the headline's foot and rises as the section arrives. */
+  .finale__title {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .finale__sky {
+    position: absolute;
+    left: 50%;
+    bottom: 0.1em;
+    width: min(4.4em, 90vw);
+    aspect-ratio: 2;
+    transform: translateX(-50%);
+    overflow: clip;
+    z-index: -1;
+  }
+
+  .finale__sun {
+    position: absolute;
+    inset: 0;
+    transform: translateY(calc((1 - var(--p, 1)) * 90%));
+  }
+
+  .finale__horizon {
+    position: absolute;
+    left: 50%;
+    bottom: 0.1em;
+    width: 100vw;
+    height: 1px;
+    transform: translateX(-50%);
+    background: var(--color-hairline-strong);
+    z-index: -1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .finale__sun {
+      transform: none;
+    }
+  }
+</style>

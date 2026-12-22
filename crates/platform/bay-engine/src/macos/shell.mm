@@ -702,11 +702,13 @@ static void CleanupWindowLights(NSWindow *window) {
   }
 }
 
+static constexpr NSWindowButton kTrafficLights[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+
 // Faded out, they're hidden too: a button at no opacity still takes the clicks meant for the page under it.
 static void FadeTrafficLights(NSWindow *window, BOOL hidden, BOOL animated) {
   NSMutableArray<NSButton *> *buttons = [NSMutableArray array];
-  for (NSNumber *type in @[ @(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton) ]) {
-    NSButton *button = [window standardWindowButton:(NSWindowButton)type.integerValue];
+  for (NSWindowButton type : kTrafficLights) {
+    NSButton *button = [window standardWindowButton:type];
     if (button) [buttons addObject:button];
   }
   BOOL hide = hidden && !(window.styleMask & NSWindowStyleMaskFullScreen);
@@ -729,14 +731,26 @@ static void FadeTrafficLights(NSWindow *window, BOOL hidden, BOOL animated) {
       completionHandler:finish];
 }
 
+// The sidebar already animates its own position and opacity. Only the hover strip has an AppKit fade.
+static void SetSidebarLights(NSWindow *window, CGFloat opacity) {
+  if (window.styleMask & NSWindowStyleMaskFullScreen) opacity = 1;
+  for (NSWindowButton type : kTrafficLights) {
+    NSButton *button = [window standardWindowButton:type];
+    button.alphaValue = opacity;
+    button.hidden = opacity == 0;
+  }
+}
+
 // mode: 0 shown, 1 hover, 2 hidden. `rgba`: the hover strip's colour.
-extern "C" void bay_shell_window_set_lights_mode(void *pointer, int mode, double r, double g, double b, double a) {
+extern "C" void bay_shell_window_set_lights_mode(void *pointer, int mode, double r, double g, double b, double a,
+                                                double opacity) {
   NSWindow *window = Object<NSWindow>(pointer);
   NSColor *color = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
   NSNumber *before = objc_getAssociatedObject(window, &kLightsModeKey);
   BayLightsStrip *strip = objc_getAssociatedObject(window, &kLightsStripKey);
   if (before && before.intValue == mode) {
-    [strip setColor:color];
+    if (mode == 1) [strip setColor:color];
+    else SetSidebarLights(window, opacity);
     return;
   }
   objc_setAssociatedObject(window, &kLightsModeKey, @(mode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -764,7 +778,7 @@ extern "C" void bay_shell_window_set_lights_mode(void *pointer, int mode, double
     objc_setAssociatedObject(window, &kLightsObserversKey, observers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   NSView *content = window.contentView;
-  if (mode != 1 || !content) return FadeTrafficLights(window, mode == 2, YES);
+  if (mode != 1 || !content) return SetSidebarLights(window, opacity);
   strip = [[BayLightsStrip alloc] initInView:content];
   [strip setColor:color];
   __weak NSWindow *weakWindow = window;
@@ -1001,6 +1015,9 @@ extern "C" void bay_shell_window_simulate_mouse(void *pointer, const char *steps
           CGEventSetIntegerValueField(wheel, kCGScrollWheelEventIsContinuous, 1);
           CGEventSetIntegerValueField(wheel, kCGScrollWheelEventScrollPhase, phase.longLongValue);
         }
+        // Synthetic wheel events can have a zero timestamp. Use the same uptime clock
+        // as NSEvent so the dev harness measures event-to-presentation latency.
+        CGEventSetTimestamp(wheel, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         CGEventSetLocation(wheel, CGPointMake(screen.x, top - screen.y));
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
         CGEventSetIntegerValueField(wheel, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);

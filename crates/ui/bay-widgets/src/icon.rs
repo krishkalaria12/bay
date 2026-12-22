@@ -1,13 +1,13 @@
 //! `Icon`: a symbol by the name the app uses today (SF Symbols' names; decision D16). On macOS the system draws it, at
-//! the size, weight and colour asked, cached as an image; Windows and Linux rasterize the bundled Lucide vectors.
+//! the requested size and weight, cached as an alpha mask; Windows and Linux rasterize the bundled Lucide vectors.
 //! Unmapped saved names use Lucide's warning icon without changing the identifier.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
-    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, img, px,
+    App, IntoElement, ParentElement, RenderImage, RenderOnce, Rgba, Styled, Window, div, px,
 };
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -108,23 +108,59 @@ pub fn draw_symbol(
     lucide::draw(name, points, weight, pixel_scale, color)
 }
 
-type StyleKey = (u32, u16, [u8; 4]);
+type StyleKey = (u32, u16);
 type StyleImages = HashMap<StyleKey, Option<Arc<RenderImage>>>;
+type PrewarmKey = (String, u32, u16);
 
 thread_local! {
     static IMAGES: RefCell<HashMap<String, StyleImages>> = RefCell::new(HashMap::new());
 }
 
+static PREWARMED: OnceLock<Mutex<HashMap<PrewarmKey, Option<SymbolPixels>>>> = OnceLock::new();
+
+fn prewarmed() -> &'static Mutex<HashMap<PrewarmKey, Option<SymbolPixels>>> {
+    PREWARMED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn style_key(points: f32, weight: u16) -> StyleKey {
+    ((points * 100.0) as u32, weight)
+}
+
+fn pixels_to_render_image(pixels: SymbolPixels) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec::smallvec![
+        image::Frame::new(buffer)
+    ])))
+}
+
+/// Rasterizes common symbols off the main thread so the first layout that uses them doesn't
+/// block on CoreUI's SF Symbols catalog or variable-font loading.
+pub fn prewarm_symbols(symbols: &[(&str, f32, u16)]) {
+    let cache = prewarmed();
+    for &(name, points, weight) in symbols {
+        let (points_key, weight_key) = style_key(points, weight);
+        let key = (name.to_owned(), points_key, weight_key);
+        let present = cache
+            .lock()
+            .map(|map| map.contains_key(&key))
+            .unwrap_or(false);
+        if present {
+            continue;
+        }
+        let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]);
+        if let Ok(mut map) = cache.lock() {
+            map.entry(key).or_insert(drawn);
+        }
+    }
+}
+
 /// Symbols are drawn at twice their size and shown at it, sharp on a Retina display.
 const PIXEL_SCALE: f32 = 2.0;
 
-fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<RenderImage>> {
-    let rgba = [color.r, color.g, color.b, color.a];
-    let style_key: StyleKey = (
-        (points * 100.0) as u32,
-        weight,
-        rgba.map(|c| (c * 255.0).round() as u8),
-    );
+// Tint at paint time. A Space transition may use a different colour on every
+// frame, but the symbol coverage only depends on size and weight.
+fn image(name: &str, points: f32, weight: u16) -> Option<Arc<RenderImage>> {
+    let style_key = style_key(points, weight);
     if let Some(cached) = IMAGES.with(|c| {
         c.borrow()
             .get(name)
@@ -133,12 +169,18 @@ fn image(name: &str, points: f32, weight: u16, color: Rgba) -> Option<Arc<Render
     }) {
         return cached;
     }
-    let drawn = draw_symbol(name, points, weight, PIXEL_SCALE, rgba).and_then(|p| {
-        let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
-        Some(Arc::new(RenderImage::new(smallvec::smallvec![
-            image::Frame::new(buffer)
-        ])))
+    let prewarmed_pixels = PREWARMED.get().and_then(|cache| {
+        cache
+            .lock()
+            .ok()?
+            .remove(&(name.to_owned(), style_key.0, style_key.1))
     });
+    let drawn = match prewarmed_pixels {
+        Some(pixels) => pixels.and_then(pixels_to_render_image),
+        None => {
+            draw_symbol(name, points, weight, PIXEL_SCALE, [1.; 4]).and_then(pixels_to_render_image)
+        }
+    };
     IMAGES.with(|c| {
         c.borrow_mut()
             .entry(name.to_owned())
@@ -246,53 +288,76 @@ impl RenderOnce for Icon {
             .flex()
             .items_center()
             .justify_center();
-        let raster_color = if self.spinning || self.rotation != 0. {
-            gpui::white().into()
-        } else {
-            self.color
-        };
-        match image(self.name.as_str(), self.size, self.weight, raster_color) {
+        match image(self.name.as_str(), self.size, self.weight) {
             Some(symbol) => {
                 // Shown at its size in points: the bitmap holds PIXEL_SCALE pixels to a point. A symbol's image is
                 // usually larger than its point size; it stays whole, centred on the frame (SymbolView's scaleNone).
                 let pixels = symbol.size(0);
                 let width = px(pixels.width.0 as f32 / PIXEL_SCALE);
                 let height = px(pixels.height.0 as f32 / PIXEL_SCALE);
-                if self.spinning || self.rotation != 0. {
-                    let pose = gpui::Transformation::rotate(gpui::radians(self.rotation));
-                    let animation = if self.spinning {
-                        gpui::TimedTransformation::rotation(self.spin_duration, pose)
-                    } else {
-                        gpui::TimedTransformation::new(std::time::Duration::ZERO)
-                            .from(pose)
-                            .to(pose)
-                    };
-                    let tint = self.color.into();
-                    frame.child(
-                        gpui::canvas(
-                            |bounds, _, _| bounds,
-                            move |_, bounds, window, cx| {
+                let tint = self.color.into();
+                frame.child(
+                    gpui::canvas(
+                        |bounds, _, _| bounds,
+                        move |_, bounds, window, cx| {
+                            if self.spinning || self.rotation != 0. {
+                                let pose =
+                                    gpui::Transformation::rotate(gpui::radians(self.rotation));
+                                let animation = if self.spinning {
+                                    gpui::TimedTransformation::rotation(self.spin_duration, pose)
+                                } else {
+                                    gpui::TimedTransformation::new(std::time::Duration::ZERO)
+                                        .from(pose)
+                                        .to(pose)
+                                };
                                 let _ = window.paint_animated_image_mask(
-                                    bounds,
-                                    symbol.clone(),
-                                    0,
-                                    animation,
-                                    tint,
-                                    cx,
+                                    bounds, symbol, 0, animation, tint, cx,
                                 );
-                            },
-                        )
-                        .flex_none()
-                        .w(width)
-                        .h(height),
+                            } else {
+                                let _ = window.paint_image_mask(
+                                    bounds,
+                                    symbol,
+                                    0,
+                                    Default::default(),
+                                    tint,
+                                );
+                            }
+                        },
                     )
-                } else {
-                    // At its own size even when it's wider or taller than the frame: shrunk to the frame, a
-                    // symbol drew at about four fifths of its point size.
-                    frame.child(img(symbol).flex_none().w(width).h(height))
-                }
+                    .flex_none()
+                    .w(width)
+                    .h(height),
+                )
             }
             None => frame,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prewarm_symbols_promotes_prewarmed_pixels_into_ui_cache() {
+        let key = ("bay.test.prewarm.symbol".to_owned(), 1400, 400);
+        let sentinel = SymbolPixels {
+            width: 2,
+            height: 2,
+            bgra: vec![255; 16],
+        };
+        prewarmed()
+            .lock()
+            .unwrap()
+            .insert(key.clone(), Some(sentinel));
+
+        let promoted = image("bay.test.prewarm.symbol", 14.0, 400).expect("promoted image");
+        assert_eq!(promoted.size(0).width.0, 2);
+        assert_eq!(promoted.size(0).height.0, 2);
+        assert!(!prewarmed().lock().unwrap().contains_key(&key));
+
+        // Second lookup hits the thread-local UI cache.
+        let cached = image("bay.test.prewarm.symbol", 14.0, 400).expect("cached image");
+        assert!(Arc::ptr_eq(&promoted, &cached));
     }
 }
