@@ -10,11 +10,14 @@ use gpui::{
 
 use crate::{Icon, color};
 
-/// A visible keyboard focus outline for page controls outside native Settings forms.
+/// The outline a control wears while the keyboard is on it, in the window that has the keyboard.
 pub fn focus_ring(
     dark: bool,
 ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
     move |bounds, window, _| {
+        if !window.is_window_active() {
+            return;
+        }
         let mut ring = gpui::outline(
             bounds.dilate(gpui::px(3.)),
             gpui::rgba(if dark { 0x8ab4ffff } else { 0x005fccff }),

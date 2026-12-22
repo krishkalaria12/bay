@@ -293,7 +293,6 @@ impl SettingsWindow {
             if name == "settings.blockerChanged" {
                 let _ = to.unbounded_send(true);
             } else if name == "settings.colorsChanged" {
-                focus_ring::invalidate();
                 let _ = to.unbounded_send(false);
             }
         });
