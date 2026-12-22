@@ -24,11 +24,13 @@ mod button;
 mod choice;
 mod field;
 mod mark;
+mod row;
 
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, style_field};
 pub use mark::{Spinner, key_hint, letter_tile};
+pub use row::{MenuRow, Row, group, section_header};
 
 use bay_theme::design::{Depth, Roles, TextRole};
 use gpui::{App, BoxShadow, Div, FontWeight, SharedString, Styled, Window, div, px};
