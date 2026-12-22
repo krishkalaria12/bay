@@ -108,13 +108,14 @@ pub fn icon_button(
     size: f32,
     boxed: f32,
     radius: f32,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
+    let tooltip = tooltip.into();
     let (hover, pressed) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
     div()
         .id(id.into())
-        .tooltip(crate::tooltip(tooltip))
+        .tooltip(crate::tooltip(tooltip.clone()))
         .flex_none()
         .size(px(boxed))
         .flex()

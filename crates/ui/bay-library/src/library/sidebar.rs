@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use bay_platform::files::FileAction;
 use bay_platform::files::file_action;
-use bay_runtime::downloads::{download_status, is_finished, matching};
+use bay_runtime::downloads::{clear_label, download_status, is_finished, matches, matching};
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::lists::{
     LIBRARY_RAIL, SPACE_COLUMN, SPACE_COLUMN_GAP, SPACES_PAD, file_kind, library_width,
@@ -218,6 +218,7 @@ impl Render for LibrarySidebar {
             self.follow(section, cx);
         }
         let section = self.section;
+        let query = self.search.read(cx).text().to_owned();
         let (right, address_in_sidebar, clearable) = {
             let b = self.host.store(cx);
             (
@@ -225,7 +226,8 @@ impl Render for LibrarySidebar {
                 b.settings.str("addressBar") == Some("sidebar"),
                 b.downloads_in(&self.window_id)
                     .iter()
-                    .any(|d| d.state != "downloading"),
+                    .filter(|d| d.state != "downloading" && matches(d, &query))
+                    .count(),
             )
         };
         let lights_here = !right || address_in_sidebar;
@@ -362,17 +364,14 @@ impl Render for LibrarySidebar {
                     "xmark.circle",
                     13.,
                     28.,
-                    "Clear All",
+                    clear_label(&query, clearable),
                     &theme,
                 )
-                .when(!clearable, |d| d.opacity(0.5))
+                .when(clearable == 0, |d| d.opacity(0.5))
                 .on_click({
-                    let (host, w) = (self.host.clone(), self.window_id.clone());
-                    move |_, _, cx| {
-                        if clearable {
-                            host.edit(cx, |b| b.clear_downloads(Some(&w)));
-                        }
-                    }
+                    let (host, w, query) =
+                        (self.host.clone(), self.window_id.clone(), query.clone());
+                    move |_, _, cx| bay_pages::downloads::clear(&host, &w, &query, cx)
                 })
                 .into_any_element(),
             ),
@@ -390,7 +389,6 @@ impl Render for LibrarySidebar {
                 self.search.clone().into_any_element(),
             )))
             .children(action);
-        let query = self.search.read(cx).text().to_owned();
         let contents: AnyElement = match section {
             Section::Downloads => downloads(
                 &self.host,

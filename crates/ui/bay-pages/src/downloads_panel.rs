@@ -460,10 +460,7 @@ impl DownloadsPanel {
                     move |this| this.ask_where = Some(next),
                 );
             }
-            "clear" => {
-                let w = self.window_id.clone();
-                self.host.edit(cx, |b| b.clear_downloads(Some(&w)));
-            }
+            "clear" => crate::downloads::clear(&self.host, &self.window_id, "", cx),
             _ => {}
         }
         cx.notify();
