@@ -148,6 +148,7 @@ impl Browser {
         next.window_id.clone_from(&wid);
         next.last_active_at = now;
         let space_id = next.space_id.clone();
+        self.follow_peek_parent(id);
         if let Some(w) = self.windows.get_mut(&wid) {
             if !w.incognito {
                 w.space_id.clone_from(&space_id);
@@ -292,7 +293,7 @@ impl Browser {
     /// The tabs go from their lists; `record` keeps them in Recently Closed. A private window and a Little Bay with
     /// nothing left go.
     pub(crate) fn remove_tabs(&mut self, ids: &[String], record: bool) {
-        let gone: HashSet<String> = ids
+        let mut gone: HashSet<String> = ids
             .iter()
             .filter(|id| self.tabs.contains_key(*id))
             .cloned()
@@ -300,6 +301,18 @@ impl Browser {
         if gone.is_empty() {
             return;
         }
+        // Preview children never enter a list, Recently Closed, or an unrelated parent's undo.
+        self.peeks.retain(|parent, peek| {
+            if gone.contains(parent) {
+                if self.tabs.contains_key(&peek.tab_id) {
+                    gone.insert(peek.tab_id.clone());
+                }
+                return false;
+            }
+            !gone.contains(&peek.tab_id)
+        });
+        self.closed_peeks
+            .retain(|_, peek| !gone.contains(&peek.from_id));
         let now = JsNumber(self.now());
         let mut closed: Vec<ClosedTab> = Vec::new();
         let keys: Vec<String> = self.tab_lists.keys().cloned().collect();
@@ -472,6 +485,11 @@ impl Browser {
         if pinned.is_empty() {
             return;
         }
+        let previews: Vec<_> = pinned
+            .iter()
+            .filter_map(|id| self.peeks.get(id).map(|p| p.tab_id.clone()))
+            .collect();
+        self.remove_tabs(&previews, false);
         let gone: HashSet<String> = pinned.iter().cloned().collect();
         let closing: HashSet<String> = closing.into_iter().collect();
         let now = JsNumber(self.now());

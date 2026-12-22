@@ -638,11 +638,14 @@ pub fn close(b: &mut Browser, window_id: &str, pin_id: &str, path: &str, access:
             .get(id)
             .is_some_and(|t| t.space_id == space && t.url == url)
     };
-    if b.peeks
-        .get(window_id)
-        .is_some_and(|peek| shows(b, &peek.tab_id))
-    {
-        b.close_peek(window_id);
+    let previews: Vec<_> = b
+        .peeks
+        .values()
+        .filter(|peek| shows(b, &peek.tab_id))
+        .map(|peek| peek.tab_id.clone())
+        .collect();
+    for preview in previews {
+        b.close_peek_tab(&preview);
     }
     let tabs: Vec<String> = b
         .tabs
@@ -857,7 +860,7 @@ mod tests {
             peeked(&mut b, &w, &pin, PATH, &page()),
             Peeked::Done(Status::Available)
         );
-        let peek = b.peeks[&w].tab_id.clone();
+        let peek = b.peeks[&opener].tab_id.clone();
         b.update_tab(
             &peek,
             TabPatch {
@@ -866,8 +869,10 @@ mod tests {
             },
             None,
         );
+        b.activate(&tab, Some(&w));
+        assert!(b.parked_peek(&peek));
         close(&mut b, &w, &pin, PATH, &page());
-        assert!(!b.peeks.contains_key(&w));
+        assert!(!b.peeks.contains_key(&opener));
         assert!(b.tabs.values().all(|t| t.url != URL));
         assert!(b.tabs.contains_key(&opener));
     }

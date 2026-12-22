@@ -72,6 +72,12 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
     val url = browser.activeUrl
     val setting = browser.siteSetting
     val close = { browser.panel = null }
+    val domain = if (browser.activeTab?.private == false) bay.core.linkDomain(url) else null
+    var routes by remember(visible, domain) { mutableStateOf(false) }
+    if (routes && domain != null) {
+        SpaceRoutes(app, strings, domain, visible, { routes = false }, close)
+        return
+    }
     val global = app.preferences.siteFont
     var repairPage by remember(visible, browser.activeTab?.id, browser.activeTab?.spaceId, url) { mutableStateOf(false) }
     if (repairPage) {
@@ -135,6 +141,13 @@ fun SiteSettingsPanel(browser: BrowserModel, strings: Strings, visible: Boolean,
             }
             if (isWebUrl(url)) {
                 RowGroup {
+                    if (domain != null) {
+                        val target = app.store.spaceRoute(url, false)?.spaceId
+                        val name = app.spaces.firstOrNull { it.id == target }?.let { spaceName(it, strings) }
+                        ActionRow(strings.t("routes.title"), "site-routes", icon = BayIcon.TABS,
+                            value = name ?: strings.t("routes.current"), chevron = true) { routes = true }
+                        RowDivider()
+                    }
                     ActionRow(strings.t("site.repair"), "site-repair", icon = BayIcon.RELOAD, chevron = true) { repairPage = true }
                 }
             }

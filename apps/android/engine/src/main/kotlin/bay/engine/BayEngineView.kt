@@ -121,6 +121,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       val address = current.url?.takeIf { startedLoading && isWebUrl(Uri.parse(it)) }
       cancelPageRequests()
       destroyTab()
+      startedLoading = false
+      restoredState = false
+      wasLoading = false
       // A saved session from the previous profile must not start a second navigation here.
       createTab(restore = false)
       if (address != null) load(address)
@@ -159,6 +162,27 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       field = value
       tab?.setVisible(!value)
     }
+
+  /** Retain the document only. A parked child cannot answer prompts, play audio or take the compositor. */
+  fun parkPreview() {
+    if (!isLinkPreview || disposed) return
+    cancelPageRequests()
+    isActive = false
+    isSuspended = true
+    tab?.webContents?.apply {
+      setAudioMuted(true)
+      suspendAllMediaPlayers()
+    }
+    (parent as? android.view.ViewGroup)?.removeView(this)
+    if (lastActive === this) lastActive = null
+  }
+
+  fun resumePreview() {
+    if (!isLinkPreview || disposed) return
+    isSuspended = false
+    isActive = true
+    tab?.webContents?.setAudioMuted(false)
+  }
 
   /** Desktop site (B12): the site is asked again as a desktop browser; changing it reloads the page. */
   var desktopMode = false
@@ -266,6 +290,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     created.setForceDark(forceDark)
     created.setPrefersDark(prefersDark(activity.resources.configuration))
     created.setVisible(!isSuspended)
+    if (isLinkPreview && isSuspended) created.webContents.setAudioMuted(true)
     addView(created.view, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     fitBar(created)
     if (isActive) {
@@ -374,7 +399,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     if (isPrivate) return
     val key = stateKey ?: return
     val current = tab ?: return
-    val bytes = BayEngineTabStates.load(context, key) ?: return
+    val bytes = BayEngineTabStates.load(context, key, profile) ?: return
     if (!current.restoreState(String(bytes, Charsets.UTF_8))) return
     startedLoading = true
     restoredState = true
@@ -386,7 +411,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     if (disposed || isPrivate) return
     val key = stateKey ?: return
     val state = tab?.saveState() ?: return
-    BayEngineTabStates.save(context, key, state.toByteArray(Charsets.UTF_8))
+    BayEngineTabStates.save(context, key, profile, state.toByteArray(Charsets.UTF_8))
   }
 
   /** The compositor is about to move to a preview. Keep this frame in memory, including in private tabs. */
@@ -506,13 +531,13 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   /** File upload (A1): the system's picker; the chosen files go to the page by their content URIs. */
   private fun showFileChooser(request: Int, acceptTypes: String, multiple: Boolean) {
-    BayFileChooser.cancelPending()
     val current = tab ?: return
     val activity = activityFor(context) ?: Engine.host?.currentActivity
     if (activity == null || isLinkPreview) {
       current.answerFileChooser(request, "[]")
       return
     }
+    BayFileChooser.cancelPending()
     BayFileChooser.setPending { uris ->
       if (tab === current) current.answerFileChooser(request, filesJson(uris.orEmpty()))
     }
@@ -578,7 +603,14 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
   // MARK: Events
 
-  private val client = object : BayTabClient {
+  // The pinned AAR predates the per-source check. The new BayTabClient declares the same method.
+  private interface DownloadPolicy {
+    fun canDownload(): Boolean
+  }
+
+  private val client = object : BayTabClient, DownloadPolicy {
+    override fun canDownload() = !isLinkPreview && !disposed
+
     override fun onNavigationStateChanged() {
       val loading = tab?.isLoading == true
       gestures.loadingChanged(loading)
@@ -599,8 +631,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
     override fun onDownloadStarted(url: String, blank: Boolean) {
       if (isLinkPreview) {
-        // Chromium reports the final attachment URL here, including after a redirect.
-        previewAddress = url
+        // Older engines report the attachment here, before the global callback. That callback can
+        // outlive this tab. Keep the refusal with the download owner, independent of the view.
+        BayEngineBackend.refusePreviewDownload(url, profile, tabIsPrivate)
         return
       }
       // The navigation became a download (BayDownloader shows it). A tab that had no page yet goes back to the
@@ -617,7 +650,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
 
     override fun onNewWindow(url: String, userGesture: Boolean) {
-      emit(EngineEvent.NewWindow(url, tabIsPrivate))
+      emit(EngineEvent.NewWindow(url, tabIsPrivate, userGesture))
     }
 
     override fun onJavaScriptDialog(requestId: Int, type: Int, message: String, defaultText: String, url: String) {
@@ -789,9 +822,10 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     cancelPageRequests()
     disposed = true
     hideFullscreen()
-    BayFileChooser.cancelPending()
+    if (!isLinkPreview) BayFileChooser.cancelPending()
     destroyTab()
     live.remove(this)
+    if (isLinkPreview && isSuspended) return
     // A page shown over the tab (a link's preview) gives the window's compositor back to the tab on screen.
     val onScreen = live.lastOrNull { it.isActive && it.tab != null }
     if (lastActive === this) lastActive = onScreen

@@ -61,7 +61,7 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val app = browser.app
     val tab: BrowserTab = browser.pinTab ?: return
     val title = tab.title.ifEmpty { displayUrl(tab.url) }
-    val pin = app.pins.firstOrNull { it.url == tab.url }
+    val pin = browser.pinFor(tab)
     var naming by remember(tab.id) { mutableStateOf(false) }
     fun close() {
         browser.panel = null
@@ -94,6 +94,22 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
             MenuTile("pin-menu-close-tab", BayIcon.CLOSE, strings.t("tabSheet.close"), description = strings.t("pin.close")) {
                 close()
                 browser.archive(tab.id)
+            }
+        }
+        if (browser.overlay == Overlay.TABS && pin == null && tab.organizable) {
+            RowGroup(modifier = Modifier.padding(top = Space.md)) {
+                ActionRow(strings.t("tabGroup.select"), "tab-sheet-select", BayIcon.CHECK) {
+                    close()
+                    browser.organizer.begin(listOf(tab.id))
+                }
+                ActionRow(strings.t("tabGroup.group"), "tab-sheet-group", BayIcon.TABS, chevron = true) {
+                    close()
+                    browser.organizer.present(TabTask(listOf(tab.id), TabTool.GROUP))
+                }
+                ActionRow(strings.t("pageMenu.pin"), "tab-sheet-pin-position", BayIcon.PIN, chevron = true) {
+                    close()
+                    browser.organizer.present(TabTask(listOf(tab.id), TabTool.PIN))
+                }
             }
         }
         if (app.spaces.size > 1) {

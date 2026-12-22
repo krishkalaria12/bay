@@ -135,6 +135,17 @@ pub fn host_event(shell: &mut Shell, name: &str, json: &str, cx: &mut Context<Sh
         "permission" => {
             let request: PermissionRequest = read(&payload);
             let tab = tab_for_browser(shell, request.browser_id);
+            if tab.as_deref().is_some_and(|id| shell.store.parked_peek(id)) {
+                send_permission(
+                    PermissionAnswer {
+                        id: request.id,
+                        result: PermissionResult::Dismiss,
+                        remember: false,
+                    },
+                    cx,
+                );
+                return;
+            }
             with_state(cx, |s| {
                 s.prompts.permissions.request(tab.as_deref(), request)
             });
@@ -192,6 +203,13 @@ pub fn page_event(
                         .map(|(_, t)| t.clone())
                 })
             });
+            // An early request can arrive before the engine has identified its page.
+            for (_, tab) in tabs {
+                if shell.store.parked_peek(&tab) {
+                    let dismissed = with_state(cx, |s| s.prompts.tab_closed(&tab));
+                    send_navigated(dismissed, cx);
+                }
+            }
         }
         "navigation" => {
             let url = payload
@@ -357,7 +375,7 @@ pub fn follow(shell: &Shell, cx: &mut App) {
         .prompts
         .tabs()
         .into_iter()
-        .filter(|t| !shell.store.tabs.contains_key(t))
+        .filter(|t| !shell.store.tabs.contains_key(t) || shell.store.parked_peek(t))
         .collect();
     let windows: Vec<String> = state
         .dialogs
@@ -647,4 +665,42 @@ fn icon(request: &ExternalAppRequest, cx: &mut App) -> Option<Arc<Image>> {
     let id = request.id.clone();
     with_state(cx, |s| s.icons.insert(id, image.clone()));
     image
+}
+
+/// An explicit return to a pin replaces the live document. Confirm and recheck both addresses
+/// because the page or the saved home may change while the question is open.
+pub(crate) fn pin_home(tab: &str, window: &str, cx: &mut App) {
+    let (id, window) = (tab.to_owned(), window.to_owned());
+    cx.defer(move |cx| {
+        let Some(shell) = shell_of(cx) else { return };
+        let b = &shell.read(cx).store;
+        let Some(tab) = b
+            .tabs
+            .get(&id)
+            .filter(|t| bay_state::store::away_from_pin(t))
+        else {
+            return;
+        };
+        let (page, home) = (tab.url.clone(), tab.pinned_url.clone());
+        let options = ConfirmOptions::new(
+            "Return to pinned page?",
+            "This replaces the current page. Unsaved changes may be lost.",
+            "Return",
+        )
+        .within(&window);
+        when_confirmed(options, cx, move |cx| {
+            change_store(cx, move |b| {
+                if let Some(tab) = b.tabs.get(&id)
+                    && tab.url == page
+                    && tab.pinned_url == home
+                    && bay_state::store::away_from_pin(tab)
+                {
+                    if !bay_state::store::is_incognito_space(&tab.space_id) {
+                        crate::telemetry::record("browser_action", json!({"action":"pin_home"}));
+                    }
+                    b.return_to_pinned_url(&id);
+                }
+            });
+        });
+    });
 }

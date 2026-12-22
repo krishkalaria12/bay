@@ -70,6 +70,14 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val title = strings.t("linkMenu.title")
     val close = { browser.panel = null }
     val page = browser.preview
+    val domain = if (link != null && !link.image && browser.activeTab?.private == false) bay.core.linkDomain(link.url) else null
+    var choosing by remember(link) { mutableStateOf(false) }
+    if (choosing && domain != null && link != null) {
+        SpaceRoutes(browser.app, strings, domain, visible, { choosing = false }, close) { id ->
+            openLink(browser, link, false, id)
+        }
+        return
+    }
     PanelSheet(
         visible, title, "link-menu", strings.sheetWords(title), close, maxFraction = 0.9f,
         header = if (page == null) null else ({
@@ -78,14 +86,22 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 BayText(strings.t("linkMenu.gesture"), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
             }
         }),
-        accessory = { SheetIconButton(BayIcon.CLOSE, strings.t("tabSheet.close"), Modifier.testTag("link-close"), onClick = close) },
+        accessory = {
+            if (page != null) {
+                SheetIconButton(BayIcon.TABS, strings.t("linkMenu.showTabs"), Modifier.testTag("link-show-tabs"), onClick = browser::showTabsFromPreview)
+            }
+            SheetIconButton(BayIcon.CLOSE, strings.t("tabSheet.close"), Modifier.testTag("link-close"), onClick = close)
+        },
         onSwipeUp = if (page == null) null else ({ browser.keepPreview(background = false) }),
     ) {
         if (page != null) key(page) {
             val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             Box(Modifier.fillMaxWidth().padding(bottom = Space.md).height(minOf(390.dp, height * 0.41f))) {
                 AndroidView(
-                    factory = { context -> FrameLayout(context).apply { addView(page.view) } },
+                    factory = { context ->
+                        (page.view.parent as? android.view.ViewGroup)?.removeView(page.view)
+                        FrameLayout(context).apply { addView(page.view) }
+                    },
                     modifier = Modifier.fillMaxSize().testTag("link-preview"),
                 )
                 page.state?.takeIf { it.isLoading }?.let { state ->
@@ -93,12 +109,29 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 }
             }
         }
-        if (link != null) key(link.url) { LinkActions(browser, strings, link, close) }
+        if (link != null) key(link.url) { LinkActions(browser, strings, link, close, domain) { choosing = true } }
+    }
+}
+
+private fun openLink(browser: BrowserModel, link: EngineEvent.LinkPress, background: Boolean, target: String?) {
+    val opener = browser.activeTab ?: return
+    if (browser.panel != Panel.LINK) return
+    if (!opener.private && target != null && target != opener.spaceId) {
+        browser.panel = null
+        browser.openPageLink(link.url, opener, destination = target, background = background)
+    } else if (browser.preview != null) {
+        browser.keepPreview(background)
+    } else {
+        browser.panel = null
+        browser.openTab(link.url, opener.private, background)
     }
 }
 
 @Composable
-private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEvent.LinkPress, close: () -> Unit) {
+private fun LinkActions(
+    browser: BrowserModel, strings: Strings, link: EngineEvent.LinkPress, close: () -> Unit,
+    domain: String?, choose: () -> Unit,
+) {
     val app = browser.app
     // A link on a private page opens privately, in front or behind.
     val privately = browser.activeTab?.private == true
@@ -110,14 +143,10 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
             action()
         }
     }
-    fun open(background: Boolean) {
-        if (browser.panel != Panel.LINK) return
-        if (browser.preview != null) browser.keepPreview(background)
-        else {
-            close()
-            browser.openTab(link.url, privately, background)
-        }
-    }
+    val routed = domain?.let { app.store.spaceRoute(link.url, false)?.spaceId }
+        ?.takeUnless { it == app.activeSpaceId }
+        ?.let { id -> app.spaces.firstOrNull { it.id == id } }
+    val name = routed?.let { spaceName(it, strings) }
     if (link.title.isNotEmpty() && link.title != link.url) {
         BayText(link.title, Modifier.padding(horizontal = Space.xs), variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 2)
     }
@@ -138,12 +167,20 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
             RowDivider()
             ActionRow(strings.t("linkMenu.saveImage"), "link-image-save", icon = BayIcon.DOWNLOAD, onClick = act { browser.saveImage(link.url) })
         } else {
-            ActionRow(strings.t("linkMenu.openTab"), "link-open-tab", icon = BayIcon.ADD, onClick = { open(false) })
+            ActionRow(
+                name?.let { strings.t("routes.open", mapOf("name" to it)) } ?: strings.t("linkMenu.openTab"),
+                "link-open-tab", icon = BayIcon.ADD, detail = if (routed == null) null else strings.t("routes.reload"),
+                onClick = { openLink(browser, link, false, routed?.id) },
+            )
             RowDivider()
             ActionRow(
-                strings.t("linkMenu.openBackground"), "link-open-background", icon = BayIcon.TABS,
-                onClick = { open(true) },
+                name?.let { strings.t("routes.background", mapOf("name" to it)) } ?: strings.t("linkMenu.openBackground"),
+                "link-open-background", icon = BayIcon.TABS, onClick = { openLink(browser, link, true, routed?.id) },
             )
+            if (domain != null && app.spaces.size > 1) {
+                RowDivider()
+                ActionRow(strings.t("routes.choose"), "link-choose-space", icon = BayIcon.GLOBE, chevron = true, onClick = choose)
+            }
             RowDivider()
             ActionRow(strings.t("linkMenu.copyLink"), "link-copy", icon = BayIcon.LINK, onClick = act { browser.copyAddress(link.url) })
             RowDivider()
@@ -183,8 +220,9 @@ private fun LinkActions(browser: BrowserModel, strings: Strings, link: EngineEve
 }
 
 /** A live page with no storage key until adopted. The parent keeps its own WebContents and scroll position. */
-class LinkPreview(context: Context, val parent: BrowserTab, private val original: String, frame: Bitmap) {
-    var adopting = false
+class LinkPreview(context: Context, val parent: BrowserTab, val link: EngineEvent.LinkPress, frame: Bitmap) {
+    private val original = link.url
+    var adoption: Any? = null
     val backdrop = frame.asImageBitmap()
     val view = BayEngineView(context).apply {
         isPrivate = this@LinkPreview.parent.private
@@ -212,7 +250,7 @@ class LinkPreview(context: Context, val parent: BrowserTab, private val original
                     // A desktop-mode change reloads the page. Resolve it before a user can edit the destination.
                     if (address != previous) view.desktopMode = store.siteSetting(address).desktopMode
                 }
-                is EngineEvent.NewWindow -> if (isWebUrl(event.url)) view.load(event.url)
+                is EngineEvent.NewWindow -> if (view.isActive && isWebUrl(event.url)) view.load(event.url)
                 is EngineEvent.Request -> view.answerPageRequest(event.request.id, false, null, null, null)
                 else -> Unit
             }

@@ -835,6 +835,46 @@ fn explicit_peek_rejects_non_web_links_and_preserves_private_windows() {
 }
 
 #[test]
+fn switching_parents_never_recreates_or_navigates_their_live_previews() {
+    let mut b = browser();
+    let mut pages = Pages::default();
+    let (w, a) = window(&mut b, "https://a.test");
+    let first = b.open_peek(&a, "https://one.test", None, None).unwrap();
+    pages.plan(&b, false, &|_| true);
+    let b_id = b
+        .new_tab(
+            &w,
+            NewTab {
+                url: Some("https://b.test".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let second = b.open_peek(&b_id, "https://two.test", None, None).unwrap();
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, PageOp::Remove { tab_id, .. } if tab_id == &first))
+    );
+    for parent in [&a, &b_id, &a, &b_id] {
+        b.activate(parent, Some(&w));
+        assert!(pages.plan(&b, false, &|_| true).is_empty());
+        let shown = bay_runtime::lifecycle::shown_tabs(&b);
+        assert_eq!(shown.contains(&first), parent == &a);
+        assert_eq!(shown.contains(&second), parent == &b_id);
+    }
+    b.close_tab(&a);
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(ops.iter().any(
+        |op| matches!(op, PageOp::Remove { tab_id, hand_off: false, .. } if tab_id == &first)
+    ));
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, PageOp::Remove { tab_id, .. } if tab_id == &second))
+    );
+}
+
+#[test]
 fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
     let mut b = browser();
     let (_, tab) = window(&mut b, "https://a.example/");

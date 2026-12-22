@@ -3,6 +3,7 @@
 pub mod bookmarks;
 mod close;
 mod edit;
+mod grid;
 pub use close::TabClose;
 pub use edit::TabEdit;
 pub mod handle;

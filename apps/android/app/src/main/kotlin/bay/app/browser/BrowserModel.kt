@@ -103,7 +103,7 @@ sealed interface OpenTarget {
 enum class Overlay { NONE, SEARCH, TABS }
 
 /** The sheet open over the browser. */
-enum class Panel { PAGE, SPACE_EDIT, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
+enum class Panel { PAGE, SPACE_OVERVIEW, SPACE_EDIT, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
 
 /** What the element picker does with a tap on the page: hide the element, or describe it. */
 enum class PickMode { HIDE, INSPECT }
@@ -215,6 +215,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** The address Reader last opened by itself on (a site that keeps Reader on), so coming back stays quiet. */
     private var autoReaderUrl: String? = null
+
+    internal val organizer = TabOrganizer(this, strings)
 
     /** The tab whose card was held, for the pin sheet. */
     var pinTab by mutableStateOf<BrowserTab?>(null)
@@ -345,6 +347,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The link (or bare image) a long press on the page showing opened the link menu for. */
     var link by mutableStateOf<EngineEvent.LinkPress?>(null)
         private set
+    // The oldest parked page is released first. These views never enter saved state or the tab list.
+    private val parkedPreviews = LinkedHashMap<String, LinkPreview>()
+    private var previewForeground = true
     var preview by mutableStateOf<LinkPreview?>(null)
         private set
 
@@ -388,7 +393,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         } else {
             val address = value.address ?: return
             if (!tab.private) app.telemetry.browserAction(bay.core.BrowserAction.SELECTION_OPEN, AppModel.now())
-            openTab(address.url, tab.private)
+            openPageLink(address.url, tab)
         }
     }
 
@@ -398,6 +403,42 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         selection = null
         if (!tab.private) app.telemetry.browserAction(BrowserAction.SELECTION_PREVIEW, AppModel.now())
         showLinkMenu(EngineEvent.LinkPress(address.url, address.host, null, null, false))
+    }
+
+    /** The tab button keeps the live page with its parent. Close and swipe down still discard it. */
+    fun showTabsFromPreview() {
+        if (panel != Panel.LINK || preview == null || preview?.adoption != null) return
+        overlay = Overlay.TABS
+        parkPreview()
+    }
+
+    private fun parkPreview() {
+        preview?.let { page ->
+            preview = null
+            page.adoption = null
+            page.view.parkPreview()
+            parkedPreviews.put(page.parent.id, page)?.cancel()
+            if (parkedPreviews.size > 2) parkedPreviews.remove(parkedPreviews.keys.first())?.cancel()
+            if (!page.parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_PARKED, AppModel.now())
+        }
+        panel = null
+    }
+
+    fun returnToPreviews() {
+        previewForeground = true
+        resumePreview()
+    }
+
+    fun resumePreview() {
+        if (!previewForeground || panel != null || overlay != Overlay.NONE || covered || drawerOpen || tabChoicesLocked) return
+        val page = parkedPreviews.remove(app.activeTabId) ?: return
+        if (!page.belongsTo(activeTab)) return page.cancel()
+        views[page.parent.id]?.isActive = false
+        link = page.link
+        preview = page
+        panel = Panel.LINK
+        page.view.resumePreview()
+        if (!page.parent.private) app.telemetry.browserAction(BrowserAction.PREVIEW_RESUMED, AppModel.now())
     }
 
     private fun showLinkMenu(press: EngineEvent.LinkPress) {
@@ -412,7 +453,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (frame == null || link !== press || panel != Panel.LINK) return@previewBackdrop
             val current = activeTab ?: return@previewBackdrop
             if (current.id != parent.id || current.spaceId != parent.spaceId || current.private != parent.private) return@previewBackdrop
-            val page = LinkPreview(context, parent, press.url, frame)
+            parkedPreviews.remove(parent.id)?.cancel()
+            val page = LinkPreview(context, parent, press, frame)
             configure(page.view, press.url)
             owner.isActive = false
             page.start(app.store)
@@ -423,11 +465,14 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     fun keepPreview(background: Boolean) {
         val page = preview ?: return
-        if (!page.belongsTo(activeTab) || panel != Panel.LINK || page.adopting) return
-        page.adopting = true
+        if (!page.belongsTo(activeTab) || panel != Panel.LINK || page.adoption != null) return
+        val attempt = Any()
+        page.adoption = attempt
         // Arm the document before resizing it. An unresponsive renderer must not hold the sheet open.
         fun adopt() {
-            if (page === preview && page.belongsTo(activeTab) && panel == Panel.LINK) adoptPreview(page, background)
+            if (page.adoption === attempt && page === preview && page.belongsTo(activeTab) && panel == Panel.LINK) {
+                adoptPreview(page, background)
+            }
         }
         val fallback = scope.launch {
             delay(350)
@@ -444,6 +489,23 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val tab = blankTab(page.parent.spaceId, page.address, page.parent.private)
         val view = page.view
         preview = null
+        // Wait for the full-page host, not a timer started while the sheet still owns the view.
+        // Blink can move the viewport when Chromium attaches the page to its new compositor.
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        view.addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: android.view.View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+            ) {
+                if (bottom <= top || right <= left) return
+                view.removeOnLayoutChangeListener(this)
+                view.postOnAnimation {
+                    if (views[tab.id] === view) scope.launch {
+                        runCatching { view.runScript(PageScript.KEEP_PREVIEW, mapOf("mounted" to true)) }
+                    }
+                }
+            }
+        })
         view.isActive = false
         view.isLinkPreview = false
         view.stateKey = if (tab.private) null else tab.id
@@ -494,8 +556,14 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      * space switched away from and back to shows its page at once, rather than loading it again from nothing.
      */
     fun refreshMounted(keeping: String? = null) {
-        if (preview?.belongsTo(activeTab) == false) panel = null
-        val profiles = app.allTabs.associate { it.id to it.spaceId }
+        if (preview?.belongsTo(activeTab) == false) parkPreview()
+        parkedPreviews.values.removeAll { page ->
+            if (app.allTabs.any { page.belongsTo(it) }) false else {
+                page.cancel()
+                true
+            }
+        }
+        val profiles = app.tabSpaces
         val next = if (hasPage) mutableListOf(app.activeTabId) else mutableListOf()
         // A tab playing media stays loaded, so its sound doesn't stop when others open.
         val playing = media.filterValues { it.report.playing }.keys.filter { it in profiles }
@@ -508,7 +576,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (profile == null) {
                 views.remove(id)
                 view.onEvent = null
-                view.saveState()
+                // Don't recreate a session just invalidated by moving this tab to a different Space.
+                if (profiles[id] == null || profiles[id] == view.profile) view.saveState()
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.dispose()
             }
@@ -521,7 +590,13 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (pageRequests.removeAll { it.first == id } && pageRequests.isEmpty() && panelState == Panel.REQUEST) panelState = null
             // Move and Undo keep the tab ID. Changing the profile replaces the underlying
             // engine tab and opens its address in the destination Space.
-            if (profile != null) view.profile = profile
+            if (profile != null) {
+                // Chromium may still have an empty visible URL while restoring the old
+                // profile. Fall back to the store only if the new view hasn't begun a load.
+                val address = app.allTabs.firstOrNull { it.id == id }?.url
+                view.profile = profile
+                view.loadInitial(address)
+            }
         }
         if (next != mounted) mounted = next
     }
@@ -531,6 +606,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Takes every page view off the screen and forgets what they reported, for clearing browsing data. */
     fun closeAllPages() {
+        parkedPreviews.values.forEach { it.cancel() }
+        parkedPreviews.clear()
         overlay = Overlay.NONE
         panel = null
         views.values.forEach { view ->
@@ -606,8 +683,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             }
             BayCommand.NEW_TAB, BayCommand.PRIVATE_TAB -> openTab("", privately = command == BayCommand.PRIVATE_TAB)
             null -> {
-                val tab = activeTab
-                if (tab != null && tab.url.isEmpty()) navigate(tab.id, url) else openTab(url)
+                // External URLs have no private opener. Never reuse a private blank tab.
+                openPageLink(url, activeTab?.takeUnless { it.private }, reuseBlank = true)
             }
         }
         return true
@@ -707,6 +784,27 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         app.telemetry.browserAction(bay.core.BrowserAction.REMOTE_TAB_OPENED, AppModel.now())
     }
 
+    /** New links only. Restores, duplicates, same-tab loads and live preview promotions retain their own session. */
+    fun openPageLink(
+        url: String, opener: BrowserTab?, route: Boolean = true, destination: String? = null,
+        background: Boolean = false, reuseBlank: Boolean = false,
+    ) {
+        val privately = opener?.private == true
+        val source = opener?.spaceId ?: app.activeSpaceId
+        val rule = if (route && !privately) app.store.spaceRoute(url, false)?.spaceId else null
+        val target = if (privately) source else destination ?: rule ?: source
+        if (app.spaces.none { it.id == target }) return
+        if (reuseBlank && opener != null && opener.url.isEmpty() && opener.spaceId == target && !background) {
+            navigate(opener.id, url)
+            return
+        }
+        val tab = blankTab(target, url, privately)
+        if (!background) leaveCurrentTab()
+        if (!app.dispatch(Action.NewTab(tab, background))) return
+        if (background) refreshMounted() else didSelectTab()
+        if (!privately && target != source) app.telemetry.browserAction(BrowserAction.SPACE_ROUTE, AppModel.now())
+    }
+
     fun openTab(url: String, privately: Boolean = false, background: Boolean = false) {
         app.dispatch(Action.NewTab(blankTab(app.activeSpaceId, url, privately), background))
         refreshMounted()
@@ -735,16 +833,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     }
 
     /** Takes a pin away, with a toast to put it back where it was. */
-    fun unpin(site: PinnedSite) {
+    fun unpin(site: PinnedSite): Boolean =
         editTabs(Action.RemovePin(site.id), strings.t("toast.unpinned"))
-    }
 
-    private fun editTabs(action: Action, message: String) {
-        val edit = app.editTabs(action) ?: return
+    internal fun editTabs(action: Action, message: String): Boolean {
+        val edit = app.editTabs(action) ?: return false
         show(ToastMessage(System.nanoTime(), message, strings.t("toast.undo"), action = {
             app.undoTabEdit(edit)
             refreshMounted()
         }, editor = panel))
+        return true
     }
 
     fun reorderTab(id: String, beside: String, after: Boolean) {
@@ -970,7 +1068,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Bay left the foreground: private tabs lock, when the owner asked for that and there are any. */
     fun appLeft() {
-        if (panel == Panel.LINK) panel = null
+        previewForeground = false
+        if (panel == Panel.LINK) parkPreview()
         if (app.preferences.lockPrivateTabs && app.allTabs.any { it.private }) locked = true
     }
 
@@ -1003,8 +1102,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The space's tabs the switcher's grid shows: a tab showing a pinned page is reached by its pin instead. */
     val switcherTabs: List<BrowserTab>
         get() {
-            val pinned = app.pins.mapTo(HashSet()) { it.url }
-            return app.tabs.filter { it.url.isEmpty() || it.url !in pinned }
+            val pinned = app.pinTabs.values.toHashSet()
+            return app.tabs.filterNot { it.id in pinned }
         }
 
     /**
@@ -1022,6 +1121,19 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     var opening by mutableStateOf<BrowserTab?>(null)
         private set
     private var openingJob: Job? = null
+
+    fun showSpaceOverview() {
+        panel = Panel.SPACE_OVERVIEW
+        if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.SPACE_OVERVIEW, AppModel.now())
+    }
+
+    fun moveFromOverview(tab: BrowserTab, space: BrowserSpace) {
+        if (tab.private || tab.spaceId == space.id || app.spaces.none { it.id == space.id } ||
+            app.allTabs.none { it.id == tab.id && !it.private && it.spaceId == tab.spaceId }) return
+        if (!editTabs(Action.MoveTabs(listOf(tab.id), space.id), strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))))) return
+        refreshMounted()
+        if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.SPACE_MOVE, AppModel.now())
+    }
 
     /**
      * Opens the switcher. From a page, a fresh picture is taken first, if it comes quickly, so the page that shrinks into
@@ -1056,9 +1168,13 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The tab's picture as it comes in (its file's address), or null when it keeps none. */
     private fun captureAsync(tabId: String): kotlinx.coroutines.Deferred<String?>? {
         val view = views[tabId] ?: return null
-        if (tabId in failed || app.allTabs.firstOrNull { it.id == tabId }?.private != false) return null
+        val space = app.allTabs.firstOrNull { it.id == tabId && !it.private }?.spaceId ?: return null
+        if (tabId in failed || space != view.profile) return null
         return scope.async {
             val uri = runCatching { view.snapshot() }.getOrNull() ?: return@async null
+            // The image belongs to the original sign-in, even if the tab moved during capture.
+            if (views[tabId] !== view || view.profile != space ||
+                app.allTabs.none { it.id == tabId && it.spaceId == space && !it.private }) return@async null
             app.dispatch(Action.UpdateTab(tabId, TabUpdate(null, null, null, null, uri)))
             uri
         }
@@ -1066,11 +1182,14 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back. */
     fun archiveAll() {
-        val tabs = switcherTabs
+        archiveCards(switcherTabs)
+        overlay = Overlay.NONE
+    }
+
+    internal fun archiveCards(tabs: List<BrowserTab>) {
         val count = tabs.count { it.url.isNotEmpty() && !it.private }
         val text = if (count == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "$count"))
         closeCards(tabs.map { it.id }, archive = true, text = text)
-        overlay = Overlay.NONE
     }
 
     /** Switches to a space: the tab it was last on (or a fresh one) becomes current. */
@@ -1120,12 +1239,24 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     fun moveTab(tab: BrowserTab, spaceId: String) {
         if (tab.spaceId == spaceId) return
         val space = app.spaces.firstOrNull { it.id == spaceId } ?: return
-        val action = Action.MoveTab(tab.id, spaceId, null)
+        if (!tab.private && tab.url.isNotEmpty()) {
+            android.app.AlertDialog.Builder(context)
+                .setTitle(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings))))
+                .setMessage(strings.t("spaces.moveWarning", mapOf("name" to spaceName(space, strings))))
+                .setNegativeButton(strings.t("tabs.cancel"), null)
+                .setPositiveButton(strings.t("drawer.move")) { _, _ ->
+                    if (app.tabs.any { it.id == tab.id && it.spaceId == tab.spaceId }) moveConfirmed(tab, space)
+                }.show()
+        } else moveConfirmed(tab, space)
+    }
+
+    private fun moveConfirmed(tab: BrowserTab, space: BrowserSpace) {
+        if (space.id == app.activeSpaceId || app.spaces.none { it.id == space.id }) return
         val text = strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings)))
         if (tab.private) {
-            if (app.dispatch(action)) showTopNote(TopNote(System.nanoTime(), text, space))
+            if (app.dispatch(Action.MoveTab(tab.id, space.id, null))) showTopNote(TopNote(System.nanoTime(), text, space))
         } else {
-            editTabs(action, text)
+            editTabs(Action.MoveTabs(listOf(tab.id), space.id), text)
         }
         refreshMounted()
     }
@@ -1139,7 +1270,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** The space in the bar under [point], a dragged card's place in the window; answers whether that changed. */
     fun cardDragged(point: androidx.compose.ui.geometry.Offset?): Boolean {
-        val over = point?.let { at -> spaceDropFrames.entries.firstOrNull { it.value.inflate(16f).contains(at) }?.key }
+        val over = point?.let { at ->
+            spaceDropFrames.entries.filter { !it.value.isEmpty && it.value.inflate(16f).contains(at) }
+                .minByOrNull { (it.value.center - at).getDistanceSquared() }?.key
+        }
         if (over == cardDropSpace) return false
         cardDropSpace = over
         return over != null
@@ -1160,10 +1294,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      * there moves rather than toggling off.
      */
     fun setPin(tab: BrowserTab, kind: PinKind?, folderId: String?) {
-        val current = app.pins.firstOrNull { it.url == tab.url }
+        val current = pinFor(tab)
         when {
             kind == null -> current?.let(::unpin)
-            current == null -> editTabs(Action.PinSite(tab.id, UUID.randomUUID().toString(), kind, folderId), strings.t("toast.pinned"))
+            current == null -> editTabs(Action.PinTabs(listOf(tab.id), listOf(UUID.randomUUID().toString()), kind, folderId, null, false), strings.t("toast.pinned"))
             current.kind != kind || current.folderId != folderId -> movePin(current, kind, folderId)
         }
     }
@@ -1236,28 +1370,75 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     fun openPreviewItem(item: bay.core.FolderPreviewItem, bookmarks: Boolean) {
         closeDrawer()
         val id = item.tabId
-        if (id != null && app.tabs.any { it.id == id && !it.private && it.url == item.url }) {
+        val pin = if (bookmarks) null else app.pins.firstOrNull { it.url == item.url }
+        if (pin != null) {
+            openPin(pin)
+        } else if (id != null && app.tabs.any { it.id == id && !it.private && it.url == item.url }) {
             activate(id)
         } else {
             overlay = Overlay.NONE
             openTab(item.url)
         }
-        folderOrigin = FolderOrigin(app.activeTabId, item.url, bookmarks)
+        folderOrigin = FolderOrigin(app.activeTabId, activeTab?.url ?: item.url, bookmarks)
     }
 
     fun forgetFolderOrigin() {
         if (folderOrigin?.tab != app.activeTabId || drawerOpen || overlay == Overlay.TABS) folderOrigin = null
     }
 
-    /** A pin's page: its tab in the space when one is open there, else a new one. */
+    /** Resume the page belonging to the pin, even after it has navigated away from its saved address. */
+    internal fun pinFor(tab: BrowserTab): PinnedSite? =
+        if (tab.private) null else app.pins.firstOrNull { app.pinTabs[it.id] == tab.id }
+
+    internal fun awayFromHome(site: PinnedSite) =
+        app.tabs.any { it.id == app.pinTabs[site.id] && !it.private && it.url != site.url }
+
     fun openPin(site: PinnedSite) {
-        val open = app.allTabs.firstOrNull { it.spaceId == site.spaceId && it.url == site.url }
-        if (open != null) {
-            activate(open.id)
+        if (site.spaceId != app.activeSpaceId || site !in app.pins) return
+        val id = app.pinTabs[site.id]
+        val blank = activeTab?.takeIf { !it.private && it.url.isEmpty() && overlay == Overlay.NONE }?.id
+        if (id != null && app.tabs.any { it.id == id && !it.private }) {
+            activate(id)
+            if (blank != null && blank != id) close(blank)
             return
         }
-        overlay = Overlay.NONE
-        openTab(site.url)
+        if (blank != null) {
+            navigate(blank, site.url)
+            app.dispatch(Action.BindPin(site.id, blank))
+            return
+        }
+        val tab = blankTab(site.spaceId, site.url)
+        if (app.dispatch(Action.NewTab(tab, false))) {
+            app.dispatch(Action.BindPin(site.id, tab.id))
+            didSelectTab()
+        }
+    }
+
+    internal fun returnPinHome(site: PinnedSite) {
+        val id = app.pinTabs[site.id] ?: return
+        if (!awayFromHome(site)) return
+        android.app.AlertDialog.Builder(context)
+            .setTitle(strings.t("tabGroup.home"))
+            .setMessage(strings.t("tabGroup.homeConfirm", mapOf("address" to site.url)))
+            .setNegativeButton(strings.t("tabs.cancel"), null)
+            .setPositiveButton(strings.t("tabGroup.home")) { _, _ ->
+                if (site in app.pins && id == app.pinTabs[site.id] && awayFromHome(site)) {
+                    activate(id)
+                    // A sleeping tab restores its history on first attach. Queue the explicit
+                    // navigation on that same view so the restored page cannot replace Home.
+                    activeTab?.takeIf { it.id == id }?.let(::view)
+                    navigate(id, site.url)
+                    app.telemetry.browserAction(BrowserAction.PIN_HOME, AppModel.now())
+                }
+            }.show()
+    }
+
+    internal fun shareCards(ids: List<String>) {
+        val urls = app.store.shareTabUrls(ids)
+        if (urls.isEmpty()) return
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, urls.joinToString("\n") { cleanUrl(it) })
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun restore(id: String) {
@@ -1432,8 +1613,21 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                 failed += tabId
                 failure = PageFailure(tabId, event.url.ifEmpty { navigation[tabId]?.url.orEmpty() }, event.message)
             }
-            // A new window becomes a real tab in front, in the opener's own session.
-            is EngineEvent.NewWindow -> if (isWebUrl(event.url)) openTab(event.url, event.isPrivate)
+            is EngineEvent.NewWindow -> if (isWebUrl(event.url)) {
+                val opener = app.allTabs.firstOrNull { it.id == tabId && it.private == event.isPrivate } ?: return
+                val target = if (event.userGesture && !opener.private) app.store.spaceRoute(event.url, false)?.spaceId else null
+                val view = views[tabId]
+                if (target == null || target == opener.spaceId || view == null) {
+                    openPageLink(event.url, opener, route = false, background = tabId != app.activeTabId)
+                } else scope.launch {
+                    // window.open can have a user gesture too. Only transfer an actual new-tab anchor.
+                    val direct = runCatching {
+                        view.runScript(PageScript.LINK_ACTIVATION, mapOf("url" to event.url))
+                    }.getOrNull() == "true"
+                    if (views[tabId] !== view || app.allTabs.none { it.id == tabId && it.spaceId == opener.spaceId }) return@launch
+                    openPageLink(event.url, opener, route = direct, background = tabId != app.activeTabId)
+                }
+            }
             is EngineEvent.PageMessage -> {
                 if (event.message.startsWith("{\"type\":\"siteSearch\"")) {
                     app.store.discoverSite(tabId, event.message)
@@ -1553,6 +1747,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             scope.launch { runCatching { view.runScript(PageScript.IMAGE_BACKDROP) } }
             scope.launch { runCatching { view.runScript(PageScript.WATCH_MEDIA) } }
             scope.launch { runCatching { view.runScript(PageScript.WATCH_SELECTION) } }
+            if (!view.isPrivate) scope.launch { runCatching { view.runScript(PageScript.LINK_ACTIVATION) } }
         }
 
         if (state.blank) {
@@ -1627,10 +1822,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** The page showing is pinned in its space, either way. */
     val isPinned: Boolean
-        get() {
-            val url = activeTab?.url
-            return app.pins.any { it.url == url }
-        }
+        get() = activeTab?.let(::pinFor) != null
 
     val isBookmarked: Boolean
         get() {
@@ -1644,12 +1836,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      */
     fun togglePin() {
         val tab = activeTab?.takeUnless { it.private } ?: return
-        val pin = app.pins.firstOrNull { it.url == tab.url }
+        val pin = pinFor(tab)
         when {
             pin != null -> unpin(pin)
             app.folders.isNotEmpty() -> showPinMenu(tab)
             else -> {
-                editTabs(Action.PinSite(tab.id, UUID.randomUUID().toString(), PinKind.ESSENTIAL, null), strings.t("toast.pinned"))
+                editTabs(Action.PinTabs(listOf(tab.id), listOf(UUID.randomUUID().toString()), PinKind.ESSENTIAL, null, null, false), strings.t("toast.pinned"))
             }
         }
     }

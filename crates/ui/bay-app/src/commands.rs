@@ -74,6 +74,7 @@ const RUNS: &[&str] = &[
     "inspectElements",
     "javaScriptConsole",
     "openSplitPane",
+    "splitActions",
     "focusNextPane",
     "focusPreviousPane",
     "removeFromSplit",
@@ -102,6 +103,7 @@ const RUNS: &[&str] = &[
     "searchTabs",
     "tabSwitcher",
     "openSpaceMenu",
+    "showSpaceOverview",
     "changeTabIcon",
     "openFile",
     "showHistory",
@@ -667,6 +669,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "caretBrowsing" => shell.page_run(&window_id, "caretBrowsing"),
         "inspectElements" => shell.page_dev_tools(&window_id, Some("inspect")),
         "javaScriptConsole" => shell.page_dev_tools(&window_id, Some("console")),
+        "splitActions" => {
+            if let (Some(tab), Some(origin)) = (tab_id, shell.window_handle(&window_id)) {
+                crate::card::split_controls::open(origin, tab, cx);
+            }
+        }
         "openSplitPane" => {
             let _ = crate::feature_metrics::split(
                 b,
@@ -750,10 +757,8 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "returnToPinnedUrl" => {
-            if let Some(t) = &tab
-                && let Some(pinned) = t.pinned_url.clone().filter(|u| *u != t.url)
-            {
-                b.navigate(&t.id, &pinned, true);
+            if let Some(t) = &tab {
+                crate::prompts::pin_home(&t.id, &window_id, cx);
             }
         }
         "toggleKeepOnTop" => shell.toggle_keep_on_top(&window_id),
@@ -769,6 +774,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             shell.switcher_request = Some((window_id.clone(), arg == Some("backward")))
         }
         "openSpaceMenu" => space_menu(shell, &window_id),
+        "showSpaceOverview" => shell.overview_request = Some(window_id.clone()),
         "changeTabIcon" => {
             if let Some(t) = &tab {
                 icon_menu(shell, &window_id, &t.id);
@@ -934,6 +940,10 @@ fn states_in(
         let enabled = runs(command)
             && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
             && match command {
+                "splitActions" => tab.is_some() && !small,
+                "focusNextPane" | "focusPreviousPane" | "removeFromSplit" => {
+                    tab.is_some_and(|t| b.split_of(&t.id).is_some())
+                }
                 "share" => tab.is_some_and(|t| t.url.starts_with("http")),
                 "back" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).0),
                 "forward" => tab.is_some_and(|t| history_state(b, t, app.back_to_new_tab).1),
@@ -947,7 +957,7 @@ fn states_in(
                 "closeTab" | "togglePin" | "togglePinRow" | "duplicateTab" | "moveTabDown"
                 | "moveTabUp" | "moveTabToWindow" => tab.is_some(),
                 "moveTabToSpace" => tab.is_some() && main,
-                "nextSpace" | "previousSpace" | "switchSpace" => main,
+                "nextSpace" | "previousSpace" | "switchSpace" | "showSpaceOverview" => main,
                 "closeWindow" | "toggleSidebar" | "nextTab" | "previousTab" | "selectTab"
                 | "selectLastTab" | "mergeAllWindows" | "toggleTabLayout" | "focusCommandBar"
                 | "devTools" | "toggleDevTools" => window.is_some(),
@@ -1089,6 +1099,7 @@ fn space_menu(shell: &mut Shell, window_id: &str) {
         })
         .collect();
     items.push(MenuItem::separator());
+    items.push(MenuItem::action("overview", "All Spaces…").symbol("square.grid.2x2"));
     items.push(MenuItem::action("new", "New Space").symbol("plus"));
     items.push(
         MenuItem::action("theme", "Edit Theme…")
@@ -1234,6 +1245,7 @@ impl PopupReply {
         }
         match self.action {
             PopupAction::Space { current } => match self.choice.as_str() {
+                "overview" => shell.overview_request = Some(self.window),
                 "new" => shell.edit_space = Some((self.window, String::new(), false)),
                 "theme" if shell.store.spaces.contains_key(&current) => {
                     shell.edit_space = Some((self.window, current, true));

@@ -102,6 +102,11 @@ public enum Engine {
     BayEngineSnapshots.prune(keeping: keep)
   }
 
+  /// Explicit navigation or a change in website-data store supersedes any suspended page.
+  public static func discardTabState(_ tabID: String) {
+    BayEngineTabStates.discard(key: tabID)
+  }
+
   /// Deletes saved tab states whose tab ids aren't in `keep`.
   public static func pruneTabStates(keeping keep: [String]) {
     BayEngineTabStates.prune(keeping: keep)

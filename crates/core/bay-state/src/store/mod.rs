@@ -415,7 +415,7 @@ pub struct Browser {
     pub selection: HashMap<String, Vec<String>>,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
-    /// Each window's peek, and the last one it closed.
+    /// Live peeks by parent tab ID. Reopen history stays per window.
     pub peeks: HashMap<String, Peek>,
     pub closed_peeks: HashMap<String, ClosedPeek>,
     /// Find in each tab's page, by tab.

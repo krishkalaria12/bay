@@ -78,12 +78,19 @@ pub fn open_url(b: &mut Browser, url: &str, window_id: Option<&str>, mode: OpenM
         return;
     }
     let background = mode == OpenMode::Background;
+    let space_id = crate::little_bay::new_tab_space(b, &id, url)
+        .filter(|space| b.windows.get(&id).is_some_and(|w| w.space_id != *space));
     b.new_tab(
         &id,
         NewTab {
             url: Some(url.to_owned()),
             background,
-            opener_id: if background { tab } else { None },
+            opener_id: if background && space_id.is_none() {
+                tab
+            } else {
+                None
+            },
+            space_id,
             ..Default::default()
         },
     );

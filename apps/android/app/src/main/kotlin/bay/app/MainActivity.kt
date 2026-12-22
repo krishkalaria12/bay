@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity(), EngineHost {
         model.startSyncing()
         model.refreshBangs()
         if (launched) cameBack() else launch()
+        browser.returnToPreviews()
     }
 
     /**
@@ -217,6 +218,11 @@ class MainActivity : ComponentActivity(), EngineHost {
         if (!welcomed) return
         incoming = null
         if (browser.openIncoming(value)) settings.close()
+    }
+
+    override fun onDestroy() {
+        browser.closeAllPages()
+        super.onDestroy()
     }
 
     override fun onStop() {

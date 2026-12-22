@@ -440,6 +440,7 @@ pub struct Live {
     /// A neighbouring space's shown tab, painting while hidden.
     pub warm: bool,
     last_visible: std::cell::Cell<Option<bool>>,
+    parked_preview: std::cell::Cell<bool>,
     last_swipe: std::cell::Cell<Option<(bool, bool, bool)>>,
 }
 
@@ -491,6 +492,8 @@ pub struct Shell {
     reopening: (Vec<String>, f64),
     /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
     pub switcher_request: Option<(String, bool)>,
+    /// Window that requested the All Spaces overview.
+    pub overview_request: Option<String>,
     /// A window ⌘. gave the sidebar to, for it to take the keyboard.
     pub focus_sidebar_request: Option<String>,
     /// A row a menu asked to rename, for its window to start: (window, row key).
@@ -563,6 +566,7 @@ impl Shell {
             engine: crate::engine::EngineLink::new(sender.clone()),
             anchors: HashMap::new(),
             rename_request: None,
+            overview_request: None,
             focus_sidebar_request: None,
             switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
@@ -1410,6 +1414,7 @@ impl Shell {
             kick_tick();
         }
         self.engine.follow_battery_saver(&self.store);
+        crate::peek::follow(&self.store, cx);
         if self.deferred_started {
             // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.
             crate::calendar::follow(&mut self.store, cx);
@@ -1568,6 +1573,7 @@ impl Shell {
                         document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
+                        parked_preview: std::cell::Cell::new(false),
                         last_swipe: std::cell::Cell::new(None),
                     },
                 );
@@ -1697,6 +1703,7 @@ impl Shell {
                         document: Default::default(),
                         warm: spec.warm,
                         last_visible: std::cell::Cell::new(None),
+                        parked_preview: std::cell::Cell::new(false),
                         last_swipe: std::cell::Cell::new(None),
                     },
                 );
@@ -1768,6 +1775,20 @@ impl Shell {
         self.lights.insert(window_id.to_owned(), lights);
     }
 
+    /// Suppress late playback as well as the session already active when its parent was left.
+    fn pause_parked_preview(&self, tab_id: &str, live: &Live) {
+        live.page.set_muted(true);
+        // Existing engines understand pause and stop sharing. The parking command also stops
+        // the camera and microphone, even when the site has a previously remembered grant.
+        host::media::command(live.page(), "pause", 0.);
+        host::media::command(live.page(), "parkPreview", 0.);
+        host::media::exit_pip(live.page());
+        let browser = self.page_facts(tab_id).browser_id;
+        if browser > 0 {
+            host::media::stop_capture(browser);
+        }
+    }
+
     /// The tabs each window shows (its tab, its split's panes, its peek) are told they're seen; the rest aren't.
     fn show_pages(&self, cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
@@ -1775,6 +1796,28 @@ impl Shell {
         // Two passes: hide leaving pages first, then unfreeze/prepare/show entering pages so
         // synchronous showing never competes with a still-visible leaving view.
         for (tab_id, live) in &self.live {
+            let parked = self.store.parked_peek(tab_id);
+            if live.parked_preview.replace(parked) != parked {
+                if self.store.tabs.get(tab_id).is_some_and(|tab| {
+                    tab.peek_of.is_some() && !bay_state::store::is_incognito_space(&tab.space_id)
+                }) {
+                    let action = if parked {
+                        "preview_parked"
+                    } else {
+                        "preview_resumed"
+                    };
+                    crate::telemetry::record(
+                        "browser_action",
+                        serde_json::json!({"action":action}),
+                    );
+                }
+                if parked {
+                    self.pause_parked_preview(tab_id, live);
+                } else {
+                    live.page
+                        .set_muted(self.store.tabs.get(tab_id).is_some_and(|tab| tab.muted));
+                }
+            }
             if self.lifecycle.is_shown(tab_id) {
                 continue;
             }
@@ -2069,6 +2112,20 @@ impl Shell {
                     live.document.observe(report);
                 }
                 let pane = pane_report(&event);
+                if self.store.parked_peek(&tab_id)
+                    && (matches!(
+                        event,
+                        PageEvent::Ready { .. } | PageEvent::Media { playing: true, .. }
+                    ) || (name == "pictureInPicture" && payload["active"] == true)
+                        || (name == "mediaAccess"
+                            && ["camera", "microphone", "screen"]
+                                .iter()
+                                .any(|key| payload[*key] == true))
+                        || (name == "nowPlaying" && payload["state"]["playbackState"] == "playing"))
+                    && let Some(live) = self.live.get(&tab_id)
+                {
+                    self.pause_parked_preview(&tab_id, live);
+                }
                 // A new page can drop the mute it was made with before its first load.
                 if matches!(
                     event,

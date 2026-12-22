@@ -60,6 +60,7 @@ struct BayApp: App {
         model.startSyncing()
         model.refreshBangs()
         if launched { cameBack() }
+        browser.returnToPreviews()
       case .inactive:
         // On the way to the app switcher (or under Control Center): its picture of Bay leaves out a private page.
         if browser.privateShowing { PrivacyShield.show() }

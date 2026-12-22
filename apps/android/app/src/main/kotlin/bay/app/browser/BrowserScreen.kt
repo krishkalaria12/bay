@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -57,7 +56,6 @@ import bay.core.TipId
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
-import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.Space
 import bay.design.TextTone
@@ -109,13 +107,16 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         browser.showBar()
     }
     LaunchedEffect(app.activeTabId, app.tabs.map { it.url }) { browser.refreshMounted() }
+    LaunchedEffect(app.activeTabId, browser.overlay, browser.panel, browser.locked, browser.covered, browser.drawerOpen) {
+        browser.resumePreview()
+    }
     LaunchedEffect(app.preferences) { browser.preferencesChanged() }
     // A site with the mini player off pauses once its tab is left.
     LaunchedEffect(app.activeTabId, browser.overlay, browser.hasPage) { browser.pauseLeftMedia() }
     FullscreenWindow(browser.fullscreen)
     // While a sheet or Settings is open, the browser behind it steps out of TalkBack's way, as iOS does under its sheets.
     var folderPreview by remember(app.activeSpaceId) { mutableStateOf<FolderPreview?>(null) }
-    val behind = browser.panel != null || browser.covered || folderPreview != null
+    val behind = browser.organizer.task != null || browser.panel != null || browser.covered || folderPreview != null
     // The picker's card stays above the sheet it opened (Inspect's details), so it's reachable there.
     val pickerOnTop = browser.picking != null && browser.panel != null
     // Over a page the status bar's strip is the colour at the page's top, and the system's icons stay readable on the
@@ -336,6 +337,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         SiteSettingsPanel(browser, strings, browser.panel == Panel.SITE_SETTINGS, onSettings)
         LinkMenu(browser, strings, browser.panel == Panel.LINK)
         PinPanel(browser, strings, browser.panel == Panel.PIN)
+        TabToolsPanel(browser, strings)
         FolderPreviewSheet(browser, strings, folderPreview) { folderPreview = null }
         PageRequestPanel(browser, strings, browser.panel == Panel.REQUEST)
         ReaderPanel(browser, strings, browser.panel == Panel.READER)
@@ -347,7 +349,6 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
 /** The start page: the whole screen opens search, with the pins and recent pages beside it. */
 @Composable
 private fun StartScreen(browser: BrowserModel, strings: Strings) {
-    val view = LocalView.current
     Box(
         Modifier.fillMaxSize()
             .testTag("start-screen")
@@ -359,10 +360,7 @@ private fun StartScreen(browser: BrowserModel, strings: Strings) {
         verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        StartPage(browser.app, strings, onOpen = { browser.open(OpenTarget.Url(it), privately = false) }, onUnpin = { site ->
-            Haptics.tick(view)
-            browser.unpin(site)
-        })
+        StartPage(browser, strings, onOpen = { browser.open(OpenTarget.Url(it), privately = false) })
         Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BayText(strings.t("start.tapToSearch"), variant = TextVariant.SUBHEAD, weight = FontWeight.Medium, color = Theme.colors.overWallpaper)
             BayIconView(BayIcon.DOWN, size = IconSize.small, color = Theme.colors.overWallpaper)
