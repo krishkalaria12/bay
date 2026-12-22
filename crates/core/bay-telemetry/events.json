@@ -494,7 +494,8 @@
           "bookmarks",
           "downloads",
           "config",
-          "theme"
+          "theme",
+          "browse"
         ]
       }
     },

@@ -1,0 +1,564 @@
+//! Warm persistent CDP connection manager for the `bay browse` daemon.
+//!
+//! Resolves live DevTools endpoints via `BayControl.sock` (`control.devtoolsEndpoint`) first to
+//! avoid stale `BayControl.json` races, maintains one persistent WebSocket + flat tab sessions +
+//! `bay-browse` isolated worlds, handles smart 30s idle disconnect & seamless reconnect, and
+//! enforces terminal-loss safety (`outcome_unknown` on browser disconnect during writes).
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::cdp::{Cdp, CdpFailure};
+use crate::control_client::ControlClient;
+use crate::endpoint::{EndpointChoice, resolve_endpoint};
+use crate::http::get_json;
+
+use super::DaemonConfig;
+use super::state::{AttachedTab, ISOLATED_WORLD_NAME, SessionState, now_ms};
+
+/// Blocked URL patterns applied to session tabs when `--lean` mode is enabled.
+const LEAN_BLOCKED_URLS: &[&str] = &[
+    "*.png",
+    "*.jpg",
+    "*.jpeg",
+    "*.gif",
+    "*.webp",
+    "*.avif",
+    "*.svg",
+    "*.ico",
+    "*.woff",
+    "*.woff2",
+    "*.ttf",
+    "*.otf",
+    "*.mp4",
+    "*.webm",
+    "*.mp3",
+    "*.wav",
+    "*google-analytics.com*",
+    "*googletagmanager.com*",
+    "*doubleclick.net*",
+];
+
+/// CSS injected into session tabs when `--instant-motion` is enabled.
+const INSTANT_MOTION_SCRIPT: &str = r#"(() => {
+  if (document.getElementById('__bay_instant_motion')) return;
+  const s = document.createElement('style');
+  s.id = '__bay_instant_motion';
+  s.textContent = '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
+  (document.head || document.documentElement).appendChild(s);
+})();"#;
+
+#[derive(Clone, Debug)]
+pub struct BrowseError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl BrowseError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new("bad_request", message)
+    }
+
+    pub fn unreachable(message: impl Into<String>) -> Self {
+        Self::new("unreachable", message)
+    }
+
+    pub fn outcome_unknown(message: impl Into<String>) -> Self {
+        Self::new("outcome_unknown", message)
+    }
+
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self::new("failed", message)
+    }
+}
+
+/// Live CDP link owned by one `bay browse` daemon.
+pub struct WarmCdp {
+    config: DaemonConfig,
+    cdp: Option<Cdp>,
+    active_endpoint_url: Option<String>,
+    intentional_idle_drop: bool,
+}
+
+impl WarmCdp {
+    pub fn new(config: DaemonConfig) -> Self {
+        Self {
+            config,
+            cdp: None,
+            active_endpoint_url: None,
+            intentional_idle_drop: false,
+        }
+    }
+
+    /// True if a live, open CDP WebSocket is currently held.
+    pub fn is_connected(&self) -> bool {
+        self.cdp.as_ref().is_some_and(|c| !c.is_closed())
+    }
+
+    /// Voluntarily drops the CDP WebSocket after 30s idle so Bay's Control Pill hides while the
+    /// daemon keeps session state warm in RAM.
+    pub async fn disconnect_for_idle(&mut self, state: &mut SessionState) {
+        self.intentional_idle_drop = true;
+        if let Some(cdp) = self.cdp.take() {
+            cdp.close().await;
+        }
+        state.clear_cdp_links();
+    }
+
+    /// Shuts down the CDP WebSocket completely.
+    pub async fn close(&mut self, state: &mut SessionState) {
+        self.intentional_idle_drop = true;
+        if let Some(cdp) = self.cdp.take() {
+            cdp.close().await;
+        }
+        state.clear_cdp_links();
+    }
+
+    /// Ensures a live CDP WebSocket is open. Reconnects seamlessly after an intentional idle drop;
+    /// if the previous connection ended unexpectedly (Stop button / browser quit), marks terminal
+    /// loss until the next read or explicit reconnect.
+    pub async fn ensure_connected(
+        &mut self,
+        state: &mut SessionState,
+        mutating: bool,
+    ) -> Result<Cdp, BrowseError> {
+        if let Some(cdp) = &self.cdp {
+            if !cdp.is_closed() {
+                return Ok(cdp.clone());
+            }
+            // Connection dropped while we were holding it!
+            self.cdp = None;
+            state.clear_cdp_links();
+            if !self.intentional_idle_drop {
+                state.terminal_disconnect = true;
+                if mutating {
+                    return Err(BrowseError::outcome_unknown(
+                        "Bay closed the control connection; refusing to auto-retry a mutating command.",
+                    ));
+                }
+            }
+        }
+
+        let (ws_url, active_url, generation) = self.resolve_live_endpoint().await?;
+        if let (Some(prev), Some(next)) = (state.browser_generation, generation)
+            && prev != next
+        {
+            // Browser restarted — clear stale target pointers.
+            state.attached.clear();
+            state.current_target_id = None;
+        }
+        state.browser_generation = generation;
+
+        let cdp = Cdp::new();
+        cdp.disable_event_queue();
+        cdp.open(&ws_url, 10_000).await.map_err(|err| {
+            BrowseError::unreachable(format!("couldn't connect to Bay DevTools: {err}"))
+        })?;
+
+        self.intentional_idle_drop = false;
+        self.active_endpoint_url = active_url;
+        self.cdp = Some(cdp.clone());
+        state.cdp_connected = true;
+        state.terminal_disconnect = false;
+        if state.commands_served > 0 {
+            state.reconnects += 1;
+        }
+        Ok(cdp)
+    }
+
+    /// Resolves `(ws_url, active_http_url, browser_generation)`, preferring Bay's native control
+    /// socket (`control.devtoolsEndpoint`) when no explicit `--ws`/`--port` override was supplied.
+    async fn resolve_live_endpoint(
+        &self,
+    ) -> Result<(String, Option<String>, Option<u64>), BrowseError> {
+        if self.config.ws.is_none()
+            && self.config.port.is_none()
+            && let Ok(mut control) =
+                ControlClient::connect(self.config.data_dir.as_deref(), Duration::from_secs(2))
+                    .await
+            && let Ok(ep) = control
+                .call(
+                    "control.devtoolsEndpoint",
+                    json!({}),
+                    Duration::from_secs(2),
+                )
+                .await
+            && ep.get("state").and_then(Value::as_str) == Some("on")
+            && let Some(ws) = ep.get("ws").and_then(Value::as_str)
+        {
+            let active = ep.get("active").and_then(Value::as_str).map(str::to_owned);
+            let gen_id = ep.get("generation").and_then(Value::as_u64);
+            return Ok((ws.to_owned(), active, gen_id));
+        }
+        let choice = EndpointChoice {
+            ws: self.config.ws.clone(),
+            port: self.config.port,
+            data_dir: self.config.data_dir.clone(),
+        };
+        let ep = resolve_endpoint(&choice)
+            .await
+            .map_err(|err| BrowseError::unreachable(err.to_string()))?;
+        Ok((ep.ws, ep.active, None))
+    }
+
+    /// Calls a CDP method and translates connection loss during a mutating command into explicit
+    /// `outcome_unknown` (never retrying).
+    pub async fn cdp_call(
+        &mut self,
+        state: &mut SessionState,
+        method: &str,
+        params: &Value,
+        session_id: Option<&str>,
+        mutating: bool,
+        timeout_ms: u64,
+    ) -> Result<Value, BrowseError> {
+        let cdp = self.ensure_connected(state, mutating).await?;
+        match cdp.call(method, params, session_id, timeout_ms).await {
+            Ok(val) => Ok(val),
+            Err(CdpFailure::Lost) => {
+                self.cdp = None;
+                state.clear_cdp_links();
+                state.terminal_disconnect = true;
+                if mutating {
+                    Err(BrowseError::outcome_unknown(format!(
+                        "Connection to Bay dropped while executing `{method}`; outcome is unknown (not retried)."
+                    )))
+                } else {
+                    Err(BrowseError::unreachable(
+                        "Connection to Bay closed during command.",
+                    ))
+                }
+            }
+            Err(CdpFailure::Cdp(msg)) => Err(BrowseError::failed(msg)),
+        }
+    }
+
+    /// Lists all web page targets from Chromium's `Target.getTargets`.
+    pub async fn list_page_targets(
+        &mut self,
+        state: &mut SessionState,
+    ) -> Result<Vec<Value>, BrowseError> {
+        let reply = self
+            .cdp_call(state, "Target.getTargets", &json!({}), None, false, 10_000)
+            .await?;
+        let targets: Vec<Value> = reply
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
+            .cloned()
+            .collect();
+        Ok(targets)
+    }
+
+    /// Resolves the target ID to operate on: explicit `tab_arg`, else current session target,
+    /// else Bay's active tab (`/bay/active`), else first available web page target.
+    pub async fn resolve_target(
+        &mut self,
+        state: &mut SessionState,
+        explicit: Option<&str>,
+    ) -> Result<String, BrowseError> {
+        if let Some(id) = explicit.filter(|s| !s.is_empty()) {
+            return Ok(id.to_owned());
+        }
+        if let Some(current) = state.current_target_id.clone() {
+            // Verify target is still attached or exists.
+            if state.attached.contains_key(&current) {
+                return Ok(current);
+            }
+            let targets = self.list_page_targets(state).await?;
+            if targets
+                .iter()
+                .any(|t| t.get("targetId").and_then(Value::as_str) == Some(current.as_str()))
+            {
+                return Ok(current);
+            }
+            state.current_target_id = None;
+        }
+        if let Some(active_url) = self.active_endpoint_url.clone()
+            && let Ok(Ok(body)) =
+                tokio::time::timeout(Duration::from_secs(2), get_json(&active_url)).await
+            && let Some(tid) = body
+                .get("targetId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            state.current_target_id = Some(tid.to_owned());
+            return Ok(tid.to_owned());
+        }
+        let targets = self.list_page_targets(state).await?;
+        let first = targets
+            .iter()
+            .find_map(|t| t.get("targetId").and_then(Value::as_str))
+            .ok_or_else(|| {
+                BrowseError::failed(
+                    "No open web page tab found. Open one with `bay browse open <url>`.",
+                )
+            })?;
+        state.current_target_id = Some(first.to_owned());
+        Ok(first.to_owned())
+    }
+
+    /// Ensures a flat CDP session is attached for `target_id` and returns its `sessionId`.
+    /// On warm calls, this is a zero-IPC HashMap lookup!
+    pub async fn ensure_attached(
+        &mut self,
+        state: &mut SessionState,
+        target_id: &str,
+        mutating: bool,
+    ) -> Result<String, BrowseError> {
+        let _ = self.ensure_connected(state, mutating).await?;
+        if let Some(tab) = state.attached.get_mut(target_id) {
+            tab.last_used_ms = now_ms();
+            return Ok(tab.session_id.clone());
+        }
+
+        let reply = self
+            .cdp_call(
+                state,
+                "Target.attachToTarget",
+                &json!({ "targetId": target_id, "flatten": true }),
+                None,
+                mutating,
+                10_000,
+            )
+            .await?;
+        let session_id = reply
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BrowseError::failed("Target.attachToTarget returned no sessionId"))?
+            .to_owned();
+
+        // Enable focus emulation once upon attach (no visibility polling loop!).
+        let _ = self
+            .cdp_call(
+                state,
+                "Emulation.setFocusEmulationEnabled",
+                &json!({ "enabled": true }),
+                Some(&session_id),
+                false,
+                5_000,
+            )
+            .await;
+
+        let owned = state.owned_targets.contains(target_id);
+        state.attached.insert(
+            target_id.to_owned(),
+            AttachedTab {
+                target_id: target_id.to_owned(),
+                session_id: session_id.clone(),
+                world_id: None,
+                bay_tab_id: None,
+                lean: false,
+                instant_motion: false,
+                viewport: None,
+                owned_by_session: owned,
+                refs: Default::default(),
+                last_snapshot_lines: Vec::new(),
+                last_used_ms: now_ms(),
+            },
+        );
+        Ok(session_id)
+    }
+
+    /// Ensures a `bay-browse` isolated world exists on `target_id` (or returns cached context ID).
+    pub async fn ensure_isolated_world(
+        &mut self,
+        state: &mut SessionState,
+        target_id: &str,
+    ) -> Result<(String, Option<i64>), BrowseError> {
+        let session_id = self.ensure_attached(state, target_id, false).await?;
+        if let Some(world_id) = state.attached.get(target_id).and_then(|t| t.world_id) {
+            return Ok((session_id, Some(world_id)));
+        }
+        // Best-effort isolated world creation; falls back cleanly to default world on minimal CDP mocks.
+        let frame_tree = self
+            .cdp_call(
+                state,
+                "Page.getFrameTree",
+                &json!({}),
+                Some(&session_id),
+                false,
+                5_000,
+            )
+            .await
+            .ok();
+        let frame_id = frame_tree
+            .as_ref()
+            .and_then(|v| v.pointer("/frameTree/frame/id"))
+            .and_then(Value::as_str);
+        if let Some(fid) = frame_id
+            && let Ok(world) = self
+                .cdp_call(
+                    state,
+                    "Page.createIsolatedWorld",
+                    &json!({
+                        "frameId": fid,
+                        "worldName": ISOLATED_WORLD_NAME,
+                        "grantUniveralAccess": false
+                    }),
+                    Some(&session_id),
+                    false,
+                    5_000,
+                )
+                .await
+            && let Some(ctx_id) = world.get("executionContextId").and_then(Value::as_i64)
+        {
+            if let Some(tab) = state.attached.get_mut(target_id) {
+                tab.world_id = Some(ctx_id);
+            }
+            return Ok((session_id, Some(ctx_id)));
+        }
+        Ok((session_id, None))
+    }
+
+    /// Configures `--lean`, `--instant-motion`, and `--viewport` on an attached session tab.
+    pub async fn configure_tab_options(
+        &mut self,
+        state: &mut SessionState,
+        target_id: &str,
+        lean: bool,
+        instant_motion: bool,
+        viewport: Option<(u32, u32)>,
+    ) -> Result<(), BrowseError> {
+        let session_id = self.ensure_attached(state, target_id, true).await?;
+        if lean {
+            let _ = self
+                .cdp_call(
+                    state,
+                    "Network.enable",
+                    &json!({}),
+                    Some(&session_id),
+                    false,
+                    5_000,
+                )
+                .await;
+            let _ = self
+                .cdp_call(
+                    state,
+                    "Network.setBlockedURLs",
+                    &json!({ "urls": LEAN_BLOCKED_URLS }),
+                    Some(&session_id),
+                    true,
+                    5_000,
+                )
+                .await;
+            if let Some(tab) = state.attached.get_mut(target_id) {
+                tab.lean = true;
+            }
+        }
+        if instant_motion {
+            let _ = self
+                .cdp_call(
+                    state,
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    &json!({ "source": INSTANT_MOTION_SCRIPT }),
+                    Some(&session_id),
+                    true,
+                    5_000,
+                )
+                .await;
+            let _ = self
+                .cdp_call(
+                    state,
+                    "Runtime.evaluate",
+                    &json!({ "expression": INSTANT_MOTION_SCRIPT, "returnByValue": true }),
+                    Some(&session_id),
+                    true,
+                    5_000,
+                )
+                .await;
+            if let Some(tab) = state.attached.get_mut(target_id) {
+                tab.instant_motion = true;
+            }
+        }
+        if let Some((w, h)) = viewport {
+            self.cdp_call(
+                state,
+                "Emulation.setDeviceMetricsOverride",
+                &json!({
+                    "width": w,
+                    "height": h,
+                    "deviceScaleFactor": 1,
+                    "mobile": false
+                }),
+                Some(&session_id),
+                true,
+                5_000,
+            )
+            .await?;
+            if let Some(tab) = state.attached.get_mut(target_id) {
+                tab.viewport = Some((w, h));
+            }
+        }
+        Ok(())
+    }
+
+    /// Bounded cleanup (<= 150ms) releasing any held keys, mouse buttons, or active drags when a
+    /// client disconnects mid-command (Ctrl-C).
+    pub async fn release_held_inputs(&mut self, state: &mut SessionState) {
+        if state.held.is_empty() {
+            return;
+        }
+        let held = std::mem::take(&mut state.held);
+        let Some(cdp) = self.cdp.clone().filter(|c| !c.is_closed()) else {
+            return;
+        };
+        let Some(session_id) = held.target_session.as_deref() else {
+            return;
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(150), async {
+            if let Some(button) = held.mouse_button {
+                let _ = cdp
+                    .call(
+                        "Input.dispatchMouseEvent",
+                        &json!({
+                            "type": "mouseReleased",
+                            "x": state.mouse.0,
+                            "y": state.mouse.1,
+                            "button": button,
+                            "clickCount": 1
+                        }),
+                        Some(session_id),
+                        100,
+                    )
+                    .await;
+            }
+            for key in held.keys.into_iter().rev() {
+                let _ = cdp
+                    .call(
+                        "Input.dispatchKeyEvent",
+                        &json!({ "type": "keyUp", "key": key }),
+                        Some(session_id),
+                        100,
+                    )
+                    .await;
+            }
+            if held.dragging {
+                let _ = cdp
+                    .call(
+                        "Input.dispatchDragEvent",
+                        &json!({
+                            "type": "dragCancel",
+                            "x": state.mouse.0,
+                            "y": state.mouse.1,
+                            "data": { "items": [], "dragOperationsMask": 0 }
+                        }),
+                        Some(session_id),
+                        100,
+                    )
+                    .await;
+            }
+        })
+        .await;
+    }
+}

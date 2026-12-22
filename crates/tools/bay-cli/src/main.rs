@@ -12,6 +12,7 @@ use std::io::{IsTerminal, Read};
 use clap::{Args, Parser, Subcommand};
 
 use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
+use bay_cli::browse::cli::{self as browse_cli, BrowseArgs};
 use bay_cli::browser::Session;
 use bay_cli::call_cli::{self, CallArgs, MethodsArgs};
 use bay_cli::config_cli::{self, ConfigArgs, ThemeArgs};
@@ -116,6 +117,9 @@ enum Command {
     Config(ConfigArgs),
     /// inspect or edit Bay appearance, window material, density, and space themes
     Theme(ThemeArgs),
+    /// fast persistent-session page automation backed by a warm background daemon
+    #[command(long_about = browse_cli::BROWSE_DESCRIPTION)]
+    Browse(BrowseArgs),
 }
 
 #[derive(Subcommand)]
@@ -373,6 +377,9 @@ fn main() {
     if args == [plugin_test::HOST] {
         std::process::exit(i32::from(plugin_test::host().is_err()));
     }
+    if args == [bay_cli::browse::DAEMON_ARG] {
+        std::process::exit(bay_cli::browse::daemon::run_daemon_entrypoint());
+    }
     let status = run(&args);
 
     std::process::exit(status);
@@ -485,6 +492,7 @@ fn run(args: &[String]) -> i32 {
         Command::Downloads(args) => block_on(workspace_cli::run_downloads(args)),
         Command::Config(args) => block_on(config_cli::run_config(args)),
         Command::Theme(args) => block_on(config_cli::run_theme(args)),
+        Command::Browse(args) => block_on(async move { browse_cli::run_browse(args).await.0 }),
     };
 
     lease.release();

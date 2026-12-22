@@ -5,6 +5,7 @@
 //! to coding agents, and `bay on` runs a program when something happens in Bay.
 
 pub mod agent_access;
+pub mod browse;
 pub mod browser;
 pub mod browsing;
 pub mod bundle;
