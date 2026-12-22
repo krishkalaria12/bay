@@ -253,7 +253,7 @@ fn panel(view: &NewTab, theme: &Theme, cx: &mut App) -> Vec<AnyElement> {
                     div()
                         .text_size(px(12.))
                         .text_color(color(&theme.text_secondary))
-                        .child("Choose how you would like to view your tabs:"),
+                        .child("Choose how to view your tabs. This window, and new ones:"),
                 )
                 .child(
                     div()
