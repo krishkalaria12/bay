@@ -26,7 +26,10 @@ pub use protocol::{
     Request, SOCKET_NAME, check_client_protocol, hello_payload, method_catalog,
     method_catalog_json, method_mutates, parse_request, reply_err, reply_ok, shows_control_pill,
 };
-pub use server::{ControlEvent, ControlServer, InboundRequest};
+pub use server::{
+    ControlEvent, ControlReceiver, ControlReply, ControlSender, ControlServer, InboundRequest,
+    channel as control_channel,
+};
 
 /// Path to the native control endpoint file inside Bay's data directory.
 pub fn control_socket_path(data_dir: &Path) -> PathBuf {

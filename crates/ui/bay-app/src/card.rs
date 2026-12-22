@@ -284,8 +284,9 @@ pub fn render(
     {
         root = root.child(crate::peek::layer(view, theme, &peek, *rect, window, cx));
     }
-    // The window's toast (toast.rs), at the card's foot.
+    // The window's toast (toast.rs) and active CLI control pill (cli/pill.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
+    root = root.children(crate::cli::control_pill_layer(theme, cx));
     if crate::site::toolbar::moving(cx) {
         window.request_animation_frame();
     }

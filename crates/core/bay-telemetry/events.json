@@ -473,7 +473,36 @@
       "fields": {
         "duration_ms": "number",
         "success": "boolean",
-        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback"]
+        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback", "call", "methods"]
+      }
+    },
+    "control_request": {
+      "group": "Speed",
+      "line": "Native control socket request area, duration, mutation flag, caller category and outcome, without arguments, page addresses or program names.",
+      "fields": {
+        "area": [
+          "control",
+          "plugins",
+          "workspace",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "commands",
+          "bookmarks",
+          "history",
+          "downloads",
+          "settings",
+          "sites",
+          "shields",
+          "extensions",
+          "media",
+          "other"
+        ],
+        "mutates": "boolean",
+        "ipc_ms": "number",
+        "caller_kind": ["agent", "app", "cli", "unknown"],
+        "outcome": ["ok", "refused", "unauthorized", "bad_request", "unknown_method", "error"]
       }
     },
     "site_page_view": {

@@ -21,12 +21,21 @@ pub const MAX_CONNECTIONS: usize = 16;
 pub const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(45);
 
+pub type ControlSender = async_channel::Sender<ControlEvent>;
+pub type ControlReceiver = async_channel::Receiver<ControlEvent>;
+pub type ControlReply = async_channel::Sender<Value>;
+
+/// Creates the unbounded event channel connecting `ControlServer` to the app's main thread.
+pub fn channel() -> (ControlSender, ControlReceiver) {
+    async_channel::unbounded()
+}
+
 /// A single validated control request awaiting dispatch on the desktop app's main thread.
 pub struct InboundRequest {
     pub connection_id: u64,
     pub peer: PeerIdentity,
     pub request: Request,
-    pub reply: async_channel::Sender<Value>,
+    pub reply: ControlReply,
 }
 
 /// Lifecycle notifications emitted by the control socket server.
