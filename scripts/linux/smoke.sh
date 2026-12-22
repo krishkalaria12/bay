@@ -1,11 +1,10 @@
 #!/bin/bash
-# Starts Bay (an AppImage, or a staged app's bay-wrapper) on an X display and checks that it opens a window, keeps
-# running, survives a tab closing and that chrome://bay logs no errors. CI runs it under xvfb-run; it needs xdotool,
-# curl and jq.
+# Starts Bay on an isolated X display and checks startup, native clicks and tab closing.
+# CI runs it under xvfb-run with Node, xdotool, curl and jq.
 #
 #   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
 #
-# This is liveness only: the sandbox's AppArmor setup, GPU and video decoding still need a real desktop.
+# The sandbox's AppArmor setup, GPU and video decoding still need a real desktop.
 set -uo pipefail
 
 app=$(readlink -f "$1")
@@ -16,8 +15,11 @@ log="$data/chrome_debug.log"
 [[ -n "${DISPLAY:-}" ]] || { echo "no X display; run under xvfb-run" >&2; exit 2; }
 
 failure=""
-BAY_DATA_DIR="$data" "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
-  --remote-debugging-port=0 about:blank &
+# Skip the onboarding overlay. Launch without a URL, like opening the AppImage from the desktop.
+mkdir -p "$data/BayDocuments"
+echo '{"version":1,"completedAt":1}' > "$data/BayDocuments/onboarding.json"
+BAY_DATA_DIR="$data" BAY_BACKGROUND=1 "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
+  --remote-debugging-port=0 &
 pid=$!
 
 window=""
@@ -28,7 +30,7 @@ for ((i = 0; i < startup * 4; i++)); do
     failure="Bay exited during startup with code $?"
     break
   fi
-  window=$(xdotool search --class Bay 2>/dev/null | head -1 || true)
+  window=$(xdotool search --onlyvisible --class '^Bay$' 2>/dev/null || true)
   [[ -n "$window" ]] && break
 done
 if [[ -z "$failure" && -z "$window" ]]; then
@@ -43,6 +45,16 @@ if [[ -z "$failure" ]]; then
     failure="Bay exited after creating its window: $?"
   elif (( ${ui_errors:-0} > 0 )); then
     failure="Bay's UI logged $ui_errors errors; they are listed below"
+  else
+    # The unwanted Chromium startup window can stay unmapped under Xvfb.
+    mapfile -t windows < <(xdotool search --class '^Bay$')
+    if (( ${#windows[@]} != 1 )); then
+      failure="Expected one native Bay window after startup, found ${#windows[@]}"
+    elif [[ $(xdotool search --onlyvisible --class '^Bay$') != "${windows[0]}" ]]; then
+      failure="The Bay window is no longer visible"
+    elif ! node "$(dirname "$0")/smoke-input.mjs" "$data" "${windows[0]}"; then
+      failure="Bay failed the startup and click checks"
+    fi
   fi
 fi
 
@@ -85,4 +97,4 @@ if [[ -n "$failure" ]]; then
   echo "::error::$failure"
   exit 1
 fi
-echo "Liveness passed: Bay opened a window, kept running, closed a tab and its UI logged no errors"
+echo "Bay opened one window, handled native clicks and closed a tab"
