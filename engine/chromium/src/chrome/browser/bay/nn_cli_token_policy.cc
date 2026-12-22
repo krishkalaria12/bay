@@ -370,6 +370,11 @@ std::string TokenClient::Refusal(const std::string& method,
     }
     params.Remove("nativeVirtualKeyCode");
     params.Remove("isSystemKey");
+  } else if (method.starts_with("Emulation.") ||
+             method == "Network.setBlockedURLs") {
+    if (session.empty()) {
+      return "without an attached page session";
+    }
   }
   return std::string();
 }

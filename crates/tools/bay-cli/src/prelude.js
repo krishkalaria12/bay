@@ -447,20 +447,7 @@ class Tab {
   }
 
   prepareInput(session) {
-    this.inputReady ??= (async () => {
-      try {
-        await this.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, session);
-      } catch {
-        return;
-      }
-
-      for (const deadline = Date.now() + 2000; Date.now() < deadline; await sleep(25)) {
-        const reply = await this.cdp.send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true }, session).catch(() => null);
-        const result = reply && reply.result && typeof reply.result === "object" ? reply.result : null;
-
-        if (!reply || (result && result.value === "visible")) return;
-      }
-    })();
+    this.inputReady ??= this.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, session).catch(() => {});
 
     return this.inputReady;
   }

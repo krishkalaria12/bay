@@ -16,6 +16,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/bay/nn_cli_token_policy.h"
+#include "chrome/browser/bay/nn_cli_visible_tabs.h"
 #include "content/public/browser/devtools_agent_host.h"
 
 class GURL;
@@ -124,6 +125,7 @@ class TokenClient : public BayDevToolsTokenClient {
   std::map<std::string, std::string> targets_;
   std::map<std::string, Contexts> sessions_;
   std::map<std::pair<std::string, int>, std::string> outstanding_;
+  VisibleTabKeeper visible_tabs_;
   bool wedged_ = false;
 };
 
