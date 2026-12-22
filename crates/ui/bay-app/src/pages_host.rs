@@ -33,6 +33,10 @@ impl PagesHost for ShellHost {
             "easel" => cx
                 .new(|cx| crate::easel::EaselPage::new(host, window_id, tab_id, window, cx))
                 .into(),
+            #[cfg(debug_assertions)]
+            "design" => cx
+                .new(|cx| bay_widgets::ui::gallery::Gallery::new(window, cx))
+                .into(),
             _ => return None,
         })
     }

@@ -1,0 +1,835 @@
+//! `bay://design`, in development builds only: every shared control in every state, drawn by the code the app uses, in
+//! any look a window can have.
+
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use gpui::{
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
+    Styled, Window, div, prelude::*, px,
+};
+
+use super::{
+    Button, ButtonKind, ButtonSize, Check, Checkbox, Field, IconButton, IconButtonSize, MenuRow,
+    Notice, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface, SurfaceRole, Switch,
+    focus_ring, group, ink, key_hint, letter_tile, page_header, section_header, shadow,
+    style_field, text,
+};
+use crate::Icon;
+use crate::text_input::TextInput;
+
+const COLORS: [&str; 9] = [
+    "neutral", "blue", "purple", "pink", "red", "orange", "yellow", "green", "plum",
+];
+const GROUNDS: [&str; 3] = ["Page", "Panel", "Window"];
+const WIDTHS: [&str; 2] = ["Wide", "Narrow"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Buttons,
+    Choices,
+    Fields,
+    Rows,
+    Surfaces,
+    Pages,
+    Text,
+    Colors,
+}
+
+impl Part {
+    const ALL: [(Self, &'static str, &'static str); 8] = [
+        (Self::Buttons, "Buttons", "capsule"),
+        (Self::Choices, "Choices", "switch.2"),
+        (Self::Fields, "Fields", "character.cursor.ibeam"),
+        (Self::Rows, "Rows", "list.bullet"),
+        (Self::Surfaces, "Surfaces", "square.on.square"),
+        (Self::Pages, "Pages", "doc"),
+        (Self::Text, "Text", "textformat"),
+        (Self::Colors, "Colors", "paintpalette"),
+    ];
+}
+
+/// How the gallery's controls look: not the window's own look, so every one can be seen in any window.
+struct Look {
+    color: usize,
+    dark: bool,
+    contrast: bool,
+    ground: usize,
+    width: usize,
+}
+
+impl Look {
+    fn roles(&self) -> Roles {
+        let key = format!(
+            "{}:{}{}",
+            COLORS[self.color],
+            if self.dark { "dark" } else { "light" },
+            if self.contrast { "!contrast" } else { "" },
+        );
+        let theme = bay_theme::theme_for_rc(&key);
+        theme.roles(match self.ground {
+            0 => Ground::Page,
+            1 => Ground::Panel,
+            _ => Ground::Window,
+        })
+    }
+}
+
+/// What the samples hold, so they can be tried.
+struct Samples {
+    on: bool,
+    card: usize,
+    segment: usize,
+    row: usize,
+    clicks: usize,
+}
+
+pub struct Gallery {
+    part: Part,
+    look: Look,
+    samples: Samples,
+    empty: Entity<TextInput>,
+    filled: Entity<TextInput>,
+    search: Entity<TextInput>,
+    wrong: Entity<TextInput>,
+}
+
+impl Gallery {
+    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        let field = |placeholder: &'static str, typed: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut field = TextInput::new(placeholder, cx);
+                field.set_accessibility_label(placeholder, cx);
+                field.set_text(typed, cx);
+                field
+            })
+        };
+        Self {
+            part: Part::Buttons,
+            look: Look {
+                color: 1,
+                dark: matches!(
+                    window.appearance(),
+                    gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+                ),
+                contrast: false,
+                ground: 0,
+                width: 0,
+            },
+            samples: Samples {
+                on: true,
+                card: 0,
+                segment: 0,
+                row: 1,
+                clicks: 0,
+            },
+            empty: field("Name", "", cx),
+            filled: field("Folder", "Reading list", cx),
+            search: field("Search history", "", cx),
+            wrong: field("Address", "not an address", cx),
+        }
+    }
+
+    /// The looks to draw in, drawn in the look itself.
+    fn switches(&self, r: &Roles, cx: &mut Context<Self>) -> impl IntoElement {
+        let reduced = cx.reduce_motion();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::ROW))
+            .child(
+                Segmented::new(
+                    "gallery-dark",
+                    "Appearance",
+                    ["Light", "Dark"],
+                    usize::from(self.look.dark),
+                    r,
+                )
+                .on_pick(
+                    cx.processor(|view, pick, _, cx| {
+                        view.look_at(cx, |look| look.dark = pick == 1)
+                    }),
+                ),
+            )
+            .child(
+                Segmented::new("gallery-ground", "Behind", GROUNDS, self.look.ground, r).on_pick(
+                    cx.processor(|view, pick, _, cx| view.look_at(cx, |look| look.ground = pick)),
+                ),
+            )
+            .child(
+                Segmented::new("gallery-width", "Width", WIDTHS, self.look.width, r).on_pick(
+                    cx.processor(|view, pick, _, cx| view.look_at(cx, |look| look.width = pick)),
+                ),
+            )
+            .child(
+                Select::new("gallery-color", "Space color", COLORS[self.look.color], r).on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.look_at(cx, |look| look.color = (look.color + 1) % COLORS.len());
+                    }),
+                ),
+            )
+            .child(
+                Checkbox::new("gallery-contrast", "Contrast", self.look.contrast, r).on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.look_at(cx, |look| look.contrast = !look.contrast);
+                    }),
+                ),
+            )
+            .child(
+                Checkbox::new("gallery-motion", "Reduce motion", reduced, r)
+                    .on_click(|_, _, cx| cx.set_reduce_motion(!cx.reduce_motion())),
+            )
+    }
+
+    fn look_at(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Look)) {
+        change(&mut self.look);
+        cx.notify();
+    }
+
+    fn clicked(
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(|view, _, _, cx| {
+            view.samples.clicks += 1;
+            cx.notify();
+        })
+    }
+
+    fn flip(cx: &mut Context<Self>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(|view, _, _, cx| {
+            view.samples.on = !view.samples.on;
+            cx.notify();
+        })
+    }
+
+    fn buttons(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let kinds = [
+            (ButtonKind::Main, "Save"),
+            (ButtonKind::Normal, "Cancel"),
+            (ButtonKind::Plain, "Reset"),
+            (ButtonKind::Destructive, "Delete"),
+        ];
+        let sizes = [ButtonSize::Small, ButtonSize::Regular, ButtonSize::Large];
+        let mut out: Vec<AnyElement> = kinds
+            .into_iter()
+            .map(|(kind, title)| {
+                let sample = |state: &str, size: ButtonSize| {
+                    Button::new(id(&format!("{title}-{state}-{size:?}")), title, r)
+                        .kind(kind)
+                        .size(size)
+                };
+                let mut row: Vec<AnyElement> = sizes
+                    .iter()
+                    .map(|&size| {
+                        sample("on", size)
+                            .on_click(Self::clicked(cx))
+                            .into_any_element()
+                    })
+                    .collect();
+                row.push(
+                    sample("icon", ButtonSize::Regular)
+                        .icon("arrow.down.circle")
+                        .on_click(Self::clicked(cx))
+                        .into_any_element(),
+                );
+                row.push(
+                    sample("busy", ButtonSize::Regular)
+                        .busy(true)
+                        .into_any_element(),
+                );
+                row.push(
+                    sample("off", ButtonSize::Regular)
+                        .disabled(true)
+                        .into_any_element(),
+                );
+                row.push(focused(
+                    sample("focus", ButtonSize::Regular),
+                    corner::CONTROL,
+                    r,
+                ));
+                shown(r, &format!("{kind:?}"), row)
+            })
+            .collect();
+        let icon = |state: &str, size: IconButtonSize| {
+            IconButton::new(id(&format!("icon-{state}-{size:?}")), "plus", "New Tab", r).size(size)
+        };
+        out.push(shown(
+            r,
+            "Icon button",
+            [
+                icon("on", IconButtonSize::Small)
+                    .on_click(Self::clicked(cx))
+                    .into_any_element(),
+                icon("on", IconButtonSize::Regular)
+                    .on_click(Self::clicked(cx))
+                    .into_any_element(),
+                icon("open", IconButtonSize::Regular)
+                    .open(true)
+                    .into_any_element(),
+                icon("off", IconButtonSize::Regular)
+                    .disabled(true)
+                    .into_any_element(),
+                focused(icon("focus", IconButtonSize::Regular), corner::CONTROL, r),
+            ],
+        ));
+        let select = |state: &str| {
+            Select::new(
+                id(&format!("select-{state}")),
+                "Search engine",
+                "DuckDuckGo",
+                r,
+            )
+        };
+        out.push(shown(
+            r,
+            "Select",
+            [
+                select("on").on_click(Self::clicked(cx)).into_any_element(),
+                select("off").disabled(true).into_any_element(),
+                focused(select("focus"), corner::CONTROL, r),
+            ],
+        ));
+        out.push(
+            text(
+                TextRole::Support,
+                r.text_second,
+                format!("{} clicks", self.samples.clicks),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn choices(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = self.samples.on;
+        vec![
+            shown(
+                r,
+                "Switch",
+                [
+                    Switch::new("switch", "Sample", on, r)
+                        .on_click(Self::flip(cx))
+                        .into_any_element(),
+                    Switch::new("switch-off", "Sample", false, r).into_any_element(),
+                    Switch::new("switch-on", "Sample", true, r).into_any_element(),
+                    Switch::new("switch-no", "Sample", false, r)
+                        .disabled(true)
+                        .into_any_element(),
+                    Switch::new("switch-yes", "Sample", true, r)
+                        .disabled(true)
+                        .into_any_element(),
+                    focused(
+                        Switch::new("switch-focus", "Sample", true, r),
+                        Switch::HEIGHT / 2.,
+                        r,
+                    ),
+                ],
+            ),
+            shown(
+                r,
+                "Checkbox",
+                [
+                    Checkbox::new("check", "Passwords", on, r)
+                        .on_click(Self::flip(cx))
+                        .into_any_element(),
+                    Checkbox::new("check-some", "Some", Check::Some, r).into_any_element(),
+                    Checkbox::new("check-off", "Off", false, r).into_any_element(),
+                    Checkbox::new("check-no", "Can't", true, r)
+                        .disabled(true)
+                        .into_any_element(),
+                    focused(
+                        Checkbox::new("check-focus", "Focused", true, r),
+                        corner::MARK,
+                        r,
+                    ),
+                ],
+            ),
+            shown(
+                r,
+                "Segmented",
+                [Segmented::new(
+                    "segments",
+                    "Sort",
+                    ["Newest", "Name", "Size"],
+                    self.samples.segment,
+                    r,
+                )
+                .on_pick(cx.processor(|view, pick, _, cx| {
+                    view.samples.segment = pick;
+                    cx.notify();
+                }))
+                .into_any_element()],
+            ),
+            titled(
+                r,
+                "Radio card",
+                div().flex().gap(px(space::ROW)).children(
+                    [
+                        ("Solid", "The space's color"),
+                        ("Glass", "Shows what's behind"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (title, detail))| {
+                        RadioCard::new(
+                            SharedString::from(title),
+                            title,
+                            self.samples.card == index,
+                            r,
+                        )
+                        .detail(detail)
+                        .picture(
+                            div()
+                                .h(px(64.))
+                                .rounded(px(corner::SMALL))
+                                .bg(ink(r.control_pressed)),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.samples.card = index;
+                            cx.notify();
+                        }))
+                    })
+                    .chain([RadioCard::new("card-off", "Not here", false, r)
+                        .detail("Needs macOS 26")
+                        .picture(
+                            div()
+                                .h(px(64.))
+                                .rounded(px(corner::SMALL))
+                                .bg(ink(r.control_pressed)),
+                        )
+                        .disabled(true)]),
+                ),
+            ),
+        ]
+    }
+
+    fn fields(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        for field in [&self.empty, &self.filled, &self.search, &self.wrong] {
+            style_field(field, r, cx);
+        }
+        let hint = IconButton::new("field-clear", "xmark", "Clear", r)
+            .size(IconButtonSize::Small)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.filled.update(cx, |field, cx| field.set_text("", cx));
+            }));
+        vec![
+            titled(r, "Empty", Field::new(&self.empty, r)),
+            titled(r, "Filled", Field::new(&self.filled, r).trailing(hint)),
+            titled(r, "Search", Field::search(&self.search, r)),
+            titled(
+                r,
+                "Can't be used",
+                Field::new(&self.wrong, r)
+                    .problem(Some("Type an address, such as example.com".into())),
+            ),
+            titled(r, "Disabled", Field::new(&self.filled, r).disabled(true)),
+        ]
+    }
+
+    fn rows(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let settings = group(
+            r,
+            [
+                Row::new("Show tab previews", r)
+                    .detail("Rest the pointer on a tab to see its page")
+                    .control(
+                        Switch::new("row-switch", "Show tab previews", self.samples.on, r)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.samples.on = !view.samples.on;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+                Row::new("Search engine", r)
+                    .control(Select::new("row-select", "Search engine", "DuckDuckGo", r))
+                    .into_any_element(),
+                Row::new("Passwords", r)
+                    .icon(Icon::new("key").size(14.).color(ink(r.icon)))
+                    .control(Button::new("row-button", "Open", r).size(ButtonSize::Small))
+                    .into_any_element(),
+                Row::new("Sync", r)
+                    .detail("Sign in first")
+                    .disabled(true)
+                    .control(Switch::new("row-off", "Sync", false, r).disabled(true))
+                    .into_any_element(),
+            ],
+        );
+        let sites = group(
+            r,
+            [
+                ("Hacker News", "H", "9:41"),
+                ("Wikipedia", "W", "9:12"),
+                ("Untitled", "", "8:30"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (title, letter, time))| {
+                Row::new(title, r)
+                    .icon(letter_tile(r, letter, 16.))
+                    .control(text(TextRole::Support, r.text_second, time))
+                    .selected(self.samples.row == index)
+                    .on_click(
+                        SharedString::from(title),
+                        cx.listener(move |view, _, _, cx| {
+                            view.samples.row = index;
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element()
+            }),
+        );
+        let heading = |title: &'static str, detail: Option<SharedString>, action| {
+            section_header(r, title, detail, action)
+        };
+        let change = Button::new("section-action", "Change", r)
+            .size(ButtonSize::Small)
+            .into_any_element();
+        vec![
+            div()
+                .child(heading(
+                    "Tabs",
+                    Some("How tabs look and behave".into()),
+                    Some(change),
+                ))
+                .child(settings)
+                .into_any_element(),
+            div()
+                .child(heading("Today", None, None))
+                .child(sites)
+                .into_any_element(),
+        ]
+    }
+
+    fn surfaces(&self, r: &Roles) -> Vec<AnyElement> {
+        let menu = |role: SurfaceRole| {
+            let name = format!("{role:?}");
+            Surface::new(role, r).child(
+                div()
+                    .w(px(220.))
+                    .p(px(space::SMALL))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::HAIR))
+                    .child(
+                        text(TextRole::PanelTitle, r.text, name.clone())
+                            .px(px(space::SMALL))
+                            .py(px(space::TIGHT)),
+                    )
+                    .child(
+                        MenuRow::new(id(&format!("{name}-new")), "New Tab", r)
+                            .icon("plus")
+                            .keys("⌘T"),
+                    )
+                    .child(
+                        MenuRow::new(id(&format!("{name}-open")), "Downloads", r)
+                            .icon("arrow.down.circle")
+                            .detail("2 active")
+                            .selected(true),
+                    )
+                    .child(
+                        MenuRow::new(id(&format!("{name}-off")), "Close Split", r)
+                            .icon("xmark")
+                            .disabled(true),
+                    ),
+            )
+        };
+        let depths = Depth::ALL.into_iter().map(|depth| {
+            div()
+                .size(px(96.))
+                .rounded(px(corner::CARD))
+                .bg(ink(r.panel))
+                .shadow(shadow(depth, r.dark))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(text(TextRole::Support, r.text_second, format!("{depth:?}")))
+                .into_any_element()
+        });
+        vec![
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(space::WIDE))
+                .children(SurfaceRole::ALL.map(menu))
+                .into_any_element(),
+            shown(r, "Depth", depths.collect::<Vec<_>>()),
+        ]
+    }
+
+    fn pages(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        style_field(&self.search, r, cx);
+        let clear = Button::new("page-clear", "Clear History", r).into_any_element();
+        let boxed = |content: AnyElement| {
+            div()
+                .flex_1()
+                .min_w(px(220.))
+                .h(px(220.))
+                .rounded(px(corner::CARD))
+                .border(px(1.))
+                .border_color(ink(r.group_edge))
+                .child(content)
+        };
+        vec![
+            page_header(
+                r,
+                "History",
+                Some(Field::search(&self.search, r).into_any_element()),
+                [clear],
+            )
+            .into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(space::BLOCK))
+                .child(boxed(
+                    Notice::empty("clock", "No history yet", r)
+                        .detail("Pages you visit show up here.")
+                        .into_any_element(),
+                ))
+                .child(boxed(
+                    Notice::loading("Loading history", r).into_any_element(),
+                ))
+                .child(boxed(
+                    Notice::error("Couldn't load history", r)
+                        .detail("Check your connection, then try again.")
+                        .action(Button::new("page-retry", "Try Again", r))
+                        .into_any_element(),
+                ))
+                .into_any_element(),
+            shown(
+                r,
+                "Marks",
+                [
+                    Spinner::new(r.icon).into_any_element(),
+                    key_hint(r, "⇧⌘T").into_any_element(),
+                    key_hint(r, "Ctrl+Enter").into_any_element(),
+                    letter_tile(r, "B", 16.).into_any_element(),
+                    letter_tile(r, "B", 32.).into_any_element(),
+                    letter_tile(r, "", 16.).into_any_element(),
+                ],
+            ),
+        ]
+    }
+
+    fn texts(r: &Roles) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = TextRole::ALL
+            .into_iter()
+            .map(|role| {
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(space::BLOCK))
+                    .child(
+                        text(
+                            TextRole::Support,
+                            r.text_second,
+                            format!("{} / {} / {}", role.size(), role.line(), role.weight()),
+                        )
+                        .w(px(110.)),
+                    )
+                    .child(text(role, r.text, format!("{role:?}")))
+                    .into_any_element()
+            })
+            .collect();
+        out.push(shown(
+            r,
+            "Colors of text",
+            [
+                ("Main", r.text),
+                ("Second", r.text_second),
+                ("Faint", r.text_faint),
+                ("Link", r.link),
+                ("Problem", r.problem),
+            ]
+            .map(|(name, color)| text(TextRole::Body, color, name).into_any_element()),
+        ));
+        out
+    }
+
+    fn colors(r: &Roles) -> Vec<AnyElement> {
+        let sets: [(&str, Vec<(&str, bay_theme::Rgba)>); 5] = [
+            (
+                "Main button",
+                vec![
+                    ("Rest", r.action),
+                    ("Hover", r.action_hover),
+                    ("Pressed", r.action_pressed),
+                ],
+            ),
+            (
+                "Destructive button",
+                vec![
+                    ("Rest", r.destructive),
+                    ("Hover", r.destructive_hover),
+                    ("Pressed", r.destructive_pressed),
+                ],
+            ),
+            (
+                "Control",
+                vec![
+                    ("Rest", r.control),
+                    ("Hover", r.control_hover),
+                    ("Pressed", r.control_pressed),
+                    ("Field", r.field),
+                    ("Off", r.track),
+                    ("On", r.accent),
+                ],
+            ),
+            (
+                "Row",
+                vec![
+                    ("Group", r.group),
+                    ("Hovered", r.hovered),
+                    ("Selected", r.selected),
+                ],
+            ),
+            (
+                "Behind",
+                vec![
+                    ("Top", r.ground[0]),
+                    ("Foot", r.ground[1]),
+                    ("Panel", r.panel),
+                ],
+            ),
+        ];
+        sets.into_iter()
+            .map(|(name, colors)| {
+                shown(
+                    r,
+                    name,
+                    colors.into_iter().map(|(name, color)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(space::TIGHT))
+                            .child(
+                                div()
+                                    .size(px(48.))
+                                    .rounded(px(corner::CONTROL))
+                                    .bg(ink(color))
+                                    .border(px(1.))
+                                    .border_color(ink(r.group_edge)),
+                            )
+                            .child(text(TextRole::Badge, r.text_second, name))
+                            .into_any_element()
+                    }),
+                )
+            })
+            .collect()
+    }
+}
+
+fn id(name: &str) -> SharedString {
+    SharedString::from(name.to_owned())
+}
+
+/// A name over a sample.
+fn titled(r: &Roles, name: &str, sample: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::SMALL))
+        .child(text(TextRole::Support, r.text_second, name.to_owned()))
+        .child(sample)
+        .into_any_element()
+}
+
+/// A name over samples side by side.
+fn shown(r: &Roles, name: &str, samples: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    titled(
+        r,
+        name,
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::BLOCK))
+            .children(samples),
+    )
+}
+
+/// A control as it looks with the keyboard on it.
+fn focused(control: impl IntoElement, radius: f32, r: &Roles) -> AnyElement {
+    let ring = focus_ring(Ring::Around(radius), r);
+    div()
+        .relative()
+        .flex_none()
+        .child(control)
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, (), window, cx| ring(bounds, window, cx),
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .into_any_element()
+}
+
+impl Render for Gallery {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = &self.look.roles();
+        let samples = match self.part {
+            Part::Buttons => self.buttons(r, cx),
+            Part::Choices => self.choices(r, cx),
+            Part::Fields => self.fields(r, cx),
+            Part::Rows => self.rows(r, cx),
+            Part::Surfaces => self.surfaces(r),
+            Part::Pages => self.pages(r, cx),
+            Part::Text => Self::texts(r),
+            Part::Colors => Self::colors(r),
+        };
+        let parts = div()
+            .flex_none()
+            .w(px(168.))
+            .p(px(space::ROW))
+            .flex()
+            .flex_col()
+            .gap(px(space::HAIR))
+            .child(
+                text(TextRole::PanelTitle, r.text, "Design")
+                    .px(px(space::SMALL))
+                    .pb(px(space::SMALL)),
+            )
+            .children(Part::ALL.map(|(part, name, icon)| {
+                MenuRow::new(id(&format!("part-{name}")), name, r)
+                    .icon(icon)
+                    .selected(self.part == part)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.part = part;
+                        cx.notify();
+                    }))
+            }));
+        let width = if self.look.width == 0 { 760. } else { 340. };
+        div()
+            .size_full()
+            .flex()
+            .bg(gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(ink(r.ground[0]), 0.),
+                gpui::linear_color_stop(ink(r.ground[1]), 1.),
+            ))
+            .child(parts)
+            .child(
+                div()
+                    .id("gallery")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .p(px(space::PAGE))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::PAGE))
+                    .child(self.switches(r, cx))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(width))
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::GROUP))
+                            .children(samples),
+                    ),
+            )
+    }
+}

@@ -1,6 +1,8 @@
 //! The desktop app's shared controls: every button, switch, field, row and frame a screen needs, drawn with the design
 //! values (bay_theme::design). A screen picks a control and says what it's for; it gives no sizes or colours of its
 //! own. A control that's disabled does nothing: no hover, no click, no keyboard stop.
+//!
+//! `bay://design` shows them all in a development build (gallery.rs).
 
 /// What every control that's pressed takes: whether it's off, and what a click does.
 macro_rules! press_builders {
@@ -23,6 +25,8 @@ macro_rules! press_builders {
 mod button;
 mod choice;
 mod field;
+#[cfg(debug_assertions)]
+pub mod gallery;
 mod mark;
 mod page;
 mod row;
