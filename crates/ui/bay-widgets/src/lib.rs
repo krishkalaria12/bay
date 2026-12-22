@@ -30,7 +30,7 @@ pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
 pub use browser::{NoPreview, layout, space_glyph};
 pub use color_field::ColorField;
 pub use fade::{fade_text, fade_text_over};
-pub use glass::{GlassPanel, glass_tint};
+pub use glass::GlassPanel;
 pub use icon::{Icon, SymbolPixels, draw_symbol, prewarm_symbols};
 pub use lifted::{Lifted, lifted};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};

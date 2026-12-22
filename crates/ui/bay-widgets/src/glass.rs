@@ -12,10 +12,10 @@ use crate::color;
 /// How much of a space's colour a glass fill takes.
 const PROFILE_SHARE: f32 = 0.15;
 
-/// A fill as glass's tint: moved toward the space's colour, a light fill made more see-through (more so when it isn't
-/// raised), as `glassTint` does. "#RRGGBBAA".
-pub fn glass_tint(theme: &Theme, fill: &str, raised: bool, dark: bool) -> String {
-    let f = parse_color(fill).unwrap_or(bay_theme::Rgba {
+/// A panel's fill as glass's tint: moved toward the space's colour, and see-through enough for the page to show in
+/// light and dark. "#RRGGBBAA".
+fn glass_tint(theme: &Theme) -> String {
+    let f = parse_color(&theme.panel).unwrap_or(bay_theme::Rgba {
         r: 0.0,
         g: 0.0,
         b: 0.0,
@@ -23,15 +23,7 @@ pub fn glass_tint(theme: &Theme, fill: &str, raised: bool, dark: bool) -> String
     });
     let p = parse_color(&theme.backdrop.tint_color).unwrap_or(f);
     let (r, g, b) = (f.r * 255.0, f.g * 255.0, f.b * 255.0);
-    let lightening = r + g + b > 3.0 * 127.0;
-    let alpha = f.a
-        * match (lightening, dark, raised) {
-            (false, ..) => 1.0,
-            (true, true, true) => 0.9,
-            (true, true, false) => 0.6,
-            (true, false, true) => 0.8,
-            (true, false, false) => 0.55,
-        };
+    let alpha = f.a * if theme.dark { 0.7 } else { 0.8 };
     let mix = |c: f32, toward: f32| c + (toward * 255.0 - c) * PROFILE_SHARE;
     let byte = |v: f32| (v.round().clamp(0.0, 255.0)) as u8;
     format!(
@@ -77,7 +69,7 @@ impl RenderOnce for GlassPanel {
         let t = &self.theme;
         #[cfg(target_os = "macos")]
         if t.glass && _window.liquid_glass_available() {
-            let tint = color(&glass_tint(t, &t.panel, true, t.dark));
+            let tint = color(&glass_tint(t));
             return liquid_glass()
                 .tint(tint)
                 .corner_radius(px(self.radius))
