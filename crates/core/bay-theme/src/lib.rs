@@ -18,8 +18,8 @@ use serde::Serialize;
 
 pub use color::{Rgba, parse_color};
 pub use tint::{
-    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, lighten_hex, opaque_tint,
-    page_tint, tint_for_hue,
+    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, opaque_tint, page_tint,
+    tint_for_hue,
 };
 
 /// A space's light palette: a preset's name, or a custom theme's own colours.
@@ -118,9 +118,8 @@ impl Theme {
             *from = mix_color(from, to);
         }
         self.backdrop.tint_color = mix_color(&self.backdrop.tint_color, &other.backdrop.tint_color);
+        self.backdrop.tint_end = mix_color(&self.backdrop.tint_end, &other.backdrop.tint_end);
         self.backdrop.tint_alpha += (other.backdrop.tint_alpha - self.backdrop.tint_alpha) * weight;
-        self.backdrop.tint_lightness +=
-            (other.backdrop.tint_lightness - self.backdrop.tint_lightness) * weight;
         self.grain += (other.grain - self.grain) * weight;
     }
 }
@@ -388,26 +387,15 @@ fn custom_theme(key: &str) -> Theme {
     let intensity: f64 = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let grain: f64 = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let first = colors[0].clone();
-    let last = colors[colors.len() - 1].clone();
     // Intensity takes the tint from a whisper (0.08) to well past a preset's (0.36).
-    let backdrop = BackdropTint {
+    let mut backdrop = BackdropTint {
         tint_alpha: 0.08 + 0.52 * intensity,
         ..backdrop_tint(&first, false)
     };
-    let top = opaque_tint(&backdrop, dark, solid);
-    let window_tint = if colors.len() > 1 {
-        let bottom = opaque_tint(
-            &BackdropTint {
-                tint_color: last,
-                ..backdrop.clone()
-            },
-            dark,
-            solid,
-        );
-        [top[0].clone(), bottom[0].clone()]
-    } else {
-        top
-    };
+    if let [_, .., last] = colors.as_slice() {
+        backdrop.tint_end = last.clone();
+    }
+    let window_tint = opaque_tint(&backdrop, dark, solid);
     Theme {
         edge_light: if dark {
             format!("{}80", mix(&first, "#FFFFFF", 0.5))

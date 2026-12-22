@@ -166,10 +166,9 @@ impl RenderOnce for WindowBackdrop {
             .overflow_hidden();
         #[cfg(target_os = "macos")]
         if self.glass {
-            // Glass: the desktop through the material, a base wash for the appearance, then the space's tint as a gradient
-            // from its lighter top, at the tint's alpha.
+            // Glass: the desktop through the material, a base wash for the appearance, then the space's gradient as a
+            // solid window runs it, at the tint's alpha.
             let tint = &self.backdrop;
-            let lighter = bay_theme::lighten_hex(&tint.tint_color, tint.tint_lightness);
             let alpha = tint.tint_alpha as f32 * if self.dark { 0.5 } else { 0.75 };
             let at = |hex: &str| {
                 let mut c = color(hex);
@@ -192,9 +191,10 @@ impl RenderOnce for WindowBackdrop {
             let wash = cover().bg(base);
             let tinted = cover().bg(linear_gradient(
                 180.,
-                linear_color_stop(at(&lighter), 0.),
-                linear_color_stop(at(&tint.tint_color), 1.),
-            ));
+                linear_color_stop(at(&tint.tint_color), 0.),
+                linear_color_stop(at(&tint.tint_end), 1.),
+            )
+            .color_space(ColorSpace::Oklab));
             return fill
                 .child(material)
                 .child(wash)
