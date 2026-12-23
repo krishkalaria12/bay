@@ -17,9 +17,9 @@ use gpui::{
     prelude::*, px,
 };
 
+use super::ExtensionsWindow;
 use super::{state, with};
 use bay_host::HostExt;
-use bay_media::MediaWindow;
 use bay_widgets::layout;
 
 const MOTION: Duration = Duration::from_millis(200);
@@ -76,7 +76,7 @@ fn save_width(width: f32, cx: &mut App) {
 }
 
 /// The panel and the room it takes beside the card; None when the window shows none.
-pub fn render<W: MediaWindow>(
+pub fn render<W: ExtensionsWindow>(
     view: &W,
     theme: &Theme,
     window: &mut Window,
@@ -186,7 +186,7 @@ pub fn render<W: MediaWindow>(
 }
 
 fn card(
-    view: &impl MediaWindow,
+    view: &impl ExtensionsWindow,
     theme: &Theme,
     panel: &SidePanel,
     native: Option<gpui::NativeView>,
@@ -255,7 +255,7 @@ fn card(
 
 /// The panel's edge: dragged it resizes (past its range it stretches, and goes back when let go), and a double click
 /// goes back to the width it came with.
-fn resize_handle<W: MediaWindow>(width: f32, cx: &mut Context<W>) -> AnyElement {
+fn resize_handle<W: ExtensionsWindow>(width: f32, cx: &mut Context<W>) -> AnyElement {
     div()
         .id("extension-panel-resize")
         .absolute()
@@ -301,7 +301,7 @@ fn resize_handle<W: MediaWindow>(width: f32, cx: &mut Context<W>) -> AnyElement 
 }
 
 /// The edge let go: the width it has, back in its range, is the one kept.
-fn let_go<W: MediaWindow>(view: &mut W, cx: &mut Context<W>) {
+fn let_go<W: ExtensionsWindow>(view: &mut W, cx: &mut Context<W>) {
     let Some(resize) = state(cx)
         .and_then(|s| s.resize.get(view.window_id()))
         .copied()

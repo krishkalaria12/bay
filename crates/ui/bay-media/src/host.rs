@@ -4,7 +4,8 @@
 use std::rc::Rc;
 
 use bay_host::AppHost;
-use bay_platform::shell::{ChromeWindow, PageView};
+use bay_platform::LivePage;
+use bay_platform::shell::ChromeWindow;
 use bay_runtime::Pages;
 use bay_state::Browser;
 use bay_theme::Theme;
@@ -12,16 +13,11 @@ use gpui::{AnyElement, App, Context};
 
 use super::{Media, Reply};
 
-pub struct Page<'a> {
-    pub view: &'a PageView,
-    pub document: (u64, u64),
-}
-
 pub struct MediaContext<'a> {
     pub store: &'a mut Browser,
     pub media: &'a mut Media,
     pub pages: &'a Pages,
-    pub live: &'a dyn Fn(&str) -> Option<Page<'a>>,
+    pub live: &'a dyn Fn(&str) -> Option<LivePage<'a>>,
     pub chrome: &'a dyn Fn(&str) -> Option<&'a ChromeWindow>,
     /// Only asynchronous requests need a sender. Keep it usable after this update ends.
     pub queue: &'a dyn Fn() -> Box<dyn Fn(Reply)>,

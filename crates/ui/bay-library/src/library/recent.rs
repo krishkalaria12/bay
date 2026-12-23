@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use bay_pages::downloads::{actions, file_icon_element};
+use bay_parts::downloads::{actions, file_icon_element};
 use bay_runtime::library::lists::{media_shown, public_window};
 use bay_state::model::Download;
 use bay_theme::Theme;

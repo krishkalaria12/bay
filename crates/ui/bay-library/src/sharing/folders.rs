@@ -484,7 +484,7 @@ pub(crate) fn invite(host: &Host, folder_id: &str, cx: &mut App) {
         return;
     };
     if let Some(window) = host.store(cx).resolve_window_id(None) {
-        super::sheet::share_folder(&path, &window);
+        bay_parts::share::share_folder(&path, &window);
     }
 }
 

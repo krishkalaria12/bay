@@ -25,10 +25,9 @@ use serde_json::{Value, json};
 
 mod menu;
 
-use super::downloads::actions::{self as download, Place};
-use super::downloads::download_row;
-use super::page_theme;
-use crate::Host;
+use bay_parts::downloads::actions::{self as download, Place};
+use bay_parts::downloads::download_row;
+use bay_parts::page::{Host, page_behind, page_theme};
 
 const WIDTH: f32 = 760.;
 /// The panel's height, in the window's room.
@@ -381,7 +380,7 @@ impl Render for DownloadsPanel {
             .child(foot(&r, primary, cx));
         let id = SharedString::from(format!("downloads-surface:{}", self.opened));
         let mut surface = Surface::new(id, &look).shown(shown).child(content);
-        if let Some(behind) = crate::page_behind(self.host.store(cx), &self.window_id, &theme) {
+        if let Some(behind) = page_behind(self.host.store(cx), &self.window_id, &theme) {
             surface = surface.behind(behind);
         }
         let menu = self.render_menu(&theme, (width, height), window, cx);

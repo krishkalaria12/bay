@@ -1347,7 +1347,7 @@ impl Shell {
             crate::extensions::follow(
                 &self.store,
                 |tab| {
-                    self.live(tab).map(|live| bay_media::Page {
+                    self.live(tab).map(|live| bay_platform::LivePage {
                         view: live.page(),
                         document: live.document_stamp(),
                     })

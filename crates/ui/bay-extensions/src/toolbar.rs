@@ -11,14 +11,14 @@ use gpui::{
     px, rgb,
 };
 
+use super::ExtensionsWindow;
 use super::{set_anchor, state};
-use bay_media::MediaWindow;
 
 /// The symbol of an extension with no icon of its own, and of the menu with the rest.
 const PUZZLE: &str = "puzzlepiece.extension";
 
 /// The window's pinned extensions and whether the puzzle button shows.
-fn buttons(view: &impl MediaWindow, cx: &App) -> (Vec<Extension>, bool) {
+fn buttons(view: &impl ExtensionsWindow, cx: &App) -> (Vec<Extension>, bool) {
     let b = bay_host::host(cx).store(cx);
     let shown = super::window_extensions(cx, b, view.window_id());
     let refs: Vec<&Extension> = shown.iter().collect();
@@ -27,10 +27,10 @@ fn buttons(view: &impl MediaWindow, cx: &App) -> (Vec<Extension>, bool) {
 }
 
 /// How many buttons there are beside the address: the cast, the plugins' and the extensions'.
-pub fn count(view: &impl MediaWindow, cx: &App) -> usize {
+pub fn count(view: &impl ExtensionsWindow, cx: &App) -> usize {
     let Some(s) = state(cx) else { return 0 };
     let (pinned, overflow) = buttons(view, cx);
-    let cast = bay_media::has_cast(&view.media_host(), view.window_id(), cx);
+    let cast = view.has_cast(cx);
     usize::from(cast) + s.host.plugin_count() + pinned.len() + usize::from(overflow)
 }
 
@@ -55,7 +55,7 @@ pub fn anchor_probe(key: String) -> impl IntoElement {
 }
 
 /// The first `count` of the buttons in a row, on what `r` reads on; None when there are none.
-pub fn render<W: MediaWindow>(
+pub fn render<W: ExtensionsWindow>(
     view: &W,
     r: &Roles,
     tab_id: &str,
@@ -65,7 +65,7 @@ pub fn render<W: MediaWindow>(
     if count == 0 {
         return None;
     }
-    let cast = bay_media::cast_button(&view.media_host(), view.window_id(), r, cx);
+    let cast = view.cast_button(r, cx);
     let mut left = count - usize::from(cast.is_some());
     let mut plugins = state(cx)?.host.plugin_buttons(view.window_id(), r);
     plugins.truncate(left);

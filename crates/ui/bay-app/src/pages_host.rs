@@ -1,7 +1,7 @@
 //! Browser-window actions and contributed pages for bay-pages.
 use crate::{app::Shell, host::ShellHost};
 use bay_core::tidy_downloads::TidyName;
-use bay_pages::{Host, PagesHost};
+use bay_parts::page::{Host, PagesHost};
 use bay_runtime::bookmark_dialog::DialogRequest;
 use bay_state::model::Download;
 use gpui::{AnyView, App, AppContext, Entity, Window};

@@ -23,7 +23,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 
-use super::flow::ImportFlow;
+use bay_parts::import::ImportFlow;
 
 /// The strip along the top that moves the window.
 const DRAG_BAR: f32 = 40.;

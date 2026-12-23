@@ -16,7 +16,7 @@ const SETTINGS: &str = "settings";
 /// A terminal request can arrive without a Settings window. Keep consent in
 /// Bay's focused window, even when it contains a plugin layout.
 pub(super) fn parent(options: ConfirmOptions, cx: &App) -> ConfirmOptions {
-    if bay_settings::window(cx).is_some() {
+    if bay_host::host(cx).settings_open(cx) {
         options.within(SETTINGS)
     } else {
         options

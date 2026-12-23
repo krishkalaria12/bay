@@ -158,7 +158,11 @@ fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
         .on_mouse_down(MouseButton::Left, move |_, _, cx| press(&down, true, cx))
         .on_mouse_up(MouseButton::Left, move |_, _, cx| press(&up, false, cx))
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| press(&out, false, cx))
-        .child(img(bay_import_ui::app_icon()).flex_none().size(px(PICTURE)))
+        .child(
+            img(bay_parts::import::app_icon())
+                .flex_none()
+                .size(px(PICTURE)),
+        )
         .child(words);
     let (host, window) = (view.host.clone(), window());
     div()

@@ -5,7 +5,6 @@
 
 pub(crate) mod easels;
 pub mod folders;
-pub mod sheet;
 
 use std::cell::RefCell;
 use std::collections::HashSet;

@@ -37,17 +37,26 @@ use gpui::{App, BorrowAppContext, Global, Image, NativeView};
 use serde_json::{Value, json};
 
 use bay_host::{AppHost, HostExt};
+use bay_platform::LivePage;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use std::rc::Rc;
 
 /// Live tab access outside a browser update, plus the app's plugin toolbar contributions.
 pub trait ExtensionsHost: AppHost {
-    fn page<'a>(&self, tab: &str, cx: &'a App) -> Option<bay_media::Page<'a>>;
+    fn page<'a>(&self, tab: &str, cx: &'a App) -> Option<LivePage<'a>>;
     fn browser_id(&self, tab: &str, cx: &App) -> i64;
     fn changed(&self, cx: &mut App);
     fn manage_extensions(&self, cx: &mut App);
     fn plugin_count(&self) -> usize;
     fn plugin_buttons(&self, window: &str, r: &bay_theme::design::Roles) -> Vec<gpui::AnyElement>;
+}
+
+/// The window extensions show their buttons and side panel in.
+pub trait ExtensionsWindow: Sized + 'static {
+    fn window_id(&self) -> &str;
+    /// Whether the window casts, which has a button before the extensions'.
+    fn has_cast(&self, cx: &App) -> bool;
+    fn cast_button(&self, r: &bay_theme::design::Roles, cx: &App) -> Option<gpui::AnyElement>;
 }
 
 type Host = Rc<dyn ExtensionsHost>;
@@ -440,7 +449,7 @@ pub fn set_active(active: bool, cx: &mut App) {
 
 /// Follows the store (the host's sync): new windows' profiles are read, a popup closes when its window shows another
 /// tab, and a window's panel and actions follow its tab.
-pub fn follow<'a>(b: &Browser, page: impl Fn(&str) -> Option<bay_media::Page<'a>>, cx: &mut App) {
+pub fn follow<'a>(b: &Browser, page: impl Fn(&str) -> Option<LivePage<'a>>, cx: &mut App) {
     if !cx.has_global::<ExtensionsState>() {
         return;
     }

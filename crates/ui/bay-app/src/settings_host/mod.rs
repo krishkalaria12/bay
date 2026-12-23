@@ -6,7 +6,6 @@ use crate::extensions::SETTINGS_WINDOW;
 use crate::host::ShellHost;
 use crate::prompts::SETTINGS;
 use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
-use bay_plugins_ui::settings as plugins;
 use bay_runtime::kill_switches::Active;
 use bay_runtime::settings_nav::Page;
 use bay_runtime::settings_panes::extensions::Extension;
@@ -23,6 +22,7 @@ use serde_json::{Map, Value};
 mod apps;
 mod coding_agents;
 mod live_folders;
+mod plugins;
 pub mod sync;
 
 /// The shell the moved panes hand off to (a sign-in, a page, a folder's delete).
@@ -139,10 +139,6 @@ impl SettingsHost for ShellHost {
         )
         .detach();
         dialog.into()
-    }
-
-    fn import(&self, cx: &mut App) {
-        crate::import::open(None, cx);
     }
 
     fn updates(&self, cx: &App) -> UpdateState {

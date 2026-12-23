@@ -29,7 +29,7 @@ use serde_json::Value;
 use super::OnboardingView;
 use super::artwork::{BAY_GLOW, BAY_SKY, WHITE, glow};
 use super::ui::{ProgressInks, START, progress};
-use bay_import_ui::flow::ImportFlow;
+use bay_parts::import::ImportFlow;
 
 type Cx<'a> = Context<'a, OnboardingView>;
 
@@ -91,7 +91,7 @@ impl Handoff {
         });
         cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         #[cfg(target_os = "macos")]
-        let found = bay_import_ui::places()
+        let found = bay_parts::import::places()
             .map(|p| p.installed())
             .unwrap_or_default()
             .into_iter()
@@ -217,7 +217,7 @@ impl Handoff {
             return;
         };
         if logic::needs_window(&source) {
-            bay_import_ui::open(Some(source.id.clone()), cx);
+            bay_host::host(cx).import(Some(&source.id), cx);
             self.handed_off = true;
             return cx.notify();
         }
@@ -467,7 +467,7 @@ fn actions(children: Vec<AnyElement>) -> AnyElement {
 }
 
 fn app_icon(id: &str, size: f32) -> AnyElement {
-    match bay_import_ui::browser_icon(id) {
+    match bay_parts::import::browser_icon(id) {
         Some(image) => img(image).size(px(size)).into_any_element(),
         None => div()
             .size(px(size))
@@ -725,7 +725,7 @@ pub fn render(
                                     )
                                 })
                                 .child(
-                                    img(bay_import_ui::app_icon())
+                                    img(bay_parts::import::app_icon())
                                         .size(px(ICON))
                                         .scale(bay_scale),
                                 ),

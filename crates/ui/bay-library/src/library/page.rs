@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use bay_host::HostExt;
-use bay_pages::downloads::{DownloadsList, Place};
-use bay_pages::page_theme;
+use bay_parts::downloads::{DownloadsList, Place};
+use bay_parts::page::page_theme;
 use bay_runtime::library::{SECTIONS, Section, section_of};
 use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::text_input::{TextChanged, TextInput};

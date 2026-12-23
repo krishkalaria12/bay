@@ -9,8 +9,8 @@ use bay_widgets::ui::{
 };
 use gpui::{Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Window, div, px};
 
-use crate::Host;
 use bay_host::HostExt;
+use bay_parts::page::{Host, window_theme};
 
 const TITLE: &str = "Clear browsing data";
 const WIDTH: f32 = 440.;
@@ -113,7 +113,7 @@ impl ClearData {
 
 impl Render for ClearData {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = super::window_theme(self.host.store(cx), self.window_id.as_deref(), window);
+        let theme = window_theme(self.host.store(cx), self.window_id.as_deref(), window);
         let look = solid_look(SurfaceRole::Dialog, &theme);
         let r = &look.roles;
         let space = self

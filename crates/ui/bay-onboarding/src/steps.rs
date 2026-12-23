@@ -55,7 +55,7 @@ impl StepState {
             bay_platform::desktop::forget_status();
         }
         let login = state.step == Step::DefaultBrowser
-            && bay_import_ui::may_focus()
+            && bay_platform::may_focus()
             && bay_platform::desktop::login_item() == bay_platform::desktop::LoginItem::On;
         Self {
             look: logic::look_of(b, &state.window_id),
@@ -152,7 +152,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                 },
             );
             // A test instance never changes the Mac's default browser.
-            if s.set_default && !s.is_default && bay_import_ui::may_focus() {
+            if s.set_default && !s.is_default && bay_platform::may_focus() {
                 let check_in = s.check_in;
                 bay_platform::desktop::set_default_browser(move |set| {
                     if set && check_in {
@@ -163,7 +163,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                     }
                 });
             }
-            if bay_import_ui::may_focus() {
+            if bay_platform::may_focus() {
                 if s.login != s.login_was_on {
                     bay_platform::desktop::set_login_item(s.login);
                 }
@@ -958,7 +958,7 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
         .flex_col()
         .items_center()
         .gap(px(28.))
-        .child(img(bay_import_ui::app_icon()).size(px(132.)))
+        .child(img(bay_parts::import::app_icon()).size(px(132.)))
         .child(
             div()
                 .flex()
@@ -1086,7 +1086,7 @@ fn postcard(roles: &Roles, lines: &[String]) -> AnyElement {
                     div()
                         .relative()
                         .p(px(5.5))
-                        .child(img(bay_import_ui::app_icon()).size(px(46.)))
+                        .child(img(bay_parts::import::app_icon()).size(px(46.)))
                         .child(dashed_frame(57., 1.5, ink(roles.group_edge))),
                 )
                 .child(

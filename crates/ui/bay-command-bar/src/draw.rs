@@ -599,7 +599,7 @@ impl Render for CommandBar {
             self.drawn.shown = 0.;
             return div().into_any_element();
         };
-        let theme = bay_pages::page_theme(self.host.store(cx), &self.window_id, window);
+        let theme = bay_parts::page::page_theme(self.host.store(cx), &self.window_id, window);
         let look = surface_look(role, &theme, window);
         let r = look.roles;
         self.style_field(&r, cx);
@@ -664,7 +664,7 @@ impl Render for CommandBar {
         }
         if open {
             self.drawn.behind =
-                bay_pages::page_behind(self.host.store(cx), &self.window_id, &theme);
+                bay_parts::page::page_behind(self.host.store(cx), &self.window_id, &theme);
         }
         self.drawn.shown = shown;
         self.drawn.top = top;

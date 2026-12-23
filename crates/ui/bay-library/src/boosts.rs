@@ -59,10 +59,6 @@ fn patch(id: &str, patch: Value, cx: &mut App) {
     crate::library::change_boosts(cx, |d| model::patch(&mut d.0, id, &patch, now));
 }
 
-pub fn available(url: &str) -> bool {
-    model::for_url(url).is_some() && bay_platform::data_dir().is_some()
-}
-
 /// Opens the selected Boost, or creates the site's first one. A fresh request always creates one.
 pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, cx: &mut App) {
     crate::library::start(cx);
@@ -77,7 +73,7 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
     let Some((tab, site)) = ({
         let b = host.store(cx);
         b.active_tab_id(window_id, None).and_then(|tab| {
-            available(b.shown_address(&tab))
+            bay_platform::boosts::available(b.shown_address(&tab))
                 .then(|| model::for_url(b.shown_address(&tab)))
                 .flatten()
                 .map(|host| (tab, host))

@@ -1,19 +1,18 @@
 //! Settings › Plugins (components/settings/panes/Plugins.tsx): the plugins in Bay's plugins folder, each on or off, its
 //! details and settings, Add Plugin…, and the folders there Bay can't run. The plugin service owns their state.
 
-use crate as plugins;
-use crate::{Entry, recovery};
+use crate::settings::SettingsWindow;
+use crate::settings::controls::{
+    Choice, centered, field_box, group, icon_row, next_group, row, switch_row,
+};
+use crate::settings::kit::{self, rich_row};
 use bay_platform::files::FileAction;
 use bay_platform::files::file_action;
 use bay_plugins::manifest::Setting;
+use bay_plugins_ui::{self as plugins, Entry, recovery};
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugin_resources::inspector;
 use bay_runtime::plugins_pane::summary;
-use bay_settings::SettingsWindow;
-use bay_settings::controls::{
-    Choice, centered, field_box, group, icon_row, next_group, row, switch_row,
-};
-use bay_settings::kit::{self, rich_row};
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::Icon;
 use bay_widgets::text_input::TextInput;

@@ -739,7 +739,7 @@ fn download_command(
             Err(message) => ctx.err(ControlError::failed(message)),
         },
     );
-    bay_pages::downloads::actions::command(&host, dl, command, cx, done);
+    bay_parts::downloads::actions::command(&host, dl, command, cx, done);
 }
 
 fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {

@@ -1,15 +1,16 @@
 //! Browser page access and toolbar contributions for desktop extensions.
-use bay_extensions::ExtensionsHost;
-use bay_media::Page;
+use bay_extensions::{ExtensionsHost, ExtensionsWindow};
+use bay_platform::LivePage;
 use bay_theme::design::Roles;
 use gpui::{AnyElement, App};
 
 use crate::host::ShellHost;
+use crate::window::BrowserWindow;
 
 impl ExtensionsHost for ShellHost {
-    fn page<'a>(&self, tab: &str, cx: &'a App) -> Option<Page<'a>> {
+    fn page<'a>(&self, tab: &str, cx: &'a App) -> Option<LivePage<'a>> {
         let live = self.0.read(cx).live(tab)?;
-        Some(Page {
+        Some(LivePage {
             view: live.page(),
             document: live.document_stamp(),
         })
@@ -36,5 +37,21 @@ impl ExtensionsHost for ShellHost {
 
     fn plugin_buttons(&self, window: &str, r: &Roles) -> Vec<AnyElement> {
         bay_plugins_ui::toolbar::render(window, r)
+    }
+}
+
+impl ExtensionsWindow for BrowserWindow {
+    fn window_id(&self) -> &str {
+        &self.id
+    }
+
+    fn has_cast(&self, cx: &App) -> bool {
+        let host: bay_media::Host = self.host.clone();
+        bay_media::has_cast(&host, &self.id, cx)
+    }
+
+    fn cast_button(&self, r: &Roles, cx: &App) -> Option<AnyElement> {
+        let host: bay_media::Host = self.host.clone();
+        bay_media::cast_button(&host, &self.id, r, cx)
     }
 }

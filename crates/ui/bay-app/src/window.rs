@@ -742,7 +742,7 @@ impl BrowserWindow {
         };
         self.pages
             .keep(|tab, page| shown.iter().any(|(t, p)| t == tab && *p == page));
-        let host: bay_pages::Host = self.host.clone();
+        let host: bay_parts::page::Host = self.host.clone();
         for (tab, page) in &shown {
             self.pages.open(&host, &self.id, tab, page, window, cx);
         }

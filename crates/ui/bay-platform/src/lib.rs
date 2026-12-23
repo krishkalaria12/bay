@@ -58,6 +58,12 @@ pub mod webkit;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod page_host;
 
+/// A tab's page while it's live, and which of its documents that is.
+pub struct LivePage<'a> {
+    pub view: &'a shell::PageView,
+    pub document: (u64, u64),
+}
+
 /// Hands an answer a host operation may give later (`ask` gets the callback) to `then`, on the main thread with the
 /// app. On macOS most operations answer during `ask`; `then` still runs on the next turn of the executor.
 pub fn answer<T: 'static>(
@@ -209,4 +215,9 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Whether windows may take the keyboard and come forward: never in the test mode.
+pub fn may_focus() -> bool {
+    std::env::var_os("BAY_BACKGROUND").is_none()
 }

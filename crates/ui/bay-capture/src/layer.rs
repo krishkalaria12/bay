@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use bay_library::easel::tools::divider;
+use bay_parts::drawing::divider;
 use bay_runtime::capture::session::{Phase, Session};
 use bay_runtime::capture::{
     CAPTURE_BAR_HEIGHT, COMPACT_BAR_BELOW, SIZE_HIDDEN_BELOW, bar_left, place_capture, source_box,

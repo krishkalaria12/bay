@@ -10,7 +10,8 @@ use bay_widgets::MenuItem;
 use gpui::App;
 use serde_json::{Value, json};
 
-use crate::{Host, tidy_name};
+use crate::page::{Host, window_menu};
+use crate::tidy_name;
 
 pub use bay_host::DownloadPlace as Place;
 
@@ -178,7 +179,7 @@ pub fn show_menu(host: &Host, window_id: &str, d: &Download, place: Place, cx: &
         items.push(MenuItem::action("all", "Show All Downloads"));
     }
     let shown = (d.id.clone(), d.path.clone(), d.url.clone());
-    crate::window_menu(host, window_id, items, cx, move |host, w, choice, cx| {
+    window_menu(host, window_id, items, cx, move |host, w, choice, cx| {
         // It may have gone, or been taken by another, while the menu was up.
         let same = |d: &&Download| (&d.id, &d.path, &d.url) == (&shown.0, &shown.1, &shown.2);
         let Some(d) = host.store(cx).downloads.iter().find(same).cloned() else {

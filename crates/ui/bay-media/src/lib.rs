@@ -27,7 +27,7 @@ use gpui::{App, Entity, Image, ImageFormat};
 use serde_json::{Value, json};
 
 mod host;
-pub use host::{Host, MediaContext, MediaHost, MediaWindow, Page};
+pub use host::{Host, MediaContext, MediaHost, MediaWindow};
 
 pub use badges::badged;
 pub use cast::{cast_button, cast_picker, has_cast, toolbar_marks};

@@ -147,7 +147,7 @@ pub fn favicon(
     cx: &mut App,
 ) -> AnyElement {
     let profile = host.store(cx).engine_profile(space_id);
-    bay_pages::page_favicon(host.as_ref(), &profile, url, icon, roles, cx)
+    bay_parts::page::page_favicon(host.as_ref(), &profile, url, icon, roles, cx)
 }
 
 /// What can be made or cleared in a section: the button at the end of its header.
@@ -186,14 +186,14 @@ pub fn section_action(
             }),
         }),
         Section::Downloads => {
-            let found = bay_pages::downloads::clearable(host.as_ref(), &w, query, cx);
+            let found = bay_parts::downloads::clearable(host.as_ref(), &w, query, cx);
             let query = query.to_owned();
             Some(SectionAction {
                 id: "library-clear-downloads",
                 icon: "xmark.circle",
                 title: bay_runtime::downloads::clear_label(&query, found).into(),
                 enabled: found > 0,
-                run: Rc::new(move |cx| bay_pages::downloads::clear(&host, &w, &query, cx)),
+                run: Rc::new(move |cx| bay_parts::downloads::clear(&host, &w, &query, cx)),
             })
         }
         Section::Spaces | Section::Boosts | Section::Archive => None,

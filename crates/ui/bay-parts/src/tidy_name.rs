@@ -5,7 +5,7 @@ use bay_core::tidy_downloads::TidyName;
 use bay_state::model::Download;
 use gpui::App;
 
-use crate::Host;
+use crate::page::Host;
 use bay_host::HostExt;
 
 /// The name Tidy Name offers `d`, if any.
