@@ -14,19 +14,53 @@ function watchPageActivity(reportActivity) {
   // A slow load can leave the page interactive before the host attaches. Compare
   // existing controls with their native reset values, including implicit defaults.
   // Contenteditable has no defaultValue, so preserve already populated editors.
+  let probeForm = null;
   for (const field of document.querySelectorAll('select,input[type=range],input[type=color],[contenteditable]:not([contenteditable="false"])')) {
     if (field.hasAttribute("contenteditable")) {
       if (field.textContent.trim()) edits.add(field);
       continue;
     }
-    const form = document.createElement("form");
-    const initial = field.cloneNode(true);
+    if (field.tagName === "SELECT") {
+      const options = field.options;
+      if (field.multiple) {
+        for (let i = 0; i < options.length; i++) {
+          if (options[i].selected !== options[i].defaultSelected) {
+            edits.add(field);
+            break;
+          }
+        }
+      } else {
+        let initialIndex = -1;
+        for (let i = 0; i < options.length; i++) {
+          if (options[i].defaultSelected) initialIndex = i;
+        }
+        if (initialIndex < 0 && field.size <= 1) {
+          for (let i = 0; i < options.length; i++) {
+            const option = options[i];
+            if (!option.disabled && !(option.parentElement?.tagName === "OPTGROUP" && option.parentElement.disabled)) {
+              initialIndex = i;
+              break;
+            }
+          }
+        }
+        if (field.selectedIndex !== initialIndex) edits.add(field);
+      }
+      continue;
+    }
+    if (field.type === "color") {
+      const def = /^#[0-9a-f]{6}$/i.test(field.defaultValue) ? field.defaultValue.toLowerCase() : "#000000";
+      if (field.value !== def) edits.add(field);
+      continue;
+    }
+    if (field.defaultValue && field.value === field.defaultValue) continue;
+    probeForm ||= document.createElement("form");
+    const initial = field.cloneNode(false);
     initial.removeAttribute("form");
-    form.append(initial);
-    HTMLFormElement.prototype.reset.call(form);
-    if (field.matches("select")) {
-      if (Array.from(field.options).some((option, i) => option.selected !== initial.options[i].selected)) edits.add(field);
-    } else if (field.value !== initial.value) edits.add(field);
+    probeForm.append(initial);
+    HTMLFormElement.prototype.reset.call(probeForm);
+    const initialValue = initial.value;
+    initial.remove();
+    if (field.value !== initialValue) edits.add(field);
   }
   // The reading observer can arrive after the user has already interacted during a slow load.
   const entry = () => window.navigation?.currentEntry?.key || location.href;
