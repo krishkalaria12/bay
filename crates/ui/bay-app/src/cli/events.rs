@@ -3,7 +3,7 @@
 //! Diffs `Shell` store mutations via `StoreEventTracker` and emits direct engine/app lifecycle
 //! notifications to all matching `events.subscribe` connections in <5 ms without polling.
 
-use bay_runtime::control::LifecycleEvent;
+use bay_runtime::control::{LifecycleEvent, StoreEventTracker};
 use gpui::{App, Entity};
 use serde_json::Value;
 
@@ -11,20 +11,25 @@ use crate::app::Shell;
 
 use super::with;
 
-/// Seeds the event tracker from the current `Browser` store on startup.
+/// Notes the store as it is now; the next change is compared with it.
 pub(super) fn seed(shell: &Entity<Shell>, cx: &mut App) {
-    let browser = shell.read(cx).store.clone();
-    with(cx, |s| {
-        s.socket.seed_events(&browser);
-    });
+    let mut tracker = StoreEventTracker::new();
+    tracker.seed(&shell.read(cx).store);
+    with(cx, |s| s.socket.set_tracker(tracker));
 }
 
-/// Diffs the latest `Shell` store snapshot and pushes any newly occurred public lifecycle events
-/// directly to subscribed `BayControl.sock` clients.
+/// Pushes the public lifecycle events of the latest store change to `BayControl.sock` subscribers. Costs nothing
+/// while there are none.
 pub(super) fn on_store_changed(shell: &Entity<Shell>, cx: &mut App) {
-    let browser = shell.read(cx).store.clone();
+    let Some(mut tracker) = with(cx, |s| s.socket.take_tracker()).flatten() else {
+        return;
+    };
+    let events = tracker.diff(&shell.read(cx).store);
     with(cx, |s| {
-        s.socket.diff_and_publish(&browser);
+        s.socket.set_tracker(tracker);
+        for event in &events {
+            s.socket.publish_event(event);
+        }
     });
 }
 

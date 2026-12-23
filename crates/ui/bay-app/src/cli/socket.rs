@@ -66,18 +66,13 @@ impl SocketRuntime {
         self.pill.linger_remaining(now)
     }
 
-    pub(super) fn seed_events(&mut self, browser: &bay_state::Browser) {
-        self.tracker.seed(browser);
+    /// Takes the tracker out to compare the store with it; `None` while nobody subscribes.
+    pub(super) fn take_tracker(&mut self) -> Option<StoreEventTracker> {
+        (!self.events.is_empty()).then(|| std::mem::take(&mut self.tracker))
     }
 
-    pub(super) fn diff_and_publish(&mut self, browser: &bay_state::Browser) {
-        let emitted = self.tracker.diff(browser);
-        if self.events.is_empty() {
-            return;
-        }
-        for ev in emitted {
-            self.publish_event(&ev);
-        }
+    pub(super) fn set_tracker(&mut self, tracker: StoreEventTracker) {
+        self.tracker = tracker;
     }
 
     pub(super) fn publish_event(&mut self, event: &LifecycleEvent) {
@@ -541,6 +536,12 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
                 .get("fullUrls")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let first = state(cx)
+                .filter(|s| s.socket.events.is_empty())
+                .map(|s| s.shell.clone());
+            if let Some(shell) = first {
+                super::events::seed(&shell, cx);
+            }
             with(cx, |s| {
                 if let Some(server) = s.socket.server.as_ref() {
                     server.mark_subscriber(conn_id);

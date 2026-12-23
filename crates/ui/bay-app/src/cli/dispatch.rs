@@ -86,6 +86,7 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         });
         match outcome {
             Ok(out) => {
+                super::events::on_store_changed(&shell, cx);
                 apply_post_effects(&shell, &out.effects, cx);
                 ctx.ok(out.value);
             }
@@ -199,6 +200,10 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
     });
     match res {
         Ok(Some(mut outcome)) => {
+            if mutates {
+                // Before the page work the change brings, which subscribers needn't wait for.
+                super::events::on_store_changed(&shell, cx);
+            }
             if want_usage
                 && let Some(usage) = collect_usage_snapshot()
                 && let Some(obj) = outcome.value.as_object_mut()

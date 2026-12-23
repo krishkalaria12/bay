@@ -152,7 +152,6 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
-    events::seed(shell, cx);
     events::emit("app.launched", json!({}), cx);
     let (kick, mut kicked) = unbounded::<()>();
     cx.observe(shell, move |shell, cx| {
