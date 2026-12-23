@@ -441,9 +441,14 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
     }
     return verdict;
   }
-  bool changed = false;
-  auto updated =
-      base::MakeRefCounted<net::HttpResponseHeaders>(head.headers->raw_headers());
+  scoped_refptr<net::HttpResponseHeaders> updated;
+  auto ensure_updated = [&]() -> net::HttpResponseHeaders& {
+    if (!updated) {
+      updated = base::MakeRefCounted<net::HttpResponseHeaders>(
+          head.headers->raw_headers());
+    }
+    return *updated;
+  };
   if (const base::ListValue* remove = result->FindList("remove")) {
     for (const base::Value& name : *remove) {
       if (!name.is_string()) {
@@ -454,12 +459,14 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
       if (base::EqualsCaseInsensitiveASCII(name.GetString(), "set-cookie")) {
         continue;
       }
-      if (!updated->HasHeader(name.GetString())) {
+      const net::HttpResponseHeaders& current =
+          updated ? *updated : *head.headers;
+      if (!current.HasHeader(name.GetString())) {
         continue;
       }
-      verdict.removed_location |= base::EqualsCaseInsensitiveASCII(name.GetString(), "location");
-      updated->RemoveHeader(name.GetString());
-      changed = true;
+      verdict.removed_location |=
+          base::EqualsCaseInsensitiveASCII(name.GetString(), "location");
+      ensure_updated().RemoveHeader(name.GetString());
     }
   }
   if (const base::ListValue* add = result->FindList("add")) {
@@ -471,11 +478,10 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
       if (!pair[0].is_string() || !pair[1].is_string()) {
         continue;
       }
-      updated->AddHeader(pair[0].GetString(), pair[1].GetString());
-      changed = true;
+      ensure_updated().AddHeader(pair[0].GetString(), pair[1].GetString());
     }
   }
-  if (changed) {
+  if (updated) {
     head.headers = std::move(updated);
     head.parsed_headers.reset();
   }

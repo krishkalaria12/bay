@@ -7,6 +7,7 @@
 // takes that live tab.
 #import "NNCoreWebView.h"
 #import "NNCoreWebViewInternal.h"
+#import "NNCoreEngineBridge.h"
 #import "NNCorePictureInPicture.h"
 #import "NNCoreServices.h"
 
@@ -64,6 +65,23 @@ NSView *ParkingView() {
 }
 
 const void *kStagingViewKey = &kStagingViewKey;
+
+// Cached autoplay-blocked state per (profile, origin) for frame "hello" handshakes.
+// Invalidated whenever the engine reports a matching siteSettings.changed event.
+NSMutableDictionary<NSString *, NSNumber *> *AutoplayBlockCache() {
+  static NSMutableDictionary<NSString *, NSNumber *> *cache = [NSMutableDictionary dictionary];
+  static bool observing = false;
+  if (!observing) {
+    observing = true;
+    [NNCoreEngineBridge observe:@"siteSettings.changed"
+                        handler:^(NSDictionary<NSString *, id> *payload) {
+                          NSString *type = [payload[@"type"] isKindOfClass:NSString.class] ? payload[@"type"] : nil;
+                          if (type.length && ![type isEqualToString:@"autoplay"]) return;
+                          [cache removeAllObjects];
+                        }];
+  }
+  return cache;
+}
 
 // Tabs whose views closed (closeBrowser), oldest first. Chrome tears a tab down (its WebContents and tab features)
 // on the main thread, which takes hundreds of ms for a page swapped out under memory pressure. Each one waits until
@@ -808,7 +826,6 @@ const char kPageReportsKey = 0;
   _tab = tab;
   tab.delegate = self;
   [NNCoreTabs setView:self forTab:tab];
-  [self bindRestoreKey];
   [self takePageReports];
   // From where the last view left it: a tab that comes into sight in this one leaves Picture in Picture.
   [self userSightChanged];
@@ -852,15 +869,6 @@ const char kPageReportsKey = 0;
   // The strip names the tab by this view's key from now on (re-sent as Chrome's report, cmd null).
   if (NNCoreWindowController *controller = self.controller)
     [NNCoreTabStrip changedInWindow:controller profile:tab.profile cause:NSNull.null];
-}
-
-// Chrome's TabRestoreService entry for the tab carries the app's id for it, so ⇧⌘T finds this one. Bound while the tab
-// lives (the engine stamps each navigation it makes after): Chrome records a tab that closes before the app hears of it
-// (its window closed at once, an extension's chrome.tabs.remove, a page's window.close()).
-- (void)bindRestoreKey {
-  if (_tab && _transferKey.length && !nncore_host::IsIncognito(_profile) && NNCoreHost.isStarted)
-    [NNCoreServices call:@"nn_tab_restore_tag" profile:_profile args:@{@"tab" : @(_tab.tabId), @"key" : _transferKey}
-              completion:^(NSDictionary *) {}];
 }
 
 - (void)detach {
@@ -946,10 +954,6 @@ const char kPageReportsKey = 0;
     return;
   }
   _closing = YES;
-  // Again as it closes (bindRestoreKey), for a key that changed since.
-  if (_transferKey.length && !nncore_host::IsIncognito(_profile) && NNCoreHost.isStarted)
-    [NNCoreServices call:@"nn_tab_restore_tag" profile:_profile args:@{@"tab" : @(tab.tabId), @"key" : _transferKey}
-              completion:^(NSDictionary *) {}];
   [[NNCoreWindowController holding:tab] noteClosing:tab];
   [self detach];
   CloseTabLater(tab);
@@ -1092,9 +1096,25 @@ const char kPageReportsKey = 0;
     NSView *container = self.superview;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (container && container.hidden && NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0) {
-      container.alphaValue = 0;
-      container.hidden = NO;
+    if (container && container.hidden) {
+      if (NSWidth(self.bounds) <= 0 || NSHeight(self.bounds) <= 0) {
+        // Never-shown background tabs still have NSZeroRect until GPUI's next frame.
+        // Pre-place at a visible sibling view's container frame (at alpha 0) so Chromium
+        // fires WebContents::WasShown() at viewport size on the current vsync frame.
+        for (NNCoreWebView *sibling in LiveViews()) {
+          if (sibling != self && sibling.window == self.window && sibling.visible &&
+              sibling.superview && NSWidth(sibling.bounds) > 0 && NSHeight(sibling.bounds) > 0 &&
+              sibling.superview.superview == container.superview) {
+            container.frame = sibling.superview.frame;
+            self.frame = container.bounds;
+            break;
+          }
+        }
+      }
+      if (NSWidth(self.bounds) > 0 && NSHeight(self.bounds) > 0) {
+        container.alphaValue = 0;
+        container.hidden = NO;
+      }
     }
     if (_tab.view.hidden) _tab.view.hidden = NO;
     [CATransaction commit];
@@ -1191,10 +1211,12 @@ const char kPageReportsKey = 0;
   [changes setObject:@(change) forKey:tab];
   NNCoreWebView *view = [NNCoreTabs viewForTab:tab];
   if (view.seenByUser) return [tab noteShownByHost:YES];
+  __weak NNCoreTab *weakTab = tab;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    if ([changes objectForKey:tab].unsignedIntegerValue != change) return;
-    NNCoreWebView *now = [NNCoreTabs viewForTab:tab];
-    if (!now.seenByUser) [tab noteShownByHost:NO];
+    NNCoreTab *t = weakTab;
+    if (!t || [changes objectForKey:t].unsignedIntegerValue != change) return;
+    NNCoreWebView *now = [NNCoreTabs viewForTab:t];
+    if (!now.seenByUser) [t noteShownByHost:NO];
   });
 }
 
@@ -1557,13 +1579,30 @@ const char kPageReportsKey = 0;
         config[@"displayMediaPicker"] = @YES;
       [weakSelf callFrame:frameId kind:@"config" json:JSONString(config)];
     };
-    if (origin && [origin hasPrefix:@"http"])
-      [NNCoreServices siteSettings:_profile ?: @"" origin:origin completion:^(NSDictionary *settings) {
-        NSDictionary *autoplay = [settings[@"autoplay"] isKindOfClass:NSDictionary.class] ? settings[@"autoplay"] : nil;
-        answer([autoplay[@"value"] isEqual:@"block"]);
-      }];
-    else
+    if (origin && [origin hasPrefix:@"http"]) {
+      NSString *profile = _profile ?: @"";
+      NSString *cacheProfile = nncore_host::IsIncognito(profile) ? @"" : profile;
+      NSString *cacheKey = [NSString stringWithFormat:@"%@\n%@", cacheProfile, origin];
+      NSMutableDictionary<NSString *, NSNumber *> *cache = AutoplayBlockCache();
+      if (NSNumber *cached = cache[cacheKey]) {
+        answer(cached.boolValue);
+      } else {
+        [NNCoreServices call:@"nn_site_settings_get" profile:profile
+                        args:@{@"origin" : origin, @"type" : @"autoplay"}
+                  completion:^(NSDictionary *result) {
+          NSDictionary *settings = [result[@"settings"] isKindOfClass:NSDictionary.class] ? result[@"settings"] : @{};
+          NSDictionary *autoplay = [settings[@"autoplay"] isKindOfClass:NSDictionary.class] ? settings[@"autoplay"] : nil;
+          const BOOL blocked = [autoplay[@"value"] isEqual:@"block"];
+          if (!result[@"error"]) {
+            if (cache.count >= 256) [cache removeAllObjects];
+            cache[cacheKey] = @(blocked);
+          }
+          answer(blocked);
+        }];
+      }
+    } else {
       answer(NO);
+    }
   } else if ([kind isEqualToString:@"cosmetic"] && dict && frameId.length) {
     // Classes and ids new in a frame's document (page_script.js › Content blocker): the generic rules that hide them.
     NSString *frameURL = Text(dict, @"url", 8192);
@@ -2718,6 +2757,10 @@ constexpr int64_t kOfferSeconds = 30;
 
 }  // namespace
 
+namespace nncore_host {
+void ForgetBrowserId(NNCoreTab *tab);
+}
+
 @implementation NNCoreTabs
 
 + (void)setView:(NNCoreWebView *)view forTab:(NNCoreTab *)tab {
@@ -2736,10 +2779,12 @@ constexpr int64_t kOfferSeconds = 30;
 + (NSString *)offerTab:(NNCoreTab *)tab prefix:(NSString *)prefix {
   NSString *adoptId = [NSString stringWithFormat:@"%@:%d", prefix, nncore_host::BrowserId(tab)];
   Offered()[adoptId] = tab;
+  __weak NNCoreTab *weakTab = tab;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kOfferSeconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (Offered()[adoptId] != tab) return;
+    NNCoreTab *t = weakTab;
+    if (!t || Offered()[adoptId] != t) return;
     [Offered() removeObjectForKey:adoptId];
-    if (![NNCoreTabs viewForTab:tab]) [tab close];
+    if (![NNCoreTabs viewForTab:t]) [t close];
   });
   return adoptId;
 }
@@ -2764,6 +2809,7 @@ constexpr int64_t kOfferSeconds = 30;
   [Views() removeObjectForKey:tab];
   [Activated() removeObject:tab];
   for (NSString *key in [Offered() allKeysForObject:tab]) [Offered() removeObjectForKey:key];
+  nncore_host::ForgetBrowserId(tab);
 }
 
 @end
@@ -2796,6 +2842,13 @@ int BrowserId(NNCoreTab *tab) {
 
 NNCoreTab *TabWithBrowserId(int browserId) {
   return [TabsById() objectForKey:@(browserId)];
+}
+
+void ForgetBrowserId(NNCoreTab *tab) {
+  if (!tab) return;
+  if (NSNumber *id_ = objc_getAssociatedObject(tab, kBrowserIdKey)) {
+    [TabsById() removeObjectForKey:id_];
+  }
 }
 
 }  // namespace nncore_host
