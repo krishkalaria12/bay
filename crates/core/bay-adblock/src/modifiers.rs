@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adblock::Engine;
+use adblock::filters::network::{NetworkFilter, NetworkFilterMask, NetworkFilterMaskHelper};
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use aho_corasick::AhoCorasick;
@@ -120,35 +121,55 @@ enum RuleMatcher {
     /// matched directly without constructing a per-rule FlatBuffer `adblock::Engine`.
     Simple {
         host: Option<String>,
-        party: Option<bool>,
-        domains: Vec<String>,
+        mask: NetworkFilterMask,
+        included: Option<Vec<adblock::utils::Hash>>,
+        excluded: Option<Vec<adblock::utils::Hash>>,
     },
     Engine(Box<Engine>),
 }
 
 impl RuleMatcher {
-    fn matches(&self, request: &Request, source_host: &str) -> bool {
+    fn matches(&self, request: &Request) -> bool {
         match self {
             Self::All => request.is_supported,
             Self::Simple {
                 host,
-                party,
-                domains,
+                mask,
+                included,
+                excluded,
             } => {
-                if !request.is_supported {
-                    return false;
-                }
-                if let Some(first_party) = party
-                    && request.is_third_party == *first_party
+                if !request.is_supported
+                    || !mask.check_cpt_allowed(&request.request_type)
+                    || (request.is_third_party && !mask.third_party())
+                    || (!request.is_third_party && !mask.first_party())
                 {
                     return false;
                 }
-                if let Some(host) = host
-                    && !domain_matches(host, &request.hostname)
-                {
-                    return false;
+                if let Some(host) = host {
+                    let name = request
+                        .hostname
+                        .strip_suffix('.')
+                        .unwrap_or(&request.hostname);
+                    if name != host
+                        && !name
+                            .strip_suffix(host)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                    {
+                        return false;
+                    }
                 }
-                domains.is_empty() || domain_list_matches(domains, source_host)
+                // The engine precomputes the source's suffix hashes and sorts each domain list.
+                let matches = |domains: &[adblock::utils::Hash]| {
+                    request
+                        .source_hostname_hashes
+                        .as_ref()
+                        .is_some_and(|hashes| {
+                            hashes
+                                .iter()
+                                .any(|hash| domains.binary_search(hash).is_ok())
+                        })
+                };
+                included.as_deref().is_none_or(matches) && !excluded.as_deref().is_some_and(matches)
             }
             Self::Engine(engine) => engine.check_network_request(request).should_block(),
         }
@@ -1726,7 +1747,7 @@ fn matches_rule(
     let Some(request) = request else {
         return false;
     };
-    rule.matcher.matches(request, source_host)
+    rule.matcher.matches(request)
 }
 
 fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
@@ -1903,14 +1924,10 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
     }
     let matcher = if matches!(pattern, "" | "*") && kept.is_empty() && permissions.is_none() {
         RuleMatcher::All
-    } else if let Some(simple) = try_simple_matcher(pattern, &kept) {
-        simple
     } else {
-        RuleMatcher::Engine(Box::new(build_engine(
-            pattern,
-            &kept,
-            permissions.is_some(),
-        )?))
+        let line = matcher_line(pattern, &kept, permissions.is_some());
+        try_simple_matcher(pattern, &kept, &line)
+            .unwrap_or_else(|| RuleMatcher::Engine(Box::new(build_engine(line))))
     };
     Some(Rule {
         matcher,
@@ -1962,104 +1979,71 @@ fn build_exceptions(lines: &[String]) -> Engine {
     Engine::new_with_filter_set(set)
 }
 
-fn try_simple_matcher(pattern: &str, kept: &[&str]) -> Option<RuleMatcher> {
-    let host = if matches!(pattern, "" | "*") {
-        None
-    } else {
-        let inner = pattern
-            .strip_prefix("||")
-            .and_then(|s| s.strip_suffix('^'))?;
-        if inner.is_empty()
-            || !inner
+fn try_simple_matcher(pattern: &str, kept: &[&str], line: &str) -> Option<RuleMatcher> {
+    if !matches!(pattern, "" | "*") {
+        let host = pattern.strip_prefix("||")?.strip_suffix('^')?;
+        // A leading dot is itself a boundary, and the engine treats a final dot specially.
+        if host.is_empty()
+            || host.starts_with('.')
+            || host.ends_with('.')
+            || !host
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
         {
             return None;
         }
-        Some(inner.to_ascii_lowercase())
-    };
-
-    let mut party: Option<bool> = None;
-    let mut domains: Vec<String> = Vec::new();
+    }
     for &option in kept {
-        let negated = option.starts_with('~');
-        let bare = option.trim_start_matches('~');
-        let (name, value) = bare.split_once('=').unwrap_or((bare, ""));
-        let name = name.trim();
-        if is_type_option(name) || name == "important" {
-            continue;
-        }
-        match name {
-            "1p" | "first-party" => {
-                let want_first = !negated;
-                if party.is_some_and(|p| p != want_first) {
-                    return None;
-                }
-                party = Some(want_first);
-            }
-            "3p" | "third-party" => {
-                let want_first = negated;
-                if party.is_some_and(|p| p != want_first) {
-                    return None;
-                }
-                party = Some(want_first);
-            }
-            "domain" | "from" if !negated && !value.is_empty() => {
-                if !domains.is_empty() {
-                    return None;
-                }
-                for item in value.split('|') {
-                    let trimmed = item.trim();
-                    let bare_dom = trimmed.strip_prefix('~').unwrap_or(trimmed);
-                    if bare_dom.is_empty()
-                        || !bare_dom
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-                    {
-                        return None;
-                    }
-                    domains.push(trimmed.to_ascii_lowercase());
-                }
-            }
-            _ => return None,
+        let name = option.strip_prefix('~').unwrap_or(option);
+        if !is_type_option(name)
+            && !matches!(
+                name,
+                "1p" | "3p" | "first-party" | "third-party" | "important"
+            )
+            && !option.starts_with("domain=")
+            && !option.starts_with("from=")
+        {
+            return None;
         }
     }
-
-    if host.is_none() && party.is_none() && domains.is_empty() {
-        return Some(RuleMatcher::All);
-    }
+    // Use the engine's option semantics once at list load. In particular, negated network
+    // types don't imply documents, and unsupported types must never become "other".
+    let filter = NetworkFilter::parse(line, false, ParseOptions::default()).ok()?;
     Some(RuleMatcher::Simple {
-        host,
-        party,
-        domains,
+        host: filter.hostname.map(Cow::into_owned),
+        mask: filter.mask,
+        included: filter.opt_domains,
+        excluded: filter.opt_not_domains,
     })
 }
 
-fn build_engine(pattern: &str, kept: &[&str], permissions: bool) -> Option<Engine> {
-    let mut options: Vec<&str> = kept.to_vec();
-    let typed = options
-        .iter()
-        .any(|option| is_type_option(option.trim_start_matches('~')));
-    if !typed {
-        if permissions {
-            options.push("doc");
-            options.push("frame");
-        } else {
-            options.push("all");
+fn matcher_line(pattern: &str, kept: &[&str], permissions: bool) -> String {
+    let pattern = if pattern.is_empty() { "*" } else { pattern };
+    let mut rule =
+        String::with_capacity(pattern.len() + kept.iter().map(|s| s.len() + 1).sum::<usize>() + 10);
+    rule.push_str(pattern);
+    rule.push('$');
+    let mut typed = false;
+    for (i, option) in kept.iter().enumerate() {
+        if i != 0 {
+            rule.push(',');
         }
+        rule.push_str(option);
+        typed |= is_type_option(option);
     }
-    let mut rule = if pattern.is_empty() {
-        "*".to_owned()
-    } else {
-        pattern.to_owned()
-    };
-    if !options.is_empty() {
-        rule.push('$');
-        rule.push_str(&options.join(","));
+    if !typed {
+        if !kept.is_empty() {
+            rule.push(',');
+        }
+        rule.push_str(if permissions { "doc,frame" } else { "all" });
     }
+    rule
+}
+
+fn build_engine(rule: String) -> Engine {
     let mut set = FilterSet::new(false);
     set.add_filter_list(rule, ParseOptions::default());
-    Some(Engine::new_with_filter_set(set))
+    Engine::new_with_filter_set(set)
 }
 
 /// The text before the next unescaped delimiter, and what follows it.
@@ -2613,7 +2597,7 @@ mod tests {
 
     #[test]
     fn unconstrained_matcher_preserves_engine_type_method_and_scheme_gates() {
-        let engine = build_engine("*", &[], false).unwrap();
+        let engine = build_engine(matcher_line("*", &[], false));
         for url in [
             "https://site.example/a?b=1",
             "http://site.example/",
@@ -2640,9 +2624,54 @@ mod tests {
                 for method in ["GET", "POST", "HEAD", "not-a-method"] {
                     if let Ok(request) = Request::new(url, "https://site.example/", kind, method) {
                         assert_eq!(
-                            RuleMatcher::All.matches(&request, "site.example"),
+                            RuleMatcher::All.matches(&request),
                             engine.check_network_request(&request).should_block(),
                             "{url} {kind} {method}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn modifier_fast_path_preserves_engine_types_and_hostname_boundaries() {
+        for (pattern, options) in [
+            ("*", "~image"),
+            ("*", "object-subrequest"),
+            ("*", "~script,image"),
+            ("||.site.example^", "all"),
+            ("||site.example^", "all"),
+            (
+                "||site.example^",
+                "domain=site.example|~ads.site.example,1p",
+            ),
+            ("||site.example^", "from=~site.example,3p,script"),
+        ] {
+            let rules = modifiers(&format!("{pattern}${options},removeparam=token"));
+            let kept: Vec<_> = options.split(',').filter(|o| *o != "all").collect();
+            let engine = build_engine(matcher_line(pattern, &kept, false));
+            for host in [
+                "site.example",
+                "www.site.example",
+                "www.site.example.",
+                "notsite.example",
+            ] {
+                let url = format!("https://{host}/?token=123");
+                for source in [
+                    "https://site.example/",
+                    "https://ads.site.example/",
+                    "https://other.test/",
+                ] {
+                    for kind in ["document", "subdocument", "image", "script", "other"] {
+                        let hop = BayFilterRequest::new(&url, source, kind, "GET");
+                        let expected = engine
+                            .check_network_request(hop.parsed().unwrap())
+                            .should_block();
+                        assert_eq!(
+                            rules.request(&hop, false, None).1.is_some(),
+                            expected,
+                            "{pattern}${options} {url} {source} {kind}"
                         );
                     }
                 }
