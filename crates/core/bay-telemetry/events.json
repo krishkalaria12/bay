@@ -545,7 +545,116 @@
       "fields": {
         "duration_ms": "number",
         "success": "boolean",
-        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback"]
+        "command": [
+          "exec",
+          "plugins",
+          "skills",
+          "scripts",
+          "mcp",
+          "on",
+          "feedback",
+          "call",
+          "methods",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "apply",
+          "commands",
+          "run",
+          "history",
+          "bookmarks",
+          "downloads",
+          "config",
+          "theme",
+          "browse",
+          "repl",
+          "notes",
+          "events",
+          "hooks",
+          "computer"
+        ]
+      }
+    },
+    "browse_perf": {
+      "group": "Speed",
+      "line": "Browse total and IPC latency, cold-start flag, snapshot length and diff flag, batch coalesced count and parallel flag, fast-read tier, stale-ref heal count and error category, without page addresses, page contents or user text.",
+      "fields": {
+        "total_ms": "number",
+        "ipc_ms": "number",
+        "daemon_cold_start": "boolean",
+        "snapshot_chars": "number",
+        "snapshot_diff": "boolean",
+        "batch_lines_held": "number",
+        "batch_parallel": "boolean",
+        "read_method": ["accept_markdown", "md_sibling", "dom_readability", "dom_scroll", "embedded_data", "other"],
+        "stale_ref_healed": "number",
+        "error_code": ["none", "not_found", "covered_by", "outside_viewport", "disabled", "stale_ref", "outcome_unknown", "timeout", "other"]
+      }
+    },
+    "computer_action": {
+      "group": "Usage",
+      "line": "Native desktop computer-use route, tool category, duration and success, without window titles, screen contents or typed text.",
+      "fields": {
+        "computer_route": ["macos-helper", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
+        "tool": [
+          "list_apps",
+          "list_windows",
+          "accessibility_tree",
+          "screenshot",
+          "focus_app",
+          "open_app",
+          "click",
+          "type_text",
+          "press_key",
+          "scroll",
+          "other"
+        ],
+        "duration_ms": "number",
+        "success": "boolean"
+      }
+    },
+    "control_request": {
+      "group": "Speed",
+      "line": "Native control socket request area, duration, mutation flag, caller category and outcome, without arguments, page addresses or program names.",
+      "fields": {
+        "area": [
+          "control",
+          "plugins",
+          "events",
+          "workspace",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "splits",
+          "commands",
+          "bookmarks",
+          "history",
+          "downloads",
+          "settings",
+          "sites",
+          "shields",
+          "extensions",
+          "media",
+          "boosts",
+          "easels",
+          "live",
+          "sync",
+          "other"
+        ],
+        "mutates": "boolean",
+        "ipc_ms": "number",
+        "caller_kind": ["agent", "app", "cli", "unknown"],
+        "outcome": ["ok", "refused", "unauthorized", "bad_request", "unknown_method", "error"]
+      }
+    },
+    "control_pill": {
+      "group": "Usage",
+      "line": "Whether you stopped terminal control or hid its pill, and the kind of program that was in control, without program names.",
+      "fields": {
+        "action": ["stop", "dismiss"],
+        "caller_kind": ["agent", "app", "cli", "unknown"]
       }
     },
     "site_page_view": {
