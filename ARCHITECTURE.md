@@ -36,7 +36,7 @@ layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code 
 | `core` | Portable data work: parsing, formats, crypto, list bookkeeping, the store. No GPUI, no async runtime, no network, no clock. The host gives results, time and unlocked secrets. A crate may read and write its own files in a folder the host names. | bay-core, bay-state, bay-theme, bay-sync, bay-sync-protocol, bay-adblock, bay-lists, bay-import, bay-plugins, bay-live |
 | `platform` | The OS and the engine, kept thin: the engine's interface and its NNCore/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
 | `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side. Deterministic and tested against the store alone. | bay-runtime, bay-script-engine, bay-sync-engine, bay-dev |
-| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
+| `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-parts, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
 | `tools` | Command-line programs. | bay-cli, uniffi-bindgen, xtask |
 
@@ -71,8 +71,11 @@ input / host events ─▶ bay-app (GPUI views) ─▶ bay-state store ─▶ ef
   store, windows and engine. Dialogs, toasts and the animation driver also live here.
 - **bay-host** defines the shared `AppHost` services. At startup bay-app installs `ShellHost` before starting
   the features. Each browser window shares one reference-counted adapter across its views.
+- **bay-parts** holds what more than one screen draws or does: a page's colors, icons and menus, the downloads list,
+  the drawing tools, the share sheet and the import.
 - **Feature crates** own their GPUI views. For example, bay-library groups Library, Boosts, Easels and sharing.
-  It uses bay-pages directly. Its requests to Capture go through `LibraryHost` because bay-capture uses bay-library.
+  A screen's crate never depends on another's (`cargo xtask layers` checks it): what they share is in bay-widgets or
+  bay-parts, and what belongs to another feature is asked of the app, as Capture asks `CaptureHost` for an Easel.
   The app supplies plugin contributions to Live Folders, Extensions, the command bar and the space panel.
 
 ## Splitting a feature out of bay-app
@@ -81,11 +84,10 @@ A feature leaves bay-app by naming what it needs from the app as a trait, so it 
 
 1. Move the decisions that need neither GPUI nor the app into `bay-runtime`, with tests.
 2. Use `AppHost` for store changes, observations, engine calls, icons, prompts, commands and telemetry.
-   Extend it only for feature-specific operations, as `SettingsHost` does. A feature crate can depend directly
-   on another in one direction. Keep the reverse callback on the app adapter.
+   Extend it only for feature-specific operations, as `SettingsHost` does. What another feature does is one of
+   those: a feature crate never depends on another.
 3. Let the app add to the feature through that trait. The app's `settings_host` supplies panes through
-   `pane`, `sections` and `sheet`. Sync and Live Folders live there. The Plugins pane lives in
-   `bay-plugins-ui` and uses the same typed window slots.
+   `pane`, `sections` and `sheet`. Sync, Live Folders and Plugins live there.
 4. Keep the feature's own bookkeeping in a GPUI global of its own (Settings' window registry), not on `Shell`.
 5. Move the module into `crates/ui/<crate>`. bay-app implements the trait over `Shell` and calls the feature through
    it.
