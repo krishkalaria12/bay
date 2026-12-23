@@ -37,6 +37,8 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/clipboard/file_info.h"
+#include "ui/base/cursor/cursor.h"
+#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
 #include "ui/base/dragdrop/drop_target_event.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
@@ -71,6 +73,54 @@ nncore_gpui_str Borrow(const std::string& value) {
 double PrimaryHeight() {
   auto* screen = display::Screen::Get();
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
+}
+
+ui::mojom::CursorType CursorTypeFor(uint32_t cursor) {
+  using ui::mojom::CursorType;
+  switch (cursor) {
+    case NNCORE_GPUI_CURSOR_TEXT:
+      return CursorType::kIBeam;
+    case NNCORE_GPUI_CURSOR_CROSSHAIR:
+      return CursorType::kCross;
+    case NNCORE_GPUI_CURSOR_GRABBING:
+      return CursorType::kGrabbing;
+    case NNCORE_GPUI_CURSOR_GRAB:
+      return CursorType::kGrab;
+    case NNCORE_GPUI_CURSOR_POINTER:
+      return CursorType::kHand;
+    case NNCORE_GPUI_CURSOR_W_RESIZE:
+      return CursorType::kWestResize;
+    case NNCORE_GPUI_CURSOR_E_RESIZE:
+      return CursorType::kEastResize;
+    case NNCORE_GPUI_CURSOR_EW_RESIZE:
+      return CursorType::kEastWestResize;
+    case NNCORE_GPUI_CURSOR_N_RESIZE:
+      return CursorType::kNorthResize;
+    case NNCORE_GPUI_CURSOR_S_RESIZE:
+      return CursorType::kSouthResize;
+    case NNCORE_GPUI_CURSOR_NS_RESIZE:
+      return CursorType::kNorthSouthResize;
+    case NNCORE_GPUI_CURSOR_NWSE_RESIZE:
+      return CursorType::kNorthWestSouthEastResize;
+    case NNCORE_GPUI_CURSOR_NESW_RESIZE:
+      return CursorType::kNorthEastSouthWestResize;
+    case NNCORE_GPUI_CURSOR_COL_RESIZE:
+      return CursorType::kColumnResize;
+    case NNCORE_GPUI_CURSOR_ROW_RESIZE:
+      return CursorType::kRowResize;
+    case NNCORE_GPUI_CURSOR_VERTICAL_TEXT:
+      return CursorType::kVerticalText;
+    case NNCORE_GPUI_CURSOR_NOT_ALLOWED:
+      return CursorType::kNotAllowed;
+    case NNCORE_GPUI_CURSOR_ALIAS:
+      return CursorType::kAlias;
+    case NNCORE_GPUI_CURSOR_COPY:
+      return CursorType::kCopy;
+    case NNCORE_GPUI_CURSOR_CONTEXT_MENU:
+      return CursorType::kContextMenu;
+    default:
+      return CursorType::kPointer;
+  }
 }
 
 // Preserve FillLayout's per-axis minimum sizing while reserving native menu
@@ -134,6 +184,17 @@ class InputView final : public views::Textfield {
                                             : fallback.height());
   }
   void OnPaint(gfx::Canvas*) override {}
+  // GPUI names the shape. Textfield's own answer is a caret everywhere.
+  ui::Cursor GetCursor(const ui::MouseEvent&) override { return cursor_; }
+  void SetPointerCursor(ui::mojom::CursorType type) {
+    if (cursor_.type() == type)
+      return;
+    cursor_ = ui::Cursor(type);
+    // Views asks only when the pointer moves, before GPUI has seen that move.
+    // Pages are native children with their own cursor, so leave theirs alone.
+    if (pointer_inside_ && GetWidget())
+      GetWidget()->SetCursor(cursor_);
+  }
   void OnAccessibilityInitializing(ui::AXNodeData*) override {}
   void OnBoundsChanged(const gfx::Rect&) override {
     owner_->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
@@ -154,6 +215,7 @@ class InputView final : public views::Textfield {
     Pointer(event, NNCORE_GPUI_POINTER_MOVE);
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
+    pointer_inside_ = false;
     Pointer(event, NNCORE_GPUI_POINTER_EXIT);
   }
   bool GetDropFormats(int* formats,
@@ -484,6 +546,8 @@ class InputView final : public views::Textfield {
     return true;
   }
   void Pointer(const ui::MouseEvent& event, uint32_t kind) {
+    if (kind != NNCORE_GPUI_POINTER_EXIT)
+      pointer_inside_ = true;
     nncore_gpui_pointer_event value{};
     value.struct_size = sizeof(value);
     value.kind = kind;
@@ -538,6 +602,8 @@ class InputView final : public views::Textfield {
   const raw_ref<HostWindow> owner_;
   ImeSnapshot snapshot_;
   char16_t pending_surrogate_ = 0;
+  ui::Cursor cursor_{ui::mojom::CursorType::kPointer};
+  bool pointer_inside_ = false;
 };
 
 BEGIN_METADATA(InputView)
@@ -1278,6 +1344,10 @@ void HostWindow::SetTextInput(const nncore_gpui_text_input& input) {
 void HostWindow::SetA11yTree(const std::string& tree_json) {
   if (!detached_ && a11y_)
     a11y_->ApplyTreeJson(tree_json);
+}
+void HostWindow::SetCursor(uint32_t cursor) {
+  if (!detached_ && root_)
+    root_->SetPointerCursor(CursorTypeFor(cursor));
 }
 void HostWindow::DispatchA11yAction(uint64_t node_id,
                                     const std::string& action_json) {

@@ -261,6 +261,7 @@ pub struct HostApi {
     pub window_detach: Option<unsafe extern "C" fn(*mut c_void, *mut Window)>,
     pub page_release_offer: Option<unsafe extern "C" fn(*mut c_void, Str)>,
     pub window_set_a11y_tree: Option<unsafe extern "C" fn(*mut c_void, *mut Window, Str)>,
+    pub window_set_cursor: Option<unsafe extern "C" fn(*mut c_void, *mut Window, u32)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -314,6 +315,27 @@ pub const BUTTON_RIGHT: u32 = 2;
 pub const BUTTON_MIDDLE: u32 = 3;
 pub const BUTTON_BACK: u32 = 4;
 pub const BUTTON_FORWARD: u32 = 5;
+pub const CURSOR_ARROW: u32 = 0;
+pub const CURSOR_TEXT: u32 = 1;
+pub const CURSOR_CROSSHAIR: u32 = 2;
+pub const CURSOR_GRABBING: u32 = 3;
+pub const CURSOR_GRAB: u32 = 4;
+pub const CURSOR_POINTER: u32 = 5;
+pub const CURSOR_W_RESIZE: u32 = 6;
+pub const CURSOR_E_RESIZE: u32 = 7;
+pub const CURSOR_EW_RESIZE: u32 = 8;
+pub const CURSOR_N_RESIZE: u32 = 9;
+pub const CURSOR_S_RESIZE: u32 = 10;
+pub const CURSOR_NS_RESIZE: u32 = 11;
+pub const CURSOR_NWSE_RESIZE: u32 = 12;
+pub const CURSOR_NESW_RESIZE: u32 = 13;
+pub const CURSOR_COL_RESIZE: u32 = 14;
+pub const CURSOR_ROW_RESIZE: u32 = 15;
+pub const CURSOR_VERTICAL_TEXT: u32 = 16;
+pub const CURSOR_NOT_ALLOWED: u32 = 17;
+pub const CURSOR_ALIAS: u32 = 18;
+pub const CURSOR_COPY: u32 = 19;
+pub const CURSOR_CONTEXT_MENU: u32 = 20;
 pub const WHEEL_LINES: u32 = 0;
 pub const WHEEL_PIXELS: u32 = 1;
 pub const PHASE_NONE: u32 = 0;
@@ -397,9 +419,10 @@ const _: () = {
     assert!(std::mem::offset_of!(WindowDelegate, a11y_action) == 144);
     assert!(size_of::<TextInput>() == 80);
     assert!(size_of::<ImeEdit>() == 56);
-    assert!(size_of::<HostApi>() == 280);
+    assert!(size_of::<HostApi>() == 288);
     assert!(std::mem::offset_of!(HostApi, page_release_offer) == 264);
     assert!(std::mem::offset_of!(HostApi, window_set_a11y_tree) == 272);
+    assert!(std::mem::offset_of!(HostApi, window_set_cursor) == 280);
     assert!(std::mem::offset_of!(HostApi, page_command) == 248);
     assert!(size_of::<AppApi>() == 48);
     assert!(size_of::<StartParams>() == 56);

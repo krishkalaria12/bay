@@ -322,6 +322,14 @@ impl ChromeWindow {
             unsafe { set_tree(h.host, self.native(), ffi::Str::new(tree_json)) };
         }
     }
+    /// The pointer's shape over GPUI content (`ffi::CURSOR_*`).
+    pub fn set_cursor(&self, cursor: u32) {
+        if let Some(h) = host()
+            && let Some(set_cursor) = h.window_set_cursor
+        {
+            unsafe { set_cursor(h.host, self.native(), cursor) };
+        }
+    }
     /// Reports an unexpected renderer/composition detach so the app can recover this window.
     pub fn emit_renderer_lost(&self) {
         if self.0.auxiliary {

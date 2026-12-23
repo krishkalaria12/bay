@@ -392,6 +392,10 @@ Host::Host() {
     if (w)
       W(w)->SetA11yTree(Text(tree_json));
   };
+  api_.window_set_cursor = [](void*, nncore_gpui_window* w, uint32_t cursor) {
+    if (w)
+      W(w)->SetCursor(cursor);
+  };
 }
 Host::~Host() = default;
 void Host::Start(Profile*) {
