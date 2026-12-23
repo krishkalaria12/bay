@@ -4,7 +4,10 @@
 use bay_runtime::page_engines::OfferAnswer;
 use bay_state::store::{CHROMIUM, WEBKIT, engine_name, engine_symbol, protected_video_site};
 use bay_theme::Theme;
-use bay_widgets::ui::{MenuRow, Question, SurfaceRole, icon_tile, solid_look};
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::ui::{
+    MenuRow, Question, SurfaceRole, icon_tile, ink, panel_heading, solid_look, text,
+};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
@@ -164,7 +167,7 @@ pub fn mark(shell: &Shell, theme: &Theme, tab_id: &str, size: f32) -> Option<Div
 /// WebKit's explanation replaces extension tiles on its pages (SiteControls.tsx ProtectedMedia).
 pub fn protected_media(
     shell: &gpui::Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     url: &str,
 ) -> AnyElement {
@@ -181,26 +184,20 @@ pub fn protected_media(
         "This page runs in WebKit, Safari's engine.".to_owned()
     };
     let (shell, tab) = (shell.clone(), tab_id.to_owned());
+    let title = if streaming {
+        "Protected media"
+    } else {
+        "WebKit"
+    };
+    let why = format!("{why} Here, that means:");
     let mut body = div()
         .flex()
         .flex_col()
-        .child(crate::site::popover::heading(
-            theme,
-            if streaming {
-                "Protected Media"
-            } else {
-                "WebKit"
-            },
-            17.,
-        ))
+        .child(panel_heading(r, title, None))
         .child(
-            div()
-                .px(px(14.))
-                .pb(px(5.))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_color(color(&theme.text_primary))
-                .child(format!("{why} Here, that means:")),
+            text(TextRole::Body, r.text, why)
+                .px(px(space::SMALL))
+                .pb(px(space::TIGHT)),
         );
     for (id, icon, title) in [
         (
@@ -215,16 +212,11 @@ pub fn protected_media(
         ),
         ("webkit-devtools", "hammer", "DevTools don't open here"),
     ] {
-        body = body.child(crate::site::popover::row(id, title).icon(icon).build(theme));
+        body = body.child(MenuRow::new(id, title, r).icon(icon).words());
     }
     body.child(
-        div()
-            .id("webkit-learn-more")
-            .px(px(14.))
-            .pt(px(5.))
-            .text_size(px(12.))
-            .text_color(color(&theme.text_secondary))
-            .child("Learn more")
+        MenuRow::new("webkit-learn-more", "Learn More", r)
+            .icon("info.circle")
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 crate::site::close(&tab, cx);
@@ -237,7 +229,7 @@ pub fn protected_media(
 /// The engine and site's rule, with the same choices as a tab's menu (SiteControls.tsx EngineRow).
 pub fn engine_row(
     shell: &gpui::Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     cx: &gpui::App,
 ) -> Option<AnyElement> {
@@ -249,17 +241,14 @@ pub fn engine_row(
     let title = format!("Opens in {}", engine_name(&switch.engine));
     let (shell, tab) = (shell.clone(), tab_id.to_owned());
     Some(
-        crate::site::popover::row("site-engine", &title)
+        MenuRow::new("site-engine", title, r)
             .icon(engine_symbol(&switch.engine))
-            .detail(detail.as_deref())
-            .accessory(Some(
+            .when_some(detail, MenuRow::under)
+            .control(
                 Icon::new("chevron.up.chevron.down")
-                    .size(10.)
-                    .color(color(&theme.text_secondary))
-                    .into_any_element(),
-            ))
-            .acts(true)
-            .build(theme)
+                    .size(TextRole::Badge.size())
+                    .color(ink(r.icon)),
+            )
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 let mut items = vec![

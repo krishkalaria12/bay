@@ -1,11 +1,11 @@
 //! Site recovery. Keep a confirmation and any asynchronous reload tied to the
 //! document that opened it, even if its tab moves to another profile.
 use bay_runtime::site::{TabSite, controls::boost_site};
-use bay_theme::Theme;
+use bay_theme::design::Roles;
+use bay_widgets::ui::{MenuRow, panel_heading, separator};
 use gpui::{AnyElement, App, Entity, div, prelude::*};
 use serde_json::json;
 
-use super::popover::{heading, row, separator};
 use super::{ask, close, site_of, state};
 use crate::app::Shell;
 
@@ -146,39 +146,40 @@ impl Action {
 
 pub(super) fn panel(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     site: &TabSite,
     cx: &App,
 ) -> Option<AnyElement> {
     let target = Target::capture(shell.read(cx), tab_id)?;
-    let entry =
-        |id: &'static str, label: &str, icon: &str, detail: Option<&str>, action: Action| {
-            let (shell, target) = (shell.clone(), target.clone());
-            row(id, label)
-                .icon(icon)
-                .detail(detail)
-                .acts(true)
-                .build(theme)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    action.run(&target, &shell, cx);
-                })
-        };
+    let entry = |id: &'static str,
+                 label: &'static str,
+                 icon: &'static str,
+                 detail: Option<&'static str>,
+                 action: Action| {
+        let (shell, target) = (shell.clone(), target.clone());
+        MenuRow::new(id, label, r)
+            .icon(icon)
+            .when_some(detail, MenuRow::under)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                action.run(&target, &shell, cx);
+            })
+    };
     let mut panel = div()
         .flex()
         .flex_col()
         .child(entry(
             "repair-back",
-            "Site controls",
+            "Site Controls",
             "chevron.left",
             None,
             Action::Back,
         ))
-        .child(heading(theme, &target.origin, 10.))
+        .child(panel_heading(r, target.origin.clone(), None))
         .child(entry(
             "repair-reload",
-            "Reload without cache",
+            "Reload Without Cache",
             "arrow.clockwise",
             None,
             Action::Reload,
@@ -187,9 +188,9 @@ pub(super) fn panel(
         panel = panel.child(entry(
             "repair-blocker",
             if blocker.allowed {
-                "Resume blocking"
+                "Resume Blocking"
             } else {
-                "Turn off blocking for this site"
+                "Turn Off Blocking for This Site"
             },
             "shield.lefthalf.filled",
             Some("Across profiles until changed back"),
@@ -200,24 +201,18 @@ pub(super) fn panel(
         && let Some(host) = boost_site(&target.url)
     {
         let paused = site.paused_boost_host.as_deref() == Some(&host);
-        if paused
-            || cx
-                .try_global::<crate::library::LibraryState>()
-                .is_some_and(|library| {
-                    library.boosts.on()
-                        && library
-                            .boosts
-                            .rows()
-                            .iter()
-                            .any(|b| b.host == host && b.enabled)
-                })
-        {
+        let library = cx.try_global::<crate::library::LibraryState>();
+        let boosted = library.is_some_and(|library| {
+            let boosts = &library.boosts;
+            boosts.on() && boosts.rows().iter().any(|b| b.host == host && b.enabled)
+        });
+        if paused || boosted {
             panel = panel.child(entry(
                 "repair-boosts",
                 if paused {
                     "Resume Boosts"
                 } else {
-                    "Reload without Boosts"
+                    "Reload Without Boosts"
                 },
                 "paintbrush.pointed",
                 Some("Only this tab, until you leave this site"),
@@ -225,9 +220,9 @@ pub(super) fn panel(
             ));
         }
     }
-    panel = panel.child(separator(theme)).child(entry(
+    panel = panel.child(separator(r)).child(entry(
         "repair-display",
-        "Reset zoom to 100%",
+        "Reset Zoom to 100%",
         "textformat.size",
         None,
         Action::Display,
@@ -235,7 +230,7 @@ pub(super) fn panel(
     if target.webkit || !target.private {
         panel = panel.child(entry(
             "repair-permissions",
-            "Reset permissions",
+            "Reset Permissions",
             "hand.raised",
             Some("Use browser defaults and reload"),
             Action::Permissions,
@@ -243,10 +238,10 @@ pub(super) fn panel(
     }
     Some(
         panel
-            .child(separator(theme))
+            .child(separator(r))
             .child(entry(
                 "repair-clear",
-                "Clear cookies and site data…",
+                "Clear Cookies and Site Data…",
                 "trash",
                 Some("You may be signed out"),
                 Action::Clear,

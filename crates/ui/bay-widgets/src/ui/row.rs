@@ -80,6 +80,13 @@ pub fn found_tint(roles: &Roles, inset: f32, strength: f32) -> Div {
 /// The tick's size at the end of a list's chosen row.
 const TICK: f32 = 12.;
 
+fn tick(roles: &Roles) -> Icon {
+    Icon::new("checkmark")
+        .size(TICK)
+        .weight(600)
+        .color(ink(roles.accent))
+}
+
 /// How strong the tint over a found row is.
 const FOUND: f32 = 0.18;
 
@@ -246,14 +253,10 @@ impl RenderOnce for Row {
             )
         });
         let tick = self.chosen.map(|chosen| {
-            div().flex_none().size(px(TICK)).when(chosen, |d| {
-                d.child(
-                    Icon::new("checkmark")
-                        .size(TICK)
-                        .weight(600)
-                        .color(ink(r.accent)),
-                )
-            })
+            div()
+                .flex_none()
+                .size(px(TICK))
+                .when(chosen, |d| d.child(tick(&r)))
         });
         let Some((id, click)) = self.click else {
             let row = line(0.)
@@ -345,7 +348,13 @@ impl MenuRow {
     }
 
     pub fn icon(self, icon: impl Into<SharedString>) -> Self {
-        let symbol = Icon::new(icon.into()).size(13.).color(ink(self.roles.icon));
+        let color = self.roles.icon;
+        self.symbol(icon, color)
+    }
+
+    /// An icon in a colour that says something, as a warning does.
+    pub fn symbol(self, icon: impl Into<SharedString>, color: bay_theme::Rgba) -> Self {
+        let symbol = Icon::new(icon.into()).size(13.).color(ink(color));
         self.lead(
             div()
                 .size(px(space::BLOCK))
@@ -391,6 +400,17 @@ impl MenuRow {
         self
     }
 
+    /// Only its words, for what can't be pressed.
+    pub fn words(self) -> Self {
+        self.control(div())
+    }
+
+    /// Whether it's the chosen one of a list: that one has a tick.
+    pub fn chosen(self, chosen: bool) -> Self {
+        let mark = tick(&self.roles);
+        self.selected(chosen).when(chosen, |row| row.control(mark))
+    }
+
     /// The one Return picks.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -427,7 +447,7 @@ impl RenderOnce for MenuRow {
                     .aria_selected(self.selected),
                 self.role,
                 self.title.clone(),
-                Ring::Around(corner::SMALL),
+                Ring::Within(corner::SMALL),
                 self.disabled,
                 &r,
                 self.click,

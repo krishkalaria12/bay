@@ -491,45 +491,54 @@ pub fn site_boosts(mut rows: Vec<BoostRow>, host: &str) -> Vec<BoostRow> {
     rows
 }
 
-/// The width of an extension tile: five to a row in the panel's width.
+/// Between Site Controls' edge and what's on it, and between two of its tiles.
+pub const GAP: f32 = 6.;
+/// How many tiles are in a line.
+const TILES: f32 = 5.;
+
+/// An extension tile's width in a panel that wide.
 pub fn tile_width(width: f32) -> f32 {
-    ((width - 49.) / 5.).floor()
+    let edges = 2. * (GAP + 1.);
+    ((width - edges - GAP * (TILES - 1.)) / TILES).floor()
 }
 
-/// Where the panel opens under the sidebar's address field, centred on its controls button
-/// (sidebarSiteControlsGeometry): (left, top, width, arrow_left, max_height).
+/// Where the panel opens under the sidebar's address field, from its start and kept in the window: (left, top, width,
+/// the most it can be high).
 pub fn sidebar_geometry(
     field_left: f32,
-    field_top: f32,
-    field_width: f32,
-    field_height: f32,
-    window_width: f32,
-    window_height: f32,
-) -> (f32, f32, f32, f32, f32) {
-    let width = (window_width - 16.).clamp(0., 306.);
-    let button_center = field_left + field_width - 17.;
-    let left = (button_center - width / 2.)
-        .min(window_width - width - 8.)
-        .max(8.);
-    let top = field_top + field_height + 9.;
-    (
-        left,
-        top,
-        width,
-        button_center - left,
-        (window_height - top - 8.).max(0.),
-    )
-}
-
-/// Where the arrow over the panel sits, kept off its corners.
-pub fn arrow_left(width: f32, arrow: f32) -> f32 {
-    (arrow - 6.).min(width - 28.).max(16.)
+    field_bottom: f32,
+    width: f32,
+    window: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    const EDGE: f32 = 8.;
+    let width = width.min(window.0 - 2. * EDGE).max(0.);
+    let left = field_left.min(window.0 - width - EDGE).max(EDGE);
+    let top = field_bottom + GAP;
+    (left, top, width, (window.1 - top - EDGE).max(0.))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_line_of_tiles_fits_the_panel() {
+        let line = tile_width(306.) * TILES + GAP * (TILES - 1.);
+        assert!(line <= 306. - 2. * GAP);
+        assert!(line > 306. - 2. * GAP - TILES - 2.);
+    }
+
+    #[test]
+    fn the_sidebars_panel_stays_in_the_window() {
+        let (left, top, width, height) = sidebar_geometry(10., 90., 306., (1200., 800.));
+        assert_eq!((left, top, width, height), (10., 96., 306., 696.));
+        // The sidebar on the right: the panel ends at the window's edge.
+        assert_eq!(sidebar_geometry(970., 90., 306., (1200., 800.)).0, 886.);
+        // A window narrower than the panel.
+        let (left, _, width, _) = sidebar_geometry(10., 90., 306., (240., 800.));
+        assert_eq!((left, width), (8., 224.));
+    }
 
     #[test]
     fn a_failed_profile_cache_is_not_reported_as_cleared() {

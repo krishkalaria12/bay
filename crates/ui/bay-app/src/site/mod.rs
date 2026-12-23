@@ -6,7 +6,6 @@ mod address;
 mod controls;
 pub mod developer;
 pub mod palette;
-pub use bay_widgets::popover;
 mod preview;
 mod repair;
 mod selection;
@@ -158,7 +157,6 @@ pub struct PopoverSide {
     pub in_sidebar: bool,
 }
 
-/// The engine profile of the tab's space.
 /// The tab's engine profile and its page's origin.
 fn site_of(shell: &Shell, tab_id: &str) -> Option<(String, String)> {
     let t = shell.store.tabs.get(tab_id)?;
@@ -631,6 +629,11 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         "details" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.details_open = !t.details_open;
+            cx.refresh_windows();
+        }
+        "repair" => {
+            let t = state(cx).tabs.tab(&tab_id);
+            t.repair_open = !t.repair_open;
             cx.refresh_windows();
         }
         "certificate" => {

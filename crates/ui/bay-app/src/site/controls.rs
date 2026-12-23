@@ -1,4 +1,4 @@
-//! Site Controls (components/site/SiteControls.tsx, sidebar/SidebarSiteControls.tsx): the panel from the address's
+//! Site Controls: the panel from the address's
 //! controls button. Its first view has the page's tiles (Share, Copy Clean Link, Capture, Bookmark, Zoom and Site
 //! Settings), the extensions and This site (the ad blocker, Developer Mode, Boosts); its details have the site with
 //! its zoom, permissions and Show Full URL. The footer's badge shows the connection and its certificate; More opens
@@ -7,22 +7,21 @@
 use bay_runtime::extensions::{ActionState, Extension};
 use bay_runtime::media::state::{auto_pip_at, auto_pip_on, set_auto_pip_for_site};
 use bay_runtime::site::controls::{
-    self as model, MoreItem, PERMISSIONS, Tone, blocker_detail, boost_site, certificate_rows,
+    self as model, GAP, MoreItem, PERMISSIONS, Tone, blocker_detail, boost_site, certificate_rows,
     connection, more_items, origin_of, permission_label, security_badge, sidebar_geometry,
     site_boosts, tile_width,
 };
-use bay_runtime::site::{Popover, TabSite};
+use bay_runtime::site::{Popover as Shown, TabSite};
 use bay_state::store::NewTab;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color};
-use gpui::{
-    AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div,
-    img, prelude::*, px,
+use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, IconButton, MenuRow, Popover, Select, Side, SurfaceLook,
+    Switch, Tile, ink, panel_heading, separator, text, well,
 };
+use bay_widgets::{Icon, MenuItem};
+use gpui::{AnyElement, App, Context, Entity, SharedString, div, img, prelude::*, px};
 
-use super::popover::{
-    heading, row, separator, surface_with_arrow, tile, tile_icon, toggle, value_button,
-};
 use super::{PopoverSide, copy_text, state};
 use crate::app::{Shell, update_store};
 use crate::toast::{Toast, show};
@@ -32,60 +31,20 @@ const WIDTH: f32 = 306.;
 const MAX_HEIGHT: f32 = 580.;
 const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
-/// A popover over `tab_id`'s page; a click round it closes it (Popover's modal backdrop).
-fn over(tab_id: &str, card: impl gpui::IntoElement) -> AnyElement {
+/// The footer's line and row, which stay while the rest scrolls.
+const FOOTER: f32 = MenuRow::HEIGHT + 2. * space::TIGHT + 1. + GAP;
+
+/// One of the tab's popovers in the pane, under the toolbar: at its end, or at the address's start without one.
+pub fn under_toolbar(
+    id: &'static str,
+    name: &'static str,
+    look: &SurfaceLook,
+    tab_id: &str,
+    side: PopoverSide,
+) -> Popover {
+    let side = side.right.map_or(Side::Left(side.left), Side::Right);
     let tab = tab_id.to_owned();
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .id("site-popover-backdrop")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::close(&tab, cx);
-                }),
-        )
-        .child(card)
-        .into_any_element()
-}
-
-/// The popover's card over the page, growing in from its top corner (the right one when `right`) over 170 ms.
-fn appear(tab_id: &str, key: String, card: gpui::Div, right: bool) -> AnyElement {
-    over(
-        tab_id,
-        card.with_animation(
-            SharedString::from(key),
-            gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(|t| 1. - (1. - t).powi(3)),
-            move |d, t| {
-                d.opacity(t)
-                    .scale(0.94 + 0.06 * t)
-                    .transform_origin(gpui::point(if right { 1. } else { 0. }, 0.))
-                    .mt(px(-4. * (1. - t)))
-            },
-        ),
-    )
-}
-
-/// A popover in the pane, under the toolbar: at its end, or at the address's start without one.
-pub fn placed(tab_id: &str, side: PopoverSide, body: AnyElement) -> AnyElement {
-    let card = div()
-        .absolute()
-        .top(px(2.))
-        .map(|d| match side.right {
-            Some(right) => d.right(px(right)),
-            None => d.left(px(side.left)),
-        })
-        .child(body);
-    appear(
-        tab_id,
-        format!("site-popover:{tab_id}"),
-        card,
-        side.right.is_some(),
-    )
+    Popover::new(id, name, look, side, space::HAIR).on_dismiss(move |_, cx| super::close(&tab, cx))
 }
 
 /// Site Controls in the page's pane.
@@ -98,12 +57,16 @@ pub fn in_page(
     page_height: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let max = MAX_HEIGHT.min((page_height - 10.).max(120.));
-    let body = panel(view, theme, tab_id, site, WIDTH, max, None, cx)?;
-    Some(placed(tab_id, side, body))
+    let look = view.tools_look(theme);
+    let max = MAX_HEIGHT.min((page_height - space::ITEM).max(120.));
+    let body = panel(view, theme, &look.roles, tab_id, site, (WIDTH, max), cx)?;
+    let popover = under_toolbar("site-controls", "Site Controls", &look, tab_id, side)
+        .width(WIDTH)
+        .child(body);
+    Some(popover.into_any_element())
 }
 
-/// Site Controls under the sidebar's address field, its arrow at the field's controls button, over the window.
+/// Site Controls under the sidebar's address field, over the window.
 pub fn sidebar_controls(
     view: &BrowserWindow,
     theme: &Theme,
@@ -117,40 +80,30 @@ pub fn sidebar_controls(
         b.active_tab_id(&view.id, None)?
     };
     let site = super::tab(&tab_id, cx);
-    if site.popover != Some(Popover::SiteControls) {
+    if site.popover != Some(Shown::SiteControls) {
         return None;
     }
-    let (field_left, field_top, field_width, field_height) =
-        crate::site::address::sidebar_field_frame(
-            sidebar_left,
-            sidebar_width,
-            crate::sidebar::field_height(&view.shell.read(cx).store),
-        );
-    let (left, top, width, arrow_at, max) = sidebar_geometry(
-        field_left,
-        field_top,
-        field_width,
-        field_height,
-        viewport.0,
-        viewport.1,
+    let (field_left, field_top, _, field_height) = crate::site::address::sidebar_field_frame(
+        sidebar_left,
+        sidebar_width,
+        crate::sidebar::field_height(&view.shell.read(cx).store),
     );
-    let body = panel(
-        view,
-        theme,
-        &tab_id,
-        &site,
-        width,
-        max,
-        Some(model::arrow_left(width, arrow_at)),
-        cx,
-    )?;
-    let card = div().absolute().left(px(left)).top(px(top)).child(body);
-    Some(appear(
-        &tab_id,
-        format!("sidebar-site-popover:{tab_id}"),
-        card,
-        false,
-    ))
+    let (left, top, width, max) =
+        sidebar_geometry(field_left, field_top + field_height, WIDTH, viewport);
+    let look = view.tools_look(theme);
+    let body = panel(view, theme, &look.roles, &tab_id, &site, (width, max), cx)?;
+    let popover = Popover::new(
+        "sidebar-site-controls",
+        "Site Controls",
+        &look,
+        Side::Left(left),
+        top,
+    )
+    .width(width)
+    .behind(Some(theme.roles(Ground::Window).ground[0]))
+    .on_dismiss(move |_, cx| super::close(&tab_id, cx))
+    .child(body);
+    Some(popover.into_any_element())
 }
 
 fn favicon(
@@ -176,16 +129,14 @@ fn favicon(
     crate::command_bar::tab_icon(None, image, &url, 20., theme)
 }
 
-/// The panel itself.
-#[allow(clippy::too_many_arguments)]
+/// What's on the panel, `width` wide and `max_height` high at most.
 fn panel(
     view: &BrowserWindow,
     theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     site: &TabSite,
-    width: f32,
-    max_height: f32,
-    arrow_at: Option<f32>,
+    (width, max_height): (f32, f32),
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let shell = view.shell.clone();
@@ -209,19 +160,20 @@ fn panel(
     let host = model::host_of(origin.as_deref());
     let mut scroll = div()
         .id("site-controls-scroll")
+        // Inside the scrolling box, so it doesn't cut off a tile's focus outline.
+        .p(px(GAP))
+        .pb_0()
         .flex()
         .flex_col()
-        .max_h(px((max_height - 55.).max(0.)))
-        .overflow_y_scroll()
-        .pt(px(10.))
-        .pb(px(5.));
+        .max_h(px((max_height - FOOTER).max(0.)))
+        .overflow_y_scroll();
     if site.repair_open {
-        scroll = scroll.child(super::repair::panel(&shell, theme, tab_id, site, cx)?);
+        scroll = scroll.child(super::repair::panel(&shell, r, tab_id, site, cx)?);
     } else if !site.details_open {
         scroll = scroll
             .child(tiles(
                 &shell,
-                theme,
+                r,
                 tab_id,
                 origin.is_some(),
                 site.copied(now),
@@ -230,39 +182,36 @@ fn panel(
             .children(
                 if shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT {
                     vec![crate::page_engines::view::protected_media(
-                        &shell, theme, tab_id, &tab.url,
+                        &shell, r, tab_id, &tab.url,
                     )]
                 } else {
-                    extensions(&shell, theme, tab_id, width, cx)
+                    extensions(&shell, r, tab_id, width, cx)
                 },
             )
             .children(
                 origin
                     .as_ref()
-                    .map(|_| this_site(&shell, theme, tab_id, &tab.url, site, blocked, cx)),
+                    .map(|_| this_site(&shell, r, tab_id, &tab.url, site, blocked, cx)),
             );
     }
     if let Some(cleared) = &site.cleared {
         scroll = scroll.child(
-            div()
-                .px(px(14.))
-                .pt(px(5.))
-                .text_size(px(11.))
-                .line_height(px(13.))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(cleared.clone())),
+            text(TextRole::Support, r.text_second, cleared.clone())
+                .px(px(space::SMALL))
+                .py(px(space::TIGHT)),
         );
     }
     if site.certificate_open {
-        scroll = scroll.child(connection_row(theme, tab_id, site));
+        scroll = scroll.child(connection_row(r, tab_id, site));
         if let Some(security) = site.security.as_ref().filter(|s| s.certificate.is_some()) {
-            scroll = scroll.child(certificate(theme, security));
+            scroll = scroll.child(certificate(r, security));
         }
     }
     if site.details_open {
         scroll = scroll.child(details(
             view,
             theme,
+            r,
             tab_id,
             &tab,
             site,
@@ -274,131 +223,84 @@ fn panel(
     }
     let (badge_icon, badge_text, warn) = security_badge(site.security.as_ref());
     let footer = {
-        let (s2, t1, t2) = (shell.clone(), tab_id.to_owned(), tab_id.to_owned());
+        let (shell, badge_tab, more_tab) = (shell.clone(), tab_id.to_owned(), tab_id.to_owned());
+        let security = MenuRow::new("site-security", badge_text, r)
+            .symbol(badge_icon, if warn { r.problem } else { r.icon })
+            .role(gpui::Role::Button)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let t = state(cx).tabs.tab(&badge_tab);
+                t.certificate_open = !t.certificate_open;
+                cx.refresh_windows();
+            });
         div()
+            .flex_none()
             .flex()
             .items_center()
-            .justify_between()
-            .px(px(10.))
-            .pb(px(10.))
+            .gap(px(space::TIGHT))
+            .child(div().flex_1().min_w_0().child(security))
             .child(
-                div()
-                    .id("site-security")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(11.))
-                    .h(px(30.))
-                    .rounded(px(10.))
-                    .bg(color(&theme.toolbar_hover))
-                    .aria_label("Connection security details")
-                    .on_click(move |_, _, cx| {
+                IconButton::new("site-more", "ellipsis", "More Site Controls", r).on_click(
+                    move |_, window, cx| {
                         cx.stop_propagation();
-                        let t = state(cx).tabs.tab(&t1);
-                        t.certificate_open = !t.certificate_open;
-                        cx.refresh_windows();
-                    })
-                    .child(Icon::new(badge_icon).size(12.).color(color(if warn {
-                        "#FF6B63"
-                    } else {
-                        &theme.text_primary
-                    })))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(15.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color(&theme.text_primary))
-                            .child(badge_text),
-                    ),
-            )
-            .child(
-                div()
-                    .id("site-more")
-                    .w(px(32.))
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .hover(|s| s.bg(color(&theme.toolbar_hover)))
-                    .aria_label("More site controls")
-                    .tooltip(bay_widgets::tooltip("More Site Controls"))
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        more(&s2, &t2, window, cx);
-                    })
-                    .child(
-                        Icon::new("ellipsis")
-                            .size(17.)
-                            .color(color(&theme.text_secondary)),
-                    ),
+                        more(&shell, &more_tab, window, cx);
+                    },
+                ),
             )
     };
-    let card = surface_with_arrow(theme, width, arrow_at)
-        .relative()
-        .child(scroll)
-        .child(separator(theme))
-        .child(footer);
-    Some(card.into_any_element())
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .child(scroll)
+            .child(separator(r).mx(px(GAP + space::SMALL)))
+            .child(footer.px(px(GAP)).pb(px(GAP)))
+            .into_any_element(),
+    )
 }
 
 /// The first view's tiles.
 fn tiles(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     web: bool,
     copied: bool,
     bookmarked: bool,
 ) -> AnyElement {
-    let action = |id: &'static str, icon: &'static str, title: &str, disabled: bool| {
+    let action = |id: &'static str, icon: &'static str, title: &'static str| {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
-        tile(id, theme, title, None, disabled)
-            .child(tile_icon(theme, icon))
-            .when(!disabled, |d| {
-                d.on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    run_tile(&shell, &tab, id, cx);
-                })
-            })
+        Tile::new(id, icon, title, r).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            run_tile(&shell, &tab, id, cx);
+        })
+    };
+    let (copy_icon, copy_title) = if copied {
+        ("checkmark", "Copied Clean Link")
+    } else {
+        ("link", "Copy Clean Link")
+    };
+    let (star, bookmark_title) = if bookmarked {
+        ("star.fill", "Remove Bookmark")
+    } else {
+        ("star", "Bookmark Page")
     };
     div()
+        .flex_none()
         .flex()
-        .gap(px(7.))
-        .px(px(10.))
-        .child(action("share", "square.and.arrow.up", "Share Page", !web))
-        .child(action(
-            "copy",
-            if copied { "checkmark" } else { "link" },
-            if copied {
-                "Copied Clean Link"
-            } else {
-                "Copy Clean Link"
-            },
-            false,
-        ))
+        .gap(px(GAP))
+        .child(action("share", "square.and.arrow.up", "Share Page").disabled(!web))
+        .child(action("copy", copy_icon, copy_title))
         .child(action(
             "capture",
             "camera.viewfinder",
             bay_widgets::tokens::hint("Capture (⇧⌘2)", "Capture (Ctrl+Shift+S)"),
-            false,
         ))
-        .child(action(
-            "bookmark",
-            if bookmarked { "star.fill" } else { "star" },
-            if bookmarked {
-                "Remove Bookmark"
-            } else {
-                "Bookmark Page"
-            },
-            false,
-        ))
+        .child(action("bookmark", star, bookmark_title).on(bookmarked))
         .child(action(
             "details",
             "plus.magnifyingglass",
             "Zoom and Site Settings",
-            false,
         ))
         .into_any_element()
 }
@@ -407,7 +309,7 @@ fn tiles(
 fn extension_tile(
     ext: &Extension,
     browser_id: i64,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     window_id: &str,
     width: f32,
@@ -415,26 +317,17 @@ fn extension_tile(
 ) -> AnyElement {
     let (look, tab_state) = crate::extensions::toolbar::look(ext, browser_id, cx);
     let (tab, window, id) = (tab_id.to_owned(), window_id.to_owned(), ext.id.clone());
-    tile(
-        SharedString::from(format!("site-extension-{}", ext.id)),
-        theme,
-        &look.title,
-        Some(width),
-        false,
-    )
-    .child(crate::extensions::toolbar::anchor_probe(
-        crate::extensions::tile_key(window_id, &ext.id),
-    ))
-    .child(
-        match look.icon.as_deref().and_then(crate::extensions::icon) {
-            Some(image) => img(image)
-                .size(px(22.))
-                .when(look.dimmed, |i| i.opacity(0.45))
-                .into_any_element(),
-            None => tile_icon(theme, "puzzlepiece.extension").into_any_element(),
-        },
-    )
-    .children(look.badge.map(|badge| {
+    let icon = match look.icon.as_deref().and_then(crate::extensions::icon) {
+        Some(image) => img(image)
+            .size(px(22.))
+            .when(look.dimmed, |i| i.opacity(0.45))
+            .into_any_element(),
+        None => Icon::new("puzzlepiece.extension")
+            .size(TextRole::Title.size())
+            .color(ink(r.icon))
+            .into_any_element(),
+    };
+    let badge = look.badge.map(|badge| {
         div()
             .absolute()
             .bottom(px(3.))
@@ -444,11 +337,29 @@ fn extension_tile(
             .bg(crate::extensions::toolbar::hex(&badge.fill))
             .text_size(px(8.))
             .line_height(px(11.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(crate::extensions::toolbar::hex(&badge.text_color))
             .whitespace_nowrap()
             .child(SharedString::from(badge.text))
-    }))
+    });
+    let face = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::extensions::toolbar::anchor_probe(
+            crate::extensions::tile_key(window_id, &ext.id),
+        ))
+        .child(icon)
+        .children(badge);
+    Tile::showing(
+        SharedString::from(format!("site-extension-{}", ext.id)),
+        face,
+        look.title.clone(),
+        r,
+    )
+    .width(width)
     .on_click(move |_, _, cx| {
         cx.stop_propagation();
         press_extension(&tab, &window, &id, tab_state.clone(), cx);
@@ -472,7 +383,7 @@ pub fn press_extension(
 /// The Extensions section: its heading with Manage, the window's extensions, and Add Extension.
 fn extensions(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     width: f32,
     cx: &App,
@@ -488,7 +399,7 @@ fn extensions(
                     .iter()
                     .map(|ext| {
                         let (w, t) = (&tab.window_id, tile_width(width));
-                        extension_tile(ext, browser_id, theme, tab_id, w, t, cx)
+                        extension_tile(ext, browser_id, r, tab_id, w, t, cx)
                     })
                     .collect()
             })
@@ -496,63 +407,44 @@ fn extensions(
     };
     let (s1, s2) = (shell.clone(), shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
+    let manage = Button::new("site-extensions-manage", "Manage", r)
+        .kind(ButtonKind::Plain)
+        .size(ButtonSize::Small)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            run_more(&s1, &t1, "manage", cx);
+        });
     vec![
+        heading(r, "Extensions", Some(manage.into_any_element())),
         div()
-            .px(px(14.))
-            .pt(px(17.))
-            .pb(px(9.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .child("Extensions"),
-            )
-            .child(
-                div()
-                    .id("site-extensions-manage")
-                    .text_size(px(12.))
-                    .line_height(px(15.))
-                    .text_color(color(&theme.text_secondary))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        run_more(&s1, &t1, "manage", cx);
-                    })
-                    .child("Manage"),
-            )
-            .into_any_element(),
-        div()
+            .flex_none()
             .flex()
             .flex_wrap()
-            .gap(px(7.))
-            .px(px(10.))
+            .gap(px(GAP))
             .children(tiles)
             .child(
-                tile(
-                    "site-add-extension",
-                    theme,
-                    "Add Extension",
-                    Some(tile_width(width)),
-                    false,
-                )
-                .child(tile_icon(theme, "plus"))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    run_more(&s2, &t2, "store", cx);
-                }),
+                Tile::new("site-add-extension", "plus", "Add Extension", r)
+                    .width(tile_width(width))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        run_more(&s2, &t2, "store", cx);
+                    }),
             )
             .into_any_element(),
     ]
 }
 
+/// A section's heading, a little away from what's over it.
+fn heading(r: &Roles, title: &'static str, action: Option<AnyElement>) -> AnyElement {
+    panel_heading(r, title, action)
+        .mt(px(GAP))
+        .into_any_element()
+}
+
 /// This site: the ad blocker, Developer Mode and the site's Boosts.
 fn this_site(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     url: &str,
     site: &TabSite,
@@ -561,28 +453,32 @@ fn this_site(
 ) -> AnyElement {
     let webkit = shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT;
     let detail = blocker_detail(site.blocker, if webkit { 0 } else { blocked });
-    let blocker_toggle = site.blocker.filter(|b| b.enabled).map(|b| {
+    let blocker_switch = site.blocker.filter(|b| b.enabled).map(|b| {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
-        toggle("site-blocker", !b.allowed, theme)
-            .aria_label("Block ads and trackers")
-            .on_click(move |_, _, cx| {
+        Switch::new("site-blocker", "Block ads and trackers", !b.allowed, r).on_click(
+            move |_, _, cx| {
                 cx.stop_propagation();
                 super::set_blocking(&shell, &tab, b.allowed, cx);
-            })
-            .into_any_element()
+            },
+        )
     });
+    let blocker = MenuRow::new("site-blocker-row", "Block ads and trackers", r)
+        .icon("shield.lefthalf.filled")
+        .under(detail);
+    let blocker = match blocker_switch {
+        Some(switch) => blocker.control(switch),
+        None => blocker.words(),
+    };
     let repair_tab = tab_id.to_owned();
     let developer = super::developer::enabled(shell.read(cx), tab_id);
     let (developer_shell, developer_tab) = (shell.clone(), tab_id.to_owned());
-    let mut col = div()
+    div()
         .flex()
         .flex_col()
-        .child(heading(theme, "This site", 17.))
+        .child(heading(r, "This site", None))
         .child(
-            row("site-repair", "Repair this site")
+            MenuRow::new("site-repair", "Repair This Site", r)
                 .icon("arrow.clockwise")
-                .acts(true)
-                .build(theme)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let site = state(cx).tabs.tab(&repair_tab);
@@ -592,38 +488,28 @@ fn this_site(
                     cx.refresh_windows();
                 }),
         )
+        .child(blocker)
         .child(
-            row("site-blocker-row", "Block ads and trackers")
-                .icon("shield.lefthalf.filled")
-                .detail(Some(&detail))
-                .accessory(blocker_toggle)
-                .build(theme),
-        )
-        .child(
-            row("site-developer", "Developer Mode")
+            MenuRow::new("site-developer", "Developer Mode", r)
                 .icon("chevron.left.forwardslash.chevron.right")
-                .accessory(Some(
-                    toggle("site-developer-toggle", developer, theme)
-                        .aria_label("Developer Mode")
-                        .on_click(move |_, _, cx| {
+                .control(
+                    Switch::new("site-developer-toggle", "Developer Mode", developer, r).on_click(
+                        move |_, _, cx| {
                             super::developer::toggle(&developer_shell, &developer_tab, cx)
-                        })
-                        .into_any_element(),
-                ))
-                .build(theme),
-        );
-    col = col.children(adaptive_dark_row(shell, theme, tab_id, cx));
-    col = col.children(crate::page_engines::view::engine_row(
-        shell, theme, tab_id, cx,
-    ));
-    col = col.children(boosts(shell, theme, tab_id, url, cx));
-    col.into_any_element()
+                        },
+                    ),
+                ),
+        )
+        .children(adaptive_dark_row(shell, r, tab_id, cx))
+        .children(crate::page_engines::view::engine_row(shell, r, tab_id, cx))
+        .children(boosts(shell, r, tab_id, url, cx))
+        .into_any_element()
 }
 
 /// Adaptive Dark Mode for the site, while Bay is dark and the page can adapt: one click turns it the other way.
 fn adaptive_dark_row(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
@@ -633,33 +519,25 @@ fn adaptive_dark_row(
     }
     let on = crate::adaptive_dark::chosen(b, tab_id);
     let (shell, tab) = (shell.clone(), tab_id.to_owned());
-    let switch = toggle("site-adaptive-dark-toggle", on, theme)
-        .aria_label("Adaptive Dark Mode")
-        .on_click(move |_, _, cx| {
+    let switch = Switch::new("site-adaptive-dark-toggle", "Adaptive Dark Mode", on, r).on_click(
+        move |_, _, cx| {
             cx.stop_propagation();
             shell.update(cx, |shell, cx| {
                 crate::adaptive_dark::toggle_site(shell, &tab, cx);
                 shell.changed(cx);
             });
-        })
-        .into_any_element();
+        },
+    );
     Some(
-        row("site-adaptive-dark", "Adaptive Dark Mode")
+        MenuRow::new("site-adaptive-dark", "Adaptive Dark Mode", r)
             .icon("circle.lefthalf.filled")
-            .accessory(Some(switch))
-            .build(theme)
+            .control(switch)
             .into_any_element(),
     )
 }
 
 /// The site's Boosts, each switched here, and New Boost (BoostRows).
-fn boosts(
-    shell: &Entity<Shell>,
-    theme: &Theme,
-    tab_id: &str,
-    url: &str,
-    cx: &App,
-) -> Vec<AnyElement> {
+fn boosts(shell: &Entity<Shell>, r: &Roles, tab_id: &str, url: &str, cx: &App) -> Vec<AnyElement> {
     let Some(host) = boost_site(url) else {
         return Vec::new();
     };
@@ -681,33 +559,31 @@ fn boosts(
     };
     let on = library.boosts.on();
     let list = site_boosts(library.boosts.rows(), &host);
-    let mut out = vec![heading(theme, "Boosts", 13.).into_any_element()];
+    let mut out = vec![heading(r, "Boosts", None)];
     for b in &list {
         let lit = b.enabled && on;
         let (shell, id) = (shell.clone(), b.id.clone());
         let (edit_shell, edit_id, edit_window) = (shell.clone(), id.clone(), window_id.clone());
+        let switch = Switch::new(
+            SharedString::from(format!("site-boost-on-{}", b.id)),
+            b.name.clone(),
+            lit,
+            r,
+        )
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            set_boost(&shell, &id, !lit, cx);
+        });
+        let row_id = SharedString::from(format!("site-boost-{}", b.id));
         out.push(
-            row(SharedString::from(format!("site-boost-{}", b.id)), &b.name)
+            MenuRow::new(row_id, b.name.clone(), r)
                 .icon(if lit {
                     "paintbrush.pointed.fill"
                 } else {
                     "paintbrush.pointed"
                 })
-                .detail((!on).then_some("Boosts are off"))
-                .accessory(Some(
-                    toggle(
-                        SharedString::from(format!("site-boost-on-{}", b.id)),
-                        lit,
-                        theme,
-                    )
-                    .aria_label(SharedString::from(b.name.clone()))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        set_boost(&shell, &id, !lit, cx);
-                    })
-                    .into_any_element(),
-                ))
-                .build(theme)
+                .when(!on, |row| row.under("Boosts are off"))
+                .control(switch)
                 .on_click(move |_, _, cx| {
                     crate::diagnostics::hit("boosts_opened");
                     crate::boosts::open(
@@ -723,16 +599,16 @@ fn boosts(
     }
     let (shell, window_id) = (shell.clone(), window_id.clone());
     out.push(
-        row(
+        MenuRow::new(
             "site-boost-new",
             if list.is_empty() {
                 "Boost This Site"
             } else {
                 "New Boost"
             },
+            r,
         )
         .icon("plus")
-        .build(theme)
         .on_click(move |_, _, cx| {
             crate::diagnostics::hit("boosts_opened");
             crate::boosts::open(
@@ -760,84 +636,63 @@ pub fn set_boost(shell: &Entity<Shell>, id: &str, on: bool, cx: &mut App) {
     });
 }
 
-/// The connection row (ConnectionRow), which folds the certificate away.
-fn connection_row(theme: &Theme, tab_id: &str, site: &TabSite) -> AnyElement {
+/// The connection's row, which folds its certificate away.
+fn connection_row(r: &Roles, tab_id: &str, site: &TabSite) -> AnyElement {
     let c = connection(site.security.as_ref());
     let has_cert = site
         .security
         .as_ref()
         .is_some_and(|s| s.certificate.is_some());
-    let tone = match c.tone {
-        Tone::Danger => Some(color("#FF6B63")),
-        Tone::Warning => Some(color("#F2B33D")),
-        Tone::Plain => None,
-    };
-    let chevron = has_cert.then(|| {
-        Icon::new(if site.certificate_open {
-            "chevron.up"
-        } else {
-            "chevron.down"
-        })
-        .size(10.)
-        .color(color(&theme.text_secondary))
-        .into_any_element()
-    });
+    let row = MenuRow::new("site-connection", c.title, r)
+        .symbol(
+            c.icon,
+            match c.tone {
+                Tone::Danger | Tone::Warning => r.problem,
+                Tone::Plain => r.icon,
+            },
+        )
+        .when_some(c.detail, MenuRow::under);
+    if !has_cert {
+        return row.words().into_any_element();
+    }
     let tab = tab_id.to_owned();
-    row("site-connection", c.title)
-        .icon(c.icon)
-        .tint(tone)
-        .detail(c.detail.as_deref())
-        .accessory(chevron)
-        .acts(has_cert)
-        .build(theme)
-        .when(has_cert, |d| {
-            d.on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                state(cx).tabs.tab(&tab).certificate_open = false;
-                cx.refresh_windows();
-            })
-        })
-        .into_any_element()
+    row.control(
+        Icon::new("chevron.up")
+            .size(TextRole::Badge.size())
+            .color(ink(r.icon)),
+    )
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        state(cx).tabs.tab(&tab).certificate_open = false;
+        cx.refresh_windows();
+    })
+    .into_any_element()
 }
 
-/// The certificate's details (CertificateDetails).
-fn certificate(theme: &Theme, security: &model::SecurityInfo) -> AnyElement {
-    div()
-        .mx(px(13.))
-        .mt(px(2.))
-        .mb(px(4.))
-        .p(px(9.))
-        .rounded(px(8.))
-        .bg(color(if theme.dark {
-            "rgba(255,255,255,0.05)"
-        } else {
-            "rgba(0,0,0,0.04)"
-        }))
-        .flex()
-        .flex_col()
-        .gap(px(3.))
-        .children(certificate_rows(security).into_iter().map(|(k, v)| {
-            div()
-                .flex()
-                .gap(px(8.))
-                .text_size(px(11.))
-                .line_height(px(13.))
-                .child(
-                    div()
-                        .w(px(82.))
-                        .flex_none()
-                        .text_color(color(&theme.text_secondary))
-                        .child(k),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .line_clamp(2)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(v)),
-                )
-        }))
+/// The certificate's details.
+fn certificate(r: &Roles, security: &model::SecurityInfo) -> AnyElement {
+    let line = |(name, value): (&'static str, String)| {
+        div()
+            .flex()
+            .gap(px(space::SMALL))
+            .child(
+                text(TextRole::Support, r.text_second, name)
+                    .w(px(82.))
+                    .flex_none(),
+            )
+            .child(
+                text(TextRole::Support, r.text, value)
+                    .flex_1()
+                    .min_w_0()
+                    .line_clamp(2),
+            )
+    };
+    well(r)
+        .flex_none()
+        .m(px(space::TIGHT))
+        .p(px(space::SMALL))
+        .gap(px(space::HAIR))
+        .children(certificate_rows(security).into_iter().map(line))
         .into_any_element()
 }
 
@@ -846,6 +701,7 @@ fn certificate(theme: &Theme, security: &model::SecurityInfo) -> AnyElement {
 fn details(
     view: &BrowserWindow,
     theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     tab: &bay_state::model::Tab,
     site: &TabSite,
@@ -857,10 +713,8 @@ fn details(
     let shell = view.shell.clone();
     let back = {
         let t = tab_id.to_owned();
-        row("site-back", "Site controls")
+        MenuRow::new("site-back", "Site Controls", r)
             .icon("chevron.left")
-            .acts(true)
-            .build(theme)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 state(cx).tabs.tab(&t).details_open = false;
@@ -873,61 +727,35 @@ fn details(
         bay_core::input::idn::display_host(host)
     };
     let identity = div()
+        .flex_none()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .px(px(13.))
-        .pt(px(6.))
-        .pb(px(8.))
-        .child(
-            div()
-                .size(px(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(favicon(view, tab_id, theme, cx)),
-        )
+        .gap(px(space::ITEM))
+        .px(px(space::SMALL))
+        .py(px(space::LABEL))
+        .child(favicon(view, tab_id, theme, cx))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .truncate()
-                        .child(SharedString::from(name)),
-                )
+                .child(text(TextRole::Section, r.text, name).truncate())
                 .when(!tab.title.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.))
-                            .line_height(px(13.))
-                            .text_color(color(&theme.text_secondary))
-                            .truncate()
-                            .child(SharedString::from(tab.title.clone())),
-                    )
+                    d.child(text(TextRole::Support, r.text_second, tab.title.clone()).truncate())
                 }),
         );
-    let zoom_row = row("site-zoom", "Zoom")
+    let zoom_row = MenuRow::new("site-zoom", "Zoom", r)
         .icon("plus.magnifyingglass")
-        .accessory(Some(super::zoom::stepper(
-            &shell, theme, tab_id, tab.zoom.0, true,
-        )))
-        .build(theme);
+        .control(super::zoom::stepper(&shell, r, tab_id, tab.zoom.0, true));
     let mut col = div()
         .flex()
         .flex_col()
         .child(back)
         .child(identity)
         .child(zoom_row)
-        .child(separator(theme));
+        .child(separator(r));
     col = col.children(media_rows(
         &shell,
-        theme,
+        r,
         tab_id,
         &tab.url,
         origin.is_some(),
@@ -936,7 +764,7 @@ fn details(
     if origin.is_some() {
         col = col.children(crate::translate::view::rows(
             &crate::translate_host::host(&shell),
-            theme,
+            r,
             tab_id,
             cx,
         ));
@@ -948,12 +776,19 @@ fn details(
             }
             let (shell, tab) = (shell.clone(), tab_id.to_owned());
             let current = settings.map(|s| s.value(p.kind).to_owned());
+            let choices = p
+                .choices
+                .iter()
+                .map(|v| model::choice_title(p.kind, v).into());
             let button =
-                value_button(
+                Select::new(
                     SharedString::from(format!("site-permission-{}", p.kind)),
-                    theme,
+                    p.title,
                     permission_label(settings, p.kind),
+                    r,
                 )
+                .choices(choices)
+                .size(ButtonSize::Small)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     // Not read yet, or a private window's, which the engine doesn't give.
@@ -988,36 +823,27 @@ fn details(
                         }
                     });
                 });
+            let row_id = SharedString::from(format!("site-permission-row-{}", p.kind));
             col = col.child(
-                row(
-                    SharedString::from(format!("site-permission-row-{}", p.kind)),
-                    p.title,
-                )
-                .icon(p.icon)
-                .accessory(Some(button.into_any_element()))
-                .build(theme),
+                MenuRow::new(row_id, p.title, r)
+                    .icon(p.icon)
+                    .control(button),
             );
         }
     }
     let full_url = {
         let shell = shell.clone();
-        toggle("site-full-url", show_full_url, theme)
-            .aria_label("Show Full URL")
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                update_store(&shell, cx, |b| {
-                    b.update_settings([(
-                        "showFullUrl".to_owned(),
-                        serde_json::json!(!show_full_url),
-                    )])
-                });
-            })
+        Switch::new("site-full-url", "Show full URL", show_full_url, r).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            update_store(&shell, cx, |b| {
+                b.update_settings([("showFullUrl".to_owned(), serde_json::json!(!show_full_url))])
+            });
+        })
     };
     col.child(
-        row("site-show-full-url", "Show Full URL")
+        MenuRow::new("site-show-full-url", "Show full URL", r)
             .icon("text.alignleft")
-            .accessory(Some(full_url.into_any_element()))
-            .build(theme),
+            .control(full_url),
     )
     .into_any_element()
 }
@@ -1025,7 +851,7 @@ fn details(
 /// The page's video (Picture in Picture, and whether it opens by itself on this site) and Cast….
 fn media_rows(
     shell: &Entity<Shell>,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     url: &str,
     web: bool,
@@ -1045,17 +871,16 @@ fn media_rows(
     if video {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         out.push(
-            row(
+            MenuRow::new(
                 "site-pip",
                 if open {
                     "Exit Picture in Picture"
                 } else {
                     "Picture in Picture"
                 },
+                r,
             )
             .icon(if open { "pip.exit" } else { "pip.enter" })
-            .acts(true)
-            .build(theme)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 run_media(&shell, &tab, "pip", cx);
@@ -1065,27 +890,23 @@ fn media_rows(
     }
     if video && web && everywhere {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
-        let switch = toggle("site-auto-pip", auto, theme)
-            .aria_label("Automatic Picture in Picture")
+        let switch = Switch::new("site-auto-pip", "Automatic Picture in Picture", auto, r)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 run_media(&shell, &tab, "autoPip", cx);
             });
         out.push(
-            row("site-auto-pip-row", "Automatic Picture in Picture")
+            MenuRow::new("site-auto-pip-row", "Automatic Picture in Picture", r)
                 .icon("pip")
-                .accessory(Some(switch.into_any_element()))
-                .build(theme)
+                .control(switch)
                 .into_any_element(),
         );
     }
     if web {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         out.push(
-            row("site-cast", "Cast…")
+            MenuRow::new("site-cast", "Cast…", r)
                 .icon("tv.and.mediabox")
-                .acts(true)
-                .build(theme)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     run_media(&shell, &tab, "cast", cx);
@@ -1094,7 +915,7 @@ fn media_rows(
         );
     }
     if !out.is_empty() {
-        out.push(separator(theme).into_any_element());
+        out.push(separator(r).into_any_element());
     }
     out
 }

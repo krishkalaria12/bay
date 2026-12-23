@@ -64,6 +64,8 @@ pub struct BrowserWindow {
     focused_tab: Option<String>,
     /// Whether the window's background is see-through now (a glass theme's material needs it).
     see_through: bool,
+    /// Whether this window's tools can be glass, as of its last look.
+    glass: bay_widgets::ui::GlassState,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
     pub live_icon: Option<Entity<crate::icon_grid::IconGrid>>,
@@ -119,6 +121,11 @@ pub struct BrowserWindow {
 }
 
 impl BrowserWindow {
+    /// What the tools that float over this window's pages are made of: glass where it's on and can be.
+    pub fn tools_look(&self, theme: &Theme) -> bay_widgets::ui::SurfaceLook {
+        theme.surface(bay_widgets::ui::SurfaceRole::Popover, self.glass)
+    }
+
     /// Escape during a drag: the strip's or the sidebar's lands back where it started, and an outgoing payload is
     /// dropped so letting go outside the window opens nothing. False when no drag was running.
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -255,6 +262,7 @@ impl BrowserWindow {
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
+            glass: bay_widgets::ui::GlassState::Off,
             space_panel: None,
             live_icon: None,
             bookmark_dialog: None,
@@ -1134,6 +1142,7 @@ impl Render for BrowserWindow {
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());
+        self.glass = bay_widgets::ui::glass_state(&theme, window);
         if theme.glass != self.see_through {
             self.see_through = theme.glass;
             window.set_background_appearance(if theme.glass {
@@ -1487,7 +1496,6 @@ impl Render for BrowserWindow {
                 } else {
                     0.
                 };
-                let size = (viewport_width, f32::from(viewport.height));
                 crate::site::sidebar_controls(self, &theme, left, sidebar_width, size, cx)
             })
             .flatten();
