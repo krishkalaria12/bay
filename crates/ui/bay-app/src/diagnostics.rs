@@ -223,8 +223,16 @@ pub fn page_event(
         PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
         PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
         PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
-        PageEvent::FullscreenReturn(true) => hit("fullscreen_restored"),
-        PageEvent::FullscreenReturn(false) => hit("fullscreen_restore_failed"),
+        PageEvent::FullscreenReturn { restored, live } => {
+            hit(if *restored {
+                "fullscreen_restored"
+            } else {
+                "fullscreen_restore_failed"
+            });
+            if *live {
+                hit("fullscreen_returned_live");
+            }
+        }
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
         PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
