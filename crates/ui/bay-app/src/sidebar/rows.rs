@@ -510,6 +510,7 @@ impl RowContext {
                                     .child(icon),
                             )
                     })
+                    .children(self.driven_ring(id, 10., cx))
                     .when(keyboard, |t| {
                         t.child(
                             div()
@@ -758,6 +759,12 @@ impl RowContext {
             .into_any_element()
     }
 
+    /// The ring of a tab a command or agent works in.
+    fn driven_ring(&self, tab_id: &str, radius: f32, cx: &App) -> Option<AnyElement> {
+        let chrome_tab = self.shell.read(cx).page_facts(tab_id).chrome_tab;
+        crate::cli::driven_ring(chrome_tab, radius, &self.theme, cx)
+    }
+
     /// A row's surface (TabRow.tsx TabRowBody's Surface): 9 in at its start, 6 at its end, its fill by state.
     fn row_frame(&self, key: &str, selected: bool) -> Stateful<Div> {
         self.row_frame_with(key, selected, 0.5)
@@ -885,6 +892,7 @@ impl RowContext {
             .role(Role::Tab)
             .aria_selected(selected)
             .aria_label(SharedString::from(title.clone()))
+            .children(self.driven_ring(tab_id, 10., cx))
             .when(multi, |row| {
                 row.bg(tokens.multi_selected)
                     .border(px(0.5))
@@ -988,8 +996,10 @@ impl RowContext {
                 .keyboard_control(theme.dark)
                 .flex_1()
                 .min_w_0()
+                .relative()
                 .h(px(self.metrics.row as f32 - 6.))
                 .rounded(px(7.))
+                .children(self.driven_ring(&tab, 7., cx))
                 .pl(px(6.))
                 .flex()
                 .items_center()

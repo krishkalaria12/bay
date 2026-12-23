@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::caller::{CallerKind, clean_display_name, known_agent_display_name, sanitize_caller};
+use super::driving::{Driving, FADE_SECS, POINTER_SECS};
 use super::peer::{
     ApprovalDecision, Doorbell, DoorbellStatus, PeerClass, PeerIdentity, is_relay_or_interpreter,
 };
@@ -219,6 +220,106 @@ fn control_pill_lingers_across_bursts_and_hides_immediately_on_stop() {
     assert!(pill.display(20.0).is_some());
     pill.stop();
     assert!(pill.display(20.0).is_none());
+}
+
+#[test]
+fn control_pill_names_a_devtools_caller_that_speaks_before_it_is_counted() {
+    let mut pill = ControlPillState::default();
+    let caller = sanitize_caller(&json!({"name": "Codex"})).unwrap();
+    pill.note_devtools_caller(caller.clone(), 5.0);
+    assert_eq!(pill.display(5.0).unwrap().caller, Some(caller.clone()));
+    pill.note_devtools_connections(1, 5.1);
+    assert_eq!(pill.display(60.0).unwrap().caller, Some(caller));
+
+    // A later one that didn't say who it is isn't taken for the last.
+    pill.note_devtools_connections(0, 61.0);
+    assert!(pill.display(61.0 + PILL_LINGER_SECS).is_none());
+    pill.note_devtools_connections(1, 70.0);
+    let shown = pill.display(70.0).unwrap();
+    assert_eq!(shown.caller, None);
+    assert_eq!(shown.label, "The bay command is controlling Bay");
+}
+
+#[test]
+fn a_dismissed_control_pill_stays_away_until_control_is_turned_off() {
+    let mut pill = ControlPillState::default();
+    pill.note_devtools_connections(1, 1.0);
+    pill.dismiss();
+    assert!(pill.display(1.0).is_none());
+    assert!(pill.controlling(1.0));
+    pill.note_devtools_connections(0, 2.0);
+    pill.note_devtools_connections(1, 100.0);
+    assert!(pill.display(100.0).is_none());
+    pill.stop();
+    pill.note_devtools_connections(1, 200.0);
+    assert!(pill.display(200.0).is_some());
+}
+
+#[test]
+fn driving_follows_each_connection_to_its_tab() {
+    let mut driving = Driving::default();
+    // Naming itself puts a connection in no tab.
+    driving.report(&json!({"driver": 1, "caller": {"name": "Codex"}}), 0.0);
+    assert_eq!(driving.next_fade(0.0), None);
+
+    driving.report(&json!({"driver": 1, "tab": 7}), 1.0);
+    assert_eq!(driving.strength(7, 1.0), 0.0);
+    assert!(driving.moving(1.0 + FADE_SECS / 2.0));
+    assert_eq!(driving.strength(7, 100.0), 1.0);
+    assert!(!driving.moving(100.0));
+    assert!(driving.pointer(7, 1.0).is_none());
+
+    // Another connection, in another tab, at the same time.
+    driving.report(&json!({"driver": 2, "tab": 8}), 12.0);
+    assert_eq!(driving.strength(7, 13.0), 1.0);
+    assert_eq!(driving.strength(8, 13.0), 1.0);
+
+    // Moving on leaves the first tab at once.
+    driving.report(&json!({"driver": 1, "tab": 9}), 14.0);
+    assert_eq!(driving.strength(7, 14.0), 0.0);
+    assert_eq!(driving.strength(9, 15.0), 1.0);
+
+    driving.clear();
+    assert_eq!(driving.strength(8, 15.0), 0.0);
+}
+
+#[test]
+fn driving_shows_through_a_burst_of_commands_and_fades_after_the_last() {
+    let mut driving = Driving::default();
+    driving.report(&json!({"driver": 1, "tab": 7}), 0.0);
+    driving.report(&json!({"driver": 1, "ended": true}), 1.0);
+    // The next command is a connection of its own: the marks stay up in between.
+    driving.report(&json!({"driver": 2, "tab": 7}), 2.0);
+    assert_eq!(driving.strength(7, 2.0), 1.0);
+    driving.report(&json!({"driver": 2, "ended": true}), 5.0);
+    let end = 5.0 + PILL_LINGER_SECS;
+    let wait = driving.next_fade(5.0).expect("a fade to wait for");
+    assert!((5.0 + wait - (end - FADE_SECS)).abs() < 1e-9);
+    assert_eq!(driving.strength(7, end - FADE_SECS), 1.0);
+    let half = driving.strength(7, end - FADE_SECS / 2.0);
+    assert!((half - 0.5).abs() < 1e-6);
+    assert!(driving.moving(end - FADE_SECS / 2.0));
+    assert_eq!(driving.strength(7, end), 0.0);
+    assert!(!driving.moving(end));
+    assert_eq!(driving.next_fade(end), None);
+}
+
+#[test]
+fn the_agents_cursor_stays_a_moment_where_it_last_pointed() {
+    let mut driving = Driving::default();
+    driving.report(&json!({"driver": 1, "tab": 7, "x": 30, "y": 4.5}), 10.0);
+    // A command that doesn't point leaves the cursor alone.
+    driving.report(&json!({"driver": 1, "tab": 7}), 10.5);
+    let pointer = driving.pointer(7, 11.0).expect("a cursor");
+    assert_eq!((pointer.x, pointer.y, pointer.strength), (30.0, 4.5, 1.0));
+    let fading = driving.pointer(7, 10.0 + POINTER_SECS - FADE_SECS / 2.0);
+    assert!(fading.is_some_and(|pointer| pointer.strength < 1.0));
+    assert!(driving.pointer(7, 10.0 + POINTER_SECS).is_none());
+
+    // It doesn't follow the connection to another tab.
+    driving.report(&json!({"driver": 1, "tab": 7, "x": 1, "y": 1}), 20.0);
+    driving.report(&json!({"driver": 1, "tab": 8}), 20.1);
+    assert!(driving.pointer(7, 20.1).is_none() && driving.pointer(8, 20.1).is_none());
 }
 
 #[test]

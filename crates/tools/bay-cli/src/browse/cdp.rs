@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::caller::CallerPayload;
 use crate::cdp::{Cdp, CdpFailure};
 use crate::control_client::ControlClient;
 use crate::endpoint::{EndpointChoice, resolve_endpoint};
@@ -109,6 +110,8 @@ pub struct WarmCdp {
     cdp: Option<Cdp>,
     active_endpoint_url: Option<String>,
     intentional_idle_drop: bool,
+    /// The program whose command runs now. The daemon outlives the one that started it.
+    caller: CallerPayload,
 }
 
 impl WarmCdp {
@@ -118,7 +121,19 @@ impl WarmCdp {
             cdp: None,
             active_endpoint_url: None,
             intentional_idle_drop: false,
+            caller: CallerPayload::default(),
         }
+    }
+
+    /// Notes which program's command runs next, and tells Bay when it's another than before.
+    pub fn set_caller(&mut self, caller: CallerPayload) {
+        if caller == self.caller {
+            return;
+        }
+        if let Some(cdp) = &self.cdp {
+            cdp.introduce(&caller);
+        }
+        self.caller = caller;
     }
 
     /// True if a live, open CDP WebSocket is currently held.
@@ -182,9 +197,11 @@ impl WarmCdp {
 
         let cdp = Cdp::new();
         cdp.disable_event_queue();
-        cdp.open(&ws_url, 10_000).await.map_err(|err| {
-            BrowseError::unreachable(format!("couldn't connect to Bay DevTools: {err}"))
-        })?;
+        cdp.open_for(&self.caller, &ws_url, 10_000)
+            .await
+            .map_err(|err| {
+                BrowseError::unreachable(format!("couldn't connect to Bay DevTools: {err}"))
+            })?;
 
         self.intentional_idle_drop = false;
         self.active_endpoint_url = active_url;

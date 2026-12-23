@@ -618,12 +618,23 @@ fn tab_chip(
             })
     };
     let (activate, t1, w) = (view.shell.clone(), tab_id.to_owned(), view.id.clone());
+    let chrome_tab = view.shell.read(cx).page_facts(tab_id).chrome_tab;
+    let driven = crate::cli::driven_ring(chrome_tab, 10., theme, cx).map(|ring| {
+        div()
+            .absolute()
+            .top(px(5.))
+            .left_0()
+            .right_0()
+            .h(px(32.))
+            .child(ring)
+    });
     chip_frame(
         SharedString::from(format!("strip:{tab_id}")),
         width,
         selected,
         theme,
     )
+    .children(driven)
     .when(compact, |c| c.justify_center().px(px(0.)))
     .aria_label(SharedString::from(title.clone()))
     .tooltip(bay_widgets::tooltip(tooltip))

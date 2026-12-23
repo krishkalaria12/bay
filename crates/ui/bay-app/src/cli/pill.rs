@@ -1,140 +1,191 @@
-//! Floating Control Pill ("<Caller> is controlling Bay · Stop") overlaid at the bottom center of
-//! browser windows whenever a CLI/agent connection is actively driving Bay.
-//!
-//! Overlays the page without resizing it. Clicking **Stop** immediately turns off terminal control
-//! and terminates active control connections.
+//! The Control Pill: a small glass capsule over the page's foot while a command or agent controls Bay. It shows who
+//! (a badge; the whole sentence is its tooltip) and a Stop button that turns terminal control off at once. A × that
+//! hides the pill slides open under the pointer.
 
+use bay_runtime::control::PillDisplay;
+use bay_runtime::overlay_motion::{Curve, Presence};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, MouseButton, Role, SharedString, div, prelude::*, px};
+use bay_widgets::{GlassPanel, Icon, color};
+use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*, px};
 
 use super::socket;
 use super::{state, with};
 
-/// Renders the floating Control Pill if an active or lingering control burst is visible.
-pub fn layer(theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+const HEIGHT: f32 = 32.;
+const FOOT: f32 = 12.;
+const BADGE: f32 = 20.;
+const CLOSE: f32 = 20.;
+/// How far the pill rises as it comes.
+const RISE: f32 = 6.;
+const ENTER_SECS: f64 = 0.2;
+const LEAVE_SECS: f64 = 0.16;
+const CLOSE_SECS: f64 = 0.14;
+
+/// The pill as it's drawn: what it last showed stays through its exit.
+#[derive(Default)]
+pub(super) struct PillView {
+    display: Option<PillDisplay>,
+    shown: Presence,
+    close: Presence,
+}
+
+impl PillView {
+    fn follow(&mut self, display: Option<PillDisplay>, now: f64) {
+        let shown = display.is_some();
+        if display.is_some() {
+            self.display = display;
+        }
+        let (secs, curve) = if shown {
+            (ENTER_SECS, Curve::OutCubic)
+        } else {
+            (LEAVE_SECS, Curve::InQuad)
+        };
+        self.shown.set(shown, secs, curve, now);
+        if !shown {
+            self.close.set(false, CLOSE_SECS, Curve::OutQuad, now);
+        }
+    }
+
+    fn hover(&mut self, over: bool, now: f64) {
+        self.close
+            .set(over && self.shown.target(), CLOSE_SECS, Curve::OutQuad, now);
+    }
+}
+
+/// Renders the Control Pill while a control burst is active or lingers, and through its exit.
+pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let enabled = state(cx).is_some_and(|s| {
         let settings = &s.shell.read(cx).store.settings;
         settings.flag("cliControl") == Some(true) && settings.flag("showControlPill") != Some(false)
     });
-    if !enabled {
-        return None;
-    }
-    let compact = state(cx)
-        .is_some_and(|s| s.shell.read(cx).store.settings.flag("compactCliPill") == Some(true));
-    let display = with(cx, |s| s.socket.pill_display()).flatten()?;
-
-    let border = if theme.dark {
-        "rgba(255,255,255,0.14)"
-    } else {
-        "rgba(0,0,0,0.10)"
-    };
-    let surface = if cfg!(target_os = "macos") {
-        if theme.dark {
-            "rgba(36,35,38,0.90)"
-        } else {
-            "rgba(255,255,255,0.92)"
+    let now = crate::motion::now();
+    let reduced = cx.reduce_motion();
+    let (display, live, shown, close, moving) = with(cx, |s| {
+        let display = s.socket.pill_display().filter(|_| enabled);
+        let view = &mut s.socket.pill_view;
+        view.follow(display, now);
+        if !view.shown.visible(now, reduced) {
+            return None;
         }
-    } else if theme.dark {
-        "#242326"
-    } else {
-        "#FFFFFF"
-    };
-    let stop_bg = if theme.dark {
-        "rgba(239,68,68,0.22)"
-    } else {
-        "rgba(220,38,38,0.12)"
-    };
-    let stop_fg = if theme.dark { "#FCA5A5" } else { "#B91C1C" };
+        Some((
+            view.display.clone()?,
+            view.shown.target(),
+            view.shown.value(now, reduced),
+            view.close.value(now, reduced),
+            view.shown.moving(now, reduced) || view.close.moving(now, reduced),
+        ))
+    })
+    .flatten()?;
+    if moving {
+        window.request_animation_frame();
+    }
 
-    let pill = gpui::visual_effect(gpui::VisualEffectMaterial::HudWindow)
-        .blending(gpui::VisualEffectBlending::WithinWindow)
-        .state(gpui::VisualEffectState::Active)
-        .id("cli-control-pill")
-        .px(px(12.))
-        .py(px(6.))
+    let badge = div()
+        .id("cli-control-pill-caller")
+        .tooltip(bay_widgets::tooltip(display.label.clone()))
+        .child(super::marks::badge(display.caller.as_ref(), BADGE, theme));
+    let stop = div()
+        .id("cli-control-pill-stop")
+        .h(px(BADGE))
+        .px(px(9.))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .rounded(px(999.))
-        .bg(color(surface))
-        .border(px(0.5))
-        .border_color(color(border))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.42 } else { 0.14 }),
-            offset: gpui::point(px(0.), px(6.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .role(Role::Status)
-        .aria_label(SharedString::from(display.compact_tooltip))
-        .occlude()
+        .rounded(px(BADGE / 2.))
+        .bg(color(&theme.url_pill))
+        .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(color(&theme.text_primary))
+        .role(Role::Button)
+        .aria_label("Stop terminal control")
+        .tooltip(bay_widgets::tooltip("Turn terminal control off"))
+        .when(live, |b| b.on_click(|_, _, cx| socket::stop_from_pill(cx)))
+        .child("Stop");
+    // Zero-width at rest, so the pill is only as wide as what it says.
+    let dismiss = div()
+        .id("cli-control-pill-dismiss")
+        .w(px(CLOSE * close))
+        .ml(px(-6. * (1. - close)))
+        .h(px(CLOSE))
+        .overflow_hidden()
+        .opacity(close)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(CLOSE / 2.))
+        .hover(|b| b.bg(color(&theme.toolbar_hover)))
+        .active(|b| b.bg(color(&theme.toolbar_pressed)))
+        .role(Role::Button)
+        .aria_label("Hide until terminal control is turned on again")
+        .tooltip(bay_widgets::tooltip("Hide"))
+        .when(live, |b| b.on_click(|_, _, cx| socket::dismiss_pill(cx)))
         .child(
-            div()
-                .size(px(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new("terminal").size(13.).color(color(&theme.accent))),
-        )
-        .when(!compact, |row| {
-            row.child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(color(&theme.text_primary))
-                    .child(SharedString::from(display.label)),
-            )
+            Icon::new("xmark")
+                .size(9.)
+                .weight(600)
+                .color(color(&theme.icon)),
+        );
+    let pill = div()
+        .id("cli-control-pill")
+        .role(Role::Alert)
+        .aria_label(SharedString::from(display.label))
+        .occlude()
+        .on_hover(|over, _, cx| {
+            let now = crate::motion::now();
+            with(cx, |s| s.socket.pill_view.hover(*over, now));
+            cx.refresh_windows();
         })
         .child(
-            div()
-                .id("cli-control-pill-stop")
-                .cursor_pointer()
-                .px(px(9.))
-                .py(px(3.))
-                .rounded(px(999.))
-                .bg(color(stop_bg))
-                .text_size(px(11.5))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(stop_fg))
-                .role(Role::Button)
-                .aria_label("Stop terminal control")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                    socket::stop_from_pill(cx);
-                })
-                .child("Stop"),
-        )
-        .child(
-            div()
-                .id("cli-control-pill-dismiss")
-                .cursor_pointer()
-                .size(px(18.))
-                .rounded(px(999.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
-                .role(Role::Button)
-                .aria_label("Hide control pill")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                    socket::dismiss_pill(cx);
-                })
-                .child("×"),
+            GlassPanel::new(theme).radius(HEIGHT / 2.).child(
+                div()
+                    .h(px(HEIGHT))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(badge)
+                    .child(stop)
+                    .child(dismiss),
+            ),
         );
-
     Some(
         div()
             .absolute()
             .left_0()
             .right_0()
-            .bottom(px(18.))
+            .bottom(px(FOOT - RISE * (1. - shown)))
             .flex()
             .justify_center()
+            .opacity(shown)
             .child(pill)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pill_keeps_what_it_said_through_its_exit() {
+        let display = PillDisplay {
+            caller: None,
+            label: "The bay command is controlling Bay".to_owned(),
+        };
+        let mut view = PillView::default();
+        view.follow(Some(display.clone()), 1.0);
+        assert!(view.shown.moving(1.1, false));
+        view.hover(true, 2.0);
+        assert_eq!(view.close.value(3.0, false), 1.0);
+
+        view.follow(None, 4.0);
+        assert!(view.shown.visible(4.1, false));
+        assert_eq!(view.display, Some(display));
+        assert!(!view.shown.visible(4.0 + LEAVE_SECS, false));
+        assert!(!view.shown.visible(4.1, true));
+        // The pointer can't open a pill that's going.
+        view.hover(true, 4.1);
+        assert!(!view.close.target());
+    }
 }

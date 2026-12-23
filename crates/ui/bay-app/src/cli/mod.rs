@@ -6,12 +6,15 @@
 
 mod dev;
 mod dispatch;
+mod driven;
 mod events;
+mod marks;
 mod pill;
 mod plugins;
 mod scripts;
 mod socket;
 
+pub use driven::{moving as driving_moves, page_marks, ring as driven_ring};
 pub use pill::layer as control_pill_layer;
 
 use std::collections::HashMap;
@@ -257,6 +260,9 @@ fn handle(msg: Msg, cx: &mut App) {
         Msg::Event(_, payload) => {
             if let Some(key) = payload["plugin"].as_str() {
                 return plugins::claim(key, cx);
+            }
+            if let Some(report) = payload.get("driving") {
+                return socket::note_driving(report, cx);
             }
             if with(cx, |s| s.control.reported(&payload, on)) == Some(true) {
                 turn_control_off(&shell, cx);

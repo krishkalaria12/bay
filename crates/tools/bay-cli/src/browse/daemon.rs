@@ -35,6 +35,7 @@ use super::state::SessionState;
 #[cfg(unix)]
 use super::with_socket_path;
 use super::{DAEMON_PROTOCOL, DaemonConfig, ensure_private_browse_dir};
+use crate::caller::CallerPayload;
 
 struct DaemonCore {
     cdp: WarmCdp,
@@ -305,6 +306,10 @@ async fn handle_connection<R, W>(
         .unwrap_or("")
         .to_owned();
     let params = parsed.get("params").cloned().unwrap_or_else(|| json!({}));
+    let caller: CallerPayload = parsed
+        .get("caller")
+        .and_then(|caller| serde_json::from_value(caller.clone()).ok())
+        .unwrap_or_default();
 
     // Execute command while concurrently monitoring the client stream for EOF (Ctrl-C cancellation).
     let mut eof_buf = [0u8; 16];
@@ -325,6 +330,7 @@ async fn handle_connection<R, W>(
                     data_dir,
                     ..
                 } = &mut *guard;
+                cdp.set_caller(caller);
                 let mut fut = execute_command(cdp, state, data_dir.as_deref(), &cmd, &params);
                 tokio::select! {
                     biased;

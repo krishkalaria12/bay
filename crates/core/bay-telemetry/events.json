@@ -577,6 +577,14 @@
         "outcome": ["ok", "refused", "unauthorized", "bad_request", "unknown_method", "error"]
       }
     },
+    "control_pill": {
+      "group": "Usage",
+      "line": "Whether you stopped terminal control or hid its pill, and the kind of program that was in control, without program names.",
+      "fields": {
+        "action": ["stop", "dismiss"],
+        "caller_kind": ["agent", "app", "cli", "unknown"]
+      }
+    },
     "site_page_view": {
       "group": "Even with sharing off",
       "line": "The Bay website counts visits by page category without linking them to the app.",

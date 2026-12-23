@@ -1,4 +1,4 @@
-//! State machine for the floating Control Pill ("<Caller> is controlling Bay · Stop").
+//! State machine for the floating Control Pill, which shows that a command or agent is controlling Bay.
 //!
 //! Reading commands never show the pill; page-driving connections and mutating commands do.
 //! Once shown, the pill lingers for `PILL_LINGER_SECS` after the last active connection ends
@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use super::caller::CallerInfo;
+use super::caller::{CallerInfo, CallerKind};
 
 pub const PILL_LINGER_SECS: f64 = 3.0;
 const DEFAULT_CALLER_LABEL: &str = "The bay command";
@@ -14,9 +14,10 @@ const DEFAULT_CALLER_LABEL: &str = "The bay command";
 /// Renderable snapshot of the Control Pill when visible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PillDisplay {
-    pub caller_name: String,
+    /// Who controls Bay, when the connection said so.
+    pub caller: Option<CallerInfo>,
+    /// The whole sentence, for the tooltip and assistive technology.
     pub label: String,
-    pub compact_tooltip: String,
 }
 
 /// Pure state machine driving Control Pill visibility and caller attribution.
@@ -30,10 +31,8 @@ pub struct ControlPillState {
     last_caller: Option<CallerInfo>,
     /// Epoch seconds until which the pill lingers after activity ends.
     linger_until: Option<f64>,
-    /// Generation counter bumped whenever the pill transitions from hidden to shown.
-    generation: u64,
-    /// Generation the user explicitly hid via the close button (resets on next new burst).
-    hidden_generation: Option<u64>,
+    /// The user hid the pill: it stays hidden until control is turned off and on again.
+    dismissed: bool,
 }
 
 impl ControlPillState {
@@ -44,15 +43,10 @@ impl ControlPillState {
         caller: Option<CallerInfo>,
         now: f64,
     ) {
-        let was_visible = self.is_active_or_lingering(now);
         self.native_active.insert(connection_id);
         self.linger_until = Some(now + PILL_LINGER_SECS);
-        if let Some(caller) = caller {
-            self.last_caller = Some(caller);
-        }
-        if !was_visible {
-            self.generation += 1;
-            self.hidden_generation = None;
+        if caller.is_some() {
+            self.last_caller = caller;
         }
     }
 
@@ -73,62 +67,57 @@ impl ControlPillState {
 
     /// Mirrors Chromium DevTools connection count from `nn_cli_control`.
     pub fn note_devtools_connections(&mut self, connections: u64, now: f64) {
-        let was_visible = self.is_active_or_lingering(now);
         let prev = self.devtools_connections;
         self.devtools_connections = connections;
-        if connections > 0 {
-            self.linger_until = Some(now + PILL_LINGER_SECS);
-            if !was_visible {
-                self.generation += 1;
-                self.hidden_generation = None;
-            }
-        } else if prev > 0 && self.active_count() == 0 {
+        if connections > 0 || (prev > 0 && self.active_count() == 0) {
             self.linger_until = Some(now + PILL_LINGER_SECS);
         }
     }
 
-    /// Hides the pill for the current burst without turning control off.
+    /// Names the program behind a DevTools connection, which may say so before the count of them arrives.
+    pub fn note_devtools_caller(&mut self, caller: CallerInfo, now: f64) {
+        self.last_caller = Some(caller);
+        self.linger_until = Some(now + PILL_LINGER_SECS);
+    }
+
+    /// The kind of program that controls Bay, for telemetry.
+    pub fn caller_kind(&self) -> Option<CallerKind> {
+        self.last_caller.as_ref().map(|caller| caller.kind)
+    }
+
+    /// Hides the pill without turning control off.
     pub fn dismiss(&mut self) {
-        self.hidden_generation = Some(self.generation);
+        self.dismissed = true;
     }
 
     /// Immediately clears all state when the user clicks Stop or turns control off.
     pub fn stop(&mut self) {
-        self.native_active.clear();
-        self.devtools_connections = 0;
-        self.last_caller = None;
-        self.linger_until = None;
-        self.hidden_generation = None;
+        *self = Self::default();
     }
 
     /// Clears expired linger state and returns the pill display if currently visible.
     pub fn display(&mut self, now: f64) -> Option<PillDisplay> {
-        if self.active_count() == 0 {
-            match self.linger_until {
-                Some(until) if now < until => {}
-                _ => {
-                    self.linger_until = None;
-                    self.last_caller = None;
-                    return None;
-                }
-            }
-        }
-        if self.hidden_generation == Some(self.generation) {
+        if !self.controlling(now) {
+            self.linger_until = None;
+            self.last_caller = None;
             return None;
         }
-        let caller_name = self
+        if self.dismissed {
+            return None;
+        }
+        let name = self
             .last_caller
             .as_ref()
-            .map(|c| c.name.as_str())
-            .filter(|n| !n.is_empty())
-            .unwrap_or(DEFAULT_CALLER_LABEL)
-            .to_owned();
-        let label = format!("{caller_name} is controlling Bay");
+            .map_or(DEFAULT_CALLER_LABEL, |c| c.name.as_str());
         Some(PillDisplay {
-            compact_tooltip: label.clone(),
-            caller_name,
-            label,
+            label: format!("{name} is controlling Bay"),
+            caller: self.last_caller.clone(),
         })
+    }
+
+    /// Whether anything controls Bay now, or did a moment ago.
+    pub fn controlling(&self, now: f64) -> bool {
+        self.active_count() > 0 || self.linger_until.is_some_and(|until| now < until)
     }
 
     /// Remaining seconds until the linger timer expires (for scheduling one wakeup, no polling).
@@ -143,9 +132,5 @@ impl ControlPillState {
 
     fn active_count(&self) -> u64 {
         self.native_active.len() as u64 + self.devtools_connections
-    }
-
-    fn is_active_or_lingering(&self, now: f64) -> bool {
-        self.active_count() > 0 || self.linger_until.is_some_and(|until| now < until)
     }
 }

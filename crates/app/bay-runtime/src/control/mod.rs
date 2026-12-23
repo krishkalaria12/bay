@@ -10,6 +10,7 @@ pub mod caller;
 pub mod catalog;
 pub mod code;
 pub mod commands_policy;
+pub mod driving;
 pub mod events;
 pub mod ops;
 pub mod peer;
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 pub use apply::{MAX_APPLY_OPS, execute_apply};
 pub use caller::{CallerInfo, CallerKind, sanitize_caller};
 pub use commands_policy::{CommandSpec, SAFE_COMMANDS, check_command, list_commands_json};
+pub use driving::{Driving, Pointer};
 pub use events::{
     ALL_EVENT_NAMES, EventBus, EventSubscription, LifecycleEvent, StoreEventTracker,
     event_matches_pattern, strip_url_query_fragment,

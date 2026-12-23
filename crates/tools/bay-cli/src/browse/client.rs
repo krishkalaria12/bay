@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::caller::detect_caller;
 use crate::endpoint::EndpointChoice;
 
 #[cfg(unix)]
@@ -231,7 +232,7 @@ async fn round_trip(
     params: &Value,
     timeout: Duration,
 ) -> Result<Value, BrowseClientError> {
-    let request = json!({ "id": 1, "cmd": cmd, "params": params });
+    let request = json!({ "id": 1, "cmd": cmd, "params": params, "caller": detect_caller() });
     #[cfg(unix)]
     let payload = format!("{request}\n");
     #[cfg(windows)]

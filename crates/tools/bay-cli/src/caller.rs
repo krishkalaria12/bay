@@ -42,6 +42,15 @@ pub struct CallerPayload {
     pub app: Option<String>,
 }
 
+impl Default for CallerPayload {
+    fn default() -> Self {
+        Self {
+            name: "The bay command".to_owned(),
+            app: None,
+        }
+    }
+}
+
 /// Detects the calling coding agent or parent `.app` bundle from the current process ancestry.
 pub fn detect_caller() -> CallerPayload {
     #[cfg(target_os = "macos")]
@@ -54,10 +63,7 @@ pub fn detect_caller() -> CallerPayload {
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        CallerPayload {
-            name: "The bay command".to_owned(),
-            app: None,
-        }
+        CallerPayload::default()
     }
 }
 
@@ -208,10 +214,7 @@ mod macos {
                 app: Some(bundle),
             }
         } else {
-            CallerPayload {
-                name: "The bay command".to_owned(),
-                app: None,
-            }
+            CallerPayload::default()
         }
     }
 
@@ -334,10 +337,7 @@ mod linux {
                 };
             }
         }
-        CallerPayload {
-            name: "The bay command".to_owned(),
-            app: None,
-        }
+        CallerPayload::default()
     }
 
     fn parent_pid(pid: u32) -> Option<u32> {

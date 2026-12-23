@@ -478,6 +478,11 @@ async fn plugin_host_uses_one_authenticated_connection_and_preserves_json_input(
     let server = async {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = accept_async(stream).await.unwrap();
+        // It says who runs it first, and doesn't wait for the answer.
+        let caller: Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(caller["method"], "Bay.caller");
+        assert!(caller["params"]["name"].is_string());
         for (params, result) in [
             (
                 json!({"op":"run","args":{"id":"demo","command":"hello","input":input}}),

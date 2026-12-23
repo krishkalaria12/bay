@@ -10,15 +10,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bay_runtime::control::peer::DoorbellQuestion;
 use bay_runtime::control::{
     ALL_EVENT_NAMES, ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent,
-    ControlPillState, ControlReply, ControlServer, Doorbell, DoorbellStatus, EventBus,
+    ControlPillState, ControlReply, ControlServer, Doorbell, DoorbellStatus, Driving, EventBus,
     InboundRequest, LifecycleEvent, PillDisplay, StoreEventTracker, check_client_protocol,
     control_channel, control_socket_path, hello_payload, method_catalog_filtered_json,
     method_mutates, reply_err, reply_ok, sanitize_caller, shows_control_pill,
 };
 use bay_runtime::prompts::dialog::ConfirmOptions;
-use gpui::App;
+use gpui::{App, Task};
 use serde_json::{Value, json};
 
+use super::pill::PillView;
 use super::{control_on, state, turn_control_off, with};
 
 /// Live native control socket, peer doorbell, caller map, and Control Pill state.
@@ -31,7 +32,11 @@ pub(super) struct SocketRuntime {
     callers: HashMap<u64, CallerInfo>,
     waiting_requests: HashMap<u64, Vec<InboundRequest>>,
     pill: ControlPillState,
+    pub(super) pill_view: PillView,
     linger_scheduled: bool,
+    pub(super) driving: Driving,
+    /// Draws again when the next driven tab's marks start to fade.
+    fade_wakeup: Option<Task<()>>,
     events: EventBus,
     tracker: StoreEventTracker,
 }
@@ -119,11 +124,13 @@ impl SocketRuntime {
             }
         }
         self.pill.stop();
+        self.driving.clear();
+        self.fade_wakeup = None;
         self.linger_scheduled = false;
     }
 }
 
-fn now_secs() -> f64 {
+pub(super) fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -166,13 +173,15 @@ pub(super) fn stop_from_pill(cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
+    record_pill_action("stop", cx);
     with(cx, |s| s.socket.stop_all());
     turn_control_off(&shell, cx);
     cx.refresh_windows();
 }
 
-/// Hides the Control Pill for the current burst without disabling control.
+/// Hides the Control Pill, until control is turned off and on again, without disabling control.
 pub(super) fn dismiss_pill(cx: &mut App) {
+    record_pill_action("dismiss", cx);
     with(cx, |s| s.socket.dismiss_pill());
     cx.refresh_windows();
 }
@@ -183,6 +192,55 @@ pub(super) fn note_devtools_connections(connections: u64, cx: &mut App) {
     if let Some(secs) = linger {
         schedule_linger_wakeup(secs, cx);
     }
+}
+
+/// The engine's report of the tab a DevTools connection works in, or of who runs it.
+pub(super) fn note_driving(report: &Value, cx: &mut App) {
+    let caller = match report.get("agent").and_then(Value::as_str) {
+        Some(agent) => state(cx).and_then(|s| {
+            let agent = s.agents.agents.iter().find(|known| known.id == agent)?;
+            sanitize_caller(&json!({ "name": agent.name }))
+        }),
+        None => report.get("caller").and_then(read_caller),
+    };
+    let linger = with(cx, |s| {
+        let now = now_secs();
+        s.socket.driving.report(report, now);
+        if let Some(caller) = caller {
+            s.socket.pill.note_devtools_caller(caller, now);
+        }
+        s.socket.pill.linger_remaining(now)
+    })
+    .flatten();
+    if let Some(secs) = linger {
+        schedule_linger_wakeup(secs, cx);
+    }
+    schedule_fade_wakeup(cx);
+    cx.refresh_windows();
+}
+
+fn schedule_fade_wakeup(cx: &mut App) {
+    let wait = state(cx).and_then(|s| s.socket.driving.next_fade(now_secs()));
+    let task = wait.map(|secs| {
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs_f64(secs))
+                .await;
+            cx.update(|cx| {
+                schedule_fade_wakeup(cx);
+                cx.refresh_windows();
+            });
+        })
+    });
+    with(cx, |s| s.socket.fade_wakeup = task);
+}
+
+/// Who a connection says it is. Bay running its own command isn't somebody else controlling it.
+fn read_caller(caller: &Value) -> Option<CallerInfo> {
+    let caller = sanitize_caller(caller)?;
+    let own = std::env::current_exe().ok();
+    let is_bay = matches!((&caller.app, &own), (Some(app), Some(own)) if own.starts_with(app));
+    (!is_bay).then_some(caller)
 }
 
 fn schedule_linger_wakeup(secs: f64, cx: &mut App) {
@@ -488,7 +546,7 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
             if let Err(err) = check_client_protocol(&params, &version) {
                 Err(err)
             } else {
-                if let Some(caller) = params.get("caller").and_then(sanitize_caller) {
+                if let Some(caller) = params.get("caller").and_then(read_caller) {
                     with(cx, |s| {
                         s.socket.callers.insert(conn_id, caller);
                     });
@@ -507,7 +565,7 @@ fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
                 .get("active")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if let Some(caller) = params.get("caller").and_then(sanitize_caller) {
+            if let Some(caller) = params.get("caller").and_then(read_caller) {
                 let linger = with(cx, |s| {
                     s.socket.callers.insert(conn_id, caller.clone());
                     let now = now_secs();
@@ -708,6 +766,16 @@ fn method_area(method: &str) -> &'static str {
         "sync" => "sync",
         _ => "other",
     }
+}
+
+fn record_pill_action(action: &'static str, cx: &App) {
+    let caller_kind = state(cx)
+        .and_then(|s| s.socket.pill.caller_kind())
+        .unwrap_or_default();
+    crate::telemetry::record(
+        "control_pill",
+        json!({ "action": action, "caller_kind": caller_kind.as_str() }),
+    );
 }
 
 pub(super) fn record_telemetry(
