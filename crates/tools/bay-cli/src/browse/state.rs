@@ -153,6 +153,23 @@ impl SessionState {
             .find(|tab| tab.session_id == session_id)
     }
 
+    /// Drops a tab that was closed outside this session.
+    pub fn forget_session(&mut self, session_id: &str) {
+        let Some(target_id) = self
+            .tab_of_session(session_id)
+            .map(|tab| tab.target_id.clone())
+        else {
+            return;
+        };
+        self.attached.remove(&target_id);
+        if self.owned_targets.contains(&target_id) {
+            self.remove_owned_tab(&target_id);
+        }
+        if self.current_target_id.as_deref() == Some(target_id.as_str()) {
+            self.current_target_id = None;
+        }
+    }
+
     pub fn record_owned_tab(&mut self, target_id: &str, bay_tab_id: Option<String>, url: &str) {
         self.owned_targets.insert(target_id.to_owned());
         let mut ledger = SessionTabsLedger::load(&self.browse_dir);

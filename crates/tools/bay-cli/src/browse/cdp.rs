@@ -44,6 +44,9 @@ const LEAN_BLOCKED_URLS: &[&str] = &[
 /// Chromium's answer when an isolated world went away with the page it was made in.
 const MISSING_CONTEXT: &str = "Cannot find context with specified id";
 
+/// Bay's answer when the tab behind a session was closed.
+const MISSING_SESSION: &str = "no attached session has that sessionId";
+
 /// CSS injected into session tabs when `--instant-motion` is enabled.
 const INSTANT_MOTION_SCRIPT: &str = r#"(() => {
   if (document.getElementById('__bay_instant_motion')) return;
@@ -315,7 +318,16 @@ impl WarmCdp {
                     ))
                 }
             }
-            Err(CdpFailure::Cdp(msg)) => Err(BrowseError::failed(msg)),
+            Err(CdpFailure::Cdp(msg)) => {
+                if let Some(session_id) = session_id.filter(|_| msg.contains(MISSING_SESSION)) {
+                    state.forget_session(session_id);
+                    return Err(BrowseError::new(
+                        "tab_closed",
+                        "The tab was closed. Take the tab in front with `bay browse here`, or open one with `bay browse open <url>`.",
+                    ));
+                }
+                Err(BrowseError::failed(msg))
+            }
         }
     }
 

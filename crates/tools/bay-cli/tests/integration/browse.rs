@@ -36,6 +36,8 @@ struct MockCdpState {
     drop_next_mouse_pressed: AtomicBool,
     /// The isolated world of the page now showing; `navigate` ends it.
     world: AtomicU64,
+    /// How many of the first sessions belong to tabs that were closed.
+    closed_sessions: AtomicUsize,
     methods: Mutex<Vec<String>>,
     key_ups: Mutex<Vec<String>>,
 }
@@ -48,6 +50,7 @@ impl MockCdpState {
             visibility_polls: AtomicUsize::new(0),
             drop_next_mouse_pressed: AtomicBool::new(false),
             world: AtomicU64::new(42),
+            closed_sessions: AtomicUsize::new(0),
             methods: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
@@ -56,6 +59,12 @@ impl MockCdpState {
     /// The page leaves on its own, as after a click on a link.
     fn navigate(&self) {
         self.world.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The user closes every tab the daemon is attached to.
+    fn close_tabs(&self) {
+        self.closed_sessions
+            .store(self.attaches.load(Ordering::SeqCst), Ordering::SeqCst);
     }
 }
 
@@ -103,6 +112,20 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                         && let Some(k) = params.get("key").and_then(Value::as_str)
                     {
                         state.key_ups.lock().await.push(k.to_owned());
+                    }
+
+                    let session_number = session
+                        .as_deref()
+                        .and_then(|name| name.trim_start_matches('S').parse::<usize>().ok());
+                    if session_number
+                        .is_some_and(|n| n <= state.closed_sessions.load(Ordering::SeqCst))
+                    {
+                        let reply = json!({
+                            "id": id,
+                            "error": { "code": -32600, "message": "bay: no attached session has that sessionId" }
+                        });
+                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                        continue;
                     }
 
                     if params
@@ -389,6 +412,22 @@ async fn goto_fails_when_the_page_cannot_be_reached() {
         .unwrap_err();
 
     assert!(failed.to_string().contains("net::ERR_NAME_NOT_RESOLVED"));
+}
+
+#[tokio::test]
+async fn a_closed_tab_is_reported_once_and_then_left() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("closed-tab", ws_url).await;
+    let title = json!({ "what": "title" });
+    daemon.send("get", title.clone()).await.unwrap();
+
+    browser.close_tabs();
+    let closed = daemon.send("get", title.clone()).await.unwrap_err();
+    let next = daemon.send("get", title).await.unwrap();
+
+    assert!(matches!(closed, BrowseClientError::Remote { ref code, .. } if code == "tab_closed"));
+    assert_eq!(next["value"], json!("Bay Fast Page"));
 }
 
 #[tokio::test]
