@@ -2597,7 +2597,10 @@ impl Shell {
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
         let loaded = self.loaded_tabs();
         let freeze_due = (!self.quitting)
-            .then(|| self.lifecycle.next_freeze_due(&self.store, &loaded, now))
+            .then(|| {
+                self.lifecycle
+                    .next_freeze_due(&self.store, &self.media.state, &loaded, now)
+            })
             .flatten();
         let sweep_due = (!self.quitting && loaded.len() > 1).then_some(self.next_sweep);
         for due in [
@@ -2655,10 +2658,10 @@ impl Shell {
         self.advance_sleep();
         if !self.quitting {
             let loaded = self.loaded_tabs();
-            for tab_id in self.lifecycle.freeze_candidates(&self.store, &loaded, now) {
-                if self.media.state.keep_alive_reason(&tab_id).is_some() {
-                    continue;
-                }
+            let due =
+                self.lifecycle
+                    .freeze_candidates(&self.store, &self.media.state, &loaded, now);
+            for tab_id in due {
                 if let Some(live) = self.live.get(&tab_id) {
                     live.page.set_frozen(true);
                     self.lifecycle.frozen.insert(tab_id);

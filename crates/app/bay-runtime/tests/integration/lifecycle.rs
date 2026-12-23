@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason, sleep_allowed};
+use bay_runtime::media::{MediaAccess, MediaState, PipKind};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
 
@@ -218,15 +219,19 @@ fn hidden_tabs_past_recent_freeze_after_wait_and_unfreeze_when_shown() {
     let shown = b.active_tab_id(&w, None).unwrap();
     let mut loaded = tabs.clone();
     loaded.push(shown.clone());
+    let media = MediaState::default();
     let mut life = Lifecycle::new(0.);
     life.set_active(false, 0.);
     life.track_shown(&b, &loaded, 0.);
     assert!(
-        life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS - 1.)
+        life.freeze_candidates(&b, &media, &loaded, FREEZE_AFTER_MS - 1.)
             .is_empty()
     );
-    assert_eq!(life.next_freeze_due(&b, &loaded, 0.), Some(FREEZE_AFTER_MS));
-    let to_freeze = life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS);
+    assert_eq!(
+        life.next_freeze_due(&b, &media, &loaded, 0.),
+        Some(FREEZE_AFTER_MS)
+    );
+    let to_freeze = life.freeze_candidates(&b, &media, &loaded, FREEZE_AFTER_MS);
     assert!(
         !to_freeze.contains(&shown),
         "shown tab must never be frozen"
@@ -240,7 +245,7 @@ fn hidden_tabs_past_recent_freeze_after_wait_and_unfreeze_when_shown() {
     life.kept_awake.insert(target.clone());
     assert!(
         !life
-            .freeze_candidates(&b, &loaded, FREEZE_AFTER_MS)
+            .freeze_candidates(&b, &media, &loaded, FREEZE_AFTER_MS)
             .contains(&target)
     );
     life.kept_awake.remove(&target);
@@ -248,7 +253,7 @@ fn hidden_tabs_past_recent_freeze_after_wait_and_unfreeze_when_shown() {
         life.frozen.insert(id.clone());
     }
     assert!(
-        life.freeze_candidates(&b, &loaded, FREEZE_AFTER_MS + 1000.)
+        life.freeze_candidates(&b, &media, &loaded, FREEZE_AFTER_MS + 1000.)
             .is_empty()
     );
     b.activate(&target, Some(&w));
@@ -256,5 +261,32 @@ fn hidden_tabs_past_recent_freeze_after_wait_and_unfreeze_when_shown() {
     assert!(
         !life.frozen.contains(&target),
         "becoming shown clears frozen state"
+    );
+}
+
+#[test]
+fn a_hidden_tab_kept_awake_by_its_media_is_never_due_to_freeze() {
+    use bay_runtime::lifecycle::FREEZE_AFTER_MS;
+    let (b, _, tabs) = setup();
+    let mut life = Lifecycle::new(0.);
+    life.track_shown(&b, &tabs, 0.);
+    let mut media = MediaState::default();
+    let quiet = life.freeze_candidates(&b, &media, &tabs, FREEZE_AFTER_MS);
+    let (floating, capturing) = (quiet[0].clone(), quiet[1].clone());
+    media.pip_open.insert(floating.clone(), PipKind::Video);
+    media.access.insert(
+        capturing.clone(),
+        MediaAccess {
+            microphone: true,
+            ..Default::default()
+        },
+    );
+    let only = [floating, capturing];
+    let late = FREEZE_AFTER_MS * 10.;
+    assert!(life.freeze_candidates(&b, &media, &only, late).is_empty());
+    assert_eq!(
+        life.next_freeze_due(&b, &media, &only, late),
+        None,
+        "a due time nothing acts on wakes the app without end"
     );
 }
