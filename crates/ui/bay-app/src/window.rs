@@ -18,6 +18,7 @@ use crate::command_bar::CommandBar;
 use crate::sidebar;
 
 mod drag_input;
+pub(crate) mod find;
 mod outline;
 
 #[path = "tab_switcher.rs"]
@@ -25,22 +26,13 @@ mod switcher;
 pub(crate) use switcher::app_resigned;
 pub(crate) use switcher::{start_switcher_capture, switcher_input};
 
-actions!(
-    bay_window,
-    [
-        CloseFind,
-        FindNext,
-        FindPrevious,
-        CommitRename,
-        CancelRename
-    ]
-);
+actions!(bay_window, [CommitRename, CancelRename]);
 
 pub use bay_widgets::layout;
 
 pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
-    card::bind_keys(cx);
+    find::bind_keys(cx);
     sidebar::bind_keys(cx);
     crate::space_panel::bind_keys(cx);
     crate::pages::bookmark_dialog::bind_keys(cx);
@@ -75,10 +67,11 @@ pub struct BrowserWindow {
     pub pages: crate::pages::Pages,
     /// The store revision `pages` were made for.
     pages_at: Option<u64>,
-    /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
-    switcher: Option<(Vec<String>, usize, bool)>,
+    /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx), from its first press to letting go of ⌃.
+    switcher: Option<switcher::TabSwitcher>,
+    /// Its panel, which is still there while it fades out.
+    switcher_panel: Option<switcher::Panel>,
     switcher_generation: u64,
-    switcher_focus: Option<FocusHandle>,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// Escape cancels a drag before any key binding (a focused row's or field's) can take the key.
@@ -99,8 +92,8 @@ pub struct BrowserWindow {
     pub replace_field: Entity<TextInput>,
     outline: Option<outline::Outline>,
     find_request: Option<(String, u64)>,
-    /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
-    pub find_note: Option<(String, bool)>,
+    /// The tab the last replace was in, and what it said ("3 replaced", "No matches").
+    find_note: Option<(String, String)>,
     find_note_version: u64,
     pub(crate) card_size: (f64, f64),
     pub(crate) split_drop: Option<card::split_drop::Preview>,
@@ -150,9 +143,7 @@ impl BrowserWindow {
     pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({
             "palette": self.command_bar.read(cx).dev_state(cx),
-            "switcher": self.switcher.as_ref().map(|(ids, index, visible)| serde_json::json!({
-                "ids": ids, "index": index, "visible": visible,
-            })),
+            "switcher": self.switcher.as_ref().map(switcher::TabSwitcher::dev_state),
             "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
             "findText": self.find_field.read(cx).text(),
             "replacement": self.replace_field.read(cx).text(),
@@ -218,8 +209,8 @@ impl BrowserWindow {
             }
         })
         .detach();
-        let find_field = cx.new(|cx| TextInput::new("Find on Page", cx));
-        let replace_field = cx.new(|cx| TextInput::new("Replace", cx));
+        let find_field = cx.new(|cx| TextInput::new(find::QUERY.name, cx));
+        let replace_field = cx.new(|cx| TextInput::new(find::REPLACEMENT.name, cx));
         cx.subscribe_in(
             &find_field,
             window,
@@ -271,8 +262,8 @@ impl BrowserWindow {
             pages_at: None,
             swipe: Default::default(),
             switcher: None,
+            switcher_panel: None,
             switcher_generation: 0,
-            switcher_focus: None,
             drag_out: None,
             _drag_escape: drag_escape,
             peek_out: false,
@@ -315,6 +306,7 @@ impl BrowserWindow {
         }
         self.refresh_hints(cx);
         crate::ask::follow(self, window, cx);
+        self.follow_closed_find(window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
         let (rename, focus) = self.shell.update(cx, |shell, _| {
             let rename = shell
@@ -337,14 +329,9 @@ impl BrowserWindow {
                 .map(|(_, back)| back)
         });
         if let Some(backward) = switch {
-            if self.switcher.is_none() {
-                self.switcher_focus = window.focused(cx);
-            }
-            self.step_switcher(backward, cx);
-            if self.switcher.is_some() {
-                window.focus(&self.focus, cx);
-            }
+            self.step_switcher(backward, window, cx);
         }
+        self.follow_switcher(window, cx);
         // The space panel this window shows, if any.
         let wanted = self
             .shell
@@ -442,6 +429,9 @@ impl BrowserWindow {
                 live.page().find(&query, true, false);
             }
             self.find_request = Some((tab.clone(), request));
+            // It has the keyboard now: the tab's page doesn't take it at the next change.
+            self.focused_tab.clone_from(&active);
+            self.bar_was_open = false;
             self.load_outline(&tab, cx);
             self.find_field
                 .update(cx, |field, cx| field.set_text(query, cx));
@@ -510,208 +500,6 @@ impl BrowserWindow {
         if let Some(step) = self.swipe.push(-dx, crate::motion::now()) {
             self.pager_step(step, cx);
         }
-    }
-
-    /// ⌃⇥ (spaceSwitcher.ts switcherStep): the first press picks the previous tab and shows the list a moment later;
-    /// each next moves along it. Letting go of ⌃ switches.
-    fn step_switcher(&mut self, backward: bool, cx: &mut Context<Self>) {
-        if let Some((ids, index, _)) = self.switcher.as_mut() {
-            let n = ids.len();
-            *index = if backward {
-                (*index + n - 1) % n
-            } else {
-                (*index + 1) % n
-            };
-            return cx.notify();
-        }
-        let ids = self.shell.read(cx).store.recent_tab_ids(&self.id);
-        if ids.len() < 2 {
-            return;
-        }
-        let index = if backward { ids.len() - 1 } else { 1 };
-        self.switcher = Some((ids, index, false));
-        switcher::capture(true);
-        self.switcher_generation += 1;
-        let generation = self.switcher_generation;
-        cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(140))
-                .await;
-            let _ = view.update(cx, |this, cx| {
-                if this.switcher_generation == generation
-                    && let Some((_, _, visible)) = this.switcher.as_mut()
-                {
-                    *visible = true;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn finish_switcher(&mut self, cx: &mut Context<Self>) {
-        let Some((ids, index, _)) = self.switcher.take() else {
-            return;
-        };
-        switcher::capture(false);
-        if let Some(tab) = ids.get(index).cloned() {
-            let (shell, w) = (self.shell.clone(), self.id.clone());
-            update_store(&shell, cx, |b| b.activate(&tab, Some(&w)));
-        }
-        cx.notify();
-    }
-
-    fn render_switcher(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (ids, index, visible) = self.switcher.as_ref()?;
-        if !visible {
-            return None;
-        }
-        let rows: Vec<gpui::AnyElement> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                let (title, profile, url, icon, custom) = {
-                    let b = &self.shell.read(cx).store;
-                    let t = b.tabs.get(id);
-                    (
-                        t.map(sidebar::tab_title).unwrap_or_default(),
-                        t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
-                        t.map(|t| t.url.clone()).unwrap_or_default(),
-                        t.and_then(|t| t.favicon.clone()),
-                        t.and_then(|t| t.custom_icon.clone()),
-                    )
-                };
-                let image = self.shell.update(cx, |shell, _| {
-                    shell.engine.favicon(&profile, &url, icon.as_deref())
-                });
-                let selected = i == *index;
-                div()
-                    .id(("switcher", i))
-                    .h(px(40.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(10.))
-                    .when(selected, |d| {
-                        d.bg(color(if theme.dark {
-                            "rgba(255,255,255,0.3)"
-                        } else {
-                            "rgba(0,0,0,0.18)"
-                        }))
-                        .border(px(0.5))
-                        .border_color(color(if theme.dark {
-                            "rgba(255,255,255,0.15)"
-                        } else {
-                            "rgba(0,0,0,0.1)"
-                        }))
-                    })
-                    .child(crate::command_bar::tab_icon(
-                        custom.as_deref(),
-                        image,
-                        &url,
-                        18.,
-                        theme,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .h(px(17.))
-                                    .text_size(px(13.))
-                                    .font_weight(if selected {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .child(crate::site::fade_text(title)),
-                            )
-                            .when(!url.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .h(px(14.))
-                                        .text_size(px(11.))
-                                        .text_color(color(&theme.text_secondary))
-                                        .child(crate::site::fade_text(
-                                            bay_core::input::suggest::display_url(&url),
-                                        )),
-                                )
-                            }),
-                    )
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered && let Some((_, index, _)) = this.switcher.as_mut() {
-                            *index = i;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some((_, index, _)) = this.switcher.as_mut() {
-                                *index = i;
-                            }
-                            this.commit_switcher(window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        Some(
-            gpui::deferred(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div().w(px(400.)).occlude().child(
-                            div()
-                                .rounded(px(16.))
-                                .bg(color(&theme.panel))
-                                .border(px(0.5))
-                                .border_color(color(&theme.panel_border))
-                                .shadow(vec![gpui::BoxShadow {
-                                    color: gpui::hsla(
-                                        0.,
-                                        0.,
-                                        0.,
-                                        theme.panel_shadow_opacity as f32,
-                                    ),
-                                    offset: gpui::point(px(0.), px(12.)),
-                                    blur_radius: px(28.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
-                                .child(
-                                    div()
-                                        .p(px(8.))
-                                        .flex()
-                                        .flex_col()
-                                        .text_color(color(&theme.text_primary))
-                                        .child(
-                                            div()
-                                                .px(px(8.))
-                                                .pb(px(6.))
-                                                .pt(px(2.))
-                                                .text_size(px(11.))
-                                                .line_height(px(13.))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(color(&theme.text_tertiary))
-                                                .child("Recent Tabs"),
-                                        )
-                                        .children(rows),
-                                ),
-                        ),
-                    ),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
     }
 
     /// Shows the hidden sidebar over the page.
@@ -969,162 +757,6 @@ impl BrowserWindow {
         }
         theme
     }
-
-    fn shown_find_tab(&self, cx: &App) -> Option<String> {
-        let b = &self.shell.read(cx).store;
-        b.active_tab_id(&self.id, None)
-            .filter(|id| b.find.get(id).is_some_and(|f| f.open))
-    }
-
-    /// The query changed: the page looks for it as it's typed.
-    fn find_changed(&mut self, query: String, cx: &mut Context<Self>) {
-        let Some(tab) = self.shown_find_tab(cx) else {
-            return;
-        };
-        let shell = self.shell.clone();
-        shell.update(cx, |shell, cx| {
-            let empty = query.is_empty();
-            shell.store.set_find(&tab, |find| {
-                find.query.clone_from(&query);
-                if empty {
-                    find.count = None;
-                    find.active = 0;
-                }
-            });
-            if let Some(live) = shell.live(&tab) {
-                live.page().find(&query, true, false);
-            }
-            shell.changed(cx);
-        });
-    }
-
-    pub fn find_step(&mut self, tab: &str, forward: bool, cx: &mut Context<Self>) {
-        let shell = self.shell.read(cx);
-        let query = shell
-            .store
-            .find
-            .get(tab)
-            .map(|f| f.query.clone())
-            .unwrap_or_default();
-        if let Some(live) = shell.live(tab) {
-            live.page().find(&query, forward, true);
-        }
-    }
-
-    pub fn close_find(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = tab.to_owned();
-        self.find_request = None;
-        self.outline = None;
-        self.find_note = None;
-        let shell = self.shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.store.set_find(&tab, |find| {
-                find.open = false;
-                find.count = None;
-                find.active = 0;
-            });
-            if let Some(live) = shell.live(&tab) {
-                live.page().stop_finding(false);
-                let native = live.native.clone();
-                window.focus(&native.focus_handle(cx), cx);
-            }
-            shell.changed(cx);
-        });
-    }
-
-    /// Replace (or Replace All) in the page's focused field (site/selection.ts replaceInField).
-    pub fn replace_in_page(&mut self, tab: &str, all: bool, cx: &mut Context<Self>) {
-        let shell = self.shell.read(cx);
-        let Some(query) = shell
-            .store
-            .find
-            .get(tab)
-            .map(|f| f.query.clone())
-            .filter(|q| !q.is_empty())
-        else {
-            return;
-        };
-        let Some(live) = shell.live(tab) else {
-            return;
-        };
-        let replacement = self.replace_field.read(cx).text().to_owned();
-        let args = serde_json::to_string(&(query.clone(), replacement, all)).unwrap_or_default();
-        let code = format!(
-            "({})({})",
-            include_str!(concat!(env!("OUT_DIR"), "/replace.js")),
-            &args[1..args.len() - 1]
-        );
-        let view = cx.entity().downgrade();
-        let tab = tab.to_owned();
-        let async_cx = cx.to_async();
-        live.page().evaluate(&code, move |answer| {
-            let result: Option<serde_json::Value> =
-                answer.and_then(|a| serde_json::from_str(&a).ok());
-            let field = result
-                .as_ref()
-                .and_then(|r| r["field"].as_bool())
-                .unwrap_or(false);
-            let count = result
-                .as_ref()
-                .and_then(|r| r["count"].as_u64())
-                .unwrap_or(0);
-            let note = if !field {
-                Some(("Not in a text field".to_owned(), true))
-            } else if all || count == 0 {
-                Some((
-                    if count > 0 {
-                        format!("{count} replaced")
-                    } else {
-                        "No matches".to_owned()
-                    },
-                    count == 0,
-                ))
-            } else {
-                None
-            };
-            let _ = view.update(&mut async_cx.clone(), |this, cx| {
-                this.find_note = note;
-                this.find_note_version += 1;
-                let version = this.find_note_version;
-                if this.find_note.is_some() {
-                    cx.spawn(async move |view, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(2200))
-                            .await;
-                        let _ = view.update(cx, |this, cx| {
-                            if this.find_note_version == version {
-                                this.find_note = None;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                if let Some(live) = this.shell.read(cx).live(&tab) {
-                    live.page().find(&query, true, false);
-                }
-                cx.notify();
-            });
-        });
-    }
-
-    fn on_close_find(&mut self, _: &CloseFind, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.close_find(&tab, window, cx);
-        }
-    }
-
-    fn on_find_next(&mut self, _: &FindNext, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.find_step(&tab, true, cx);
-        }
-    }
-
-    fn on_find_previous(&mut self, _: &FindPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.find_step(&tab, false, cx);
-        }
-    }
 }
 
 impl Focusable for BrowserWindow {
@@ -1164,9 +796,6 @@ impl Render for BrowserWindow {
         let placeholder = color(&theme.placeholder);
         if self.last_placeholder != Some(placeholder) {
             self.last_placeholder = Some(placeholder);
-            for field in [&self.find_field, &self.replace_field] {
-                field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
-            }
             self.rename_field
                 .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
         }
@@ -1470,7 +1099,7 @@ impl Render for BrowserWindow {
         if bay_widgets::motion::moving(&self.id, cx) {
             window.request_animation_frame();
         }
-        let switcher = self.render_switcher(&theme, cx);
+        let switcher = self.render_switcher(&theme, window, cx);
         // The hovered row's card, beside the sidebar or its peek. A panel that opens ends it.
         if !extension_overlays.is_empty() || self.panel_is_open(cx) {
             self.dismiss_hover(cx);
@@ -1592,14 +1221,11 @@ impl Render for BrowserWindow {
                     this.dismiss_hover(cx);
                 }
             }))
-            .on_action(cx.listener(Self::on_close_find))
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
             )
             .on_key_down(crate::platform::a11y::tab_navigation)
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
-            .on_action(cx.listener(Self::on_find_next))
-            .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::undo_edit))
             .on_action(cx.listener(Self::commit_rename))
             .on_action(cx.listener(Self::cancel_rename))
