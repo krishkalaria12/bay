@@ -70,6 +70,7 @@ pub struct Button {
     icon: Option<SharedString>,
     disabled: bool,
     busy: bool,
+    focus: Option<gpui::FocusHandle>,
     click: Option<Click>,
 }
 
@@ -84,6 +85,7 @@ impl Button {
             icon: None,
             disabled: false,
             busy: false,
+            focus: None,
             click: None,
         }
     }
@@ -110,6 +112,12 @@ impl Button {
         self
     }
 
+    /// Its keyboard stop, for a view that says where the keyboard starts.
+    pub fn focus(mut self, focus: &gpui::FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     press_builders!();
 }
 
@@ -131,6 +139,7 @@ impl RenderOnce for Button {
         let idle = !self.disabled && !self.busy;
         let radius = self.size.corner();
         let frame = typed(div().id(self.id.clone()), TextRole::Label)
+            .when_some(self.focus, |d, focus| d.track_focus(&focus))
             .relative()
             .flex_none()
             .h(px(self.size.height()))

@@ -317,6 +317,7 @@ pub struct MenuRow {
     under: Option<SharedString>,
     detail: Option<SharedString>,
     keys: Option<SharedString>,
+    control: Option<AnyElement>,
     selected: bool,
     disabled: bool,
     roles: Roles,
@@ -335,6 +336,7 @@ impl MenuRow {
             under: None,
             detail: None,
             keys: None,
+            control: None,
             selected: false,
             disabled: false,
             roles: *roles,
@@ -383,6 +385,12 @@ impl MenuRow {
         self
     }
 
+    /// A switch or a button at its end. A row that has one and takes no click itself is only its words.
+    pub fn control(mut self, control: impl IntoElement) -> Self {
+        self.control = Some(control.into_any_element());
+        self
+    }
+
     /// The one Return picks.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -396,44 +404,53 @@ impl RenderOnce for MenuRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
         let one_line = self.under.is_none();
+        let label_only = self.control.is_some() && self.click.is_none();
         let frame = div()
             .id(self.id)
+            .flex_none()
             .when(one_line, |d| d.h(px(Self::HEIGHT)))
             .when(!one_line, |d| d.py(px(space::LABEL)))
             .px(px(space::SMALL))
             .flex()
             .items_center()
             .gap(px(space::SMALL))
-            .rounded(px(corner::SMALL))
-            .when(self.selected, |d| d.bg(ink(r.selected)))
-            .when(!self.selected && !self.disabled, |d| {
-                d.hover(move |d| d.bg(ink(r.hovered)))
-            })
-            .aria_selected(self.selected);
-        pressable(
-            frame,
-            self.role,
-            self.title.clone(),
-            Ring::Around(corner::SMALL),
-            self.disabled,
-            &r,
-            self.click,
-        )
-        .children(self.lead.map(|lead| div().flex_none().child(lead)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()))
-                .children(
-                    self.under
-                        .map(|under| text(TextRole::Support, r.text_second, under)),
-                ),
-        )
-        .children(
-            self.detail
-                .map(|detail| text(TextRole::Support, r.text_second, detail).flex_none()),
-        )
-        .children(self.keys.map(|keys| key_hint(&r, &keys)))
+            .rounded(px(corner::SMALL));
+        let row = if label_only {
+            frame.when(self.disabled, |d| d.opacity(DISABLED))
+        } else {
+            pressable(
+                frame
+                    .when(self.selected, |d| d.bg(ink(r.selected)))
+                    .when(!self.selected && !self.disabled, |d| {
+                        d.hover(move |d| d.bg(ink(r.hovered)))
+                    })
+                    .aria_selected(self.selected),
+                self.role,
+                self.title.clone(),
+                Ring::Around(corner::SMALL),
+                self.disabled,
+                &r,
+                self.click,
+            )
+        };
+        row.children(self.lead.map(|lead| div().flex_none().child(lead)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()),
+                    )
+                    .children(
+                        self.under
+                            .map(|under| text(TextRole::Support, r.text_second, under)),
+                    ),
+            )
+            .children(
+                self.detail
+                    .map(|detail| text(TextRole::Support, r.text_second, detail).flex_none()),
+            )
+            .children(self.keys.map(|keys| key_hint(&r, &keys)))
+            .children(self.control)
     }
 }

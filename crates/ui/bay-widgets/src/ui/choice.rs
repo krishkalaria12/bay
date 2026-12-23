@@ -190,7 +190,7 @@ impl RenderOnce for Checkbox {
             self.click,
         )
         .child(square)
-        .child(text(TextRole::Body, r.text, self.title))
+        .child(text(TextRole::Body, r.text, self.title).min_w_0())
     }
 }
 

@@ -247,15 +247,9 @@ pub fn text_field(
 
 /// A label over a sheet's control, with help under it.
 pub fn labelled(roles: &Roles, label: &str, control: AnyElement, help: Option<&str>) -> AnyElement {
-    let words = |text: &str| note(text, roles.text_second);
-    div()
+    let help = help.map(|help| help.to_owned().into());
+    bay_widgets::ui::labelled(roles, label.to_owned(), control, help)
         .mt(px(space::ROW))
-        .flex()
-        .flex_col()
-        .gap(px(space::TIGHT))
-        .child(words(label))
-        .child(control)
-        .children(help.map(words))
         .into_any_element()
 }
 
@@ -330,11 +324,7 @@ pub fn sheet_over(
                 .id(SharedString::from(format!("{id}-backdrop")))
                 .absolute()
                 .inset_0()
-                .bg(color(if roles.dark {
-                    "rgba(0,0,0,0.35)"
-                } else {
-                    "rgba(0,0,0,0.15)"
-                }))
+                .bg(bay_widgets::ui::dim(roles))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     close(this, cx);
                     cx.notify();
