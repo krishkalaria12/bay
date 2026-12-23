@@ -7,8 +7,7 @@ use bay_runtime::downloads::{
 };
 use bay_runtime::palette_menu;
 use bay_state::model::Download;
-use bay_theme::Theme;
-use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_theme::design::{Roles, TextRole, space};
 use bay_theme::surface::SurfaceRole;
 use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
@@ -345,15 +344,6 @@ impl Focusable for DownloadsPanel {
     }
 }
 
-/// The colour of the app's own page behind the panel, which its glass can't see.
-fn page_behind(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Option<bay_theme::Rgba> {
-    let b = host.store(cx);
-    let tab = b.tabs.get(b.active_tab_id_ref(window_id, None)?)?;
-    bay_state::model::internal_page_of(tab.destination())
-        .is_some()
-        .then(|| theme.roles(Ground::Page).ground[0])
-}
-
 impl Render for DownloadsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.is_open(cx);
@@ -391,7 +381,7 @@ impl Render for DownloadsPanel {
             .child(foot(&r, primary, cx));
         let id = SharedString::from(format!("downloads-surface:{}", self.opened));
         let mut surface = Surface::new(id, &look).shown(shown).child(content);
-        if let Some(behind) = page_behind(&self.host, &self.window_id, &theme, cx) {
+        if let Some(behind) = crate::page_behind(self.host.store(cx), &self.window_id, &theme) {
             surface = surface.behind(behind);
         }
         let menu = self.render_menu(&theme, (width, height), window, cx);

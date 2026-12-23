@@ -516,10 +516,7 @@ fn phone_sheet(
                 .justify_center()
                 .text_size(px(34.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                    "tnum".into(),
-                    1,
-                )])))
+                .font_features(bay_widgets::ui::even_digits())
                 .gap(px(6.))
                 .pr(px(6.))
                 .children(

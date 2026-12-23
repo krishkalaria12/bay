@@ -10,10 +10,10 @@ use bay_runtime::media::session::{format_behind, format_time};
 use bay_runtime::media::{CAPTURE_RED, SEEK_HOVER_SEGMENTS, Session};
 use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::color;
-use bay_widgets::ui::{Ring, focus_ring, ink, picture_button, text, typed};
+use bay_widgets::ui::{Ring, even_digits, focus_ring, ink, picture_button, text, typed};
 use gpui::{
-    AnyElement, App, Context, FontFeatures, MouseButton, MouseMoveEvent, MouseUpEvent,
-    SharedString, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Context, MouseButton, MouseMoveEvent, MouseUpEvent, SharedString, Window,
+    canvas, div, prelude::*, px, relative,
 };
 
 use super::frames;
@@ -49,11 +49,6 @@ pub fn tick<W: 'static>(window_id: &str, ms: u64, cx: &mut Context<W>) {
         let _ = view.update(cx, |_, cx| cx.notify());
     })
     .detach();
-}
-
-/// Digits as wide as each other, so a time keeps its place as it counts.
-pub fn tabular() -> FontFeatures {
-    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn held(key: &str) -> Option<f64> {
@@ -240,7 +235,7 @@ pub fn live_label(host: &Host, tab_id: &str, session: &Session, now: f64, r: &Ro
     )
     .min_w_0()
     .truncate()
-    .font_features(tabular())
+    .font_features(even_digits())
     .text_color(ink(r.text_second))
     .hover(move |d| d.text_color(label))
     .tooltip(bay_widgets::tooltip("Jump to Live"))
@@ -274,7 +269,7 @@ pub fn time_bar(host: &Host, tab_id: &str, session: &Session, now: f64, r: &Role
     let label = |time: String| {
         text(TextRole::Badge, r.text_second, time)
             .flex_none()
-            .font_features(tabular())
+            .font_features(even_digits())
     };
     let duration = session.now.duration.filter(|d| *d > 0.);
     div()
