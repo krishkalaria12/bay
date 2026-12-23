@@ -1069,14 +1069,12 @@ async fn explicit_environment_endpoint_skips_native_control_discovery() {
     let browser = MockCdpState::new();
     let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
     let root = tempfile::tempdir().unwrap();
-    let native =
-        std::os::unix::net::UnixListener::bind(root.path().join("BayControl.sock")).unwrap();
+    let documents = bay_cli::browsing::documents_root(root.path());
+    std::fs::create_dir_all(&documents).unwrap();
+    let socket = bay_runtime::control::control_socket_path(&documents);
+    let native = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(
-        root.path().join("BayControl.sock"),
-        std::fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
     native.set_nonblocking(true).unwrap();
     let run = |cmd| {
         let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_bay"));

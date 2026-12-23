@@ -806,7 +806,8 @@ mod tests {
     async fn pending_event_handshake_does_not_delay_a_scheduled_call() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().to_str();
-        let cfg = dir.path().join("hooks.json");
+        let cfg = hooks_config_path(data);
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
         std::fs::write(
             &cfg,
             json!({"hooks":[

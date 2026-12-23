@@ -40,7 +40,7 @@ pub fn documents_root(root: &Path) -> PathBuf {
 pub async fn pinned(root: Option<PathBuf>) -> Result<Value, String> {
     let data = checked_root(root.as_deref(), "pinned")?;
     let timeout = Duration::from_secs(3);
-    let socket = data.join(crate::control_client::SOCKET_NAME);
+    let socket = crate::control_client::socket_path_for_root(&data);
     if let Ok(mut client) =
         crate::control_client::ControlClient::connect_path(&socket, timeout).await
         && let Ok(mut live) = client.call("tabs.pinned", json!({}), timeout).await

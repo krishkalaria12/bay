@@ -12,8 +12,9 @@ use bay_runtime::control::{
     ALL_EVENT_NAMES, ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent,
     ControlPillState, ControlReply, ControlServer, Doorbell, DoorbellStatus, Driving, EventBus,
     InboundRequest, LifecycleEvent, PillDisplay, StoreEventTracker, check_client_protocol,
-    control_channel, control_socket_path, hello_payload, method_catalog_filtered_json,
-    method_mutates, reply_err, reply_ok, sanitize_caller, shows_control_pill,
+    control_channel, control_socket_path, devtools_control_file, hello_payload,
+    method_catalog_filtered_json, method_mutates, reply_err, reply_ok, sanitize_caller,
+    shows_control_pill,
 };
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use gpui::{App, Task};
@@ -666,12 +667,8 @@ fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     let Some(data_dir) = s.socket.data_dir.as_deref() else {
         return Err(ControlError::failed("Bay data directory is unavailable."));
     };
-    let chromium_dir = if cfg!(target_os = "macos") {
-        data_dir.join("Chromium")
-    } else {
-        data_dir.to_path_buf()
-    };
-    let control_file = chromium_dir.join("BayControl.json");
+    let control_file = devtools_control_file(data_dir)
+        .ok_or_else(|| ControlError::failed("Chromium data directory is unavailable."))?;
     let raw = std::fs::read_to_string(&control_file)
         .map_err(|_| ControlError::failed("Bay couldn't read BayControl.json."))?;
     let parsed: Value = serde_json::from_str(&raw)

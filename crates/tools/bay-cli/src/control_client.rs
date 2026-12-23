@@ -64,9 +64,15 @@ pub struct ControlClient {
     pub hello: Value,
 }
 
-/// Resolves `<data_dir>/BayControl.sock` from `--data-dir`, `$BAY_DATA_DIR`, or the installed dir.
+/// Bay starts its native server in the document directory on every desktop.
 pub fn socket_path(data_dir: Option<&str>) -> PathBuf {
-    data_root(data_dir).join(SOCKET_NAME)
+    socket_path_for_root(&data_root(data_dir))
+}
+
+pub(crate) fn socket_path_for_root(root: &Path) -> PathBuf {
+    let mut path = crate::browsing::documents_root(root);
+    path.push(SOCKET_NAME);
+    path
 }
 
 impl ControlClient {

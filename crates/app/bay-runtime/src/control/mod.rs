@@ -52,7 +52,17 @@ pub use workspace::{
     is_public_window, resolve_public_space, resolve_public_window,
 };
 
-/// Path to the native control endpoint file inside Bay's data directory.
-pub fn control_socket_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(SOCKET_NAME)
+/// The native socket or endpoint descriptor lives alongside Bay's session documents.
+pub fn control_socket_path(documents: &Path) -> PathBuf {
+    documents.join(SOCKET_NAME)
+}
+
+/// Chromium writes BayControl.json in DIR_USER_DATA. Its desktop host puts
+/// documents in a child directory, while the Mac host nests Chromium instead.
+pub fn devtools_control_file(documents: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        Some(documents.join("Chromium/BayControl.json"))
+    } else {
+        Some(documents.parent()?.join("BayControl.json"))
+    }
 }

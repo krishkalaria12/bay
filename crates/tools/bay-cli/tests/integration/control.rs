@@ -10,6 +10,20 @@ use bay_runtime::control::{
 };
 use serde_json::{Value, json};
 
+#[test]
+fn cli_and_host_agree_on_native_and_devtools_endpoints() {
+    let root = std::path::Path::new("test profile");
+    let docs = bay_cli::browsing::documents_root(root);
+    assert_eq!(
+        bay_cli::control_client::socket_path(root.to_str()),
+        bay_runtime::control::control_socket_path(&docs),
+    );
+    assert_eq!(
+        bay_runtime::control::devtools_control_file(&docs),
+        Some(bay_cli::endpoint::chromium_root(root).join(bay_cli::endpoint::CONTROL_FILE)),
+    );
+}
+
 #[tokio::test]
 async fn native_control_socket_round_trips_and_measures_low_latency() {
     let dir = tempfile::tempdir().unwrap();
@@ -100,7 +114,7 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
     let dir = tempfile::tempdir().unwrap();
     let docs_dir = bay_cli::browsing::documents_root(dir.path());
     std::fs::create_dir_all(&docs_dir).unwrap();
-    let sock = docs_dir.join("BayControl.sock");
+    let sock = bay_runtime::control::control_socket_path(&docs_dir);
     let (tx, rx) = control_channel();
     let mut server = ControlServer::start(sock.clone(), tx).unwrap();
 
