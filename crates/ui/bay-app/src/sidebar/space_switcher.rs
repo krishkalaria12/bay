@@ -1,6 +1,8 @@
 //! The footer's icon/dot morph and reorder gesture (SpaceSwitcher.tsx).
 
 use bay_theme::Theme;
+use bay_theme::design::{Roles, corner};
+use bay_widgets::ui::{Ring, ink};
 use gpui::{AnyElement, Context, MouseButton, Role, SharedString, Window, div, prelude::*, px};
 
 use super::{
@@ -11,6 +13,7 @@ use crate::{app::update_store, window::BrowserWindow};
 pub fn render(
     view: &mut BrowserWindow,
     theme: &Theme,
+    roles: &Roles,
     width: f32,
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
@@ -38,11 +41,7 @@ pub fn render(
     let now = crate::motion::now();
     let reduced = cx.reduce_motion();
     let position = view.motion.pager.position;
-    let ink = if theme.dark {
-        gpui::rgb(0xffffff)
-    } else {
-        gpui::rgb(0)
-    };
+    let dot = ink(roles.text);
     let mut left = 0.;
     let mut cells: Vec<_> = spaces
         .iter()
@@ -69,7 +68,8 @@ pub fn render(
                 .scale(if lifted { 1.15 } else { 1. })
                 .group("space-cell")
                 .role(Role::Button)
-                .keyboard_control(theme.dark)
+                .rounded(px(corner::SMALL))
+                .keyboard_stop(Ring::Within(corner::SMALL), roles)
                 .aria_label(SharedString::from(name.clone()))
                 .when(!lifted, |d| d.tooltip(bay_widgets::tooltip(name.clone())))
                 .on_mouse_down(
@@ -116,7 +116,7 @@ pub fn render(
                                     div()
                                         .size(px(DOT))
                                         .rounded_full()
-                                        .bg(ink)
+                                        .bg(dot)
                                         .opacity(alpha(if lifted { 0.4 } else { 0.2 }, 0.85))
                                         .group_hover("space-cell", |d| d.opacity(alpha(0.4, 0.85))),
                                 ),
