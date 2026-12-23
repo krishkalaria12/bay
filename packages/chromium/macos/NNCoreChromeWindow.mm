@@ -471,7 +471,13 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   if (_seen || !tab || (_tab != tab && _pipTab != tab) || ![NNCoreTabs viewForTab:tab].visible) return nil;
   [self prepareStill];
   if (_capture) _pipTab = tab;
+  _still.hidden = NO;
   return _capture;
+}
+
+// The page shows its live video itself, so the frame from before the user left no longer has to.
+- (void)pageCoversFullScreenReturn:(NNCoreTab *)tab {
+  if (tab && _pipTab == tab) _still.hidden = YES;
 }
 
 - (BOOL)needsFullScreenRestore:(NNCoreTab *)tab {
@@ -484,6 +490,7 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   if (_tab != tab) [[NNCoreTabs viewForTab:tab] emit:@"fullscreen" payload:@{@"fullscreen" : @NO}];
   // When another tab took over, keep the departing Space covered until AppKit finishes leaving it.
   if (_tab || !_entered) [self dropStill];
+  _still.hidden = NO;
   [self sync];
 }
 
@@ -611,7 +618,8 @@ NSNotificationName const NNCoreWindowSeenDidChange = @"NNCoreWindowSeenDidChange
   return @{
     @"page" : tab ? @(nncore_host::BrowserId(tab)) : NSNull.null,
     @"returning" : @(_pipTab != nil),
-    @"covered" : @(_still.superview != nil),
+    @"covered" : @(_still.superview != nil && !_still.hidden),
+    @"live" : @(_still.superview != nil && _still.hidden),
     @"hasFrame" : @(_still.image != nil),
     @"entered" : @(_entered),
     @"asked" : @(_asked),
@@ -664,6 +672,10 @@ void AnnounceStrayTab(NNCoreTab *tab, BOOL active, int tries) {
 
 - (dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab {
   return [[NNWindowFullScreen ofWindow:_coreWindow create:NO] beginFullScreenReturn:tab];
+}
+
+- (void)pageCoversFullScreenReturn:(NNCoreTab *)tab {
+  [[NNWindowFullScreen ofWindow:_coreWindow create:NO] pageCoversFullScreenReturn:tab];
 }
 
 - (BOOL)needsFullScreenRestore:(NNCoreTab *)tab {
