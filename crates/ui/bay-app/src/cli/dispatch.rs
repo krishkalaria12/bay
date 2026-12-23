@@ -189,10 +189,22 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         .and_then(Value::as_bool)
         .unwrap_or(false)
         && matches!(ctx.method.as_str(), "workspace.get" | "tabs.list");
-    let facts = if ctx.method == "workspace.get" || ctx.method.starts_with("tabs.") {
-        collect_runtime_facts(&shell, cx)
-    } else {
-        HashMap::new()
+    // Only list operations serialize existing tabs other than the requested one.
+    let facts = match ctx.method.as_str() {
+        "workspace.get" | "tabs.list" => collect_runtime_facts(&shell, cx),
+        method if method.starts_with("tabs.") => {
+            let sh = shell.read(cx);
+            str_opt(&ctx.params, "tabId")
+                .filter(|id| {
+                    sh.store
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|tab| is_public_tab(&sh.store, tab))
+                })
+                .map(|id| HashMap::from([(id.to_owned(), tab_facts(sh, id))]))
+                .unwrap_or_default()
+        }
+        _ => HashMap::new(),
     };
     let mutates = ctx.mutates;
     let res = shell.update(cx, |shell, cx| {
@@ -229,24 +241,25 @@ fn collect_runtime_facts(shell: &Entity<Shell>, cx: &App) -> HashMap<String, Tab
         if !is_public_tab(&sh.store, tab) {
             continue;
         }
-        let pf = sh.page_facts(id);
-        out.insert(
-            id.clone(),
-            TabRuntimeFacts {
-                chrome_tab: pf.chrome_tab,
-                browser_id: pf.browser_id,
-                asleep: sh.is_asleep(id),
-                crashed: pf.crashed,
-                unresponsive: pf.unresponsive,
-                fullscreen: pf.fullscreen,
-                blocked_count: pf.blocked_count,
-                target_id: None,
-                page_generation: None,
-                renderer_pid: None,
-            },
-        );
+        out.insert(id.clone(), tab_facts(sh, id));
     }
     out
+}
+
+fn tab_facts(sh: &Shell, id: &str) -> TabRuntimeFacts {
+    let pf = sh.page_facts(id);
+    TabRuntimeFacts {
+        chrome_tab: pf.chrome_tab,
+        browser_id: pf.browser_id,
+        asleep: sh.is_asleep(id),
+        crashed: pf.crashed,
+        unresponsive: pf.unresponsive,
+        fullscreen: pf.fullscreen,
+        blocked_count: pf.blocked_count,
+        target_id: None,
+        page_generation: None,
+        renderer_pid: None,
+    }
 }
 
 fn collect_usage_snapshot() -> Option<UsageSnapshot> {
