@@ -856,7 +856,6 @@ version = "0.1.0"
 dependencies = [
  "bay-host",
  "bay-library",
- "bay-media",
  "bay-platform",
  "bay-runtime",
  "bay-state",

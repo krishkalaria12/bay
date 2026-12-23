@@ -9,7 +9,6 @@
 mod badges;
 mod cast;
 mod kit;
-pub use kit::prompt_button;
 mod marquee;
 mod players;
 mod popover;

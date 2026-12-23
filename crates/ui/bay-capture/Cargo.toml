@@ -19,7 +19,6 @@ bay-state.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
 bay-library.workspace = true
-bay-media.workspace = true
 image = { version = "0.25", default-features = false }
 gpui.workspace = true
 serde_json.workspace = true

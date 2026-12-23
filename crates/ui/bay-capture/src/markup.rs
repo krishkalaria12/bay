@@ -16,6 +16,7 @@ use bay_runtime::capture::markup::{
 use bay_runtime::capture::session::CapturedImage;
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::{Button, ButtonKind};
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
@@ -433,6 +434,7 @@ impl Editor {
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let r = &theme.roles(bay_theme::design::Ground::Panel);
         let divider = || {
             div().w(px(0.5)).h(px(20.)).mx(px(6.)).bg(if theme.dark {
                 gpui::hsla(0., 0., 1., 0.16)
@@ -580,23 +582,25 @@ impl Editor {
                 div()
                     .flex()
                     .gap(px(8.))
+                    .child(self.controls.track(
+                        "markup-cancel",
+                        div().id("markup-cancel-frame").child(
+                            Button::new("markup-cancel", "Cancel", r).on_click(cx.listener(
+                                |this, _, _, cx| super::set_markup(&this.tab_id, false, cx),
+                            )),
+                        ),
+                    ))
                     .child(
-                        self.controls
-                            .track(
-                                "markup-cancel",
-                                bay_media::prompt_button("markup-cancel", "Cancel", false, theme),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                super::set_markup(&this.tab_id, false, cx)
-                            })),
-                    )
-                    .child(
-                        self.controls
-                            .track(
-                                "markup-done",
-                                bay_media::prompt_button("markup-done", "Done", true, theme),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
+                        self.controls.track(
+                            "markup-done",
+                            div().id("markup-done-frame").child(
+                                Button::new("markup-done", "Done", r)
+                                    .kind(ButtonKind::Main)
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.done(window, cx)),
+                                    ),
+                            ),
+                        ),
                     ),
             )
     }
