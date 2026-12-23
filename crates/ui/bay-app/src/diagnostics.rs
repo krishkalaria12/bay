@@ -224,11 +224,11 @@ pub fn page_event(
         PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
         PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
         PageEvent::FullscreenReturn { restored, live } => {
-            hit(if *restored {
-                "fullscreen_restored"
+            if *restored {
+                hit("fullscreen_restored");
             } else {
-                "fullscreen_restore_failed"
-            });
+                hit("fullscreen_restore_failed");
+            }
             if *live {
                 hit("fullscreen_returned_live");
             }
