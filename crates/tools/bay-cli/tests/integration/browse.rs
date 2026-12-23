@@ -637,6 +637,27 @@ async fn a_change_report_reads_the_page_again_when_it_changed_meanwhile() {
     assert_eq!(reads.count(), 2);
 }
 
+#[tokio::test]
+async fn a_batch_waits_for_its_form_steps_only_at_the_end() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("form-batch", ws_url).await;
+    let check = json!({ "cmd": "check", "params": { "selector": "#terms" } });
+    let title = json!({ "cmd": "get", "params": { "what": "title" } });
+    let asked = async |steps: Value| {
+        // The page says it hasn't changed, however often it is asked.
+        *browser.page_changes.lock().await = std::iter::repeat_n(json!(0), 500).collect();
+        daemon
+            .send("batch", json!({ "steps": steps }))
+            .await
+            .unwrap();
+        500 - browser.page_changes.lock().await.len()
+    };
+
+    assert_eq!(asked(json!([check, title])).await, 1);
+    assert!(asked(json!([title, check])).await > 1);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_new_session_starts_on_the_tab_in_front() {

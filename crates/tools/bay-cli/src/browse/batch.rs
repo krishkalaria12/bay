@@ -119,7 +119,9 @@ pub async fn execute_batch(
                     }
                 }
             }
-            let starts_work = steps[i..j].iter().any(|step| step["cmd"] != "fill");
+            // Steps that follow see what these started; only the last ones have to wait for it.
+            let starts_work =
+                j == steps.len() && steps[i..j].iter().any(|step| step["cmd"] != "fill");
             let report =
                 build_change_report(cdp, state, &tid, &pre, starts_work, &[], data_dir).await;
             if let Some(last) = results.last_mut()
