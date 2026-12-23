@@ -2,12 +2,13 @@
 //! opens (actions.ts libraryFitsSidebar) and how wide its sidebar is (sidebarState.ts libraryWidth).
 
 use bay_state::Browser;
-use bay_state::model::{Download, Tab, TabSnapshot};
+use bay_state::model::{Download, Tab, TabSnapshot, internal_page_of};
 use bay_state::store::is_incognito_space;
 use chrono::{Datelike, Local, TimeZone, Timelike};
 
 use super::doc::{Easel, LibraryData, LibraryMedia};
 use crate::history_page::{host_label, matches_query};
+use crate::site::address::own_page;
 
 /// The Library button combines active transfers by byte count, including paused ones.
 pub struct DownloadProgress {
@@ -280,10 +281,18 @@ pub fn public_space_ids(b: &Browser) -> Vec<String> {
         .collect()
 }
 
-/// A tab's name in its row (sidebar/actions.ts tabTitle).
+/// A tab's name in its row (sidebar/actions.ts tabTitle). One of the app's own pages goes by its name; an Easel has a
+/// title of its own.
 pub fn tab_title(t: &Tab) -> String {
-    [t.custom_title.as_deref(), Some(t.title.as_str())]
-        .into_iter()
+    let own = own_page(&t.url).map(|page| page.name);
+    let titled = internal_page_of(&t.url) == Some("easel");
+    let names = if titled {
+        [Some(t.title.as_str()), own]
+    } else {
+        [own, Some(t.title.as_str())]
+    };
+    std::iter::once(t.custom_title.as_deref())
+        .chain(names)
         .flatten()
         .find(|n| !n.is_empty())
         .map_or_else(|| t.label(), str::to_owned)
@@ -587,6 +596,25 @@ pub fn date_time_label(ms: f64) -> String {
 mod tests {
     use super::*;
     use crate::library::doc::LibraryData;
+
+    #[test]
+    fn own_pages_go_by_their_names() {
+        let named = |url: &str, title: &str, custom: Option<&str>| {
+            let tab: Tab = serde_json::from_value(serde_json::json!({
+                "id": "t", "url": url, "title": title, "customTitle": custom,
+                "createdAt": 0, "lastActiveAt": 0, "spaceId": "s", "windowId": "w"
+            }))
+            .unwrap();
+            tab_title(&tab)
+        };
+        assert_eq!(named("bay://history?q=cats", "", None), "History");
+        assert_eq!(named("bay://bookmarks", "Old page", None), "Bookmarks");
+        assert_eq!(named("bay://library?q=downloads", "", None), "Downloads");
+        assert_eq!(named("bay://history", "", Some("Mine")), "Mine");
+        assert_eq!(named("bay://easel/1", "Plans", None), "Plans");
+        assert_eq!(named("bay://easel/1", "", None), "Easel");
+        assert_eq!(named("https://a.com/", "A", None), "A");
+    }
 
     #[test]
     fn progress_includes_paused_transfers_but_not_finished_ones() {
