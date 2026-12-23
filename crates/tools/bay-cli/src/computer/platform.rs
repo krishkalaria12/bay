@@ -2,6 +2,7 @@
 //! `bay computer` across macOS, Linux (`desktop` vs headless `agent-display`), and Windows (UIA).
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 use serde_json::{Value, json};

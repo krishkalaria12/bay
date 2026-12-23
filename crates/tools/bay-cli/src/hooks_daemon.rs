@@ -23,6 +23,7 @@ use crate::endpoint::data_root;
 use crate::output::{complain, fail, say};
 use crate::signals::interrupted;
 use crate::urlmatch::{matches as url_matches, parse as parse_match, split as split_url};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::util::home_dir;
 
 pub const HOOKS_FILE: &str = "hooks.json";

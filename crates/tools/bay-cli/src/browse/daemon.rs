@@ -1198,6 +1198,7 @@ fn acquire_exclusive_lock(path: &PathBuf) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .share_mode(0)

@@ -333,6 +333,7 @@ pub(super) fn recv_with_timeout(
 
 /// Checks whether an executable path belongs to Bay's own bundled `bay` CLI binary or current
 /// test binary (under `cfg(test)`).
+#[cfg(unix)]
 fn is_bundled_bay_cli(executable: Option<&Path>) -> bool {
     let Some(exe) = executable else {
         return false;
@@ -700,7 +701,7 @@ mod unix_impl {
 #[cfg(not(unix))]
 mod tcp_impl {
     use super::*;
-    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::net::{TcpListener, TcpStream};
 
     pub(super) fn start(
         descriptor_path: PathBuf,
@@ -799,7 +800,7 @@ mod tcp_impl {
     #[allow(clippy::too_many_arguments)]
     fn serve_authenticated_tcp(
         conn_id: u64,
-        mut stream: TcpStream,
+        stream: TcpStream,
         expected_token: &str,
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,

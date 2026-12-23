@@ -3,12 +3,15 @@
 //! Walks ancestor processes once to identify known coding agents or the outermost `.app` bundle
 //! hosting the terminal/editor. Attribution is strictly display-only.
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_ANCESTOR_HOPS: usize = 16;
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const KNOWN_AGENTS: &[(&str, &str)] = &[
     ("claude-code", "Claude Code"),
     ("claude", "Claude Code"),
@@ -28,6 +31,7 @@ const KNOWN_AGENTS: &[(&str, &str)] = &[
     ("cline", "Cline"),
 ];
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const SCRIPT_INTERPRETERS: &[&str] =
     &["node", "nodejs", "bun", "deno", "python", "python3", "ruby"];
 
@@ -57,6 +61,7 @@ pub fn detect_caller() -> CallerPayload {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn match_agent(exe: &str, argv: &[String]) -> Option<&'static str> {
     if let Some(stem) = file_stem_lower(exe)
         && let Some(label) = lookup_agent(&stem)
@@ -97,6 +102,7 @@ fn match_agent(exe: &str, argv: &[String]) -> Option<&'static str> {
     None
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn lookup_agent(stem: &str) -> Option<&'static str> {
     KNOWN_AGENTS
         .iter()
@@ -104,6 +110,7 @@ fn lookup_agent(stem: &str) -> Option<&'static str> {
         .map(|(_, label)| *label)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn file_stem_lower(path: &str) -> Option<String> {
     let name = Path::new(path).file_name()?.to_str()?;
     let stem = name
