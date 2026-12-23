@@ -36,6 +36,7 @@ pub(super) fn details(flow: &mut ImportFlow, command: &Value) {
             cards: count("cards"),
             extensions: count("extensions"),
             extension_settings: count("extensionSettings"),
+            ..Counts::default()
         };
     }
     if let Some(failures) = command["failures"].as_array() {

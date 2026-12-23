@@ -126,13 +126,48 @@ fn gradient(theme: &Value, depth: u32) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The most panes a split keeps in Bay. The rest open beside it.
+const SPLIT_PANES: usize = 3;
+
+/// A Split View its tabs are in: its id, and whether they sit side by side ("horizontal") or stacked ("vertical").
+#[derive(Clone)]
+struct Split {
+    id: String,
+    orientation: &'static str,
+}
+
+impl Split {
+    fn of(id: &str, item: &Value) -> Option<Self> {
+        let split = item.get("data")?.get("splitView")?;
+        let layout = ["layoutOrientation", "layout"]
+            .iter()
+            .find_map(|key| split.get(key).and_then(Value::as_str));
+        Some(Self {
+            id: id.to_owned(),
+            orientation: if layout == Some("vertical") {
+                "vertical"
+            } else {
+                "horizontal"
+            },
+        })
+    }
+
+    /// Marks a tab as one of its panes: neighbours with one id are one split.
+    fn mark(split: Option<&Self>, node: &mut Map<String, Value>) {
+        if let Some(split) = split {
+            node.insert("splitId".into(), json!(split.id));
+            node.insert("splitOrientation".into(), json!(split.orientation));
+        }
+    }
+}
+
 struct Walker<'a> {
     items: BTreeMap<String, &'a Value>,
 }
 
 /// One step of walking pinned rows: visit an item at a folder depth, or close a folder over what was added since.
 enum Task {
-    Visit(String, u32),
+    Visit(String, u32, Option<Split>),
     Finish(String, usize),
 }
 
@@ -150,8 +185,9 @@ impl Walker<'_> {
     }
 
     /// Pinned rows as bookmarks, keeping five folder levels: deeper folders give their tabs to the fifth. An explicit
-    /// stack, and each item once, keep deep or cyclic source data from losing tabs or repeating folders.
-    fn tree(&self, container: &str, seen: &mut BTreeSet<String>) -> Vec<Value> {
+    /// stack, and each item once, keep deep or cyclic source data from losing tabs or repeating folders. `merged` counts
+    /// the folders past the fifth level.
+    fn tree(&self, container: &str, seen: &mut BTreeSet<String>, merged: &mut usize) -> Vec<Value> {
         let mut out: Vec<Value> = Vec::new();
         let Some(root) = self.items.get(container) else {
             return out;
@@ -162,7 +198,7 @@ impl Walker<'_> {
         let mut pending: Vec<Task> = Self::children(root)
             .into_iter()
             .rev()
-            .map(|id| Task::Visit(id, 0))
+            .map(|id| Task::Visit(id, 0, None))
             .collect();
         while let Some(task) = pending.pop() {
             match task {
@@ -170,10 +206,11 @@ impl Walker<'_> {
                     let children: Vec<Value> = out.drain(start..).collect();
                     out.push(json!({"type": "folder", "title": title, "children": children}));
                 }
-                Task::Visit(id, depth) => {
+                Task::Visit(id, depth, split) => {
                     let Some(item) = self.items.get(&id).copied() else {
                         continue;
                     };
+                    let split = Split::of(&id, item).or(split);
                     if !seen.insert(id) {
                         continue;
                     }
@@ -191,12 +228,17 @@ impl Walker<'_> {
                         if link.contains_key("customTitle") {
                             bookmark.insert("pageTitle".into(), link["title"].clone());
                         }
+                        if let Some(at) = link.get("lastActive") {
+                            bookmark.insert("lastActive".into(), at.clone());
+                        }
+                        Split::mark(split.as_ref(), &mut bookmark);
                         out.push(Value::Object(bookmark));
                     } else if data.is_some_and(|data| {
                         data.get("list").is_some() || data.get("splitView").is_some()
                     }) {
-                        let folder =
-                            data.is_some_and(|data| data.get("list").is_some()) && depth < 5;
+                        let list = data.is_some_and(|data| data.get("list").is_some());
+                        let folder = list && depth < 5;
+                        *merged += usize::from(list && !folder);
                         if folder {
                             let title = string(item, "title")
                                 .filter(|title| !title.is_empty())
@@ -204,7 +246,11 @@ impl Walker<'_> {
                             pending.push(Task::Finish(title, out.len()));
                         }
                         for child in Self::children(item).into_iter().rev() {
-                            pending.push(Task::Visit(child, depth + u32::from(folder)));
+                            pending.push(Task::Visit(
+                                child,
+                                depth + u32::from(folder),
+                                split.clone(),
+                            ));
                         }
                     }
                 }
@@ -222,21 +268,82 @@ impl Walker<'_> {
         if !seen.insert(container.to_owned()) {
             return out;
         }
-        let mut pending: Vec<String> = Self::children(root).into_iter().rev().collect();
-        while let Some(id) = pending.pop() {
+        let mut pending: Vec<(String, Option<Split>)> = Self::children(root)
+            .into_iter()
+            .rev()
+            .map(|id| (id, None))
+            .collect();
+        while let Some((id, split)) = pending.pop() {
             let Some(item) = self.items.get(&id).copied() else {
                 continue;
             };
+            let split = Split::of(&id, item).or(split);
             if !seen.insert(id) {
                 continue;
             }
             match tab(item, pinned) {
-                Some(link) => out.push(Value::Object(link)),
-                None => pending.extend(Self::children(item).into_iter().rev()),
+                Some(mut link) => {
+                    Split::mark(split.as_ref(), &mut link);
+                    out.push(Value::Object(link));
+                }
+                None => pending.extend(
+                    Self::children(item)
+                        .into_iter()
+                        .rev()
+                        .map(|id| (id, split.clone())),
+                ),
             }
         }
         out
     }
+}
+
+/// What Bay's sidebar can't hold of these spaces, for the import's summary.
+pub(crate) fn changed_on_the_way(spaces: &[Value]) -> Option<String> {
+    fn panes<'a>(nodes: &'a [Value], count: &mut BTreeMap<&'a str, usize>) {
+        for node in nodes {
+            if let Some(id) = node.get("splitId").and_then(Value::as_str) {
+                *count.entry(id).or_default() += 1;
+            }
+            if let Some(children) = node.get("children").and_then(Value::as_array) {
+                panes(children, count);
+            }
+        }
+    }
+    let mut count = BTreeMap::new();
+    let mut merged = 0;
+    for space in spaces {
+        merged += space
+            .get("mergedFolders")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        for part in ["pinned", "tabs"] {
+            if let Some(nodes) = space.get(part).and_then(Value::as_array) {
+                panes(nodes, &mut count);
+            }
+        }
+    }
+    let wide = count.values().filter(|panes| **panes > SPLIT_PANES).count();
+    let mut said = Vec::new();
+    match merged {
+        0 => {}
+        1 => said.push(
+            "1 folder was more than five levels deep, so its tabs are in the folder above".into(),
+        ),
+        n => said.push(format!(
+            "{n} folders were more than five levels deep, so their tabs are in the folder above"
+        )),
+    }
+    match wide {
+        0 => {}
+        1 => {
+            said.push("1 Split View had more than three tabs, so the others are next to it".into())
+        }
+        n => said.push(format!(
+            "{n} Split Views had more than three tabs, so the others are next to them"
+        )),
+    }
+    (!said.is_empty()).then(|| said.join(". "))
 }
 
 /// Arc's sidebar file, as macOS read it: a missing sidebar is an error, cycles and folders past the fifth level fold in,
@@ -312,9 +419,10 @@ pub fn arc_sidebar_from_json(text: &str) -> Result<Value> {
             untitled += 1;
             title = format!("Space {untitled}");
         }
+        let mut merged = 0;
         let pinned = roots
             .get("pinned")
-            .map(|root| walker.tree(root, &mut seen))
+            .map(|root| walker.tree(root, &mut seen, &mut merged))
             .unwrap_or_default();
         let tabs = roots
             .get("unpinned")
@@ -326,6 +434,9 @@ pub fn arc_sidebar_from_json(text: &str) -> Result<Value> {
         out.insert("profileId".into(), json!(profile));
         out.insert("pinned".into(), Value::Array(pinned));
         out.insert("tabs".into(), Value::Array(tabs));
+        if merged > 0 {
+            out.insert("mergedFolders".into(), json!(merged));
+        }
         let info = space.get("customInfo").cloned().unwrap_or(Value::Null);
         let icon = info.get("iconType").cloned().unwrap_or(Value::Null);
         let text_emoji = |key: &str| {

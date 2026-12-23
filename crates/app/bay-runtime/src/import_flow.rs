@@ -198,6 +198,8 @@ pub struct Counts {
     pub cards: usize,
     pub extensions: usize,
     pub extension_settings: usize,
+    /// Split Views kept. Their tabs are among `tabs`, so the summary leaves them out.
+    pub splits: usize,
 }
 
 impl Counts {
@@ -211,6 +213,7 @@ impl Counts {
         self.cards += other.cards;
         self.extensions += other.extensions;
         self.extension_settings += other.extension_settings;
+        self.splits += other.splits;
     }
 
     /// A phrase for each kind with any: "3 bookmarks", "1 address" (importedSummary).
@@ -775,7 +778,12 @@ pub fn warning_notes(result: &Value) -> Vec<String> {
             matches!(
                 w["code"].as_str(),
                 Some(
-                    "undecryptable" | "skipped" | "locked" | "passwordExportRequired" | "appBound"
+                    "undecryptable"
+                        | "skipped"
+                        | "locked"
+                        | "passwordExportRequired"
+                        | "appBound"
+                        | "changed"
                 )
             ) && (w["kind"].is_null() || !listed("failed").any(|k| *k == w["kind"]))
         })

@@ -155,6 +155,93 @@ fn later_profiles_get_spaces_of_their_own() {
     assert_eq!(b.spaces[&made].icon.as_deref(), Some("💼"));
 }
 
+fn tab_at<'a>(b: &'a Browser, url: &str) -> &'a bay_state::model::Tab {
+    b.tabs.values().find(|t| t.url == url).unwrap()
+}
+
+#[test]
+fn imported_tabs_keep_the_order_they_were_used_in_and_their_icons() {
+    let mut b = store();
+    let s = space(&b);
+    let now = b.now();
+    let day = 24. * 3_600_000.;
+    let space = json!({
+        "pinned": [{"type": "url", "title": "P", "url": "https://p.example/", "lastActive": now - 2. * day}],
+        "tabs": [
+            {"url": "https://old.example/", "lastActive": now - 400. * day, "favicon": "data:image/png;base64,aA=="},
+            {"url": "https://newest.example/", "lastActive": now - 60_000.},
+            {"url": "https://middle.example/", "lastActive": now - 3. * day},
+        ],
+    });
+    import_arc_space(&mut b, &s, &space);
+    let at = |url: &str| tab_at(&b, url).last_active_at.0;
+    assert!(at("https://newest.example/") > at("https://p.example/"));
+    assert!(at("https://p.example/") > at("https://middle.example/"));
+    assert!(at("https://middle.example/") > at("https://old.example/"));
+    assert!(at("https://old.example/") > now - 11. * 60_000.);
+    assert_eq!(
+        tab_at(&b, "https://old.example/").favicon.as_deref(),
+        Some("data:image/png;base64,aA==")
+    );
+    let open = b.tabs.len();
+    b.clean_up_inactive_tabs();
+    assert_eq!(b.tabs.len(), open, "none is put away for its age");
+}
+
+#[test]
+fn arcs_split_views_come_as_splits() {
+    let mut b = store();
+    let s = space(&b);
+    let pane = |url: &str, split: &str, way: &str| json!({"type": "url", "url": url, "title": url, "splitId": split, "splitOrientation": way});
+    let space = json!({
+        "pinned": [
+            {"type": "folder", "title": "Basics", "children": [
+                {"type": "url", "title": "Before", "url": "https://before.example/"},
+                pane("https://l.example/", "one", "vertical"),
+                pane("https://r.example/", "one", "vertical"),
+            ]},
+        ],
+        "tabs": [
+            pane("https://1.example/", "two", "horizontal"),
+            pane("https://2.example/", "two", "horizontal"),
+            pane("https://3.example/", "two", "horizontal"),
+            pane("https://4.example/", "two", "horizontal"),
+            pane("https://alone.example/", "three", "horizontal"),
+        ],
+    });
+    assert_eq!(import_arc_space(&mut b, &s, &space), 8);
+    let splits: Vec<(Vec<&str>, &str)> = b
+        .splits
+        .values()
+        .map(|split| {
+            let urls = split.tab_ids.iter().map(|id| b.tabs[id].url.as_str());
+            (urls.collect(), split.orientation.as_str())
+        })
+        .collect();
+    assert_eq!(
+        splits,
+        [
+            (vec!["https://l.example/", "https://r.example/"], "vertical"),
+            (
+                vec![
+                    "https://1.example/",
+                    "https://2.example/",
+                    "https://3.example/"
+                ],
+                "horizontal"
+            ),
+        ]
+    );
+    let folder = b.pinned_folders.values().next().unwrap().id.clone();
+    for url in [
+        "https://before.example/",
+        "https://l.example/",
+        "https://r.example/",
+    ] {
+        assert_eq!(tab_at(&b, url).folder_id.as_deref(), Some(folder.as_str()));
+    }
+}
+
 #[test]
 fn dias_pages_come_once() {
     let mut b = store();

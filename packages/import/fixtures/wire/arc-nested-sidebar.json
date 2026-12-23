@@ -31,11 +31,15 @@
                   "type": "folder"
                 },
                 {
+                  "splitId": "split",
+                  "splitOrientation": "horizontal",
                   "title": "Left page",
                   "type": "url",
                   "url": "https://left.example/"
                 },
                 {
+                  "splitId": "split",
+                  "splitOrientation": "horizontal",
                   "title": "Right page",
                   "type": "url",
                   "url": "https://right.example/"

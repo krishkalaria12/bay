@@ -57,7 +57,6 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         if source.family == "firefox" && kinds.contains("passwords") {
             service("import.unlock", json!({"browser": source.id, "job": job})).await;
         }
-        let mut index = 0;
         let mut used = Vec::new();
         for (id, name) in profiles {
             if !active(&this, cx, &job, &cancel) { break }
@@ -67,7 +66,7 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 let _ = this.update(cx, |f, _| { for kind in &kinds { failure(f, kind, &name); } });
                 continue;
             }
-            let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut index, &mut used).await;
+            let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut used).await;
             let mut token = result["vaultToken"].as_str().map(str::to_owned);
             let mut landed = Vec::new();
             for (space, data) in destinations {
@@ -110,8 +109,10 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 }
                 if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, cx| f.host.edit(cx, |store| {
+                    let splits = store.splits.len();
                     f.counts.tabs += import_apply::apply_tabs(store, &space, &result);
                     if let Some(data) = data { f.counts.tabs += import_apply::apply_space(store, &space, &data); }
+                    f.counts.splits += store.splits.len().saturating_sub(splits);
                 }));
                 landed.push(space);
             }
@@ -222,7 +223,6 @@ async fn destinations(
     run: (&str, &AtomicBool),
     result: &Value,
     name: &str,
-    index: &mut usize,
     used: &mut Vec<String>,
 ) -> Vec<(String, Option<Value>)> {
     let (job, cancel) = run;
@@ -241,7 +241,7 @@ async fn destinations(
             .filter(|s| !s.is_empty())
             .unwrap_or(name);
         let target = this.update(cx, |f, _| f.target.clone()).unwrap_or_default();
-        let clash = if *index == 0 {
+        let clash = if used.is_empty() {
             Some(target)
         } else {
             this.update(cx, |f, cx| {
@@ -250,8 +250,8 @@ async fn destinations(
             .ok()
             .flatten()
         };
-        let mut reuse = *index == 0;
-        if *index > 0 && clash.is_some() {
+        let mut reuse = used.is_empty();
+        if !used.is_empty() && clash.is_some() {
             let (tx, rx) = futures::channel::oneshot::channel();
             let _ = this.update(cx, |f, cx| {
                 f.host.confirm(
@@ -282,7 +282,6 @@ async fn destinations(
             })
             .unwrap_or_default()
         };
-        *index += 1;
         used.push(dest.clone());
         out.push((dest, data));
     }
@@ -553,7 +552,6 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
     begin(flow, &kinds, cx);
     let (job, cancel) = (flow.job.clone(), flow.cancel.clone());
     cx.spawn(async move |this, cx| {
-        let mut index = 0;
         let mut used = Vec::new();
         for profile in profiles {
             if !active(&this, cx, &job, &cancel) {
@@ -566,7 +564,6 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                 (&job, &cancel),
                 &result,
                 &profile.name,
-                &mut index,
                 &mut used,
             )
             .await;

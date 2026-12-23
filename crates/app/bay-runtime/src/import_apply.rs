@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use bay_state::Browser;
+use bay_state::number::JsNumber;
 use bay_state::store::{BookmarkDraft, HistoryRow, NewTab};
 use serde_json::{Value, json};
 
@@ -158,16 +159,23 @@ pub fn import_history(b: &mut Browser, space_id: &str, entries: &[Value]) -> usi
 }
 
 /// A tab to open: its address, title, whether it's pinned, and the name the browser gave it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabDraft {
     pub url: String,
     pub title: String,
     pub pinned: bool,
     pub custom_title: Option<String>,
+    /// Its icon, shown until its page loads.
+    pub favicon: Option<String>,
+    /// When it was last used there (ms since 1970).
+    pub last_active: Option<f64>,
+    /// The Split View it's a pane of: neighbours with one id are one split.
+    pub split: Option<(String, String)>,
 }
 
 impl TabDraft {
     fn of(tab: &Value) -> Self {
+        let known = |key: &str| Some(text(tab, key).to_owned()).filter(|text| !text.is_empty());
         Self {
             url: text(tab, "url").to_owned(),
             title: text(tab, "title").to_owned(),
@@ -176,6 +184,9 @@ impl TabDraft {
                 .get("customTitle")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            favicon: known("favicon"),
+            last_active: whole_time(tab.get("lastActive")),
+            split: known("splitId").zip(known("splitOrientation")),
         }
     }
 
@@ -211,10 +222,37 @@ fn window_for(b: &mut Browser, space_id: &str) -> String {
     })
 }
 
+/// Imported tabs keep the order they were last used in, over the few minutes before `now`: their own times would have
+/// the next clean-up put most of them away.
+fn used_at(now: f64, last_active: f64) -> f64 {
+    const SPAN_MS: f64 = 10. * 60_000.;
+    const YEAR_MS: f64 = 365. * 24. * 3_600_000.;
+    let age = (now - last_active).max(0.);
+    now - SPAN_MS * age / (age + YEAR_MS)
+}
+
+/// The splits among the tabs just opened, each of its first three panes; the others stay beside it.
+fn join_splits(b: &mut Browser, tabs: &[TabDraft], ids: &[Option<String>]) {
+    let panes: Vec<(&(String, String), &String)> = tabs
+        .iter()
+        .zip(ids)
+        .filter_map(|(tab, id)| tab.split.as_ref().zip(id.as_ref()))
+        .collect();
+    for split in panes.chunk_by(|a, b| a.0.0 == b.0.0) {
+        let members: Vec<String> = split
+            .iter()
+            .take(bay_state::store::MAX_SPLIT_PANES)
+            .map(|(_, id)| (*id).clone())
+            .collect();
+        b.create_split(&members, &split[0].0.1);
+    }
+}
+
 /// Opens the tabs in the space behind what the window shows, unpinned ones one after another, none loading until it's
 /// shown; their ids, in order.
 fn open_tabs(b: &mut Browser, space_id: &str, tabs: &[TabDraft]) -> Vec<Option<String>> {
     let window_id = window_for(b, space_id);
+    let now = b.now();
     let mut last: Option<String> = None;
     tabs.iter()
         .map(|t| {
@@ -228,7 +266,8 @@ fn open_tabs(b: &mut Browser, space_id: &str, tabs: &[TabDraft]) -> Vec<Option<S
                 })
                 .map(|at| at + 1);
             let snapshot = serde_json::from_value(json!({
-                "url": t.url, "title": t.title, "pinned": t.pinned, "customTitle": t.custom_title, "spaceId": space_id,
+                "url": t.url, "title": t.title, "pinned": t.pinned, "customTitle": t.custom_title, "favicon": t.favicon,
+                "spaceId": space_id,
             }))
             .ok();
             let id = b.new_tab(
@@ -245,6 +284,9 @@ fn open_tabs(b: &mut Browser, space_id: &str, tabs: &[TabDraft]) -> Vec<Option<S
             );
             if let Some(tab) = id.as_ref().and_then(|id| b.tabs.get_mut(id)) {
                 tab.navigation = None;
+                if let Some(at) = t.last_active {
+                    tab.last_active_at = JsNumber(used_at(now, at));
+                }
             }
             if !t.pinned && id.is_some() {
                 last.clone_from(&id);
@@ -277,6 +319,7 @@ pub fn import_tabs(
     {
         b.create_group(&unpinned, Some(name), None, None);
     }
+    join_splits(b, &fresh, &ids);
     fresh.len()
 }
 
@@ -305,6 +348,7 @@ pub fn plan_arc_space(pinned: &[Value]) -> (Vec<TabDraft>, Vec<PlannedFolder>) {
                 title: page_title.unwrap_or(text(node, "title")).to_owned(),
                 pinned: false,
                 custom_title: page_title.map(|_| text(node, "title").to_owned()),
+                ..TabDraft::of(node)
             };
             if tab.usable() {
                 tabs.push(tab);
@@ -384,6 +428,7 @@ pub fn import_arc_space(b: &mut Browser, space_id: &str, space: &Value) -> usize
             before.as_deref(),
         ));
     }
+    join_splits(b, &tabs, &ids);
     let open: Vec<TabDraft> = space
         .get("tabs")
         .and_then(Value::as_array)

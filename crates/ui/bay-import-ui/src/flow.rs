@@ -355,7 +355,11 @@ impl ImportFlow {
         let success = self.error.is_none() && self.failures.is_empty() && self.locked.is_empty();
         self.host.finished(
             self.sharing_period.take(),
-            bay_host::FeatureOutcome::Imported { kind, success },
+            bay_host::FeatureOutcome::Imported {
+                kind,
+                success,
+                splits: self.counts.splits,
+            },
         );
     }
 
