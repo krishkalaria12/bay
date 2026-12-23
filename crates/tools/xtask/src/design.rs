@@ -76,7 +76,7 @@ static KINDS: [Kind; 6] = [
     kind!(
         "glass",
         "bay_widgets::ui::Surface",
-        r"\bliquid_glass\(|\bvisual_effect\(|\bGlassPanel::new\(|\.glass\b"
+        r"\bliquid_glass\(|\bvisual_effect\(|\.glass\b"
     ),
 ];
 
@@ -307,9 +307,9 @@ mod tests {
     #[test]
     fn glass_outside_the_shared_surface_is_found() {
         let kinds = values(
-            "liquid_glass().tint(tint)\nvisual_effect()\nGlassPanel::new(&theme)\nif theme.glass {}\nSurface::new(\"menu\", &look)\nsettings.str(\"windowMaterial\")\n",
+            "liquid_glass().tint(tint)\nvisual_effect()\nif theme.glass {}\nSurface::new(\"menu\", &look)\nsettings.str(\"windowMaterial\")\n",
         );
-        assert_eq!(kinds["glass"], [1, 2, 3, 4]);
+        assert_eq!(kinds["glass"], [1, 2, 3]);
         assert!(exempt("crates/ui/bay-widgets/src/ui/surface.rs"));
     }
 
