@@ -13,7 +13,17 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
    web_view_ = widget_->SetClientContentsView(std::move(web_view));
    // Set the ColorProviderSource after attaching to the WebView otherwise
    // attaching overwrites it.
-@@ -341,7 +344,8 @@
+@@ -336,12 +339,18 @@
+ // The code about Browser's activation state is copied from
+ // BrowserView::PaintAsActiveChanged().
+ void WebUIBrowserWindow::PaintAsActiveChanged() {
++  // A compositor may activate a closing widget after its Browser has left the
++  // browser collection, which CHECKs that an activated one is still in it.
++  if (browser_->IsDeleteScheduled()) {
++    return;
++  }
+   if (widget_->ShouldPaintAsActive()) {
+     BrowserActiveStateManager::From(browser_)->DidBecomeActive();
    } else {
      BrowserActiveStateManager::From(browser_)->DidBecomeInactive();
    }
@@ -23,7 +33,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
      page->OnPaintAsActiveChanged(widget_->ShouldPaintAsActive());
    }
  }
-@@ -493,9 +497,12 @@
+@@ -493,9 +502,12 @@
  }
  
  float WebUIBrowserWindow::GetScaleFactor() const {
@@ -39,7 +49,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
  }
  
  ui::ColorProviderKey::ThemeInitializerSupplier*
-@@ -665,7 +672,8 @@
+@@ -665,7 +677,8 @@
    }
  
    // Notify the WebUI about the fullscreen mode.
@@ -49,7 +59,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
      page->OnFullscreenModeChanged(fullscreen, context);
    }
  
-@@ -776,7 +784,9 @@
+@@ -776,7 +789,9 @@
  
  void WebUIBrowserWindow::OnBookmarkBarStateChanged(
      BookmarkBar::AnimateChangeType change_type) {
@@ -60,7 +70,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
  }
  
  void WebUIBrowserWindow::UpdateLoadingAnimations(bool is_visible) {
-@@ -860,13 +870,15 @@
+@@ -860,13 +875,15 @@
  }
  
  void WebUIBrowserWindow::SetFocusToLocationBar(bool is_user_initiated) {
@@ -78,7 +88,7 @@ diff --git a/chrome/browser/ui/webui_browser/webui_browser_window.cc b/chrome/br
      page->SetReloadStopState(is_loading);
    }
  }
-@@ -1360,18 +1372,21 @@
+@@ -1360,18 +1377,21 @@
  }
  
  WebUIBrowserUI* WebUIBrowserWindow::GetWebUIBrowserUI() const {
