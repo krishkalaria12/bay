@@ -23,6 +23,7 @@ NN_ENGINE_CALL(nn_cookies_import);
 NN_ENGINE_CALL(nn_downloads_cancel);
 NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_pause);
+NN_ENGINE_CALL(nn_downloads_remove);
 NN_ENGINE_CALL(nn_downloads_resume);
 NN_ENGINE_CALL(nn_extensions_configure);
 NN_ENGINE_CALL(nn_extensions_import);
@@ -99,6 +100,7 @@ bool DispatchEngineCall(std::string_view name,
       {"nn_downloads_cancel", &nn_downloads_cancel},
       {"nn_downloads_list", &nn_downloads_list},
       {"nn_downloads_pause", &nn_downloads_pause},
+      {"nn_downloads_remove", &nn_downloads_remove},
       {"nn_downloads_resume", &nn_downloads_resume},
       {"nn_extensions_configure", &nn_extensions_configure},
       {"nn_extensions_import", &nn_extensions_import},
@@ -172,6 +174,7 @@ bool IsAppEngineCall(std::string_view name) {
       "nn_downloads_cancel",
       "nn_downloads_list",
       "nn_downloads_pause",
+      "nn_downloads_remove",
       "nn_downloads_resume",
       "nn_extensions_configure",
       "nn_extensions_import",
