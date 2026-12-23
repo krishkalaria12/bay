@@ -346,6 +346,76 @@ pub(crate) fn changed_on_the_way(spaces: &[Value]) -> Option<String> {
     (!said.is_empty()).then(|| said.join(". "))
 }
 
+/// Arc's rules for links from other apps (Air Traffic Control, `StorableLinkRouting.json` beside the sidebar), in
+/// order: `{rules: [{pattern, matchType, destination}], skipped}`. A destination is one of Bay's, a space's `spaceId`
+/// being Arc's own. Arc never documented the file, so a rule in any other shape is skipped and counted.
+pub fn arc_link_rules(file: &Path) -> Result<Value> {
+    arc_link_rules_from_json(&read_text(file)?)
+}
+
+pub fn arc_link_rules_from_json(text: &str) -> Result<Value> {
+    let document: Value = serde_json::from_str(text)
+        .map_err(|_| Failure::new("unreadable", "StorableLinkRouting.json is not Arc's rules"))?;
+    let mut rules = Vec::new();
+    let mut skipped = 0;
+    for rule in document
+        .get("rules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match link_rule(rule) {
+            Some(rule) => rules.push(rule),
+            None => skipped += 1,
+        }
+    }
+    Ok(json!({"rules": rules, "skipped": skipped}))
+}
+
+/// The one case of a Swift enum written as `{case: {…}}`.
+fn only_case(value: &Value) -> Option<(&str, &Value)> {
+    let object = value.as_object().filter(|object| object.len() == 1)?;
+    object
+        .iter()
+        .next()
+        .map(|(key, value)| (key.as_str(), value))
+}
+
+fn link_rule(rule: &Value) -> Option<Value> {
+    // A rule with a second condition (the app a link comes from) would match too much without it.
+    let [component] = rule.get("sourceComponents")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let ("urlMatch", matched) = only_case(component.get("componentType")?)? else {
+        return None;
+    };
+    let text = matched.get("_1")?.as_str()?.trim();
+    let how = matched.get("_0")?;
+    let (match_type, pattern) = match how.as_str().or_else(|| Some(only_case(how)?.0))? {
+        "contains" => ("contains", text.to_owned()),
+        "isEqualTo" | "equals" | "exact" if text.contains("://") => ("equals", text.to_owned()),
+        "isEqualTo" | "equals" | "exact" => ("equals", format!("https://{text}")),
+        _ => return None,
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let (kind, target) = only_case(rule.get("destination")?)?;
+    let destination = match kind {
+        "littleArc" => json!({"kind": "littleBay"}),
+        "space" => match only_case(target.get("_0")?)? {
+            ("mostRecent", _) => json!({"kind": "mostRecentSpace"}),
+            // `{"specific": {"_0": id}}`, or the id under another name.
+            (_, space) => {
+                let id = space.as_str().or_else(|| space.get("_0")?.as_str())?;
+                json!({"kind": "space", "spaceId": id})
+            }
+        },
+        _ => return None,
+    };
+    Some(json!({"pattern": pattern, "matchType": match_type, "destination": destination}))
+}
+
 /// Arc's sidebar file, as macOS read it: a missing sidebar is an error, cycles and folders past the fifth level fold in,
 /// and a profile's favourites from several containers add up.
 pub fn arc_sidebar(file: &Path) -> Result<Value> {

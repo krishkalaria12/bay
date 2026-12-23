@@ -646,11 +646,12 @@
     },
     "browser_import": {
       "group": "Usage",
-      "line": "Source browser category, whether an import succeeded and how many split views it kept.",
+      "line": "Source browser category, whether an import succeeded and how many split views and link rules it kept.",
       "fields": {
         "kind": ["chrome", "chromium", "arc", "edge", "brave", "firefox", "safari", "vivaldi", "other"],
         "success": "boolean",
-        "splits": "number"
+        "splits": "number",
+        "link_rules": "number"
       }
     }
   }

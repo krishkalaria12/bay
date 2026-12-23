@@ -19,7 +19,7 @@ mod secrets;
 mod sessions;
 mod snapshot;
 
-pub use arc::{arc_sidebar, arc_sidebar_from_json};
+pub use arc::{arc_link_rules, arc_link_rules_from_json, arc_sidebar, arc_sidebar_from_json};
 pub use discovery::{DiscoveryOptions, available, profiles};
 pub use failure::Failure;
 pub use firefox_logins::{firefox_logins, firefox_logins_from_json, firefox_master_key};

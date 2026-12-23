@@ -829,6 +829,7 @@ pub fn read(
                     if !sidebar.exists() {
                         return Err(Failure::new("notFound", "No Arc sidebar data"));
                     }
+                    let routing = sidebar.with_file_name("StorableLinkRouting.json");
                     let sidebar = crate::arc_sidebar(&sidebar)?;
                     if kind == "favorites" {
                         result["favorites"] = sidebar["favorites"]
@@ -856,10 +857,13 @@ pub fn read(
                     if kind == "tabs" {
                         result["tabs"] = tabs_of(&spaces);
                     }
-                    if kind == "spaces"
-                        && let Some(said) = crate::arc::changed_on_the_way(&spaces)
-                    {
-                        notes.push(("changed", said));
+                    if result.get("linkRules").is_none() {
+                        // The rules are extra: without them, the spaces still come.
+                        result["linkRules"] =
+                            crate::arc_link_rules(&routing).unwrap_or_else(|_| json!({}));
+                        if let Some(said) = crate::arc::changed_on_the_way(&spaces) {
+                            notes.push(("changed", said));
+                        }
                     }
                     result["spaces"] = Value::Array(spaces);
                 }

@@ -250,6 +250,36 @@ fn arcs_split_views_come_as_splits() {
 }
 
 #[test]
+fn arcs_link_rules_follow_the_persons_own_to_the_spaces_they_became() {
+    let mut b = store();
+    let s = space(&b);
+    let mine = json!({"id": "mine", "pattern": "mine.example", "matchType": "contains", "destination": {"kind": "littleBay"}});
+    b.update_settings([("externalLinkRules".into(), json!([mine]))]);
+    let to = |id: &str| json!({"kind": "space", "spaceId": id});
+    let from = json!({"skipped": 1, "rules": [
+        {"pattern": "work.example", "matchType": "contains", "destination": to("arc-work")},
+        {"pattern": "gone.example", "matchType": "contains", "destination": to("arc-gone")},
+        {"pattern": "not an address", "matchType": "equals", "destination": to("arc-work")},
+        {"pattern": "https://front.example/", "matchType": "equals", "destination": {"kind": "mostRecentSpace"}},
+    ]});
+    let spaces = [("arc-work".to_owned(), s.clone())].into();
+    assert_eq!(import_link_rules(&mut b, &from, &spaces), (2, 3));
+    let rules = b.settings.value("externalLinkRules").unwrap().clone();
+    let patterns: Vec<&str> = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["pattern"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        patterns,
+        ["mine.example", "work.example", "https://front.example/"]
+    );
+    assert_eq!(rules[1]["destination"], to(&s));
+    assert_eq!(import_link_rules(&mut b, &from, &spaces).0, 0, "once");
+}
+
+#[test]
 fn dias_pages_come_once() {
     let mut b = store();
     let s = space(&b);

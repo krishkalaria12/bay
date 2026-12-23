@@ -43,6 +43,7 @@ pub enum FeatureOutcome {
         kind: &'static str,
         success: bool,
         splits: usize,
+        link_rules: usize,
     },
 }
 

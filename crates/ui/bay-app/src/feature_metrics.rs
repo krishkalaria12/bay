@@ -93,13 +93,14 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
             kind,
             success,
             splits,
+            link_rules,
         } => {
             if !success {
                 hit("imports_failed");
             }
             telemetry::record(
                 "browser_import",
-                json!({"kind":kind,"success":success,"splits":splits}),
+                json!({"kind":kind,"success":success,"splits":splits,"link_rules":link_rules}),
             );
         }
     }

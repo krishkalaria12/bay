@@ -3,7 +3,7 @@
 //! read lands in the store on the main thread (bay_runtime::import_apply). The window and onboarding's handoff each
 //! hold one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -359,6 +359,7 @@ impl ImportFlow {
                 kind,
                 success,
                 splits: self.counts.splits,
+                link_rules: self.counts.link_rules,
             },
         );
     }

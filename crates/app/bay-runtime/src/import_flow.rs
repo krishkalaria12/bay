@@ -198,6 +198,7 @@ pub struct Counts {
     pub cards: usize,
     pub extensions: usize,
     pub extension_settings: usize,
+    pub link_rules: usize,
     /// Split Views kept. Their tabs are among `tabs`, so the summary leaves them out.
     pub splits: usize,
 }
@@ -213,6 +214,7 @@ impl Counts {
         self.cards += other.cards;
         self.extensions += other.extensions;
         self.extension_settings += other.extension_settings;
+        self.link_rules += other.link_rules;
         self.splits += other.splits;
     }
 
@@ -228,6 +230,7 @@ impl Counts {
             (self.tabs, "tab"),
             (self.extensions, "extension"),
             (self.extension_settings, "extension setting"),
+            (self.link_rules, "link rule"),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -789,6 +792,17 @@ pub fn warning_notes(result: &Value) -> Vec<String> {
         })
         .filter_map(|w| w["message"].as_str().map(|m| format!("{m}.")))
         .collect()
+}
+
+/// Said when some of Arc's link rules stayed behind.
+pub fn link_rules_note(skipped: usize) -> Option<String> {
+    match skipped {
+        0 => None,
+        1 => Some("1 link rule from Arc wasn't imported. Add it in Settings › Links.".to_owned()),
+        n => Some(format!(
+            "{n} link rules from Arc weren't imported. Add them in Settings › Links."
+        )),
+    }
 }
 
 /// Whether Bay may ask Dia for its tabs (DiaAutomationStatus), and the asking itself.

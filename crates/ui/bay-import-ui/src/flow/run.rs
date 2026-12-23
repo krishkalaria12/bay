@@ -58,6 +58,9 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
             service("import.unlock", json!({"browser": source.id, "job": job})).await;
         }
         let mut used = Vec::new();
+        // Arc's link rules are one list for all its profiles; each names the space it opens by Arc's id.
+        let mut rules = Value::Null;
+        let mut became = HashMap::new();
         for (id, name) in profiles {
             if !active(&this, cx, &job, &cancel) { break }
             let result = service("import.read", json!({"job": job, "browser": source.id, "profile": id, "kinds": kinds, "spaces": source.is_arc().then_some(&spaces)})).await;
@@ -68,12 +71,14 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
             }
             let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut used, source.is_arc()).await;
             let mut token = result["vaultToken"].as_str().map(str::to_owned);
+            if rules.is_null() { rules = result["linkRules"].clone(); }
             let mut landed = Vec::new();
             // Spaces that share sign-ins share one engine profile: what's kept there comes once.
             let mut written = BTreeSet::new();
             for (space, data) in destinations {
                 if !active(&this, cx, &job, &cancel) { break }
                 let profile = this.update(cx, |f, cx| f.host.store(cx).engine_profile(&space)).unwrap_or_default();
+                if let Some(theirs) = data.as_ref().and_then(|data| data["id"].as_str()) { became.insert(theirs.to_owned(), space.clone()); }
                 if written.insert(profile.clone()) {
                     let counts = this.update(cx, |f, cx| f.host.edit(cx, |store| {
                         import_apply::apply_records(store, &space, &result, &source.name)
@@ -131,6 +136,9 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
             if cancel.load(Ordering::Relaxed) || f.choice != choice || f.job != job { return }
+            let (added, skipped) = f.host.edit(cx, |store| import_apply::import_link_rules(store, &rules, &became));
+            f.counts.link_rules = added;
+            f.notes.extend(logic::link_rules_note(skipped));
             f.settle();
             if f.locked.is_empty() || !f.ask_primary_password {
                 if !f.locked.is_empty() { f.notes.push(logic::locked_note(&source.name, &f.locked)); }

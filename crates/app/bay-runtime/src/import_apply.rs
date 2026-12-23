@@ -3,11 +3,11 @@
 //! Zen's spaces with their pins and folders. Bookmarks reach Chrome through the store's bookmark sync, history through
 //! its ImportHistory effect.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bay_state::Browser;
 use bay_state::number::JsNumber;
-use bay_state::store::{BookmarkDraft, HistoryRow, NewTab};
+use bay_state::store::{BookmarkDraft, HistoryRow, NewTab, normalize_external_link_rules};
 use serde_json::{Value, json};
 
 use crate::import_flow::{Counts, DiaProfile, profile_color_for};
@@ -643,4 +643,57 @@ pub fn new_space(
     share_with: Option<&str>,
 ) -> String {
     b.create_space(name, profile_color_for(color), None, emoji, share_with)
+}
+
+/// Arc's rules for links from other apps, after the person's own, so theirs still win. `spaces` names the space each
+/// of Arc's became. How many came, and how many couldn't: Bay has no such rule, or their space wasn't imported.
+pub fn import_link_rules(
+    b: &mut Browser,
+    from: &Value,
+    spaces: &HashMap<String, String>,
+) -> (usize, usize) {
+    const RULES: &str = "externalLinkRules";
+    let mut skipped = from.get("skipped").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut rules = b
+        .settings
+        .value(RULES)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let before = rules.len();
+    for rule in from
+        .get("rules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut rule = rule.clone();
+        if rule["destination"]["kind"] == "space" {
+            let Some(space) = spaces.get(text(&rule["destination"], "spaceId")) else {
+                skipped += 1;
+                continue;
+            };
+            rule["destination"]["spaceId"] = json!(space);
+        }
+        let same = |other: &Value| {
+            ["pattern", "matchType", "destination"]
+                .iter()
+                .all(|key| other.get(key) == rule.get(key))
+        };
+        // Importing again brings nothing twice.
+        if rules.iter().any(same) {
+            continue;
+        }
+        rule["id"] = json!(b.new_id("rule"));
+        if normalize_external_link_rules(Some(&json!([rule]))).is_empty() {
+            skipped += 1;
+            continue;
+        }
+        rules.push(rule);
+    }
+    let added = rules.len() - before;
+    if added > 0 {
+        b.update_settings([(RULES.to_owned(), Value::Array(rules))]);
+    }
+    (added, skipped)
 }
