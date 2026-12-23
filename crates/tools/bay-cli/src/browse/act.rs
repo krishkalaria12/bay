@@ -9,7 +9,8 @@ use super::cdp::{BrowseError, WarmCdp};
 use super::changes::{build_change_report, capture_pre_action};
 use super::keys::{modifiers_of, parse_chord};
 use super::locators::{
-    JS_RESOLVE_LOCATOR_HELPER, parse_locator, probe_locator, resolve_ref, steps_to_json,
+    JS_RESOLVE_LOCATOR_HELPER, element_expression, parse_locator, probe_locator, resolve_ref,
+    steps_to_json,
 };
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
@@ -614,7 +615,22 @@ pub async fn edit_cell(
     Ok(json!({ "edited": true, "targetId": target_id }))
 }
 
-/// HTML5 drag-and-drop via CDP `Input.setInterceptDrags` + `Input.dispatchDragEvent` + mouse drag.
+/// How far the pointer goes before the page is asked whether a native drag began, in steps. Chromium's threshold is
+/// at most 10 px.
+const DRAG_START_STEPS: [f64; 3] = [4.0, 8.0, 14.0];
+const DRAG_MOVE_STEPS: u32 = 8;
+const NATIVE_DRAG_WAIT: Duration = Duration::from_millis(500);
+
+/// Where an element's middle is.
+struct DragPoint {
+    x: f64,
+    y: f64,
+    /// The page takes its drag from the browser (`draggable`, links and images), not from pointer moves.
+    native: bool,
+}
+
+/// Drags one element onto another. The real mouse is pressed and moved; when the page starts a native drag, Chromium
+/// hands it over and the drop goes through drag events with the page's own data.
 pub async fn drag_and_drop(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -623,100 +639,209 @@ pub async fn drag_and_drop(
     to_locator: &str,
 ) -> Result<Value, BrowseError> {
     let session = cdp.ensure_attached(state, target_id, true).await?;
-    let from = probe_locator(cdp, state, target_id, from_locator, false).await?;
-    if from.get("found").and_then(Value::as_bool) != Some(true) {
-        return Err(BrowseError::new(
-            "not_found",
-            format!("Drag source '{from_locator}' not found."),
-        ));
+    let to_element = element_expression(cdp, state, target_id, to_locator).await?;
+    let from_element = element_expression(cdp, state, target_id, from_locator).await?;
+    let not_found = |what: &str| BrowseError::new("not_found", format!("Drag {what} not found."));
+    if drag_point(cdp, state, target_id, &to_element)
+        .await?
+        .is_none()
+    {
+        return Err(not_found(&format!("target '{to_locator}'")));
     }
-    let to = probe_locator(cdp, state, target_id, to_locator, false).await?;
-    if to.get("found").and_then(Value::as_bool) != Some(true) {
-        return Err(BrowseError::new(
-            "not_found",
-            format!("Drag target '{to_locator}' not found."),
-        ));
-    }
-    let fx = from.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-    let fy = from.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-    let tx = to.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-    let ty = to.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let from = drag_point(cdp, state, target_id, &from_element)
+        .await?
+        .ok_or_else(|| not_found(&format!("source '{from_locator}'")))?;
 
+    let (_subscription, mut events) = cdp.ensure_connected(state, true).await?.subscribe();
+    cdp.cdp_call(
+        state,
+        "Input.setInterceptDrags",
+        &json!({ "enabled": true }),
+        Some(&session),
+        true,
+        5_000,
+    )
+    .await?;
+    state.held.target_session = Some(session.clone());
+    state.held.dragging = true;
+
+    let dragged = async {
+        drag_mouse(cdp, state, &session, "mouseMoved", from.x, from.y).await?;
+        drag_mouse(cdp, state, &session, "mousePressed", from.x, from.y).await?;
+        state.held.mouse_button = Some("left".to_owned());
+        for step in DRAG_START_STEPS {
+            drag_mouse(
+                cdp,
+                state,
+                &session,
+                "mouseMoved",
+                from.x + step,
+                from.y + step / 2.0,
+            )
+            .await?;
+        }
+        let data = if from.native {
+            intercepted_drag(&mut events, &session).await
+        } else {
+            None
+        };
+
+        // Looked up again: the page may have moved it when the drag began.
+        let to = drag_point(cdp, state, target_id, &to_element)
+            .await?
+            .ok_or_else(|| not_found(&format!("target '{to_locator}'")))?;
+        let start = state.mouse;
+        if let Some(data) = &data {
+            drag_event(cdp, state, &session, "dragEnter", start, data).await?;
+        }
+        for step in 1..=DRAG_MOVE_STEPS {
+            let part = f64::from(step) / f64::from(DRAG_MOVE_STEPS);
+            let x = start.0 + (to.x - start.0) * part;
+            let y = start.1 + (to.y - start.1) * part;
+            match &data {
+                Some(data) => {
+                    drag_event(cdp, state, &session, "dragOver", (x, y), data).await?;
+                }
+                None => drag_mouse(cdp, state, &session, "mouseMoved", x, y).await?,
+            }
+        }
+        if let Some(data) = &data {
+            drag_event(cdp, state, &session, "drop", (to.x, to.y), data).await?;
+        }
+        drag_mouse(cdp, state, &session, "mouseReleased", to.x, to.y).await?;
+        state.held.mouse_button = None;
+        state.held.dragging = false;
+        Ok(json!({
+            "dragged": true,
+            "native": data.is_some(),
+            "from": [from.x, from.y],
+            "to": [to.x, to.y],
+            "targetId": target_id,
+        }))
+    }
+    .await;
+
+    if dragged.is_err() {
+        cdp.release_held_inputs(state).await;
+    }
+    // The user's own drags in this tab go to the page again.
     let _ = cdp
         .cdp_call(
             state,
             "Input.setInterceptDrags",
-            &json!({ "enabled": true }),
+            &json!({ "enabled": false }),
             Some(&session),
             true,
             5_000,
         )
         .await;
+    dragged
+}
 
-    state.held.target_session = Some(session.clone());
-    state.held.dragging = true;
-    state.mouse = (fx, fy);
-
-    let drag_data = json!({ "items": [], "dragOperationsMask": 1 });
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchMouseEvent",
-            &json!({ "type": "mousePressed", "x": fx, "y": fy, "button": "left", "clickCount": 1 }),
-            Some(&session),
-            true,
-            5_000,
-        )
+/// The middle of an element, scrolled into view when it's outside.
+async fn drag_point(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    element: &str,
+) -> Result<Option<DragPoint>, BrowseError> {
+    let expression = format!(
+        r#"(() => {{
+  const el = {element};
+  if (!el) return null;
+  const middle = () => {{
+    const r = el.getBoundingClientRect();
+    return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }};
+  }};
+  const {{ x, y }} = middle();
+  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {{
+    el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+  }}
+  return {{ ...middle(), native: Boolean(el.closest('[draggable="true"],a[href],img')) }};
+}})()"#
+    );
+    let place = cdp
+        .eval_in_tab(state, target_id, &expression, true, false, 5_000)
         .await?;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchDragEvent",
-            &json!({ "type": "dragEnter", "x": tx, "y": ty, "data": drag_data }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchDragEvent",
-            &json!({ "type": "dragOver", "x": tx, "y": ty, "data": drag_data }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchDragEvent",
-            &json!({ "type": "drop", "x": tx, "y": ty, "data": drag_data }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await;
-    state.mouse = (tx, ty);
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchMouseEvent",
-            &json!({ "type": "mouseReleased", "x": tx, "y": ty, "button": "left", "clickCount": 1 }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await?;
-    state.held.dragging = false;
-
-    Ok(json!({
-        "dragged": true,
-        "from": [fx, fy],
-        "to": [tx, ty],
-        "targetId": target_id,
+    let (Some(x), Some(y)) = (place["x"].as_f64(), place["y"].as_f64()) else {
+        return Ok(None);
+    };
+    Ok(Some(DragPoint {
+        x,
+        y,
+        native: place["native"] == json!(true),
     }))
+}
+
+/// The page's drag data, once Chromium says a native drag began.
+async fn intercepted_drag(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+    session: &str,
+) -> Option<Value> {
+    tokio::time::timeout(NATIVE_DRAG_WAIT, async {
+        while let Some(event) = events.recv().await {
+            if event["method"] == "Input.dragIntercepted" && event["sessionId"] == session {
+                return event.pointer("/params/data").cloned();
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn drag_mouse(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    session: &str,
+    kind: &str,
+    x: f64,
+    y: f64,
+) -> Result<(), BrowseError> {
+    let held = state.held.mouse_button.is_some();
+    let mut params = json!({ "type": kind, "x": x, "y": y });
+    if kind != "mouseMoved" {
+        params["clickCount"] = json!(1);
+    }
+    if kind != "mouseMoved" || held {
+        params["button"] = json!("left");
+    }
+    if kind == "mousePressed" || (kind == "mouseMoved" && held) {
+        params["buttons"] = json!(1);
+    }
+    state.mouse = (x, y);
+    cdp.cdp_call(
+        state,
+        "Input.dispatchMouseEvent",
+        &params,
+        Some(session),
+        true,
+        5_000,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn drag_event(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    session: &str,
+    kind: &str,
+    (x, y): (f64, f64),
+    data: &Value,
+) -> Result<(), BrowseError> {
+    state.mouse = (x, y);
+    cdp.cdp_call(
+        state,
+        "Input.dispatchDragEvent",
+        &json!({ "type": kind, "x": x, "y": y, "data": data }),
+        Some(session),
+        true,
+        5_000,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Safe tab etiquette `here`: borrows Bay's currently active tab without navigating it and

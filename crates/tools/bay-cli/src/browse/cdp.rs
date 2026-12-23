@@ -711,6 +711,14 @@ impl WarmCdp {
                         100,
                     )
                     .await;
+                let _ = cdp
+                    .call(
+                        "Input.setInterceptDrags",
+                        &json!({ "enabled": false }),
+                        Some(session_id),
+                        100,
+                    )
+                    .await;
             }
         })
         .await;

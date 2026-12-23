@@ -196,6 +196,8 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                         { "role": "button", "name": "Next", "interactive": true }
                                     ]
                                 })
+                            } else if expr.contains("const middle = ()") {
+                                json!({ "x": 120.0, "y": 240.0, "native": expr.contains("#card") })
                             } else if expr.contains("__bayResolveSteps") {
                                 json!({
                                     "found": true,
@@ -219,6 +221,18 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                         }
                         _ => json!({}),
                     };
+
+                    if method == "Input.dispatchMouseEvent"
+                        && params["type"] == "mouseMoved"
+                        && params["buttons"] == 1
+                    {
+                        let started = json!({
+                            "sessionId": session,
+                            "method": "Input.dragIntercepted",
+                            "params": { "data": { "items": [], "dragOperationsMask": 1 } }
+                        });
+                        let _ = ws.send(Message::Text(started.to_string().into())).await;
+                    }
 
                     let mut reply = json!({ "id": id, "result": result });
                     if let Some(sid) = session {
@@ -492,6 +506,38 @@ async fn open_and_clone_leave_the_front_tab_in_front() {
     let created = browser.created_targets.lock().await;
     assert_eq!(created.len(), 2);
     assert!(created.iter().all(|tab| tab["background"] == json!(true)));
+}
+
+#[tokio::test]
+async fn a_drag_moves_the_mouse_and_drops_with_the_page_s_data() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("drag", ws_url).await;
+
+    let pointer = daemon
+        .send("drag", json!({ "from": "#knob", "to": "#spot" }))
+        .await
+        .unwrap();
+    let moves = std::mem::take(&mut *browser.methods.lock().await);
+    let native = daemon
+        .send("drag", json!({ "from": "#card", "to": "#list" }))
+        .await
+        .unwrap();
+    let drops = std::mem::take(&mut *browser.methods.lock().await);
+
+    let drag_events = |methods: &[String]| {
+        methods
+            .iter()
+            .filter(|method| *method == "Input.dispatchDragEvent")
+            .count()
+    };
+    assert_eq!(pointer["native"], json!(false));
+    assert_eq!(drag_events(&moves), 0);
+    assert_eq!(native["native"], json!(true));
+    assert!(drag_events(&drops) >= 3);
+    for methods in [&moves, &drops] {
+        assert_eq!(methods.last().unwrap(), "Input.setInterceptDrags");
+    }
 }
 
 #[tokio::test]
