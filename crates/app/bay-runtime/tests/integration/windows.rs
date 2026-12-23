@@ -63,6 +63,28 @@ fn a_window_is_named_by_its_space_and_tab() {
 }
 
 #[test]
+fn only_a_sole_window_the_session_keeps_quits_with_it() {
+    use bay_runtime::windows::is_last_kept;
+    let mut b = browser();
+    let one = window(&mut b, "https://a.com");
+    assert!(is_last_kept(&b, &one));
+    assert!(!is_last_kept(&b, "gone"));
+    let two = window(&mut b, "https://b.com");
+    assert!(!is_last_kept(&b, &one), "another window stays open");
+    b.close_window(&two);
+    assert!(is_last_kept(&b, &one));
+    b.close_window(&one);
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    assert!(
+        !is_last_kept(&b, &private),
+        "a private window closes for good"
+    );
+}
+
+#[test]
 fn a_window_the_platform_closed_leaves_the_store_but_not_while_quitting() {
     let mut b = browser();
     let one = window(&mut b, "https://a.com");
