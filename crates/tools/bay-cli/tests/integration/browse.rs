@@ -459,6 +459,19 @@ async fn console_turns_its_domains_off_again() {
     }
 }
 
+#[test]
+fn an_action_flow_needs_no_expected_keys() {
+    let flow: SavedFlow = serde_json::from_value(json!({
+        "version": 2,
+        "name": "press",
+        "kind": "actions",
+        "steps": [{ "cmd": "click", "locators": ["#go"] }]
+    }))
+    .unwrap();
+
+    assert!(flow.expected_keys.is_empty());
+}
+
 #[tokio::test]
 async fn a_long_data_folder_path_works() {
     let browser = MockCdpState::new();

@@ -28,6 +28,7 @@ pub struct SavedFlow {
     pub kind: String, // "api" (v1 read-only) or "actions" (v2)
     pub origin: Option<String>,
     pub url_template: Option<String>,
+    #[serde(default)]
     pub expected_keys: Vec<String>,
     #[serde(default)]
     pub steps: Vec<ActionFlowStep>,
