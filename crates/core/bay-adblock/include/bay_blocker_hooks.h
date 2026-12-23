@@ -60,17 +60,31 @@ inline std::mutex& LiveLock() {
   static std::mutex* lock = new std::mutex;
   return *lock;
 }
+inline std::atomic<uint64_t>& LiveGeneration() {
+  static auto* generation = new std::atomic<uint64_t>(1);
+  return *generation;
+}
 inline std::shared_ptr<const Live>& LiveSlot() {
   static auto* live = new std::shared_ptr<const Live>(std::make_shared<Live>());
   return *live;
 }
 inline std::shared_ptr<const Live> Current() {
+  // Thread-local generation cache avoids locking LiveLock() 6-10x per HTTP request.
+  thread_local uint64_t cached_generation = 0;
+  thread_local std::shared_ptr<const Live> cached_live;
+  const uint64_t gen = LiveGeneration().load(std::memory_order_acquire);
+  if (cached_generation == gen && cached_live) {
+    return cached_live;
+  }
   std::lock_guard<std::mutex> lock(LiveLock());
-  return LiveSlot();
+  cached_live = LiveSlot();
+  cached_generation = LiveGeneration().load(std::memory_order_acquire);
+  return cached_live;
 }
 inline void Publish(std::shared_ptr<const Live> live) {
   std::lock_guard<std::mutex> lock(LiveLock());
   LiveSlot() = std::move(live);
+  LiveGeneration().fetch_add(1, std::memory_order_release);
 }
 
 // How long the request filter's lookups take, for the blocker's stats.
@@ -84,8 +98,8 @@ inline Timings& Timing() {
   return *timings;
 }
 
-// The lowercased host of a URL or origin ("" when it has none).
-inline std::string HostOf(std::string_view url) {
+// The host slice of a URL or origin ("" when it has none), zero allocations.
+inline std::string_view HostViewOf(std::string_view url) {
   const size_t scheme = url.find("://");
   const size_t start = scheme == std::string_view::npos ? 0 : scheme + 3;
   const size_t end = url.find_first_of("/?#", start);
@@ -99,7 +113,13 @@ inline std::string HostOf(std::string_view url) {
   } else {
     authority = authority.substr(0, authority.find(':'));
   }
-  std::string host(authority);
+  return authority;
+}
+inline std::string_view HostViewOf(const char* url) { return url ? HostViewOf(std::string_view(url)) : std::string_view(); }
+
+// The lowercased host of a URL or origin ("" when it has none).
+inline std::string HostOf(std::string_view url) {
+  std::string host(HostViewOf(url));
   for (char& c : host) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
   }
@@ -107,15 +127,28 @@ inline std::string HostOf(std::string_view url) {
 }
 inline std::string HostOf(const char* url) { return url ? HostOf(std::string_view(url)) : std::string(); }
 
+inline bool EqualsAsciiIgnoreCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    char ca = a[i];
+    char cb = b[i];
+    if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = static_cast<char>(cb - 'A' + 'a');
+    if (ca != cb) return false;
+  }
+  return true;
+}
+
 // A paused site covers its subdomains: "example.com" covers "www.example.com".
 inline bool Covers(std::string_view allowed, std::string_view host) {
   if (allowed.empty() || host.empty()) return false;
-  if (host == allowed) return true;
-  return host.size() > allowed.size() && host.substr(host.size() - allowed.size()) == allowed &&
-         host[host.size() - allowed.size() - 1] == '.';
+  if (EqualsAsciiIgnoreCase(host, allowed)) return true;
+  return host.size() > allowed.size() && host[host.size() - allowed.size() - 1] == '.' &&
+         EqualsAsciiIgnoreCase(host.substr(host.size() - allowed.size()), allowed);
 }
 
-inline bool PausedOn(const Live& live, const std::string& host) {
+inline bool PausedOn(const Live& live, std::string_view host) {
+  if (live.allowed.empty() || host.empty()) return false;
   return std::any_of(live.allowed.begin(), live.allowed.end(),
                      [&](const std::string& allowed) { return Covers(allowed, host); });
 }
@@ -125,7 +158,8 @@ inline const char* Or(const char* text, const char* fallback) { return text ? te
 // The live engine to ask for a page at `top` (or else `fallback`), or null where blocking is off or paused.
 inline std::shared_ptr<const Live> Filtering(const char* top, const char* fallback) {
   std::shared_ptr<const Live> live = Current();
-  if (!live->enabled || !live->engine || PausedOn(*live, HostOf(top && *top ? top : fallback))) return nullptr;
+  if (!live->enabled || !live->engine) return nullptr;
+  if (!live->allowed.empty() && PausedOn(*live, HostViewOf(top && *top ? top : fallback))) return nullptr;
   return live;
 }
 
