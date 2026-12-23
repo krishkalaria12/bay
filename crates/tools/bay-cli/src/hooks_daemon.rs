@@ -816,8 +816,10 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let listener =
-            tokio::net::UnixListener::bind(crate::control_client::socket_path(data)).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let socket = crate::control_client::socket_path(data);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
         // Neither handshake gets a reply. Both must start before the first timeout.
         let accept_both = async {
             let _first = listener.accept().await.unwrap();
