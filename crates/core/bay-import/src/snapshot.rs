@@ -33,7 +33,7 @@ impl Scratch {
     fn new() -> Result<Self> {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes)
-            .map_err(|_| Failure::new("unreadable", "Could not create database snapshot"))?;
+            .map_err(|_| Failure::new("unreadable", "Couldn’t create database snapshot"))?;
         let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let path = std::env::temp_dir().join(format!("bay-import-{name}"));
         #[cfg(unix)]
@@ -42,7 +42,7 @@ impl Scratch {
                 .create(&path);
         #[cfg(not(unix))]
         let created = std::fs::create_dir(&path);
-        created.map_err(|_| Failure::new("unreadable", "Could not create database snapshot"))?;
+        created.map_err(|_| Failure::new("unreadable", "Couldn’t create database snapshot"))?;
         Ok(Self(path))
     }
 }
@@ -138,7 +138,7 @@ impl Snapshot {
         )
         .map_err(|_| Failure::new("unreadable", "Close the source browser and try again"))?;
         let mut db = Connection::open_in_memory()
-            .map_err(|_| Failure::new("unreadable", "Could not create database snapshot"))?;
+            .map_err(|_| Failure::new("unreadable", "Couldn’t create database snapshot"))?;
         if !back_up(&source, &mut db) {
             return Err(Failure::new(
                 "unreadable",
@@ -161,7 +161,7 @@ impl Snapshot {
             .map_err(|_| Failure::new("unreadable", "Source database has an unsupported layout"))?;
         let mut rows = statement
             .query([])
-            .map_err(|_| Failure::new("unreadable", "Could not read the source database"))?;
+            .map_err(|_| Failure::new("unreadable", "Couldn’t read the source database"))?;
         loop {
             match rows.next() {
                 Ok(Some(current)) => {
@@ -173,7 +173,7 @@ impl Snapshot {
                 Err(_) => {
                     return Err(Failure::new(
                         "unreadable",
-                        "Could not read the source database",
+                        "Couldn’t read the source database",
                     ));
                 }
             }

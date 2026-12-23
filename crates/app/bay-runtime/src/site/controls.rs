@@ -17,7 +17,7 @@ pub struct Permission {
 pub const PERMISSIONS: [Permission; 6] = [
     Permission {
         kind: "popups",
-        title: "Pop-ups and Redirects",
+        title: "Pop-ups and redirects",
         icon: "macwindow.on.rectangle",
         choices: &["allow", "block"],
     },
@@ -224,10 +224,10 @@ impl SecurityInfo {
 pub fn security_badge(security: Option<&SecurityInfo>) -> (&'static str, &'static str, bool) {
     match security.map(|s| s.level) {
         Some(Level::Secure) => ("lock", "Secure", false),
-        None | Some(Level::None | Level::Local) => ("info.circle", "Local Page", false),
+        None | Some(Level::None | Level::Local) => ("info.circle", "Local page", false),
         _ => (
             "lock.open.trianglebadge.exclamationmark",
-            "Not Secure",
+            "Not secure",
             true,
         ),
     }
@@ -262,10 +262,10 @@ pub fn connection(security: Option<&SecurityInfo>) -> Connection {
     let local = matches!(level, Level::Local | Level::None);
     let detail = match level {
         Level::CertificateError => Some(
-            "The site's certificate isn't valid. Don't enter passwords or payment details.".into(),
+            "The site’s certificate isn’t valid. Don’t enter passwords or payment details.".into(),
         ),
-        Level::Mixed => Some("Parts of this page aren't secure (such as images).".into()),
-        Level::Insecure => Some("Don't enter sensitive information on this site.".into()),
+        Level::Mixed => Some("Parts of this page aren’t secure (such as images).".into()),
+        Level::Insecure => Some("Don’t enter sensitive information on this site.".into()),
         Level::Secure => security.and_then(|s| s.certificate.as_ref()).map(|c| {
             let by = c
                 .issuer
@@ -353,7 +353,7 @@ pub fn cleared_text(answer: &Value) -> String {
     if answer.get("error").is_some()
         || answer.get("storage").and_then(Value::as_bool) == Some(false)
     {
-        return "Couldn't clear site data".into();
+        return "Couldn’t clear site data".into();
     }
     match answer
         .get("cookies")
@@ -375,7 +375,7 @@ pub fn cleared_text(answer: &Value) -> String {
 pub fn clear_question(host: &str) -> (String, &'static str) {
     (
         format!("Clear cookies and site data for {host}?"),
-        "You'll be signed out of this site, and its offline data will be deleted.",
+        "You’ll be signed out of this site, and its offline data will be deleted.",
     )
 }
 
@@ -383,7 +383,7 @@ pub fn clear_question(host: &str) -> (String, &'static str) {
 pub fn clear_cache_question(host: &str) -> (String, &'static str) {
     (
         format!("Clear cookies and cache for {host}?"),
-        "You'll be signed out of this site, and its offline data will be deleted. Cached files are cleared for the whole space.",
+        "You’ll be signed out of this site, and its offline data will be deleted. Cached files are cleared for the whole space.",
     )
 }
 
@@ -394,7 +394,7 @@ pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, Str
     {
         return (
             false,
-            "Couldn't Clear Site Data",
+            "Couldn’t clear site data",
             format!("Cookies for {host} may still be there. Try again."),
         );
     }
@@ -407,7 +407,7 @@ pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, Str
     } else {
         format!("Removed site data for {host}.")
     };
-    (true, "Cookies and Cache Cleared", message)
+    (true, "Cookies and cache cleared", message)
 }
 
 /// An item in the More menu.
@@ -448,7 +448,7 @@ pub fn more_items(host: Option<&str>, details_open: bool) -> Vec<MoreItem> {
         ));
     }
     items.extend([
-        item("markdown", "Copy Markdown Link", Some("link")),
+        item("markdown", "Copy URL as Markdown", Some("link")),
         item("captureFullPage", "Capture Full Page", Some("camera")),
         item(
             "capturePortrait",
@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(security_badge(Some(&s)), ("lock", "Secure", false));
         let local = connection(None);
         assert_eq!(local.title, "This is a local or internal page");
-        assert_eq!(security_badge(None), ("info.circle", "Local Page", false));
+        assert_eq!(security_badge(None), ("info.circle", "Local page", false));
         let bad = SecurityInfo::parse(&json!({"level": "certificateError"})).unwrap();
         let c = connection(Some(&bad));
         assert_eq!(c.tone, Tone::Danger);

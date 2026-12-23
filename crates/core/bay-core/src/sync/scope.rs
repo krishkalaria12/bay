@@ -196,7 +196,7 @@ pub enum ScopeError {
     Relay(RelayError),
     #[error("{0}")]
     Folder(String),
-    #[error("Couldn't save sync's progress: {0}")]
+    #[error("Couldn’t save sync’s progress: {0}")]
     Persist(String),
 }
 

@@ -91,7 +91,7 @@ pub fn current_page_actions(url: &str, title: &str) -> Vec<PaletteSection> {
         PaletteRow::Action {
             action: action(
                 "copyUrlAsMarkdown",
-                "Copy Markdown Link",
+                "Copy URL as Markdown",
                 "doc.plaintext",
                 Some(markdown),
             ),

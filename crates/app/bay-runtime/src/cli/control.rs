@@ -50,7 +50,7 @@ impl ControlStatus {
                 answer
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("The engine didn't answer.")
+                    .unwrap_or("The engine didn’t answer.")
                     .to_owned(),
             ),
             ..Default::default()

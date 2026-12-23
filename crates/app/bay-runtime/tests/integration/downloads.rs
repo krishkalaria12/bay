@@ -150,7 +150,7 @@ fn a_reported_download_reads_its_state() {
         state: "failed".into(),
         ..d.clone()
     };
-    assert_eq!(download_status(&failed, true), "Failed to Download");
+    assert_eq!(download_status(&failed, true), "Couldn\u{2019}t download");
     assert_eq!(matching(&[&d], "zip").len(), 1);
     assert!(matching(&[&d], "pdf").is_empty());
     assert!(parse_download(&json!({"id": ""}), "").is_none());

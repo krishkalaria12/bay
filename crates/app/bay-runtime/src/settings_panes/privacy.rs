@@ -180,7 +180,7 @@ impl Blocker {
             return String::new();
         }
         format!(
-            "Blocking by Bay's own content blocker ({}). Its lists update on their own.",
+            "Blocking by Bay’s own content blocker ({}). Its lists update on their own.",
             self.version
         )
     }
@@ -301,7 +301,7 @@ pub fn site_setting_rows(settings: &Value) -> Vec<SiteSettingRow> {
 /// What Clear Site Data says it did (nn_site_data_clear's answer).
 pub fn cleared_text(answer: &Value) -> String {
     if answer.get("error").is_some_and(|error| !error.is_null()) {
-        return "Couldn't clear site data. Try again.".to_owned();
+        return "Couldn’t clear site data. Try again.".to_owned();
     }
     match answer.get("cookies").and_then(Value::as_f64) {
         Some(n) => {
@@ -352,7 +352,7 @@ impl AppAllowance {
             self.scheme,
             self.app
                 .as_deref()
-                .unwrap_or("an app that's no longer installed")
+                .unwrap_or("an app that’s no longer installed")
         )
     }
 }
@@ -447,12 +447,12 @@ impl SecureDns {
             return "Set by your organization.".to_owned();
         }
         let what = match self.mode.as_str() {
-            "off" => "Looks up sites with your network's DNS server, unencrypted.",
+            "off" => "Looks up sites with your network’s DNS server, unencrypted.",
             "secure" => {
-                "Every lookup goes encrypted to this provider. If it can't be reached, sites don't load."
+                "Every lookup goes encrypted to this provider. If it can’t be reached, sites don’t load."
             }
             _ => {
-                "Uses encrypted DNS when your network's DNS server offers it, and plain DNS otherwise."
+                "Uses encrypted DNS when your network’s DNS server offers it, and plain DNS otherwise."
             }
         };
         if self.choice() == "custom" {
@@ -642,7 +642,7 @@ mod tests {
         for error in [json!({"code": "failed"}), json!("no answer")] {
             assert_eq!(
                 cleared_text(&json!({"error": error})),
-                "Couldn't clear site data. Try again."
+                "Couldn’t clear site data. Try again."
             );
         }
     }
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(apps[0].description(), "Opens zoommtg: links in zoom.us");
         assert_eq!(
             apps[1].description(),
-            "Opens x: links in an app that's no longer installed"
+            "Opens x: links in an app that’s no longer installed"
         );
         let zoom = zoom_rows(&json!({"levels": {"b.test": 1.0, "a.test": -1.0}}));
         assert_eq!(

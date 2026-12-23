@@ -98,7 +98,7 @@ pub fn reach(b: &Browser, agent: &Agent) -> String {
     let spaces = spaces(b);
     let ids: Vec<String> = spaces.iter().map(|(id, _)| id.clone()).collect();
     match agent_spaces(b, agent, &ids) {
-        None => "Every space, never private windows".to_owned(),
+        None => "Every space, never Incognito windows".to_owned(),
         Some(reached) if reached.is_empty() => "No spaces".to_owned(),
         Some(reached) => spaces
             .into_iter()
@@ -167,7 +167,7 @@ fn question(name: &str, space: &str) -> ConfirmOptions {
     let mut options = ConfirmOptions::new(
         &format!("Allow {name} to use Bay?"),
         &format!(
-            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never private windows. Settings › Extensions & Apps can give it more spaces, or take this back."
+            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never Incognito windows. Settings › Extensions & Apps can give it more spaces, or take this back."
         ),
         &format!("Allow in {space}"),
     );

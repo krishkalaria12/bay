@@ -307,7 +307,7 @@
   "pin.close": "タブを閉じる",
   "pin.count": "{name}、未読 {count} 件",
   "pin.earlier": "前に移動",
-  "pin.essentialShort": "エッセンシャル",
+  "pin.essentialShort": "お気に入り",
   "pin.folder": "フォルダ",
   "pin.hideUnread": "このサイトのバッジを非表示",
   "pin.holdHint": "長押しでその他の操作",

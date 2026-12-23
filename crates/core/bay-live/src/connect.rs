@@ -46,7 +46,7 @@ pub async fn connect_github(
         .and_then(|d| d.get("viewer"))
         .filter(|v| v.is_object())
         .ok_or_else(|| {
-            LiveError::new(LiveErrorKind::SignedOut, "GitHub didn't accept the token")
+            LiveError::new(LiveErrorKind::SignedOut, "GitHub didn’t accept the token")
         })?;
     Ok(Connected {
         secret,
@@ -102,7 +102,7 @@ pub async fn connect_gitlab(
     let base = gitlab_base(site).ok_or_else(|| {
         LiveError::new(
             LiveErrorKind::NotConfigured,
-            "Enter the GitLab site's https address",
+            "Enter the GitLab site’s https address",
         )
     })?;
     let token = token.trim();
@@ -354,12 +354,12 @@ pub fn read_redirect(url: &str, state: &str) -> Option<Result<String, LiveError>
         return None;
     }
     if query_param(url, "state").as_deref() != Some(state) {
-        return Some(Err(LiveError::other("Sign-in didn't match this request")));
+        return Some(Err(LiveError::other("Sign-in didn’t match this request")));
     }
     Some(query_param(url, "code").ok_or_else(|| {
         LiveError::new(
             LiveErrorKind::SignedOut,
-            query_param(url, "error").unwrap_or_else(|| "Google didn't grant access".into()),
+            query_param(url, "error").unwrap_or_else(|| "Google didn’t grant access".into()),
         )
     }))
 }
@@ -399,7 +399,7 @@ pub async fn connect_google(
     let refresh = opt_text(&json, "refresh_token").ok_or_else(|| {
         LiveError::new(
             LiveErrorKind::SignedOut,
-            "Google didn't return a refresh token",
+            "Google didn’t return a refresh token",
         )
     })?;
     let access = text(&json, "access_token");
@@ -517,7 +517,7 @@ mod tests {
         );
         assert_eq!(gitlab.account.login, "octo");
         let bad_site = block_on(connect_gitlab(&http, &mock(), "http://x", "t", 0)).unwrap_err();
-        assert_eq!(bad_site.message, "Enter the GitLab site's https address");
+        assert_eq!(bad_site.message, "Enter the GitLab site’s https address");
         let confluence = block_on(connect_confluence(
             &http,
             &mock(),
@@ -572,7 +572,7 @@ mod tests {
                 .unwrap()
                 .unwrap_err()
                 .message,
-            "Sign-in didn't match this request"
+            "Sign-in didn’t match this request"
         );
         assert_eq!(
             read_redirect(

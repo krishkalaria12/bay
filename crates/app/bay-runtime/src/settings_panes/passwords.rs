@@ -80,7 +80,7 @@ pub fn shared_note(names: &[String]) -> Option<String> {
         [first, rest @ ..] => format!("{first} and {} others", rest.len()),
     };
     Some(format!(
-        "Also applies to {others}, which {} this space's website data.",
+        "Also applies to {others}, which {} this space’s website data.",
         if names.len() == 1 { "shares" } else { "share" }
     ))
 }
@@ -157,7 +157,7 @@ pub fn manager_description(autofill: bool, shared: Option<&str>) -> String {
     let what = if autofill {
         "Bay offers to save a login after you sign in, and suggests saved ones when you click a login field."
     } else {
-        "Bay doesn't offer to save or fill logins here, so your password manager extension's own prompts are the only ones."
+        "Bay doesn’t offer to save or fill logins here, so your password manager extension’s own prompts are the only ones."
     };
     match shared {
         Some(note) => format!("{what} {note}"),
@@ -192,9 +192,9 @@ pub fn export_status(answer: &Value, path: Option<&str>) -> String {
     let folder = path.and_then(|p| p.rsplit('/').nth(1)).unwrap_or_default();
     match answer.get("status").and_then(Value::as_str) {
         Some("succeeded") => {
-            format!("Saved to “{folder}”. Delete the file once you're done with it.")
+            format!("Saved to “{folder}”. Delete the file once you’re done with it.")
         }
-        Some("writeFailed") => "Couldn't write the file. Try another folder.".to_owned(),
+        Some("writeFailed") => "Couldn’t write the file. Try another folder.".to_owned(),
         Some("inProgress") => "An export is already running.".to_owned(),
         _ => String::new(),
     }
@@ -330,10 +330,10 @@ mod tests {
                 &json!({"status": "succeeded"}),
                 Some("/Users/a/Desktop/Bay Passwords.csv")
             ),
-            "Saved to “Desktop”. Delete the file once you're done with it."
+            "Saved to “Desktop”. Delete the file once you’re done with it."
         );
         assert_eq!(export_status(&json!({"status": "cancelled"}), None), "");
-        assert!(export_status(&json!({"status": "writeFailed"}), None).starts_with("Couldn't"));
+        assert!(export_status(&json!({"status": "writeFailed"}), None).starts_with("Couldn’t"));
         assert_eq!(imported_text(1), "Imported 1 password.");
         assert_eq!(
             origin_of("https://a.test:8443/login?x"),

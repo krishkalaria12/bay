@@ -279,7 +279,7 @@ fn an_agents_spaces_come_from_the_profile_directories_its_grant_names() {
 
     assert_eq!(
         agents::reach(&b, &agent(None)),
-        "Every space, never private windows"
+        "Every space, never Incognito windows"
     );
     assert_eq!(agents::reach(&b, &agent(Some(&[]))), "No spaces");
     assert!(agents::reach(&b, &agent(Some(&["Default", &dir]))).ends_with(", Work"));
@@ -320,7 +320,7 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
             .message
             .as_ref()
             .unwrap()
-            .contains("never private windows")
+            .contains("never Incognito windows")
     );
     assert_eq!(questions[0].space_id, b.windows[&w].space_id);
 

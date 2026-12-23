@@ -90,7 +90,7 @@ impl PasswordPrompt {
         if self.is_update() {
             format!("It will be auto-filled on {}", host_of(&self.origin))
         } else {
-            "That way, it'll be auto-filled next time".to_owned()
+            "That way, it’ll be auto-filled next time".to_owned()
         }
     }
 

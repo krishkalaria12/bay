@@ -67,7 +67,7 @@ pub fn review_line(
         Review::ChangesRequested => (
             "arrow.uturn.backward.circle.fill",
             "failure",
-            "Changes Requested".into(),
+            "Changes requested".into(),
         ),
         Review::Required => (
             "eye",

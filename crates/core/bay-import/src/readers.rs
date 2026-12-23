@@ -20,7 +20,7 @@ pub struct Cancel<'a>(pub &'a AtomicBool);
 impl Cancel<'_> {
     pub fn check(&self) -> Result<()> {
         if self.0.load(Ordering::Relaxed) {
-            Err(Failure::new("cancelled", "Import cancelled"))
+            Err(Failure::new("cancelled", "Import canceled"))
         } else {
             Ok(())
         }
@@ -59,7 +59,7 @@ pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     if size > MAX_FILE {
         return Err(Failure::new("unreadable", "Source file is too large"));
     }
-    std::fs::read(path).map_err(|_| Failure::new("unreadable", "Could not read source file"))
+    std::fs::read(path).map_err(|_| Failure::new("unreadable", "Couldn’t read source file"))
 }
 
 pub(crate) fn read_text(path: &Path) -> Result<String> {
@@ -68,7 +68,7 @@ pub(crate) fn read_text(path: &Path) -> Result<String> {
 
 fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_str(&read_text(path)?)
-        .map_err(|_| Failure::new("unreadable", "Source file isn't valid JSON"))
+        .map_err(|_| Failure::new("unreadable", "Source file isn’t valid JSON"))
 }
 
 #[cfg(test)]

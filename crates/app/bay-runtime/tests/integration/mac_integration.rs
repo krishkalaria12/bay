@@ -83,7 +83,7 @@ fn scripting_rejects_missing_targets_and_invalid_one_based_indices() {
                 index: 0
             }
         ),
-        Err("There's no tab at that index.")
+        Err("There’s no tab at that index.")
     );
     assert_eq!(
         mac::run(
@@ -93,7 +93,7 @@ fn scripting_rejects_missing_targets_and_invalid_one_based_indices() {
                 index: 100
             }
         ),
-        Err("There's no tab at that index.")
+        Err("There’s no tab at that index.")
     );
 }
 
@@ -157,7 +157,7 @@ fn private_window_cannot_focus_a_regular_profile() {
     let profile_id = b.space_order[0].clone();
     assert_eq!(
         mac::run(&mut b, Command::FocusProfile { profile_id }),
-        Err("There's no window to show the space in.")
+        Err("There’s no window to show the space in.")
     );
 }
 

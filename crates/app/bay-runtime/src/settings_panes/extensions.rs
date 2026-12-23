@@ -133,9 +133,9 @@ impl Extension {
     /// Allow in Private Windows' line.
     pub fn incognito_description(&self) -> &'static str {
         if self.incognito_allowed == Some(false) {
-            "This extension doesn't support private windows."
+            "This extension doesn’t support Incognito windows."
         } else {
-            "Extensions can read and record your browsing in private windows."
+            "Extensions can read and record your browsing in Incognito windows."
         }
     }
 
@@ -162,7 +162,7 @@ pub fn remove_message(from_web_store: bool) -> &'static str {
     if from_web_store {
         "Its data and settings will be removed too."
     } else {
-        "The extension's folder stays on your Mac."
+        "The extension’s folder stays on your Mac."
     }
 }
 

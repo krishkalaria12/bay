@@ -36,14 +36,14 @@ pub fn phrase_error(outcome: &PhraseOutcome) -> Option<String> {
     Some(match outcome {
         PhraseOutcome::Ok => return None,
         PhraseOutcome::WordCount(_) => "Recovery phrase must be exactly 24 words.".into(),
-        PhraseOutcome::UnknownWord(word) => format!("“{word}” is not a valid recovery phrase word."),
-        PhraseOutcome::Checksum => "This recovery phrase is not valid. Please check for typos.".into(),
+        PhraseOutcome::UnknownWord(word) => format!("“{word}” isn’t a recovery phrase word."),
+        PhraseOutcome::Checksum => "This recovery phrase isn’t valid. Check it for typos.".into(),
         PhraseOutcome::Mismatch => "This recovery phrase doesn’t match the synced data in this folder. Check the phrase, or choose the folder your other devices sync to.".into(),
         PhraseOutcome::NoData => "There’s no synced data in this folder yet. Choose the folder your other devices sync to, or wait for it to finish downloading.".into(),
         PhraseOutcome::Keychain => "Couldn’t save the sync key in the Keychain.".into(),
         PhraseOutcome::Unavailable => "Sync isn’t available in this build.".into(),
         PhraseOutcome::Quitting => "Sync is paused while Bay is quitting. Cancel quit to try again.".into(),
-        PhraseOutcome::SavedData => "Couldn't open the saved sync data. Your existing files have been preserved.".into(),
+        PhraseOutcome::SavedData => "Couldn’t open the saved sync data. Your existing files have been preserved.".into(),
     })
 }
 
