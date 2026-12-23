@@ -1,5 +1,6 @@
 //! Flatbuffer-compatible versions of [NetworkFilter] and related functionality.
 
+use crate::blocker::RegexManagerProvider;
 use crate::filters::filter_data_context::FilterDataContext;
 use crate::filters::network::{NetworkFilterMask, NetworkFilterMaskHelper, NetworkMatchable};
 use crate::flatbuffers::unsafe_tools::fb_vector_to_slice;
@@ -249,8 +250,12 @@ impl NetworkFilterMaskHelper for FlatNetworkFilter<'_> {
     }
 }
 
-impl NetworkMatchable for FlatNetworkFilter<'_> {
-    fn matches(&self, request: &Request, regex_manager: &mut RegexManager) -> bool {
+impl FlatNetworkFilter<'_> {
+    pub(crate) fn matches_lazy(
+        &self,
+        request: &Request,
+        regex_manager: &mut impl RegexManagerProvider,
+    ) -> bool {
         use crate::filters::network_matchers::{
             check_excluded_domains_mapped, check_included_domains_mapped, check_options,
             check_pattern,
@@ -280,5 +285,11 @@ impl NetworkMatchable for FlatNetworkFilter<'_> {
             request,
             regex_manager,
         )
+    }
+}
+
+impl NetworkMatchable for FlatNetworkFilter<'_> {
+    fn matches(&self, request: &Request, regex_manager: &mut RegexManager) -> bool {
+        self.matches_lazy(request, regex_manager)
     }
 }
