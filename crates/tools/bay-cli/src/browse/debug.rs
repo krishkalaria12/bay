@@ -11,7 +11,8 @@ use super::render::compute_incremental_diff;
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
-/// Lazily enables `Runtime.enable` and collects console/error diagnostics from the active page.
+/// Collects console and error diagnostics from the active page. The domains are on only while this runs: turning them
+/// on is what makes Chromium replay the messages it kept, so the next command gets them too.
 pub async fn cmd_console(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -99,6 +100,12 @@ pub async fn cmd_console(
             }
             _ => break,
         }
+    }
+
+    for method in ["Runtime.disable", "Log.disable"] {
+        let _ = cdp
+            .cdp_call(state, method, &json!({}), Some(&session), false, 2_000)
+            .await;
     }
 
     Ok(json!({

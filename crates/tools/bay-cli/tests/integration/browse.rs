@@ -444,6 +444,22 @@ async fn a_snapshot_of_a_closed_tab_is_an_error() {
 }
 
 #[tokio::test]
+async fn console_turns_its_domains_off_again() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("console", ws_url).await;
+
+    for cmd in ["console", "errors"] {
+        daemon.send(cmd, json!({ "waitMs": 10 })).await.unwrap();
+        let methods = std::mem::take(&mut *browser.methods.lock().await);
+        for domain in ["Runtime", "Log"] {
+            assert!(methods.contains(&format!("{domain}.enable")), "{cmd}");
+            assert!(methods.contains(&format!("{domain}.disable")), "{cmd}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_long_data_folder_path_works() {
     let browser = MockCdpState::new();
     let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
