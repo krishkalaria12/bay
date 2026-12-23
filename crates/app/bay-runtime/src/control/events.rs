@@ -517,6 +517,9 @@ impl StoreEventTracker {
         // 5. Downloads.
         let mut next_downloads: HashMap<String, String> = HashMap::new();
         for dl in &b.downloads {
+            if dl.profile.as_deref().is_some_and(is_private_space_id) {
+                continue;
+            }
             next_downloads.insert(dl.id.clone(), dl.state.clone());
             if emit {
                 match self.downloads.get(&dl.id) {
@@ -531,7 +534,9 @@ impl StoreEventTracker {
                             }),
                         ));
                     }
-                    Some(prev_state) if prev_state != &dl.state && dl.state == "completed" => {
+                    Some(prev_state)
+                        if prev_state != &dl.state && crate::downloads::is_finished(dl) =>
+                    {
                         events.push(LifecycleEvent::new(
                             "download.completed",
                             json!({
@@ -687,7 +692,7 @@ mod tests {
             "tab.opened",
             json!({ "tabId": "tab-9", "url": "https://bay.example/doc?token=secret" }),
         );
-        assert!(server.push_frame(conn_id, &ev.to_wire_frame(false)));
+        assert!(server.push_frame(conn_id, ev.to_wire_frame(false)));
 
         line.clear();
         reader.read_line(&mut line).unwrap();

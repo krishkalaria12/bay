@@ -189,7 +189,11 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         .and_then(Value::as_bool)
         .unwrap_or(false)
         && matches!(ctx.method.as_str(), "workspace.get" | "tabs.list");
-    let facts = collect_runtime_facts(&shell, cx);
+    let facts = if ctx.method == "workspace.get" || ctx.method.starts_with("tabs.") {
+        collect_runtime_facts(&shell, cx)
+    } else {
+        HashMap::new()
+    };
     let mutates = ctx.mutates;
     let res = shell.update(cx, |shell, cx| {
         let out = dispatch_store_method(&mut shell.store, &ctx.method, &ctx.params, &facts);
@@ -279,6 +283,11 @@ fn collect_usage_snapshot() -> Option<UsageSnapshot> {
 fn apply_post_effects(shell: &Entity<Shell>, effects: &[ControlPostEffect], cx: &mut App) {
     for effect in effects {
         match effect {
+            ControlPostEffect::SetWindowFrame { window_id, frame } => {
+                if let Some(chrome) = shell.read(cx).chrome(window_id) {
+                    chrome.place(Some(*frame), None);
+                }
+            }
             ControlPostEffect::FocusWindow { window_id } => {
                 if let Some(handle) = shell.read(cx).window_handle(window_id) {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
@@ -299,6 +308,9 @@ fn apply_post_effects(shell: &Entity<Shell>, effects: &[ControlPostEffect], cx: 
                     sh.put_to_sleep(tab_id);
                     sh.changed(cx);
                 });
+            }
+            ControlPostEffect::WakeTab { tab_id } => {
+                shell.update(cx, |sh, _| sh.wake_page(tab_id));
             }
             ControlPostEffect::SetTabZoom { tab_id, zoom } => {
                 if let Some(live) = shell.read(cx).live(tab_id) {

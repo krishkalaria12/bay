@@ -102,6 +102,15 @@ impl Shell {
         }
     }
 
+    pub(crate) fn wake_page(&mut self, id: &str) {
+        self.sleep_queue.cancel(id);
+        // Restored tabs get their initial navigation from Browser::wake_tab.
+        if self.lifecycle.discarded.contains(id) {
+            self.tab_command(id, "reload");
+        }
+        self.advance_sleep();
+    }
+
     pub(super) fn advance_sleep(&mut self) {
         while let Some((id, automatic, ticket)) = self.sleep_queue.next(self.store.now()) {
             if !self.may_sleep(&id, automatic) {

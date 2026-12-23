@@ -29,9 +29,11 @@ use super::workspace::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlPostEffect {
     FocusWindow { window_id: String },
+    SetWindowFrame { window_id: String, frame: [f64; 4] },
     TabCommand { tab_id: String, command: String },
     GoHistory { tab_id: String, back: bool },
     SleepTab { tab_id: String },
+    WakeTab { tab_id: String },
     SetTabZoom { tab_id: String, zoom: f64 },
 }
 
@@ -304,12 +306,8 @@ pub fn dispatch_store_method(
         }
         "tabs.sleep" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
-            b.discard_tab(&tab_id);
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
+            // The host checks visibility and unsaved input before discarding the page.
+            let tab = serialize_tab(b, &b.tabs[&tab_id], facts.get(&tab_id));
             Some(OpOutcome::with_effect(
                 json!({ "tab": tab }),
                 ControlPostEffect::SleepTab { tab_id },
@@ -318,15 +316,13 @@ pub fn dispatch_store_method(
         "tabs.wake" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
             b.wake_tab(&tab_id);
-            if let Some(t) = b.tabs.get_mut(&tab_id) {
-                t.unloaded = None;
-            }
-            let tab = b
-                .tabs
-                .get(&tab_id)
-                .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
-                .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            b.tabs[&tab_id].unloaded = None;
+            let tab = serialize_tab(b, &b.tabs[&tab_id], facts.get(&tab_id));
+            // Even an awake tab can have a pending sleep probe on the host.
+            Some(OpOutcome::with_effect(
+                json!({ "tab": tab }),
+                ControlPostEffect::WakeTab { tab_id },
+            ))
         }
         "tabs.update" => Some(op_tabs_update(b, params, facts)?),
         // Groups, Folders & Local Files
@@ -580,11 +576,8 @@ pub fn dispatch_store_method(
             Some(OpOutcome::ok(downloads_list(b, state, limit)))
         }
         "downloads.clear" => {
-            let wid = match str_opt(params, "windowId") {
-                Some(w) => Some(resolve_public_window(b, Some(w))?),
-                None => None,
-            };
-            b.clear_downloads(wid.as_deref());
+            let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
+            b.clear_downloads(Some(&wid));
             Some(OpOutcome::ok(json!({ "cleared": true })))
         }
         // Closed
@@ -724,13 +717,20 @@ fn op_windows_set_frame(b: &mut Browser, params: &Value) -> Result<OpOutcome, Co
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
     let frame = parse_frame_opt(params.get("frame"))?
         .ok_or_else(|| ControlError::bad_request("frame must be [x, y, width, height]."))?;
-    b.set_window_frame(&wid, [frame[0].0, frame[1].0, frame[2].0, frame[3].0]);
+    let frame = frame.map(|n| n.0);
+    b.set_window_frame(&wid, frame);
     let window = b
         .windows
         .get(&wid)
         .map(|w| serialize_window(b, w))
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "window": window })))
+    Ok(OpOutcome::with_effect(
+        json!({ "window": window }),
+        ControlPostEffect::SetWindowFrame {
+            window_id: wid,
+            frame,
+        },
+    ))
 }
 
 fn op_windows_set_layout(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -741,7 +741,6 @@ fn op_windows_set_layout(b: &mut Browser, params: &Value) -> Result<OpOutcome, C
                 "layout must be 'sidebar' or 'top'.",
             ));
         }
-        b.set_tab_layout(layout);
         if let Some(w) = b.windows.get_mut(&wid) {
             w.tab_layout = Some(layout.to_owned());
         }

@@ -762,3 +762,97 @@ fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
     assert_eq!(b.spaces.len(), before_spaces);
     assert_eq!(b.tabs.len(), before_tabs);
 }
+
+#[test]
+fn sleep_preserves_the_tab_and_wake_cancels_pending_sleep_even_when_awake() {
+    use super::{ControlPostEffect, dispatch_store_method, execute_apply};
+    let mut b = test_browser();
+    let id = b.tabs.keys().next().unwrap().clone();
+    let original = b.tabs[&id].clone();
+    let facts = Default::default();
+    let sleep = dispatch_store_method(&mut b, "tabs.sleep", &json!({"tabId":id}), &facts)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sleep.value["tab"]["id"], id);
+    assert_eq!(b.tabs[&id], original);
+    assert_eq!(
+        sleep.effects,
+        [ControlPostEffect::SleepTab { tab_id: id.clone() }]
+    );
+    let apply = execute_apply(
+        &mut b,
+        &json!({"ops":[{"op":"tabs.sleep","tabId":id},{"op":"tabs.wake","tabId":id}]}),
+        &facts,
+    )
+    .unwrap();
+    assert_eq!(
+        apply.effects,
+        [
+            ControlPostEffect::SleepTab { tab_id: id.clone() },
+            ControlPostEffect::WakeTab { tab_id: id },
+        ]
+    );
+}
+
+#[test]
+fn window_layout_and_placement_are_scoped_to_the_requested_window() {
+    let mut b = test_browser();
+    let id = b.window_order[0].clone();
+    let other = b.create_window(Default::default());
+    let private = b.create_window(bay_state::store::CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    let before = b.windows.clone();
+    let settings = b.settings.clone();
+    let params = json!({"ops":[
+        {"op":"windows.setLayout", "windowId":id, "layout":"top"},
+        {"op":"windows.setFrame", "windowId":id, "frame":[-25,10,960,640]}
+    ]});
+    let result = super::execute_apply(&mut b, &params, &Default::default()).unwrap();
+    assert_eq!(b.windows[&id].tab_layout.as_deref(), Some("top"));
+    assert_eq!(b.windows[&other], before[&other]);
+    assert_eq!(b.windows[&private], before[&private]);
+    assert_eq!(b.settings.0, settings.0);
+    assert_eq!(
+        result.effects,
+        [super::ControlPostEffect::SetWindowFrame {
+            window_id: id,
+            frame: [-25., 10., 960., 640.]
+        }]
+    );
+}
+
+#[test]
+fn download_events_and_clear_only_cover_public_downloads() {
+    let mut b = test_browser();
+    let private = b.create_window(bay_state::store::CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    let profile = b.engine_profile(&b.windows[&private].space_id);
+    let mut tracker = super::StoreEventTracker::new();
+    tracker.seed(&b);
+    for (id, profile) in [("public", "default"), ("private", profile.as_str())] {
+        b.upsert_download(
+            serde_json::from_value(json!({"id":id,"profile":profile,"state":"downloading"}))
+                .unwrap(),
+        );
+    }
+    assert_eq!(b.downloads.len(), 2);
+    let started = tracker.diff(&b);
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].payload["downloadId"], "public");
+    for d in &mut b.downloads {
+        d.state = "finished".to_owned();
+    }
+    let completed = tracker.diff(&b);
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].event, "download.completed");
+    assert_eq!(completed[0].payload["downloadId"], "public");
+    super::dispatch_store_method(&mut b, "downloads.clear", &json!({}), &Default::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(b.downloads.len(), 1);
+    assert_eq!(b.downloads[0].id, "private");
+}
