@@ -57,6 +57,33 @@ pub fn browse_dir(data_dir: Option<&str>) -> PathBuf {
     documents_root(&data_root(data_dir)).join("Browse")
 }
 
+/// Held while this process looks at or changes its working folder, which all threads share.
+static WORKING_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `use_socket` with a path to the socket `name` in `dir`. A socket address holds about 100 bytes, so for a longer
+/// path it is the bare name, with `dir` as the working folder meanwhile.
+#[cfg(unix)]
+fn with_socket_path<T>(
+    dir: &Path,
+    name: &str,
+    use_socket: impl FnOnce(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let path = dir.join(name);
+    if std::os::unix::net::SocketAddr::from_pathname(&path).is_ok() {
+        return use_socket(&path);
+    }
+    let _guard = WORKING_FOLDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let previous = std::env::current_dir();
+    std::env::set_current_dir(dir)?;
+    let result = use_socket(Path::new(name));
+    if let Ok(previous) = previous {
+        let _ = std::env::set_current_dir(previous);
+    }
+    result
+}
+
 /// Derives the default session name from the caller's current working directory when `--session`
 /// is not explicitly supplied.
 pub fn resolve_session_name(explicit: Option<&str>) -> String {
@@ -68,6 +95,9 @@ pub fn resolve_session_name(explicit: Option<&str>) -> String {
     {
         return env_name.trim().to_owned();
     }
+    let _guard = WORKING_FOLDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cwd = std::env::current_dir()
         .ok()
         .and_then(|p| p.canonicalize().ok().or(Some(p)))

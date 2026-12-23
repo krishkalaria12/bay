@@ -210,7 +210,10 @@ struct TestDaemon {
 
 impl TestDaemon {
     async fn start(session: &str, ws_url: String) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::start_in(tempfile::tempdir().unwrap(), session, ws_url).await
+    }
+
+    async fn start_in(dir: tempfile::TempDir, session: &str, ws_url: String) -> Self {
         let opts = BrowseClientOptions {
             session: Some(session.to_owned()),
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
@@ -257,6 +260,21 @@ async fn commands_follow_the_tab_to_the_page_a_click_opened() {
 
     assert_eq!(read["value"], json!("Bay Fast Page"));
     assert_eq!(batch["results"][1]["ok"], json!(true));
+}
+
+#[tokio::test]
+async fn a_long_data_folder_path_works() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let dir = tempfile::Builder::new()
+        .prefix(&"long-folder-name-".repeat(8))
+        .tempdir()
+        .unwrap();
+
+    let daemon = TestDaemon::start_in(dir, "far-away", ws_url).await;
+    let read = daemon.send("get", json!({ "what": "title" })).await;
+
+    assert_eq!(read.unwrap()["value"], json!("Bay Fast Page"));
 }
 
 #[tokio::test]

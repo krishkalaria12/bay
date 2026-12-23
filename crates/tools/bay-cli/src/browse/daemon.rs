@@ -30,6 +30,8 @@ use super::flows::{SavedFlow, delete_flow, list_flows, run_flow, save_flow};
 use super::read::{cmd_form, cmd_links, cmd_query, cmd_read, cmd_read_urls};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
+#[cfg(unix)]
+use super::with_socket_path;
 use super::{DAEMON_PROTOCOL, DaemonConfig, ensure_private_browse_dir};
 
 struct DaemonCore {
@@ -158,31 +160,18 @@ async fn serve_platform_listener(
     shutdown: Arc<Notify>,
 ) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    use std::sync::Mutex as StdMutex;
     use tokio::net::UnixListener;
 
-    static BIND_CWD_LOCK: StdMutex<()> = StdMutex::new(());
-
-    // Bind via relative path inside the 0700 browse dir (immune to macOS 104-byte sun_path limit),
-    // restoring the previous cwd under a mutex so concurrent in-process test daemons never collide.
-    let sock_name = format!("{}.sock", config.key);
     let sock_abs = listen_path(config);
     let _ = std::fs::remove_file(&sock_abs);
 
-    let listener = {
-        let _guard = BIND_CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev_cwd = std::env::current_dir().ok();
-        std::env::set_current_dir(&config.browse_dir)
-            .map_err(|e| format!("couldn't chdir into {}: {e}", config.browse_dir.display()))?;
-        let bound = UnixListener::bind(&sock_name);
-        if bound.is_ok() {
-            let _ = std::fs::set_permissions(&sock_name, std::fs::Permissions::from_mode(0o600));
-        }
-        if let Some(prev) = prev_cwd {
-            let _ = std::env::set_current_dir(prev);
-        }
-        bound.map_err(|e| format!("couldn't bind {}: {e}", sock_abs.display()))?
-    };
+    let sock_name = format!("{}.sock", config.key);
+    let listener = with_socket_path(&config.browse_dir, &sock_name, |path| {
+        let listener = UnixListener::bind(path)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        Ok(listener)
+    })
+    .map_err(|e| format!("couldn't bind {}: {e}", sock_abs.display()))?;
 
     loop {
         tokio::select! {

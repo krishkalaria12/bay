@@ -14,6 +14,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::endpoint::EndpointChoice;
 
+#[cfg(unix)]
+use super::with_socket_path;
 use super::{
     DAEMON_ARG, DAEMON_PROTOCOL, DEFAULT_IDLE_CDP_DROP_SECS, DEFAULT_IDLE_EXIT_SECS, DaemonConfig,
     browse_dir, daemon_key, ensure_private_browse_dir, resolve_session_name,
@@ -186,13 +188,12 @@ struct DaemonLink {
 
 #[cfg(unix)]
 async fn connect(config: &DaemonConfig) -> Result<DaemonLink, BrowseClientError> {
-    let sock_path = config.browse_dir.join(format!("{}.sock", config.key));
-    let stream = tokio::time::timeout(
-        Duration::from_secs(1),
-        tokio::net::UnixStream::connect(&sock_path),
-    )
-    .await
-    .map_err(|_| BrowseClientError::Transport("browse daemon connect timed out".into()))?
+    let sock_name = format!("{}.sock", config.key);
+    let stream = with_socket_path(&config.browse_dir, &sock_name, |path| {
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        stream.set_nonblocking(true)?;
+        tokio::net::UnixStream::from_std(stream)
+    })
     .map_err(|e| BrowseClientError::Transport(format!("couldn't connect to daemon: {e}")))?;
     Ok(DaemonLink { stream })
 }
