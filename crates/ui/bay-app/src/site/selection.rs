@@ -114,7 +114,7 @@ pub fn copy_link_to_selection(shell: &Entity<Shell>, tab_id: &str, cx: &mut App)
             show(
                 cx,
                 &window,
-                Toast::new("quote.bubble.fill", "Copied Quote Link")
+                Toast::new("quote.bubble.fill", "Copied quote link")
                     .message("Links directly to the selected text."),
             );
         }

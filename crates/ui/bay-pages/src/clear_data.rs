@@ -12,7 +12,7 @@ use gpui::{Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Wi
 use crate::Host;
 use bay_host::HostExt;
 
-const TITLE: &str = "Clear Browsing Data";
+const TITLE: &str = "Clear browsing data";
 const WIDTH: f32 = 440.;
 /// Where a checkbox's words start.
 const CHECK_INSET: f32 = 24.;

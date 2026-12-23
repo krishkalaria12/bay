@@ -692,9 +692,9 @@ impl SettingsWindow {
         use panes::kit::{self, Kind};
         let sheet = self.engine_sheet.as_ref()?;
         let title = match (&sheet.editing, sheet.preset) {
-            (Some(_), _) => "Edit Search Engine",
-            (None, true) => "Customize Search Shortcut",
-            (None, false) => "Add Search Engine",
+            (Some(_), _) => "Edit search engine",
+            (None, true) => "Customize search shortcut",
+            (None, false) => "Add search engine",
         };
         let editing = sheet.editing.is_some();
         let mut body = vec![
@@ -791,7 +791,7 @@ impl SettingsWindow {
     fn add_awake_site(&mut self, cx: &mut Context<Self>) {
         let input = self.awake_field.read(cx).text().to_owned();
         let Some(site) = awake_sites::site_of(&input) else {
-            self.awake_error = Some("Enter a website such as example.com.".to_owned());
+            self.awake_error = Some("Enter a site, like example.com.".to_owned());
             return cx.notify();
         };
         self.host.edit(cx, |b| awake_sites::add(b, &site));

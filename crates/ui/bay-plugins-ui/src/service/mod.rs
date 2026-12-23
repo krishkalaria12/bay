@@ -174,10 +174,10 @@ fn change_saved<R>(edit: impl FnOnce(&mut Saved) -> Result<R, String>) -> Result
         }
         let mut next = m.saved.clone();
         let value = edit(&mut next)?;
-        let dir = data_dir().ok_or("The plugin data folder isn't available")?;
+        let dir = data_dir().ok_or("The plugin data folder isn’t available")?;
         let text = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         dir.write(host::DOC, &text)
-            .map_err(|e| format!("Couldn't save plugins.json: {e}"))?;
+            .map_err(|e| format!("Couldn’t save plugins.json: {e}"))?;
         m.saved = next;
         Ok(value)
     })
@@ -272,7 +272,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
     let checked = root()
         .zip(approvals())
         .ok_or_else(|| {
-            bay_plugins::manifest::Refusal("The plugin approval folder isn't available".into())
+            bay_plugins::manifest::Refusal("The plugin approval folder isn’t available".into())
         })
         .and_then(|(root, approvals)| {
             bay_runtime::plugin_install::executable(&root, &approvals, &manifest)
@@ -332,7 +332,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
         &json!({ "id": id, "generation": generation }),
         move |answer| {
             if answer != Value::Bool(true) && current(&started, generation) {
-                stop_one(&started, Status::Failed, Some("This Bay can't run plugins"));
+                stop_one(&started, Status::Failed, Some("This Bay can’t run plugins"));
             }
         },
     );
@@ -346,7 +346,7 @@ fn start_one(manifest: Manifest, cx: &mut App) {
                 .is_some_and(|p| p.generation == generation && !p.ready)
         });
         if late {
-            stop_one(&id, Status::Failed, Some("The plugin's script didn't load"));
+            stop_one(&id, Status::Failed, Some("The plugin’s script didn’t load"));
             cx.update(|cx| cx.refresh_windows());
         }
     })
@@ -438,14 +438,14 @@ pub fn start(desktop: Desktop, halted: bool, refresh_source: fn(&str, &mut App),
         )
         .detach();
     let saved = data_dir()
-        .ok_or_else(|| "The plugin data folder isn't available".to_owned())
+        .ok_or_else(|| "The plugin data folder isn’t available".to_owned())
         .and_then(|d| d.read(host::DOC).map_err(|e| e.to_string()))
         .and_then(|text| Saved::read(text.as_deref()).map_err(|e| e.to_string()));
     let (saved, saved_error) = match saved {
         Ok(saved) => (saved, None),
         Err(error) => (
             Saved::default(),
-            Some(format!("Couldn't read plugins.json: {error}")),
+            Some(format!("Couldn’t read plugins.json: {error}")),
         ),
     };
     let secret_jobs = bay_platform::secret_queue::SecretQueue::start(cx);
@@ -498,7 +498,7 @@ fn event(name: &str, payload: &Value, cx: &mut App) {
             stop_one(
                 id,
                 Status::Failed,
-                Some(&format!("The plugin's page {reason}")),
+                Some(&format!("The plugin’s page {reason}")),
             );
             cx.refresh_windows();
         }
@@ -846,7 +846,7 @@ pub fn set_setting(id: &str, key: &str, value: Value, cx: &mut App) -> Result<()
         .iter()
         .find(|s| s.key == key)
         .and_then(|s| protocol::setting_value(s, &value))
-        .ok_or("That isn't a value this setting takes")?;
+        .ok_or("That isn’t a value this setting takes")?;
     change_saved(|saved| {
         saved
             .settings

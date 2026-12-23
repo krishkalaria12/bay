@@ -73,7 +73,7 @@ impl Target {
                             &window,
                             crate::toast::Toast::new(
                                 "exclamationmark.triangle",
-                                "Couldn't reset permissions",
+                                "Couldn’t reset permissions",
                             ),
                         );
                     }

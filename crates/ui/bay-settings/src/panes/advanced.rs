@@ -41,7 +41,7 @@ pub(super) fn advanced(
         None => "Checking…".to_owned(),
         Some(Some(version)) => format!("Version {version}"),
         Some(None) => {
-            "Not available in this build: video that needs it, like Netflix or Disney+, won't play."
+            "Not available in this build: video that needs it, like Netflix or Disney+, won’t play."
                 .to_owned()
         }
     };

@@ -463,7 +463,7 @@ impl DownloadsPanel {
             )
             .child(div().flex_1().min_w_0().child(self.field.clone()))
             .child(
-                Select::new("downloads-filter", "Kind of File", filter, r)
+                Select::new("downloads-filter", "Kind of file", filter, r)
                     .choices(FILTERS.map(|(_, title, _)| title.into()))
                     .about(Some(hint("⌘P", "Ctrl+P").into()))
                     .on_click(

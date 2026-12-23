@@ -131,7 +131,7 @@ fn import_csv_file(
     {
         Ok(rows) => model::importable(&rows),
         Err(reason) => {
-            this.data.import_status = format!("Couldn't import that file: {reason}");
+            this.data.import_status = format!("Couldn’t import that file: {reason}");
             return cx.notify();
         }
     };
@@ -150,14 +150,14 @@ fn import_csv_file(
             match rx.await {
                 Ok(a) if a.get("error").is_none() => saved += 1,
                 _ => {
-                    failure = Some("a password couldn't be saved");
+                    failure = Some("a password couldn’t be saved");
                     break;
                 }
             }
         }
         let _ = this.update(cx, |this, cx| {
             this.data.import_status = match failure {
-                Some(reason) => format!("Couldn't import that file: {reason}"),
+                Some(reason) => format!("Couldn’t import that file: {reason}"),
                 None => model::imported_text(saved),
             };
             this.data.logins.reset();
@@ -186,7 +186,7 @@ fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow
                 "Saved. Import it in Safari › Settings › Passwords › ⋯ › Import Passwords, then delete the file.".to_owned()
             }
         } else if status == Some("writeFailed") {
-            "Couldn't write the file. Try another folder.".to_owned()
+            "Couldn’t write the file. Try another folder.".to_owned()
         } else {
             String::new()
         };
@@ -564,7 +564,7 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             "Delete the password for {}?",
             host_label(&sheet.login.origin)
         ),
-        "You won't be able to sign in with it automatically any more.",
+        "You won’t be able to sign in with it automatically anymore.",
         "Delete",
     )
     .destructive();

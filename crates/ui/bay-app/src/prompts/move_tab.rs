@@ -39,7 +39,7 @@ pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
         if !warn { return run(true, false, cx) }
         let options = super::ConfirmOptions::new(
             "Move tab to another space?",
-            "Each space has separate logins and site data. The tab will reload using the destination space’s data.",
+            "Each space has separate sign-ins and site data. The tab will reload using the destination space’s data.",
             "Move Tab",
         )
         .always("Always Move Tabs")

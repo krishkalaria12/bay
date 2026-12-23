@@ -118,7 +118,7 @@ fn kit_sheet(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(kit::sheet_title("Save Your Recovery Kit"))
+        .child(kit::sheet_title("Save your Recovery Kit"))
         .child(body(
             "Your Recovery Kit contains all you need to recover your data should you lose access to this device.",
             roles,
@@ -285,7 +285,7 @@ fn phrase_sheet(
         }
     };
     vec![
-        kit::sheet_title("Connect with Recovery Phrase"),
+        kit::sheet_title("Connect with a recovery phrase"),
         body(
             "Enter your 24-word recovery phrase to sync with another device.",
             roles,
@@ -358,8 +358,8 @@ fn connect_sheet(
 ) -> Vec<AnyElement> {
     let shown = words.is_some();
     let mut out = vec![
-        kit::sheet_title("Connect Another Device"),
-        body("On your other Mac, open Bay › Settings › Spaces & Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", roles),
+        kit::sheet_title("Connect another device"),
+        body("On your other device, open Bay › Settings › Spaces & Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", roles),
         div()
             .mt(px(space::BLOCK))
             .flex()
@@ -480,7 +480,7 @@ fn phone_sheet(
     };
     if done {
         return vec![
-            kit::sheet_title("Your Phone Is In"),
+            kit::sheet_title("Your phone is in"),
             body(
                 if cfg!(target_os = "macos") {
                     "It syncs in a moment. This Mac now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history."
@@ -505,7 +505,7 @@ fn phone_sheet(
     }
     if let Some(digits) = digits {
         let mut out = vec![
-            kit::sheet_title("Does Your Phone Show These Digits?"),
+            kit::sheet_title("Does your phone show these digits?"),
             body(
                 "Let the phone in only if it shows the same four digits. If it doesn’t, someone else answered the code: cancel.",
                 roles,
@@ -587,7 +587,7 @@ fn phone_sheet(
     let code = bay_sync_engine::normalize_code(input.read(cx).text());
     let ready = bay_sync_engine::is_code(&code);
     let mut out = vec![
-        kit::sheet_title("Add a Phone"),
+        kit::sheet_title("Add a phone"),
         body(
             "On your iPhone or Android phone, open Bay › Settings › Sync › Join with a Code, and type the code it shows.",
             roles,
@@ -682,7 +682,7 @@ pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
 
 fn stop_sheet(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     vec![
-        kit::sheet_title("Stop Syncing This Device?"),
+        kit::sheet_title("Stop syncing this device?"),
         body(
             if cfg!(target_os = "macos") {
                 "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this Mac stays as it is."
@@ -751,7 +751,7 @@ fn delete_sheet(
 ) -> Vec<AnyElement> {
     let check = Checkbox::new(
         "sync-delete-understood",
-        "I understand this cannot be undone",
+        "I understand this can’t be undone",
         understood,
         roles,
     )
@@ -762,9 +762,9 @@ fn delete_sheet(
         cx.notify();
     }));
     vec![
-        kit::sheet_title("Delete Sync Data?"),
+        kit::sheet_title("Delete sync data?"),
         body(
-            "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each Mac stays.",
+            "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each device stays.",
             roles,
         ),
         div()

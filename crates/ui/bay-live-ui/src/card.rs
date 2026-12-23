@@ -247,7 +247,7 @@ fn pull_request<W: LiveWindow>(
             .text_color(color(&theme.accent))
             .hover(|d| d.underline())
             .child(SharedString::from(format!(
-                "Show all {} failures",
+                "Show All {} Failures",
                 failing.len()
             )))
             .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
@@ -263,7 +263,7 @@ fn pull_request<W: LiveWindow>(
             .child(checks_bar(
                 &pr.checks,
                 &colors,
-                bay_new_tab::motion::reduced(cx),
+                bay_widgets::motion::reduced(cx),
             ))
             .child(status_line(symbol, tint(tone, &colors, theme), text, theme))
             .children(failing_rows)

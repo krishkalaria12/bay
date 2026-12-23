@@ -901,7 +901,7 @@ impl Shell {
                         "Are you sure you want to quit Bay?",
                         "Your windows and tabs will be restored the next time you open it.",
                         "Quit",
-                        Some("Don't ask again"),
+                        Some("Don’t ask again"),
                         move |ok, suppressed| done((ok, suppressed)),
                     )
                 },

@@ -221,7 +221,7 @@ pub(super) fn connect_sheet(
             let host = view.host.clone();
             body.push(connect_help(
                 roles,
-                "Enter this code on GitHub (it's on your clipboard), then approve Bay. This sheet closes when you're signed in.",
+                "Enter this code on GitHub (it’s on your clipboard), then approve Bay. This sheet closes when you’re signed in.",
             ));
             body.push(
                 div()

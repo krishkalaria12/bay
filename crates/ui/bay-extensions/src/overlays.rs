@@ -267,7 +267,7 @@ fn pin_dialog(window_id: &str, theme: &Theme, cx: &mut App) -> AnyElement {
             }))
             .into_any_element()
     };
-    let title = "Pin Extensions";
+    let title = "Pin extensions";
     Modal::new("pin-extensions-dialog", title, look, DIALOG_WIDTH)
         .on_dismiss(|_, cx| super::close_pin_dialog(cx))
         .child(

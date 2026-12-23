@@ -336,7 +336,7 @@ pub fn card(
         ),
         Some(SitePreview::Unloaded) => note(format!("Open {name} once to see {what} here."), true),
         Some(SitePreview::Unreadable) => note(
-            format!("{name} didn't answer. Open it to see {what}."),
+            format!("{name} didn’t answer. Open it to see {what}."),
             true,
         ),
         Some(SitePreview::Ready(PreviewData::Gmail(d))) if d.mails.is_empty() => {

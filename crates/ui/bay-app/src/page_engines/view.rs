@@ -177,11 +177,11 @@ pub fn protected_media(
     );
     let why = if streaming {
         format!(
-            "{} plays with Safari's engine, which has the DRM it needs.",
+            "{} plays with Safari’s engine, which has the DRM it needs.",
             host.trim_start_matches("www.")
         )
     } else {
-        "This page runs in WebKit, Safari's engine.".to_owned()
+        "This page runs in WebKit, Safari’s engine.".to_owned()
     };
     let (shell, tab) = (shell.clone(), tab_id.to_owned());
     let title = if streaming {
@@ -208,9 +208,9 @@ pub fn protected_media(
         (
             "webkit-extensions",
             "puzzlepiece.extension",
-            "Extensions don't run here",
+            "Extensions don’t run here",
         ),
-        ("webkit-devtools", "hammer", "DevTools don't open here"),
+        ("webkit-devtools", "hammer", "DevTools don’t open here"),
     ] {
         body = body.child(MenuRow::new(id, title, r).icon(icon).words());
     }

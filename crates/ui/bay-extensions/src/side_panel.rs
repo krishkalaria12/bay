@@ -239,8 +239,8 @@ fn card(
                 )
                 .child(
                     header_button("extension-panel-more", "ellipsis", 13., 400, theme)
-                        .aria_label("More")
-                        .tooltip(bay_widgets::tooltip("More"))
+                        .aria_label("More Actions")
+                        .tooltip(bay_widgets::tooltip("More Actions"))
                         .on_click(move |_, _, cx| {
                             if let Some(ext) = &more {
                                 super::extension_menu(&w1, ext, cx);

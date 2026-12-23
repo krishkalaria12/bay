@@ -11,7 +11,7 @@ use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::color;
 use bay_widgets::tokens::hint;
-use bay_widgets::ui::{ButtonSize, ink};
+use bay_widgets::ui::{ButtonSize, PictureInks, ink, layout_picker};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
 use serde_json::{Value, json};
 
@@ -67,9 +67,9 @@ pub(super) fn tabs(
                 new_tabs,
                 setting_toggle(host, roles, "unreadBadges", Setting::UnreadBadges, Some("Gmail, Slack, X, Discord and other sites that put a count in their title show it on their tile, also while asleep."), cx),
                 setting_toggle(host, roles, "tabReorderHaptics", Setting::TabReorderHaptics, None, cx),
-                setting_toggle(host, roles, "autoPictureInPicture", Setting::AutoPictureInPicture, Some("A video or call you're watching pops out when you switch tabs or leave the window, and returns when you come back."), cx),
+                setting_toggle(host, roles, "autoPictureInPicture", Setting::AutoPictureInPicture, Some("A video or call you\u{2019}re watching pops out when you switch tabs or leave the window, and returns when you come back."), cx),
                 setting_toggle(host, roles, "autoGroupMeetingTabs", Setting::AutoGroupMeetingTabs, None, cx),
-                page_row(roles, "previews", Some("Hover a folder, group or tab to see what's there."), Some(previews_on(host, cx)), cx),
+                page_row(roles, "previews", Some("Hover a folder, group or tab to see what\u{2019}s there."), Some(previews_on(host, cx)), cx),
             ],
         ),
         section_header(roles, "Links and clean up", None),
@@ -136,14 +136,15 @@ fn layout(
     }
     rows.extend([
         setting_toggle(host, roles, "showFullUrl", Setting::ShowFullUrl, Some("Instead of the site alone."), cx),
-        setting_toggle(host, roles, "hideToolbarWhileScrolling", Setting::HideToolbarWhileScrolling, Some("With tabs across the top, scrolling down tucks the toolbar into a thin strip with the site's name. Scroll up, or click the strip, to bring it back."), cx),
+        setting_toggle(host, roles, "hideToolbarWhileScrolling", Setting::HideToolbarWhileScrolling, Some("With tabs across the top, scrolling down tucks the toolbar into a thin strip with the site\u{2019}s name. Scroll up, or click the strip, to bring it back."), cx),
     ]);
     vec![
         section_header(roles, Setting::TabLayout, Some("All windows")),
-        choice_cards(vec![
-            layout_choice(view, roles, "sidebar", "In the sidebar", !top),
-            layout_choice(view, roles, "top", "Across the top of the window", top),
-        ]),
+        layout_picker(if top { "top" } else { "sidebar" }, roles, {
+            let host = host.clone();
+            move |layout, _, cx| host.edit(cx, |b| b.set_tab_layout(layout))
+        })
+        .into_any_element(),
         section_header(
             roles,
             Setting::SidebarPosition,
@@ -177,7 +178,7 @@ const PREVIEWS: [(&str, &str, &str); 3] = [
     (
         "previewGithub",
         "GitHub",
-        "Your open pull requests and the ones waiting on your review, and whether they're approved.",
+        "Your open pull requests and the ones waiting on your review, and whether they\u{2019}re approved.",
     ),
 ];
 
@@ -214,7 +215,7 @@ pub(super) fn previews(
             roles,
             "What shows on hover",
             Some(
-                "Hover a closed folder or group, or a pinned or favorite tab on one of these sites, to see what's there without opening it.",
+                "Hover a closed folder or group, or a pinned or favorite tab on one of these sites, to see what\u{2019}s there without opening it.",
             ),
         ),
         group(roles, rows),
@@ -243,7 +244,7 @@ pub(super) fn clean_up(
         crate::note::header(
             roles,
             "Names and groups",
-            "Apple's on-device model sorts your tabs by topic. Nothing leaves this Mac.",
+            "Apple\u{2019}s on-device model sorts your tabs by topic. Nothing leaves this Mac.",
             "Tidy sorts your tabs by site.",
             cx,
         ),
@@ -251,10 +252,10 @@ pub(super) fn clean_up(
             roles,
             vec![
                 setting_toggle(host, roles, "tidyTabs", Setting::TidyTabs, Some(hint(
-                    "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back.",
-                    "Show Tidy on the sidebar's line once six tabs are open. It sorts your loose tabs into named groups; Ctrl+Z puts them back.",
+                    "Show Tidy on the sidebar\u{2019}s line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back.",
+                    "Show Tidy on the sidebar\u{2019}s line once six tabs are open. It sorts your loose tabs into named groups; Ctrl+Z puts them back.",
                 )), cx),
-                setting_toggle(host, roles, "tidyTabTitles", Setting::TidyTabTitles, Some("When you pin a tab, suggest a shorter name (\"Inbox – Gmail\" becomes \"Gmail\"). The original title stays one click away as Reset Name."), cx),
+                setting_toggle(host, roles, "tidyTabTitles", Setting::TidyTabTitles, Some("When you pin a tab, suggest a shorter name (\u{201c}Inbox – Gmail\u{201d} becomes \u{201c}Gmail\u{201d}). The original title stays one click away as Reset Name."), cx),
             ],
         ),
     ]);
@@ -270,7 +271,7 @@ fn clean_up_row(host: &Host, roles: &Roles, cx: &Context<SettingsWindow>) -> Any
         roles,
         Setting::CleanUpInactiveTabsAfterHours,
         Some(
-            "Closes duplicates and tabs you haven't used for this long. Pinned, playing and selected tabs stay; cleaned tabs are listed under Recently Cleaned. A space can have its own time, in its settings.",
+            "Closes duplicates and tabs you haven\u{2019}t used for this long. Pinned, playing and selected tabs stay; cleaned tabs are listed under Recently Cleaned. A space can have its own time, in its settings.",
         ),
         &CLEAN_UP_CHOICES,
         &current,
@@ -351,87 +352,16 @@ fn awake_sites(
     out
 }
 
-/// A picture of a layout to choose (LayoutChoice).
-fn layout_choice(
-    view: &SettingsWindow,
-    roles: &Roles,
-    layout: &'static str,
-    title: &'static str,
-    selected: bool,
-) -> AnyElement {
-    let (bar, page, fill) = picture_inks(roles);
-    let accent = ink(roles.accent);
-    let host = view.host.clone();
-    let picture = if layout == "sidebar" {
-        div()
-            .flex()
-            .gap(px(5.))
-            .child(
-                div()
-                    .w(relative(0.26))
-                    .pt(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children((0..4).map(|i| {
-                        div()
-                            .h(px(7.))
-                            .rounded(px(3.))
-                            .bg(if i == 1 { accent } else { bar })
-                    })),
-            )
-            .child(div().flex_1().rounded(px(5.)).bg(page))
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .h(px(10.))
-                    .pl(px(26.))
-                    .flex()
-                    .gap(px(4.))
-                    .children((0..3).map(|i| {
-                        div()
-                            .flex_1()
-                            .rounded(px(3.))
-                            .bg(if i == 1 { accent } else { bar })
-                    })),
-            )
-            .child(div().flex_1().rounded(px(5.)).bg(page))
-    };
-    let picture = picture.p(px(space::SMALL)).bg(fill);
-    super::choice_card(
-        format!("layout-{layout}"),
-        roles,
-        picture,
-        title,
-        selected,
-        move |cx| host.edit(cx, |b| b.set_tab_layout(layout)),
-    )
-}
-
-/// The colours the pictures share, light or dark: a bar, the page and the window behind them.
-fn picture_inks(roles: &Roles) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    let pick = |dark: &str, light: &str| color(if roles.dark { dark } else { light });
-    (
-        pick("rgba(255,255,255,0.22)", "rgba(0,0,0,0.16)"),
-        pick("rgba(255,255,255,0.08)", "#FFFFFF"),
-        pick("#2A2A2C", "#E9E9EB"),
-    )
-}
-
-/// The sidebar on one side (SidebarPositionChoice): the window buttons top left either way, faint over the page.
+/// The sidebar on one side: the window buttons top left either way, faint over the page.
 fn side_picture(roles: &Roles, right: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(roles);
+    let PictureInks { bar, page, window } = PictureInks::new(roles);
     div()
         .relative()
         .p(px(6.))
         .flex()
         .when(right, |d| d.flex_row_reverse())
         .gap(px(5.))
-        .bg(fill)
+        .bg(window)
         .child(
             traffic_lights()
                 .absolute()
@@ -456,9 +386,9 @@ fn side_picture(roles: &Roles, right: bool, accent: gpui::Rgba) -> gpui::Div {
         .child(div().flex_1().rounded(px(4.)).bg(page))
 }
 
-/// The address bar in the sidebar or above the page (AddressBarChoice).
+/// The address bar in the sidebar or above the page.
 fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(roles);
+    let PictureInks { bar, page, window } = PictureInks::new(roles);
     let field = color(if roles.dark {
         "rgba(255,255,255,0.14)"
     } else {
@@ -468,7 +398,7 @@ fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Di
         .p(px(6.))
         .flex()
         .gap(px(5.))
-        .bg(fill)
+        .bg(window)
         .child(
             div()
                 .w(relative(0.28))
@@ -522,7 +452,7 @@ fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Di
         )
 }
 
-/// The window buttons in a miniature window (PreviewTrafficLights at size 5).
+/// The window buttons in a miniature window.
 fn traffic_lights() -> gpui::Div {
     div().flex().gap(px(2.5)).children(
         ["#FF5F57", "#FEBC2E", "#28C840"].map(|c| div().size(px(5.)).rounded(px(2.5)).bg(color(c))),

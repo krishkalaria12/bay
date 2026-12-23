@@ -651,7 +651,7 @@ fn form(draft: &Draft, roles: &Roles, cx: &mut Cx) -> AnyElement {
 
 pub fn sheet(view: &mut SettingsWindow, roles: &Roles, cx: &mut Cx) -> Option<AnyElement> {
     let draft = view.slot_ref::<Pane>()?.as_ref()?;
-    let mut body = vec![kit::sheet_title("Report a Problem")];
+    let mut body = vec![kit::sheet_title("Report a problem")];
     let finished = draft.sent.is_some();
     if let Some((reference, seed)) = &draft.sent {
         body.push(icon_row(

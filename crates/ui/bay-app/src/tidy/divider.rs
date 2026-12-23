@@ -148,7 +148,7 @@ pub fn divider(
             .aria_label(SharedString::from(if running {
                 "Tidying tabs"
             } else {
-                "Tidy tabs"
+                "Tidy Tabs"
             }))
             .tooltip(bay_widgets::tooltip("Sort these tabs into groups"))
             .when(!running, |d| {

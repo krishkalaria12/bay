@@ -43,8 +43,8 @@ pub(super) fn search(
                     Setting::CommandBarPreference,
                     Some("What happens when what you type could be a website or a search."),
                     &[
-                        ("website", "Use Website First"),
-                        ("search", "Prefer Search Engine"),
+                        ("website", "Use website first"),
+                        ("search", "Prefer search engine"),
                     ],
                     cx,
                 ),

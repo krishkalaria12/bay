@@ -302,7 +302,13 @@ fn setting_row(
                 cx,
             );
             let about = about.unwrap_or(if kept {
-                "Kept in the Keychain"
+                if cfg!(target_os = "macos") {
+                    "Kept in the Keychain"
+                } else if cfg!(target_os = "windows") {
+                    "Kept in Credential Manager"
+                } else {
+                    "Kept in the keyring"
+                }
             } else {
                 "Not set"
             });
@@ -600,7 +606,7 @@ pub fn pane(
                 "Loading…"
             },
             Some(
-                "Add a plugin's folder to try it. Bay keeps a copy, so changing the original changes nothing until you add it again.",
+                "Add a plugin’s folder to try it. Bay keeps a copy, so changing the original changes nothing until you add it again.",
             ),
             None,
         )]
@@ -656,8 +662,8 @@ pub fn pane(
         );
         out.push(kit::header_with_action(
             roles,
-            "Folders Bay can't run",
-            Some("These folders in the plugins folder aren't plugins this Bay reads."),
+            "Folders Bay can’t run",
+            Some("These folders in the plugins folder aren’t plugins this Bay reads."),
             vec![again],
         ));
         out.push(group(

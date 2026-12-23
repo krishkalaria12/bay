@@ -46,7 +46,7 @@ pub(super) fn updates(
         section_header(
             roles,
             "Updates",
-            (!ready).then_some("Updates aren't set up for this build."),
+            (!ready).then_some("Updates aren’t set up for this build."),
         ),
         group(
             roles,
@@ -56,7 +56,7 @@ pub(super) fn updates(
                     "setting-automaticUpdateChecks",
                     Setting::AutomaticUpdateChecks,
                     Some(
-                        "baybrowser.in counts update checks by version and day, and whether it's this copy's first. Nothing else.",
+                        "baybrowser.in counts update checks by version and day, and whether it’s this copy’s first. Nothing else.",
                     ),
                     ready && checks,
                     ready,
@@ -87,7 +87,7 @@ pub(super) fn updates(
                     Some(if busy {
                         "Finish the current update before changing channels."
                     } else {
-                        "Nightly gets each day's fixes first and is tested less. Switching back to Stable never downgrades: you stay on this version until the next stable release."
+                        "Nightly gets each day’s fixes first and is tested less. Switching back to Stable never downgrades: you stay on this version until the next stable release."
                     }),
                     Some(channel),
                 ),

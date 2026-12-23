@@ -132,8 +132,8 @@ pub fn bar(
             d.child(
                 button("bookmarks-more", theme)
                     .w(px(OVERFLOW_WIDTH))
-                    .tooltip(bay_widgets::tooltip("More bookmarks"))
-                    .aria_label("More bookmarks")
+                    .tooltip(bay_widgets::tooltip("More Bookmarks"))
+                    .aria_label("More Bookmarks")
                     .child(
                         Icon::new("chevron.right.2")
                             .size(12.)
@@ -293,7 +293,7 @@ fn import_button(shell: &Entity<Shell>, window_id: &str, theme: &Theme) -> AnyEl
                 .size(12.)
                 .color(color(&theme.icon)),
         )
-        .child("Import bookmarks")
+        .child("Import Bookmarks")
         .on_click(move |_, _, cx| run_command(&open_shell, &w, "importBrowserData", cx))
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             cx.stop_propagation();
@@ -498,7 +498,7 @@ fn bar_menu(
             ("delete", _, Some(id)) => update_store(shell, cx, |b| b.remove_bookmark(&id)),
             ("addPage", _, _) => edit(shell, w, &space, None, parent.as_deref(), index, cx),
             ("addFolder", _, _) => {
-                let options = PromptOptions::new("New Folder", "Create")
+                let options = PromptOptions::new("New folder", "Create")
                     .placeholder("Folder name")
                     .within(w);
                 let (space, parent) = (space.clone(), parent.clone());

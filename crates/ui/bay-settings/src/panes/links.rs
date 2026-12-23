@@ -237,9 +237,9 @@ pub(super) fn rule_sheet(
     });
     let body = vec![
         kit::sheet_title(if editing {
-            "Edit Link Rule"
+            "Edit link rule"
         } else {
-            "Add Link Rule"
+            "Add link rule"
         }),
         kit::labelled(roles, "When URL", kind_pop_up, None),
         kit::labelled(
@@ -253,7 +253,7 @@ pub(super) fn rule_sheet(
             "From app, optional",
             field_box(roles, &sheet.source_app, None),
             Some(
-                "Use the app's bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
+                "Use the app’s bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
             ),
         ),
         kit::labelled(roles, "Open in", target_pop_up, None),
@@ -406,7 +406,7 @@ fn link_rules(
             roles,
             Setting::ExternalLinkRules,
             Some(
-                "The most specific domain wins, then other rules in order. Domain rules that target a space also apply to new-tab links. Private tabs and sign-in popups stay put.",
+                "The most specific domain wins, then other rules in order. Domain rules that target a space also apply to new-tab links. Private tabs and sign-in pop-ups stay put.",
             ),
             vec![add],
         ),
@@ -546,7 +546,7 @@ fn little_bay(
                     roles,
                     Setting::LittleBayPutAwayAfterHours,
                     Some(
-                        "A Little Bay you've left alone closes. Its page is in the Library's archive, under Little Bay.",
+                        "A Little Bay you’ve left alone closes. Its page is in the Library’s archive, under Little Bay.",
                     ),
                     Some(put_away),
                 ),

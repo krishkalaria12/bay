@@ -96,7 +96,7 @@ const WARNINGS: [(&str, Setting, Option<&str>); 4] = [
     (
         "warnBeforeMovingTabsToSpace",
         Setting::WarnBeforeMovingTabsToSpace,
-        Some("Some site data doesn't come along."),
+        Some("Some site data doesn’t come along."),
     ),
 ];
 
@@ -220,8 +220,8 @@ fn downloads(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> Ve
         crate::note::header(
             roles,
             "Downloads",
-            "Apple's on-device model writes the new names. Nothing leaves this Mac.",
-            "Bay cleans the names on this Mac. Nothing leaves it.",
+            "Apple’s on-device model writes the new names. Nothing leaves this Mac.",
+            "Bay cleans the names on this device. Nothing leaves it.",
             cx,
         ),
         group(
@@ -252,7 +252,7 @@ fn library_and_typing(
         "libraryIn",
         Setting::LibraryIn,
         Some("With tabs on top or the sidebar hidden, it opens as a page."),
-        &[("sidebar", "The Sidebar"), ("page", "A Page")],
+        &[("sidebar", "The sidebar"), ("page", "A page")],
         cx,
     )];
     rows.extend(super::general_rows::spelling(view, roles, cx));

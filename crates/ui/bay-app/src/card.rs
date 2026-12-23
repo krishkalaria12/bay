@@ -739,7 +739,12 @@ fn toolbar_bar(
         } else {
             0.
         };
-    let marks = crate::media::toolbar_marks(&bay_media::MediaWindow::media_host(view), &tab.id, cx);
+    let marks = crate::media::toolbar_marks(
+        &bay_media::MediaWindow::media_host(view),
+        &tab.id,
+        theme,
+        cx,
+    );
     let right = if in_split && focused { 44. } else { 12. }
         + end
         + crate::extensions::toolbar::width(view, cx)
@@ -805,7 +810,7 @@ fn toolbar_bar(
                     .tooltip(bay_widgets::tooltip(if live.is_loading {
                         "Stop Loading This Page"
                     } else {
-                        bay_widgets::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)")
+                        bay_widgets::tokens::hint("Reload (⌘R)", "Reload (Ctrl+R)")
                     }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
@@ -991,7 +996,7 @@ fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement
             })
         })
     };
-    let title = "Page Unresponsive";
+    let title = "Page unresponsive";
     Modal::new("unresponsive", title, &look, 340.)
         .alert()
         .child(
@@ -1019,7 +1024,7 @@ fn blocked_page(
             theme,
             "hand.raised",
             "Bay blocked this page",
-            &format!("{host} is on one of Bay's filter lists, which cover malware, ads and trackers. It may not be safe to visit."),
+            &format!("{host} is on one of Bay’s filter lists, which cover malware, ads and trackers. It may not be safe to visit."),
         ))
         .child(
             div()
@@ -1091,7 +1096,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         .bg(color(&theme.ntp_bar_solid))
                 })
                 .role(Role::Button)
-                .aria_label("Open search")
+                .aria_label("Open Search")
                 .keyboard_control(theme.dark)
                 .child(
                     div()
@@ -1135,7 +1140,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                             div()
                                 .text_size(px(14.))
                                 .text_color(color(&theme.text_primary))
-                                .child("Open search"),
+                                .child("Open Search"),
                         )
                         .child(
                             div()
@@ -1324,7 +1329,7 @@ fn find_bar(
             .mr(px(6.))
             .text_size(px(12.))
             .text_color(error)
-            .child("No results")
+            .child("No matches")
             .into_any_element()
     } else if let (Some(count), false) = (find.count, find.query.is_empty()) {
         div()

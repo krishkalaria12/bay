@@ -629,7 +629,7 @@ impl RowContext {
             .keyboard_control(theme.dark)
             .aria_label(SharedString::from(format!(
                 "{} {name}",
-                if folded { "Expand" } else { "Fold" }
+                if folded { "Expand" } else { "Collapse" }
             )))
             .child(
                 div()
@@ -1846,7 +1846,7 @@ pub(crate) fn pin_icon(
             icon_button(
                 format!("pin-home:{id}"),
                 "arrow.uturn.backward",
-                "Return to pinned page",
+                "Back to Pinned URL",
                 theme,
             )
             .absolute()

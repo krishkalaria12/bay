@@ -407,7 +407,7 @@ pub fn copy_page_url(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let clean = bay_core::input::clean::clean_url(&tab.url);
     copy_text(&clean, cx);
     let title = if clean == tab.url {
-        "Copied Current URL"
+        "Copied current URL"
     } else {
         "Copied a clean link without trackers"
     };

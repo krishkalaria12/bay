@@ -685,7 +685,7 @@ async fn move_for_video(shell: &Entity<Shell>, tab_id: &str, site: &str, cx: &mu
     if let Some(window) = window {
         let toast = Toast::new(
             "play.rectangle",
-            "Opened in Safari's engine for protected media",
+            "Opened in Safari’s engine for protected media",
         )
         .message(format!(
             "{} plays here. You may need to sign in once.",

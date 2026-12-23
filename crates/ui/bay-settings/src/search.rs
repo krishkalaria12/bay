@@ -274,7 +274,7 @@ impl SettingsWindow {
             div()
                 .id("settings-found")
                 .role(gpui::Role::ListBox)
-                .aria_label("Found Settings")
+                .aria_label("Found settings")
                 .flex()
                 .flex_col()
                 .gap(px(space::HAIR))
