@@ -9,8 +9,9 @@ use bay_runtime::overlay_motion::ToastMotion;
 use bay_theme::Theme;
 use bay_theme::design::{TextRole, space};
 use bay_widgets::Icon;
+use bay_widgets::a11y::spoken;
 use bay_widgets::ui::{Button, ButtonSize, Surface, SurfaceRole, ink, solid_look, text};
-use gpui::{AnyElement, App, Context, Global, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Global, SharedString, div, prelude::*, px};
 
 use crate::window::BrowserWindow;
 
@@ -220,6 +221,10 @@ pub fn toast_layer(
             })
         })
     };
+    let said = match &toast.message {
+        Some(message) => format!("{}, {message}", toast.title),
+        None => toast.title.to_string(),
+    };
     let mut words =
         div()
             .flex_1()
@@ -228,11 +233,8 @@ pub fn toast_layer(
     if let Some(message) = toast.message.clone() {
         words = words.child(text(TextRole::Support, r.text_second, message));
     }
-    let card = div()
-        .id(SharedString::from(format!("toast-{id}")))
+    let card = spoken(div().id(SharedString::from(format!("toast-{id}"))), said)
         .max_w(px(420.))
-        .role(Role::Status)
-        .aria_label(SharedString::from(toast.title.clone()))
         .when(action.is_some(), |c| c.occlude())
         .mt(px(space::ITEM * (1. - progress)))
         .child(

@@ -1,7 +1,9 @@
-//! Checks the in-process AccessKit dump without requesting macOS accessibility access.
+//! What screen readers are told, and a check of the in-process AccessKit dump that needs no macOS accessibility access.
 
 use std::collections::HashSet;
 
+use gpui::accesskit::Live;
+use gpui::{Role, StatefulInteractiveElement};
 use serde_json::{Value, json};
 
 fn name(id: &str, nodes: &serde_json::Map<String, Value>, seen: &mut HashSet<String>) -> String {
@@ -32,6 +34,18 @@ fn name(id: &str, nodes: &serde_json::Map<String, Value>, seen: &mut HashSet<Str
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Has a screen reader say `words` when they first show and each time they change, without moving to them.
+pub fn spoken<E: StatefulInteractiveElement>(element: E, words: impl Into<String>) -> E {
+    let words = words.into();
+    element
+        .role(Role::Status)
+        .a11y_synthetic_children(move |tree| {
+            let node = tree.parent_node();
+            node.set_value(words);
+            node.set_live(Live::Polite);
+        })
 }
 
 /// Reports unnamed controls and controls absent from keyboard focus traversal.
