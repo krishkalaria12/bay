@@ -171,7 +171,7 @@ fn question(name: &str, space: &str) -> ConfirmOptions {
         ),
         &format!("Allow in {space}"),
     );
-    options.cancel_title = Some("Don't Allow".to_owned());
+    options.cancel_title = Some("Don’t Allow".to_owned());
     options
 }
 

@@ -266,7 +266,7 @@ fn rename(place: &Place, pin_id: &str, cx: &mut App) {
     let options = crate::prompts::PromptOptions {
         title: "Rename Pin".into(),
         value: Some(name),
-        confirm_title: Some("Rename".into()),
+        confirm_title: "Rename".into(),
         window_id: Some(place.window_id.clone()),
         ..Default::default()
     };

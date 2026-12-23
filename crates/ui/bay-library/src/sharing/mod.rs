@@ -21,13 +21,12 @@ use bay_host::HostExt;
 use bay_host::Toast;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
-/// Says what went wrong: a toast in the window, else an alert with only an OK (importCollectionUrl).
+/// Says what went wrong: a toast in the window, else a notice (importCollectionUrl).
 fn tell(title: &str, message: &str, window_id: Option<&str>, cx: &mut App) {
     if let Some(window) = window_id {
         return show(cx, window, Toast::plain(title).message(message));
     }
-    let mut options = ConfirmOptions::new(title, message, "OK");
-    options.cancel_title = Some("Close".to_owned());
+    let options = ConfirmOptions::notice(title, message);
     bay_host::host(cx).when_confirmed(options, cx, Box::new(|_| {}));
 }
 

@@ -87,9 +87,10 @@ pub fn settings_question(window_id: Option<&str>) -> ConfirmOptions {
             "You need to open System Settings to give Bay permission to show you Notifications."
                 .into(),
         ),
-        confirm_title: Some("Open System Settings".into()),
+        confirm_title: "Open System Settings".into(),
         cancel_title: Some("Not Now".into()),
         window_id: window_id.map(str::to_owned),
+        about_bay: true,
         ..Default::default()
     }
 }
@@ -354,7 +355,7 @@ mod tests {
         );
         let q = settings_question(Some("w1"));
         assert_eq!(q.title, "Bay Needs Notifications Permission");
-        assert_eq!(q.confirm_title.as_deref(), Some("Open System Settings"));
+        assert_eq!(q.confirm_title, "Open System Settings");
         assert_eq!(q.window_id.as_deref(), Some("w1"));
     }
 

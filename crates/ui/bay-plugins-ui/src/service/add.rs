@@ -49,7 +49,7 @@ pub fn add(folder: &Path, cx: &mut App) {
 }
 
 pub(super) fn error(message: &str, cx: &mut App) {
-    let options = ConfirmOptions::new("Bay couldn’t change the plugin", message, "OK");
+    let options = ConfirmOptions::notice("Bay couldn’t change the plugin", message);
     bay_host::host(cx).when_confirmed(parent(options, cx), cx, Box::new(|_| {}));
 }
 

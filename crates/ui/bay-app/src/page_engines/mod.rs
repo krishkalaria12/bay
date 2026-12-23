@@ -458,7 +458,7 @@ async fn may_leave(
     let options = ConfirmOptions {
         title,
         message: Some(message),
-        confirm_title: Some(confirm_title),
+        confirm_title,
         cancel_title: Some("Stay on Page".into()),
         window_id,
         ..Default::default()
@@ -653,7 +653,7 @@ async fn move_shown_tabs(shell: &Entity<Shell>, moves: Vec<(String, String)>, cx
         let options = ConfirmOptions {
             title,
             message: Some(message),
-            confirm_title: Some(action.into()),
+            confirm_title: action.into(),
             cancel_title: Some(cancel.into()),
             window_id,
             ..Default::default()

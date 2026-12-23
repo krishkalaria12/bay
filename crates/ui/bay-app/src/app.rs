@@ -825,13 +825,13 @@ impl Shell {
             return;
         }
         let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
-        let mut options = crate::prompts::ConfirmOptions::new(
+        let options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
             &message,
-            "Close All Tabs",
+            &format!("Close {count} Tabs"),
         )
+        .always("Always Close Tabs")
         .within(window_id);
-        options.suppression = Some("Don’t ask me again".to_owned());
         crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
             crate::prompts::change_store(cx, move |b| {
                 if suppressed {

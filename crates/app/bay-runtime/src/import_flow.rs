@@ -430,7 +430,7 @@ pub fn space_clash_prompt() -> crate::prompts::dialog::ConfirmOptions {
         "Replace this Space",
     )
     .destructive();
-    options.cancel_title = Some("Import as new Space".into());
+    options.cancel_title = Some("Import as New Space".into());
     options
 }
 
@@ -1036,7 +1036,7 @@ mod tests {
             kind: DialogKind::Confirm(space_clash_prompt()),
         };
         assert_eq!(request.confirm_title(), "Replace this Space");
-        assert_eq!(request.cancel_title(), "Import as new Space");
+        assert_eq!(request.cancel_title(), Some("Import as New Space"));
         assert_eq!(
             request.cancelled(),
             DialogAnswer::Confirm {
