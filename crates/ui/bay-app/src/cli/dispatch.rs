@@ -503,7 +503,10 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
     } else {
         limit.clamp(200, 5_000)
     };
-    let args = json!({ "maxUrls": max_urls, "maxVisits": 10 });
+    let mut args = json!({ "maxUrls": max_urls, "maxVisits": 10 });
+    if let Some(cutoff) = cutoff_ms {
+        args["sinceMs"] = json!(cutoff);
+    }
 
     let (tx, rx) = futures::channel::mpsc::unbounded::<(String, Value)>();
     let total = profiles.len();
