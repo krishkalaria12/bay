@@ -374,6 +374,8 @@ impl WarmCdp {
             }
             state.current_target_id = None;
         }
+        // Bay gives the endpoint's address on connecting.
+        self.ensure_connected(state, false).await?;
         if let Some(active_url) = self.active_endpoint_url.clone()
             && let Ok(Ok(body)) =
                 tokio::time::timeout(Duration::from_secs(2), get_json(&active_url)).await

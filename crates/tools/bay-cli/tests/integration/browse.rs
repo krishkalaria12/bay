@@ -25,7 +25,7 @@ use bay_cli::browse::snapshot::{SnapshotOptions, build_snapshot_lines};
 use bay_cli::browse::state::SessionTabsLedger;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -40,6 +40,7 @@ struct MockCdpState {
     closed_sessions: AtomicUsize,
     methods: Mutex<Vec<String>>,
     created_targets: Mutex<Vec<Value>>,
+    attached_targets: Mutex<Vec<Value>>,
     expressions: Mutex<Vec<String>>,
     key_ups: Mutex<Vec<String>>,
 }
@@ -55,6 +56,7 @@ impl MockCdpState {
             closed_sessions: AtomicUsize::new(0),
             methods: Mutex::new(Vec::new()),
             created_targets: Mutex::new(Vec::new()),
+            attached_targets: Mutex::new(Vec::new()),
             expressions: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
@@ -72,6 +74,25 @@ impl MockCdpState {
     }
 }
 
+/// Answers a request for the tab in front, as Bay's DevTools server does. False for any other request.
+async fn answers_active_target(stream: &TcpStream) -> bool {
+    let mut request = [0; 512];
+    let Ok(read) = stream.peek(&mut request).await else {
+        return false;
+    };
+    if !request[..read].starts_with(b"GET /bay/active") {
+        return false;
+    }
+    let body = r#"{"targetId":"FRONT"}"#;
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.writable().await.unwrap();
+    stream.try_write(answer.as_bytes()).unwrap();
+    true
+}
+
 async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -81,6 +102,9 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
         while let Ok((stream, _)) = listener.accept().await {
             let state = state.clone();
             tokio::spawn(async move {
+                if answers_active_target(&stream).await {
+                    return;
+                }
                 let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                     return;
                 };
@@ -160,6 +184,11 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             json!({ "targetId": "T2" })
                         }
                         "Target.attachToTarget" => {
+                            state
+                                .attached_targets
+                                .lock()
+                                .await
+                                .push(params["targetId"].clone());
                             let n = state.attaches.fetch_add(1, Ordering::SeqCst) + 1;
                             json!({ "sessionId": format!("S{n}") })
                         }
@@ -268,10 +297,15 @@ impl TestDaemon {
     }
 
     async fn start_in(dir: tempfile::TempDir, session: &str, ws_url: String) -> Self {
+        Self::start_with(dir, session, Some(ws_url)).await
+    }
+
+    /// Without `ws` the daemon finds the browser through the data folder's control file.
+    async fn start_with(dir: tempfile::TempDir, session: &str, ws: Option<String>) -> Self {
         let opts = BrowseClientOptions {
             session: Some(session.to_owned()),
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
-            ws: Some(ws_url),
+            ws,
             port: None,
             idle_cdp_drop_secs: Some(30),
             idle_exit_secs: Some(60),
@@ -564,6 +598,37 @@ async fn a_change_report_waits_for_the_page_and_has_a_baseline() {
         .collect();
     assert_eq!(snapshots.len(), 2);
     assert!(watch < snapshots[0] && snapshots[0] < settle && settle < snapshots[1]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_session_starts_on_the_tab_in_front() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let port = url::Url::parse(&ws_url).unwrap().port();
+    for folder in [dir.path().to_owned(), dir.path().join("Chromium")] {
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("BayControl.json");
+        let control = json!({
+            "port": port,
+            "browser": "/devtools/browser/test-browse",
+            "token": "a-token-of-the-test",
+            "pid": std::process::id(),
+        });
+        std::fs::write(&file, control.to_string()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let daemon = TestDaemon::start_with(dir, "in-front", None).await;
+
+    daemon
+        .send("get", json!({ "what": "title" }))
+        .await
+        .unwrap();
+
+    assert_eq!(*browser.attached_targets.lock().await, [json!("FRONT")]);
 }
 
 #[tokio::test]
