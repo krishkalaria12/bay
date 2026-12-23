@@ -40,6 +40,9 @@ const LEAN_BLOCKED_URLS: &[&str] = &[
     "*doubleclick.net*",
 ];
 
+/// Chromium's answer when an isolated world went away with the page it was made in.
+const MISSING_CONTEXT: &str = "Cannot find context with specified id";
+
 /// CSS injected into session tabs when `--instant-motion` is enabled.
 const INSTANT_MOTION_SCRIPT: &str = r#"(() => {
   if (document.getElementById('__bay_instant_motion')) return;
@@ -210,8 +213,66 @@ impl WarmCdp {
     }
 
     /// Calls a CDP method and translates connection loss during a mutating command into explicit
-    /// `outcome_unknown` (never retrying).
+    /// `outcome_unknown` (never retrying). An evaluation whose page was left is sent once more, into the page the tab
+    /// shows now: Chromium refused it before running any of it.
     pub async fn cdp_call(
+        &mut self,
+        state: &mut SessionState,
+        method: &str,
+        params: &Value,
+        session_id: Option<&str>,
+        mutating: bool,
+        timeout_ms: u64,
+    ) -> Result<Value, BrowseError> {
+        let answer = self
+            .call_once(state, method, params, session_id, mutating, timeout_ms)
+            .await;
+        let Some(session_id) = session_id else {
+            return answer;
+        };
+        let Some(left_world) = params.get("contextId").and_then(Value::as_i64) else {
+            return answer;
+        };
+        if !matches!(&answer, Err(error) if error.message.contains(MISSING_CONTEXT)) {
+            return answer;
+        }
+        let Some(world_id) = self
+            .world_after_navigation(state, session_id, left_world)
+            .await
+        else {
+            return answer;
+        };
+        let mut params = params.clone();
+        params["contextId"] = json!(world_id);
+        self.call_once(
+            state,
+            method,
+            &params,
+            Some(session_id),
+            mutating,
+            timeout_ms,
+        )
+        .await
+    }
+
+    /// The world of the page now in `session_id`'s tab, given that `left_world` is gone.
+    async fn world_after_navigation(
+        &mut self,
+        state: &mut SessionState,
+        session_id: &str,
+        left_world: i64,
+    ) -> Option<i64> {
+        let tab = state.tab_of_session(session_id)?;
+        if tab.world_id == Some(left_world) {
+            tab.leave_page();
+        }
+        if let Some(world_id) = tab.world_id {
+            return Some(world_id);
+        }
+        self.create_isolated_world(state, session_id).await
+    }
+
+    async fn call_once(
         &mut self,
         state: &mut SessionState,
         method: &str,
@@ -380,45 +441,71 @@ impl WarmCdp {
         if let Some(world_id) = state.attached.get(target_id).and_then(|t| t.world_id) {
             return Ok((session_id, Some(world_id)));
         }
-        // Best-effort isolated world creation; falls back cleanly to default world on minimal CDP mocks.
+        // Best effort; falls back cleanly to the default world on minimal CDP mocks.
+        let world_id = self.create_isolated_world(state, &session_id).await;
+        Ok((session_id, world_id))
+    }
+
+    /// `ensure_isolated_world`, checked against the page: after a navigation this is the new page's world, and the old
+    /// page's refs are gone.
+    pub async fn ensure_current_world(
+        &mut self,
+        state: &mut SessionState,
+        target_id: &str,
+    ) -> Result<(String, Option<i64>), BrowseError> {
+        let (session_id, Some(world_id)) = self.ensure_isolated_world(state, target_id).await?
+        else {
+            return self.ensure_isolated_world(state, target_id).await;
+        };
+        self.cdp_call(
+            state,
+            "Runtime.evaluate",
+            &json!({ "expression": "1", "returnByValue": true, "contextId": world_id }),
+            Some(&session_id),
+            false,
+            5_000,
+        )
+        .await?;
+        self.ensure_isolated_world(state, target_id).await
+    }
+
+    async fn create_isolated_world(
+        &mut self,
+        state: &mut SessionState,
+        session_id: &str,
+    ) -> Option<i64> {
         let frame_tree = self
-            .cdp_call(
+            .call_once(
                 state,
                 "Page.getFrameTree",
                 &json!({}),
-                Some(&session_id),
+                Some(session_id),
                 false,
                 5_000,
             )
             .await
-            .ok();
+            .ok()?;
         let frame_id = frame_tree
-            .as_ref()
-            .and_then(|v| v.pointer("/frameTree/frame/id"))
-            .and_then(Value::as_str);
-        if let Some(fid) = frame_id
-            && let Ok(world) = self
-                .cdp_call(
-                    state,
-                    "Page.createIsolatedWorld",
-                    &json!({
-                        "frameId": fid,
-                        "worldName": ISOLATED_WORLD_NAME,
-                        "grantUniveralAccess": false
-                    }),
-                    Some(&session_id),
-                    false,
-                    5_000,
-                )
-                .await
-            && let Some(ctx_id) = world.get("executionContextId").and_then(Value::as_i64)
-        {
-            if let Some(tab) = state.attached.get_mut(target_id) {
-                tab.world_id = Some(ctx_id);
-            }
-            return Ok((session_id, Some(ctx_id)));
-        }
-        Ok((session_id, None))
+            .pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)?;
+        let world = self
+            .call_once(
+                state,
+                "Page.createIsolatedWorld",
+                &json!({
+                    "frameId": frame_id,
+                    "worldName": ISOLATED_WORLD_NAME,
+                    "grantUniveralAccess": false
+                }),
+                Some(session_id),
+                false,
+                5_000,
+            )
+            .await
+            .ok()?;
+        let world_id = world.get("executionContextId").and_then(Value::as_i64)?;
+        state.tab_of_session(session_id)?.world_id = Some(world_id);
+        Some(world_id)
     }
 
     /// Configures `--lean`, `--instant-motion`, and `--viewport` on an attached session tab.

@@ -8,7 +8,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bay_cli::browse::client::{BrowseClientError, BrowseClientOptions, build_config, send_command};
@@ -34,6 +34,8 @@ struct MockCdpState {
     attaches: AtomicUsize,
     visibility_polls: AtomicUsize,
     drop_next_mouse_pressed: AtomicBool,
+    /// The isolated world of the page now showing; `navigate` ends it.
+    world: AtomicU64,
     methods: Mutex<Vec<String>>,
     key_ups: Mutex<Vec<String>>,
 }
@@ -45,9 +47,15 @@ impl MockCdpState {
             attaches: AtomicUsize::new(0),
             visibility_polls: AtomicUsize::new(0),
             drop_next_mouse_pressed: AtomicBool::new(false),
+            world: AtomicU64::new(42),
             methods: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
+    }
+
+    /// The page leaves on its own, as after a click on a link.
+    fn navigate(&self) {
+        self.world.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -97,6 +105,20 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                         state.key_ups.lock().await.push(k.to_owned());
                     }
 
+                    if params
+                        .get("contextId")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|world| world != state.world.load(Ordering::SeqCst))
+                    {
+                        let reply = json!({
+                            "id": id,
+                            "sessionId": session,
+                            "error": { "code": -32000, "message": "Cannot find context with specified id" }
+                        });
+                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                        continue;
+                    }
+
                     let result = match method.as_str() {
                         "Target.getTargets" => json!({
                             "targetInfos": [{
@@ -113,7 +135,9 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                         }
                         "Target.closeTarget" => json!({ "success": true }),
                         "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "F1" } } }),
-                        "Page.createIsolatedWorld" => json!({ "executionContextId": 42 }),
+                        "Page.createIsolatedWorld" => {
+                            json!({ "executionContextId": state.world.load(Ordering::SeqCst) })
+                        }
                         "Page.navigate" => json!({ "frameId": "F1", "loaderId": "L1" }),
                         "Runtime.evaluate" => {
                             let expr = params
@@ -127,6 +151,14 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 json!("Bay Fast Page")
                             } else if expr == "location.href" {
                                 json!("https://bay.example")
+                            } else if expr.contains("modalDetected: false") {
+                                json!({
+                                    "url": "https://bay.example",
+                                    "title": "Bay Fast Page",
+                                    "elements": [
+                                        { "role": "button", "name": "Next", "interactive": true }
+                                    ]
+                                })
                             } else if expr.contains("__bayResolveSteps") {
                                 json!({
                                     "found": true,
@@ -168,6 +200,81 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
     });
 
     (ws_url, handle)
+}
+
+/// A browse daemon on a mock browser, and its state folder.
+struct TestDaemon {
+    opts: BrowseClientOptions,
+    _dir: tempfile::TempDir,
+}
+
+impl TestDaemon {
+    async fn start(session: &str, ws_url: String) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = BrowseClientOptions {
+            session: Some(session.to_owned()),
+            data_dir: Some(dir.path().to_string_lossy().into_owned()),
+            ws: Some(ws_url),
+            port: None,
+            idle_cdp_drop_secs: Some(30),
+            idle_exit_secs: Some(60),
+        };
+        let config = build_config(&opts);
+        tokio::spawn(async move { serve_daemon(config).await });
+        let daemon = Self { opts, _dir: dir };
+        for _ in 0..80 {
+            if daemon.send("status", json!({})).await.is_ok() {
+                return daemon;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("browse daemon did not start in time");
+    }
+
+    async fn send(&self, cmd: &str, params: Value) -> Result<Value, BrowseClientError> {
+        send_command(&self.opts, cmd, params, Duration::from_secs(5), false)
+            .await
+            .map(|reply| reply.value)
+    }
+}
+
+#[tokio::test]
+async fn commands_follow_the_tab_to_the_page_a_click_opened() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("navigates", ws_url).await;
+    let title = json!({ "what": "title" });
+    let parallel = json!({
+        "parallel": true,
+        "steps": [{ "cmd": "get", "params": title }, { "cmd": "get", "params": title }]
+    });
+
+    daemon.send("get", title.clone()).await.unwrap();
+    browser.navigate();
+    let read = daemon.send("get", title).await.unwrap();
+    browser.navigate();
+    let batch = daemon.send("batch", parallel).await.unwrap();
+
+    assert_eq!(read["value"], json!("Bay Fast Page"));
+    assert_eq!(batch["results"][1]["ok"], json!(true));
+}
+
+#[tokio::test]
+async fn a_ref_from_the_page_before_is_refused() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("old-refs", ws_url).await;
+    let next = json!({ "selector": "@e1" });
+
+    daemon
+        .send("snapshot", json!({ "interactive": true }))
+        .await
+        .unwrap();
+    daemon.send("click", next.clone()).await.unwrap();
+    browser.navigate();
+    let refused = daemon.send("click", next).await.unwrap_err();
+
+    assert!(matches!(refused, BrowseClientError::Remote { ref code, .. } if code == "stale_ref"));
 }
 
 #[tokio::test]
@@ -751,7 +858,7 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
                             } else if expr == "location.href" {
                                 json!("https://bay.example/app")
                             } else if expr.contains("__bayClickDelivered = false")
-                                || expr.contains("Boolean(window.__bayClickDelivered)")
+                                || expr.contains("window.__bayClickDelivered ??")
                             {
                                 json!(true)
                             } else if expr.contains("modalDetected: false") {

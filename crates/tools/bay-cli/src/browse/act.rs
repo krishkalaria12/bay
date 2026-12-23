@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use super::cdp::{BrowseError, WarmCdp};
 use super::changes::{build_change_report, capture_pre_action};
-use super::locators::{JS_RESOLVE_LOCATOR_HELPER, parse_locator, probe_locator, steps_to_json};
+use super::locators::{
+    JS_RESOLVE_LOCATOR_HELPER, parse_locator, probe_locator, resolve_ref, steps_to_json,
+};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
@@ -175,9 +177,9 @@ pub async fn confirmed_click(
         .await?;
     state.held.mouse_button = None;
 
-    // Verify delivery flag (page may have navigated away, which itself counts as delivered!).
+    // No flag means the click left the page, which counts as delivered.
     let mut check_params =
-        json!({ "expression": "Boolean(window.__bayClickDelivered)", "returnByValue": true });
+        json!({ "expression": "window.__bayClickDelivered ?? true", "returnByValue": true });
     if let Some(ctx) = world_id {
         check_params["contextId"] = json!(ctx);
     }
@@ -226,23 +228,7 @@ pub async fn confirmed_fill(
         None
     };
 
-    let ref_entry = if locator.trim().starts_with("@e") {
-        let entry = state
-            .attached
-            .get(target_id)
-            .and_then(|t| t.refs.get(locator.trim()))
-            .cloned();
-        if entry.is_none() {
-            return Err(BrowseError::new(
-                "stale_ref",
-                format!("Ref '{locator}' is stale; refresh with `snapshot -i`."),
-            ));
-        }
-        entry
-    } else {
-        None
-    };
-
+    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
     let steps = parse_locator(locator, ref_entry.as_ref(), true);
     let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
     let val_json = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
@@ -347,17 +333,7 @@ pub async fn confirmed_select(
         None
     };
 
-    let ref_entry = locator
-        .trim()
-        .starts_with("@e")
-        .then(|| {
-            state
-                .attached
-                .get(target_id)
-                .and_then(|t| t.refs.get(locator.trim()))
-                .cloned()
-        })
-        .flatten();
+    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
     let steps = parse_locator(locator, ref_entry.as_ref(), true);
     let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
     let opt_json = serde_json::to_string(option_value).unwrap_or_else(|_| "\"\"".into());
@@ -445,17 +421,7 @@ pub async fn confirmed_check(
         None
     };
 
-    let ref_entry = locator
-        .trim()
-        .starts_with("@e")
-        .then(|| {
-            state
-                .attached
-                .get(target_id)
-                .and_then(|t| t.refs.get(locator.trim()))
-                .cloned()
-        })
-        .flatten();
+    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
     let steps = parse_locator(locator, ref_entry.as_ref(), true);
     let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;

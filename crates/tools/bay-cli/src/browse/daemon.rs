@@ -437,9 +437,7 @@ async fn execute_command(
                 )
                 .await?;
             if let Some(tab) = state.attached.get_mut(&tid) {
-                // Navigation invalidates cached isolated world & refs.
-                tab.world_id = None;
-                tab.refs.clear();
+                tab.leave_page();
             }
             Ok(json!({
                 "targetId": tid,
@@ -791,8 +789,7 @@ async fn execute_command(
                 )
                 .await?;
             if let Some(tab) = state.attached.get_mut(&tid) {
-                tab.world_id = None;
-                tab.refs.clear();
+                tab.leave_page();
             }
             Ok(json!({ "reloaded": true, "targetId": tid }))
         }

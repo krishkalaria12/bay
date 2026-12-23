@@ -29,6 +29,14 @@ pub struct AttachedTab {
     pub last_used_ms: u64,
 }
 
+impl AttachedTab {
+    /// Forgets what belonged to the page the tab has left: its isolated world and `@eN` refs.
+    pub fn leave_page(&mut self) {
+        self.world_id = None;
+        self.refs.clear();
+    }
+}
+
 /// One `@eN` accessibility/DOM reference cached on a tab (populated by Phase 3 snapshots).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +141,12 @@ impl SessionState {
             reconnects: 0,
             owned_targets,
         }
+    }
+
+    pub fn tab_of_session(&mut self, session_id: &str) -> Option<&mut AttachedTab> {
+        self.attached
+            .values_mut()
+            .find(|tab| tab.session_id == session_id)
     }
 
     pub fn record_owned_tab(&mut self, target_id: &str, bay_tab_id: Option<String>, url: &str) {

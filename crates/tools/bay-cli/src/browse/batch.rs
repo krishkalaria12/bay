@@ -148,7 +148,7 @@ pub async fn execute_batch(
             if j - i >= 2 {
                 parallel_used = true;
                 let tid = cdp.resolve_target(state, default_target).await?;
-                let (session, world_id) = cdp.ensure_isolated_world(state, &tid).await?;
+                let (session, world_id) = cdp.ensure_current_world(state, &tid).await?;
                 let cdp_conn = cdp.ensure_connected(state, false).await?;
                 // Fan out read-only JS evaluations concurrently on the single warm WebSocket!
                 let mut futs = Vec::with_capacity(j - i);

@@ -296,6 +296,34 @@ const __bayResolveSteps = (steps) => {
 };
 "#;
 
+/// The control behind an `@eN` locator, or `None` for any other locator. A ref only counts on the page it was given out
+/// on: the same selector on the next page can be another control.
+pub async fn resolve_ref(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+) -> Result<Option<RefEntry>, BrowseError> {
+    let ref_id = locator.trim();
+    if !ref_id.starts_with("@e") {
+        return Ok(None);
+    }
+    cdp.ensure_current_world(state, target_id).await?;
+    let entry = state
+        .attached
+        .get(target_id)
+        .and_then(|tab| tab.refs.get(ref_id));
+    match entry {
+        Some(entry) => Ok(Some(entry.clone())),
+        None => Err(BrowseError::new(
+            "stale_ref",
+            format!(
+                "Ref '{ref_id}' is not in the current snapshot table. Run `bay browse snapshot -i` to refresh refs."
+            ),
+        )),
+    }
+}
+
 /// Resolves a unified locator (including `@eN` refs) in `target_id` and returns element geometry,
 /// hit-test info (`coveredBy`, `outsideViewport`), disabled state, and tag/type metadata.
 pub async fn probe_locator(
@@ -305,25 +333,7 @@ pub async fn probe_locator(
     raw_locator: &str,
     prefer_label: bool,
 ) -> Result<Value, BrowseError> {
-    let ref_entry = if raw_locator.trim().starts_with("@e") {
-        let entry = state
-            .attached
-            .get(target_id)
-            .and_then(|t| t.refs.get(raw_locator.trim()))
-            .cloned();
-        if entry.is_none() {
-            return Err(BrowseError::new(
-                "stale_ref",
-                format!(
-                    "Ref '{raw_locator}' is not in the current snapshot table. Run `bay browse snapshot -i` to refresh refs."
-                ),
-            ));
-        }
-        entry
-    } else {
-        None
-    };
-
+    let ref_entry = resolve_ref(cdp, state, target_id, raw_locator).await?;
     let steps = parse_locator(raw_locator, ref_entry.as_ref(), prefer_label);
     let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
