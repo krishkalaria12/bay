@@ -132,6 +132,8 @@ pub struct BrowserStore {
     pub(crate) sites: crate::input::discovery::SiteShortcuts,
     state: Arc<Mutex<State>>,
     file: PathBuf,
+    /// Held by whoever writes the file: the save thread, or a flush.
+    saving: Arc<Mutex<()>>,
     observers: Mutex<Vec<Arc<dyn StoreObserver>>>,
     saver: Mutex<Sender<()>>,
     outcome: LoadOutcome,
@@ -191,16 +193,17 @@ fn write(file: &Path, data: &BrowserData) -> Result<(), StoreError> {
         .entry("pinTabs")
         .or_insert_with(|| Value::Object(Default::default()));
     let text = serde_json::to_vec(&document).map_err(|error| fail(&error))?;
-    let draft = file.with_extension("json.tmp");
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|error| fail(&error))?;
-    }
-    fs::write(&draft, text).map_err(|error| fail(&error))?;
-    fs::rename(&draft, file).map_err(|error| fail(&error))
+    crate::disk::replace_file(file, &text).map_err(|error| fail(&error))
 }
 
-/// Saves the newest state when it changed since the last save.
-fn save_if_changed(state: &Mutex<State>, file: &Path) -> Result<(), StoreError> {
+/// Saves the newest state when it changed since the last save. `saving` is held throughout, so a slower save of an
+/// older state never lands over a newer one.
+fn save_if_changed(
+    state: &Mutex<State>,
+    saving: &Mutex<()>,
+    file: &Path,
+) -> Result<(), StoreError> {
+    let _saving = lock(saving);
     let (data, revision) = {
         let state = lock(state);
         if state.revision == state.saved_revision {
@@ -268,7 +271,9 @@ impl BrowserStore {
         state.record_visit();
         let state = Arc::new(Mutex::new(state));
         let (sender, receiver) = mpsc::channel::<()>();
-        let (saver_state, saver_file) = (Arc::clone(&state), file.clone());
+        let saving = Arc::new(Mutex::new(()));
+        let (saver_state, saver_saving, saver_file) =
+            (Arc::clone(&state), Arc::clone(&saving), file.clone());
         thread::Builder::new()
             .name("bay-store-save".into())
             .spawn(move || {
@@ -282,7 +287,7 @@ impl BrowserStore {
                         }
                     }
                     // A failed save stays dirty and is tried again after the next change or flush.
-                    let _ = save_if_changed(&saver_state, &saver_file);
+                    let _ = save_if_changed(&saver_state, &saver_saving, &saver_file);
                 }
             })
             .expect("the save thread starts");
@@ -291,6 +296,7 @@ impl BrowserStore {
             sites: crate::input::discovery::SiteShortcuts::open(file.parent()),
             state,
             file,
+            saving,
             observers: Mutex::new(Vec::new()),
             saver: Mutex::new(sender),
             outcome,
@@ -458,7 +464,7 @@ impl BrowserStore {
 
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.
     pub fn flush(&self) -> Result<(), StoreError> {
-        save_if_changed(&self.state, &self.file)
+        save_if_changed(&self.state, &self.saving, &self.file)
     }
 
     pub fn observe(&self, observer: Arc<dyn StoreObserver>) {
