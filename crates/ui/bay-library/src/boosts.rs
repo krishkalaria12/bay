@@ -207,14 +207,15 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     });
 }
 
+/// Closes the editor in `window`. From one of the editor's own listeners, use `Editor::close`.
 fn close(window: &str, cx: &mut App) {
-    if let Some(editor) = cx.default_global::<Editors>().0.remove(window) {
-        let e = editor.read(cx);
-        e.host
-            .boost_pages(cx)
-            .evaluate_picker(&e.tab, &model::picker::picker(None, None));
+    let editor = cx
+        .try_global::<Editors>()
+        .and_then(|s| s.0.get(window))
+        .cloned();
+    if let Some(editor) = editor {
+        editor.update(cx, |e, cx| e.close(cx));
     }
-    cx.refresh_windows();
 }
 
 /// The editor over a tab's page, if one is open.
@@ -451,6 +452,16 @@ impl Editor {
                     self.host.store(cx).shown_address(&self.tab),
                 )
             })
+    }
+
+    /// Closes this editor, its picker gone from the page. Its listeners already hold the entity,
+    /// so nothing here may read it from `cx`: GPUI panics on that.
+    fn close(&self, cx: &mut App) {
+        cx.default_global::<Editors>().0.remove(&self.window);
+        self.host
+            .boost_pages(cx)
+            .evaluate_picker(&self.tab, &model::picker::picker(None, None));
+        cx.refresh_windows();
     }
 
     fn patch(&self, value: Value, cx: &mut App) {

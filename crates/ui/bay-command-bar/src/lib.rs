@@ -853,18 +853,42 @@ impl CommandBar {
             .filter_map(|id| b.tabs.get(id))
             .filter(|t| t.peek_of.is_none())
             .collect();
-        let mut seen = std::collections::HashSet::new();
-        tabs.retain(|t| seen.insert(t.id.clone()));
+        fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+            if needle_lower.is_empty() {
+                return true;
+            }
+            if haystack.is_ascii() && needle_lower.is_ascii() {
+                let h = haystack.as_bytes();
+                let n = needle_lower.as_bytes();
+                if n.len() > h.len() {
+                    return false;
+                }
+                let first = n[0];
+                let limit = h.len() - n.len();
+                for i in 0..=limit {
+                    if h[i].to_ascii_lowercase() == first
+                        && h[i..i + n.len()]
+                            .iter()
+                            .zip(n.iter())
+                            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            haystack.to_lowercase().contains(needle_lower)
+        }
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        tabs.retain(|t| seen.insert(t.id.as_str()));
         tabs.into_iter()
             .filter(|t| {
-                let hay = format!(
-                    "{} {} {}",
-                    bay_runtime::library::lists::tab_title(t),
-                    t.title,
-                    t.url
-                )
-                .to_lowercase();
-                words.iter().all(|w| hay.contains(w))
+                let display = bay_runtime::library::lists::tab_title(t);
+                words.iter().all(|w| {
+                    contains_case_insensitive(&display, w)
+                        || contains_case_insensitive(&t.title, w)
+                        || contains_case_insensitive(&t.url, w)
+                })
             })
             .take(40)
             .map(|t| Suggestion::Page {

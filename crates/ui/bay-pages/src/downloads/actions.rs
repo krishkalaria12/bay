@@ -31,8 +31,8 @@ pub fn offered(host: &Host, d: &Download, cx: &App) -> Vec<PaletteAction> {
     )
 }
 
-/// Asks the engine of the profile that has the download.
-fn command(host: &Host, d: &Download, command: &str, cx: &mut App, done: Done) {
+/// Asks the engine of the profile that has the download to pause, resume or cancel it.
+pub fn command(host: &Host, d: &Download, command: &str, cx: &mut App, done: Done) {
     let profile = d
         .extra
         .get("engineProfile")

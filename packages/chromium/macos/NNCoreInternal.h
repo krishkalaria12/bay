@@ -145,6 +145,8 @@ bool EngineHasTabModel();
 @interface NNCoreFavicons (Tabs)
 // A tab of `profile` showed this favicon: fetch() for its URL in that profile uses it instead of downloading it again.
 + (void)noteImage:(nullable NSImage *)image forURL:(nullable NSString *)url profile:(nullable NSString *)profile;
+// The image as a PNG data: URL at the size the app draws icons, kept nowhere.
++ (nullable NSString *)dataURLForImage:(nullable NSImage *)image;
 @end
 
 NS_ASSUME_NONNULL_END

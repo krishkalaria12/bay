@@ -25,6 +25,8 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
 
 # Rules
 - Before committing, run linting and type checking commands and if any error, fix it before moving forward
+- If the checks the pre-push hook runs (`.githooks/pre-push`) have already passed on the exact code being pushed, don't run the
+  hook again: push with `git push --no-verify`. If any of them hasn't, run it first.
 
 # Telemetry
 

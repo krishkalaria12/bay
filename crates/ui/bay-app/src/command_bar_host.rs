@@ -62,25 +62,25 @@ impl CommandBarHost for ShellHost {
         else {
             return Vec::new();
         };
-        let sync = crate::sync::ui();
-        if !sync.enabled
-            || !sync.types.tabs
-            || matches!(
-                sync.status,
-                bay_sync_engine::SyncStatus::Locked | bay_sync_engine::SyncStatus::Reset
-            )
-        {
-            return Vec::new();
-        }
-        let Some(tabs) = sync.remote_tabs.get(&window.space_id) else {
-            return Vec::new();
-        };
-        bay_core::sync::tab_search::tab_matches(
-            tabs,
-            query,
-            shell.store.now() as i64,
-            shell.reading.enabled(),
-        )
+        let now = shell.store.now() as i64;
+        let reading_enabled = shell.reading.enabled();
+        let space_id = window.space_id.as_str();
+        crate::sync::with_ui(|sync| {
+            if !sync.enabled
+                || !sync.types.tabs
+                || matches!(
+                    sync.status,
+                    bay_sync_engine::SyncStatus::Locked | bay_sync_engine::SyncStatus::Reset
+                )
+            {
+                return Vec::new();
+            }
+            let Some(tabs) = sync.remote_tabs.get(space_id) else {
+                return Vec::new();
+            };
+            bay_core::sync::tab_search::tab_matches(tabs, query, now, reading_enabled)
+        })
+        .unwrap_or_default()
     }
 
     fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App) {

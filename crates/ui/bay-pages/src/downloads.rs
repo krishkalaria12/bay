@@ -21,7 +21,7 @@ pub mod actions;
 mod row;
 
 pub use actions::Place;
-pub use row::{download_row, file_icon_element};
+pub use row::{download_row, file_icon_element, file_icon_image};
 
 /// A row with the group's edge round it.
 const ROW: f32 = ListRow::TALL + 2. * space::TIGHT;

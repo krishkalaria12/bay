@@ -478,6 +478,11 @@ async fn plugin_host_uses_one_authenticated_connection_and_preserves_json_input(
     let server = async {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = accept_async(stream).await.unwrap();
+        // It says who runs it first, and doesn't wait for the answer.
+        let caller: Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(caller["method"], "Bay.caller");
+        assert!(caller["params"]["name"].is_string());
         for (params, result) in [
             (
                 json!({"op":"run","args":{"id":"demo","command":"hello","input":input}}),
@@ -623,4 +628,27 @@ fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
         assert_eq!(record["$session_id"].as_str(), sharing.then_some(session));
         assert_eq!(record["distinct_id"].as_str(), sharing.then_some(install));
     }
+}
+
+#[test]
+fn a_repl_error_says_what_went_wrong() {
+    use std::io::Write;
+
+    let mut repl = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .arg("repl")
+        .env("BAY_DATA_DIR", "/nonexistent")
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    repl.stdin
+        .take()
+        .unwrap()
+        .write_all(b"(() => { throw new RangeError('too far') })()\n")
+        .unwrap();
+    let output = repl.wait_with_output().unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("RangeError: too far"), "{stderr}");
 }
