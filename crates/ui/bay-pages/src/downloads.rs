@@ -34,8 +34,13 @@ const CARD: f32 = 81.;
 const GAP: f32 = 8.;
 const ICON: f32 = 36.;
 
-/// The Finder's icons by file (or kind) and size, drawn once.
-type IconCache = HashMap<(String, u32), Option<Arc<Image>>>;
+/// Every icon is asked for at the largest size one is shown at, and scaled from there.
+const ICON_DRAWN: f64 = 44.;
+/// More than any list shows at once.
+const ICONS_KEPT: usize = 256;
+
+/// The Finder's icons by file (or kind), drawn once.
+type IconCache = HashMap<String, Arc<Image>>;
 
 thread_local! {
     static ICONS: RefCell<IconCache> = RefCell::new(HashMap::new());
@@ -45,22 +50,18 @@ thread_local! {
 
 /// The file's icon (FileIcon): the Finder's, else a document symbol.
 pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
-    let key = (
-        if path.is_empty() {
-            "file.bin".to_owned()
-        } else {
-            path.to_owned()
-        },
-        size as u32,
-    );
+    let path = if path.is_empty() { "file.bin" } else { path };
     let image = ICONS.with_borrow_mut(|icons| {
-        if let Some(Some(image)) = icons.get(&key) {
+        if let Some(image) = icons.get(path) {
             return Some(image.clone());
         }
-        let image = file_icon(&key.0, f64::from(size))
-            .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
-        icons.insert(key, image.clone());
-        image
+        let png = file_icon(path, ICON_DRAWN)?;
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+        if icons.len() >= ICONS_KEPT {
+            icons.clear();
+        }
+        icons.insert(path.to_owned(), image.clone());
+        Some(image)
     });
     match image {
         Some(image) => img(image).size(px(size)).into_any_element(),
