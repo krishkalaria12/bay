@@ -1,7 +1,7 @@
 //! The ⌃⇥ tab switcher: its steps, the keyboard and pointer while it's open, and its panel.
 
+use bay_runtime::site::address::own_page;
 use bay_runtime::tab_switcher::RecentTabs;
-use bay_state::model::{INTERNAL_PAGES, Tab, internal_page_of};
 use bay_theme::Theme;
 use bay_theme::design::{Roles, corner, space};
 use bay_widgets::ui::{
@@ -63,7 +63,7 @@ struct RecentRow {
 impl RecentRow {
     fn new(shell: &Entity<Shell>, id: &str, dark: bool, cx: &mut App) -> Option<Self> {
         let tab = shell.read(cx).store.tabs.get(id)?.clone();
-        let own = own_page(&tab);
+        let own = own_page(&tab.url).map(|page| page.name);
         let title = own
             .filter(|_| tab.custom_title.as_ref().is_none_or(String::is_empty))
             .map_or_else(|| sidebar::tab_title(&tab), str::to_owned);
@@ -136,15 +136,6 @@ impl RecentRow {
             }))
             .child(row)
     }
-}
-
-/// The name of the app's own page the tab shows, if it shows one.
-fn own_page(tab: &Tab) -> Option<&'static str> {
-    let page = internal_page_of(tab.destination())?;
-    INTERNAL_PAGES
-        .iter()
-        .find(|(id, _)| *id == page)
-        .map(|(_, title)| *title)
 }
 
 pub(crate) fn start_switcher_capture(shell: &Entity<Shell>, cx: &App) {

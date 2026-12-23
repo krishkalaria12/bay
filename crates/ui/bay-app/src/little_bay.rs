@@ -7,14 +7,13 @@ use std::collections::HashMap;
 use crate::platform::desktop::{self as engine, HotKeyStatus};
 use bay_state::store::Browser;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color, space_glyph};
-use gpui::{
-    AnyElement, App, Context, MouseButton, Role, SharedString, Window, div, img, prelude::*, px,
-};
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{IconButton, IconButtonSize, ink, picture_button, text, typed};
+use bay_widgets::{Icon, MenuItem, space_glyph};
+use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px};
 use serde_json::Value;
 
 use crate::app::{Shell, update_store};
-use crate::sidebar::KeyboardControl;
 use crate::window::BrowserWindow;
 
 thread_local! {
@@ -138,8 +137,16 @@ pub const INSET: f32 = 6.;
 /// Where the window's buttons sit, centred in the bar.
 pub const LIGHTS_CENTER: (f64, f64) = (20., 19.);
 const FIELD_LEFT: f32 = 84.;
-const FIELD_HEIGHT: f32 = 28.;
-const BUTTON: f32 = 28.;
+const PROMPT: &str = "Search or enter address";
+/// The field and the buttons beside it.
+const HEIGHT: f32 = IconButtonSize::Regular.side();
+/// The page's icon in the field.
+const ICON: f32 = 16.;
+/// The widest a Space's name gets, and how wide the bar is to show it.
+const SPACE_NAME: f32 = 96.;
+const WIDE: f32 = 390.;
+/// How thick the loading bar under the field is.
+const LOADING: f32 = 1.5;
 
 thread_local! {
     /// The windows whose Copy Link was just pressed: it shows a checkmark for a moment.
@@ -268,7 +275,13 @@ fn choose_space(
     }
 }
 
-fn space_picker(view: &BrowserWindow, theme: &Theme, wide: bool, cx: &App) -> Option<AnyElement> {
+fn space_picker(
+    view: &BrowserWindow,
+    theme: &Theme,
+    r: &Roles,
+    wide: bool,
+    cx: &App,
+) -> Option<AnyElement> {
     let b = &view.shell.read(cx).store;
     if b.space_order.len() < 2 {
         return None;
@@ -278,51 +291,44 @@ fn space_picker(view: &BrowserWindow, theme: &Theme, wide: bool, cx: &App) -> Op
     let shell = view.shell.clone();
     let id = view.id.clone();
     let bar = view.command_bar.clone();
-    Some(
-        div()
-            // A stationary pointer must not keep the previous Space’s tooltip.
-            .id(SharedString::from(format!("little-bay-space:{}", space.id)))
-            .role(Role::Button)
-            .aria_label(SharedString::from(label.clone()))
-            .keyboard_control(theme.dark)
-            .tooltip(bay_widgets::tooltip(label))
-            .h(px(BUTTON))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .px(px(7.))
-            .rounded(px(8.))
-            .bg(color(&theme.toolbar_hover))
-            .hover(|d| d.bg(color(&theme.toolbar_pressed)))
-            .active(|d| d.opacity(0.75))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
-                if let Some(input) = bar.read(cx).input_focus_if_open(cx) {
-                    window.focus(&input, cx);
-                }
-                space_menu(&shell, &id, cx);
-            })
-            .child(space_glyph(space.icon.as_deref(), &space.name, 15., theme))
-            .when(wide, |d| {
-                d.child(
-                    div()
-                        .max_w(px(96.))
-                        .truncate()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(space.name.clone())),
-                )
-            })
-            .child(
-                Icon::new("chevron.down")
-                    .size(9.)
-                    .weight(600)
-                    .color(color(&theme.text_secondary)),
+    let (control, pressed) = (ink(r.control), ink(r.control_pressed));
+    let hover = ink(r.control_hover);
+    let frame = div()
+        // A stationary pointer must not keep the previous Space’s tooltip.
+        .id(SharedString::from(format!("little-bay-space:{}", space.id)))
+        .tooltip(bay_widgets::tooltip(label.clone()))
+        .h(px(HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(space::LABEL))
+        .px(px(space::SMALL))
+        .rounded(px(corner::CONTROL))
+        .bg(control)
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(space_glyph(space.icon.as_deref(), &space.name, 15., theme))
+        .when(wide, |d| {
+            d.child(
+                text(TextRole::Label, r.text, space.name.clone())
+                    .max_w(px(SPACE_NAME))
+                    .truncate(),
             )
-            .into_any_element(),
-    )
+        })
+        .child(
+            Icon::new("chevron.down")
+                .size(9.)
+                .weight(600)
+                .color(ink(r.icon)),
+        );
+    let picker = picture_button(frame, label, corner::CONTROL, r, move |_, window, cx| {
+        if let Some(input) = bar.read(cx).input_focus_if_open(cx) {
+            window.focus(&input, cx);
+        }
+        space_menu(&shell, &id, cx);
+    });
+    Some(picker.into_any_element())
 }
 
 /// Little Bay's bar (LittleBayBar): the window's buttons, the page's favicon, host and title (a click opens the field
@@ -357,16 +363,17 @@ pub fn bar(
         )
         .is_some()
     });
+    let r = &theme.roles(Ground::Window);
+    let symbol = |name: &'static str| {
+        Icon::new(name)
+            .size(TextRole::Support.size())
+            .color(ink(r.icon))
+            .into_any_element()
+    };
     let icon: AnyElement = if insecure {
-        Icon::new("lock.open.trianglebadge.exclamationmark.fill")
-            .size(12.)
-            .color(color(&theme.text_secondary))
-            .into_any_element()
+        symbol("lock.open.trianglebadge.exclamationmark.fill")
     } else if url.is_empty() {
-        Icon::new("magnifyingglass")
-            .size(12.)
-            .color(color(&theme.placeholder))
-            .into_any_element()
+        symbol("magnifyingglass")
     } else {
         let favicon = profile
             .and_then(|profile| {
@@ -380,22 +387,25 @@ pub fn bar(
             })
             .or_else(|| crate::engine::bundled::site_icon(&url, theme.dark));
         match favicon {
-            Some(image) => img(image).size(px(16.)).rounded(px(3.)).into_any_element(),
-            None => crate::sidebar::tab_icon::fallback(&url, 16., theme),
+            Some(image) => img(image)
+                .size(px(ICON))
+                .rounded(px(corner::MARK))
+                .into_any_element(),
+            None => crate::sidebar::tab_icon::fallback(&url, ICON, theme),
         }
     };
-    let host = bay_runtime::little_bay::page_host(&url);
+    let host = bay_runtime::site::address::own_page(&url).map_or_else(
+        || bay_runtime::little_bay::page_host(&url),
+        |page| page.name.to_owned(),
+    );
     let title = tab
         .as_ref()
         .map(|t| t.custom_title.clone().unwrap_or_else(|| t.title.clone()))
         .unwrap_or_default();
     let label: AnyElement = if url.is_empty() {
-        div()
+        text(TextRole::Body, r.text_second, PROMPT)
             .flex_1()
             .truncate()
-            .text_size(px(13.))
-            .text_color(color(&theme.placeholder))
-            .child("Search or enter address")
             .into_any_element()
     } else {
         div()
@@ -405,25 +415,20 @@ pub fn bar(
             .items_center()
             .overflow_hidden()
             .child(
-                div()
+                text(TextRole::Label, r.text, host.clone())
                     .flex_none()
                     .max_w(gpui::relative(0.6))
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(color(&theme.text_primary))
-                    .child(SharedString::from(host.clone())),
+                    .truncate(),
             )
             .when(!title.is_empty() && title != host, |d| {
                 d.child(
-                    div()
+                    typed(div(), TextRole::Body)
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_secondary))
-                        .h(px(18.))
-                        .pl(px(2.))
-                        .child(crate::site::fade_text_over(format!("  {title}"), 14.)),
+                        .text_color(ink(r.text_second))
+                        .h(px(TextRole::Body.line()))
+                        .pl(px(space::HAIR))
+                        .child(crate::site::fade_text(format!("  {title}"))),
                 )
             })
             .into_any_element()
@@ -443,24 +448,25 @@ pub fn bar(
     if loading.is_none() {
         PROGRESS.with_borrow_mut(|runs| runs.remove(&id));
     }
-    let field = div()
+    let hovered = ink(r.hovered);
+    let frame = div()
         .id("little-bay-field")
         .relative()
         .size_full()
-        .px(px(8.))
+        .px(px(space::SMALL))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .rounded(px(8.))
-        .role(Role::Button)
-        .aria_label("Search or enter address")
-        .when(panel_open, |d| d.opacity(0.).pointer_events_none())
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click({
-            let (shell, id, url) = (shell.clone(), id.clone(), url.clone());
-            move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&id, &url))
+        .gap(px(space::SMALL))
+        .rounded(px(corner::CONTROL))
+        .aria_value(SharedString::from(host))
+        .when(insecure, |d| {
+            d.aria_description("Connection is not secure")
+                .tooltip(bay_widgets::tooltip("Connection is not secure"))
         })
+        // The command bar is where it stands while it's open.
+        .when(panel_open, |d| d.invisible())
+        .hover(move |d| d.bg(hovered))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, {
             let shell = shell.clone();
             let tab = tab.as_ref().map(|t| t.id.clone());
@@ -473,7 +479,7 @@ pub fn bar(
         })
         .child(
             div()
-                .size(px(16.))
+                .size(px(ICON))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -485,56 +491,32 @@ pub fn bar(
             d.child(
                 div()
                     .absolute()
-                    .left(px(8.))
+                    .left(px(space::SMALL))
                     .bottom_0()
-                    .h(px(1.5))
-                    .rounded(px(1.))
+                    .h(px(LOADING))
+                    .rounded_full()
                     .w(gpui::relative((progress * 0.96) as f32))
-                    .bg(color(&theme.accent))
-                    .opacity(0.85),
+                    .bg(ink(r.accent)),
             )
         });
-    let button =
-        |key: &'static str, symbol: &'static str, size: f32, enabled: bool, tip: &'static str| {
-            div()
-                .id(key)
-                .size(px(BUTTON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .role(Role::Button)
-                .aria_label(tip)
-                .tooltip(bay_widgets::tooltip(tip))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(enabled, |b| {
-                    b.hover(|b| b.bg(color(&theme.toolbar_hover)))
-                        .active(|b| b.bg(color(&theme.toolbar_pressed)))
-                })
-                .child(Icon::new(symbol).size(size).color(color(if enabled {
-                    &theme.icon
-                } else {
-                    &theme.icon_disabled
-                })))
-        };
-    let copy = button(
+    let field = picture_button(frame, PROMPT, corner::CONTROL, r, {
+        let (shell, id, url) = (shell.clone(), id.clone(), url.clone());
+        move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&id, &url))
+    });
+    let copy = IconButton::new(
         "little-bay-copy",
         if copied { "checkmark" } else { "link" },
-        14.,
-        !url.is_empty(),
         bay_widgets::tokens::hint("Copy Link (⇧⌘C)", "Copy Link (Ctrl+Shift+C)"),
+        r,
     )
+    .disabled(url.is_empty())
     .on_click({
-        let (id, url, shell, tab) = (
+        let (id, shell, tab) = (
             id.clone(),
-            url.clone(),
             shell.clone(),
             tab.as_ref().map(|t| t.id.clone()),
         );
         cx.listener(move |_, _, _, cx| {
-            if url.is_empty() {
-                return;
-            }
             if let Some(tab) = &tab {
                 crate::site::copy_page_url(&shell, tab, cx);
             }
@@ -549,16 +531,15 @@ pub fn bar(
             .detach();
         })
     });
-    let open = button(
+    let open = IconButton::new(
         "little-bay-open",
         "arrow.up.left.and.arrow.down.right",
-        13.,
-        true,
         bay_widgets::tokens::hint("Open in Bay (⌘O)", "Open in Bay (Ctrl+O)"),
+        r,
     )
     .on_click({
         let (shell, id) = (shell.clone(), id.clone());
-        move |_, _, cx: &mut App| {
+        move |_, _, cx| {
             update_store(&shell, cx, |b| {
                 bay_runtime::little_bay::open_in_main_window(b, &id);
             })
@@ -572,7 +553,7 @@ pub fn bar(
     } else {
         INSET
     };
-    let picker = space_picker(view, theme, width - field_left - room.right >= 390., cx);
+    let picker = space_picker(view, theme, r, width - field_left - room.right >= WIDE, cx);
     div()
         .absolute()
         .top_0()
@@ -595,17 +576,19 @@ pub fn bar(
                 .absolute()
                 .left(px(field_left))
                 .right(px(INSET + room.right))
-                .top(px((BAR_HEIGHT - FIELD_HEIGHT) / 2.))
-                .h(px(FIELD_HEIGHT))
+                .top(px((BAR_HEIGHT - HEIGHT) / 2.))
+                .h(px(HEIGHT))
+                // Its buttons' presses don't move the window.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(px(space::HAIR))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .mr(px(4.))
+                        .mr(px(space::TIGHT))
                         .when(tab.is_some(), |d| d.child(field)),
                 )
                 .child(copy)
