@@ -329,7 +329,6 @@ fn profile_theme(color: &str, dark: bool) -> (Option<LightPalette>, String) {
 }
 
 const CUSTOM: &str = "custom|";
-const GLASS: &str = ":glass";
 const SITE: char = '@';
 const CONTRAST: &str = "!contrast";
 const CONTRAST_INTENSITY: f64 = 0.5;
@@ -344,26 +343,54 @@ fn fixed(n: f64) -> String {
 
 /// A space's theme key: its preset colour's, or its own theme's; glass windows' end in ":glass".
 pub fn space_theme_key(space: Option<&Space>, dark: bool, glass: bool) -> String {
-    let fallback = bay_state::store::default_space();
-    let space = space.unwrap_or(&fallback);
-    let mode = format!(
-        "{}{}",
-        if dark { "dark" } else { "light" },
-        if glass { GLASS } else { "" }
-    );
-    match space
-        .theme
-        .as_ref()
-        .and_then(Option::as_ref)
-        .filter(|t| !t.colors.is_empty())
-    {
-        None => format!("{}:{mode}", space.color),
-        Some(t) => format!(
-            "{CUSTOM}{}|{}|{}:{mode}",
-            t.colors.join(","),
-            fixed(t.intensity.0),
-            fixed(t.grain.0)
+    match space {
+        Some(s) => theme_key_from_parts(
+            &s.color,
+            s.theme.as_ref().and_then(Option::as_ref),
+            None,
+            dark,
+            glass,
         ),
+        None => {
+            let fallback = bay_state::store::default_space();
+            theme_key_from_parts(
+                &fallback.color,
+                fallback.theme.as_ref().and_then(Option::as_ref),
+                None,
+                dark,
+                glass,
+            )
+        }
+    }
+}
+
+fn theme_key_from_parts(
+    color: &str,
+    theme: Option<&bay_state::model::SpaceTheme>,
+    max_intensity: Option<f64>,
+    dark: bool,
+    glass: bool,
+) -> String {
+    let mode = match (dark, glass) {
+        (true, true) => "dark:glass",
+        (true, false) => "dark",
+        (false, true) => "light:glass",
+        (false, false) => "light",
+    };
+    match theme.filter(|t| !t.colors.is_empty()) {
+        None => format!("{color}:{mode}"),
+        Some(t) => {
+            let intensity = match max_intensity {
+                Some(cap) => t.intensity.0.min(cap),
+                None => t.intensity.0,
+            };
+            format!(
+                "{CUSTOM}{}|{}|{}:{mode}",
+                t.colors.join(","),
+                fixed(intensity),
+                fixed(t.grain.0)
+            )
+        }
     }
 }
 
@@ -562,11 +589,11 @@ fn site_color(b: &Browser, window_id: &str, space_id: &str) -> Option<String> {
     if b.tabs.get(&id).is_none_or(|t| t.url.is_empty()) {
         return None;
     }
-    let color = b.live.get(&id)?.theme_color.clone()?;
+    let color = b.live.get(&id)?.theme_color.as_deref()?;
     let ok = color.len() >= 7
         && color.starts_with('#')
-        && color[1..7].chars().all(|c| c.is_ascii_hexdigit());
-    ok.then(|| color[..7].to_uppercase())
+        && color[1..7].bytes().all(|c| c.is_ascii_hexdigit());
+    ok.then(|| color[..7].to_ascii_uppercase())
 }
 
 /// A window's theme key for a space (its own by default): a solid one takes its page's colour, glass its space's. A
@@ -578,48 +605,49 @@ pub fn theme_key(
     look: &LookInputs,
 ) -> String {
     let id = window_id
-        .map(str::to_owned)
-        .or_else(|| b.ui.focused_window_id.clone())
-        .unwrap_or_default();
-    let w = b.windows.get(&id);
+        .or(b.ui.focused_window_id.as_deref())
+        .unwrap_or("");
+    let w = b.windows.get(id);
     let space_id = page
-        .map(str::to_owned)
-        .or_else(|| w.map(|w| w.space_id.clone()))
-        .unwrap_or_else(|| b.settings.default_space_id().to_owned());
+        .or_else(|| w.map(|w| w.space_id.as_str()))
+        .unwrap_or_else(|| b.settings.default_space_id());
     let glass = b.settings.value("windowMaterial").and_then(|v| v.as_str()) == Some("glass")
         && !look.contrast;
     let own = if w.is_some_and(|w| w.incognito) {
-        format!("incognito:dark{}", if glass { GLASS } else { "" })
+        if glass {
+            "incognito:dark:glass".to_owned()
+        } else {
+            "incognito:dark".to_owned()
+        }
     } else {
-        let mut space = b
-            .spaces
-            .get(&space_id)
-            .cloned()
-            .unwrap_or_else(bay_state::store::default_space);
-        if let Some((color, theme, follow)) = look
+        let preview = look
             .preview
-            .clone()
-            .filter(|_| w.is_some_and(|w| w.space_id == space_id))
-        {
-            space.color = color;
-            space.theme = Some(theme);
-            space.follow_site = follow;
-        }
-        let has_theme = space
-            .theme
             .as_ref()
-            .and_then(Option::as_ref)
-            .is_some_and(|t| !t.colors.is_empty());
-        let follow = space.follow_site.unwrap_or(!has_theme);
+            .filter(|_| w.is_some_and(|w| w.space_id == space_id));
+        let fallback;
+        let (color, theme, follow_site) = if let Some((color, theme, follow)) = preview {
+            (color.as_str(), theme.as_ref(), *follow)
+        } else if let Some(space) = b.spaces.get(space_id) {
+            (
+                space.color.as_str(),
+                space.theme.as_ref().and_then(Option::as_ref),
+                space.follow_site,
+            )
+        } else {
+            fallback = bay_state::store::default_space();
+            (
+                fallback.color.as_str(),
+                fallback.theme.as_ref().and_then(Option::as_ref),
+                fallback.follow_site,
+            )
+        };
+        let has_theme = theme.is_some_and(|t| !t.colors.is_empty());
+        let follow = follow_site.unwrap_or(!has_theme);
         let page_color = (w.is_some() && !glass && !look.contrast && follow)
-            .then(|| site_color(b, &id, &space_id))
+            .then(|| site_color(b, id, space_id))
             .flatten();
-        if look.contrast
-            && let Some(Some(t)) = space.theme.as_mut()
-        {
-            t.intensity = bay_state::JsNumber(t.intensity.0.min(CONTRAST_INTENSITY));
-        }
-        let key = space_theme_key(Some(&space), look.app_dark, glass);
+        let max_intensity = look.contrast.then_some(CONTRAST_INTENSITY);
+        let key = theme_key_from_parts(color, theme, max_intensity, look.app_dark, glass);
         match page_color {
             Some(c) => format!("{key}{SITE}{}", page_tint(&c, look.app_dark)),
             None => key,
