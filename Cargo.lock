@@ -1200,7 +1200,6 @@ dependencies = [
  "bay-core",
  "bay-host",
  "bay-import-ui",
- "bay-new-tab",
  "bay-platform",
  "bay-runtime",
  "bay-state",

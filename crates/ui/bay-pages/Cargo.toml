@@ -15,7 +15,6 @@ doctest = false
 bay-core.workspace = true
 bay-host.workspace = true
 bay-import-ui.workspace = true
-bay-new-tab.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-state.workspace = true

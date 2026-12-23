@@ -771,7 +771,10 @@ fn opening_an_internal_page_reuses_the_windows_existing_tab() {
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     let downloads = b.active_tab_id(&w, None).unwrap();
     assert_ne!(downloads, first);
-    assert_eq!(b.tabs[&downloads].destination(), "bay://downloads");
+    assert_eq!(
+        b.tabs[&downloads].destination(),
+        "bay://library?q=downloads"
+    );
     b.activate(&first, Some(&w));
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     assert_eq!(b.active_tab_id(&w, None), Some(downloads));

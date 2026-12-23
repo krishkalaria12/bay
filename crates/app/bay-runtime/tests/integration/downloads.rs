@@ -280,7 +280,65 @@ fn clearing_takes_only_what_the_search_found_and_undo_puts_it_back() {
     b.restore_downloads("gone", cleared);
     assert_eq!(ids(&b), ["d"], "a closed window's stay cleared");
 
-    assert_eq!(clear_label(" ", 4), "Clear All");
+    assert_eq!(clear_label(" ", 4), "Clear Downloads");
     assert_eq!(clear_label("report", 1), "Clear 1 Result");
     assert_eq!(clear_label("report", 2), "Clear 2 Results");
+}
+
+#[test]
+fn a_row_says_where_a_download_came_from_and_how_its_doing() {
+    use bay_runtime::downloads::download_detail;
+
+    let mut d = parse_download(
+        &json!({"id": "a", "url": "https://cdn.example.net/a.zip", "state": "complete",
+            "receivedBytes": 2048, "totalBytes": 2048}),
+        "work",
+    )
+    .unwrap();
+    let status = download_status(&d, true);
+    assert_eq!(
+        download_detail(&d, true),
+        format!("cdn.example.net · {status}")
+    );
+    d.tab_url = Some("https://www.example.com/files".into());
+    assert!(download_detail(&d, true).starts_with("example.com · "));
+    d.tab_url = None;
+    d.url = String::new();
+    assert_eq!(download_detail(&d, true), status, "no site to name");
+}
+
+#[test]
+fn every_list_offers_a_download_the_same_actions() {
+    use bay_runtime::palette_menu::{download_actions, panel_actions};
+
+    let ids = |d: &bay_state::model::Download, exists| -> Vec<String> {
+        let actions = download_actions(d, exists, false, None);
+        actions.into_iter().map(|a| a.id).collect()
+    };
+    let download = |state: &str| {
+        let report = json!({"id": "a", "state": state, "path": "/tmp/a.zip"});
+        parse_download(&report, "work").unwrap()
+    };
+    let mut running = download("downloading");
+    assert_eq!(
+        ids(&running, false),
+        ["pause", "whenDone", "cancel", "copy"]
+    );
+    running.paused = Some(true);
+    assert_eq!(ids(&running, false)[0], "resume");
+    let done = download("complete");
+    assert_eq!(
+        ids(&done, true),
+        [
+            "open", "reveal", "copyFile", "copyPath", "copy", "trash", "remove"
+        ]
+    );
+    assert_eq!(ids(&done, false), ["copyPath", "copy", "remove"]);
+    assert_eq!(ids(&download("failed"), false), ["copy", "remove"]);
+
+    let panel: Vec<String> = panel_actions(true, Some(false), true)
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(panel, ["folder", "all", "ask", "clear"]);
 }

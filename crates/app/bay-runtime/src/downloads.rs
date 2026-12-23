@@ -4,7 +4,7 @@
 use bay_state::{Browser, model::Download, store::is_incognito_space};
 use serde_json::Value;
 
-use crate::history_page::matches_query;
+use crate::history_page::{host_label, matches_query};
 
 /// A download as nn_downloads_list or downloads.changed reports it, of `profile` (NNCoreServices adds the profile).
 pub fn parse_download(value: &Value, profile: &str) -> Option<Download> {
@@ -156,7 +156,7 @@ pub fn download_status(d: &Download, exists: bool) -> String {
             }
         }
         "failed" | "interrupted" => "Failed to Download".to_owned(),
-        "cancelled" => "Cancelled".to_owned(),
+        "cancelled" => "Canceled".to_owned(),
         _ => {
             let progress = if total > 0. {
                 format!("{} of {}", format_bytes(received), format_bytes(total))
@@ -175,6 +175,33 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 progress
             }
         }
+    }
+}
+
+/// The line under a download's name: the site it came from, then how it's doing.
+pub fn download_detail(d: &Download, exists: bool) -> String {
+    let from = [d.tab_url.as_deref(), d.referrer.as_deref(), Some(&d.url)]
+        .into_iter()
+        .flatten()
+        .find(|url| !url.is_empty())
+        .map(host_label)
+        .unwrap_or_default();
+    let status = download_status(d, exists);
+    match (from.is_empty(), status.is_empty()) {
+        (true, _) => status,
+        (false, true) => from,
+        (false, false) => format!("{from} · {status}"),
+    }
+}
+
+/// What the command that shows a file in the system's file manager is called.
+pub const fn show_file_title() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(target_os = "windows") {
+        "Show in File Explorer"
+    } else {
+        "Show in Files"
     }
 }
 
@@ -201,7 +228,7 @@ pub fn matches(d: &Download, query: &str) -> bool {
 /// What the button that clears finished downloads says: how many the search found, else all.
 pub fn clear_label(query: &str, found: usize) -> String {
     match found {
-        _ if query.trim().is_empty() => "Clear All".to_owned(),
+        _ if query.trim().is_empty() => "Clear Downloads".to_owned(),
         1 => "Clear 1 Result".to_owned(),
         n => format!("Clear {n} Results"),
     }

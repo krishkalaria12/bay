@@ -22,6 +22,16 @@ pub fn host(cx: &App) -> Rc<dyn AppHost> {
 pub type Confirmation = Box<dyn FnOnce(bool, bool, &mut App)>;
 pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
 
+/// Where a download's actions were used from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadPlace {
+    /// The quick panel.
+    Panel,
+    /// The Library's page.
+    Library,
+    Sidebar,
+}
+
 /// Completed browser operations. Feature implementations never pass a URL,
 /// profile name, extension ID, translated text or a native error message.
 pub enum FeatureOutcome {
@@ -39,6 +49,7 @@ pub enum FeatureOutcome {
     PreferencesExported,
     DownloadsCleared,
     DownloadsRestored,
+    DownloadAction(DownloadPlace),
     PasskeyAccessRequested(bool),
     Translated(bool),
     Imported {

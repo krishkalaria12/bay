@@ -494,7 +494,7 @@ impl crate::window::BrowserWindow {
                 .child(crate::pages::downloads::file_icon_element(
                     &flight.path,
                     side,
-                    theme,
+                    bay_widgets::color(&theme.icon),
                 ))
                 .into_any_element()
         });

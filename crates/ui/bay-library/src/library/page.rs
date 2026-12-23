@@ -1,23 +1,25 @@
-//! bay://library (components/library/LibraryPage.tsx): the title and search over the sections' tabs, and the chosen
-//! section below; Downloads is the Downloads page. A private window's says the Library is in regular windows.
+//! bay://library: the title, the search and what the section can do, over the sections' tabs and the chosen one's list.
+//! A private window has its downloads here; the rest is in regular windows.
 
 use std::rc::Rc;
 
+use bay_host::HostExt;
+use bay_pages::downloads::{DownloadsList, Place};
+use bay_pages::page_theme;
 use bay_runtime::library::{SECTIONS, Section, section_of};
-use bay_theme::form::form_colors;
-use bay_widgets::color;
+use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::{Button, Field, Notice, Tab, by_width, ink, page_header, style_field, text};
 use gpui::{
-    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::sections::{Body, body, empty, section_button, track_width};
+use super::sections::{Body, body, section_action};
 use crate::Host;
-use bay_host::HostExt;
-use bay_pages::{page_theme, search_box};
-use bay_widgets::controls::button;
+
+/// Draws the section in the width it has.
+type List = Box<dyn FnOnce(f32, &mut App) -> AnyElement>;
 
 pub struct LibraryPage {
     host: Host,
@@ -27,10 +29,8 @@ pub struct LibraryPage {
     /// The section the address asked for (bay://library?q=easels); a new one is shown at once.
     asked: String,
     search: Entity<TextInput>,
-    downloads: Option<Entity<bay_pages::downloads::DownloadsPage>>,
-    width: f32,
+    downloads: Option<Entity<DownloadsList>>,
     only_small: bool,
-    error: Option<String>,
 }
 
 impl LibraryPage {
@@ -66,18 +66,20 @@ impl LibraryPage {
             asked,
             search,
             downloads: None,
-            width: 600.,
             only_small: false,
-            error: None,
         }
     }
 
-    fn address_section(host: &Host, tab_id: &str, cx: &gpui::App) -> String {
-        host.store(cx)
-            .tabs
-            .get(tab_id)
-            .map(|t| bay_state::model::internal_query(t.destination()))
-            .unwrap_or_default()
+    fn address_section(host: &Host, tab_id: &str, cx: &App) -> String {
+        let Some(tab) = host.store(cx).tabs.get(tab_id) else {
+            return String::new();
+        };
+        let address = tab.destination();
+        // Its old address, until the tab has moved to the new one.
+        if bay_state::model::internal_page_of(address) == Some("downloads") {
+            return Section::Downloads.id().to_owned();
+        }
+        bay_state::model::internal_query(address)
     }
 
     /// Another section, its search cleared.
@@ -89,178 +91,74 @@ impl LibraryPage {
         });
         cx.notify();
     }
+
+    fn downloads(&mut self, query: &str, cx: &mut Context<Self>) -> Entity<DownloadsList> {
+        let list = self.downloads.get_or_insert_with(|| {
+            let (host, w) = (self.host.pages(), self.window_id.clone());
+            cx.new(|cx| DownloadsList::new(host, &w, Place::Library, cx))
+        });
+        list.update(cx, |list, cx| list.search(query, cx));
+        list.clone()
+    }
 }
 
-fn placeholder(section: Section) -> String {
+pub(super) fn placeholder(section: Section) -> String {
     format!("Search {}", section.title().to_lowercase())
 }
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
-        bay_pages::style_search(&self.search, &theme, cx);
-        let form = form_colors(theme.dark);
-        let title = div()
-            .flex_none()
-            .text_size(px(22.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(color(&theme.text_primary))
-            .child("Library");
+        let r = theme.roles(Ground::Page);
+        style_field(&self.search, &r, cx);
         let public =
             bay_runtime::library::lists::public_window(self.host.store(cx), &self.window_id);
-        let page = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .line_height(gpui::relative(1.2));
-        if !public {
-            return page
-                .p(px(24.))
-                .child(title)
-                .child(empty(
-                    &theme,
-                    "Library is available in regular windows",
-                    Some("Media and Easels are saved on this Mac. Open a regular window to use your Library."),
-                ))
-                .into_any_element();
-        }
         let section = self.section;
-        let compact = self.width < 540.;
-        let searchable = section != Section::Downloads;
-        let (loaded_ok, library_error) =
-            super::state(cx).map_or((false, None), |s| (s.error.is_none(), s.error.clone()));
-        let action: Option<AnyElement> = match section {
-            Section::Media => Some(
-                button("library-import", "Import Images…", false, &theme)
-                    .when(!loaded_ok, |d| d.opacity(0.45))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !loaded_ok {
-                            return;
-                        }
-                        this.error = None;
-                        let view = cx.weak_entity();
-                        super::import_media(&this.host, &this.window_id, cx, move |failed, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                if failed > 0 {
-                                    let files = if failed == 1 {
-                                        "One file couldn't".to_owned()
-                                    } else {
-                                        format!("{failed} files couldn't")
-                                    };
-                                    this.error = Some(format!(
-                                        "{files} be imported. Choose available image files."
-                                    ));
-                                }
-                                cx.notify();
-                            });
-                        });
-                    }))
-                    .into_any_element(),
-            ),
-            Section::Easels => Some(
-                bay_widgets::controls::icon_text_button(
-                    "library-new-easel",
-                    "New Easel",
-                    "plus",
-                    &theme,
-                )
-                .when(!loaded_ok, |d| d.opacity(0.45))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if loaded_ok {
-                        super::new_easel(&this.host, &this.window_id, "Untitled Easel", cx);
-                    }
-                }))
-                .into_any_element(),
-            ),
-            _ => None,
-        };
-        let search = search_box(&theme, self.search.clone().into_any_element());
-        let header = div()
-            .min_h(px(64.))
-            .flex_none()
-            .px(px(24.))
-            .py(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(title)
-            .child(if !compact && searchable {
-                div()
-                    .flex_1()
-                    .max_w(px(480.))
-                    .ml(px(8.))
-                    .child(search)
+        let here = public || section == Section::Downloads;
+        let query = self.search.read(cx).text().to_owned();
+
+        let action = section_action(&self.host, &self.window_id, section, &query, cx)
+            .filter(|_| here)
+            .map(|action| {
+                let run = action.run;
+                Button::new(action.id, action.title, &r)
+                    .disabled(!action.enabled)
+                    .on_click(move |_, _, cx| run(cx))
                     .into_any_element()
-            } else {
-                div().flex_1().into_any_element()
-            })
-            .children(action);
+            });
+        let search = here.then(|| Field::search(&self.search, &r).into_any_element());
         let tabs: Vec<AnyElement> = SECTIONS
-            .iter()
+            .into_iter()
+            .filter(|_| public)
             .map(|s| {
-                let s = *s;
-                section_button(
-                    SharedString::from(format!("library-section-{}", s.id())),
-                    s.title(),
-                    s.icon(),
-                    s == section,
-                    &theme,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.show(s, cx)))
-                .into_any_element()
+                let id = SharedString::from(format!("library-section-{}", s.id()));
+                Tab::new(id, s.icon(), s.title(), s == section, &r)
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(s, cx)))
+                    .into_any_element()
             })
             .collect();
-        let bar = div()
-            .flex_none()
-            .border_b(px(0.5))
-            .border_color(color(form.separator))
-            .pb(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .id("library-sections")
-                    .overflow_x_scroll()
-                    .px(px(24.))
-                    .flex()
-                    .gap(px(4.))
-                    .role(gpui::Role::TabList)
-                    .children(tabs),
-            )
-            .when(compact && searchable, |d| {
-                d.child(
-                    div()
-                        .mx(px(24.))
-                        .child(search_box(&theme, self.search.clone().into_any_element())),
-                )
-            });
-        let error = library_error.or_else(|| self.error.clone());
-        let content: AnyElement = if section == Section::Downloads {
-            let downloads = self
-                .downloads
-                .get_or_insert_with(|| {
-                    let (host, w) = (self.host.clone(), self.window_id.clone());
-                    cx.new(|cx| {
-                        bay_pages::downloads::DownloadsPage::new(host.pages(), &w, window, cx)
-                    })
-                })
-                .clone();
-            div().flex_1().min_h_0().child(downloads).into_any_element()
+        let error = super::state(cx)
+            .and_then(|s| s.error.clone())
+            .filter(|_| public && matches!(section, Section::Media | Section::Easels));
+        let list: List = if !here {
+            let notice = Notice::empty("books.vertical", "The Library is in regular windows", &r)
+                .detail("Open a regular window to see your media, Easels and archived tabs.");
+            Box::new(move |_, _| notice.into_any_element())
+        } else if section == Section::Downloads {
+            let list = self.downloads(&query, cx);
+            Box::new(move |_, _| list.into_any_element())
         } else {
             let this = cx.entity();
-            let query = self.search.read(cx).text().to_owned();
             let b = Body {
                 host: self.host.clone(),
                 window_id: self.window_id.clone(),
                 theme: theme.clone(),
+                roles: r,
                 scroll: cx.default_global::<bay_widgets::PanelPositions>().get(
                     ("library", &self.window_id, &self.tab_id, section.id()),
                     (&query, section == Section::Archive && self.only_small),
                 ),
                 query,
-                width: self.width,
                 compact: false,
                 only_small: self.only_small,
                 set_only_small: Rc::new(move |on, cx| {
@@ -270,28 +168,44 @@ impl Render for LibraryPage {
                     });
                 }),
             };
+            Box::new(move |width, cx| body(&b, section, width, cx))
+        };
+        by_width(move |width, _, cx| {
+            let tabs = (!tabs.is_empty()).then(|| {
+                div()
+                    .id("library-sections")
+                    .flex_none()
+                    .overflow_x_scroll()
+                    .px(px(space::PAGE))
+                    .pb(px(space::ROW))
+                    .flex()
+                    .gap(px(space::TIGHT))
+                    .role(gpui::Role::TabList)
+                    .aria_label("Library")
+                    .children(tabs)
+            });
             div()
-                .flex_1()
-                .min_h_0()
+                .size_full()
                 .flex()
                 .flex_col()
-                .child(body(&b, section, cx))
-                .into_any_element()
-        };
-        page.child(track_width(cx.entity(), |page: &mut Self| &mut page.width))
-            .child(header)
-            .child(bar)
-            .when_some(error, |d, error| {
-                d.child(
+                .child(page_header(&r, width, "Library", search, action))
+                .children(tabs)
+                .child(div().flex_none().h(px(1.)).bg(ink(r.separator)))
+                .children(error.map(|error| {
+                    text(TextRole::Body, r.problem, error)
+                        .px(px(space::PAGE))
+                        .pt(px(space::ROW))
+                }))
+                .child(
                     div()
-                        .px(px(24.))
-                        .py(px(12.))
-                        .text_size(px(13.))
-                        .text_color(color(form.destructive))
-                        .child(SharedString::from(error)),
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .pt(px(space::ROW))
+                        .child(list(width, cx)),
                 )
-            })
-            .child(content)
-            .into_any_element()
+                .into_any_element()
+        })
     }
 }

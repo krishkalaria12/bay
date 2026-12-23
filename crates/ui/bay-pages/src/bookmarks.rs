@@ -1,40 +1,43 @@
-//! bay://bookmarks (components/pages/BookmarksPage.tsx): the folder tree beside the open folder's rows, or every match
-//! for a search. Rows are picked as in Finder, dragged to reorder or into folders, opened, and removed with Undo.
+//! bay://bookmarks: the folder tree beside the open folder's rows, or every match for a search. Rows are picked as in the
+//! system's file manager, dragged to reorder or into folders, opened, and removed with Undo.
 
 use std::rc::Rc;
-use std::time::Duration;
 
+use bay_host::{HostExt, Toast};
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, FolderRow, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for,
-    folder_rows, list_ids, path_label, select,
+    Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
+    list_ids, path_label, select,
 };
 use bay_runtime::history_page::host_label;
 use bay_runtime::open::{
     FOLDER_CONFIRM_OVER, FolderMode, OpenMode, folder_urls, open_folder, open_mode_for,
 };
+use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_state::store::{BookmarkNode, Roots};
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_widgets::list_keys::{Ask, ListKeys};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, MenuItem, color, virtual_list};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, Field, IconButton, IconButtonSize, ListRow, Notice, Select,
+    by_width, column, ink, page_header, picked_count, style_field, text, well,
+};
+use bay_widgets::{Icon, ListItem, MenuItem, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
+    AnyElement, App, AppContext, Context, DragMoveEvent, Entity, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use super::{empty_state, empty_state_sized, open_from_page, page_header, page_theme, search_box};
+use super::folder_tree::{FolderState, FolderTree};
+use super::{open_from_page, page_favicon, page_theme};
 use crate::Host;
-use bay_host::HostExt;
-use bay_runtime::prompts::dialog::ConfirmOptions;
-use bay_widgets::controls::button;
 
-const ROW: f32 = 36.;
-const TREE_ROW: f32 = 28.;
-const TREE_WIDTH: f32 = 230.;
-const LIST_PAD: f32 = 6.;
-const TREE_PAD: f32 = 4.;
-const UNDO_FOR: Duration = Duration::from_secs(8);
+const ROW: f32 = ListRow::HEIGHT;
+const TREE_ROW: f32 = ListRow::HEIGHT;
+const TREE_WIDTH: f32 = 200.;
+/// The narrowest page with room for the tree beside the list.
+const WITH_TREE: f32 = 600.;
+const LIST_PAD: f32 = space::TIGHT;
 
 /// The rows a drag holds.
 #[derive(Clone)]
@@ -42,7 +45,7 @@ pub struct BookmarkDrag {
     ids: Vec<String>,
 }
 
-/// What a drag shows under the pointer: nothing, the row itself slides (BookmarksPage.tsx's row dy).
+/// What a drag shows under the pointer: nothing, the row itself slides.
 struct NoGhost;
 
 impl Render for NoGhost {
@@ -64,10 +67,7 @@ pub struct BookmarksPage {
     /// What the last list showed, to drop picks when it changes.
     shown: (Option<String>, String),
     drop: Option<Drop>,
-    /// The removal Undo puts back, the count it says, and which toast it is (a newer one replaces it).
-    undo: Option<(String, usize, u64)>,
-    toasts: u64,
-    focus: FocusHandle,
+    keys: ListKeys,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
     /// The row pressed, where, and once it's dragged how far it has slid.
@@ -91,9 +91,7 @@ impl BookmarksPage {
             anchor: None,
             shown: (None, String::new()),
             drop: None,
-            undo: None,
-            toasts: 0,
-            focus: cx.focus_handle(),
+            keys: ListKeys::new(cx),
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
             slide: None,
@@ -138,30 +136,20 @@ impl BookmarksPage {
             .iter()
             .find(|u| u.id == undo_id)
             .map_or(0, |u| u.removed.places.len());
-        self.toasts += 1;
-        let toast = self.toasts;
-        self.undo = Some((undo_id, count, toast));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_FOR).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.undo.as_ref().is_some_and(|u| u.2 == toast) {
-                    this.undo = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        let title = if count == 1 {
+            "Deleted 1 bookmark".to_owned()
+        } else {
+            format!("Deleted {count} bookmarks")
+        };
+        let undo = self.host.clone();
+        let toast = Toast::new("trash", title).action("Undo", move |cx| {
+            undo.edit(cx, |b| b.restore_removed_bookmarks(&undo_id));
+        });
+        self.host.toast(cx, &self.window_id, toast);
         cx.notify();
     }
 
-    fn undo_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, _, _)) = self.undo.take() {
-            self.host.edit(cx, |b| b.restore_removed_bookmarks(&id));
-        }
-        cx.notify();
-    }
-
-    /// Open All (openFolder), asking first for a big folder.
+    /// Open All, asking first for a big folder.
     fn open_all(&mut self, folder: &str, mode: FolderMode, cx: &mut Context<Self>) {
         let count = folder_urls(self.host.store(cx), folder).len();
         let (folder, w) = (folder.to_owned(), self.window_id.clone());
@@ -188,7 +176,7 @@ impl BookmarksPage {
         }
     }
 
-    /// Opens the bookmark sheet: on a bookmark or folder, or to add one into the folder shown (editBookmark).
+    /// Opens the bookmark sheet: on a bookmark or folder, or to add one into the folder shown.
     fn edit(&mut self, id: Option<&str>, folder: bool, cx: &mut Context<Self>) {
         let space = self.space(cx);
         let parent = self.folder.clone();
@@ -205,7 +193,7 @@ impl BookmarksPage {
         }
     }
 
-    /// The ⋯ in the header (addMenu).
+    /// The … in the header.
     fn organize_menu(&mut self, cx: &mut Context<Self>) {
         let items = [
             MenuItem::action("bookmark", "Add New Bookmark…"),
@@ -235,7 +223,7 @@ impl BookmarksPage {
         });
     }
 
-    /// A row's menu (BookmarkRow menu).
+    /// A row's menu.
     fn row_menu(&mut self, id: &str, ids: &[String], searching: bool, cx: &mut Context<Self>) {
         if !self.selected.iter().any(|s| s == id) {
             select(ids, &mut self.selected, &mut self.anchor, id, false, false);
@@ -340,15 +328,109 @@ impl BookmarksPage {
         });
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, ids: &[String], cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        if key == "backspace" || key == "delete" {
-            let picked = self.selected.clone();
-            self.remove(picked, cx);
-        } else if key == "a" && event.keystroke.modifiers.platform {
-            self.selected = ids.to_vec();
-            cx.notify();
+    fn open(&mut self, id: &str, mode: OpenMode, cx: &mut Context<Self>) {
+        match self.host.store(cx).bookmarks.nodes.get(id) {
+            Some(BookmarkNode::Url { url, .. }) => {
+                let url = url.clone();
+                open_from_page(&self.host, &self.window_id, &url, mode, cx);
+            }
+            Some(BookmarkNode::Folder { .. }) => self.open_folder_view(id, cx),
+            None => {}
         }
+    }
+
+    fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The first arrow into a list picks where the keyboard already is.
+        let fresh = self.selected.is_empty();
+        let before = self.keys.at(ids);
+        let Some(ask) = self.keys.key(event, ids, window, cx) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let (Ask::Moved { extend: false }, true, Some(at)) = (ask, fresh, before) {
+            self.keys.put(&ids[at], ids);
+        }
+        let Some(id) = self.keys.at(ids).and_then(|at| ids.get(at)).cloned() else {
+            return;
+        };
+        match ask {
+            Ask::Moved { extend } => {
+                select(
+                    ids,
+                    &mut self.selected,
+                    &mut self.anchor,
+                    &id,
+                    false,
+                    extend,
+                );
+            }
+            Ask::Pick => select(ids, &mut self.selected, &mut self.anchor, &id, true, false),
+            Ask::Open(m) => {
+                let mode = if m.modified() {
+                    open_mode_for(m.secondary(cx), m.shift, m.alt, false)
+                } else {
+                    OpenMode::Current
+                };
+                self.open(&id, mode, cx);
+            }
+            Ask::All => self.selected = ids.to_vec(),
+            Ask::Remove => {
+                let picked = self.selected.clone();
+                self.remove(picked, cx);
+            }
+        }
+    }
+
+    /// The folders as a menu, in a pane with no room for the tree.
+    fn folder_menu(&mut self, cx: &mut Context<Self>) {
+        let space = self.space(cx);
+        let b = self.host.store(cx);
+        let Some(roots) = b.bookmarks.roots.get(&space) else {
+            return;
+        };
+        let every = b
+            .bookmarks
+            .nodes
+            .values()
+            .filter(|node| node.is_folder())
+            .map(|node| node.id().to_owned())
+            .collect();
+        let items = folder_rows(&b.bookmarks, roots, &every)
+            .into_iter()
+            .map(|row| {
+                let shown = self.folder.as_deref() == Some(row.id.as_str());
+                let title = format!("{}{}", "    ".repeat(row.depth), row.title);
+                MenuItem::action(row.id, title).checked(shown)
+            })
+            .collect();
+        let this = cx.weak_entity();
+        super::window_menu(
+            &self.host,
+            &self.window_id,
+            items,
+            cx,
+            move |_, _, choice, cx| {
+                if let Some(id) = choice {
+                    let _ = this.update(cx, |this, cx| this.open_folder_view(id, cx));
+                }
+            },
+        );
+    }
+
+    fn toggle_folder(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(expanded) = &mut self.expanded
+            && !expanded.remove(id)
+        {
+            expanded.insert(id.to_owned());
+        }
+        cx.notify();
     }
 
     /// Where a drag over the rows lands, from the pointer's place in the list.
@@ -411,7 +493,7 @@ impl BookmarksPage {
         }
         let y = f32::from(pos.y - event.bounds.top())
             - f32::from(self.tree_scroll.offset().y)
-            - TREE_PAD;
+            - LIST_PAD;
         let next = rows
             .get((y / TREE_ROW).floor().max(0.) as usize)
             .and_then(|id| {
@@ -443,28 +525,65 @@ impl BookmarksPage {
     }
 }
 
+/// One row's part of the store.
+struct Shown {
+    id: String,
+    folder: bool,
+    title: String,
+    detail: String,
+    url: String,
+    favicon: Option<String>,
+}
+
+fn shown(b: &bay_state::Browser, id: &str, searching: bool) -> Option<Shown> {
+    let place = |detail: String| {
+        if searching {
+            path_label(&b.bookmarks, id)
+        } else {
+            detail
+        }
+    };
+    Some(match b.bookmarks.nodes.get(id)? {
+        BookmarkNode::Url {
+            title,
+            url,
+            favicon,
+            ..
+        } => Shown {
+            id: id.to_owned(),
+            folder: false,
+            title: if title.is_empty() { url } else { title }.clone(),
+            detail: place(host_label(url)),
+            url: url.clone(),
+            favicon: favicon.clone(),
+        },
+        BookmarkNode::Folder {
+            title, children, ..
+        } => Shown {
+            id: id.to_owned(),
+            folder: true,
+            title: title.clone(),
+            detail: place(match children.len() {
+                1 => "1 item".to_owned(),
+                n => format!("{n} items"),
+            }),
+            url: String::new(),
+            favicon: None,
+        },
+    })
+}
+
 impl Render for BookmarksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
-        super::style_search(&self.search, &theme, cx);
-        let form = form_colors(theme.dark);
+        let r = theme.roles(Ground::Page);
+        style_field(&self.search, &r, cx);
         let query = self.search.read(cx).text().to_owned();
         let searching = !query.trim().is_empty();
         let space = self.space(cx);
         let profile = self.host.store(cx).engine_profile(&space);
         let Some(roots) = self.host.store(cx).bookmarks.roots.get(&space).cloned() else {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .line_height(gpui::relative(1.2))
-                .child(empty_state(
-                    &theme,
-                    "bookmark",
-                    "Bookmarks are loading",
-                    None,
-                ))
-                .into_any_element();
+            return Notice::loading("Loading bookmarks", &r).into_any_element();
         };
         if self.roots.as_ref() != Some(&roots) {
             self.roots = Some(roots.clone());
@@ -474,7 +593,6 @@ impl Render for BookmarksPage {
             self.anchor = None;
             self.drop = None;
             self.slide = None;
-            self.undo = None;
             self.scroll.scroll_to_item(0);
             self.tree_scroll.scroll_to_item(0);
         }
@@ -507,81 +625,23 @@ impl Render for BookmarksPage {
                 _ => None,
             })
             .unwrap_or_default();
-        struct Row {
-            id: String,
-            folder: bool,
-            title: String,
-            detail: String,
-            url: Option<String>,
-            favicon: Option<String>,
-        }
-        let rows: Vec<Row> = ids
+        let rows: Vec<Shown> = ids
             .iter()
-            .filter_map(|id| {
-                let node = b.bookmarks.nodes.get(id)?;
-                Some(match node {
-                    BookmarkNode::Url {
-                        title,
-                        url,
-                        favicon,
-                        ..
-                    } => Row {
-                        id: id.clone(),
-                        folder: false,
-                        title: if title.is_empty() {
-                            url.clone()
-                        } else {
-                            title.clone()
-                        },
-                        detail: if searching {
-                            path_label(&b.bookmarks, id)
-                        } else {
-                            host_label(url)
-                        },
-                        url: Some(url.clone()),
-                        favicon: favicon.clone(),
-                    },
-                    BookmarkNode::Folder {
-                        title, children, ..
-                    } => Row {
-                        id: id.clone(),
-                        folder: true,
-                        title: title.clone(),
-                        detail: if searching {
-                            path_label(&b.bookmarks, id)
-                        } else {
-                            let n = children.len();
-                            format!("{n} item{}", if n == 1 { "" } else { "s" })
-                        },
-                        url: None,
-                        favicon: None,
-                    },
-                })
-            })
+            .filter_map(|id| shown(b, id, searching))
             .collect();
-        let folders: Rc<Vec<bool>> = Rc::new(rows.iter().map(|r| r.folder).collect());
         let ids = Rc::new(ids);
-
-        // MARK: Header
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
-                bay_widgets::controls::icon_button(
-                    "bookmarks-organize",
-                    "ellipsis.circle",
-                    15.,
-                    30.,
-                    7.,
-                    "Organize",
-                    &theme,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
-                .into_any_element(),
+                IconButton::new("bookmarks-organize", "ellipsis", "More Actions", &r)
+                    .on_click(cx.listener(|this, _, _, cx| this.organize_menu(cx)))
+                    .into_any_element(),
             ]
         } else {
             vec![
-                super::selected_count(&theme, self.selected.len()),
-                button("bookmarks-delete", "Delete", true, &theme)
+                picked_count(&r, self.selected.len()).into_any_element(),
+                Button::new("bookmarks-delete", "Delete", &r)
+                    .kind(ButtonKind::Destructive)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let picked = this.selected.clone();
                         this.remove(picked, cx);
@@ -589,218 +649,56 @@ impl Render for BookmarksPage {
                     .into_any_element(),
             ]
         };
-        let header = page_header(
-            &theme,
-            "Bookmarks",
-            search_box(&theme, self.search.clone().into_any_element()),
-            actions,
-        );
+        let search = Field::search(&self.search, &r).into_any_element();
 
-        // MARK: The folder tree
-
-        let tree_ids: Rc<Vec<String>> = Rc::new(tree.iter().map(|r| r.id.clone()).collect());
         let into = match &self.drop {
             Some(Drop::Into(id)) => Some(id.clone()),
             _ => None,
         };
-        let tree_rows = tree.into_iter().map(|row| {
-            let selected = !searching && self.folder.as_deref() == Some(row.id.as_str());
-            let open = expanded.contains(&row.id);
-            let drop_into = into.as_deref() == Some(row.id.as_str());
-            folder_tree_row(
-                &theme,
-                row,
-                ("tree", TREE_ROW),
-                (selected, open, drop_into),
-                |this: &mut Self, id, cx| this.open_folder_view(id, cx),
-                |this, id| {
-                    if let Some(expanded) = &mut this.expanded
-                        && !expanded.remove(id)
-                    {
-                        expanded.insert(id.to_owned());
-                    }
-                },
-                cx,
-            )
+        let tree_panel = self.tree(&r, tree, &expanded, into.as_deref(), searching, cx);
+
+        let open_all = self.folder.clone().filter(|_| !searching).map(|folder| {
+            Button::new("bookmarks-open-all", "Open All", &r)
+                .size(ButtonSize::Small)
+                .disabled(ids.is_empty())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_all(&folder, FolderMode::Tabs, cx);
+                }))
         });
-        let tree_panel = div()
-            .id("bookmarks-tree")
-            .w(px(TREE_WIDTH))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.tree_scroll)
-            .py(px(TREE_PAD))
-            .on_drag_move::<BookmarkDrag>(cx.listener({
-                let tree_ids = tree_ids.clone();
-                move |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
-                    this.drag_over_tree(event, &tree_ids, cx)
-                }
-            }))
-            .children(tree_rows);
-
-        // MARK: The rows
-
-        let list_title = if searching {
-            format!("Results for \u{201c}{}\u{201d}", query.trim())
+        let title = if searching {
+            format!("Results for “{}”", query.trim())
         } else {
-            folder_title
+            folder_title.clone()
         };
-        let shown_folder = self.folder.clone().filter(|_| !searching);
-        let mut group = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .rounded(px(12.))
-            .bg(color(form.group))
-            .border(px(1.))
-            .border_color(color(form.group_border))
-            .overflow_hidden()
-            .child(
-                div()
-                    .h(px(40.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px(px(14.))
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(color(&theme.text_primary))
-                            .child(SharedString::from(list_title)),
-                    )
-                    .when_some(shown_folder, |d, folder| {
-                        d.child(
-                            button("bookmarks-open-all", "Open All", false, &theme)
-                                .when(ids.is_empty(), |b| b.opacity(0.45))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_all(&folder, FolderMode::Tabs, cx)
-                                })),
-                        )
-                    }),
-            )
-            .child(div().h(px(1.)).flex_none().bg(color(form.separator)));
-        if rows.is_empty() {
-            group = group.child(empty_state_sized(
-                &theme,
-                if searching {
-                    "magnifyingglass"
-                } else {
-                    "bookmark"
-                },
-                26.,
-                36.,
-                if searching {
-                    "No search results found"
-                } else {
-                    "This folder is empty"
-                },
-                None,
-            ));
+        let title = text(TextRole::Section, r.text, title).truncate();
+        // In a narrow pane the title is where the folder is picked.
+        let folder_picker = (!searching).then(|| {
+            Select::new("bookmarks-folder", "Folder", folder_title, &r)
+                .size(ButtonSize::Small)
+                .on_click(cx.listener(|this, _, _, cx| this.folder_menu(cx)))
+        });
+        let content = if rows.is_empty() {
+            if searching {
+                Notice::no_matches(&r)
+            } else {
+                Notice::empty("bookmark", "This folder is empty", &r)
+            }
+            .into_any_element()
         } else {
-            let items: Vec<ListItem> = std::iter::once(ListItem::new("top", LIST_PAD))
-                .chain(rows.iter().map(|r| ListItem::new(r.id.clone(), ROW)))
-                .chain([ListItem::new("bottom", LIST_PAD)])
-                .collect();
-            let indicator = match &self.drop {
-                Some(Drop::At { index, .. }) => Some(*index),
-                _ => None,
-            };
-            let ctx = Rc::new(RowContext {
-                this: cx.entity(),
-                host: self.host.clone(),
-                window_id: self.window_id.clone(),
-                profile,
-                theme: theme.clone(),
-                selected: self.selected.clone(),
-                into: into.clone(),
-                indicator,
-                count: rows.len(),
-                searching,
-                ids: ids.clone(),
-                slide: self
-                    .slide
-                    .as_ref()
-                    .and_then(|(id, _, dy)| dy.map(|dy| (id.clone(), dy))),
-            });
-            let rows = Rc::new(rows);
-            let list = virtual_list("bookmarks-list", &items, &self.scroll, {
-                let rows = rows.clone();
-                move |range, _, cx| {
-                    range
-                        .map(
-                            |i| match i.checked_sub(1).and_then(|i| rows.get(i).map(|r| (i, r))) {
-                                Some((index, r)) => bookmark_row(
-                                    &ctx,
-                                    index,
-                                    &r.id,
-                                    r.folder,
-                                    &r.title,
-                                    &r.detail,
-                                    r.url.as_deref(),
-                                    r.favicon.as_deref(),
-                                    cx,
-                                ),
-                                None => div().into_any_element(),
-                            },
-                        )
-                        .collect()
-                }
-            });
-            group = group.child(
-                div()
-                    .id("bookmarks-rows")
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(LIST_PAD))
-                    .track_focus(&self.focus)
-                    .on_key_down(cx.listener({
-                        let ids = ids.clone();
-                        move |this, event: &KeyDownEvent, _, cx| this.key_down(event, &ids, cx)
-                    }))
-                    .on_drag_move::<BookmarkDrag>(cx.listener({
-                        let (ids, folders) = (ids.clone(), folders.clone());
-                        move |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
-                            this.drag_over_list(event, &ids, &folders, cx)
-                        }
-                    }))
-                    .child(list),
-            );
-        }
+            self.list(rows, &ids, r, profile, into, searching, window, cx)
+        };
 
-        let body = div()
-            .id("bookmarks-body")
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .px(px(16.))
-            .pb(px(16.))
-            .gap(px(16.))
-            .on_drop::<BookmarkDrag>(cx.listener({
-                let ids = ids.clone();
-                move |this, drag: &BookmarkDrag, _, cx| this.dropped(drag, &ids, cx)
-            }))
-            .child(tree_panel)
-            .child(group);
-
+        let dropped = cx.listener({
+            let ids = ids.clone();
+            move |this, drag: &BookmarkDrag, _, cx| this.dropped(drag, &ids, cx)
+        });
         div()
             .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .line_height(gpui::relative(1.2))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.slide = None;
-                    this.set_drop(None, cx)
+                    this.set_drop(None, cx);
                 }),
             )
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
@@ -816,108 +714,175 @@ impl Render for BookmarksPage {
                     }
                 },
             ))
-            .child(header)
-            .child(body)
-            .when_some(self.undo.clone(), |d, (_, count, _)| {
-                d.child(undo_toast(&theme, count, cx))
-            })
+            .child(by_width(move |width, _, _| {
+                let with_tree = width >= WITH_TREE;
+                let title = match folder_picker.filter(|_| !with_tree) {
+                    Some(picker) => picker.into_any_element(),
+                    None => title.into_any_element(),
+                };
+                let heading = div()
+                    .flex_none()
+                    .p(px(space::SMALL))
+                    .pl(px(space::ROW))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(space::SMALL))
+                    .min_h(px(ButtonSize::Small.height() + 2. * space::SMALL))
+                    .child(div().min_w_0().child(title))
+                    .children(open_all);
+                let list = well(&r)
+                    .rounded(px(corner::CARD))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(heading)
+                    .child(div().flex_none().h(px(1.)).bg(ink(r.separator)))
+                    .child(div().flex_1().min_h_0().child(content));
+                let body = div()
+                    .id("bookmarks-body")
+                    .size_full()
+                    .flex()
+                    .pb(px(space::PAGE))
+                    .gap(px(space::BLOCK))
+                    .on_drop::<BookmarkDrag>(dropped)
+                    .when(with_tree, |d| d.child(tree_panel))
+                    .child(list);
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(page_header(&r, width, "Bookmarks", Some(search), actions))
+                    .child(div().flex_1().min_h_0().child(column(body)))
+                    .into_any_element()
+            }))
             .into_any_element()
     }
 }
 
-/// A folder in a bookmarks tree (the page's and the dialog's): `choose` picks it, `toggle` opens or closes it.
-pub(super) fn folder_tree_row<T: 'static>(
-    theme: &Theme,
-    row: FolderRow,
-    (prefix, height): (&str, f32),
-    (selected, open, drop_into): (bool, bool, bool),
-    choose: fn(&mut T, &str, &mut Context<T>),
-    toggle: fn(&mut T, &str),
-    cx: &Context<T>,
-) -> gpui::Stateful<gpui::Div> {
-    let form = form_colors(theme.dark);
-    let (text, icon) = if selected {
-        (
-            gpui::Rgba::from(gpui::white()),
-            gpui::Rgba::from(gpui::white()),
+impl BookmarksPage {
+    fn tree(
+        &self,
+        roles: &Roles,
+        rows: Vec<bay_runtime::bookmarks_page::FolderRow>,
+        expanded: &std::collections::HashSet<String>,
+        into: Option<&str>,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let (choose, toggle) = (cx.entity(), cx.entity());
+        let drag = cx.listener(move |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
+            this.drag_over_tree(event, &ids, cx);
+        });
+        FolderTree::new(
+            "bookmarks-tree",
+            roles,
+            rows,
+            |id| FolderState {
+                chosen: !searching && self.folder.as_deref() == Some(id),
+                open: expanded.contains(id),
+                aimed: into == Some(id),
+            },
+            &self.tree_scroll,
+            move |id, cx| choose.update(cx, |this, cx| this.open_folder_view(id, cx)),
+            move |id, cx| toggle.update(cx, |this, cx| this.toggle_folder(id, cx)),
         )
-    } else {
-        (color(&theme.text_primary), color(&theme.icon))
-    };
-    let id = row.id.clone();
-    div()
-        .id(SharedString::from(format!("{prefix}-{}", row.id)))
-        .h(px(height))
-        .flex()
-        .items_center()
-        .pl(px(4. + row.depth as f32 * 16.))
-        .pr(px(8.))
-        .rounded(px(6.))
-        .when(selected, |d| d.bg(color(form.accent)))
-        .when(!selected, |d| d.hover(|d| d.bg(color(form.selected))))
-        .when(drop_into, |d| d.bg(color(&format!("{}40", form.accent))))
-        .on_click(cx.listener({
-            let id = id.clone();
-            move |this, _, _, cx| choose(this, &id, cx)
-        }))
-        .child(
-            div()
-                .id(SharedString::from(format!("{prefix}-chevron-{}", row.id)))
-                .w(px(16.))
+        .dress(|d| {
+            d.w(px(TREE_WIDTH))
+                .flex_none()
                 .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(row.has_children, |d| {
-                    d.child(
-                        Icon::new(if open {
-                            "chevron.down"
-                        } else {
-                            "chevron.right"
+                .py(px(LIST_PAD))
+                .on_drag_move::<BookmarkDrag>(drag)
+        })
+        .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list(
+        &mut self,
+        rows: Vec<Shown>,
+        ids: &Rc<Vec<String>>,
+        roles: Roles,
+        profile: String,
+        into: Option<String>,
+        searching: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folders: Vec<bool> = rows.iter().map(|row| row.folder).collect();
+        let items: Vec<ListItem> = std::iter::once(ListItem::new("top", LIST_PAD))
+            .chain(rows.iter().map(|row| ListItem::new(row.id.clone(), ROW)))
+            .chain([ListItem::new("bottom", LIST_PAD)])
+            .collect();
+        let current = self.keys.current(ids, window, cx);
+        self.keys
+            .reveal(&self.scroll, |at| (LIST_PAD + at as f32 * ROW, ROW));
+        let ctx = Rc::new(RowContext {
+            this: cx.entity(),
+            profile,
+            roles,
+            selected: self.selected.clone(),
+            current,
+            into,
+            indicator: match &self.drop {
+                Some(Drop::At { index, .. }) => Some(*index),
+                _ => None,
+            },
+            count: rows.len(),
+            searching,
+            ids: ids.clone(),
+            slide: self
+                .slide
+                .as_ref()
+                .and_then(|(id, _, dy)| dy.map(|dy| (id.clone(), dy))),
+        });
+        div()
+            .id("bookmarks-rows")
+            .size_full()
+            .px(px(LIST_PAD))
+            .role(gpui::Role::List)
+            .aria_label("Bookmarks")
+            .track_focus(self.keys.focus())
+            .on_key_down(cx.listener({
+                let ids = ids.clone();
+                move |this, event, window, cx| this.key(event, &ids, window, cx)
+            }))
+            .on_drag_move::<BookmarkDrag>(cx.listener({
+                let ids = ids.clone();
+                move |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
+                    this.drag_over_list(event, &ids, &folders, cx);
+                }
+            }))
+            .child(virtual_list(
+                "bookmarks-list",
+                &items,
+                &self.scroll,
+                move |range, _, cx| {
+                    range
+                        .map(|i| {
+                            let row = i.checked_sub(1).and_then(|at| Some((at, rows.get(at)?)));
+                            match row {
+                                Some((at, row)) => bookmark_row(&ctx, at, row, cx),
+                                None => div().into_any_element(),
+                            }
                         })
-                        .size(9.)
-                        .weight(600)
-                        .color(if selected {
-                            color("#FFFFFFCC")
-                        } else {
-                            color(&theme.text_secondary)
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        toggle(this, &id);
-                        cx.notify();
-                    }))
-                }),
-        )
-        .child(
-            div()
-                .size(px(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new("folder").size(13.).color(icon)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(6.))
-                .truncate()
-                .text_size(px(13.))
-                .text_color(text)
-                .child(SharedString::from(row.title)),
-        )
+                        .collect()
+                },
+            ))
+            .into_any_element()
+    }
 }
 
 /// What every row draws with and acts on.
 struct RowContext {
     this: Entity<BookmarksPage>,
-    host: Host,
-    window_id: String,
     profile: String,
-    theme: Rc<Theme>,
+    roles: Roles,
     selected: Vec<String>,
+    /// The row the keyboard is on.
+    current: Option<usize>,
     into: Option<String>,
     indicator: Option<usize>,
     count: usize,
@@ -927,255 +892,145 @@ struct RowContext {
     slide: Option<(String, f32)>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn bookmark_row(
-    ctx: &Rc<RowContext>,
-    index: usize,
-    id: &str,
-    folder: bool,
-    title: &str,
-    detail: &str,
-    url: Option<&str>,
-    favicon: Option<&str>,
-    cx: &mut App,
-) -> AnyElement {
-    let theme = &ctx.theme;
-    let form = form_colors(theme.dark);
-    let selected = ctx.selected.iter().any(|s| s == id);
-    let highlighted = ctx.into.as_deref() == Some(id);
-    let icon = if folder {
-        Icon::new("folder")
-            .size(14.)
-            .color(color(&theme.icon))
+fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -> AnyElement {
+    let r = &ctx.roles;
+    let id: Rc<str> = row.id.as_str().into();
+    let icon = if row.folder {
+        div()
+            .flex_none()
+            .size(px(space::BLOCK))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new("folder")
+                    .size(TextRole::Body.size())
+                    .color(ink(r.icon)),
+            )
             .into_any_element()
     } else {
-        let url = url.unwrap_or_default();
-        super::page_favicon(ctx.host.as_ref(), &ctx.profile, url, favicon, theme, cx)
-    };
-    let bg = if selected {
-        Some(color(&format!(
-            "{}{}",
-            form.accent,
-            if theme.dark { "59" } else { "33" }
-        )))
-    } else if highlighted {
-        Some(color(&format!("{}40", form.accent)))
-    } else {
-        None
-    };
-    let group: SharedString = "bookmark-row".into();
-    let id_owned = id.to_owned();
-    let url_owned = url.map(str::to_owned);
-    let drag = BookmarkDrag {
-        ids: dragged(&ctx.ids, &ctx.selected, id),
+        let host = ctx.this.read(cx).host.clone();
+        page_favicon(
+            host.as_ref(),
+            &ctx.profile,
+            &row.url,
+            row.favicon.as_deref(),
+            r,
+            cx,
+        )
     };
     let menu = {
-        let (ctx, id) = (ctx.clone(), id_owned.clone());
+        let (ctx, id) = (ctx.clone(), id.clone());
         move |cx: &mut App| {
-            let ids = ctx.ids.clone();
-            let searching = ctx.searching;
-            ctx.this
-                .update(cx, |page, cx| page.row_menu(&id, &ids, searching, cx));
+            ctx.this.update(cx, |page, cx| {
+                page.row_menu(&id, &ctx.ids, ctx.searching, cx);
+            });
         }
     };
-    let row = div()
-        .id(SharedString::from(format!("bookmark-{id}")))
-        .group(group.clone())
-        .relative()
-        .h(px(ROW))
-        .flex()
-        .items_center()
-        .px(px(10.))
-        .gap(px(10.))
-        .rounded(px(7.))
-        .when_some(bg, |d, bg| d.bg(bg))
-        .when(bg.is_none(), |d| d.hover(|d| d.bg(color(&theme.row_hover))))
-        .on_click({
-            let (ctx, id, url) = (ctx.clone(), id_owned.clone(), url_owned.clone());
-            move |event, window, cx| {
-                let this = ctx.this.clone();
-                window.focus(&this.read(cx).focus.clone(), cx);
-                let m = event.modifiers();
-                if event.click_count() >= 2 {
-                    match &url {
-                        Some(url) => {
-                            open_from_page(&ctx.host, &ctx.window_id, url, OpenMode::Current, cx)
-                        }
-                        None => this.update(cx, |page, cx| page.open_folder_view(&id, cx)),
-                    }
-                    return;
+    let more = IconButton::new(
+        SharedString::from(format!("bookmark-more-{id}")),
+        "ellipsis",
+        "More Actions",
+        r,
+    )
+    .size(IconButtonSize::Small)
+    .on_click({
+        let menu = menu.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            menu(cx);
+        }
+    });
+    let drag = BookmarkDrag {
+        ids: dragged(&ctx.ids, &ctx.selected, &id),
+    };
+    let slid = ctx.slide.as_ref().filter(|(s, _)| **s == *id);
+    let accent = ink(r.accent);
+    let (above, below) = (
+        ctx.indicator == Some(index),
+        ctx.indicator == Some(ctx.count) && index + 1 == ctx.count,
+    );
+    let drawn = ListRow::new(
+        SharedString::from(format!("bookmark-{id}")),
+        row.title.clone(),
+        r,
+    )
+    .name(format!("{}, {}", row.title, row.detail))
+    .role(gpui::Role::ListItem)
+    .lead(icon)
+    .beside(row.detail.clone())
+    .selected(ctx.selected.contains(&row.id) || slid.is_some())
+    .current(ctx.current == Some(index))
+    .aimed(ctx.into.as_deref() == Some(&*id))
+    .control(more)
+    .on_menu(move |_, cx| menu(cx))
+    .on_click({
+        let (ctx, id) = (ctx.clone(), id.clone());
+        move |event, window, cx| {
+            let m = event.modifiers();
+            let opens = event.click_count() >= 2;
+            ctx.this.update(cx, |page, cx| {
+                window.focus(page.keys.focus(), cx);
+                page.keys.put(&id, &ctx.ids);
+                if opens {
+                    return page.open(&id, OpenMode::Current, cx);
                 }
-                let ids = ctx.ids.clone();
-                this.update(cx, |page, cx| {
-                    select(
-                        &ids,
-                        &mut page.selected,
-                        &mut page.anchor,
-                        &id,
-                        m.platform,
-                        m.shift,
-                    );
-                    cx.notify();
-                });
-            }
-        })
-        .on_mouse_up(MouseButton::Middle, {
-            let (ctx, url) = (ctx.clone(), url_owned.clone());
-            move |_, _, cx| {
-                if let Some(url) = &url {
-                    open_from_page(
-                        &ctx.host,
-                        &ctx.window_id,
-                        url,
-                        open_mode_for(false, false, false, true),
-                        cx,
-                    );
+                select(
+                    &ctx.ids,
+                    &mut page.selected,
+                    &mut page.anchor,
+                    &id,
+                    m.secondary(cx),
+                    m.shift,
+                );
+                cx.notify();
+            });
+        }
+    })
+    .dress({
+        let (this, folder) = (ctx.this.clone(), row.folder);
+        move |d| {
+            let (pressed, opened) = (this.clone(), id.clone());
+            d.on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+                if !folder {
+                    this.update(cx, |page, cx| page.open(&opened, OpenMode::Background, cx));
                 }
-            }
-        })
-        .on_mouse_down(MouseButton::Right, {
-            let menu = menu.clone();
-            move |_, _, cx| {
-                cx.stop_propagation();
-                menu(cx);
-            }
-        })
-        .on_mouse_down(MouseButton::Left, {
-            let (this, id) = (ctx.this.clone(), id_owned.clone());
-            move |event, _, cx| {
-                this.update(cx, |page, _| {
-                    page.slide = Some((id.clone(), event.position.y, None))
+            })
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                pressed.update(cx, |page, _| {
+                    page.slide = Some((id.to_string(), event.position.y, None));
                 });
-            }
-        })
-        .on_drag(drag, |_, _, _, cx| cx.new(|_| NoGhost))
-        .child(
-            div()
-                .flex_none()
-                .size(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .truncate()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_primary))
-                .child(SharedString::from(title.to_owned())),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_tertiary))
-                .child(SharedString::from(detail.to_owned())),
-        )
-        .child(
-            bay_widgets::controls::icon_button(
-                SharedString::from(format!("bookmark-more-{id}")),
-                "ellipsis",
-                13.,
-                24.,
-                6.,
-                "More actions",
-                theme,
-            )
-            .invisible()
-            .group_hover(group, |s| s.visible())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                menu(cx);
-            }),
-        )
-        .when(ctx.indicator == Some(index), |d| {
-            d.child(drop_line(form.accent, true))
-        })
-        .when(
-            ctx.indicator == Some(ctx.count) && index + 1 == ctx.count,
-            |d| d.child(drop_line(form.accent, false)),
-        );
+            })
+            .on_drag(drag, |_, _, _, cx| cx.new(|_| NoGhost))
+            .when(above, |d| d.child(drop_line(accent).top(px(-1.))))
+            .when(below, |d| d.child(drop_line(accent).bottom(px(-1.))))
+        }
+    });
     // Dragged, the row slides with the pointer over the others, a little see-through.
-    match ctx.slide.as_ref().filter(|(s, _)| s == id) {
+    match slid {
         Some((_, dy)) => {
-            let row = if bg.is_none() {
-                row.bg(color(&theme.row_hover))
-            } else {
-                row
-            };
             let lifted = div()
                 .relative()
                 .top(px(*dy))
-                .rounded(px(7.))
-                .line_height(gpui::relative(1.2))
-                .bg(color(&theme.card))
+                .rounded(px(corner::CONTROL))
+                .bg(ink(r.panel))
                 .opacity(0.85)
-                .child(row);
+                .child(drawn);
             div()
                 .h(px(ROW))
                 .child(bay_widgets::lifted(lifted))
                 .into_any_element()
         }
-        None => row.into_any_element(),
+        None => drawn.into_any_element(),
     }
 }
 
-fn drop_line(accent: &str, top: bool) -> impl IntoElement {
+fn drop_line(accent: gpui::Rgba) -> gpui::Div {
     div()
         .absolute()
-        .left(px(8.))
-        .right(px(8.))
+        .left(px(space::SMALL))
+        .right(px(space::SMALL))
         .h(px(2.))
         .rounded(px(1.))
-        .bg(color(accent))
-        .when(top, |d| d.top(px(-1.)))
-        .when(!top, |d| d.bottom(px(-1.)))
-}
-
-/// "N items deleted" with Undo, for a while (UndoToast).
-fn undo_toast(theme: &Theme, count: usize, cx: &mut Context<BookmarksPage>) -> impl IntoElement {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(24.))
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .h(px(38.))
-                .pl(px(16.))
-                .pr(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .rounded(px(10.))
-                .bg(color(if theme.dark { "#3A3A3C" } else { "#2C2C2E" }))
-                .shadow_lg()
-                .child(div().text_size(px(13.)).text_color(gpui::white()).child(
-                    SharedString::from(format!(
-                        "{count} item{} deleted",
-                        if count == 1 { "" } else { "s" }
-                    )),
-                ))
-                .child(
-                    div()
-                        .id("bookmarks-undo")
-                        .h(px(26.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color("#64A8FF"))
-                        .on_click(cx.listener(|this, _, _, cx| this.undo_remove(cx)))
-                        .child("Undo"),
-                ),
-        )
+        .bg(accent)
 }

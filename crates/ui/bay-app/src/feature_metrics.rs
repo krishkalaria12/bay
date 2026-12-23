@@ -85,6 +85,11 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         DownloadsRestored => {
             telemetry::record("browser_action", json!({"action":"downloads_restored"}))
         }
+        DownloadAction(place) => hit(match place {
+            bay_host::DownloadPlace::Panel => "download_actions_panel",
+            bay_host::DownloadPlace::Library => "download_actions_library",
+            bay_host::DownloadPlace::Sidebar => "download_actions_sidebar",
+        }),
         PasskeyAccessRequested(authorized) => telemetry::record(
             "passkey_access_requested",
             json!({"authorized": authorized}),

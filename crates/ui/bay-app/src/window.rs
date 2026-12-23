@@ -471,8 +471,17 @@ impl BrowserWindow {
             }
             match page {
                 Some(page) => window.focus(&page.focus_handle(cx), cx),
-                None if bar_was_open => window.focus(&self.focus, cx),
-                None => {}
+                None => {
+                    self.make_pages(window, cx);
+                    let page = active.and_then(|id| self.pages.focus_handle(&id));
+                    match page {
+                        // A click in a split's other page has already focused what was clicked.
+                        Some(page) if page.contains_focused(window, cx) => {}
+                        Some(page) => window.focus(&page, cx),
+                        None if bar_was_open => window.focus(&self.focus, cx),
+                        None => {}
+                    }
+                }
             }
         }
     }
@@ -799,11 +808,12 @@ impl BrowserWindow {
     /// The shown page's keyboard focus, else the window's.
     pub fn focus_handle_for_page(&self, cx: &App) -> FocusHandle {
         let shell = self.shell.read(cx);
-        shell
-            .store
-            .active_tab_id(&self.id, None)
-            .and_then(|id| shell.live(&id))
-            .map_or_else(|| self.focus.clone(), |live| live.native.focus_handle(cx))
+        let tab = shell.store.active_tab_id(&self.id, None);
+        tab.and_then(|id| match shell.live(&id) {
+            Some(live) => Some(live.native.focus_handle(cx)),
+            None => self.pages.focus_handle(&id),
+        })
+        .unwrap_or_else(|| self.focus.clone())
     }
 
     /// Renames the row (`t:`, `g:` or `f:`) in place: its field holds its name, selected, and takes the keyboard.
@@ -901,7 +911,7 @@ impl BrowserWindow {
             .keep(|tab, page| shown.iter().any(|(t, p)| t == tab && *p == page));
         let host: bay_pages::Host = self.host.clone();
         for (tab, page) in &shown {
-            self.pages.view(&host, &self.id, tab, page, window, cx);
+            self.pages.open(&host, &self.id, tab, page, window, cx);
         }
     }
 
