@@ -270,12 +270,18 @@ impl EngineLink {
     }
 
     /// Writes the trees Chrome confirmed, as the store shows them, when they changed.
+    /// Offloaded off the GPUI main thread because `DataDir::write` calls `sync_all()` (`F_FULLFSYNC` on macOS).
     pub fn write_bookmark_cache(&mut self, b: &Browser) {
         self.cache_scheduled = false;
-        if let (Some(data), Some(json)) = (&self.data, self.bookmarks.take_cache(b))
-            && let Err(error) = data.write(CACHE_FILE, &json)
-        {
-            eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
+        if let (Some(data), Some(json)) = (&self.data, self.bookmarks.take_cache(b)) {
+            let data = data.clone();
+            let _ = std::thread::Builder::new()
+                .name("bay-bookmarks-cache".into())
+                .spawn(move || {
+                    if let Err(error) = data.write(CACHE_FILE, &json) {
+                        eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
+                    }
+                });
         }
     }
 
@@ -542,6 +548,27 @@ impl EngineLink {
         if read_again {
             self.read_history(&profile);
         }
+    }
+
+    /// Fast read-only lookup for render paths: returns `Some(icon)` when the icon (or miss)
+    /// is already fresh in cache, or `None` when the caller must fall back to [`EngineLink::favicon`]
+    /// to schedule a fetch or decode a data URL.
+    pub fn favicon_cached(
+        &self,
+        profile: &str,
+        page: &str,
+        icon: Option<&str>,
+    ) -> Option<Option<Favicon>> {
+        if let Some(icon_url) = icon.filter(|i| !i.is_empty()) {
+            let cached = self.favicons.peek(profile, icon_url)?;
+            if let Some(found) = cached {
+                return Some(Some(found.clone()));
+            }
+        }
+        if page.is_empty() {
+            return Some(None);
+        }
+        self.favicons.peek(profile, page_key(page)).cloned()
     }
 
     /// The icon for a page of `profile` (its tab's reported icon address first), asked of Chrome when not known yet.
