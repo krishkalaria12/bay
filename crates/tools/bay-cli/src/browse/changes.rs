@@ -2,6 +2,8 @@
 //! diffs (with new `@eN` refs), and triggered first-party network calls so agents don't burn an
 //! extra LLM turn on follow-up snapshots.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use super::cdp::WarmCdp;
@@ -16,11 +18,11 @@ pub struct PreActionState {
     pub snapshot_lines: Vec<String>,
 }
 
-/// Before an action: notes the page's address and title, and starts watching it for changes.
+/// Before an action: notes the page's address and title, and starts counting its changes.
 const WATCH_PAGE: &str = r"(() => {
   globalThis.__bayChanges?.observer.disconnect();
-  const seen = { at: 0 };
-  seen.observer = new MutationObserver(() => { seen.at = performance.now(); });
+  const seen = { count: 0 };
+  seen.observer = new MutationObserver(() => { seen.count += 1; });
   seen.observer.observe(document, {
     subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'hidden', 'disabled', 'open', 'href', 'aria-expanded', 'aria-checked', 'aria-selected', 'aria-hidden', 'aria-disabled', 'aria-invalid'],
@@ -29,31 +31,53 @@ const WATCH_PAGE: &str = r"(() => {
   return { url: location.href, title: document.title };
 })()";
 
-/// How long a page may take to show the first change after an action.
-const FIRST_CHANGE_MS: u32 = 60;
-/// How long a changing page must stay still to count as done.
-const QUIET_MS: u32 = 25;
-/// The most a page that keeps changing is waited for.
-const SETTLE_LIMIT_MS: u32 = 300;
-
-/// Waits for what an action started. On a page the action opened, waits for its document instead.
-fn settle_expression(first_change_ms: u32) -> String {
-    format!(
-        r"(async () => {{
-  const started = performance.now();
-  const past = () => performance.now() - started;
-  const pause = () => new Promise((done) => setTimeout(done, 5));
+/// The changes so far. A page the action opened isn't watched, and says whether its document is still coming.
+const PAGE_CHANGES: &str = r"(() => {
   const seen = globalThis.__bayChanges;
-  if (!seen) {{
-    while (document.readyState === 'loading' && past() < {SETTLE_LIMIT_MS}) await pause();
-    return;
-  }}
-  const done = () => seen.at ? performance.now() - seen.at >= {QUIET_MS} : past() >= {first_change_ms};
-  while (!done() && past() < {SETTLE_LIMIT_MS}) await pause();
-  seen.observer.disconnect();
-  delete globalThis.__bayChanges;
-}})()"
-    )
+  return { changes: seen ? seen.count : null, loading: document.readyState === 'loading' };
+})()";
+
+const STOP_WATCHING: &str =
+    "globalThis.__bayChanges?.observer.disconnect(); delete globalThis.__bayChanges;";
+
+/// How long a page may take to show the first change after an action.
+const FIRST_CHANGE: Duration = Duration::from_millis(100);
+/// How long a changing page must stay still to count as done.
+const QUIET: Duration = Duration::from_millis(15);
+/// The most a page that keeps changing is waited for.
+const SETTLE_LIMIT: Duration = Duration::from_millis(300);
+/// How often the page is asked. Its own timers can't time this: macOS holds those of an app in the background up to
+/// 100 ms.
+const ASK_EVERY: Duration = Duration::from_millis(4);
+
+/// Waits until the page has changed, for up to `first_change`, or until the page the action opened has its document.
+/// Gives the number of changes.
+async fn first_changes(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    first_change: Duration,
+) -> u64 {
+    let started = Instant::now();
+    loop {
+        // Leaving the page fails the call; the next one is in the new page.
+        if let Ok(page) = cdp
+            .eval_in_tab(state, target_id, PAGE_CHANGES, true, false, 1_000)
+            .await
+        {
+            let settled = match page["changes"].as_u64() {
+                Some(changes) => changes > 0 || started.elapsed() >= first_change,
+                None => page["loading"] != true,
+            };
+            if settled {
+                return page["changes"].as_u64().unwrap_or(0);
+            }
+        }
+        if started.elapsed() >= SETTLE_LIMIT {
+            return 0;
+        }
+        tokio::time::sleep(ASK_EVERY).await;
+    }
 }
 
 fn report_options() -> SnapshotOptions {
@@ -114,19 +138,36 @@ pub async fn build_change_report(
     network_events: &[String],
     data_dir: Option<&str>,
 ) -> Value {
-    let settle = settle_expression(if starts_work { FIRST_CHANGE_MS } else { 0 });
-    // Leaving the page ends the wait with an error; the second one is in the new page.
-    for _ in 0..2 {
-        let settled = cdp
-            .eval_in_tab(state, target_id, &settle, true, false, 1_000)
-            .await;
-        if settled.is_ok() {
-            break;
+    let started = Instant::now();
+    let first_change = if starts_work {
+        FIRST_CHANGE
+    } else {
+        Duration::ZERO
+    };
+    let mut changes = first_changes(cdp, state, target_id, first_change).await;
+    // Reading the page takes about as long as it must stay still, so read it at once, and again if it changed since.
+    let after = loop {
+        let read_at = Instant::now();
+        let after = capture_snapshot(cdp, state, target_id, &report_options(), data_dir)
+            .await
+            .ok();
+        if changes == 0 || started.elapsed() >= SETTLE_LIMIT {
+            break after;
         }
-    }
-    let after = capture_snapshot(cdp, state, target_id, &report_options(), data_dir)
-        .await
-        .ok();
+        tokio::time::sleep(QUIET.saturating_sub(read_at.elapsed())).await;
+        let now = first_changes(cdp, state, target_id, Duration::ZERO).await;
+        if now == changes {
+            break after;
+        }
+        changes = now;
+        // The caller hasn't seen the refs of this read: theirs are still the ones before it.
+        if let Some(tab) = state.attached.get_mut(target_id) {
+            tab.refs = std::mem::take(&mut tab.earlier_refs);
+        }
+    };
+    let _ = cdp
+        .eval_in_tab(state, target_id, STOP_WATCHING, true, false, 1_000)
+        .await;
     let after_url = after
         .as_ref()
         .and_then(|v| v.get("url"))

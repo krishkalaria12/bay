@@ -6,6 +6,7 @@
 //! - terminal browser disconnect during in-flight mutating command -> `outcome_unknown` (no retry)
 //! - smart idle CDP disconnect + seamless reconnect
 
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -41,6 +42,8 @@ struct MockCdpState {
     methods: Mutex<Vec<String>>,
     created_targets: Mutex<Vec<Value>>,
     attached_targets: Mutex<Vec<Value>>,
+    /// What the page says about its changes, one answer each time it is asked; `null` once they are used up.
+    page_changes: Mutex<VecDeque<Value>>,
     expressions: Mutex<Vec<String>>,
     key_ups: Mutex<Vec<String>>,
 }
@@ -57,6 +60,7 @@ impl MockCdpState {
             methods: Mutex::new(Vec::new()),
             created_targets: Mutex::new(Vec::new()),
             attached_targets: Mutex::new(Vec::new()),
+            page_changes: Mutex::new(VecDeque::new()),
             expressions: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
@@ -216,6 +220,9 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 json!("Next")
                             } else if expr.contains("pageText(document)") {
                                 json!("# Bay\nFast page")
+                            } else if expr.contains("changes: seen") {
+                                let changes = state.page_changes.lock().await.pop_front();
+                                json!({ "changes": changes.unwrap_or_default(), "loading": false })
                             } else if expr == "document.title" {
                                 json!("Bay Fast Page")
                             } else if expr == "location.href" {
@@ -592,12 +599,42 @@ async fn a_change_report_waits_for_the_page_and_has_a_baseline() {
     let evaluated = browser.expressions.lock().await;
     let at = |part: &str| evaluated.iter().position(|e| e.contains(part)).unwrap();
     let watch = at("new MutationObserver");
-    let settle = at("document.readyState === 'loading'");
+    let settle = at("changes: seen");
     let snapshots: Vec<usize> = (0..evaluated.len())
         .filter(|&n| evaluated[n].contains("modalDetected: false"))
         .collect();
     assert_eq!(snapshots.len(), 2);
     assert!(watch < snapshots[0] && snapshots[0] < settle && settle < snapshots[1]);
+}
+
+#[tokio::test]
+async fn a_change_report_reads_the_page_again_when_it_changed_meanwhile() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("changes-twice", ws_url).await;
+    daemon
+        .send("snapshot", json!({ "interactive": true }))
+        .await
+        .unwrap();
+    browser.expressions.lock().await.clear();
+    // None yet, one, two after the first read, and still two after the second.
+    browser
+        .page_changes
+        .lock()
+        .await
+        .extend([0, 1, 2, 2].map(Value::from));
+
+    daemon
+        .send("click", json!({ "selector": "@e1", "changes": true }))
+        .await
+        .unwrap();
+
+    assert!(browser.page_changes.lock().await.is_empty());
+    let evaluated = browser.expressions.lock().await;
+    let reads = evaluated
+        .iter()
+        .filter(|e| e.contains("modalDetected: false"));
+    assert_eq!(reads.count(), 2);
 }
 
 #[cfg(unix)]
