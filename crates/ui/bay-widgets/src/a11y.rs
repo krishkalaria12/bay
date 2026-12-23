@@ -6,6 +6,24 @@ use gpui::accesskit::Live;
 use gpui::{Role, StatefulInteractiveElement};
 use serde_json::{Value, json};
 
+/// The roles of what can be pressed, picked or typed in.
+pub(crate) const CONTROLS: [&str; 14] = [
+    "Button",
+    "Switch",
+    "CheckBox",
+    "RadioButton",
+    "Tab",
+    "TextInput",
+    "MultilineTextInput",
+    "PasswordInput",
+    "SearchInput",
+    "Slider",
+    "ComboBox",
+    "MenuItem",
+    "MenuItemCheckBox",
+    "MenuItemRadio",
+];
+
 fn name(id: &str, nodes: &serde_json::Map<String, Value>, seen: &mut HashSet<String>) -> String {
     if !seen.insert(id.to_owned()) {
         return String::new();
@@ -60,24 +78,7 @@ pub fn audit(tree: &Value) -> Value {
     for (id, node) in nodes {
         let aria = &node["aria"];
         let role = aria["role"].as_str().unwrap_or_default();
-        let actionable = matches!(
-            role,
-            "Button"
-                | "Switch"
-                | "CheckBox"
-                | "RadioButton"
-                | "Tab"
-                | "TextInput"
-                | "MultilineTextInput"
-                | "PasswordInput"
-                | "SearchInput"
-                | "Slider"
-                | "ComboBox"
-                | "MenuItem"
-                | "MenuItemCheckBox"
-                | "MenuItemRadio"
-        );
-        if !actionable || aria["disabled"] == true {
+        if !CONTROLS.contains(&role) || aria["disabled"] == true {
             continue;
         }
         controls += 1;

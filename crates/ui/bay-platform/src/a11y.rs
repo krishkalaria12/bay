@@ -91,7 +91,8 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
                 .debug_a11y_tree_json()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok());
             let audit = tree.as_ref().map(bay_widgets::a11y::audit);
-            json!({"window": format!("{:?}",handle.window_id()), "active":window.is_a11y_active(), "tree":tree,"audit":audit})
+            let layout = tree.as_ref().map(bay_widgets::layout_audit::audit);
+            json!({"window": format!("{:?}",handle.window_id()), "active":window.is_a11y_active(), "tree":tree,"audit":audit,"layout":layout})
         }) {
             windows.push(value);
         }
