@@ -88,6 +88,7 @@ NSUInteger PopupWindowCount();
 + (BOOL)userSees:(nullable NSWindow *)window;
 // Keep this tab's presentation while automatic Picture in Picture temporarily exits element full screen.
 - (nullable dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab;
+- (void)pageCoversFullScreenReturn:(NNCoreTab *)tab;
 - (BOOL)needsFullScreenRestore:(NNCoreTab *)tab;
 - (void)endFullScreenReturn:(NNCoreTab *)tab;
 @end
