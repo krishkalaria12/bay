@@ -16,6 +16,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -410,13 +411,13 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
   char* answer;
   if (hop.request) {
     struct HeaderSource {
-      const net::HttpResponseHeaders& headers;
+      raw_ref<const net::HttpResponseHeaders> headers;
       std::string json;
-    } source{*head.headers, {}};
+    } source{raw_ref<const net::HttpResponseHeaders>(*head.headers), {}};
     answer = hop.hooks->response(hop.request.get(), context.TopOr(context.source),
                                  ip.empty() ? nullptr : ip.c_str(), &source, [](void* data) {
                                    auto& source = *static_cast<HeaderSource*>(data);
-                                   source.json = HeadersJSON(source.headers);
+                                   source.json = HeadersJSON(source.headers.get());
                                    return source.json.c_str();
                                  });
   } else {
