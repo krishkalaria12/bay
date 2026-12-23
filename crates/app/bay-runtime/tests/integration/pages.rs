@@ -669,7 +669,21 @@ fn a_report_says_how_far_it_reached() {
         Change::Nothing
     );
     assert_eq!(
-        apply(&mut b, "fullscreenReturn", json!({ "restored": true })),
+        event(
+            "fullscreenReturn",
+            json!({ "restored": true, "live": true })
+        ),
+        PageEvent::FullscreenReturn {
+            restored: true,
+            live: true
+        }
+    );
+    assert_eq!(
+        apply(
+            &mut b,
+            "fullscreenReturn",
+            json!({ "restored": true, "live": false })
+        ),
         Change::Nothing
     );
     assert_eq!(apply(&mut b, "unresponsive", json!({})), Change::Facts);
