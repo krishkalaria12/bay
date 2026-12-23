@@ -83,18 +83,30 @@ impl Browser {
     }
 
     pub fn folder_root_id(&self, id: &str) -> Option<String> {
+        self.folder_root_ref(id).map(str::to_owned)
+    }
+
+    pub(crate) fn folder_root_ref(&self, id: &str) -> Option<&str> {
         let mut f = self.pinned_folders.get(id)?;
-        let mut seen = HashSet::new();
+        let mut seen: [&str; MAX_FOLDER_DEPTH + 4] = [""; MAX_FOLDER_DEPTH + 4];
+        let mut seen_len = 0usize;
         while let Some(parent) = f
             .parent_id
             .as_ref()
             .and_then(|p| self.pinned_folders.get(p))
-            .filter(|p| !seen.contains(&p.id))
         {
-            seen.insert(f.id.clone());
+            if seen[..seen_len].contains(&parent.id.as_str()) {
+                break;
+            }
+            if seen_len < seen.len() {
+                seen[seen_len] = f.id.as_str();
+                seen_len += 1;
+            } else {
+                break;
+            }
             f = parent;
         }
-        Some(f.id.clone())
+        Some(f.id.as_str())
     }
 
     fn subtree_ids(&self, id: &str) -> HashSet<String> {
@@ -153,11 +165,21 @@ impl Browser {
                 if !recursive {
                     return own == folder_id;
                 }
-                let mut seen = HashSet::new();
+                let mut seen: [&str; MAX_FOLDER_DEPTH + 4] = [""; MAX_FOLDER_DEPTH + 4];
+                let mut seen_len = 0usize;
                 let mut at = self.pinned_folders.get(own);
-                while let Some(x) = at.filter(|x| seen.insert(x.id.clone())) {
+                while let Some(x) = at {
+                    if seen[..seen_len].contains(&x.id.as_str()) {
+                        break;
+                    }
                     if x.id == folder_id {
                         return true;
+                    }
+                    if seen_len < seen.len() {
+                        seen[seen_len] = x.id.as_str();
+                        seen_len += 1;
+                    } else {
+                        break;
                     }
                     at = x
                         .parent_id

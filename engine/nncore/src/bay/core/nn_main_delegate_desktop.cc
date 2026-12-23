@@ -356,8 +356,8 @@ void NNMainDelegate::PreSandboxStartup() {
   ChromeMainDelegate::PreSandboxStartup();
 }
 #if BUILDFLAG(IS_WIN)
-void NNMainDelegate::SandboxInitialized(InvokedIn invoked_in) {
-  ChromeMainDelegate::SandboxInitialized(invoked_in);
+void NNMainDelegate::SandboxInitialized(const std::string& process_type) {
+  ChromeMainDelegate::SandboxInitialized(process_type);
   if (g_bay_writes_log) {
     // Chromium drops --log-level whenever a verbose level is set too: Bay's log
     // keeps websites' console messages (INFO) out either way.

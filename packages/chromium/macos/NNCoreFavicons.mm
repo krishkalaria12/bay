@@ -99,6 +99,11 @@ void Download(NSString *url, NSString *profileName, void (^done)(NSData *_Nullab
   if (image && url.length) [Seen() setObject:image forKey:SeenKey(profile, url)];
 }
 
++ (NSString *)dataURLForImage:(NSImage *)image {
+  int width = 0, height = 0;
+  return Store(PNG(image, kFaviconSize, &width, &height), width, height, nil, nil)[@"uri"];
+}
+
 + (void)fetch:(NSString *)url
        profile:(NSString *)profile
           name:(NSString *)name

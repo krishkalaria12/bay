@@ -21,9 +21,11 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
 
 namespace bay {
@@ -52,14 +54,32 @@ std::map<content::DevToolsAgentHostClient*, TokenClient*>& Registry() {
   return *registry;
 }
 
+namespace {
+
+int NextDriver() {
+  static int last = 0;
+  return ++last;
+}
+
+// A caller's name and app path, with room to spare.
+constexpr size_t kMaxCallerBytes = 4 * 1024;
+
+}  // namespace
+
 TokenClient::TokenClient(content::DevToolsAgentHostClient* client,
                          content::DevToolsAgentHost* host,
                          std::string agent)
-    : client_(client), agent_(std::move(agent)), root_host_(host) {
+    : client_(client),
+      agent_(std::move(agent)),
+      root_host_(host),
+      driver_(NextDriver()) {
   Registry()[client_] = this;
 }
 
 TokenClient::~TokenClient() {
+  if (driver_announced_) {
+    EmitDriving(base::DictValue().Set("ended", true));
+  }
   Registry().erase(client_);
 }
 
@@ -116,6 +136,14 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
     *reply = AgentAccessReply(*id, session, params ? *params : *none);
     return false;
   }
+  if (*method == "Bay.caller") {
+    const base::DictValue* params = command.FindDict("params");
+    *reply = !params || message.size() > kMaxCallerBytes
+                 ? ErrorReply(*id, session, kInvalidRequest,
+                              "bay: invalid or oversized caller")
+                 : CallerReply(*id, session, *params);
+    return false;
+  }
   if (!AllowedMethods().contains(*method)) {
     *reply = ErrorReply(*id, session, kMethodNotAllowed,
                         base::StrCat({"bay: ", *method,
@@ -150,8 +178,72 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
     return false;
   }
   outstanding_[key] = NeedsResponse(*method, params) ? *method : std::string();
+  AnnounceDriving(session, *method, params);
   message = base::WriteJson(command).value_or(std::string());
   return !message.empty();
+}
+
+std::string TokenClient::CallerReply(int id,
+                                     const std::string& session,
+                                     const base::DictValue& params) {
+  // A coding agent's token already says who it is.
+  if (!session.empty() || !agent_.empty()) {
+    return ErrorReply(id, session, kRefused,
+                      "bay: only the bay command's own connection can name its "
+                      "caller");
+  }
+  EmitDriving(base::DictValue().Set("caller", params.Clone()));
+  base::DictValue answer;
+  answer.Set("id", id);
+  answer.Set("result", base::DictValue());
+  return base::WriteJson(answer).value_or("{}");
+}
+
+void TokenClient::AnnounceDriving(const std::string& session,
+                                  const std::string& method,
+                                  const base::DictValue& params) {
+  std::string target_id;
+  if (const auto attached = targets_.find(session);
+      attached != targets_.end()) {
+    target_id = attached->second;
+  } else if (root_host_) {
+    target_id = root_host_->GetId();
+  }
+  std::optional<double> x;
+  std::optional<double> y;
+  if (method == "Input.dispatchMouseEvent") {
+    x = params.FindDouble("x");
+    y = params.FindDouble("y");
+  }
+  const bool points = x && y;
+  if (target_id.empty() || (!points && target_id == driven_target_)) {
+    return;
+  }
+  scoped_refptr<content::DevToolsAgentHost> host =
+      content::DevToolsAgentHost::GetForId(target_id);
+  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
+  if (!contents) {
+    return;
+  }
+  driven_target_ = target_id;
+  base::DictValue driving;
+  driving.Set("tab", sessions::SessionTabHelper::IdForTab(contents).id());
+  // A frame's own target counts from the frame's corner, not the page's.
+  if (points && host->GetType() == content::DevToolsAgentHost::kTypePage) {
+    driving.Set("x", *x);
+    driving.Set("y", *y);
+  }
+  EmitDriving(std::move(driving));
+}
+
+void TokenClient::EmitDriving(base::DictValue driving) {
+  driver_announced_ = true;
+  driving.Set("driver", driver_);
+  if (!agent_.empty()) {
+    driving.Set("agent", agent_);
+  }
+  Emit("cliControl", nullptr,
+       base::DictValue().Set("driving", std::move(driving)));
 }
 
 // The token policy answers synchronously. Let the same authenticated client
@@ -370,6 +462,11 @@ std::string TokenClient::Refusal(const std::string& method,
     }
     params.Remove("nativeVirtualKeyCode");
     params.Remove("isSystemKey");
+  } else if (method.starts_with("Emulation.") ||
+             method == "Network.setBlockedURLs") {
+    if (session.empty()) {
+      return "without an attached page session";
+    }
   }
   return std::string();
 }

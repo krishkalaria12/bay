@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::caller::{CallerPayload, detect_caller};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CdpFailure {
     /// The connection ended, however it ended.
@@ -122,8 +124,40 @@ impl Cdp {
         wait_closed(&self.closed, &self.notify).await;
     }
 
-    /// Opens the WebSocket and starts the reader and writer tasks.
+    /// Opens the connection and tells Bay which program runs this command.
     pub async fn open(&self, url: &str, timeout_ms: u64) -> Result<(), String> {
+        self.open_for(&detect_caller(), url, timeout_ms).await
+    }
+
+    /// `open`, for a command that `caller` runs.
+    pub async fn open_for(
+        &self,
+        caller: &CallerPayload,
+        url: &str,
+        timeout_ms: u64,
+    ) -> Result<(), String> {
+        self.connect(url, timeout_ms).await?;
+        // Only Bay's own server takes a token, and knows the command.
+        if url.contains("?token=") {
+            self.introduce(caller);
+        }
+        Ok(())
+    }
+
+    /// Names the program Bay shows in its Control Pill. Nothing waits for the answer: a Bay that doesn't know the
+    /// command refuses it, and shows "The bay command".
+    pub fn introduce(&self, caller: &CallerPayload) {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let message = json!({"id": id, "method": "Bay.caller", "params": caller});
+        let _ = self
+            .outbound
+            .lock()
+            .expect("the outbound channel is never poisoned")
+            .send(message.to_string());
+    }
+
+    /// Opens the WebSocket and starts the reader and writer tasks.
+    async fn connect(&self, url: &str, timeout_ms: u64) -> Result<(), String> {
         let mut tasks = self.tasks.lock().await;
         if self.is_closed() {
             return Err("the connection closed".to_owned());

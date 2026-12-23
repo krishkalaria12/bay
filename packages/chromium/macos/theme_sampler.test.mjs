@@ -91,9 +91,8 @@ after(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-// Loads `html` with the page script installed as Bay installs it, runs `scroll` in the page, and returns the last
-// theme the script sent.
-const themeAfter = async (html, scroll) => {
+// Run a fixture with the page script installed as Bay installs it.
+const withPage = async (html, run) => {
   const file = join(dir, `page-${Math.random().toString(36).slice(2)}.html`);
   writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8">${html}`);
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
@@ -127,17 +126,20 @@ const themeAfter = async (html, scroll) => {
     const load = new Promise((resolve) => loaded.push(resolve));
     await send("Page.navigate", { url: pathToFileURL(file).href });
     await load;
-    await sleep(150);
-    await evaluate(`(() => { ${scroll} })()`);
-    // Past the sampler's trailing scroll sample (100 ms).
-    await sleep(400);
-
-    return await evaluate("window.__themes.at(-1)");
+    return await run(evaluate);
   } finally {
     ws.close();
     await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`).catch(() => {});
   }
 };
+
+const themeAfter = (html, scroll) =>
+  withPage(html, async (evaluate) => {
+    await sleep(150);
+    await evaluate(`(() => { ${scroll} })()`);
+    await sleep(400);
+    return evaluate("window.__themes.at(-1)");
+  });
 
 const BLUE = "#173E76";
 const messages = (n) =>
@@ -153,6 +155,40 @@ const chat = (inside, { meta = "", shell = "height:100%" } = {}) =>
 const underEdge = `const t = document.getElementById("t"); const m = t.querySelectorAll(".msg")[4]; t.scrollTop += m.getBoundingClientRect().top + 10;
   if (t.scrollTop < 100 || scrollY || document.elementFromPoint(innerWidth / 2, 1) !== m) throw new Error("the transcript didn't scroll");`;
 const optional = { skip: chromePath ? false : "no Chrome found (set CHROME_PATH)" };
+
+test("late activity detection compares color edits with the browser's reset value", optional, async () => {
+  const activity = readFileSync(new URL("../../../crates/core/bay-core/src/activity.js", import.meta.url), "utf8");
+  for (const value of ["red", "#abc", "#ABCDEF"]) {
+    await withPage(`</head><body><input type="color" value="${value}"></body></html>`, async (evaluate) => {
+      const result = await evaluate(`(() => {
+        ${activity}
+        const field = document.querySelector("input");
+        const initial = field.value;
+        watchPageActivity(null);
+        const untouched = window.__bayActivity.read().draft;
+        delete window.__bayActivity;
+        field.value = "#000000";
+        watchPageActivity(null);
+        return { untouched, edited: window.__bayActivity.read().draft, initial };
+      })()`);
+      // Older engines normalize unsupported CSS colors to black.
+      assert.equal(result.untouched, false, value);
+      assert.equal(result.edited, result.initial !== "#000000", value);
+    });
+  }
+});
+
+test("the tint follows a header leaving the viewport during continuous scrolling", optional, async () => {
+  const page = '<style>body{margin:0;height:8000px;background:#000}</style></head><body><header style="height:80px;background:#333"></header></body></html>';
+  await withPage(page, async (evaluate) => {
+    // Scroll between the load-time samples at 1s and 3s, with no pause for a trailing debounce.
+    await sleep(1200);
+    assert.equal(await evaluate("window.__themes.at(-1).color"), "#333333");
+    await evaluate("scrollBy(0, 100); setInterval(() => scrollBy(0, 5), 25)");
+    await sleep(450);
+    assert.equal(await evaluate("window.__themes.at(-1).color"), "#000000");
+  });
+});
 
 test("a message scrolling under the top of a chat transcript is not the header", optional, async () => {
   const theme = await themeAfter(chat(messages(12)), underEdge);

@@ -16,6 +16,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/bay/nn_cli_token_policy.h"
+#include "chrome/browser/bay/nn_cli_visible_tabs.h"
 #include "content/public/browser/devtools_agent_host.h"
 
 class GURL;
@@ -112,6 +113,17 @@ class TokenClient : public BayDevToolsTokenClient {
 
   std::string PluginReply(int id, const base::DictValue& params);
 
+  // Bay.caller: the connection says which program runs the command. Only shown
+  // to the user, never trusted.
+  std::string CallerReply(int id,
+                          const std::string& session,
+                          const base::DictValue& params);
+  // Tells the app which tab the connection works in, and where it points.
+  void AnnounceDriving(const std::string& session,
+                       const std::string& method,
+                       const base::DictValue& params);
+  void EmitDriving(base::DictValue driving);
+
   // One operation per connection. Disconnect discards the request and reply.
   std::string plugin_id_;
   base::TimeTicks plugin_deadline_;
@@ -124,7 +136,13 @@ class TokenClient : public BayDevToolsTokenClient {
   std::map<std::string, std::string> targets_;
   std::map<std::string, Contexts> sessions_;
   std::map<std::pair<std::string, int>, std::string> outstanding_;
+  VisibleTabKeeper visible_tabs_;
   bool wedged_ = false;
+
+  // The connection's number in the app's reports, and the target last reported.
+  const int driver_;
+  std::string driven_target_;
+  bool driver_announced_ = false;
 };
 
 }
