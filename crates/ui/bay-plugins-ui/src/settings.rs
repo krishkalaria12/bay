@@ -525,7 +525,7 @@ pub fn pane(
     let actions = vec![
         kit::action(
             "plugins-reveal",
-            "Show in Finder",
+            bay_runtime::downloads::show_file_title(),
             kit::Kind::Normal,
             plugins::root().is_some(),
             roles,

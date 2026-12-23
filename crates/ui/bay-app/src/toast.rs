@@ -195,12 +195,14 @@ pub fn toast_layer(
             press_action(cx, &window_id);
         }))
     } else if let Some(path) = toast.reveal.clone() {
-        Some(button("Show in Finder").on_click(move |_, _, cx| {
-            use crate::platform::files::FileAction;
-            use crate::platform::files::file_action;
-            file_action(FileAction::Reveal, &path);
-            hide(cx, &window_id, id);
-        }))
+        Some(
+            button(bay_runtime::downloads::show_file_title()).on_click(move |_, _, cx| {
+                use crate::platform::files::FileAction;
+                use crate::platform::files::file_action;
+                file_action(FileAction::Reveal, &path);
+                hide(cx, &window_id, id);
+            }),
+        )
     } else {
         let shell = view.shell.clone();
         toast.quote_link.clone().map(|tab| {

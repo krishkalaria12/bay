@@ -68,7 +68,7 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
         crate::show(
             cx,
             window_id,
-            bay_host::Toast::plain("Couldn't Open Boosts").message(message),
+            bay_host::Toast::plain("Couldn’t Open Boosts").message(message),
         );
         return;
     }
@@ -365,7 +365,7 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
                 crate::show(
                     cx,
                     &window,
-                    bay_host::Toast::plain("Couldn't Export the Boost")
+                    bay_host::Toast::plain("Couldn’t Export the Boost")
                         .message("The file couldn't be saved. Try another folder."),
                 )
             });
@@ -397,7 +397,7 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Couldn't Import the Boost")
+            bay_host::Toast::plain("Couldn’t Import the Boost")
                 .message("The file isn't a Boost from Bay or Zen."),
         );
         return;
