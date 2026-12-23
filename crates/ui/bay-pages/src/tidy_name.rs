@@ -20,10 +20,7 @@ pub fn rename(host: &Host, d: &Download, name: &str, cx: &mut App) -> Option<Str
     if !from.is_file() {
         return None;
     }
-    let to = bay_runtime::tidy::rename_target(from, name, |p| p.exists())?;
-    if to != from {
-        std::fs::rename(from, &to).ok()?;
-    }
+    let to = bay_runtime::tidy::rename_download(from, name)?;
     let path = to.to_string_lossy().into_owned();
     let filename = to
         .file_name()

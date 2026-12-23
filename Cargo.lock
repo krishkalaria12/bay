@@ -1299,6 +1299,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "regex",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

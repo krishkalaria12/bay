@@ -8,6 +8,7 @@ description = "What the desktop app's store asks of the engine and the windows, 
 
 [dependencies]
 async-channel = "2"
+same-file.workspace = true
 tempfile.workspace = true
 percent-encoding = "2"
 bay-core.workspace = true
