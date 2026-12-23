@@ -26,6 +26,8 @@ pub struct AttachedTab {
     pub viewport: Option<(u32, u32)>,
     pub owned_by_session: bool,
     pub refs: HashMap<String, RefEntry>,
+    /// The refs of the snapshot before, to find a redrawn control again by role and name.
+    pub earlier_refs: HashMap<String, RefEntry>,
     pub last_snapshot_lines: Vec<String>,
     pub last_used_ms: u64,
 }
@@ -35,6 +37,7 @@ impl AttachedTab {
     pub fn leave_page(&mut self) {
         self.world_id = None;
         self.refs.clear();
+        self.earlier_refs.clear();
     }
 }
 

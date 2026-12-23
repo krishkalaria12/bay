@@ -147,7 +147,11 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             if expr.contains("visibilityState") {
                                 state.visibility_polls.fetch_add(1, Ordering::SeqCst);
                             }
-                            let val = if expr == "document.title" {
+                            let val = if expr.starts_with("Boolean(") {
+                                json!(true)
+                            } else if expr.contains("el.innerText ??") {
+                                json!("Next")
+                            } else if expr == "document.title" {
                                 json!("Bay Fast Page")
                             } else if expr == "location.href" {
                                 json!("https://bay.example")
@@ -260,6 +264,33 @@ async fn commands_follow_the_tab_to_the_page_a_click_opened() {
 
     assert_eq!(read["value"], json!("Bay Fast Page"));
     assert_eq!(batch["results"][1]["ok"], json!(true));
+}
+
+#[tokio::test]
+async fn get_hover_and_wait_take_refs_and_semantic_locators() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("locators", ws_url).await;
+    daemon
+        .send("snapshot", json!({ "interactive": true }))
+        .await
+        .unwrap();
+
+    for locator in ["@e1", "text=Next", "role=button[name=\"Next\"]", "#next"] {
+        let named = json!({ "selector": locator, "what": "text", "timeoutMs": 500 });
+        let read = daemon.send("get", named.clone()).await.unwrap();
+        let hovered = daemon.send("hover", named.clone()).await.unwrap();
+        let waited = daemon.send("wait", named).await.unwrap();
+
+        assert_eq!(read["value"], json!("Next"), "{locator}");
+        assert_eq!(hovered["x"], json!(120.0), "{locator}");
+        assert_eq!(waited["found"], json!(true), "{locator}");
+    }
+    let unknown = daemon
+        .send("get", json!({ "what": "text", "selector": "@e9" }))
+        .await
+        .unwrap_err();
+    assert!(matches!(unknown, BrowseClientError::Remote { ref code, .. } if code == "stale_ref"));
 }
 
 #[tokio::test]

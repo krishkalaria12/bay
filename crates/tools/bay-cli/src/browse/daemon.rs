@@ -27,7 +27,8 @@ use super::debug::{
     cmd_styles, cmd_vitals, cmd_webmcp,
 };
 use super::flows::{SavedFlow, delete_flow, list_flows, run_flow, save_flow};
-use super::read::{cmd_form, cmd_links, cmd_query, cmd_read, cmd_read_urls};
+use super::locators::{element_expression, probe_locator};
+use super::read::{cmd_form, cmd_get, cmd_links, cmd_query, cmd_read, cmd_read_urls};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 #[cfg(unix)]
@@ -499,7 +500,12 @@ async fn execute_command(
             }
             Ok(json!({ "closed": [tid] }))
         }
-        "get" => cmd_get(cdp, state, params).await,
+        "get" => {
+            let tid = cdp
+                .resolve_target(state, str_opt(params, "targetId"))
+                .await?;
+            cmd_get(cdp, state, &tid, params).await
+        }
         "eval" => cmd_eval(cdp, state, params).await,
         "snapshot" => {
             let tid = cdp
@@ -891,115 +897,6 @@ async fn apply_optional_tab_flags(
     Ok(())
 }
 
-async fn eval_in_tab(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    tid: &str,
-    expression: &str,
-    isolated: bool,
-    mutating: bool,
-    timeout_ms: u64,
-) -> Result<Value, BrowseError> {
-    let (session, world_id) = if isolated {
-        cdp.ensure_isolated_world(state, tid).await?
-    } else {
-        (cdp.ensure_attached(state, tid, mutating).await?, None)
-    };
-    let mut call_params = json!({
-        "expression": expression,
-        "returnByValue": true,
-        "awaitPromise": true,
-    });
-    if let Some(ctx) = world_id {
-        call_params["contextId"] = json!(ctx);
-    }
-    let reply = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &call_params,
-            Some(&session),
-            mutating,
-            timeout_ms,
-        )
-        .await?;
-    if let Some(exc) = reply.get("exceptionDetails") {
-        let text = exc
-            .pointer("/exception/description")
-            .or_else(|| exc.get("text"))
-            .and_then(Value::as_str)
-            .unwrap_or("JavaScript exception");
-        return Err(BrowseError::failed(text));
-    }
-    Ok(reply
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or(Value::Null))
-}
-
-async fn cmd_get(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    params: &Value,
-) -> Result<Value, BrowseError> {
-    let what = req_str(params, "what")?;
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let selector = str_opt(params, "selector");
-    let expr = match what {
-        "title" => "document.title".to_owned(),
-        "url" => "location.href".to_owned(),
-        "text" => match selector {
-            Some(sel) => format!(
-                "(() => {{ const el = document.querySelector({}); return el ? (el.innerText ?? el.textContent ?? '') : null; }})()",
-                serde_json::to_string(sel).unwrap_or_default()
-            ),
-            None => "document.body ? document.body.innerText : ''".to_owned(),
-        },
-        "html" => match selector {
-            Some(sel) => format!(
-                "(() => {{ const el = document.querySelector({}); return el ? el.outerHTML : null; }})()",
-                serde_json::to_string(sel).unwrap_or_default()
-            ),
-            None => "document.documentElement ? document.documentElement.outerHTML : ''".to_owned(),
-        },
-        "value" => {
-            let sel = selector
-                .ok_or_else(|| BrowseError::bad_request("`get value` requires a CSS selector."))?;
-            format!(
-                "(() => {{ const el = document.querySelector({}); return el ? (el.value ?? null) : null; }})()",
-                serde_json::to_string(sel).unwrap_or_default()
-            )
-        }
-        "attr" => {
-            let sel = selector
-                .ok_or_else(|| BrowseError::bad_request("`get attr` requires a CSS selector."))?;
-            let attr = req_str(params, "attr")?;
-            format!(
-                "(() => {{ const el = document.querySelector({}); return el ? el.getAttribute({}) : null; }})()",
-                serde_json::to_string(sel).unwrap_or_default(),
-                serde_json::to_string(attr).unwrap_or_default()
-            )
-        }
-        "rect" => {
-            let sel = selector
-                .ok_or_else(|| BrowseError::bad_request("`get rect` requires a CSS selector."))?;
-            format!(
-                "(() => {{ const el = document.querySelector({}); if (!el) return null; const r = el.getBoundingClientRect(); return {{ x: r.x, y: r.y, width: r.width, height: r.height }}; }})()",
-                serde_json::to_string(sel).unwrap_or_default()
-            )
-        }
-        other => {
-            return Err(BrowseError::bad_request(format!(
-                "Unknown `get` property '{other}' (use title, url, text, html, value, attr, or rect)."
-            )));
-        }
-    };
-    let value = eval_in_tab(cdp, state, &tid, &expr, true, false, 15_000).await?;
-    Ok(json!({ "targetId": tid, "what": what, "value": value }))
-}
-
 async fn cmd_eval(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -1013,11 +910,13 @@ async fn cmd_eval(
         .get("isolated")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let value = eval_in_tab(cdp, state, &tid, expr, isolated, true, 30_000).await?;
+    let value = cdp
+        .eval_in_tab(state, &tid, expr, isolated, true, 30_000)
+        .await?;
     Ok(json!({ "targetId": tid, "value": value }))
 }
 
-async fn resolve_click_point(
+async fn hover_point(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
     tid: &str,
@@ -1029,20 +928,16 @@ async fn resolve_click_point(
     ) {
         return Ok((x, y));
     }
-    let selector = req_str(params, "selector")?;
-    let expr = format!(
-        "(() => {{ const el = document.querySelector({}); if (!el) return null; el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }}); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()",
-        serde_json::to_string(selector).unwrap_or_default()
-    );
-    let pt = eval_in_tab(cdp, state, tid, &expr, true, false, 10_000).await?;
-    let Some(arr) = pt.as_array().filter(|a| a.len() == 2) else {
-        return Err(BrowseError::failed(format!(
-            "No element matched selector '{selector}'."
-        )));
-    };
-    let x = arr[0].as_f64().unwrap_or(0.0);
-    let y = arr[1].as_f64().unwrap_or(0.0);
-    Ok((x, y))
+    let locator = req_str(params, "selector")?;
+    let probe = probe_locator(cdp, state, tid, locator, false).await?;
+    if probe.get("found").and_then(Value::as_bool) != Some(true) {
+        return Err(BrowseError::new(
+            "not_found",
+            format!("No element matched locator '{locator}'."),
+        ));
+    }
+    let coordinate = |axis| probe.get(axis).and_then(Value::as_f64).unwrap_or(0.0);
+    Ok((coordinate("x"), coordinate("y")))
 }
 
 async fn cmd_hover(
@@ -1054,7 +949,7 @@ async fn cmd_hover(
         .resolve_target(state, str_opt(params, "targetId"))
         .await?;
     let session = cdp.ensure_attached(state, &tid, true).await?;
-    let (x, y) = resolve_click_point(cdp, state, &tid, params).await?;
+    let (x, y) = hover_point(cdp, state, &tid, params).await?;
     state.mouse = (x, y);
     let _ = cdp
         .cdp_call(
@@ -1155,7 +1050,7 @@ async fn cmd_wait(
         tokio::time::sleep(Duration::from_millis(ms.min(600_000))).await;
         return Ok(json!({ "waitedMs": ms }));
     }
-    let selector = req_str(params, "selector")?;
+    let locator = req_str(params, "selector")?;
     let timeout_ms = params
         .get("timeoutMs")
         .and_then(Value::as_u64)
@@ -1163,19 +1058,25 @@ async fn cmd_wait(
     let tid = cdp
         .resolve_target(state, str_opt(params, "targetId"))
         .await?;
-    let expr = format!(
-        "Boolean(document.querySelector({}))",
-        serde_json::to_string(selector).unwrap_or_default()
-    );
+    let element = element_expression(cdp, state, &tid, locator).await?;
+    let expr = format!("Boolean({element})");
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     while Instant::now() < deadline {
-        if eval_in_tab(cdp, state, &tid, &expr, true, false, 5_000).await? == json!(true) {
-            return Ok(json!({ "found": true, "selector": selector, "targetId": tid }));
+        match cdp
+            .eval_in_tab(state, &tid, &expr, true, false, 5_000)
+            .await
+        {
+            Ok(Value::Bool(true)) => {
+                return Ok(json!({ "found": true, "selector": locator, "targetId": tid }));
+            }
+            Err(error) if error.code == "unreachable" => return Err(error),
+            // Not there yet, or the page is being replaced: what is waited for may be on the next one.
+            Ok(_) | Err(_) => {}
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Err(BrowseError::failed(format!(
-        "Timed out after {timeout_ms}ms waiting for '{selector}'."
+        "Timed out after {timeout_ms}ms waiting for '{locator}'."
     )))
 }
 

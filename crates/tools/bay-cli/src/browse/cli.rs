@@ -91,7 +91,7 @@ pub enum BrowseCommand {
     Get {
         /// property: title, url, text, html, value, attr, rect
         what: String,
-        /// optional CSS selector
+        /// `@eN`, semantic locator or CSS selector
         selector: Option<String>,
         /// attribute name (required for `get attr`)
         #[arg(long)]
@@ -173,7 +173,7 @@ pub enum BrowseCommand {
         #[arg(long = "no-changes")]
         no_changes: bool,
     },
-    /// hover over an element by CSS selector or coordinates
+    /// hover over an element by `@eN`, semantic locator, CSS selector, or coordinates
     Hover {
         selector: Option<String>,
         #[arg(long)]
@@ -354,7 +354,7 @@ pub enum BrowseCommand {
         #[arg(long, default_value_t = 500.0)]
         dy: f64,
     },
-    /// wait for a CSS selector or a duration in milliseconds
+    /// wait for an element by semantic locator or CSS selector, or for a duration in milliseconds
     Wait {
         selector: Option<String>,
         #[arg(long)]

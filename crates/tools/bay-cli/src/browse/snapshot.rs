@@ -384,7 +384,7 @@ pub async fn capture_snapshot(
     }
 
     if let Some(tab) = state.attached.get_mut(target_id) {
-        tab.refs = refs.clone();
+        tab.earlier_refs = std::mem::replace(&mut tab.refs, refs.clone());
         tab.last_snapshot_lines = fitted.clone();
     }
 

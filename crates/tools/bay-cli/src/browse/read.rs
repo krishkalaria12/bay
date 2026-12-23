@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::cdp::{BrowseError, WarmCdp};
+use super::locators::element_expression;
 use super::render::wrap_untrusted_content;
 use super::state::SessionState;
 
@@ -392,6 +393,73 @@ pub async fn cmd_read_urls(
         .cloned()
         .unwrap_or_else(|| json!([]));
     Ok(json!({ "targetId": target_id, "pages": pages }))
+}
+
+/// Reads one property of the page or of the element a locator matches (`bay browse get`).
+pub async fn cmd_get(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+) -> Result<Value, BrowseError> {
+    let expression = get_expression(cdp, state, target_id, params).await?;
+    let value = cdp
+        .eval_in_tab(state, target_id, &expression, true, false, 15_000)
+        .await?;
+    Ok(json!({ "targetId": target_id, "what": params.get("what"), "value": value }))
+}
+
+/// The JavaScript behind a `get`: `null` when its locator matches nothing.
+pub async fn get_expression(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    params: &Value,
+) -> Result<String, BrowseError> {
+    let text = |name| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let what =
+        text("what").ok_or_else(|| BrowseError::bad_request("Parameter 'what' is required."))?;
+    let selector = text("selector");
+    let of_element = match what {
+        "title" => return Ok("document.title".to_owned()),
+        "url" => return Ok("location.href".to_owned()),
+        "text" if selector.is_none() => {
+            return Ok("document.body ? document.body.innerText : ''".to_owned());
+        }
+        "html" if selector.is_none() => {
+            return Ok(
+                "document.documentElement ? document.documentElement.outerHTML : ''".to_owned(),
+            );
+        }
+        "text" => "el.innerText ?? el.textContent ?? ''".to_owned(),
+        "html" => "el.outerHTML".to_owned(),
+        "value" => "el.value ?? null".to_owned(),
+        "attr" => {
+            let name = text("attr")
+                .ok_or_else(|| BrowseError::bad_request("Parameter 'attr' is required."))?;
+            format!("el.getAttribute({})", json!(name))
+        }
+        "rect" => {
+            "(({ x, y, width, height }) => ({ x, y, width, height }))(el.getBoundingClientRect())"
+                .to_owned()
+        }
+        other => {
+            return Err(BrowseError::bad_request(format!(
+                "Unknown `get` property '{other}' (use title, url, text, html, value, attr, or rect)."
+            )));
+        }
+    };
+    let selector = selector
+        .ok_or_else(|| BrowseError::bad_request(format!("`get {what}` requires a locator.")))?;
+    let element = element_expression(cdp, state, target_id, selector).await?;
+    Ok(format!(
+        "(() => {{ const el = {element}; return el ? {of_element} : null; }})()"
+    ))
 }
 
 /// Structured selector query (`bay browse query <selector> [--fields a=sel,b=sel]`).

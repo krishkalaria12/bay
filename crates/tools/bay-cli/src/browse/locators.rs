@@ -324,6 +324,20 @@ pub async fn resolve_ref(
     }
 }
 
+/// A JavaScript expression for the first element `locator` matches, `undefined` when there is none.
+pub async fn element_expression(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+) -> Result<String, BrowseError> {
+    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
+    let steps = steps_to_json(&parse_locator(locator, ref_entry.as_ref(), false));
+    Ok(format!(
+        "(() => {{ {JS_RESOLVE_LOCATOR_HELPER}\nreturn __bayResolveSteps({steps})[0]; }})()"
+    ))
+}
+
 /// Resolves a unified locator (including `@eN` refs) in `target_id` and returns element geometry,
 /// hit-test info (`coveredBy`, `outsideViewport`), disabled state, and tag/type metadata.
 pub async fn probe_locator(

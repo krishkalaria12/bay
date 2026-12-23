@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::act::{confirmed_check, confirmed_click, confirmed_fill, confirmed_select};
 use super::cdp::{BrowseError, WarmCdp};
 use super::changes::{build_change_report, capture_pre_action};
-use super::read::{cmd_form, cmd_links, cmd_query, cmd_read};
+use super::read::{cmd_form, cmd_get, cmd_links, cmd_query, cmd_read};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
@@ -321,7 +321,7 @@ async fn run_single_batch_step(
             .await
         }
         "get" => {
-            let res = run_readonly_get(cdp, state, &tid, params).await;
+            let res = cmd_get(cdp, state, &tid, params).await;
             // Safe read-only stale-ref healing (`↻ @e14→@e352`) ONLY on read-only commands!
             if let Err(ref err) = res
                 && err.code == "stale_ref"
@@ -335,7 +335,7 @@ async fn run_single_batch_step(
                 *healed_refs += 1;
                 let mut retry_params = params.clone();
                 retry_params["selector"] = json!(healed.clone());
-                let mut out = run_readonly_get(cdp, state, &tid, &retry_params).await?;
+                let mut out = cmd_get(cdp, state, &tid, &retry_params).await?;
                 out["healed"] = json!(format!("↻ {old_ref}→{healed}"));
                 return Ok(out);
             }
@@ -356,50 +356,6 @@ async fn run_single_batch_step(
     }
 }
 
-async fn run_readonly_get(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    tid: &str,
-    params: &Value,
-) -> Result<Value, BrowseError> {
-    if let Some(sel) = params
-        .get("selector")
-        .and_then(Value::as_str)
-        .filter(|s| s.starts_with("@e"))
-        && state
-            .attached
-            .get(tid)
-            .and_then(|t| t.refs.get(sel))
-            .is_none()
-    {
-        return Err(BrowseError::new(
-            "stale_ref",
-            format!("Ref '{sel}' is not in the current snapshot."),
-        ));
-    }
-    let expr = build_readonly_eval_expr("get", params)
-        .ok_or_else(|| BrowseError::bad_request("invalid `get` parameters"))?;
-    let (session, world_id) = cdp.ensure_isolated_world(state, tid).await?;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
-    let reply = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &ep,
-            Some(&session),
-            false,
-            10_000,
-        )
-        .await?;
-    Ok(json!({
-        "targetId": tid,
-        "value": reply.pointer("/result/value").cloned().unwrap_or(Value::Null),
-    }))
-}
-
 async fn try_heal_readonly_ref(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -407,7 +363,7 @@ async fn try_heal_readonly_ref(
     old_ref: &str,
     data_dir: Option<&str>,
 ) -> Option<String> {
-    let old = state.attached.get(tid)?.refs.get(old_ref)?.clone();
+    let old = state.attached.get(tid)?.earlier_refs.get(old_ref)?.clone();
     let opts = SnapshotOptions {
         interactive_only: true,
         full: true,

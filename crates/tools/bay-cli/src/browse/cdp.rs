@@ -425,6 +425,7 @@ impl WarmCdp {
                 viewport: None,
                 owned_by_session: owned,
                 refs: Default::default(),
+                earlier_refs: Default::default(),
                 last_snapshot_lines: Vec::new(),
                 last_used_ms: now_ms(),
             },
@@ -507,6 +508,53 @@ impl WarmCdp {
         let world_id = world.get("executionContextId").and_then(Value::as_i64)?;
         state.tab_of_session(session_id)?.world_id = Some(world_id);
         Some(world_id)
+    }
+
+    /// Evaluates an expression in a tab and gives back its value; what the expression throws is the error.
+    pub async fn eval_in_tab(
+        &mut self,
+        state: &mut SessionState,
+        tid: &str,
+        expression: &str,
+        isolated: bool,
+        mutating: bool,
+        timeout_ms: u64,
+    ) -> Result<Value, BrowseError> {
+        let (session, world_id) = if isolated {
+            self.ensure_isolated_world(state, tid).await?
+        } else {
+            (self.ensure_attached(state, tid, mutating).await?, None)
+        };
+        let mut call_params = json!({
+            "expression": expression,
+            "returnByValue": true,
+            "awaitPromise": true,
+        });
+        if let Some(ctx) = world_id {
+            call_params["contextId"] = json!(ctx);
+        }
+        let reply = self
+            .cdp_call(
+                state,
+                "Runtime.evaluate",
+                &call_params,
+                Some(&session),
+                mutating,
+                timeout_ms,
+            )
+            .await?;
+        if let Some(exc) = reply.get("exceptionDetails") {
+            let text = exc
+                .pointer("/exception/description")
+                .or_else(|| exc.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("JavaScript exception");
+            return Err(BrowseError::failed(text));
+        }
+        Ok(reply
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     /// Configures `--lean`, `--instant-motion`, and `--viewport` on an attached session tab.
