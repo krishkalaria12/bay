@@ -6,7 +6,9 @@ use std::{cell::Cell, rc::Rc};
 use bay_runtime::boosts::{self as model, Boost};
 use bay_theme::Theme;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use gpui::{AnyElement, App, AppContext, Context, Entity, Global, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, AppContext, Context, Entity, Global, Subscription, Window, div, prelude::*, px,
+};
 use serde_json::{Value, json};
 
 use crate::BoostPages;
@@ -38,6 +40,8 @@ struct Editor {
     review: Option<(String, Option<bool>)>,
     element_undo: Vec<elements::Batch>,
     wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Writes what was typed when a window closes, which may take this editor with it.
+    _window_closed: Subscription,
 }
 
 fn now_ms() -> f64 {
@@ -54,7 +58,7 @@ fn boost(id: &str, cx: &App) -> Option<Boost> {
 
 fn patch(id: &str, patch: Value, cx: &mut App) {
     let now = now_ms();
-    crate::library::change_boosts(cx, |d| model::patch(&mut d.0, id, &patch, now));
+    crate::library::keep_boost_edit(cx, |d| model::patch(&mut d.0, id, &patch, now));
 }
 
 pub fn available(url: &str) -> bool {
@@ -93,12 +97,12 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
     let selected = found.or_else(|| {
         let id = format!("boost-{}", crate::easel::fresh_id());
         let b = model::new_boost(&id, &site, now_ms(), "My Boost")?;
-        crate::library::change_boosts(cx, |d| {
+        crate::library::try_change_boosts(cx, |d| {
             model::put(&mut d.0, &b);
             d.set_on(true);
             true
-        });
-        Some(b)
+        })
+        .then_some(b)
     });
     let Some(selected) = selected else { return };
     show(host, window_id, &tab, &selected, cx);
@@ -108,6 +112,7 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
 /// The editor for `b` over the tab's page, in place of its site controls.
 fn show(host: &Host, window: &str, tab: &str, b: &Boost, cx: &mut App) {
     host.close_site(tab, cx);
+    take_editor(window, cx);
     let editor = cx.new(|cx| Editor::new(host.clone(), window, tab, b, cx));
     cx.default_global::<Editors>()
         .0
@@ -205,8 +210,15 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     });
 }
 
+/// Takes the window's editor away, what was typed in it written.
+fn take_editor(window: &str, cx: &mut App) -> Option<Entity<Editor>> {
+    let editor = cx.default_global::<Editors>().0.remove(window);
+    crate::library::flush_boosts(cx);
+    editor
+}
+
 fn close(window: &str, cx: &mut App) {
-    if let Some(editor) = cx.default_global::<Editors>().0.remove(window) {
+    if let Some(editor) = take_editor(window, cx) {
         let e = editor.read(cx);
         e.host
             .boost_pages(cx)
@@ -223,7 +235,7 @@ fn editor_on(tab: &str, cx: &App) -> Option<Entity<Editor>> {
 
 /// Closes the editor in `window` over `tab`, its picker gone from the page.
 fn close_on(host: &dyn BoostPages, window: &str, tab: &str, cx: &mut App) {
-    cx.default_global::<Editors>().0.remove(window);
+    take_editor(window, cx);
     host.evaluate_picker(tab, &model::picker::picker(None, None));
     cx.refresh_windows();
 }
@@ -402,7 +414,7 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         );
         return;
     };
-    crate::library::change_boosts(cx, |d| {
+    let saved = crate::library::try_change_boosts(cx, |d| {
         model::put(&mut d.0, &imported);
         model::set_script(
             &mut d.0,
@@ -411,6 +423,9 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         );
         true
     });
+    if !saved {
+        return;
+    }
     let current_host = model::for_url(host.store(cx).shown_address(tab));
     if current_host.as_deref() != Some(imported.host.as_str()) {
         crate::show(
@@ -490,7 +505,7 @@ impl Editor {
             let text = f.read(cx).text().to_owned();
             let on = crate::library::state(cx)
                 .is_some_and(|s| model::script(&s.boosts.0, &e.id).enabled);
-            crate::library::change_boosts(cx, |d| {
+            crate::library::keep_boost_edit(cx, |d| {
                 model::set_script(&mut d.0, &e.id, &json!({"code":text}))
             });
             if on {
@@ -515,6 +530,7 @@ impl Editor {
             review: None,
             element_undo: Vec::new(),
             wheel_bounds: Rc::new(Cell::new(None)),
+            _window_closed: cx.on_window_closed(|cx, _| crate::library::flush_boosts(cx)),
         }
     }
 

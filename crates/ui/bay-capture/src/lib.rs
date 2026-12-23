@@ -669,11 +669,15 @@ fn keep_in_library(
         source,
     };
     let kept = media.clone();
-    bay_library::library::change(cx, |d| {
+    let saved = bay_library::library::change(cx, |d| {
         d.add_media(kept);
         true
-    })
-    .then_some(media)
+    });
+    if !saved {
+        let _ = std::fs::remove_file(&media.path);
+        return None;
+    }
+    Some(media)
 }
 
 /// Save to Library, or Add to Easel (`to_easel`: the Easel menu, then the capture goes once it's on one).

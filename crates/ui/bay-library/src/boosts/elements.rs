@@ -55,9 +55,10 @@ impl Editor {
             .is_some_and(|w| !w.incognito)
     }
 
-    fn commit_elements(&mut self, batch: Batch, remember: bool, cx: &mut App) {
+    /// Saves the edits; false when they couldn't be, and nothing changed.
+    fn commit_elements(&mut self, batch: Batch, remember: bool, cx: &mut App) -> bool {
         let mut previous = Vec::new();
-        crate::library::change_boosts(cx, |doc| {
+        let saved = crate::library::try_change_boosts(cx, |doc| {
             let boosts = model::all(&doc.0);
             let Some(current) = boosts.iter().find(|b| b.id == self.id) else {
                 return false;
@@ -75,13 +76,17 @@ impl Editor {
             }
             !previous.is_empty()
         });
-        if remember && !previous.is_empty() {
+        self.review = None;
+        if !saved {
+            return previous.is_empty();
+        }
+        if remember {
             if self.element_undo.len() == 20 {
                 self.element_undo.remove(0);
             }
             self.element_undo.push(previous);
         }
-        self.review = None;
+        true
     }
 
     // During a page event the Shell is already borrowed. Use only the supplied
@@ -106,8 +111,9 @@ impl Editor {
         if !edits.save(&b.host, data, layout) {
             return;
         }
-        self.commit_elements(vec![(b.id.clone(), edits)], true, cx);
-        host.record_element_edit(layout);
+        if self.commit_elements(vec![(b.id.clone(), edits)], true, cx) {
+            host.record_element_edit(layout);
+        }
         if layout {
             self.picking = None;
         }
@@ -151,19 +157,22 @@ impl Editor {
         }
         if let Some(batch) = self.element_undo.pop() {
             self.review_element(None, cx);
-            self.commit_elements(batch, false, cx);
+            if !self.commit_elements(batch.clone(), false, cx) {
+                self.element_undo.push(batch);
+            }
         }
     }
 
-    pub(super) fn reset_elements(&mut self, site: bool, cx: &mut Context<Self>) {
+    /// False when the reset couldn't be saved.
+    pub(super) fn reset_elements(&mut self, site: bool, cx: &mut Context<Self>) -> bool {
         if !self.valid(cx) {
-            return;
+            return false;
         }
         let Some(current) = boost(&self.id, cx) else {
-            return;
+            return false;
         };
         let Some(state) = crate::library::state(cx) else {
-            return;
+            return false;
         };
         let batch = model::all(&state.boosts.0)
             .into_iter()
@@ -171,6 +180,6 @@ impl Editor {
             .map(|b| (b.id, Edits::default()))
             .collect();
         self.review_element(None, cx);
-        self.commit_elements(batch, true, cx);
+        self.commit_elements(batch, true, cx)
     }
 }

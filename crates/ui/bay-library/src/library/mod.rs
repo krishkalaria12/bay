@@ -1,11 +1,12 @@
 //! The Library (components/library): media, downloads, Easels, spaces, Boosts and archived tabs, as a page
 //! (bay://library) or in the sidebar (Settings › General › Open Library in). Its documents (library.json, boosts.json)
-//! are read the first time it shows and written back after every change; bay-runtime's library holds the logic.
+//! are read the first time it shows and written back with every change; bay-runtime's library holds the logic.
 
 mod button;
 mod images;
 mod page;
 mod recent;
+mod saving;
 mod sections;
 mod sidebar;
 
@@ -13,12 +14,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bay_runtime::library::boosts::BoostsDoc;
-use bay_runtime::library::doc::{LibraryMedia, file_name_of};
+use bay_runtime::library::doc::LibraryMedia;
+use bay_runtime::library::import::{add_or_discard, copy_images, media_of};
+use bay_runtime::library::kept::Kept;
 use bay_runtime::library::lists::{fits_sidebar, public_window};
 use bay_runtime::library::{LibraryData, Section, section_of};
 use bay_state::{Browser, DataDir};
 use bay_widgets::MenuItem;
-use gpui::{App, Entity, Global};
+use gpui::{App, AppContext, Entity, Global, Task};
 
 use crate::Host;
 use bay_host::HostExt;
@@ -26,6 +29,8 @@ use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 
 pub use button::library_button;
 pub use page::LibraryPage;
+pub use saving::{change, change_boosts, flush, sync_boosts, try_change_boosts};
+pub(crate) use saving::{flush_boosts, keep_boost_edit, keep_easel_edit};
 pub use sidebar::{
     LibrarySidebar, close as close_sidebar, show as show_sidebar, shown as shown_sidebar,
     sidebar_section,
@@ -36,11 +41,14 @@ pub use sidebar::{
 #[derive(Default)]
 pub struct LibraryState {
     loaded: bool,
-    pub data: LibraryData,
+    pub data: Kept<LibraryData>,
     /// Why library.json couldn't be read: nothing is written until it's fixed.
     pub error: Option<String>,
-    pub boosts: BoostsDoc,
+    pub boosts: Kept<BoostsDoc>,
     pub boosts_error: Option<String>,
+    /// The waits before what was kept in each document is written.
+    data_write: Option<Task<()>>,
+    boosts_write: Option<Task<()>>,
     pub sidebars: HashMap<String, Section>,
     /// Each window's Library sidebar view, made the first time it shows.
     views: HashMap<String, Entity<LibrarySidebar>>,
@@ -72,65 +80,15 @@ pub fn start(cx: &mut App) {
     let (boosts, boosts_error) = loaded(dir.as_ref().map(BoostsDoc::load), "Boosts");
     let state = cx.default_global::<LibraryState>();
     state.loaded = true;
-    state.data = data;
+    state.data = Kept::new(data);
     state.error = error;
-    state.boosts = boosts;
+    state.boosts = Kept::new(boosts);
     state.boosts_error = boosts_error;
     bay_platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
 }
 
 pub fn state(cx: &App) -> Option<&LibraryState> {
     cx.try_global::<LibraryState>()
-}
-
-/// Changes the Library's document and writes it back; nothing changes while it couldn't be read.
-pub fn change(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool {
-    start(cx);
-    let state = cx.global_mut::<LibraryState>();
-    if state.error.is_some() || !edit(&mut state.data) {
-        return false;
-    }
-    if let Some(dir) = data_dir()
-        && let Err(e) = state.data.save(&dir)
-    {
-        eprintln!("bay: library.json couldn't be written: {e}");
-    }
-    cx.refresh_windows();
-    true
-}
-
-/// Changes Boosts' document and writes it back (the Boosts service's save).
-pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
-    start(cx);
-    let state = cx.global_mut::<LibraryState>();
-    if state.boosts_error.is_some() || !edit(&mut state.boosts) {
-        return;
-    }
-    if let Some(dir) = data_dir()
-        && let Err(e) = state.boosts.save(&dir)
-    {
-        eprintln!("bay: boosts.json couldn't be written: {e}");
-    }
-    bay_platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
-    cx.refresh_windows();
-}
-
-/// Commits a synced edit before exposing it to local editors and the engine.
-pub fn sync_boosts(cx: &mut App, edit: bay_sync_engine::BoostsWork) -> bool {
-    start(cx);
-    let Some(dir) = data_dir() else { return false };
-    let state = cx.global_mut::<LibraryState>();
-    if state.boosts_error.is_some() {
-        return false;
-    }
-    let mut next = state.boosts.clone();
-    if !edit(&mut next.0) || next.save(&dir).is_err() {
-        return false;
-    }
-    state.boosts = next;
-    bay_platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
-    cx.refresh_windows();
-    true
 }
 
 /// The window a Library command acts in: the one given, else the frontmost; never a private one, which says so
@@ -232,7 +190,7 @@ fn now(host: &Host, cx: &App) -> f64 {
 
 /// A new Easel in the window's space, opened (newEasel).
 pub fn new_easel(host: &Host, window_id: &str, title: &str, cx: &mut App) -> Option<String> {
-    let id = create_easel_in(host, window_id, title, cx)?;
+    let id = create_easel_in(host, window_id, title, None, cx)?;
     open_easel(host, window_id, &id, cx);
     Some(id)
 }
@@ -306,7 +264,7 @@ pub(crate) fn rename_easel(host: &Host, window_id: &str, id: &str, title: &str, 
         cx,
         Box::new(move |next, cx| {
             let at = now(&host, cx);
-            change(cx, |d| d.rename_easel(&id, &next, at));
+            keep_easel_edit(cx, |d| d.rename_easel(&id, &next, at));
         }),
     );
 }
@@ -374,18 +332,27 @@ fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
 
 /// Copies an image into the Library's own folder as a PNG (EaselFiles.retain): its path and size.
 pub fn retain_image(path: &str) -> Option<(String, u32, u32)> {
+    retain_image_in(&data_dir()?, path)
+}
+
+/// retain_image with the data folder known, for work off the main thread.
+fn retain_image_in(dir: &DataDir, path: &str) -> Option<(String, u32, u32)> {
     let image = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?
         .decode()
         .ok()?;
-    let dir = data_dir()?.root().join("Library Media");
+    let dir = dir.root().join("Library Media");
     std::fs::create_dir_all(&dir).ok()?;
     let target = free_path(&dir, &format!("{:016x}", rand_id()), "png");
-    image
+    if image
         .save_with_format(&target, image::ImageFormat::Png)
-        .ok()?;
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&target);
+        return None;
+    }
     Some((
         target.to_string_lossy().into_owned(),
         image.width(),
@@ -420,44 +387,49 @@ pub(crate) fn import_media(
         cx,
         |done| bay_platform::files::choose_files(parent, done),
         move |files, cx| {
-            let failed = import_media_files(&host, &window_id, files, cx);
-            done(failed, cx);
+            import_media_files(&host, &window_id, files, cx, done);
         },
     );
 }
 
-/// The chosen files kept in the Library; how many couldn't be.
-fn import_media_files(host: &Host, window_id: &str, files: Vec<String>, cx: &mut App) -> usize {
+/// The chosen files copied in the background, then kept in the Library together; how many couldn't be.
+fn import_media_files(
+    host: &Host,
+    window_id: &str,
+    files: Vec<String>,
+    cx: &mut App,
+    done: impl FnOnce(usize, &mut App) + 'static,
+) {
     if library_window(host, Some(window_id), cx).is_none() {
-        return files.len();
+        return done(files.len(), cx);
     }
-    let mut failed = 0;
-    for file in files {
-        let path = bay_platform::files::local_path(&file);
-        let Some((kept, width, height)) = retain_image(&path) else {
-            failed += 1;
-            continue;
-        };
-        let media = LibraryMedia {
-            id: new_id(host, "media", cx),
-            name: Some(file_name_of(&path))
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Image")
-                .to_owned(),
-            path: kept,
-            width: f64::from(width).into(),
-            height: f64::from(height).into(),
-            created_at: now(host, cx).into(),
-            source: None,
-        };
-        if !change(cx, |d| {
-            d.add_media(media);
-            true
-        }) {
-            failed += 1;
-        }
-    }
-    failed
+    let Some(dir) = data_dir() else {
+        return done(files.len(), cx);
+    };
+    let chosen = files.len();
+    let paths: Vec<String> = files
+        .iter()
+        .map(|file| bay_platform::files::local_path(file))
+        .collect();
+    let host = host.clone();
+    cx.spawn(async move |cx| {
+        let copies = cx
+            .background_spawn(
+                async move { copy_images(&paths, |path| retain_image_in(&dir, path)) },
+            )
+            .await;
+        cx.update(|cx| {
+            let media = media_of(copies, || new_id(&host, "media", cx), now(&host, cx));
+            let added = add_or_discard(media, |media| {
+                change(cx, |d| {
+                    media.into_iter().for_each(|m| d.add_media(m));
+                    true
+                })
+            });
+            done(chosen - added, cx);
+        });
+    })
+    .detach();
 }
 
 /// Opens a media file in its app (openMediaFile); a toast says when it can't.
@@ -634,9 +606,11 @@ pub fn choose_easel_then(
                             } else {
                                 &title
                             };
-                            let placed = create_easel_in(&host, &window, title, cx)
-                                .is_some_and(|id| place_in_easel(&host, &window, &id, &media, cx));
-                            done(placed, cx);
+                            let made = create_easel_in(&host, &window, title, Some(&media), cx);
+                            if let Some(id) = &made {
+                                open_easel(&host, &window, id, cx);
+                            }
+                            done(made.is_some(), cx);
                         }),
                     );
                 }
@@ -652,14 +626,21 @@ pub fn choose_easel_then(
     );
 }
 
-/// A new Easel of the window's space, by its id.
-fn create_easel_in(host: &Host, window_id: &str, title: &str, cx: &mut App) -> Option<String> {
+/// A new Easel of the window's space, with the image on it if there's one, by its id.
+fn create_easel_in(
+    host: &Host,
+    window_id: &str,
+    title: &str,
+    media_id: Option<&str>,
+    cx: &mut App,
+) -> Option<String> {
     let w = library_window(host, Some(window_id), cx)?;
     let space = host.store(cx).windows.get(&w)?.space_id.clone();
     let (id, at) = (new_id(host, "easel", cx), now(host, cx));
+    let item = new_id(host, "item", cx);
     change(cx, |d| {
         d.create_easel(id.clone(), &space, title, at);
-        true
+        media_id.is_none_or(|media| d.add_media_to_easel(&id, media, item, at))
     })
     .then_some(id)
 }

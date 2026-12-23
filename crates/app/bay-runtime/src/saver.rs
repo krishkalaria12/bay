@@ -20,7 +20,7 @@ const RETRY_MS: [u64; 3] = [2_000, 10_000, 30_000];
 /// How long launch waits before reading a session the disk refused once more.
 const READ_AGAIN_MS: [u64; 2] = [100, 400];
 
-fn retry_after(failures: u32) -> Duration {
+pub(crate) fn retry_after(failures: u32) -> Duration {
     let nth = (failures.max(1) as usize - 1).min(RETRY_MS.len() - 1);
     Duration::from_millis(RETRY_MS[nth])
 }

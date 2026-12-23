@@ -236,7 +236,9 @@ impl Editor {
                                     return;
                                 };
                                 if let Ok(value) = serde_json::to_value(&fresh) {
-                                    e.reset_elements(false,cx);
+                                    if !e.reset_elements(false, cx) {
+                                        return;
+                                    }
                                     e.patch(value, cx);
                                 }
                                 e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
@@ -258,8 +260,9 @@ impl Editor {
                         .within(&window);
                         let id = b.id.clone();
                         bay_host::host(cx).when_confirmed(options, cx, Box::new(move |cx| {
-                            close(&window, cx);
-                            crate::library::change_boosts(cx, |d| d.delete(&id));
+                            if crate::library::try_change_boosts(cx, |d| d.delete(&id)) {
+                                close(&window, cx);
+                            }
                         }));
                     }
                     other => {
@@ -599,7 +602,9 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
                         ON,
                         theme,
                     )
-                    .on_click(cx.listener(|e, _, _, cx| e.reset_elements(true, cx))),
+                    .on_click(cx.listener(|e, _, _, cx| {
+                        e.reset_elements(true, cx);
+                    })),
                 )
             })
         })

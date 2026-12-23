@@ -135,7 +135,7 @@ impl Clips {
                                 cx.stop_propagation()
                             })
                             .on_click(move |_, _, cx| {
-                                crate::library::change(cx, |d| {
+                                crate::library::keep_easel_edit(cx, |d| {
                                     d.set_item_live(&easel_id, &item_id, false, super::now_ms())
                                 });
                             }),

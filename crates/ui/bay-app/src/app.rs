@@ -2596,6 +2596,7 @@ impl Shell {
         }
         self.quitting = true;
         crate::easel::flush(cx);
+        crate::library::flush(cx);
         crate::live::flush();
         crate::plugins::shutdown();
         crate::sync::prepare_quit();

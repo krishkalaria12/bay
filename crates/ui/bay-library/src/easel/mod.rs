@@ -1,7 +1,7 @@
 //! bay://easel/<id> (components/library/EaselPage.tsx): the Easel's title and actions, the tools, colours and line
 //! width, and the canvas (EaselCanvasView in ios/Easel.swift) with its zoom controls and a capture's source. Editing
-//! is bay-runtime's EaselEditor; every edit is saved back to library.json, and an edit from elsewhere (another window,
-//! a rename) comes back in.
+//! is bay-runtime's EaselEditor; every edit is saved back to library.json (kept and tried again when that fails), and an
+//! edit from elsewhere (another window, a rename) comes back in.
 
 mod files;
 mod live;
@@ -300,7 +300,7 @@ impl EaselPage {
         let Some(id) = self.document().map(|d| d.id.clone()) else {
             return;
         };
-        crate::library::change(cx, |d| d.update_easel(&id, patch, None, now_ms()));
+        crate::library::keep_easel_edit(cx, |d| d.update_easel(&id, patch, None, now_ms()));
     }
 
     /// What the editor asked for, done; its document saved when it changed (onChange, applyEaselDocument).
@@ -340,7 +340,7 @@ impl EaselPage {
             self.saved = self.editor.emits;
             let doc = self.editor.emitted.clone();
             let id = doc.id.clone();
-            crate::library::change(cx, |d| {
+            crate::library::keep_easel_edit(cx, |d| {
                 d.apply_easel_document(&id, &doc, now_ms(), || format!("media-{}", fresh_id()))
             });
         }
@@ -827,7 +827,7 @@ impl EaselPage {
         }
         let id = self.editor.document.id.clone();
         let live = !is_live(&item);
-        crate::library::change(cx, |d| d.set_item_live(&id, &item.id, live, now_ms()));
+        crate::library::keep_easel_edit(cx, |d| d.set_item_live(&id, &item.id, live, now_ms()));
     }
 
     fn single_selected(&self) -> Option<&bay_runtime::library::doc::EaselItem> {
@@ -934,6 +934,7 @@ impl EaselPage {
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let unsaved = crate::library::state(cx).is_some_and(|s| s.data.unsaved());
         div()
             .min_h(px(58.))
             .flex_none()
@@ -976,7 +977,11 @@ impl EaselPage {
                 div()
                     .text_size(px(11.))
                     .text_color(color(&theme.text_tertiary))
-                    .child("Saved on this Mac"),
+                    .child(if unsaved {
+                        "Not saved yet"
+                    } else {
+                        "Saved on this Mac"
+                    }),
             )
             .child(
                 button("easel-export-png", "Export PNG", false, theme)
