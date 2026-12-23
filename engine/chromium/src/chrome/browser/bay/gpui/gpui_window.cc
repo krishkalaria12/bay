@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/bay/gpui/composition_host.h"
 #include "chrome/browser/bay/gpui/gpui_a11y.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
@@ -70,6 +71,8 @@ namespace {
 nncore_gpui_str Borrow(const std::string& value) {
   return {value.data(), value.size()};
 }
+// Long enough for a cold start's first frame, short enough to not look stuck.
+constexpr base::TimeDelta kFirstFrameTimeout = base::Seconds(3);
 double PrimaryHeight() {
   auto* screen = display::Screen::Get();
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
@@ -1200,12 +1203,21 @@ void HostWindow::Show(uint32_t flags) {
   if ((flags & NNCORE_GPUI_SHOW_AFTER_FIRST_FRAME) && !first_frame_) {
     pacer_.HoldShow(focus);
     RequestFrame();
+    // A first frame that never comes must not leave Bay running with no window.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&HostWindow::ShowHeld, weak_factory_.GetWeakPtr()),
+        kFirstFrameTimeout);
     return;
   }
   if (focus)
     widget_->Show();
   else
     widget_->ShowInactive();
+}
+void HostWindow::ShowHeld() {
+  if (auto focus = pacer_.TakeHeldShow())
+    Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
 }
 void HostWindow::Place(const nncore_gpui_window_frame* frame,
                        double width,
@@ -1551,8 +1563,7 @@ int HostWindow::Submit(uint64_t token, const nncore_gpui_frame& frame) {
                            ReservedSubmitResult::kAccepted)
     return NNCORE_GPUI_SUBMIT_TERMINAL;
   first_frame_ = true;
-  if (auto focus = pacer_.TakeHeldShow())
-    Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
+  ShowHeld();
   return NNCORE_GPUI_SUBMIT_ACCEPTED;
 }
 bool HostWindow::Cancel(uint64_t token) {

@@ -137,6 +137,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
+  void ShowHeld();
   struct HeldKey {
     std::unique_ptr<ui::KeyEvent> event;
     Continuation continuation;
