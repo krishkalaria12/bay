@@ -3,15 +3,18 @@
 
 use bay_runtime::extensions::{self as model, POPUP_MIN_SIZE};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnimationExt, AnyElement, App, Div, Role, SharedString, Stateful, Window, div, prelude::*, px,
-    rgba,
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{
+    Button, ButtonKind, Checkbox, MenuRow, Modal, Question, SurfaceRole, ink, shadow, solid_look,
+    text,
 };
+use gpui::{AnimationExt, AnyElement, App, SharedString, Window, div, prelude::*, px};
 
 use super::{InstallStatus, state};
 
-const POPUP_RADIUS: f32 = 10.;
+const POPUP_RADIUS: f32 = corner::CARD;
+const DIALOG_WIDTH: f32 = 400.;
 
 /// The window's popup and dialogs, over everything else in it.
 pub fn render(
@@ -64,11 +67,7 @@ fn action_popup(
         (f32::from(viewport.width), f32::from(viewport.height)),
     );
     let shown = popup.size.is_some();
-    let border = if theme.dark {
-        rgba(0xffffff29)
-    } else {
-        rgba(0x00000024)
-    };
+    let r = theme.roles(Ground::Panel);
     let card = div()
         .id("extension-popup")
         .absolute()
@@ -77,14 +76,8 @@ fn action_popup(
         .w(px(frame.width))
         .h(px(frame.height))
         .rounded(px(POPUP_RADIUS))
-        .bg(color(&theme.panel))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
-            offset: gpui::point(px(0.), px(6.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .bg(ink(r.panel))
+        .shadow(shadow(Depth::Floating, r.dark))
         .occlude()
         // Not shown until the page says its size, then it fades in from just above.
         .opacity(if shown { 1. } else { 0. })
@@ -98,7 +91,7 @@ fn action_popup(
                 .inset_0()
                 .rounded(px(POPUP_RADIUS))
                 .border(px(0.5))
-                .border_color(border),
+                .border_color(ink(r.panel_edge)),
         );
     let card = if shown {
         card.with_animation(
@@ -129,97 +122,6 @@ fn action_popup(
 
 // MARK: Dialogs
 
-fn dialog_button(id: &'static str, title: &str, primary: bool, theme: &Theme) -> Stateful<Div> {
-    bay_media::prompt_button(id, title, primary, theme)
-}
-
-/// A centred card over a dimmed window; a click on the dim dismisses it (when it may).
-fn dialog(
-    id: &'static str,
-    theme: &Theme,
-    on_dismiss: Option<fn(&mut App)>,
-    body: Vec<AnyElement>,
-) -> AnyElement {
-    let dim = if theme.dark {
-        rgba(0x00000059)
-    } else {
-        rgba(0x00000026)
-    };
-    div()
-        .id(id)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .child(
-            div()
-                .id("extension-dialog-dim")
-                .absolute()
-                .inset_0()
-                .bg(dim)
-                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                    if let Some(dismiss) = on_dismiss {
-                        dismiss(cx)
-                    }
-                }),
-        )
-        .child(
-            div()
-                .id("extension-dialog-card")
-                .relative()
-                .w(px(380.))
-                .p(px(20.))
-                .rounded(px(14.))
-                .bg(color(&theme.panel))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                    offset: gpui::point(px(0.), px(12.)),
-                    blur_radius: px(30.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .line_height(gpui::relative(16. / 13.))
-                .flex()
-                .flex_col()
-                .children(body)
-                .with_animation(
-                    SharedString::from(format!("{id}-card")),
-                    gpui::Animation::new(std::time::Duration::from_millis(170))
-                        .with_easing(|t| 1. - (1. - t).powi(3)),
-                    |d, t| d.scale(0.96 + 0.04 * t),
-                ),
-        )
-        .with_animation(
-            id,
-            gpui::Animation::new(std::time::Duration::from_millis(170))
-                .with_easing(|t| 1. - (1. - t).powi(3)),
-            |d, t| d.opacity(t),
-        )
-        .into_any_element()
-}
-
-fn title(theme: &Theme, text: String) -> Div {
-    div()
-        .text_size(px(15.))
-        .line_height(px(18.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_primary))
-        .child(SharedString::from(text))
-}
-
-fn line(theme: &Theme, text: String, size: f32, ink: &str) -> Div {
-    let _ = theme;
-    div()
-        .text_size(px(size))
-        .line_height(px((size * 1.1777344).ceil()))
-        .text_color(color(ink))
-        .child(SharedString::from(text))
-}
-
 /// The install dialog in Settings (InstallDialogHost).
 pub fn settings_dialog(theme: &Theme, cx: &App) -> Option<AnyElement> {
     state(cx)?
@@ -229,236 +131,154 @@ pub fn settings_dialog(theme: &Theme, cx: &App) -> Option<AnyElement> {
         .map(|r| install_dialog(theme, r))
 }
 
-/// The install dialog (InstallDialog): the extension, what it can do, and Add or Cancel.
+/// The install dialog: the extension, what it can do, and Add or Cancel.
 fn install_dialog(theme: &Theme, request: &super::InstallRequest) -> AnyElement {
+    let look = &solid_look(SurfaceRole::Dialog, theme);
+    let r = &look.roles;
     let kind = request.prompt.as_ref().map(|(_, kind)| kind.as_str());
     let (heading, action) = model::install_words(kind, &request.name);
     let busy = request.status == InstallStatus::Installing;
-    let mut body: Vec<AnyElement> = Vec::new();
-    if request.status == InstallStatus::Error {
-        body.push(title(theme, "Couldn't add the extension".into()).into_any_element());
-        body.push(
-            line(
-                theme,
-                request.error.clone().unwrap_or_default(),
-                13.,
-                &theme.text_secondary,
-            )
-            .mt(px(6.))
-            .into_any_element(),
-        );
-    } else {
-        let icon = request.icon.as_deref().and_then(super::icon);
-        body.push(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(12.))
-                .children(icon.map(|i| gpui::img(i).size(px(36.)).into_any_element()))
-                .child(title(theme, heading).flex_1())
-                .into_any_element(),
-        );
-        if request.warnings.is_empty() {
-            body.push(
-                line(
-                    theme,
-                    "This extension requires no special permissions.".into(),
-                    13.,
-                    &theme.text_secondary,
-                )
-                .mt(px(14.))
-                .into_any_element(),
-            );
-        } else {
-            body.push(
-                line(theme, "It can:".into(), 13., &theme.text_primary)
-                    .mt(px(14.))
-                    .mb(px(6.))
-                    .into_any_element(),
-            );
-            body.push(
-                div()
-                    .id("extension-warnings")
-                    .max_h(px(180.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(request.warnings.iter().map(|w| {
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(7.))
-                            .mb(px(4.))
-                            .text_size(px(13.))
-                            .text_color(color(&theme.text_secondary))
-                            .child("•")
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(SharedString::from(w.clone())),
-                            )
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if request.unpacked {
-            body.push(
-                line(
-                    theme,
-                    model::middle_ellipsis(&format!("Loaded from {}", request.path), 100),
-                    11.,
-                    &theme.text_tertiary,
-                )
-                .mt(px(10.))
-                .line_clamp(2)
-                .into_any_element(),
-            );
-        }
-    }
-    let buttons = if request.status == InstallStatus::Error {
-        vec![
-            dialog_button("extension-install-ok", "OK", true, theme)
-                .on_click(|_, _, cx| super::cancel_install(cx))
-                .into_any_element(),
-        ]
-    } else {
-        vec![
-            dialog_button("extension-install-cancel", "Cancel", false, theme)
-                .on_click(|_, _, cx| super::cancel_install(cx))
-                .into_any_element(),
-            dialog_button(
-                "extension-install-add",
-                if busy { "Adding…" } else { action },
-                true,
-                theme,
-            )
-            .on_click(|_, _, cx| super::confirm_install(cx))
-            .into_any_element(),
-        ]
+    let failed = request.status == InstallStatus::Error;
+    let cancel = |title: &'static str| {
+        Button::new("extension-install-cancel", title, r)
+            .on_click(|_, _, cx| super::cancel_install(cx))
     };
-    body.push(
-        div()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .gap(px(8.))
-            .mt(px(18.))
-            .children(buttons)
-            .into_any_element(),
-    );
-    dialog(
-        "extension-install",
-        theme,
-        (!busy).then_some(super::cancel_install as fn(&mut App)),
-        body,
-    )
+    let heading = if failed {
+        "Couldn’t add the extension".into()
+    } else {
+        heading
+    };
+    let mut question = Question::new(heading.clone(), look);
+    if failed {
+        question = question
+            .message(request.error.clone().unwrap_or_default())
+            .answer(cancel("Close"));
+    } else {
+        if let Some(icon) = request.icon.as_deref().and_then(super::icon) {
+            question = question.icon(gpui::img(icon).size(px(space::WIDE)));
+        }
+        question = if request.warnings.is_empty() {
+            question.message("This extension requires no special permissions.")
+        } else {
+            question.detail(warnings(r, &request.warnings))
+        };
+        if request.unpacked {
+            let from = model::middle_ellipsis(&format!("Loaded from {}", request.path), 100);
+            question = question.detail(text(TextRole::Support, r.text_second, from).line_clamp(2));
+        }
+        question = question.answer(cancel("Cancel").disabled(busy)).answer(
+            Button::new("extension-install-add", action, r)
+                .kind(ButtonKind::Main)
+                .busy(busy)
+                .on_click(|_, _, cx| super::confirm_install(cx)),
+        );
+    }
+    Modal::new("extension-install", heading, look, DIALOG_WIDTH)
+        .on_dismiss(move |_, cx| {
+            if !busy {
+                super::cancel_install(cx);
+            }
+        })
+        .child(question)
+        .into_any_element()
 }
 
-/// Pin Extensions (PinDialog): each extension the window shows, pinned or not.
-fn pin_dialog(window_id: &str, theme: &Theme, cx: &mut App) -> AnyElement {
-    let b = bay_host::host(cx).store(cx);
-    let profile = model::extension_profile(b, Some(window_id));
-    let list = super::window_extensions(cx, b, window_id);
-    let mut body: Vec<AnyElement> = vec![
-        title(theme, "Pin Extensions".into()).into_any_element(),
-        line(
-            theme,
-            "Pinned extensions appear in the toolbar, next to the address.".into(),
-            13.,
-            &theme.text_secondary,
-        )
-        .mt(px(4.))
-        .mb(px(12.))
-        .into_any_element(),
-    ];
-    if list.is_empty() {
-        body.push(
-            line(
-                theme,
-                "No extensions are turned on.".into(),
-                13.,
-                &theme.text_tertiary,
+/// What an extension will be able to do.
+fn warnings(r: &Roles, warnings: &[String]) -> AnyElement {
+    let line = |mark: &'static str, words: String| {
+        div()
+            .flex()
+            .gap(px(space::LABEL))
+            .child(text(TextRole::Body, r.text_second, mark))
+            .child(
+                text(TextRole::Body, r.text_second, words)
+                    .flex_1()
+                    .min_w_0(),
             )
-            .into_any_element(),
-        );
-    } else {
-        body.push(
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::LABEL))
+        .child(text(TextRole::Body, r.text, "It can:"))
+        .child(
             div()
-                .id("pin-extensions")
-                .max_h(px(300.))
+                .id("extension-warnings")
+                .max_h(px(180.))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(list.iter().map(|ext| {
-                    let (p, id, pinned) = (profile.clone(), ext.id.clone(), ext.pinned);
-                    let icon_url = ext
-                        .action_icon
-                        .clone()
-                        .filter(|i| !i.is_empty())
-                        .unwrap_or_else(|| ext.icon.clone());
-                    div()
-                        .id(SharedString::from(format!("pin-row:{}", ext.id)))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.))
-                        .py(px(6.))
-                        .role(Role::CheckBox)
-                        .aria_toggled(if pinned {
-                            gpui::Toggled::True
-                        } else {
-                            gpui::Toggled::False
-                        })
-                        .focusable()
-                        .tab_stop(true)
-                        .keyboard_click_on_key_down()
-                        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-                        .aria_label(SharedString::from(ext.name.clone()))
-                        .child(bay_widgets::controls::checkbox_mark(
-                            SharedString::from(format!("pin-check:{}", ext.id)),
-                            pinned,
-                            theme,
-                        ))
-                        .child(match super::icon(&icon_url) {
-                            Some(image) => gpui::img(image).size(px(16.)).into_any_element(),
-                            None => Icon::new("puzzlepiece.extension")
-                                .size(14.)
-                                .color(color(&theme.icon))
-                                .into_any_element(),
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
-                                .child(SharedString::from(ext.name.clone())),
-                        )
-                        .on_click(move |_, _, cx| super::set_pinned(&p, &id, !pinned, cx))
-                }))
-                .into_any_element(),
-        );
-    }
-    body.push(
+                .gap(px(space::TIGHT))
+                .children(warnings.iter().map(|w| line("•", w.clone()))),
+        )
+        .into_any_element()
+}
+
+/// Pin Extensions: each extension the window shows, pinned or not.
+fn pin_dialog(window_id: &str, theme: &Theme, cx: &mut App) -> AnyElement {
+    let look = &solid_look(SurfaceRole::Dialog, theme);
+    let r = &look.roles;
+    let b = bay_host::host(cx).store(cx);
+    let profile = model::extension_profile(b, Some(window_id));
+    let list = super::window_extensions(cx, b, window_id);
+    let detail = if list.is_empty() {
+        text(
+            TextRole::Body,
+            r.text_second,
+            "No extensions are turned on.",
+        )
+        .into_any_element()
+    } else {
         div()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .mt(px(16.))
-            .child(
-                dialog_button("pin-extensions-done", "Done", true, theme)
-                    .on_click(|_, _, cx| super::close_pin_dialog(cx)),
-            )
-            .into_any_element(),
-    );
-    dialog(
-        "pin-extensions-dialog",
-        theme,
-        Some(super::close_pin_dialog as fn(&mut App)),
-        body,
-    )
+            .id("pin-extensions")
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .children(list.iter().map(|ext| {
+                let (p, id, pinned) = (profile.clone(), ext.id.clone(), ext.pinned);
+                let icon = ext
+                    .action_icon
+                    .as_ref()
+                    .filter(|i| !i.is_empty())
+                    .unwrap_or(&ext.icon);
+                div()
+                    .h(px(MenuRow::HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SMALL))
+                    .child(match super::icon(icon) {
+                        Some(image) => gpui::img(image)
+                            .size(px(space::BLOCK))
+                            .flex_none()
+                            .into_any_element(),
+                        None => Icon::new("puzzlepiece.extension")
+                            .size(TextRole::Body.size())
+                            .color(ink(r.icon))
+                            .into_any_element(),
+                    })
+                    .child(
+                        Checkbox::new(
+                            SharedString::from(format!("pin-row:{}", ext.id)),
+                            ext.name.clone(),
+                            pinned,
+                            r,
+                        )
+                        .on_click(move |_, _, cx| super::set_pinned(&p, &id, !pinned, cx)),
+                    )
+            }))
+            .into_any_element()
+    };
+    let title = "Pin Extensions";
+    Modal::new("pin-extensions-dialog", title, look, DIALOG_WIDTH)
+        .on_dismiss(|_, cx| super::close_pin_dialog(cx))
+        .child(
+            Question::new(title, look)
+                .message("Pinned extensions appear in the toolbar, next to the address.")
+                .detail(detail)
+                .answer(
+                    Button::new("pin-extensions-done", "Done", r)
+                        .kind(ButtonKind::Main)
+                        .on_click(|_, _, cx| super::close_pin_dialog(cx)),
+                ),
+        )
+        .into_any_element()
 }
