@@ -8,7 +8,9 @@ use bay_state::{
     store::{OpenPane, SplitSide},
 };
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, corner, space};
 use bay_widgets::color;
+use bay_widgets::ui::{ink, typed};
 use gpui::{
     AnyElement, App, Bounds, Context, Pixels, Point, SharedString, Window, div, prelude::*, px,
 };
@@ -18,6 +20,12 @@ use crate::{
     sidebar::{SidebarDrag, tab_title},
     window::BrowserWindow,
 };
+
+/// The place a dragged tab takes: how thick its outline is, and how strong its fill over the page.
+const INCOMING_EDGE: f32 = 2.;
+const INCOMING_FILL: f32 = 0.32;
+/// How much the other panes' places veil their pages.
+const STAYING_FILL: f32 = 0.48;
 
 #[derive(PartialEq)]
 pub(crate) struct Preview {
@@ -156,6 +164,7 @@ pub(super) fn overlay(
         Placement::Swap => "Swap panes",
         Placement::Detach => "Detach pane",
     };
+    let (r, panel) = (&theme.roles(Ground::Window), &theme.roles(Ground::Panel));
     let mut layer = div()
         .absolute()
         .inset_0()
@@ -168,11 +177,15 @@ pub(super) fn overlay(
         } else {
             tab_title(b.tabs.get(tab)?)
         };
-        let accent = color(&theme.accent);
-        let outline = if incoming {
-            accent
+        let accent = ink(r.accent);
+        let (edge, outline, fill) = if incoming {
+            (INCOMING_EDGE, accent, accent.opacity(INCOMING_FILL))
         } else {
-            color(&theme.text_secondary).opacity(0.55)
+            (
+                1.,
+                ink(r.mark_edge),
+                color(&theme.card).opacity(STAYING_FILL),
+            )
         };
         layer = layer.child(
             div()
@@ -182,29 +195,22 @@ pub(super) fn overlay(
                 .w(px(rect.width as f32))
                 .h(px(rect.height as f32))
                 .rounded(px(super::layout::CARD_RADIUS))
-                .border(px(if incoming { 2. } else { 1. }))
+                .border(px(edge))
                 .border_color(outline)
-                .bg(if incoming {
-                    accent.opacity(0.20)
-                } else {
-                    color(&theme.card).opacity(0.48)
-                })
+                .bg(fill)
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
-                    div()
+                    typed(div(), TextRole::Label)
                         .max_w(gpui::relative(0.82))
-                        .overflow_hidden()
-                        .rounded(px(10.))
-                        .px(px(12.))
-                        .py(px(7.))
-                        .bg(color(&theme.panel))
-                        .text_color(color(&theme.text_primary))
+                        .rounded(px(corner::CONTROL))
+                        .px(px(space::ROW))
+                        .py(px(space::LABEL))
+                        .bg(ink(panel.panel))
+                        .text_color(ink(panel.text))
                         .border_1()
-                        .border_color(outline)
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .border_color(ink(panel.panel_edge))
                         .truncate()
                         .child(SharedString::from(title)),
                 ),

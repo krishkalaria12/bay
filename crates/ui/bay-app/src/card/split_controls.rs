@@ -1,14 +1,18 @@
 //! One pane menu for the focused toolbar, the command bar and the keyboard. Menu answers are
 //! scoped to the exact window, active tab and split that showed the menu.
 use bay_runtime::{
-    layout::drop::merge, sharing::collections::CollectionSource, sidebar::DragSource,
+    layout::{drop::merge, toolbar::Plan},
+    sharing::collections::CollectionSource,
+    sidebar::DragSource,
 };
 use bay_state::{
     Browser,
     store::{MAX_SPLIT_PANES, OpenPane, SplitSide},
 };
 use bay_theme::Theme;
-use bay_widgets::{MenuItem, color};
+use bay_theme::design::{Roles, TextRole};
+use bay_widgets::MenuItem;
+use bay_widgets::ui::{IconButton, IconButtonSize, text};
 use gpui::{AnyElement, App, MouseButton, WindowHandle, div, prelude::*, px};
 
 use super::split_drop::{commit, metric};
@@ -18,7 +22,13 @@ use crate::{
     window::BrowserWindow,
 };
 
-pub(super) fn button(view: &BrowserWindow, theme: &Theme, tab: &str) -> AnyElement {
+/// The active pane's menu, which is also what the pane is dragged by.
+pub(super) fn button(
+    view: &BrowserWindow,
+    r: &Roles,
+    tab: &str,
+    size: IconButtonSize,
+) -> AnyElement {
     let id = tab.to_owned();
     let drag = SidebarDrag {
         window_id: view.id.clone(),
@@ -30,43 +40,38 @@ pub(super) fn button(view: &BrowserWindow, theme: &Theme, tab: &str) -> AnyEleme
     };
     let shell = view.shell.clone();
     let w = view.id.clone();
-    super::toolbar_button("toolbar-split-menu", "rectangle.split.2x1", theme, true, 0.)
-        .relative()
-        .left_0()
-        .top_0()
-        .bg(color(&theme.toolbar_hover))
-        .aria_label("Split View Actions")
-        .tooltip(bay_widgets::tooltip(
-            "Split View Actions · Drag to swap or detach",
-        ))
+    let name = "Split View Actions · Drag to swap or detach";
+    let menu = IconButton::new("toolbar-split-menu", "rectangle.split.2x1", name, r)
+        .size(size)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            // Let go over itself, a drag is no click.
+            if !cx.has_active_drag() {
+                open(window.window_handle(), id.clone(), cx);
+            }
+        });
+    div()
+        .id("toolbar-split-drag")
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(drag, move |_, _, window, cx| {
             crate::motion::prepare_drag(shell.read(cx), &w, window);
             cx.new(|_| super::NoPreview)
         })
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            open(window.window_handle(), id.clone(), cx);
-        })
+        .child(menu)
         .into_any_element()
 }
 
-/// Short title strip for the sidebar-address layout. It participates in layout, so no control
-/// covers a site's content, the caption buttons or the resize divider.
+/// Short title strip for the sidebar-address layout and a pane too narrow for an address. It participates in layout, so
+/// no control covers a site's content, the caption buttons or the resize divider.
 pub(super) fn header(
     view: &BrowserWindow,
     theme: &Theme,
+    plan: &Plan,
     tab: &bay_state::model::Tab,
-    geometry: &super::ToolbarGeometry,
     focused: bool,
 ) -> AnyElement {
-    let leading = if geometry.toolbar {
-        // The first available navigation button already accounts for traffic lights.
-        (geometry.back - super::TOOLBAR_BUTTON_MID).max(8.)
-    } else {
-        geometry.url_left
-    };
-    let trailing = geometry.caption_room + if geometry.sidebar_button_end { 40. } else { 8. };
+    let r = &crate::site::toolbar_roles(theme, &tab.url);
+    let ink = if focused { r.text } else { r.text_second };
     div()
         .relative()
         .h(px(super::TOOLBAR_HEIGHT))
@@ -74,41 +79,14 @@ pub(super) fn header(
         .flex_none()
         .flex()
         .items_center()
-        .pl(px(leading + 4.))
-        .pr(px(trailing))
-        .when_some(geometry.sidebar_button, |d, center| {
-            d.child(super::sidebar_toggle(
-                view,
-                theme,
-                "toolbar-sidebar",
-                "sidebar.left",
-                center,
-            ))
-        })
-        .when(geometry.sidebar_button_end, |d| {
-            d.child(
-                super::sidebar_toggle(view, theme, "toolbar-sidebar-end", "sidebar.right", 0.)
-                    .left_auto()
-                    .right(px(8. + geometry.caption_room)),
-            )
-        })
-        .gap(px(6.))
+        .pl(px(plan.address))
+        .children(super::sidebar_toggle(view, r, plan))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(12.))
-                .text_color(color(if focused {
-                    &theme.text_primary
-                } else {
-                    &theme.text_secondary
-                }))
-                .child(tab_title(tab)),
+            text(TextRole::Support, ink, tab_title(tab))
+                .w(px(plan.address_width))
+                .truncate(),
         )
-        .when(focused, |d| d.child(button(view, theme, &tab.id)))
+        .children(super::split_button(view, r, plan, &tab.id))
         .into_any_element()
 }
 
