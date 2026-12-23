@@ -16,7 +16,7 @@ use super::act::{confirmed_check, confirmed_click, confirmed_fill, confirmed_sel
 use super::cdp::{BrowseError, WarmCdp, evaluated_value};
 use super::changes::{build_change_report, capture_pre_action};
 use super::daemon::execute_command;
-use super::read::{LINKS_EXPRESSION, cmd_get, get_expression};
+use super::read::{LINKS_EXPRESSION, PropertyRead, cmd_get, property_read};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
@@ -160,25 +160,27 @@ pub async fn execute_batch(
                 for step in &steps[i..j] {
                     let scmd = step.get("cmd").and_then(Value::as_str).unwrap_or("");
                     let sparams = step.get("params").cloned().unwrap_or_else(|| json!({}));
-                    let expression = if scmd == "links" {
-                        Ok(LINKS_EXPRESSION.to_owned())
+                    let read = if scmd == "links" {
+                        Ok(PropertyRead::of_page(LINKS_EXPRESSION))
                     } else {
-                        get_expression(cdp, state, &tid, &sparams).await
+                        property_read(cdp, state, &tid, &sparams).await
                     };
-                    reads.push((scmd, expression));
+                    reads.push((scmd, read));
                 }
                 let (session, world_id) = cdp.ensure_current_world(state, &tid).await?;
                 let cdp_conn = cdp.ensure_connected(state, false).await?;
                 // Fan out read-only JS evaluations concurrently on the single warm WebSocket!
-                let futs = reads.into_iter().map(|(scmd, expression)| {
+                let futs = reads.into_iter().map(|(scmd, read)| {
                     let (conn, session, tid) = (&cdp_conn, &session, &tid);
                     let field = if scmd == "links" { "links" } else { "value" };
                     async move {
-                        let read = match expression {
-                            Ok(expression) => read_value(conn, session, world_id, expression).await,
+                        let value = match read {
+                            Ok(read) => read_value(conn, session, world_id, &read.expression)
+                                .await
+                                .and_then(|result| read.value(result)),
                             Err(error) => Err(error),
                         };
-                        match read {
+                        match value {
                             Ok(value) => {
                                 json!({ "ok": true, "cmd": scmd, "result": { "targetId": tid, field: value } })
                             }
@@ -363,7 +365,7 @@ async fn read_value(
     conn: &Cdp,
     session: &str,
     world_id: Option<i64>,
-    expression: String,
+    expression: &str,
 ) -> Result<Value, BrowseError> {
     let mut params = json!({ "expression": expression, "returnByValue": true });
     if let Some(world_id) = world_id {

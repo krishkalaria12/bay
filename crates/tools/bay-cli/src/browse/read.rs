@@ -460,20 +460,53 @@ pub async fn cmd_get(
     target_id: &str,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let expression = get_expression(cdp, state, target_id, params).await?;
-    let value = cdp
-        .eval_in_tab(state, target_id, &expression, true, false, 15_000)
+    let read = property_read(cdp, state, target_id, params).await?;
+    let result = cdp
+        .eval_in_tab(state, target_id, &read.expression, true, false, 15_000)
         .await?;
+    let value = read.value(result)?;
     Ok(json!({ "targetId": target_id, "what": params.get("what"), "value": value }))
 }
 
-/// The JavaScript behind a `get`: `null` when its locator matches nothing.
-pub async fn get_expression(
+/// The JavaScript behind a `get`, and how to read its result.
+pub struct PropertyRead {
+    pub expression: String,
+    /// Set when the read is of an element. The expression then gives `[value]`, or `null` when nothing matches, so an
+    /// element whose value is `null` isn't taken for a missing one.
+    locator: Option<String>,
+}
+
+impl PropertyRead {
+    /// A read of the page itself, which is always there.
+    pub fn of_page(expression: &str) -> Self {
+        Self {
+            expression: expression.to_owned(),
+            locator: None,
+        }
+    }
+
+    /// The property in what the expression gave.
+    pub fn value(&self, result: Value) -> Result<Value, BrowseError> {
+        let Some(locator) = &self.locator else {
+            return Ok(result);
+        };
+        match result {
+            Value::Array(mut found) if !found.is_empty() => Ok(found.swap_remove(0)),
+            _ => Err(BrowseError::new(
+                "not_found",
+                format!("No element matched locator '{locator}'."),
+            )),
+        }
+    }
+}
+
+/// Prepares a `get` to run in the page.
+pub async fn property_read(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
     target_id: &str,
     params: &Value,
-) -> Result<String, BrowseError> {
+) -> Result<PropertyRead, BrowseError> {
     let text = |name| {
         params
             .get(name)
@@ -484,15 +517,17 @@ pub async fn get_expression(
         text("what").ok_or_else(|| BrowseError::bad_request("Parameter 'what' is required."))?;
     let selector = text("selector");
     let of_element = match what {
-        "title" => return Ok("document.title".to_owned()),
-        "url" => return Ok("location.href".to_owned()),
+        "title" => return Ok(PropertyRead::of_page("document.title")),
+        "url" => return Ok(PropertyRead::of_page("location.href")),
         "text" if selector.is_none() => {
-            return Ok("document.body ? document.body.innerText : ''".to_owned());
+            return Ok(PropertyRead::of_page(
+                "document.body ? document.body.innerText : ''",
+            ));
         }
         "html" if selector.is_none() => {
-            return Ok(
-                "document.documentElement ? document.documentElement.outerHTML : ''".to_owned(),
-            );
+            return Ok(PropertyRead::of_page(
+                "document.documentElement ? document.documentElement.outerHTML : ''",
+            ));
         }
         "text" => "el.innerText ?? el.textContent ?? ''".to_owned(),
         "html" => "el.outerHTML".to_owned(),
@@ -515,9 +550,12 @@ pub async fn get_expression(
     let selector = selector
         .ok_or_else(|| BrowseError::bad_request(format!("`get {what}` requires a locator.")))?;
     let element = element_expression(cdp, state, target_id, selector).await?;
-    Ok(format!(
-        "(() => {{ const el = {element}; return el ? {of_element} : null; }})()"
-    ))
+    Ok(PropertyRead {
+        expression: format!(
+            "(() => {{ const el = {element}; return el ? [{of_element}] : null; }})()"
+        ),
+        locator: Some(selector.to_owned()),
+    })
 }
 
 /// Structured selector query (`bay browse query <selector> [--fields a=sel,b=sel]`).

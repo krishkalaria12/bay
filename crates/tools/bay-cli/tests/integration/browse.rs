@@ -216,8 +216,12 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             }
                             let val = if expr.starts_with("Boolean(") {
                                 json!(true)
+                            } else if expr.contains("return el ? [") && expr.contains("#missing") {
+                                Value::Null
                             } else if expr.contains("el.innerText ??") {
-                                json!("Next")
+                                json!(["Next"])
+                            } else if expr.contains("return el ? [el.getAttribute(") {
+                                json!([null])
                             } else if expr.contains("pageText(document)") {
                                 json!("# Bay\nFast page")
                             } else if expr.contains("changes: seen") {
@@ -656,6 +660,36 @@ async fn a_batch_waits_for_its_form_steps_only_at_the_end() {
 
     assert_eq!(asked(json!([check, title])).await, 1);
     assert!(asked(json!([title, check])).await > 1);
+}
+
+#[tokio::test]
+async fn reading_a_missing_element_is_an_error() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("missing-element", ws_url).await;
+    let text = |selector| json!({ "what": "text", "selector": selector });
+
+    let error = daemon.send("get", text("#missing")).await.unwrap_err();
+    assert!(
+        matches!(error, BrowseClientError::Remote { ref code, ref message }
+        if code == "not_found" && message.contains("'#missing'"))
+    );
+
+    // An attribute the element doesn't have is an answer, not a missing element.
+    let attr = json!({ "what": "attr", "attr": "href", "selector": "#next" });
+    assert_eq!(
+        daemon.send("get", attr).await.unwrap()["value"],
+        Value::Null
+    );
+
+    let steps = ["#next", "#missing"].map(|s| json!({ "cmd": "get", "params": text(s) }));
+    for parallel in [false, true] {
+        let batch = json!({ "steps": steps, "parallel": parallel });
+        let results = daemon.send("batch", batch).await.unwrap()["results"].take();
+        assert_eq!(results[0]["result"]["value"], "Next");
+        assert_eq!(results[1]["ok"], false);
+        assert_eq!(results[1]["error"]["code"], "not_found");
+    }
 }
 
 #[cfg(unix)]
