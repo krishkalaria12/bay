@@ -47,7 +47,7 @@ macro_rules! kind {
     };
 }
 
-static KINDS: [Kind; 6] = [
+static KINDS: [Kind; 7] = [
     kind!(
         "text",
         "bay_widgets::ui::text or typed, with a TextRole",
@@ -77,6 +77,11 @@ static KINDS: [Kind; 6] = [
         "glass",
         "bay_widgets::ui::Surface",
         r"\bliquid_glass\(|\bvisual_effect\(|\.glass\b"
+    ),
+    kind!(
+        "words",
+        "a curly \u{2019}, one \u{2026}, American spelling and \u{201c}Couldn\u{2019}t\u{201d} in what people read",
+        r#""(?:[^"\\\n]|\\.)*?(?:[a-z]'(?:s|t|re|ll|ve|d|m)\b|[a-z]\.\.\."|\b[Cc]olour|\bCould not\b)"#
     ),
 ];
 
@@ -251,6 +256,15 @@ fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the words at `at` go to a log or a crash report, not to a person.
+fn logged(code: &str, at: usize) -> bool {
+    let line = code[..at].rfind('\n').map_or(0, |end| end + 1);
+    let line = code[line..].lines().next().unwrap_or_default();
+    ["\"bay: ", "expect(", "panic!(", "assert"]
+        .iter()
+        .any(|log| line.contains(log))
+}
+
 /// The typed-in values of a file, by kind.
 fn values(text: &str) -> BTreeMap<&'static str, Vec<usize>> {
     static COMMENT: LazyLock<Regex> =
@@ -271,6 +285,7 @@ fn values(text: &str) -> BTreeMap<&'static str, Vec<usize>> {
             let lines: Vec<usize> = kind
                 .pattern
                 .find_iter(code)
+                .filter(|found| kind.name != "words" || !logged(code, found.start()))
                 .map(|found| code[..found.start()].matches('\n').count() + 1)
                 .collect();
             (!lines.is_empty()).then_some((kind.name, lines))
@@ -311,6 +326,14 @@ mod tests {
         );
         assert_eq!(kinds["glass"], [1, 2, 3]);
         assert!(exempt("crates/ui/bay-widgets/src/ui/surface.rs"));
+    }
+
+    #[test]
+    fn words_people_read_have_one_spelling_and_logs_any() {
+        let kinds = values(
+            "text(\"Couldn't open it\")\ntext(\"Couldn\u{2019}t open it\")\n\"Share...\"\n\"Space colours\"\neprintln!(\"bay: it couldn't be saved\")\nlet it's = \"a\";\n",
+        );
+        assert_eq!(kinds["words"], [1, 3, 4]);
     }
 
     #[test]
