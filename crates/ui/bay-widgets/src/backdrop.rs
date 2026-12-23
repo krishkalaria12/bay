@@ -110,6 +110,16 @@ impl WindowBackdrop {
         }
     }
 
+    /// How much of that part's solid ground is left as it comes down onto the frame, `lifted` going from 1 to 0: a
+    /// glass frame shows through once the page has gone from under it.
+    pub fn ground_over_page(theme: &Theme, lifted: f32) -> f32 {
+        if theme.glass {
+            (lifted * 4.).min(1.)
+        } else {
+            1.
+        }
+    }
+
     /// Only the colour of the frame's top, for what's no taller than the tabs there.
     pub fn top(mut self) -> Self {
         self.solid[1] = self.solid[0];
