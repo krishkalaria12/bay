@@ -78,7 +78,7 @@ pub(super) fn panel(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
-                close(&e.window, cx);
+                e.close(cx);
                 cx.stop_propagation();
             }
         }))
@@ -98,7 +98,7 @@ fn header(b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Div {
         .gap(px(space::TIGHT))
         .child(
             IconButton::new("boost-close", "xmark", "Close", r)
-                .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
+                .on_click(cx.listener(|e, _, _, cx| e.close(cx))),
         )
         .child(
             div().flex_1().min_w_0().child(

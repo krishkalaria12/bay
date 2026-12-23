@@ -69,19 +69,12 @@ impl RowContext {
     pub fn new(
         view: &BrowserWindow,
         theme: &Theme,
-        width: f32,
+        layout: &bay_runtime::sidebar::SidebarLayout,
         cx: &mut Context<BrowserWindow>,
     ) -> Self {
         let shell = view.shell.read(cx);
         let b = &shell.store;
         let target = view.sidebar.target.clone();
-        let layout = super::layouts::layout(
-            shell,
-            &view.id,
-            None,
-            super::inner_width(width) as f64,
-            false,
-        );
         let (line_before, line_after) = match target.as_ref().and_then(|t| t.gap_before.clone()) {
             Some(tail) if tail.starts_with("tail:") => (None, tail_row(&layout.rows, &tail)),
             other => (other, None),
@@ -551,6 +544,7 @@ impl RowContext {
                         .pointer_events_none(),
                 )
             })
+            .children(self.driven_ring(id, TILE_CORNER, cx))
             .when(self.is_outlined(&key), |t| {
                 t.child(self.outline(TILE_CORNER, if selected { 2. * RING } else { 0. }))
             })
@@ -791,6 +785,12 @@ impl RowContext {
             .into_any_element()
     }
 
+    /// The ring of a tab a command or agent works in.
+    fn driven_ring(&self, tab_id: &str, radius: f32, cx: &App) -> Option<AnyElement> {
+        let chrome_tab = self.shell.read(cx).page_facts(tab_id).chrome_tab;
+        crate::cli::driven_ring(chrome_tab, radius, &self.theme, cx)
+    }
+
     /// A row's surface (TabRow.tsx TabRowBody's Surface), its fill by state.
     fn row_frame(&self, key: &str, selected: bool) -> Stateful<Div> {
         let r = &self.roles;
@@ -930,6 +930,7 @@ impl RowContext {
             .role(Role::Tab)
             .aria_selected(selected)
             .aria_label(SharedString::from(accessible))
+            .children(self.driven_ring(tab_id, corner::CONTROL, cx))
             .when(percent > 0 && !renaming, |row| {
                 row.child(
                     div()
@@ -1077,6 +1078,7 @@ impl RowContext {
                 .min_w_0()
                 .h(px(self.metrics.row as f32 - 2. * INSET))
                 .rounded(px(corner::nested(corner::CONTROL, INSET)))
+                .children(self.driven_ring(&tab, corner::nested(corner::CONTROL, INSET), cx))
                 .pl(px(LEAD - INSET))
                 .flex()
                 .items_center()
@@ -1722,10 +1724,18 @@ pub(crate) fn page_icon(
     if own_page(url).is_some() {
         return None;
     }
-    let profile = shell.read(cx).store.engine_profile(space_id);
-    shell
-        .update(cx, |shell, _| shell.engine.favicon(&profile, url, favicon))
-        .or_else(|| crate::engine::bundled::site_icon(url, dark))
+    let icon = {
+        let s = shell.read(cx);
+        let profile = s.store.engine_profile_ref(space_id);
+        match s.engine.favicon_cached(profile, url, favicon) {
+            Some(found) => found,
+            None => {
+                let profile = profile.to_owned();
+                shell.update(cx, |shell, _| shell.engine.favicon(&profile, url, favicon))
+            }
+        }
+    };
+    icon.or_else(|| crate::engine::bundled::site_icon(url, dark))
 }
 
 /// A tab's icon: its own (`custom`), its page's, the new tab's mark, or the fallback mark.

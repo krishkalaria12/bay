@@ -41,7 +41,7 @@ impl Saver {
     /// waits for them, then writes on the caller's.
     pub fn in_background(dir: DataDir) -> Self {
         Self {
-            writer: Writer::start(dir.clone()),
+            writer: Writer::start(dir.clone(), SESSION, "bay-session-saver"),
             ..Self::new(dir)
         }
     }
@@ -84,11 +84,10 @@ impl Saver {
         if self.writer.as_ref().is_some_and(Writer::failed) {
             self.last = None;
         }
-        let hash = b.session_json_hash()?;
+        let (json, hash) = b.to_session_json_and_hash()?;
         if self.last == Some(hash) {
             return Ok(false);
         }
-        let json = b.to_session_json()?;
         // A timed save goes to the writer; one on quit (or one the writer can't take) is written here, after the
         // writer's.
         let here = match &self.writer {
@@ -107,7 +106,7 @@ impl Saver {
 }
 
 /// The thread that writes timed saves. Documents queued while it writes collapse to the newest.
-struct Writer {
+pub(crate) struct Writer {
     jobs: Sender<String>,
     /// Documents queued and not yet written, and the signal that they're all done.
     queued: Arc<(Mutex<usize>, Condvar)>,
@@ -115,13 +114,13 @@ struct Writer {
 }
 
 impl Writer {
-    fn start(dir: DataDir) -> Option<Self> {
+    pub(crate) fn start(dir: DataDir, file: &'static str, thread: &'static str) -> Option<Self> {
         let (jobs, inbox) = channel::<String>();
         let queued = Arc::new((Mutex::new(0usize), Condvar::new()));
         let failed = Arc::new(AtomicBool::new(false));
         let (done, failure) = (queued.clone(), failed.clone());
         std::thread::Builder::new()
-            .name("bay-session-saver".into())
+            .name(thread.into())
             .spawn(move || {
                 while let Ok(mut json) = inbox.recv() {
                     let mut taken = 1;
@@ -129,8 +128,8 @@ impl Writer {
                         json = newer;
                         taken += 1;
                     }
-                    if let Err(error) = dir.write(SESSION, &json) {
-                        eprintln!("bay: the session couldn't be saved: {error}");
+                    if let Err(error) = dir.write(file, &json) {
+                        eprintln!("bay: couldn't save {file}: {error}");
                         failure.store(true, Ordering::SeqCst);
                     }
                     let (count, idle) = &*done;
@@ -147,18 +146,17 @@ impl Writer {
         })
     }
 
-    /// Queues the document; it comes back if the thread is gone.
-    fn send(&self, json: String) -> Result<(), String> {
+    /// True if an earlier save was still outstanding. Recover the document if the worker is gone.
+    pub(crate) fn send(&self, json: String) -> Result<bool, String> {
         let (count, _) = &*self.queued;
-        *count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        self.jobs.send(json).map_err(|unsent| {
-            *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-            unsent.0
-        })
+        let mut count = count.lock().unwrap_or_else(|e| e.into_inner());
+        self.jobs.send(json).map_err(|unsent| unsent.0)?;
+        *count += 1;
+        Ok(*count > 1)
     }
 
     /// Until every queued document is written.
-    fn wait(&self) {
+    pub(crate) fn wait(&self) {
         let (count, idle) = &*self.queued;
         let mut count = count.lock().unwrap_or_else(|e| e.into_inner());
         while *count > 0 {
@@ -166,7 +164,7 @@ impl Writer {
         }
     }
 
-    fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.failed.swap(false, Ordering::SeqCst)
     }
 }
