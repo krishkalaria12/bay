@@ -6,7 +6,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::cdp::{BrowseError, WarmCdp};
-use super::locators::probe_locator;
+use super::locators::element_expression;
 use super::render::compute_incremental_diff;
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
@@ -172,7 +172,27 @@ pub async fn cmd_issues(
     Ok(json!({ "targetId": target_id, "issues": issues }))
 }
 
-/// Inspects winning computed CSS styles for a locator (`bay browse styles <locator>`).
+/// What `styles` reports when no `--props` name others.
+const COMMON_STYLES: &[&str] = &[
+    "display",
+    "position",
+    "width",
+    "height",
+    "margin",
+    "padding",
+    "color",
+    "backgroundColor",
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "zIndex",
+    "opacity",
+    "overflow",
+    "visibility",
+    "pointerEvents",
+];
+
+/// The computed CSS styles of the element a locator matches (`bay browse styles <locator>`).
 pub async fn cmd_styles(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
@@ -184,37 +204,41 @@ pub async fn cmd_styles(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| BrowseError::bad_request("styles requires a locator/selector."))?;
-    let probe = probe_locator(cdp, state, target_id, locator, false).await?;
-    if probe.get("found").and_then(Value::as_bool) != Some(true) {
+    let named: Vec<&str> = params
+        .get("props")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .flat_map(|list| list.split(','))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let props = if named.is_empty() {
+        COMMON_STYLES
+    } else {
+        &named
+    };
+    let element = element_expression(cdp, state, target_id, locator).await?;
+    let expr = format!(
+        r#"(() => {{
+  const el = {element};
+  if (!el) return null;
+  const st = getComputedStyle(el);
+  const value = (k) => k.startsWith('--') ? st.getPropertyValue(k) : st[k] ?? null;
+  return Object.fromEntries({}.map((k) => [k, value(k)]));
+}})()"#,
+        json!(props)
+    );
+    let styles = cdp
+        .eval_in_tab(state, target_id, &expr, true, false, 5_000)
+        .await?;
+    if styles.is_null() {
         return Err(BrowseError::new(
             "not_found",
             format!("No element matched '{locator}'."),
         ));
     }
-    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-    let x = probe.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-    let y = probe.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-    let expr = format!(
-        r#"(() => {{
-  const el = document.elementFromPoint({x}, {y});
-  if (!el) return null;
-  const st = getComputedStyle(el);
-  const keys = ['display','position','width','height','margin','padding','color','backgroundColor','fontFamily','fontSize','fontWeight','zIndex','opacity','overflow','visibility','pointerEvents'];
-  const out = {{}};
-  for (const k of keys) out[k] = st[k];
-  return out;
-}})()"#
-    );
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
-    let styles = cdp
-        .cdp_call(state, "Runtime.evaluate", &ep, Some(&session), false, 5_000)
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or(Value::Null);
     Ok(json!({ "targetId": target_id, "selector": locator, "styles": styles }))
 }
 

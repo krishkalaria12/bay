@@ -304,7 +304,8 @@ pub enum BrowseCommand {
     /// inspect computed CSS styles for an element
     Styles {
         selector: String,
-        #[arg(long)]
+        /// CSS properties to show, separated by commas
+        #[arg(long, value_delimiter = ',')]
         props: Vec<String>,
     },
     /// measure Core Web Vitals (FCP, LCP, CLS, TTFB, DOM timings)
