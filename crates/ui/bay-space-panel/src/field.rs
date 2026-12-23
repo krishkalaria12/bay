@@ -1,13 +1,16 @@
-//! ThemeEditor's dotted field and colour handles.
+//! ThemeEditor's dotted field and color handles.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bay_theme::look::wheel_position;
+use bay_theme::design::{Roles, corner};
+use bay_theme::look::{BOTTOM_LIGHTNESS, TOP_LIGHTNESS, wheel_color, wheel_position};
+use bay_widgets::ui::{Ring, ink};
 use gpui::{Bounds, Context, Image, ImageFormat, MouseButton, Pixels, div, img, prelude::*, px};
 
 use super::SpacePanel;
+use super::look_controls::{Span, slider};
 
 thread_local! {
     static IMAGES: RefCell<[Option<Arc<Image>>; 2]> = const { RefCell::new([None, None]) };
@@ -32,7 +35,7 @@ impl SpacePanel {
     pub(super) fn field(
         &self,
         width: f32,
-        dark: bool,
+        r: &Roles,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let height = width * 236. / 268.;
@@ -45,14 +48,10 @@ impl SpacePanel {
             .relative()
             .w(px(width))
             .h(px(height))
-            .rounded(px(10.))
+            .rounded(px(corner::CONTROL))
             .overflow_hidden()
-            .bg(bay_widgets::color(if dark {
-                "#FFFFFF08"
-            } else {
-                "#0000000D"
-            }))
-            .child(img(dots(dark)).w(px(width)).h(px(height)))
+            .bg(ink(r.group))
+            .child(img(dots(r.dark)).w(px(width)).h(px(height)))
             .children(
                 self.colors()
                     .iter()
@@ -73,17 +72,18 @@ impl SpacePanel {
                             .size(px(size + 2.))
                             .rounded_full()
                             .border(px(1.))
-                            .border_color(bay_widgets::color("#00000026"))
+                            .border_color(ink(r.control_edge))
                             .child(
                                 div()
                                     .size_full()
                                     .rounded_full()
                                     .bg(bay_widgets::color(color))
                                     .border(px(if index == 0 { 5. } else { 3. }))
-                                    .border_color(gpui::white()),
+                                    .border_color(ink(r.on_accent)),
                             )
                     }),
             )
+            .children(self.keys(width, r, cx))
             .child(
                 gpui::canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {})
                     .absolute()
@@ -108,28 +108,68 @@ impl SpacePanel {
                 },
             ))
     }
-}
-
-/// Stripes clipped to the swatch's circular edge.
-pub(super) fn swatch(colors: &[&str]) -> gpui::Div {
-    let count = colors.len().max(1) as f32;
-    div()
-        .relative()
-        .rounded_full()
-        .bg(bay_widgets::color(
-            colors.first().copied().unwrap_or("#808080"),
-        ))
-        .children(colors.iter().enumerate().skip(1).map(|(index, value)| {
-            let color = bay_widgets::color(value);
-            let at = index as f32 / count;
+    /// The first color's hue and lightness as sliders over the field's two halves. The pointer goes through them.
+    fn keys(
+        &self,
+        width: f32,
+        r: &Roles,
+        cx: &mut Context<Self>,
+    ) -> [gpui::Stateful<gpui::Div>; 2] {
+        let (angle, distance) = self
+            .colors()
+            .first()
+            .map_or((0., 0.), |color| wheel_position(color));
+        let half = |id: &'static str| {
             div()
+                .id(id)
                 .absolute()
-                .inset_0()
-                .rounded_full()
-                .bg(gpui::linear_gradient(
-                    90.,
-                    gpui::linear_color_stop(gpui::Rgba { a: 0., ..color }, at),
-                    gpui::linear_color_stop(color, at + 0.001),
-                ))
-        }))
+                .top_0()
+                .w(px(width / 2.))
+                .h_full()
+                .pointer_events_none()
+        };
+        let place = |panel: gpui::Entity<Self>| {
+            move |angle: f64, distance: f64, cx: &mut gpui::App| {
+                panel.update(cx, |this, cx| {
+                    this.arrange(wheel_color(angle, distance), this.harmony, cx)
+                });
+            }
+        };
+        let hue = angle * 360.;
+        let turn = place(cx.entity());
+        let hue = slider(
+            half("theme-hue").left_0(),
+            "Color hue",
+            format!("{hue:.0} degrees"),
+            Span {
+                now: hue,
+                ends: (0., 360.),
+                step: 5.,
+                wraps: true,
+            },
+            Ring::Within(corner::CONTROL),
+            r,
+            move |hue, _, cx| turn(hue / 360., distance, cx),
+        );
+        let lightness = BOTTOM_LIGHTNESS + (TOP_LIGHTNESS - BOTTOM_LIGHTNESS) * distance;
+        let lighten = place(cx.entity());
+        let lightness = slider(
+            half("theme-lightness").right_0(),
+            "Color lightness",
+            format!("{:.0} percent", lightness * 100.),
+            Span {
+                now: lightness,
+                ends: (BOTTOM_LIGHTNESS, TOP_LIGHTNESS),
+                step: 0.01,
+                wraps: false,
+            },
+            Ring::Within(corner::CONTROL),
+            r,
+            move |lightness, _, cx| {
+                let distance = (lightness - BOTTOM_LIGHTNESS) / (TOP_LIGHTNESS - BOTTOM_LIGHTNESS);
+                lighten(angle, distance, cx);
+            },
+        );
+        [hue, lightness]
+    }
 }

@@ -1,27 +1,32 @@
-//! New Space and a space's name and look, at the sidebar's foot (spaces/NewSpace.tsx, ThemeEditor.tsx ThemeControls):
-//! start empty or with the shown tab, name it and choose its emoji, choose its look on the colour wheel (the window shows
+//! New space and a space's name and look, at the sidebar's foot (spaces/NewSpace.tsx, ThemeEditor.tsx ThemeControls):
+//! start empty or with the shown tab, name it and choose its emoji, choose its look on the color wheel (the window shows
 //! it meanwhile), then whether it shares the current space's sign-ins. Editing a space goes straight to its name and
 //! look, and Done keeps them.
 
+use std::rc::Rc;
+
+use bay_host::{AppHost, HostExt};
+use bay_runtime::motion::Tween;
 use bay_state::JsNumber;
 use bay_state::model::SpaceTheme;
 use bay_state::store::{SPACE_EMOJI, SpacePatch};
 use bay_theme::Theme;
-use bay_theme::design::Ground;
+use bay_theme::design::{Roles, TextRole, corner, motion, space};
 use bay_theme::look::{
     DEFAULT_GRAIN, DEFAULT_INTENSITY, Harmony, MAX_THEME_COLORS, SPACE_COLORS, THEME_PRESETS,
     default_harmony, harmonize, harmony_after_removing, next_harmony, wheel_color,
 };
 use bay_widgets::text_input::TextInput;
-use bay_widgets::ui::Switch;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Role,
-    SharedString, Stateful, Window, actions, deferred, div, prelude::*, px,
+use bay_widgets::ui::{
+    Button, ButtonKind, ColorDot, Field, IconButton, IconButtonSize, Row, Surface, SurfaceRole,
+    Switch, group, icon_tile, ink, picture_button, solid_look, style_field, surface_presence, text,
+    well,
 };
-
-use bay_host::{AppHost, HostExt};
-use std::rc::Rc;
+use bay_widgets::{motion_probe, space_glyph};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Role, SharedString,
+    Stateful, Window, actions, deferred, div, prelude::*, px,
+};
 
 pub trait SpacePanelHost: AppHost {
     fn close_panel(&self, window: &str, cx: &mut App);
@@ -36,8 +41,13 @@ pub use dev::{describe, run as dev};
 
 actions!(space_panel, [Close, Submit]);
 
-const PAD: f32 = 12.;
-const SWATCH: f32 = 18.;
+const PAD: f32 = space::ROW;
+/// How wide the panel is when it only edits a look, beside the sidebar.
+const LOOK_WIDTH: f32 = 296.;
+/// How far the panel stands over the window's foot, clear of the sidebar's buttons there.
+const FOOT: f32 = 43.;
+/// How far a step's content comes from the side.
+const STEP_SLIDE: f32 = space::BLOCK;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -54,7 +64,7 @@ enum Step {
     SignIns,
 }
 
-/// A look being chosen: a preset colour, or a theme of its own; and whether it follows the page's colour.
+/// A look being chosen: a preset color, or a theme of its own; and whether it follows the page's color.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub color: String,
@@ -80,10 +90,10 @@ pub struct SpacePanel {
     look_only: bool,
     back: bool,
     step_version: usize,
-    opened: std::time::Instant,
+    /// How far the step's content still has to come: 1 is a whole step from the right, -1 from the left.
+    slide: Tween,
     closing: bool,
-    close_from: f32,
-    bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    bounds: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
 fn space_theme(colors: Vec<String>, intensity: f64, grain: f64) -> SpaceTheme {
@@ -95,7 +105,7 @@ fn space_theme(colors: Vec<String>, intensity: f64, grain: f64) -> SpaceTheme {
     }
 }
 
-/// How a colour-wheel button rearranges the harmony for the current colour count.
+/// How a color-wheel button rearranges the harmony for the current color count.
 type Rearrange = fn(Harmony, usize) -> Harmony;
 
 impl SpacePanel {
@@ -151,6 +161,13 @@ impl SpacePanel {
         let field = name.focus_handle(cx);
         window.focus(if step == Step::Name { &field } else { &focus }, cx);
         let look_only = space.is_some() && at_look;
+        // A control can go while the keyboard is on it, as the last page's arrow does.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !this.closing {
+                window.focus(&this.focus, cx);
+            }
+        })
+        .detach();
         Self {
             host,
             window_id,
@@ -168,9 +185,8 @@ impl SpacePanel {
             look_only,
             back: false,
             step_version: 0,
-            opened: std::time::Instant::now(),
+            slide: Tween::still(0.),
             closing: false,
-            close_from: 1.,
             bounds: Default::default(),
         }
     }
@@ -186,6 +202,7 @@ impl SpacePanel {
         }
         self.back = step < self.step;
         self.step_version += 1;
+        self.start_slide(cx);
         self.picking_icon = false;
         self.step = step;
         if step == Step::Name {
@@ -196,23 +213,23 @@ impl SpacePanel {
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if self.closing {
+    /// Moves the new step in from its side, from where the last one stands when that's still moving.
+    fn start_slide(&mut self, cx: &App) {
+        if bay_widgets::motion::reduced(cx) {
+            self.slide = Tween::still(0.);
             return;
         }
-        if self.look_only || cx.reduce_motion() {
-            return self.finish_close(cx);
-        }
-        self.close_from = 1. - (1. - (self.opened.elapsed().as_secs_f32() / 0.170).min(1.)).powi(3);
+        let now = bay_widgets::clock::now();
+        let from = self.slide.value(now) + if self.back { -1. } else { 1. };
+        self.slide = Tween::still(from.clamp(-1., 1.));
+        self.slide
+            .to(0., motion::PANEL, bay_widgets::motion::QUAD_OUT, now, 0.);
+    }
+
+    /// Closes once it has faded out.
+    fn close(&mut self, cx: &mut Context<Self>) {
         self.closing = true;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(119))
-                .await;
-            let _ = this.update(cx, |this, cx| this.finish_close(cx));
-        })
-        .detach();
     }
 
     fn finish_close(&mut self, cx: &mut Context<Self>) {
@@ -224,6 +241,13 @@ impl SpacePanel {
     }
 
     fn on_submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        let on_control =
+            !self.focus.is_focused(window) && !self.name.focus_handle(cx).is_focused(window);
+        if on_control {
+            // Return presses the control it's on.
+            cx.propagate();
+            return;
+        }
         if self.look_only || self.closing {
             return;
         }
@@ -401,34 +425,16 @@ impl SpacePanel {
 
     // MARK: Drawing
 
-    fn header(&self, title: &str, back: bool, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let button = |id: &'static str, symbol: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .map(|d| bay_widgets::motion_probe::track(id.to_string(), d))
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .role(Role::Button)
-                .aria_label(label)
-                .hover(|b| b.bg(color(&theme.tab_hover)))
-                .child(
-                    Icon::new(symbol)
-                        .size(13.)
-                        .weight(600)
-                        .color(color(&theme.text_secondary)),
-                )
-        };
+    fn header(&self, title: &'static str, back: bool, r: &Roles, cx: &mut Context<Self>) -> Div {
         div()
-            .mb(px(12.))
+            .mb(px(space::SMALL))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(space::TIGHT))
             .when(back, |d| {
-                d.child(
-                    button("space-back", "chevron.left", "Back").on_click(cx.listener(
+                d.child(tracked(
+                    "space-back",
+                    IconButton::new("space-back", "chevron.left", "Back", r).on_click(cx.listener(
                         |this, _, window, cx| {
                             let to = match this.step {
                                 Step::SignIns => Step::Look,
@@ -438,291 +444,118 @@ impl SpacePanel {
                             this.go(to, window, cx);
                         },
                     )),
-                )
+                ))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .when(self.step == Step::Start, |d| d.ml(px(4.)))
-                    .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(SharedString::from(title.to_owned())),
-            )
-            .child(
-                button("space-close", "xmark", "Close")
+            .child(text(TextRole::PanelTitle, r.text, title).flex_1().min_w_0())
+            .child(tracked(
+                "space-close",
+                IconButton::new("space-close", "xmark", "Close", r)
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-            )
+            ))
     }
 
-    fn tile(theme: &Theme) -> gpui::Rgba {
-        if theme.dark {
-            gpui::rgba(0xffffff0f)
+    /// The space as it'll be: its icon, and its name or "Untitled". While it's named, a click on the icon offers others.
+    fn card(&self, big: bool, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
+        let name = self.name.read(cx).text().trim().to_owned();
+        let (ink_of_name, name) = if name.is_empty() {
+            (r.text_faint, "Untitled".to_owned())
         } else {
-            gpui::rgba(0x0000000a)
+            (r.text, name)
+        };
+        let title = |role| text(role, ink_of_name, name).min_w_0().truncate();
+        if !big {
+            return well(r)
+                .p(px(space::ITEM))
+                .flex_row()
+                .items_center()
+                .gap(px(space::ITEM))
+                .child(space_glyph(
+                    Some(&self.icon),
+                    "",
+                    TextRole::Title.size(),
+                    theme,
+                ))
+                .child(title(TextRole::PanelTitle));
         }
-    }
-
-    fn tile_hover(theme: &Theme) -> gpui::Rgba {
-        color(if theme.dark {
-            "rgba(255,255,255,0.1)"
-        } else {
-            "rgba(0,0,0,0.07)"
-        })
-    }
-
-    fn primary(id: &'static str, title: &str, theme: &Theme) -> Stateful<Div> {
-        div()
-            .id(id)
-            .map(|d| bay_widgets::motion_probe::track(id.to_string(), d))
-            .h(px(44.))
+        let round = ICON / 2.;
+        let icon = div()
+            .id("space-icon")
+            .size(px(ICON))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(13.))
-            .bg(color(if theme.dark { "#EDEDED" } else { "#1C1C1E" }))
-            .text_color(color(if theme.dark { "#1C1C1E" } else { "#FFFFFF" }))
-            .text_size(px(15.))
-            .font_weight(gpui::FontWeight::BOLD)
-            .role(Role::Button)
-            .active(|b| b.opacity(0.8))
-            .child(SharedString::from(title.to_owned()))
-    }
-
-    fn card(&self, big: bool, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let name = self.name.read(cx).text().trim().to_owned();
-        let editable = self.step == Step::Name;
-        div()
-            .rounded(px(14.))
-            .bg(Self::tile(theme))
-            .p(px(if big { 14. } else { 10. }))
+            .rounded(px(round))
+            .bg(ink(r.control))
+            .hover(|d| d.bg(ink(r.control_hover)))
+            .tooltip(bay_widgets::tooltip("Change Icon"))
+            .aria_expanded(self.picking_icon)
+            .child(space_glyph(
+                Some(&self.icon),
+                "",
+                TextRole::PageTitle.size(),
+                theme,
+            ));
+        let icon = picture_button(
+            icon,
+            "Change Icon",
+            round,
+            r,
+            cx.listener(|this, _, _, cx| {
+                this.picking_icon = !this.picking_icon;
+                cx.notify();
+            }),
+        );
+        let tabs = if self.take { "1 tab" } else { "No tabs yet" };
+        well(r)
+            .p(px(space::ROW))
+            .gap(px(space::ITEM))
             .child(
                 div()
                     .flex()
-                    .when(big, |d| d.flex_col())
-                    .when(!big, |d| d.items_center())
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .justify_between()
-                            .when(big, |d| d.w_full())
-                            .child(
-                                div()
-                                    .id("space-icon")
-                                    .map(|d| bay_widgets::motion_probe::track("space-icon", d))
-                                    .size(px(if big { 48. } else { 26. }))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .when(big, |d| d.bg(Self::tile_hover(theme)))
-                                    .text_size(px(if big { 24. } else { 18. }))
-                                    .role(Role::Button)
-                                    .aria_label("Change Icon")
-                                    .child(SharedString::from(self.icon.clone()))
-                                    .when(editable, |d| {
-                                        d.tooltip(bay_widgets::tooltip("Change icon")).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.picking_icon = !this.picking_icon;
-                                                cx.notify();
-                                            }),
-                                        )
-                                    }),
-                            )
-                            .when(big, |d| {
-                                d.child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(color(&theme.text_secondary))
-                                        .child(if self.take { "1 tab" } else { "No tabs yet" }),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(if big { 20. } else { 15. }))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(color(if name.is_empty() {
-                                &theme.text_tertiary
-                            } else {
-                                &theme.text_primary
-                            }))
-                            .truncate()
-                            .child(SharedString::from(if name.is_empty() {
-                                "Untitled".to_owned()
-                            } else {
-                                name
-                            })),
-                    ),
+                    .items_start()
+                    .justify_between()
+                    .child(tracked("space-icon", icon))
+                    .child(text(TextRole::Support, r.text_second, tabs)),
             )
-            .when(self.picking_icon && editable, |d| {
-                d.child(
-                    div()
-                        .mt(px(10.))
-                        .flex()
-                        .flex_wrap()
-                        .children(SPACE_EMOJI.iter().map(|emoji| {
-                            let pick = (*emoji).to_owned();
-                            div()
-                                .id(SharedString::from(format!("emoji:{emoji}")))
-                                .size(px(30.))
-                                .rounded(px(8.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(18.))
-                                .when(*emoji == self.icon, |d| d.bg(Self::tile_hover(theme)))
-                                .role(Role::Button)
-                                .aria_label(SharedString::from(pick.clone()))
-                                .child(SharedString::from(pick.clone()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.icon.clone_from(&pick);
-                                    this.picking_icon = false;
-                                    cx.notify();
-                                }))
-                        })),
-                )
-            })
-            .into_any_element()
+            .child(title(TextRole::Title))
+            .when(self.picking_icon, |d| d.child(self.icons(theme, r, cx)))
     }
 
-    /// A choice's tile: its padding and fill, lighter under the pointer.
-    fn choice_tile(id: &'static str, role: Role, title: &str, theme: &Theme) -> Stateful<Div> {
+    fn icons(&self, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
         div()
-            .id(id)
-            .map(|d| bay_widgets::motion_probe::track(id.to_string(), d))
-            .p(px(12.))
             .flex()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(14.))
-            .bg(Self::tile(theme))
-            .hover(|d| d.bg(Self::tile_hover(theme)))
-            .role(role)
-            .aria_label(SharedString::from(title.to_owned()))
-    }
-
-    fn choice(
-        id: &'static str,
-        symbol: &'static str,
-        title: &str,
-        subtitle: &str,
-        theme: &Theme,
-    ) -> Stateful<Div> {
-        Self::choice_tile(id, Role::Button, title, theme)
-            .child(
-                div()
-                    .size(px(36.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(Self::tile_hover(theme))
-                    .child(
-                        Icon::new(symbol)
-                            .size(15.)
-                            .weight(500)
-                            .color(color(&theme.text_primary)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(14.5))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(SharedString::from(title.to_owned())),
-                    )
-                    .child(
-                        div()
-                            .mt(px(1.))
-                            .text_size(px(12.5))
-                            .line_height(px(16.))
-                            .line_clamp(4)
-                            .text_color(color(&theme.text_secondary))
-                            .child(SharedString::from(subtitle.to_owned())),
-                    ),
-            )
-            .child(
-                div()
-                    .size(px(14.))
-                    .flex_none()
+            .flex_wrap()
+            .children(SPACE_EMOJI.iter().map(|&emoji| {
+                let chosen = emoji == self.icon;
+                let cell = div()
+                    .id(SharedString::from(format!("emoji:{emoji}")))
+                    .size(px(ICON_CELL))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        Icon::new("chevron.right")
-                            .size(11.)
-                            .weight(600)
-                            .color(color(&theme.text_tertiary)),
-                    ),
-            )
-    }
-
-    fn option(
-        id: &'static str,
-        title: &str,
-        subtitle: &str,
-        on: bool,
-        theme: &Theme,
-    ) -> Stateful<Div> {
-        Self::choice_tile(id, Role::RadioButton, title, theme)
-            .aria_toggled(if on {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(14.5))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(SharedString::from(title.to_owned())),
-                    )
-                    .child(
-                        div()
-                            .mt(px(1.))
-                            .text_size(px(12.5))
-                            .line_height(px(16.))
-                            .text_color(color(&theme.text_secondary))
-                            .child(SharedString::from(subtitle.to_owned())),
-                    ),
-            )
-            .child(
-                div()
-                    .size(px(24.))
-                    .flex_none()
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(!on, |d| {
-                        d.border(px(1.5)).border_color(color(&theme.text_tertiary))
-                    })
-                    .when(on, |d| {
-                        d.bg(color(if theme.dark { "#F2F2F2" } else { "#1C1C1E" }))
-                            .child(
-                                Icon::new("checkmark")
-                                    .size(11.)
-                                    .weight(700)
-                                    .color(color(if theme.dark { "#1C1C1E" } else { "#FFFFFF" })),
-                            )
+                    .rounded(px(corner::CONTROL))
+                    .when(chosen, |d| d.bg(ink(r.selected)))
+                    .when(!chosen, |d| d.hover(|d| d.bg(ink(r.hovered))))
+                    .aria_toggled(chosen.into())
+                    .child(space_glyph(Some(emoji), "", TextRole::Title.size(), theme));
+                picture_button(
+                    cell,
+                    emoji,
+                    corner::CONTROL,
+                    r,
+                    cx.listener(move |this, _, window, cx| {
+                        emoji.clone_into(&mut this.icon);
+                        this.picking_icon = false;
+                        window.focus(&this.name.focus_handle(cx), cx);
+                        cx.notify();
                     }),
-            )
+                )
+            }))
     }
 
-    /// The colour wheel (ThemeEditor's ColorField): hue round the centre, lightness out from it; the first colour's dot
+    /// The color wheel (ThemeEditor's ColorField): hue round the center, lightness out from it; the first color's dot
     /// drags and the others follow it in the harmony.
-    fn wheel(&self, width: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn wheel(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
         let appearance = self
             .host
             .store(cx)
@@ -731,19 +564,15 @@ impl SpacePanel {
             .unwrap_or("auto")
             .to_owned();
         let count = self.colors().len();
-        // Remove a colour, add one, or try the next harmony: each rearranges the colours from the first.
+        // Remove a color, add one, or try the next harmony: each rearranges the colors from the first.
         let arrangements: [(_, _, _, _, Rearrange); 3] = [
-            (
-                "theme-minus",
-                "minus",
-                "Remove Colour",
-                count > 1,
-                |h, n| harmony_after_removing(h, n - 1),
-            ),
+            ("theme-minus", "minus", "Remove Color", count > 1, |h, n| {
+                harmony_after_removing(h, n - 1)
+            }),
             (
                 "theme-plus",
                 "plus",
-                "Add Colour",
+                "Add Color",
                 count < MAX_THEME_COLORS,
                 |_, n| default_harmony(n + 1),
             ),
@@ -760,131 +589,67 @@ impl SpacePanel {
             ("light", "sun.max", "Light"),
             ("dark", "moon", "Dark"),
         ];
+        let scheme = schemes
+            .iter()
+            .find(|(mode, ..)| *mode == appearance)
+            .map_or("Automatic", |(_, _, name)| *name);
+        let schemes = schemes.map(|(mode, symbol, name)| {
+            let id = SharedString::from(format!("scheme:{mode}"));
+            let button = IconButton::new(id.clone(), symbol, name, r)
+                .size(IconButtonSize::Small)
+                .on(appearance == mode)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.host.edit(cx, |b| {
+                        b.update_settings([("appearance".to_owned(), serde_json::json!(mode))])
+                    });
+                    this.host.set_appearance(mode);
+                }));
+            tracked(id, button)
+        });
+        let arrangements = arrangements.map(|(id, symbol, name, enabled, next)| {
+            let button = IconButton::new(id, symbol, name, r)
+                .size(IconButtonSize::Small)
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let colors = this.colors();
+                    let h = next(this.harmony, colors.len());
+                    this.arrange(colors[0].clone(), h, cx);
+                }));
+            tracked(id, button)
+        });
+        let across = || div().absolute().left_0().right_0().flex().justify_center();
         div()
             .relative()
-            .child(self.field(width, theme.dark, cx))
+            .child(self.field(width, r, cx))
             .child(
-                div()
-                    .absolute()
-                    .top(px(8.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .gap(px(4.))
-                    .children(schemes.into_iter().map(|(mode, symbol, label)| {
-                        Self::look_icon(
-                            format!("scheme:{mode}").into(),
-                            symbol,
-                            label,
-                            appearance == mode,
-                            false,
-                            false,
-                            theme,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.host.edit(cx, |b| {
-                                b.update_settings([(
-                                    "appearance".to_owned(),
-                                    serde_json::json!(mode),
-                                )])
-                            });
-                            this.host.set_appearance(mode);
-                        }))
-                        .into_any_element()
-                    })),
+                across().top(px(space::SMALL)).child(
+                    over_field()
+                        .id("theme-appearance")
+                        .role(Role::Group)
+                        .aria_label("Appearance")
+                        .aria_description(scheme)
+                        .children(schemes),
+                ),
             )
             .child(
-                div()
-                    .absolute()
-                    .bottom(px(8.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .gap(px(4.))
-                    .children(arrangements.into_iter().map(
-                        |(id, symbol, label, enabled, next)| {
-                            Self::look_icon(id.into(), symbol, label, false, false, !enabled, theme)
-                                .when(enabled, |d| {
-                                    d.on_click(cx.listener(move |this, _, _, cx| {
-                                        let colors = this.colors();
-                                        let h = next(this.harmony, colors.len());
-                                        this.arrange(colors[0].clone(), h, cx);
-                                    }))
-                                })
-                        },
-                    )),
-            )
-            .into_any_element()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn look_icon(
-        id: SharedString,
-        symbol: &'static str,
-        label: &'static str,
-        on: bool,
-        narrow: bool,
-        disabled: bool,
-        theme: &Theme,
-    ) -> Stateful<Div> {
-        let hover = color(&theme.row_hover);
-        div()
-            .id(id.clone())
-            .map(|d| bay_widgets::motion_probe::track(id.to_string(), d))
-            .w(px(if narrow { 16. } else { 26. }))
-            .h(px(26.))
-            .rounded(px(7.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(on, |d| {
-                d.bg(color(if theme.dark { "#FFFFFF1F" } else { "#0000001A" }))
-            })
-            .opacity(if disabled {
-                0.3
-            } else if on {
-                1.
-            } else {
-                0.6
-            })
-            .when(!disabled, |d| {
-                d.hover(move |s| {
-                    if on {
-                        s.opacity(1.)
-                    } else {
-                        s.opacity(1.).bg(hover)
-                    }
-                })
-            })
-            .role(Role::Button)
-            .aria_label(label)
-            .tooltip(bay_widgets::tooltip(label))
-            .child(
-                Icon::new(symbol)
-                    .size(12.)
-                    .weight(600)
-                    .color(color(&theme.text_primary)),
+                across()
+                    .bottom(px(space::SMALL))
+                    .child(over_field().children(arrangements)),
             )
     }
 
-    fn controls(&self, width: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn controls(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
-            .child(self.wheel(width, theme, cx))
-            .child(div().mt(px(12.)).child(self.swatches(width, theme, cx)))
-            .child(
-                div()
-                    .mt(px(10.))
-                    .child(self.look_controls(width, theme, cx)),
-            )
-            .child(self.site_color(theme, cx))
-            .into_any_element()
+            .gap(px(space::ROW))
+            .child(self.wheel(width, r, cx))
+            .child(self.swatches(width, r, cx))
+            .child(self.look_controls(width, r, cx))
+            .child(self.site_color(r, cx))
     }
 
-    /// The first colour moved to the wheel's point (`x`, `y`): the others follow in the harmony.
+    /// The first color moved to the wheel's point (`x`, `y`): the others follow in the harmony.
     fn place_first(&mut self, x: f32, y: f32, width: f32, radius: f32, cx: &mut Context<Self>) {
         let (cx0, cy0) = (width / 2., width * 236. / 268. / 2.);
         let (dx, dy) = (x - cx0, y - cy0);
@@ -895,8 +660,11 @@ impl SpacePanel {
         self.arrange(first, h, cx);
     }
 
-    fn swatches(&self, width: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let per_page = (((width - 48.) / (SWATCH + 7.)).floor() as usize).clamp(4, 9);
+    fn swatches(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
+        // What fits between the arrows, with a hair between two.
+        let arrows = 2. * IconButtonSize::Small.side();
+        let per_page = (width - arrows + space::HAIR) / (ColorDot::SIZE + space::HAIR);
+        let per_page = per_page.max(1.) as usize;
         let all: Vec<(String, Option<String>, Vec<String>)> = SPACE_COLORS
             .iter()
             .filter(|(id, _, _)| *id == "plum")
@@ -924,37 +692,18 @@ impl SpacePanel {
             .collect();
         let pages = all.len().div_ceil(per_page);
         let page = self.page.min(pages.saturating_sub(1));
-        let shown: Vec<AnyElement> = all
-            .iter()
+        let shown: Vec<_> = all
+            .into_iter()
             .skip(page * per_page)
             .take(per_page)
             .map(|(name, preset, colors)| {
-                let chosen = match preset {
+                let chosen = match &preset {
                     Some(c) => self.look.theme.is_none() && self.look.color == *c,
-                    None => self
-                        .look
-                        .theme
-                        .as_ref()
-                        .is_some_and(|t| t.colors == *colors),
+                    None => self.look.theme.as_ref().is_some_and(|t| t.colors == colors),
                 };
-                let (preset, colors) = (preset.clone(), colors.clone());
-                let dot = field::swatch(&colors.iter().map(String::as_str).collect::<Vec<_>>());
-                div()
-                    .id(SharedString::from(format!("swatch:{name}")))
-                    .map(|d| bay_widgets::motion_probe::track(format!("swatch:{name}"), d))
-                    .size(px(SWATCH + 4.))
-                    .rounded_full()
-                    .p(px(2.))
-                    .border(px(1.5))
-                    .border_color(if chosen {
-                        color(&theme.text_primary)
-                    } else {
-                        gpui::transparent_black().into()
-                    })
-                    .child(dot.size_full())
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(name.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                let id = SharedString::from(format!("swatch:{name}"));
+                let dot = ColorDot::new(id.clone(), name, &colors, chosen, r).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         match &preset {
                             Some(c) => {
                                 this.look.color.clone_from(c);
@@ -964,106 +713,245 @@ impl SpacePanel {
                         }
                         this.harmony = default_harmony(this.colors().len());
                         this.changed_look(cx);
-                    }))
-                    .into_any_element()
+                    }),
+                );
+                tracked(id, dot)
             })
             .collect();
-        let arrow = |id: &'static str, symbol: &'static str, enabled: bool| {
-            Self::look_icon(
-                id.into(),
-                symbol,
-                if id == "swatch-prev" {
-                    "Previous Colours"
-                } else {
-                    "More Colours"
-                },
-                false,
-                true,
-                !enabled,
-                theme,
-            )
+        let arrow = |id: &'static str, symbol: &'static str, name: &'static str| {
+            IconButton::new(id, symbol, name, r).size(IconButtonSize::Small)
         };
         div()
             .flex()
             .items_center()
-            .justify_between()
-            .child(
-                arrow("swatch-prev", "chevron.left", page > 0).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.page = this.page.saturating_sub(1);
+            .child(tracked(
+                "swatch-prev",
+                arrow("swatch-prev", "chevron.left", "Previous Colors")
+                    .disabled(page == 0)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.page = page.saturating_sub(1);
                         cx.notify();
-                    },
-                )),
-            )
+                    })),
+            ))
             .child(
                 div()
+                    .id("theme-swatches")
+                    .role(Role::RadioGroup)
+                    .aria_label("Color")
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .justify_center()
-                    .gap(px(3.))
+                    .gap(px(space::HAIR))
                     .children(shown),
             )
-            .child(
-                arrow("swatch-next", "chevron.right", page + 1 < pages).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.page = (this.page + 1).min(pages.saturating_sub(1));
+            .child(tracked(
+                "swatch-next",
+                arrow("swatch-next", "chevron.right", "Next Colors")
+                    .disabled(page + 1 >= pages)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.page = page + 1;
                         cx.notify();
-                    },
-                )),
-            )
-            .into_any_element()
+                    })),
+            ))
     }
-}
 
-impl SpacePanel {
-    /// "Take the site's color" (ThemeEditor's SiteColorRow): a page with a colour of its own tints the window. On by
-    /// default for a preset colour, off for a theme of its own.
-    fn site_color(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// "Take the site's color" (ThemeEditor's SiteColorRow): a page with a color of its own tints the window. On by
+    /// default for a preset color, off for a theme of its own.
+    fn site_color(&self, r: &Roles, cx: &mut Context<Self>) -> Div {
         let on = self
             .look
             .follow_site
             .unwrap_or_else(|| self.look.theme.as_ref().is_none_or(|t| t.colors.is_empty()));
-        div()
-            .mt(px(14.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(color(&theme.text_primary))
-                            .child("Take the site’s color"),
-                    )
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .text_size(px(11.5))
-                            .line_height(px(15.))
-                            .text_color(color(&theme.text_secondary))
-                            .child("Pages that have one tint the window."),
-                    ),
+        let title = "Take the site’s color";
+        let switch = Switch::new("theme-site-color", title, on, r).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.look.follow_site = Some(!on);
+                this.changed_look(cx);
+            },
+        ));
+        let row = Row::new(title, r)
+            .detail("Pages that have one tint the window.")
+            .control(switch);
+        group(r, [row.into_any_element()])
+    }
+
+    // MARK: Steps
+
+    /// A new space's start: with nothing in it, or with the shown tab.
+    fn start_step(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
+        let tab = {
+            let b = self.host.store(cx);
+            b.active_tab_id(&self.window_id, None)
+                .and_then(|id| b.tabs.get(&id))
+                .filter(|t| !t.url.is_empty() && !t.pinned && !t.pinned_page())
+                .map(bay_runtime::library::lists::tab_title)
+        };
+        let choice = |id: &'static str,
+                      symbol: &'static str,
+                      title: &'static str,
+                      detail: String,
+                      take: bool| {
+            let detail = div().line_clamp(4).child(SharedString::from(detail));
+            let row = Row::new(title, r)
+                .icon(icon_tile(r, symbol))
+                .detail(detail)
+                .opens()
+                .on_click(
+                    id,
+                    cx.listener(move |this, _, window, cx| {
+                        this.take = take;
+                        this.go(Step::Name, window, cx);
+                    }),
+                );
+            tracked(id, row).into_any_element()
+        };
+        let empty = choice(
+            "space-empty",
+            "plus",
+            "Empty space",
+            "Starts with a clean row of tabs.".to_owned(),
+            false,
+        );
+        let take = tab.map(|title| {
+            choice(
+                "space-take",
+                "arrow.up.right",
+                "Take this tab",
+                format!("{title} moves into it."),
+                true,
             )
-            .child(
-                Switch::new(
-                    "theme-site-color",
-                    "Take the site’s color",
-                    on,
-                    &theme.roles(Ground::Panel),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.look.follow_site = Some(!on);
-                    this.changed_look(cx);
-                })),
-            )
+        });
+        group(r, [empty].into_iter().chain(take)).into_any_element()
+    }
+
+    fn name_step(
+        &self,
+        editing: bool,
+        theme: &Theme,
+        r: &Roles,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, kind) = if editing {
+            ("Next: Look", ButtonKind::Normal)
+        } else {
+            ("Continue", ButtonKind::Main)
+        };
+        let next = wide_button("space-continue", title, kind, r)
+            .on_click(cx.listener(|this, _, window, cx| this.go(Step::Look, window, cx)));
+        steps()
+            .child(self.card(true, theme, r, cx))
+            .child(Field::new(&self.name, r))
+            .child(tracked("space-continue", next))
+            .when(editing, |d| d.child(self.done(r, cx)))
             .into_any_element()
     }
+
+    fn look_step(
+        &self,
+        width: f32,
+        editing: bool,
+        theme: &Theme,
+        r: &Roles,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = if editing {
+            self.done(r, cx)
+        } else {
+            let next = wide_button("space-continue", "Continue", ButtonKind::Main, r)
+                .on_click(cx.listener(|this, _, window, cx| this.go(Step::SignIns, window, cx)));
+            tracked("space-continue", next)
+        };
+        steps()
+            .child(self.card(false, theme, r, cx))
+            .child(self.controls(width, r, cx))
+            .child(button)
+            .into_any_element()
+    }
+
+    fn done(&self, r: &Roles, cx: &mut Context<Self>) -> Stateful<Div> {
+        let done = wide_button("space-done", "Done", ButtonKind::Main, r)
+            .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+        tracked("space-done", done)
+    }
+
+    fn sign_ins_step(&self, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
+        let from = {
+            let b = self.host.store(cx);
+            b.windows
+                .get(&self.window_id)
+                .and_then(|w| b.spaces.get(&w.space_id))
+                .map_or("your other spaces".to_owned(), |s| s.name.clone())
+        };
+        let option = |id: &'static str, title: &'static str, detail: String, shared: bool| {
+            let row = Row::new(title, r)
+                .detail(SharedString::from(detail))
+                .choice(self.shared == shared)
+                .on_click(
+                    id,
+                    cx.listener(move |this, _, _, cx| {
+                        this.shared = shared;
+                        cx.notify();
+                    }),
+                );
+            tracked(id, row).into_any_element()
+        };
+        let options = [
+            option(
+                "signins-shared",
+                "Shared sign-ins",
+                format!("Shares sign-ins, passwords and Favorites with {from}."),
+                true,
+            ),
+            option(
+                "signins-own",
+                "Its own sign-ins",
+                "Starts signed out, with its own history, passwords and Favorites.".to_owned(),
+                false,
+            ),
+        ];
+        let create = wide_button("space-create", "Create Space", ButtonKind::Main, r)
+            .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
+        steps()
+            .child(self.card(false, theme, r, cx))
+            .child(
+                div()
+                    .id("signins")
+                    .role(Role::RadioGroup)
+                    .aria_label("Sign-ins")
+                    .child(group(r, options)),
+            )
+            .child(tracked("space-create", create))
+            .into_any_element()
+    }
+}
+
+/// The icon's circle on a new space's card, and an icon to pick.
+const ICON: f32 = 44.;
+const ICON_CELL: f32 = 30.;
+
+/// Notes where `control` is drawn, under its own name, for the tests.
+fn tracked(id: impl Into<SharedString>, control: impl IntoElement) -> Stateful<Div> {
+    let id = id.into();
+    let place = div()
+        .id(SharedString::from(format!("{id}-place")))
+        .flex_none()
+        .flex()
+        .flex_col();
+    motion_probe::track(id, place).child(control)
+}
+
+fn wide_button(id: &'static str, title: &'static str, kind: ButtonKind, r: &Roles) -> Button {
+    Button::new(id, title, r).kind(kind)
+}
+
+fn steps() -> Div {
+    div().flex().flex_col().gap(px(space::ROW))
+}
+
+/// What holds buttons over the wheel, so a click on one isn't one on the wheel.
+fn over_field() -> Div {
+    div().occlude().flex().gap(px(space::HAIR))
 }
 
 #[derive(Clone, Copy)]
@@ -1104,202 +992,54 @@ impl Render for SpacePanel {
                 b.settings.str("sidebarPosition") == Some("right"),
             )
         };
-        let placeholder = color(&theme.placeholder);
-        self.name
-            .update(cx, |field, cx| field.style(placeholder.into(), 15., cx));
-        let width = if self.look_only {
-            296.
-        } else {
-            sidebar_width - 12.
+        // Solid whatever Glass is set to: colors are judged on it.
+        let look = solid_look(SurfaceRole::Popover, &theme);
+        let r = &look.roles;
+        let open = !self.closing;
+        let Some(shown) = surface_presence("space-panel-shown", look.role, open, window, cx) else {
+            cx.defer_in(window, |this, _, cx| this.finish_close(cx));
+            return div().into_any_element();
         };
-        let pad = if self.look_only { 14. } else { PAD };
-        let inner = width - pad * 2.;
+        motion_probe::sample("space-panel", shown);
+        style_field(&self.name, r, cx);
+        let width = if self.look_only {
+            LOOK_WIDTH
+        } else {
+            sidebar_width - 2. * space::LABEL
+        };
+        let inner = width - PAD * 2.;
         let editing = self.space.is_some();
         let title = match self.step {
             Step::Look => "Look",
             Step::SignIns => "Sign-ins",
-            _ if editing => "Edit Space",
-            _ => "New Space",
+            _ if editing => "Edit space",
+            _ => "New space",
         };
         let back = !matches!(self.step, Step::Start) && !(editing && self.step == Step::Name);
-        let header = self.header(title, back, &theme, cx);
-        let body: AnyElement =
-            if self.look_only {
-                self.controls(inner, &theme, cx)
-            } else {
-                match self.step {
-                    Step::Start => {
-                        let tab = {
-                            let b = self.host.store(cx);
-                            b.active_tab_id(&self.window_id, None)
-                                .and_then(|id| b.tabs.get(&id))
-                                .filter(|t| !t.url.is_empty() && !t.pinned && !t.pinned_page())
-                                .map(bay_runtime::library::lists::tab_title)
-                        };
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(
-                                Self::choice(
-                                    "space-empty",
-                                    "plus",
-                                    "Empty Space",
-                                    "Starts with a clean row of tabs.",
-                                    &theme,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.take = false;
-                                        this.go(Step::Name, window, cx);
-                                    },
-                                )),
-                            )
-                            .when_some(tab, |d, title| {
-                                d.child(
-                                    Self::choice(
-                                        "space-take",
-                                        "arrow.up.right",
-                                        "Take This Tab",
-                                        &format!("{title} moves into it."),
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.take = true;
-                                            this.go(Step::Name, window, cx);
-                                        },
-                                    )),
-                                )
-                            })
-                            .into_any_element()
-                    }
-                    Step::Name => div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(self.card(true, &theme, cx))
-                        .child(
-                            div()
-                                .h(px(42.))
-                                .px(px(12.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(12.))
-                                .border(px(1.))
-                                .border_color(if theme.dark {
-                                    gpui::rgba(0xffffff24)
-                                } else {
-                                    gpui::rgba(0x0000001f)
-                                })
-                                .bg(if theme.dark {
-                                    gpui::rgba(0x00000033)
-                                } else {
-                                    gpui::rgba(0xffffffff)
-                                })
-                                .child(div().flex_1().child(self.name.clone())),
-                        )
-                        .child(
-                            Self::primary(
-                                "space-continue",
-                                if editing { "Next: Look" } else { "Continue" },
-                                &theme,
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.go(Step::Look, window, cx)),
-                            ),
-                        )
-                        .when(editing, |d| {
-                            d.child(
-                                Self::primary("space-done", "Done", &theme)
-                                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                            )
-                        })
-                        .into_any_element(),
-                    Step::Look => div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(self.card(false, &theme, cx))
-                        .child(self.controls(inner, &theme, cx))
-                        .child(if editing {
-                            Self::primary("space-done", "Done", &theme)
-                                .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
-                                .into_any_element()
-                        } else {
-                            Self::primary("space-continue", "Continue", &theme)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.go(Step::SignIns, window, cx)
-                                }))
-                                .into_any_element()
-                        })
-                        .into_any_element(),
-                    Step::SignIns => {
-                        let from = {
-                            let b = self.host.store(cx);
-                            b.windows
-                                .get(&self.window_id)
-                                .and_then(|w| b.spaces.get(&w.space_id))
-                                .map_or("your other spaces".to_owned(), |s| s.name.clone())
-                        };
-                        div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(self.card(false, &theme, cx))
-                    .child(
-                        Self::option(
-                            "signins-shared",
-                            "Shared Sign-ins",
-                            &format!(
-                                "Share the same logins, passwords and Favorites as {from}."
-                            ),
-                            self.shared,
-                            &theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shared = true;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        Self::option(
-                            "signins-own",
-                            "Its Own Sign-ins",
-                            "Starts signed out, with its own history, passwords and Favorites.",
-                            !self.shared,
-                            &theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shared = false;
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().h(px(4.)))
-                    .child(
-                        Self::primary("space-create", "Create Space", &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
-                    )
-                    .into_any_element()
-                    }
-                }
-            };
-        let back = self.back;
         let body = if self.look_only {
-            body
+            self.controls(inner, r, cx).into_any_element()
         } else {
+            let step = match self.step {
+                Step::Start => self.start_step(r, cx),
+                Step::Name => self.name_step(editing, &theme, r, cx),
+                Step::Look => self.look_step(inner, editing, &theme, r, cx),
+                Step::SignIns => self.sign_ins_step(&theme, r, cx),
+            };
+            let now = bay_widgets::clock::now();
+            if !self.slide.done(now) {
+                window.request_animation_frame();
+            }
+            let slide = self.slide.value(now) as f32;
+            let here = 1. - slide.abs();
+            motion_probe::sample("space-step", here);
             div()
-                .child(body)
-                .with_animation(
-                    ("space-step", self.step_version),
-                    gpui::Animation::new(std::time::Duration::from_millis(220))
-                        .with_easing(|t| 1. - (1. - t).powi(3)),
-                    move |d, t| {
-                        bay_widgets::motion_probe::sample("space-step", t);
-                        d.opacity(t)
-                            .relative()
-                            .left(px((1. - t) * if back { -18. } else { 18. }))
-                    },
+                .child(self.header(title, back, r, cx))
+                .child(
+                    div()
+                        .relative()
+                        .left(px(slide * STEP_SLIDE))
+                        .opacity(here)
+                        .child(step),
                 )
                 .into_any_element()
         };
@@ -1311,31 +1051,43 @@ impl Render for SpacePanel {
             .is_none_or(|w| w.sidebar_open);
         let inset = if self.look_only {
             if sidebar_open {
-                sidebar_width + 10.
+                sidebar_width + space::ITEM
             } else {
-                10.
+                space::ITEM
             }
         } else {
-            6.
+            space::LABEL
         };
         let left = if right {
             f32::from(window.viewport_size().width) - inset - width
         } else {
             inset
         };
-        let closing = self.closing;
-        let close_from = self.close_from;
-        let look_only = self.look_only;
         let bounds = self.bounds.clone();
+        // It comes up from the foot of the sidebar.
+        let foot = if self.look_only { space::ROW } else { FOOT };
         let panel = div()
+            .id("space-panel")
             .absolute()
-            .bottom(px(if self.look_only { 12. } else { 43. }))
+            .bottom(px(foot - space::ITEM * (1. - shown)))
             .left(px(left))
             .w(px(width))
+            .role(Role::Dialog)
+            .aria_label(title)
             .key_context("SpacePanel")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::on_close))
             .on_action(cx.listener(Self::on_submit))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !(modifiers.platform || modifiers.control || modifiers.alt)
+                {
+                    // Tab stays in the panel.
+                    window.focus_next_in(&this.focus, modifiers.shift, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -1344,62 +1096,15 @@ impl Render for SpacePanel {
                     .inset_0(),
             )
             .child(
-                div()
-                    .rounded(px(if self.look_only { 16. } else { 22. }))
-                    .bg(color(&theme.panel))
-                    .border(px(0.5))
-                    .border_color(color(&theme.panel_border))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                        offset: gpui::point(px(0.), px(if self.look_only { 8. } else { 10. })),
-                        blur_radius: px(if self.look_only { 22. } else { 26. }),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .child(
-                        div()
-                            .p(px(pad))
-                            .line_height(gpui::relative(1.2))
-                            .text_color(color(&theme.text_primary))
-                            .when(!self.look_only, |d| d.child(header))
-                            .child(body),
-                    ),
-            )
-            .with_animation(
-                ("space-panel", usize::from(closing)),
-                gpui::Animation::new(std::time::Duration::from_millis(if closing {
-                    119
-                } else {
-                    170
-                }))
-                .with_easing(move |t| {
-                    if closing {
-                        if t < 0.5 {
-                            2. * t * t
-                        } else {
-                            1. - (-2. * t + 2.).powi(2) / 2.
-                        }
-                    } else {
-                        1. - (1. - t).powi(3)
-                    }
-                }),
-                move |d, t| {
-                    let shown = if look_only {
-                        1.
-                    } else if closing {
-                        close_from * (1. - t)
-                    } else {
-                        t
-                    };
-                    bay_widgets::motion_probe::sample("space-panel", shown);
-                    d.opacity(shown).mb(px((1. - shown) * -10.))
-                },
-            )
-            .into_any_element();
+                Surface::new("space-panel-surface", &look)
+                    .shown(shown)
+                    .child(div().p(px(PAD)).child(body)),
+            );
         deferred(
             div()
                 .absolute()
                 .inset_0()
+                .when(!open, |d| d.pointer_events_none())
                 .child(
                     div()
                         .id("space-panel-outside")
@@ -1414,5 +1119,6 @@ impl Render for SpacePanel {
                 .child(panel),
         )
         .with_priority(2)
+        .into_any_element()
     }
 }
