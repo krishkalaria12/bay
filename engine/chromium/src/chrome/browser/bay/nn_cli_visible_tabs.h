@@ -4,9 +4,8 @@
 #define CHROME_BROWSER_BAY_NN_CLI_VISIBLE_TABS_H_
 
 #include <map>
+#include <memory>
 #include <string>
-
-#include "base/functional/callback_helpers.h"
 
 namespace bay {
 namespace cli_token_policy_internal {
@@ -16,6 +15,7 @@ namespace cli_token_policy_internal {
 // "visible") by holding a WebContents capturer count for the lifetime of each
 // attached flat session. Releasing a session or closing the CLI connection
 // immediately drops the capturer count so normal background throttling resumes.
+// A held tab no window has shown yet also gets a size, and keeps it as it loads.
 class VisibleTabKeeper {
  public:
   VisibleTabKeeper();
@@ -34,7 +34,9 @@ class VisibleTabKeeper {
   void ReleaseAll();
 
  private:
-  std::map<std::string, base::ScopedClosureRunner> holds_;
+  class HeldTab;
+
+  std::map<std::string, std::unique_ptr<HeldTab>> holds_;
 };
 
 }  // namespace cli_token_policy_internal
