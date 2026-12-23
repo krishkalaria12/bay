@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use adblock::Engine;
 use adblock::engine::{SERIALIZED_HEADER_LENGTH, SharedBytes};
@@ -12,20 +12,21 @@ use crate::modifiers::{BayFilterRequest, Modifiers, ResponseMatch, Spec};
 
 /// A network and cosmetic filter engine built from filter list text. Safe to share between threads.
 pub struct Blocker {
-    // The engine's default single-thread build is not `Sync`; matching takes microseconds, so a lock is cheap.
-    engine: Mutex<Engine>,
+    // RwLock allows concurrent read-only network/cosmetic lookups across all IO/network/renderer threads;
+    // only `use_resources` takes a write lock on initialization/reload.
+    engine: RwLock<Engine>,
     /// The lists' `$popup` rules as `$document` rules (crate::adapt), asked about pages a page opens.
-    popups: Mutex<Engine>,
+    popups: Engine,
     /// The rules adblock-rust can't represent (crate::modifiers): URL skips, response headers, addresses, permissions.
     pub(crate) modifiers: Modifiers,
     /// Data URLs of the resources response rules answer with, which the engine's storage doesn't hand out.
-    stand_ins: Mutex<HashMap<String, String>>,
+    stand_ins: RwLock<HashMap<String, String>>,
 }
 
-/// [`Blocker::serialize`]'s format: this tag, three lengths (u64, little-endian: main engine, popup engine, modifier
-/// spec JSON), then those pieces, each engine after the zero bytes of [`engine_padding`]. `BAY5` engines aren't aligned
-/// and are rebuilt.
-const SERIALIZED_TAG: &[u8; 4] = b"BAY6";
+/// [`Blocker::serialize`]'s format: this tag, four lengths (u64, little-endian: main engine, popup engine,
+/// plain-exceptions engine, modifier spec JSON), then those pieces, each engine after the zero bytes of
+/// [`engine_padding`]. Earlier formats (`BAY6` and older) are rebuilt.
+const SERIALIZED_TAG: &[u8; 4] = b"BAY7";
 
 /// How many zero bytes put an engine written at `offset` where its rules start on an 8-byte boundary, for
 /// `Engine::deserialize_shared` to read them in place.
@@ -149,31 +150,38 @@ impl Blocker {
 
     fn from_engines(engine: Engine, popups: Engine, modifiers: Modifiers) -> Self {
         Self {
-            engine: Mutex::new(engine),
-            popups: Mutex::new(popups),
+            engine: RwLock::new(engine),
+            popups,
             modifiers,
-            stand_ins: Mutex::new(HashMap::new()),
+            stand_ins: RwLock::new(HashMap::new()),
         }
     }
 
-    fn engine(&self) -> std::sync::MutexGuard<'_, Engine> {
-        lock(&self.engine)
+    fn engine(&self) -> RwLockReadGuard<'_, Engine> {
+        read_lock(&self.engine)
     }
 
     /// The engine in adblock-rust's binary format, to cache and load with [`Blocker::deserialize`].
     pub fn serialize(&self) -> Vec<u8> {
         let main = self.engine().serialize();
-        let popups = lock(&self.popups).serialize();
+        let popups = self.popups.serialize();
+        let exceptions = self.modifiers.serialize_exceptions();
         let spec = serde_json::to_vec(self.modifiers.spec()).unwrap_or_default();
         // At most 7 bytes of padding before each engine.
         let mut data = Vec::with_capacity(
-            SERIALIZED_TAG.len() + 24 + 2 * 7 + main.len() + popups.len() + spec.len(),
+            SERIALIZED_TAG.len()
+                + 32
+                + 3 * 7
+                + main.len()
+                + popups.len()
+                + exceptions.len()
+                + spec.len(),
         );
         data.extend_from_slice(SERIALIZED_TAG);
-        for length in [main.len(), popups.len(), spec.len()] {
+        for length in [main.len(), popups.len(), exceptions.len(), spec.len()] {
             data.extend_from_slice(&(length as u64).to_le_bytes());
         }
-        for engine in [&main, &popups] {
+        for engine in [&main, &popups, &exceptions] {
             data.resize(data.len() + engine_padding(data.len()), 0);
             data.extend_from_slice(engine);
         }
@@ -188,19 +196,24 @@ impl Blocker {
         let rest = data.strip_prefix(SERIALIZED_TAG)?;
         let (main_length, rest) = rest.split_first_chunk::<8>()?;
         let (popup_length, rest) = rest.split_first_chunk::<8>()?;
+        let (exceptions_length, rest) = rest.split_first_chunk::<8>()?;
         let (spec_length, _) = rest.split_first_chunk::<8>()?;
         let section = |start: usize, length: &[u8; 8]| {
             let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
             Some(start..start.checked_add(length)?)
         };
 
-        let header = SERIALIZED_TAG.len() + 24;
+        let header = SERIALIZED_TAG.len() + 32;
         let main = section(header + engine_padding(header), main_length)?;
         let popups = section(
             main.end.checked_add(engine_padding(main.end))?,
             popup_length,
         )?;
-        let spec = data.get(section(popups.end, spec_length)?)?;
+        let exceptions = section(
+            popups.end.checked_add(engine_padding(popups.end))?,
+            exceptions_length,
+        )?;
+        let spec = data.get(section(exceptions.end, spec_length)?)?;
         let read = |range| {
             let mut engine = Engine::default();
             engine
@@ -211,7 +224,7 @@ impl Blocker {
         Some(Self::from_engines(
             read(main)?,
             read(popups)?,
-            Modifiers::new(serde_json::from_slice(spec).ok()?),
+            Modifiers::with_exceptions(serde_json::from_slice(spec).ok()?, read(exceptions)?),
         ))
     }
 
@@ -251,8 +264,8 @@ impl Blocker {
                 return false;
             }
         }
-        self.engine().use_resource_storage(storage);
-        *lock(&self.stand_ins) = stand_ins;
+        write_lock(&self.engine).use_resource_storage(storage);
+        *write_lock(&self.stand_ins) = stand_ins;
         true
     }
 
@@ -282,7 +295,7 @@ impl Blocker {
 
     /// Only the page's scriptlet code ([`Blocker::page_resources`]'s `script`), for a document about to start.
     pub fn scriptlets(&self, url: &str) -> String {
-        let script = self.engine().url_cosmetic_resources(url).injected_script;
+        let script = self.engine().url_scriptlets(url);
         scriptlet_source(script)
     }
 
@@ -337,7 +350,7 @@ impl Blocker {
         let Ok(request) = Request::new(url, source_url, "document", method) else {
             return false;
         };
-        let popup = lock(&self.popups).check_network_request(&request);
+        let popup = self.popups.check_network_request(&request);
         if popup.exception.is_some() {
             return false;
         }
@@ -550,7 +563,7 @@ impl Blocker {
         matched.stand_in = matched
             .stand_in
             .take()
-            .and_then(|name| lock(&self.stand_ins).get(&name).cloned());
+            .and_then(|name| read_lock(&self.stand_ins).get(&name).cloned());
         matched
     }
 
@@ -626,9 +639,11 @@ fn load_engine(
 ) -> std::io::Result<Blocker> {
     let header = format!("bay-adblock:{}:{version}\n", platform.cache_name());
     if let Ok(bytes) = std::fs::read(cache)
-        && let Some(blocker) = bytes
-            .strip_prefix(header.as_bytes())
-            .and_then(|bytes| Blocker::deserialize(std::sync::Arc::new(bytes.to_vec())))
+        && bytes.starts_with(header.as_bytes())
+        && let Some(blocker) = Blocker::deserialize(Arc::new(PrefixSlice {
+            bytes,
+            offset: header.len(),
+        }))
     {
         return Ok(blocker);
     }
@@ -661,10 +676,23 @@ fn scriptlet_source(script: String) -> String {
     format!("(function() {{\nconst scriptletGlobals = Object.create(null);\n{script}\n}})();")
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+struct PrefixSlice {
+    bytes: Vec<u8>,
+    offset: usize,
+}
+
+impl AsRef<[u8]> for PrefixSlice {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes[self.offset..]
+    }
+}
+
+fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    rw.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rw.write().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn plain_engine(rules: &str) -> Engine {

@@ -3,7 +3,6 @@
 use memchr::{memchr as find_char, memrchr as find_char_reverse};
 use serde::Serialize;
 use std::collections::HashSet;
-use std::ops::DerefMut;
 use std::sync::OnceLock;
 
 use crate::filters::fb_network_builder::NetworkFilterListId;
@@ -92,6 +91,40 @@ pub(crate) type RegexManagerRef<'a> = std::cell::RefMut<'a, RegexManager>;
 #[cfg(not(feature = "single-thread"))]
 pub(crate) type RegexManagerRef<'a> = std::sync::MutexGuard<'a, RegexManager>;
 
+pub(crate) trait RegexManagerProvider {
+    fn get_mut(&mut self) -> &mut RegexManager;
+}
+
+impl RegexManagerProvider for RegexManager {
+    #[inline]
+    fn get_mut(&mut self) -> &mut RegexManager {
+        self
+    }
+}
+
+pub(crate) struct LazyRegexManager<'a> {
+    blocker: &'a Blocker,
+    guard: Option<RegexManagerRef<'a>>,
+}
+
+impl<'a> LazyRegexManager<'a> {
+    #[inline]
+    pub(crate) fn new(blocker: &'a Blocker) -> Self {
+        Self {
+            blocker,
+            guard: None,
+        }
+    }
+}
+
+impl RegexManagerProvider for LazyRegexManager<'_> {
+    #[inline]
+    fn get_mut(&mut self) -> &mut RegexManager {
+        self.guard
+            .get_or_insert_with(|| self.blocker.borrow_regex_manager())
+    }
+}
+
 impl Blocker {
     /// Decide if a network request (usually from WebRequest API) should be
     /// blocked, redirected or allowed.
@@ -159,7 +192,7 @@ impl Blocker {
     }
 
     pub fn check_generic_hide(&self, hostname_request: &Request) -> bool {
-        let mut regex_manager = self.borrow_regex_manager();
+        let mut regex_manager = LazyRegexManager::new(self);
         self.generic_hide()
             .check(hostname_request, &HashSet::new(), &mut regex_manager)
             .is_some()
@@ -167,7 +200,7 @@ impl Blocker {
 
     #[cfg(test)]
     pub(crate) fn check_exceptions(&self, request: &Request) -> bool {
-        let mut regex_manager = self.borrow_regex_manager();
+        let mut regex_manager = LazyRegexManager::new(self);
         self.exceptions()
             .check(request, &HashSet::new(), &mut regex_manager)
             .is_some()
@@ -180,10 +213,10 @@ impl Blocker {
         matched_rule: bool,
         force_check_exceptions: bool,
     ) -> BlockerResult {
-        let mut regex_manager = self.borrow_regex_manager();
         if !request.is_supported {
             return BlockerResult::default();
         }
+        let mut regex_manager = LazyRegexManager::new(self);
 
         // Check the filters in the following order:
         // 1. $important (not subject to exceptions)
@@ -224,7 +257,7 @@ impl Blocker {
 
         let redirect_filters =
             self.redirects()
-                .check_all(request, get_no_tags(), regex_manager.deref_mut());
+                .check_all(request, get_no_tags(), &mut regex_manager);
 
         // Extract the highest priority redirect directive.
         // 1. Exceptions - can bail immediately if found
@@ -288,7 +321,7 @@ impl Blocker {
         let rewritten_url = if important {
             None
         } else {
-            Self::apply_removeparam(&self.removeparam(), request, regex_manager.deref_mut())
+            Self::apply_removeparam(&self.removeparam(), request, &mut regex_manager)
         };
 
         // If something has already matched before but we don't know what, still return a match
@@ -312,8 +345,11 @@ impl Blocker {
     fn apply_removeparam(
         removeparam_filters: &NetworkFilterList,
         request: &Request,
-        regex_manager: &mut RegexManager,
+        regex_manager: &mut impl RegexManagerProvider,
     ) -> Option<String> {
+        if removeparam_filters.is_empty() {
+            return None;
+        }
         /// Represents an `&`-separated argument from a URL query parameter string
         enum QParam<'a> {
             /// Just a key, e.g. `...&key&...`
@@ -408,7 +444,7 @@ impl Blocker {
             return None;
         }
 
-        let mut regex_manager = self.borrow_regex_manager();
+        let mut regex_manager = LazyRegexManager::new(self);
         let filters = self
             .csp()
             .check_all(request, &self.tags_enabled, &mut regex_manager);

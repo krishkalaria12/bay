@@ -296,8 +296,11 @@ impl InstanceBufferPool {
     }
 
     fn release(&mut self, buffer: InstanceBuffer) {
-        if buffer.size == self.buffer_size {
-            self.buffers.push(buffer)
+        // Bound retained pool buffers so bursts of transient windows do not pin
+        // multi-MB Metal instance buffers indefinitely after closing.
+        const MAX_POOLED_BUFFERS: usize = 4;
+        if buffer.size == self.buffer_size && self.buffers.len() < MAX_POOLED_BUFFERS {
+            self.buffers.push(buffer);
         }
     }
 }
