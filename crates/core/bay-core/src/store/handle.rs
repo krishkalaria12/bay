@@ -215,6 +215,11 @@ fn save_if_changed(state: &Mutex<State>, file: &Path) -> Result<(), StoreError> 
 }
 
 impl BrowserStore {
+    /// Whether a site has a saved icon, without cloning the full favicons table.
+    pub(crate) fn has_favicon(&self, host: &str) -> bool {
+        lock(&self.state).data.favicons.contains_key(host)
+    }
+
     pub(super) fn feed_space(&self) -> Option<String> {
         lock(&self.state)
             .context()

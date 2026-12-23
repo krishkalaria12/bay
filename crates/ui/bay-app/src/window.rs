@@ -1199,6 +1199,7 @@ impl Render for BrowserWindow {
                     r.child(self.command_bar.clone())
                 })
                 .children(crate::toast::toast_layer(self, &theme, cx))
+                .children(crate::cli::control_pill_layer(&theme, window, cx))
                 .children(crate::onboarding::overlay(&self.id, cx))
                 .children(crate::prompts::dialog_overlay(&self.id, cx))
                 .into_any_element();

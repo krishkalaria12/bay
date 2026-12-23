@@ -11,6 +11,7 @@
 #define BAY_CORE_NN_MAIN_DELEGATE_H_
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/functional/callback.h"
@@ -33,7 +34,7 @@ class NNMainDelegate : public ChromeMainDelegate {
 #endif
   void PreSandboxStartup() override;
 #if BUILDFLAG(IS_WIN)
-  void SandboxInitialized(InvokedIn invoked_in) override;
+  void SandboxInitialized(const std::string& process_type) override;
 #endif
   void CreateThreadPool(std::string_view name) override;
   content::ContentBrowserClient* CreateContentBrowserClient() override;

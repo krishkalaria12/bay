@@ -28,6 +28,10 @@ pub fn describe(cx: &App) -> Value {
     let (install, button, installing) = install_row(cx);
     json!({
         "server": server,
+        "nativeSocket": {
+            "running": s.socket.running(),
+            "path": s.socket.socket_path(),
+        },
         "control": control_description(cx),
         "agents": agents,
         "requests": requests,
