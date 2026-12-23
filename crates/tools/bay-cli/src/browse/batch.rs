@@ -85,7 +85,7 @@ pub async fn execute_batch(
                         .or(default_target),
                 )
                 .await?;
-            let pre = capture_pre_action(cdp, state, &tid).await;
+            let pre = capture_pre_action(cdp, state, &tid, data_dir).await;
             let mut had_error = false;
             for step in &steps[i..j] {
                 let scmd = step.get("cmd").and_then(Value::as_str).unwrap_or("");
@@ -119,7 +119,9 @@ pub async fn execute_batch(
                     }
                 }
             }
-            let report = build_change_report(cdp, state, &tid, &pre, &[], data_dir).await;
+            let starts_work = steps[i..j].iter().any(|step| step["cmd"] != "fill");
+            let report =
+                build_change_report(cdp, state, &tid, &pre, starts_work, &[], data_dir).await;
             if let Some(last) = results.last_mut()
                 && let Some(obj) = last.as_object_mut()
             {

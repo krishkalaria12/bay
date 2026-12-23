@@ -27,7 +27,7 @@ pub async fn confirmed_click(
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
     let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id).await)
+        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
     } else {
         None
     };
@@ -207,7 +207,8 @@ pub async fn confirmed_click(
         "y": y,
     });
     if let Some(pre_state) = pre {
-        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+        out["report"] =
+            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
     }
     Ok(out)
 }
@@ -225,7 +226,7 @@ pub async fn confirmed_fill(
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
     let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id).await)
+        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
     } else {
         None
     };
@@ -314,7 +315,8 @@ return {{ found: true, mode: 'insertText', secret: tag === 'input' && itype === 
         "targetId": target_id,
     });
     if let Some(pre_state) = pre {
-        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+        out["report"] =
+            build_change_report(cdp, state, target_id, &pre_state, false, &[], data_dir).await;
     }
     Ok(out)
 }
@@ -330,7 +332,7 @@ pub async fn confirmed_select(
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
     let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id).await)
+        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
     } else {
         None
     };
@@ -402,7 +404,8 @@ return {{ ok: false, error: 'option_not_found' }};
         "targetId": target_id,
     });
     if let Some(pre_state) = pre {
-        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+        out["report"] =
+            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
     }
     Ok(out)
 }
@@ -418,7 +421,7 @@ pub async fn confirmed_check(
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
     let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id).await)
+        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
     } else {
         None
     };
@@ -471,7 +474,8 @@ return {{ ok: true, checked: after }};
         "targetId": target_id,
     });
     if let Some(pre_state) = pre {
-        out["report"] = build_change_report(cdp, state, target_id, &pre_state, &[], data_dir).await;
+        out["report"] =
+            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
     }
     Ok(out)
 }

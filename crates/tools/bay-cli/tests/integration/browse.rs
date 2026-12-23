@@ -40,6 +40,7 @@ struct MockCdpState {
     closed_sessions: AtomicUsize,
     methods: Mutex<Vec<String>>,
     created_targets: Mutex<Vec<Value>>,
+    expressions: Mutex<Vec<String>>,
     key_ups: Mutex<Vec<String>>,
 }
 
@@ -54,6 +55,7 @@ impl MockCdpState {
             closed_sessions: AtomicUsize::new(0),
             methods: Mutex::new(Vec::new()),
             created_targets: Mutex::new(Vec::new()),
+            expressions: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
     }
@@ -175,6 +177,7 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 .get("expression")
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
+                            state.expressions.lock().await.push(expr.to_owned());
                             if expr.contains("visibilityState") {
                                 state.visibility_polls.fetch_add(1, Ordering::SeqCst);
                             }
@@ -538,6 +541,29 @@ async fn a_drag_moves_the_mouse_and_drops_with_the_page_s_data() {
     for methods in [&moves, &drops] {
         assert_eq!(methods.last().unwrap(), "Input.setInterceptDrags");
     }
+}
+
+#[tokio::test]
+async fn a_change_report_waits_for_the_page_and_has_a_baseline() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("changes", ws_url).await;
+
+    let clicked = daemon
+        .send("click", json!({ "selector": "text=Next", "changes": true }))
+        .await
+        .unwrap();
+
+    assert_eq!(clicked["report"]["changes"], json!(["(no changes)"]));
+    let evaluated = browser.expressions.lock().await;
+    let at = |part: &str| evaluated.iter().position(|e| e.contains(part)).unwrap();
+    let watch = at("new MutationObserver");
+    let settle = at("document.readyState === 'loading'");
+    let snapshots: Vec<usize> = (0..evaluated.len())
+        .filter(|&n| evaluated[n].contains("modalDetected: false"))
+        .collect();
+    assert_eq!(snapshots.len(), 2);
+    assert!(watch < snapshots[0] && snapshots[0] < settle && settle < snapshots[1]);
 }
 
 #[tokio::test]
