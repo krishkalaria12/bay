@@ -70,7 +70,7 @@ pub(super) fn panel(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
-                close(&e.window, cx);
+                e.close(cx);
                 cx.stop_propagation();
             }
         }))
@@ -110,7 +110,7 @@ fn header(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
                 "Close (Esc)",
                 theme,
             )
-            .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
+            .on_click(cx.listener(|e, _, _, cx| e.close(cx))),
         )
         .child(
             div()
