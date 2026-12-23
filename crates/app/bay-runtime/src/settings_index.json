@@ -168,6 +168,12 @@
     "words": "space name title sidebar"
   },
   {
+    "id": "appearance.hideWindowControls",
+    "pane": "appearance",
+    "title": "Hide the window controls bar",
+    "words": "title bar titlebar close minimize maximize buttons top edge to edge fullscreen page"
+  },
+  {
     "id": "appearance.addressBar",
     "pane": "appearance",
     "title": "Address Bar",

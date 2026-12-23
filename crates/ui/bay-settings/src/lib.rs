@@ -1385,6 +1385,8 @@ fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::Setting
                             | "passwords.icloudPasswords"
                             | "passwords.passwordManagerApps"
                     ))
+                && (bay_platform::capabilities::CURRENT.window_controls_bar
+                    || item.id != "appearance.hideWindowControls")
         })
         .collect()
 }

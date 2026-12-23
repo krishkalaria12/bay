@@ -243,6 +243,16 @@ pub(super) fn appearance(
             Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."),
             cx,
         ));
+        if bay_platform::capabilities::CURRENT.window_controls_bar {
+            sidebar_rows.push(setting_toggle(
+                &host,
+                theme,
+                "hideWindowControls",
+                "Hide the window controls bar",
+                Some("With the address bar in the sidebar, the page runs up to the window\u{2019}s top. Point at the top edge to show the window buttons."),
+                cx,
+            ));
+        }
         out.push(
             div()
                 .mt(px(14.))

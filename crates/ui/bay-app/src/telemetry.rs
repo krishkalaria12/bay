@@ -155,7 +155,7 @@ impl Telemetry {
         }
         let today = ids::day(now());
         if self.client.saved.settings_day.as_ref() != Some(&today) {
-            self.record("settings_snapshot",json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2]}));
+            self.record("settings_snapshot",json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2],"setting_window_controls_hidden":b.settings.flag("hideWindowControls")==Some(true)}));
             self.client.saved.settings_day = Some(today);
         }
     }

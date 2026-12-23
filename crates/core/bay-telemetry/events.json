@@ -105,7 +105,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Open search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Open search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -201,6 +201,7 @@
         "command_bar_new_tab_switches": "number",
         "favicon_stale_replies": "number",
         "window_caption_clicks": "number",
+        "window_controls_revealed": "number",
         "open_tabs_menu_tabs": "number",
         "open_tabs_menu_favicons": "number",
         "open_tabs_menu_selected": "number"
@@ -217,11 +218,12 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs.",
+      "line": "Daily counts of spaces, windows and tabs, and whether the window controls bar is hidden.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
-        "setting_tabs": "number"
+        "setting_tabs": "number",
+        "setting_window_controls_hidden": "boolean"
       }
     },
     "settings_section_opened": {

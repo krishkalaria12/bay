@@ -34,6 +34,8 @@ pub struct Capabilities {
     pub little_bay_global: bool,
     /// Whether closing the last window quits Bay. A Mac app stays in the Dock; Linux has nothing left to reopen it from.
     pub quits_with_last_window: bool,
+    /// Bay draws the window's buttons itself, in a bar above the page (caption.rs).
+    pub window_controls_bar: bool,
 }
 
 impl Capabilities {
@@ -54,6 +56,7 @@ impl Capabilities {
         accessibility_state: true,
         little_bay_global: true,
         quits_with_last_window: false,
+        window_controls_bar: false,
     };
 
     /// Windows and Linux on the Chromium host: what its services provide today.
@@ -73,6 +76,7 @@ impl Capabilities {
         accessibility_state: true,
         little_bay_global: false,
         quits_with_last_window: cfg!(target_os = "linux"),
+        window_controls_bar: true,
     };
     /// Commands whose native requirements exist under this capability set.
     pub fn allows_command(self, id: &str) -> bool {

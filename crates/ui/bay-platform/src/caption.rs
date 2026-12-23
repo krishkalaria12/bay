@@ -230,6 +230,9 @@ pub fn window_button_room(layout: &WindowButtonLayout, has_traffic_lights: bool)
 pub struct BrowserCaptionMetrics {
     /// Whether a dedicated top caption strip sits above the page card.
     pub caption_bar: bool,
+    /// Whether that strip is hidden by the setting: the page runs to the top edge, and the buttons float over it while
+    /// the pointer is up there.
+    pub floating: bool,
     /// Whether the sidebar starts below `height` so caption buttons on the same edge never collide
     /// with sidebar header controls (e.g., right-hand sidebar on Windows or left-hand buttons on Linux).
     pub sidebar_under_caption: bool,
@@ -249,11 +252,14 @@ pub fn browser_caption_metrics(
     sidebar_open: bool,
     sidebar_right: bool,
     address_in_sidebar: bool,
+    hide_bar: bool,
     small_bar_height: f32,
     toolbar_height: f32,
 ) -> BrowserCaptionMetrics {
-    let caption_bar =
+    let own_bar =
         !fullscreen_page && !small && !tab_layout_top && address_in_sidebar && !layout.is_empty();
+    let floating = own_bar && hide_bar;
+    let caption_bar = own_bar && !hide_bar;
     let sidebar_under_caption = caption_bar
         && sidebar_open
         && ((sidebar_right && !layout.right.is_empty())
@@ -262,7 +268,7 @@ pub fn browser_caption_metrics(
         (small_bar_height, small_bar_height / 2.)
     } else if tab_layout_top && sidebar_open {
         (layout::TOP_STRIP_HEIGHT, layout::TOP_STRIP_HEIGHT / 2.)
-    } else if caption_bar {
+    } else if own_bar {
         (layout::CAPTION_BAR_HEIGHT, layout::CAPTION_BAR_HEIGHT / 2.)
     } else {
         (
@@ -272,6 +278,7 @@ pub fn browser_caption_metrics(
     };
     BrowserCaptionMetrics {
         caption_bar,
+        floating,
         sidebar_under_caption,
         height,
         glyph_center,
@@ -572,6 +579,7 @@ mod tests {
             true,
             false,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
@@ -591,6 +599,7 @@ mod tests {
             true,
             true,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
@@ -609,6 +618,7 @@ mod tests {
             false,
             false,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
@@ -627,12 +637,41 @@ mod tests {
             true,
             false,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
         assert!(m.caption_bar);
         assert!(m.sidebar_under_caption);
         assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+    }
+
+    #[test]
+    fn hiding_the_bar_floats_its_buttons_and_leaves_other_layouts_alone() {
+        let metrics = |layout: &WindowButtonLayout, top, address_in_sidebar| {
+            browser_caption_metrics(
+                layout,
+                false,
+                false,
+                top,
+                true,
+                false,
+                address_in_sidebar,
+                true,
+                40.,
+                layout::TOOLBAR_HEIGHT,
+            )
+        };
+        for buttons in [windows_layout(), linux_left_layout()] {
+            let m = metrics(&buttons, false, true);
+            assert!(m.floating && !m.caption_bar);
+            assert!(!m.sidebar_under_caption, "the sidebar gets its corner back");
+            assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+        }
+        // Tabs on top and the toolbar hold the buttons in a bar that stays.
+        assert!(!metrics(&windows_layout(), true, false).floating);
+        assert!(!metrics(&windows_layout(), false, false).floating);
+        assert!(!metrics(&WindowButtonLayout::default(), false, true).floating);
     }
 
     #[test]
@@ -645,6 +684,7 @@ mod tests {
             true,
             false,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
@@ -657,6 +697,7 @@ mod tests {
             false,
             true,
             true,
+            false,
             false,
             false,
             40.,
@@ -673,6 +714,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );
@@ -687,6 +729,7 @@ mod tests {
             true,
             false,
             true,
+            false,
             40.,
             layout::TOOLBAR_HEIGHT,
         );

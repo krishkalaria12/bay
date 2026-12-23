@@ -85,7 +85,8 @@ impl CardLayout {
                 toolbar: false,
                 sidebar_button: None,
                 sidebar_button_end: false,
-                caption_room,
+                // The window buttons have their own bar above the card here, or float over it.
+                caption_room: 0.,
                 back: 21.,
                 forward: 21.,
                 reload: 21.,
