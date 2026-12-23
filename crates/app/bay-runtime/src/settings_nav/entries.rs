@@ -204,6 +204,7 @@ settings! {
     // apps
     Boosts = "apps.boosts", "Boosts", "boost zap custom css site style javascript arc";
     CliControl = "apps.cliControl", "Let the bay command control Bay", "cli terminal automation agents scripts userscripts";
+    ShowControlPill = "apps.showControlPill", "Show when something controls Bay", "cli automation agents pill driving indicator";
     InstallCli = "apps.installCli", "Install the bay command", "cli terminal command path";
 
     // extensions

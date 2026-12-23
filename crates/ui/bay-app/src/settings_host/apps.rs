@@ -75,6 +75,16 @@ pub(super) fn automation(
                     Some(&control),
                     cx,
                 ),
+                setting_toggle(
+                    &view.host,
+                    roles,
+                    "showControlPill",
+                    Setting::ShowControlPill,
+                    Some(
+                        "A pill at the bottom of the window names what’s in control and can stop it.",
+                    ),
+                    cx,
+                ),
                 row(
                     roles,
                     Setting::InstallCli,
