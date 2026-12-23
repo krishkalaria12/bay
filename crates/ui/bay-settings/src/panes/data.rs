@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bay_runtime::settings_panes::{autofill, extensions, passwords, privacy};
 use bay_theme::Theme;
 use bay_widgets::text_input::TextInput;
-use gpui::{AnyElement, Context, Entity, Image};
+use gpui::{AnyElement, Context, Entity, Image, Task};
 use serde_json::{Value, json};
 
 use crate::SettingsWindow;
@@ -79,14 +79,19 @@ pub struct PaneData {
     pub origins: Slot<Vec<String>>,
     pub apps: Slot<Vec<privacy::AppAllowance>>,
     pub zoom: Slot<Vec<(String, String)>>,
-    pub logins: Slot<(Vec<passwords::Login>, Vec<String>)>,
+    /// A profile's logins and never-saved sites; None when the engine couldn't read them.
+    pub logins: Slot<Option<(Vec<passwords::Login>, Vec<String>)>>,
     pub password_autofill: Slot<Option<passwords::Manager>>,
     /// Until when each profile's passwords are unlocked.
     pub unlocked_until: HashMap<String, f64>,
+    /// Locks them again when that ends.
+    pub lock_timer: Option<Task<()>>,
+    pub never_saved_problem: Option<&'static str>,
     pub password_search: Option<Entity<TextInput>>,
     pub preference_status: Option<&'static str>,
     pub transferring: bool,
     pub import_status: String,
+    pub importing: bool,
     pub export_status: String,
     pub addresses: Slot<Vec<autofill::Address>>,
     pub cards: Slot<Vec<autofill::Card>>,

@@ -1361,6 +1361,7 @@ dependencies = [
  "gpui",
  "image",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
