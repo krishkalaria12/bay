@@ -211,7 +211,8 @@ impl Element for TextElement {
         });
         let selected = &input.selected_range;
         let mut selections = Vec::new();
-        if !selected.is_empty() {
+        // A field nobody is typing in shows neither its selection nor its caret.
+        if !selected.is_empty() && input.focus_handle.is_focused(window) {
             for (row, line) in lines.iter().enumerate() {
                 let r = &line.range;
                 let from = selected.start.max(r.start);
