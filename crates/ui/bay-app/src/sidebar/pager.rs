@@ -83,7 +83,7 @@ fn neighbour_rows(
         inner_width(width) as f64,
         false,
     );
-    let ctx = RowContext::new(view, theme, width, cx).in_space(space, cx);
+    let ctx = RowContext::new(view, theme, &layout, cx).in_space(space, cx);
     let rows = &layout.rows;
     let height = f64::from(f32::from(window.viewport_size().height));
     rows.iter()

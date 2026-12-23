@@ -67,10 +67,32 @@ fn category(command: &Command) -> (&'static str, Option<&str>) {
             "mcp",
             match &args.command {
                 McpCommand::Serve { data_dir, .. } => data_dir.as_deref(),
-                McpCommand::Install { .. } => None,
+                McpCommand::Install { .. }
+                | McpCommand::Uninstall { .. }
+                | McpCommand::Status { .. } => None,
             },
         ),
         Command::On(args) => ("on", args.data_dir.as_deref()),
+        Command::Call(args) => ("call", args.data_dir.as_deref()),
+        Command::Methods(args) => ("methods", args.data_dir.as_deref()),
+        Command::Tabs(args) => ("tabs", args.data_dir.as_deref()),
+        Command::Groups(args) => ("groups", args.data_dir.as_deref()),
+        Command::Spaces(args) => ("spaces", args.data_dir.as_deref()),
+        Command::Windows(args) => ("windows", args.data_dir.as_deref()),
+        Command::Apply(args) => ("apply", args.data_dir.as_deref()),
+        Command::Commands(args) => ("commands", args.data_dir.as_deref()),
+        Command::Run(args) => ("run", args.data_dir.as_deref()),
+        Command::History(args) => ("history", args.data_dir.as_deref()),
+        Command::Bookmarks(args) => ("bookmarks", args.data_dir.as_deref()),
+        Command::Downloads(args) => ("downloads", args.data_dir.as_deref()),
+        Command::Config(args) => ("config", args.data_dir.as_deref()),
+        Command::Theme(args) => ("theme", args.data_dir.as_deref()),
+        Command::Browse(args) => ("browse", args.data_dir.as_deref()),
+        Command::Repl(args) => ("repl", args.data_dir.as_deref()),
+        Command::Notes(args) => ("notes", args.data_dir.as_deref()),
+        Command::Events(args) => ("events", args.data_dir.as_deref()),
+        Command::Hooks(args) => ("hooks", args.data_dir.as_deref()),
+        Command::Computer(args) => ("computer", args.data_dir.as_deref()),
     }
 }
 
