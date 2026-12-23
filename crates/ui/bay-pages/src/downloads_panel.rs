@@ -24,6 +24,7 @@ mod menu;
 use super::downloads::file_icon_element;
 use super::page_theme;
 use crate::Host;
+use crate::file_presence::download_there;
 use bay_host::HostExt;
 
 const FIELD: f32 = 58.;
@@ -632,8 +633,7 @@ impl Render for DownloadsPanel {
         let any = !self.host.store(cx).downloads_in(&self.window_id).is_empty();
         let selected = self.selected.min(rows.len().saturating_sub(1));
         let current = rows.get(selected);
-        let exists =
-            current.is_some_and(|d| !is_finished(d) || file_action(FileAction::Exists, &d.path));
+        let exists = current.is_some_and(|d| download_there(d, cx));
         let primary = primary_of(current, exists);
         let filter = FILTERS
             .iter()
@@ -714,7 +714,7 @@ impl Render for DownloadsPanel {
         } else {
             let list = rows.iter().enumerate().map(|(index, d)| {
                 let id = d.id.clone();
-                panel_row(&theme, d, index == selected)
+                panel_row(&theme, d, index == selected, cx)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered && this.selected != index {
                             this.selected = index;
@@ -894,9 +894,13 @@ impl Render for DownloadsPanel {
     }
 }
 
-fn panel_row(theme: &bay_theme::Theme, d: &Download, selected: bool) -> gpui::Stateful<gpui::Div> {
-    let finished = is_finished(d);
-    let file_there = !finished || file_action(FileAction::Exists, &d.path);
+fn panel_row(
+    theme: &bay_theme::Theme,
+    d: &Download,
+    selected: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let file_there = download_there(d, cx);
     let running = d.state == "downloading";
     let name = if d.filename.is_empty() {
         "Preparing…".to_owned()

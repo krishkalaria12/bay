@@ -1,7 +1,6 @@
 //! A Library section's contents, shared by its page and its sidebar (LibraryPage.tsx LibrarySectionBody, Downloads
 //! aside). Compact, for the sidebar: tighter margins and smaller cards.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use bay_runtime::history_page::host_label;
@@ -334,7 +333,7 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
     let cards = shown
         .iter()
         .map(|m| {
-            let available = Path::new(&m.path).exists();
+            let available = super::images::file_there(&m.path, cx);
             let menu: Action = {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), m.id.clone());
                 Rc::new(move |cx| super::media_menu(&host, &w, &id, cx))
@@ -440,7 +439,7 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                     let item = &e.items[p.index];
                     let [x, y, w, h] = p.frame.map(|v| v as f32);
                     let inner = match (item.kind.as_str(), &item.path) {
-                        ("image", Some(path)) if Path::new(path).exists() => {
+                        ("image", Some(path)) if super::images::file_there(path, cx) => {
                             match super::images::get(path, cx) {
                                 Some(image) => img(image)
                                     .size_full()

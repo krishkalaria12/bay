@@ -4,8 +4,6 @@
 
 use std::rc::Rc;
 
-use bay_platform::files::FileAction;
-use bay_platform::files::file_action;
 use bay_runtime::downloads::{download_status, is_finished, matching};
 use bay_runtime::history_page::host_label;
 use bay_runtime::library::lists::{
@@ -27,6 +25,7 @@ use super::sections::{Action, Body, body, empty, favicon, icon_button, track_wid
 use super::{LibraryState, start, state};
 use crate::Host;
 use bay_host::HostExt;
+use bay_pages::file_presence::download_there;
 use bay_pages::page_theme;
 
 const ADDRESS_LIGHTS_Y: f32 = 26.75;
@@ -548,7 +547,7 @@ fn downloads(
         .iter()
         .map(|d| {
             let finished = is_finished(d);
-            let exists = !finished || file_action(FileAction::Exists, &d.path);
+            let exists = download_there(d, cx);
             let done = finished && exists;
             let domain = host_label(
                 [

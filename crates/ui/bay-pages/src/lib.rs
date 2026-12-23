@@ -6,6 +6,7 @@ mod bookmarks;
 pub mod clear_data;
 pub mod downloads;
 pub mod downloads_panel;
+pub mod file_presence;
 mod history;
 pub mod tidy_name;
 

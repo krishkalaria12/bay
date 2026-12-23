@@ -2,7 +2,6 @@
 //! button, once the pointer has rested on it. It stays while the pointer is on it.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::time::Duration;
 
 use bay_runtime::library::lists::{media_shown, public_window};
@@ -140,8 +139,9 @@ fn file_row(
     icon: AnyElement,
     window_id: &str,
     theme: &Theme,
+    cx: &App,
 ) -> Stateful<Div> {
-    let exists = Path::new(path).exists();
+    let exists = bay_pages::file_presence::file_there(path, cx);
     let hover = color(&theme.row_hover);
     let (path, w) = (path.to_owned(), window_id.to_owned());
     div()
@@ -206,7 +206,7 @@ fn thumbnail(path: &str, theme: &Theme, cx: &mut App) -> AnyElement {
             .color(tertiary)
             .into_any_element()
     };
-    if !Path::new(path).exists() {
+    if !super::images::file_there(path, cx) {
         return photo();
     }
     let Some(image) = super::images::get(path, cx) else {
@@ -282,6 +282,7 @@ pub fn preview(host: &Host, window_id: &str, theme: &Theme, cx: &mut App) -> Opt
                 thumbnail(path, theme, cx),
                 window_id,
                 theme,
+                cx,
             )
         }))
         .when(!downloads.is_empty(), |d| {
@@ -302,6 +303,7 @@ pub fn preview(host: &Host, window_id: &str, theme: &Theme, cx: &mut App) -> Opt
                 bay_pages::downloads::file_icon_element(&d.path, 30., theme),
                 window_id,
                 theme,
+                cx,
             )
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 cx.stop_propagation();

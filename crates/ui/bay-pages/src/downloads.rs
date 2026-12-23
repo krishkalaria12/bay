@@ -25,6 +25,7 @@ use gpui::{
 
 use super::{empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::Host;
+use crate::file_presence::download_there;
 use bay_host::HostExt;
 use bay_widgets::controls::button;
 
@@ -306,7 +307,7 @@ fn download_card(ctx: &Rc<(Host, String, Rc<Theme>)>, d: &Download, cx: &App) ->
     let form = form_colors(theme.dark);
     let running = d.state == "downloading";
     let finished = is_finished(d);
-    let file_there = !finished || file_action(FileAction::Exists, &d.path);
+    let file_there = download_there(d, cx);
     let done = finished && file_there;
     let paused = d.paused == Some(true);
     let group: SharedString = "download-card".into();

@@ -5,17 +5,38 @@ use std::sync::Arc;
 
 use gpui::{App, Global, RenderImage};
 
+enum Thumbnail {
+    Loading,
+    Failed,
+    Ready(Arc<RenderImage>),
+}
+
 #[derive(Default)]
-struct Images(HashMap<String, Option<Arc<RenderImage>>>);
+struct Images(HashMap<String, Thumbnail>);
 impl Global for Images {}
+
+/// Whether the image's file is there. A failed thumbnail of a missing one is let go, to load once the file is back.
+pub fn file_there(path: &str, cx: &mut App) -> bool {
+    let there = bay_pages::file_presence::file_there(path, cx);
+    if !there {
+        let images = &mut cx.default_global::<Images>().0;
+        if matches!(images.get(path), Some(Thumbnail::Failed)) {
+            images.remove(path);
+        }
+    }
+    there
+}
 
 pub fn get(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     if let Some(image) = cx.default_global::<Images>().0.get(path) {
-        return image.clone();
+        return match image {
+            Thumbnail::Ready(image) => Some(image.clone()),
+            Thumbnail::Loading | Thumbnail::Failed => None,
+        };
     }
     cx.default_global::<Images>()
         .0
-        .insert(path.to_owned(), None);
+        .insert(path.to_owned(), Thumbnail::Loading);
     let path = path.to_owned();
     let input = path.clone();
     let task = cx.background_executor().spawn(async move {
@@ -33,7 +54,7 @@ pub fn get(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
         Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
     });
     cx.spawn(async move |cx| {
-        let image = task.await;
+        let image = task.await.map_or(Thumbnail::Failed, Thumbnail::Ready);
         cx.update(|cx| {
             cx.default_global::<Images>().0.insert(path, image);
             cx.refresh_windows();
