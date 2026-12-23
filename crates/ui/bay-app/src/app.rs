@@ -2130,6 +2130,12 @@ impl Shell {
                     }
                     _ => {}
                 }
+                if let PageEvent::TabOut { backwards } = event
+                    && let Some(live) = self.live.get(&tab_id)
+                {
+                    let native = live.native.clone();
+                    return cx.defer(move |cx| native.tab_out(backwards, cx));
+                }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                     && !crate::capture::escape(self, &tab_id, cx)

@@ -1027,3 +1027,11 @@ fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
     assert!(b.split_of(&other).is_none());
     assert_eq!(b.windows.len(), windows + 1);
 }
+
+#[test]
+fn a_tab_out_of_the_page_says_which_way() {
+    for backwards in [false, true] {
+        let event = event("tabOut", json!({ "backwards": backwards }));
+        assert!(matches!(event, PageEvent::TabOut { backwards: to } if to == backwards));
+    }
+}

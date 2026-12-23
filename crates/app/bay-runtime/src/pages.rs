@@ -714,11 +714,12 @@ impl Pages {
                     },
                 );
             }
-            // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
-            // commands).
+            // The app's own keys pressed in the page (Esc), a Tab out of it and its swipes: the app runs them (crate
+            // users, bay-app's commands).
             PageEvent::FullscreenPip { .. }
             | PageEvent::FullscreenReturn { .. }
             | PageEvent::Command { .. }
+            | PageEvent::TabOut { .. }
             | PageEvent::Swipe { .. }
             | PageEvent::Other => {
                 return Change::Nothing;
@@ -1005,6 +1006,10 @@ pub enum PageEvent {
     Crashed,
     /// A click into the page.
     Focus,
+    /// Tab went past the page's last control, or Shift-Tab past its first: the window's own come next.
+    TabOut {
+        backwards: bool,
+    },
     /// The page asked to be shown (its picture in picture's "back to tab").
     ActivateRequest,
     PeekLink {
@@ -1119,6 +1124,9 @@ impl PageEvent {
                 text: text("text"),
             },
             "focus" => Self::Focus,
+            "tabOut" => Self::TabOut {
+                backwards: flag("backwards"),
+            },
             "activateRequest" => Self::ActivateRequest,
             "peekLink" => Self::PeekLink {
                 explicit: flag("explicit"),

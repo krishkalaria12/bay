@@ -55,6 +55,8 @@ typedef struct BayHostedHooks {
   void (*key_down)(void *window, void *event, BayVoidSuper call_super, void *thunk);
   bool (*make_first_responder)(void *window, void *responder, BayBoolSuper call_super, void *thunk);
   bool (*perform_key_equivalent)(void *window, void *event, BayBoolSuper call_super, void *thunk);
+  // Tab left the page that has the keyboard (Shift-Tab: `backwards`). True when the window took the keyboard.
+  bool (*tab_out)(void *window, bool backwards);
 } BayHostedHooks;
 
 // Installs the hooks on `ns_window`'s class (once per class) and routes this window through them.
