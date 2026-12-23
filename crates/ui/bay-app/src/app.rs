@@ -257,6 +257,7 @@ pub(crate) fn launch() {
     }
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
+        cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
         crate::platform::caption::set_button_observer(|_| {
             crate::diagnostics::hit("window_caption_clicks");
