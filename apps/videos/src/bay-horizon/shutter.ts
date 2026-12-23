@@ -2,15 +2,14 @@ import { H, W } from "./pen";
 
 // Motion blur: a frame is exposed over half its duration, as the average of several passes.
 
-/** Held stills need one pass. */
+/** Held stills and film from a camera need one pass. */
 const STILL = [
+  [0, 9.3],
   [18.2, 18.95],
   [52, 99],
 ] as const;
 /** The quickest moves need the most, or their passes show as copies. */
 const FAST = [
-  [0.7, 2.2],
-  [5.2, 8.2],
   [9.4, 10.7],
   [11.5, 12.9],
   [13, 13.6],

@@ -36,7 +36,7 @@ import { current, lerp, smooth, spring, swing, unit } from "./time";
 // comes back for the tour, and what starts in one part ends in the next.
 export const END = 54;
 
-export type Artwork = { photo: (file: string) => string; tile: Path2D; apps: ImageBitmap[] };
+export type Artwork = { tile: Path2D; apps: ImageBitmap[] };
 
 /** The whole window, under a headline. */
 const WHOLE = fit(720, 450, 1.12, 1280, 862);
@@ -121,36 +121,38 @@ const opened = (t: number) => cameraAt([[PRESS, LAUNCH, WHOLE]], WHOLE, t);
 /** The site's published medians: apps/web/src/benchmarks.ts. */
 const RESULTS = [
   { name: "Dia", ms: 779, mb: 465 },
+  { name: "Ardia", ms: 587, mb: 261 },
   { name: "Chrome", ms: 518, mb: 243 },
   { name: "Bay", ms: 422, mb: 189 },
 ];
 const GO = 15.75;
 const WEIGH = 17.25;
 const FLOOD = 18.95;
-const LANE = { x: 640, y: 560, step: 218, h: 150, long: 1420 };
+const LANE = { x: 640, y: 474, step: 186, h: 132, long: 1420 };
+const LAST = RESULTS.length - 1;
 
 function race() {
   for (const [j, { name, ms, mb }] of RESULTS.entries()) {
-    const bay = j === 2;
+    const bay = j === LAST;
     const y = LANE.y + j * LANE.step;
     // Every bar grows at the same pace, a second a second, and stops when its page is painted.
     const length = (t: number) =>
       LANE.h + (LANE.long - LANE.h) * lerp(Math.min(Math.max(0, t - GO), ms / 1000) / 0.779, mb / 465, spring(t - WEIGH - j * 0.06, 0.6, 0.7));
     const color = bay ? orange : ink;
-    const come = bay ? 1 : spring(T - 15.12 - j * 0.07, 0.5, 0.6);
+    const come = bay ? 1 : spring(T - 15.1 - j * 0.05, 0.5, 0.6);
     if (bay && T < FOLD + 0.62) folded("tour", 0.6, opened(FOLD), swing((T - FOLD) / 0.62), { x: LANE.x, y: y - LANE.h / 2, w: LANE.h, h: LANE.h }, orange);
     else {
       const land = bay ? 5 * pressed(T - GO - LAUNCH) : 0;
       const h = LANE.h * come + 2 * land;
       box(LANE.x + (LANE.h - LANE.h * come) / 2, y - h / 2, length(T) * come, h, 99, mix(paper, color, bay ? 1 : 0.13));
     }
-    text(name, LANE.x - 56, y + 30, 84, { color, anchor: 1, a: smooth((T - 15.3 - j * 0.05) / 0.25) * (bay ? 1 : 0.62) });
+    text(name, LANE.x - 56, y + 28, 80, { color, anchor: 1, a: smooth((T - 15.3 - j * 0.05) / 0.25) * (bay ? 1 : 0.62) });
     // Counts latch to the frame, so digits never ghost.
     const value =
       TF < WEIGH + 0.08
         ? `${Math.round(Math.min(Math.max(0, TF - GO) * 1000, ms))} ms`
         : `${Math.round(lerp(mb * 0.6, mb, smooth((TF - WEIGH - 0.08) / 0.5)))} MB`;
-    text(value, LANE.x + length(TF) + 36, y + 24, 66, { color, a: smooth((T - GO) / 0.12) * (bay ? 1 : 0.62) });
+    text(value, LANE.x + length(TF) + 36, y + 23, 64, { color, a: smooth((T - GO) / 0.12) * (bay ? 1 : 0.62) });
   }
   headline("Quick to open.", 1280, 292, 190, 15.2, WEIGH - 0.1);
   headline("Light to keep.", 1280, 292, 190, WEIGH, 99);
@@ -168,9 +170,9 @@ function race() {
   // Bay's bar becomes the next backdrop.
   const flood = swing((T - FLOOD) / 0.55);
   if (flood > 0) {
-    const [y, w] = [LANE.y + 2 * LANE.step, LANE.h + ((LANE.long - LANE.h) * 189) / 465];
-    const [left, top, right, bottom] = [lerp(LANE.x, -90, flood), lerp(y - 75, -90, flood), lerp(LANE.x + w, 2650, flood), lerp(y + 75, 1530, flood)];
-    box(left, top, right - left, bottom - top, 75, orange);
+    const [y, w, half] = [LANE.y + LAST * LANE.step, LANE.h + ((LANE.long - LANE.h) * RESULTS[LAST]!.mb) / 465, LANE.h / 2];
+    const [left, top, right, bottom] = [lerp(LANE.x, -90, flood), lerp(y - half, -90, flood), lerp(LANE.x + w, 2650, flood), lerp(y + half, 1530, flood)];
+    box(left, top, right - left, bottom - top, half, orange);
   }
 }
 
@@ -420,7 +422,7 @@ function end() {
 
 /** Everything in the picture, from the back to the front, and from when to when it is there. */
 const PARTS: readonly (readonly [from: number, to: number, draw: (art: Artwork) => void])[] = [
-  [0, 12.3, (art) => opening(art.photo)],
+  [0, 12.3, opening],
   [12.3, END, () => sky(page())],
   [11.5, 15.2, dock],
   [FOLD, 19.55, race],

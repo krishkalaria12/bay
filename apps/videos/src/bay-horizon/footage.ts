@@ -6,8 +6,8 @@ import { H, W, black, blurred, c, circle, fill, rgba, rounded, scoped, shadow, s
 import { lerp, unit } from "./time";
 
 // Recordings of Bay at 2880 × 1800 and 60 fps, made by scripts/bay-horizon/prepare.mjs.
-// The sunset is stock footage at 1920 × 1080.
-const TAKES = ["sunset", "tour", "consent", "agent"] as const;
+// The opening is by scripts/bay-horizon/rounds.py.
+const TAKES = ["rounds", "tour", "consent", "agent"] as const;
 export type Take = (typeof TAKES)[number];
 
 /** How long after a take's pointer log its pictures run, from what each click changes. */
@@ -107,30 +107,6 @@ export function plateAt(take: Take, seconds: number) {
   const plate = clip.plate(n);
   if (!plate) missing.set(`${take} ${n}`, () => clip.load(n));
   return plate;
-}
-
-// MARK: Photos
-
-/** Photos kept by a page, up to 67 MB each. More than one picture ever shows, or it would never have them all. */
-const HELD = 6;
-const photos = new Map<string, ImageBitmap>();
-
-/** One of the opening's photos, or nothing until it has loaded. */
-export function photo(name: string, url: (name: string) => string) {
-  const found = photos.get(name);
-  if (!found)
-    missing.set(name, async () => {
-      if (photos.has(name)) return;
-      const response = await fetch(url(name));
-      if (!response.ok) throw new Error(`Cannot load ${name}: ${response.status}`);
-      if (photos.size >= HELD) {
-        const [[oldest, bitmap]] = photos as unknown as [[string, ImageBitmap]];
-        photos.delete(oldest);
-        bitmap.close();
-      }
-      photos.set(name, await createImageBitmap(await response.blob()));
-    });
-  return found;
 }
 
 // MARK: Window

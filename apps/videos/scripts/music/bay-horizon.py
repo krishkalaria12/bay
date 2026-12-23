@@ -7,7 +7,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 import numpy as np
-from scipy.signal import butter, fftconvolve, sosfilt
+from scipy.signal import butter, fftconvolve, sosfilt, sosfiltfilt
 
 SR, END = 48000, 54.0
 N = int(SR * END)
@@ -170,87 +170,175 @@ def struck(ch, t, d, cut=1700, g=1.0):
     pad.add(chord(ch[1:], d, cut, 0.02, 0.35), t, 0.95 * g)
     bass.add(sub(ch[0] - (12 if ch[0] >= 47 else 0), min(d, 1.4)), t, 0.62 * g)
 
-# MARK: 0–4.4  The sun, and the moon in front of it
+# MARK: Orchestra, for the opening
 
-def sweep(d, f0, f1, notes, g=1.0):
-    """A chord whose filter opens from `f0` to `f1`."""
+scene, hall = Bus(), Bus()          # dry, and what the hall hears of it
+
+def play(y, t, g=1.0, pan=0.0, room=0.5):
+    scene.add(y, t, g, pan)
+    hall.add(y, t, g * room, pan)
+
+def section(note, n, voices=6, spread=0.11, seed=0):
+    """Players on one note, none quite in tune, across the stage."""
+    r = np.random.default_rng(900 + note * 7 + seed)
+    t = np.arange(n) / SR
+    out = np.zeros((n, 2))
+    for v in range(voices):
+        drift = r.normal(0, spread) + 0.05 * np.sin(2 * np.pi * (r.uniform(4.6, 5.8) * t + r.random()))
+        phase = np.cumsum(hz(note + drift)) / SR + r.random()
+        y = 2 * (phase % 1) - 1
+        p = (v / (voices - 1) * 2 - 1) * 0.8
+        out += np.stack([y * (1 - p), y * (1 + p)], 1) / 2
+    return out / np.sqrt(voices)
+
+def both(f, x, *a):
+    return np.stack([f(x[:, k], *a) for k in (0, 1)], 1)
+
+@lru_cache(None)
+def spiccato(note, bright, seed):
+    """A bow bouncing off low strings."""
+    n = int(SR * 0.34)
+    t = np.arange(n) / SR
+    y = both(lp, section(note, n, 5, 0.07, seed), 500 + 2600 * bright)
+    bow = bp(np.random.default_rng(seed).normal(0, 1, n), 1200, 4200) * np.exp(-t / 0.012)
+    return (y * 0.5 + 0.22 * bright * bow[:, None]) * (np.minimum(1, t / 0.006) * np.exp(-t / (0.055 + 0.03 * bright)))[:, None]
+
+def strings(notes, d, lo, hi, attack=0.4, release=0.8, seed=0):
+    """A held chord that opens from `lo` to `hi` Hz as it swells."""
+    n = int(SR * (d + release))
+    k = np.clip(np.arange(n) / SR / d, 0, 1)[:, None]
+    raw = sum(section(m, n, 6, 0.09, seed) for m in notes) / len(notes) ** 0.6
+    y = both(lp, raw, lo) * (1 - k) + both(lp, raw, hi) * k
+    return y * env(n, attack, 99, 1, r=release)[:, None] * 0.5
+
+def brass(notes, d, g=1.0, seed=0):
+    """Low horns and trombones, pushed until they rasp."""
+    n = int(SR * (d + 0.7))
+    t = np.arange(n) / SR
+    raw = sum(section(m, n, 5, 0.06, 50 + seed) for m in notes) / len(notes) ** 0.5
+    swell = np.minimum(1, t / 0.05) * np.exp(-np.maximum(0, t - 0.12) / (0.55 * d)) * np.clip((d + 0.7 - t) / 0.6, 0, 1)
+    dark, bright = both(lp, raw, 260), both(lp, raw, 1900)
+    y = np.tanh(2.2 * (dark + bright * (swell[:, None] ** 2.2)))
+    return both(lp, y, 3200) * swell[:, None] * 0.55 * g
+
+def drum(size=1.0, seed=0):
+    """A skin a metre and a half across: the lower `size`, the bigger."""
+    n = int(SR * 1.5)
+    t = np.arange(n) / SR
+    f = (44 + 58 * np.exp(-t / 0.03)) / size**0.5
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / (0.24 * size))
+    skin = bp(np.random.default_rng(1200 + seed).normal(0, 1, n), 110, 620) * np.exp(-t / 0.045)
+    stick = bp(np.random.default_rng(1300 + seed).normal(0, 1, n), 1400, 5200) * np.exp(-t / 0.006)
+    return np.tanh(1.5 * body + 0.9 * skin + 0.18 * stick) * 0.8
+
+def impact(t, g=1.0, seed=0):
+    """The floor goes: a drum, and a sub that falls away under it."""
+    n = int(SR * 2.6)
+    x = np.arange(n) / SR
+    fall = np.sin(2 * np.pi * np.cumsum(27 + 30 * np.exp(-x / 0.35)) / SR) * np.exp(-x / 0.75) * np.minimum(1, x / 0.004)
+    scene.add(np.tanh(1.3 * fall) * 0.85, t, g)
+    play(drum(1.5, seed), t, 0.9 * g, 0, 0.6)
+    air = both(lp, np.random.default_rng(1400 + seed).normal(0, 1, (n, 2)), 900) * np.exp(-x / 0.16)[:, None]
+    play(air, t, 0.35 * g, 0, 1.0)
+
+def metal(t, note, g, d=2.4, pan=0.0):
+    """Something struck a long way off."""
     n = int(SR * d)
-    k = np.linspace(0, 1, n)[:, None]
-    raw = np.stack([sum(saw(hz(m + x), n, 0.31 * i) for i, m in enumerate(notes)) for x in (-0.06, 0.06)], 1)
-    dark, bright = (np.stack([lp(raw[:, j], f) for j in (0, 1)], 1) for f in (f0, f1))
-    return (dark * (1 - k**2) + bright * k**2) * g / len(notes)
+    x = np.arange(n) / SR
+    y = sum(a * np.sin(2 * np.pi * hz(note) * k * x + k) * np.exp(-x / (d * q)) for k, a, q in ((1, 1, 0.3), (1.483, 0.6, 0.22), (2.756, 0.4, 0.12), (4.07, 0.25, 0.07)))
+    play(y * np.minimum(1, x / 0.003), t, 0.05 * g, pan, 3.5)
 
-n = int(SR * 2.1)
-roar = np.stack([bp(np.random.default_rng(40 + k).normal(0, 1, n), 60, 420) for k in (0, 1)], 1)
-k = np.linspace(0, 1, n)[:, None]
-foley.add(roar * (0.6 + 0.4 * k) * np.clip((1 - k) / 0.04, 0, 1) * 0.5, 0, 0.9)
-pad.add(sweep(2.0, 300, 2600, (38, 45, 50, 57)) * np.minimum(1, np.arange(SR * 2) / SR / 0.05)[:, None], 0, 0.6)
-boom(0, 0.75)
-foley.add(whoosh(1.35, 200, 5200, 0.93, 1), 0.72, 1.1)
-# Totality: everything stops but the corona.
-boom(2.0, 1.0)
-drums.add(kick(True), 2.0, 0.7)
-pad.add(chord((50, 57, 62, 66, 69), 2.3, 620, 0.02, 0.5), 2.0, 0.6)
-bass.add(sub(38, 1.4), 2.0, 0.4)
-for j, m in enumerate((81, 88, 93)):
-    bells.add(bell(m, 2.6), 2.05 + 0.11 * j, 0.34 - 0.07 * j, (-0.5, 0.1, 0.5)[j])
-for t in (2.5, 2.75, 3.0, 3.25):
-    foley.add(tick(int(t * 8), 3300), t, 0.3, 0.3)
-foley.add(whoosh(0.5, 900, 9000, 0.95, 2), 3.02, 0.5)
-# The diamond ring.
-for j, m in enumerate((74, 81, 86, 90, 93, 98)):
-    bells.add(bell(m, 2.8), 3.5 + 0.018 * j, 0.36, -0.6 + 0.24 * j)
-pad.add(chord((43, 55, 62, 66, 69, 74), 1.0, 2200, 0.01, 0.5), 3.5, 0.95)
-boom(3.5, 0.6)
+def backwards(d, notes, g=1.0, seed=0):
+    """A chord and its cymbal, played from the end."""
+    n = int(SR * d)
+    x = np.linspace(0, 1, n)
+    y = both(lp, sum(section(m, n, 5, 0.1, 80 + seed) for m in notes) / len(notes) ** 0.5, 2600) * 0.4
+    air = both(hp, np.random.default_rng(1500 + seed).normal(0, 1, (n, 2)), 2800) * 0.22
+    return (y + air) * (x**3.2)[:, None] * g
 
-# MARK: 4.4–7.25  Out of the eye: a hit as each picture comes whole, closer and closer together
+# MARK: 0.5–8  A new circle at every cut (the video starts at 0.5)
 
-PULLED = (4.5, 5.0, 5.5, 5.875, 6.125, 6.375, 6.625, 6.875, 7.0, 7.125)
-CLIMB = (62, 66, 69, 74, 76, 78, 81, 85, 88, 90)
-pad.add(sweep(2.85, 340, 5200, (33, 45, 52, 57, 61, 64)) * np.linspace(0.35, 1, int(SR * 2.85))[:, None] ** 1.4, 4.4, 0.5)
-foley.add(whoosh(2.95, 180, 9000, 0.965, 5), 4.35, 0.8)
-for i, (t, m) in enumerate(zip(PULLED, CLIMB)):
-    loud = 0.44 + 0.26 * i / 9
-    drums.add(kick(True), t, 0.85 * loud)
-    drums.add(clap(), t, 0.42 * loud * (i > 2))
-    foley.add(whoosh(0.32, 900 + 220 * i, 4200, 0.18, 30 + i), t - 0.05, 0.42 * loud, 0.6 * (-1) ** i)
-    for o, g in ((0, 0.62), (-12, 0.45), (12, 0.2)):
-        keys.add(pluck(m + o, 0.5, 1.2), t, g * loud, 0.4 * (-1) ** i)
-# A wheel that spins up: ticks by how far the camera has come.
-t = 4.5
-while t < 7.2:
-    foley.add(tick(int(t * 50) % 23, 2400 + 500 * (t - 4.5)), t, 0.14 + 0.07 * (t - 4.5), 0.6 * np.sin(9 * t))
-    t += max(0.03, 0.25 * 0.42 ** (t - 4.5))
+# The eye opens on a low D that was already there.
+n = int(SR * 6.2)
+x = np.arange(n) / SR
+floor = sum(np.sin(2 * np.pi * hz(m) * (1 + e) * x) * a for m, e, a in ((26, 0, 0.8), (26, 0.004, 0.5), (38, 0, 0.42), (38, -0.003, 0.3), (45, 0.001, 0.12)))
+scene.add(floor * np.minimum(1, x / 0.8) * np.clip((6.0 - x) / 0.06, 0, 1) * (0.55 + 0.45 * x / 6), 0.5, 0.2)
+play(strings((38, 45), 5.95, 160, 900, 0.9, 0.06), 0.5, 0.34, 0, 0.6)
+play(whoosh(0.9, 160, 900, 0.8, 31), 0.55, 0.5, 0, 1.2)
+metal(0.95, 74, 0.7, 3.0, 0.3)
+for t, g in ((0.72, 0.4), (0.94, 0.26)):                        # a heart
+    play(lp(drum(1.8, 1), 130), t, g, 0, 0.3)
 
-# MARK: 7.25–12  The bay, a question, the name
+# Three long shots, each a single blow.
+for i, (t, g) in enumerate(((1.5, 0.62), (2.0, 0.7), (2.5, 0.5))):
+    impact(t, g, i)
+    metal(t, (69, 74, 77)[i], 0.6, 2.2, (-0.4, 0.5, -0.2)[i])
+for j in range(12):                                             # the net's chains
+    play(tick(800 + j, 3800 + 500 * (j % 3)), 2.12 + 0.027 * j + 0.0006 * j * j, 0.16 * (1 - j / 16), 0.4, 0.8)
+scene.add(backwards(0.42, (38, 50), 0.5, 1), 2.545)
+play(drum(0.8, 7), 2.965, 1.05, 0.0, 0.7)                       # the kick, and the ball is gone
+play(whoosh(0.5, 2600, 240, 0.1, 32), 2.965, 0.8, 0.4, 0.8)
 
-boom(7.25, 0.75)
-drums.add(kick(True), 7.25, 0.7)
-n = int(SR * 3.0)
+# The strings start to run. No third in any chord: it is kept for the bay.
+STEPS = (38, 38, 45, 38, 50, 38, 45, 38)
+ROOTS = ((3.0, 0), (4.0, 0), (4.5, -4), (5.0, -4), (5.5, -2), (6.0, -2))
+for s in range(28):
+    t = 3.0 + 0.125 * s
+    k = s / 27
+    up = [shift for at, shift in ROOTS if at <= t + 1e-6][-1]
+    y = spiccato(STEPS[s % 8] + up, 0.25 + 0.75 * k, s % 4)
+    play(y, t, (0.5 + 0.55 * k) * (1.25 if s % 4 == 0 else 0.85), 0, 0.35)
+    if k > 0.45:
+        play(spiccato(STEPS[s % 8] + up + 12, k, 5 + s % 4), t, 0.5 * k, 0, 0.45)
+for t, g in ((3.0, 0.6), (3.25, 0.34), (3.5, 0.45), (3.75, 0.4)):
+    play(drum(1.15, int(4 * t)), t, g, 0.2 * np.sin(9 * t), 0.5)
+
+# A parachute, and a mirror: B flat, then C, on the way home to D.
+impact(4.0, 0.8, 5)
+play(brass((26, 38, 45), 0.6, 0.8, 1), 4.0, 0.55, 0, 0.6)
+play(whoosh(0.5, 300, 3400, 0.75, 33), 3.98, 0.7, -0.2, 0.7)
+impact(4.5, 0.95, 6)
+play(brass((34, 41, 46, 53), 1.0, 1.0, 2), 4.5, 0.75, 0, 0.7)
+metal(4.5, 77, 1.0, 2.6, 0.3)
+play(brass((36, 43, 48, 55), 1.05, 1.0, 3), 5.5, 0.8, 0, 0.6)
+
+# Twelve cuts in a second and a half.
+for i, t in enumerate((5.0, 5.125, 5.25, 5.375, 5.5, 5.625, 5.75, 6.0, 6.125, 6.25, 6.375)):
+    play(drum(1.25 - 0.045 * i, 20 + i), t, 0.55 + 0.04 * i, 0.35 * (-1) ** i, 0.45)
+play(strings((46, 53, 58), 0.5, 500, 1500, 0.1, 0.1, 3), 5.0, 0.42, 0, 0.6)
+play(strings((48, 55, 60, 67), 0.95, 900, 5200, 0.1, 0.05, 4), 5.5, 0.6, 0, 0.6)
+riser = whoosh(2.0, 200, 9000, 0.985, 34)
+play(riser, 4.52, 0.95, 0, 0.3)
+
+# 6.5: the Moon covers the Sun, and there is no sound but what the hall still has.
+n = int(SR * 1.5)
+x = np.arange(n) / SR
+for m, g in ((86, 0.022), (93, 0.014), (98.02, 0.008)):
+    play(np.sin(2 * np.pi * hz(m) * x) * np.minimum(1, x / 0.5) * (1 + 0.25 * np.sin(2 * np.pi * 0.9 * x)), 6.55, g, 0.5 * np.sin(m), 1.5)
+play(lp(drum(1.9, 2), 110), 7.0, 0.42, 0, 0.3)
+play(backwards(0.95, (50, 57, 62, 66), 1.0, 2), 7.05, 0.85, 0, 0.4)
+
+# MARK: 8–12  The bay, the name
+
+impact(8.0, 1.25, 9)
+play(brass((26, 38, 45, 50), 1.5, 0.8, 4), 8.0, 0.5, 0, 0.8)
+play(strings((38, 45, 50, 57, 62, 66), 1.3, 3600, 1500, 0.02, 0.9, 6), 8.0, 0.9, 0, 0.9)
+play(strings((69, 74, 78), 1.3, 5200, 2400, 0.05, 1.0, 7), 8.0, 0.3, 0, 1.2)
+metal(8.0, 86, 0.8, 3.2, 0.3)
+n = int(SR * 2.25)
 sea = np.stack([lp(hp(np.random.default_rng(70 + k).normal(0, 1, n), 240), 1500) for k in (0, 1)], 1)
 clock = np.arange(n) / SR
 wash = 0.55 + 0.45 * np.sin(2 * np.pi * clock / 1.7 - 1.2)
-foley.add(sea * (wash * np.minimum(1, clock / 0.2) * np.clip((n / SR - clock) / 1.0, 0, 1))[:, None] * 0.09, 7.25, 1.0)
-pad.add(chord((50, 57, 62, 66, 69, 73), 2.1, 1000, 0.03, 0.7), 7.25, 0.68)
-bass.add(sub(38, 1.8), 7.25, 0.4)
-for t, m, g in ((7.25, 90, 0.5), (7.75, 85, 0.36), (8.25, 81, 0.34), (8.75, 78, 0.32), (9.0, 76, 0.26)):
-    bells.add(bell(m, 2.6), t, g, 0.4 * np.sin(m))
+foley.add(sea * (wash * np.minimum(1, clock / 0.5) * np.clip((n / SR - clock) / 1.0, 0, 1))[:, None] * 0.09, 8.0, 1.1)
 # The sun goes down.
-pad.add(chord((45, 57, 61, 64, 71), 0.75, 1500, 0.2, 0.15), 9.25, 0.85)
-foley.add(whoosh(0.85, 2600, 300, 0.75, 3), 9.3, 0.6)
-for j, m in enumerate((81, 78, 74)):
-    pop(10.0 + (0, 0.32, 0.41)[j], 62 - 4 * j, 0.4, -0.35)
-struck((50, 57, 62, 66, 69, 74), 10.0, 1.5, 1900, 1.05)
-drums.add(kick(True), 10.0, 0.9)
-boom(10.0, 0.7)
+play(strings((45, 52, 57, 61, 64), 0.7, 900, 1900, 0.25, 0.25, 8), 9.25, 0.6, 0, 0.7)
+foley.add(whoosh(0.85, 1600, 240, 0.75, 3), 9.3, 0.5)
+impact(10.0, 0.85, 10)
+play(strings((38, 45, 50, 57, 62, 66, 69), 1.5, 2600, 1300, 0.02, 0.6, 9), 10.0, 0.75, 0, 0.8)
 for t, m in ((10.14, 74), (10.23, 78), (10.32, 81)):
-    keys.add(pluck(m, 0.8, 1.2), t, 0.62, 0.2)
-    bells.add(bell(m + 12, 1.8), t, 0.36, 0.3)
-    pop(t, m - 12, 0.4, 0.2)
-for j, m in enumerate((86, 90, 93)):
-    bells.add(bell(m, 1.4), 10.6 + j * 0.125, 0.2, 0.4)
-for j, t in enumerate((11.0, 11.25, 11.375)):
-    drums.add(clap(), t, 0.16 + 0.08 * j)
+    bells.add(bell(m, 2.4), t, 0.42, 0.3)
+for t, g in ((11.0, 0.35), (11.25, 0.45), (11.375, 0.55)):
+    play(drum(0.95, int(80 * t)), t, g, 0, 0.4)
 foley.add(whoosh(0.6, 300, 5200, 0.8, 4), 11.45, 0.65)
 pop(11.86, 66, 0.55)
 
@@ -317,22 +405,22 @@ boom(13.422, 0.7)
 bells.add(bell(86, 1.6), 13.422, 0.5)
 bells.add(bell(93, 1.6), 13.48, 0.3, 0.3)
 foley.add(whoosh(0.7, 4200, 300, 0.5, 20), 14.7, 0.7)           # the window folds into a bar
-for j, m in enumerate((50, 62, 57)):
-    pop(15.14 + 0.07 * j, m, 0.5, (-0.3, 0.3, 0)[j])
+for j, m in enumerate((50, 62, 57, 66)):
+    pop(15.12 + 0.05 * j, m, 0.5, (-0.3, 0.3, 0, 0.2)[j])
 pad.add(chord((45, 57, 61, 64, 69), 2.2, 1000, 0.2, 0.2), 15.0, 0.85)
 for t in (15.25, 15.5):
     foley.add(tick(70, 1500), t, 0.8)
 drums.add(kick(True), 15.75, 0.9)
 for j in range(20):
     foley.add(tick(300 + j, 2400 + 60 * j), 15.75 + 0.039 * j, 0.24, 0.3)
-for ms, m, g in ((422, 86, 0.75), (518, 74, 0.34), (779, 62, 0.34)):
+for ms, m, g in ((422, 86, 0.75), (518, 74, 0.34), (587, 69, 0.34), (779, 62, 0.34)):
     bells.add(bell(m, 1.8), 15.75 + ms / 1000, g, 0.2)
     pop(15.75 + ms / 1000, m - 12, 0.6 * g + 0.1)
 drums.add(clap(), 16.172, 0.5)
 struck(D, 16.172, 1.0, 1900, 0.8)
 foley.add(whoosh(0.5, 500, 3200, 0.4, 21), 17.05, 0.45)
-for j in range(3):
-    pop(17.25 + j * 0.06, 64 - 3 * j, 0.45, (-0.3, 0, 0.3)[j])
+for j in range(4):
+    pop(17.25 + j * 0.06, 64 - 3 * j, 0.45, (-0.3, 0, 0.3, 0)[j])
 foley.add(whoosh(0.6, 260, 3600, 0.5, 10), 18.85, 0.8)          # the bar floods the picture
 click(20.52, 0.9, -0.4)
 foley.add(whoosh(0.5, 700, 3600, 0.5, 11), 20.56, 0.5)
@@ -435,7 +523,17 @@ duck = 1 - 0.55 * np.clip(follow / (np.percentile(follow, 99.5) + 1e-9), 0, 1)
 music = pad.x * duck[:, None] ** 1.3 * 1.1 + bass.x * duck[:, None] * 0.62 + keys.x * duck[:, None] ** 0.5 * 1.75 + bells.x * 1.3
 wet = reverb(pad.x * 0.25 + keys.x * 0.55 + bells.x * 0.8 + foley.x * 0.14 + drums.x * 0.05)
 mix = music + drums.x * 0.6 + hp(drums.x.T, 700).T * 0.35 + foley.x * 0.85 + wet * 0.6
-mix = hp(mix.T, 32).T[:N]
+mix = hp(mix.T, 32).T
+# The hall is twice the length of the room the rest is in.
+echo = reverb(hall.x, 4.2, 11, 3800)
+at = np.arange(len(echo)) / SR
+echo *= (1 - 0.92 * np.clip((at - 6.5) / 0.45, 0, 1) * (at < 8))[:, None]     # under the eclipse even that dies away
+stage = scene.x * 0.4 + echo * 0.2
+def band(kind, f):
+    return sosfiltfilt(butter(1, f, kind, fs=SR, output="sos"), stage, axis=0)
+# Less floor and more wood, brass and bow, or a laptop would play nothing of it.
+stage = 1.15 * (stage - 0.72 * band("low", 58) + 2.0 * band("band", (130, 520)) + 1.7 * band("high", 1300))
+mix = (mix + hp(stage.T, 28).T)[:N]
 mix = mix + 0.45 * hp(mix.T, 2200).T          # a little air
 side = (mix[:, 0] - mix[:, 1]) / 2
 mid = (mix[:, 0] + mix[:, 1]) / 2

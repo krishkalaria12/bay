@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AbsoluteFill, Audio, cancelRender, continueRender, delayRender, getRemotionEnvironment, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { draw, type Artwork } from "./film";
 import { loadMissing, openTakes } from "./footage";
+import { START } from "./opening";
 import { H, W, aim } from "./pen";
 import { expose } from "./shutter";
 
@@ -22,7 +23,7 @@ async function load(fps: number): Promise<Artwork> {
   ]);
   const outline = icon.match(/<path d="(M[^"]+Z)"/)?.[1];
   if (!outline) throw new Error("The Bay SVG has no outline");
-  return { photo: (file) => url(`light/${file}`), tile: new Path2D(outline), apps };
+  return { tile: new Path2D(outline), apps };
 }
 
 /** `sharp` leaves motion blur out of a render, for a quick look. */
@@ -41,12 +42,13 @@ export function BayHorizon({ sharp = false }: { sharp?: boolean }) {
     const drawn = delayRender(`Draw frame ${frame}`);
     let live = true;
     const context = canvas.current!.getContext("2d", { alpha: false })!;
+    const t = START + frame / fps;
     const paint = async () => {
       // A pass notes the footage it has no frame for; decode that and start over.
       do {
         if (!live) return;
-        expose(context, frame / fps, getRemotionEnvironment().isRendering && !sharp, (target, pass) => {
-          aim(target, pass, frame / fps);
+        expose(context, t, getRemotionEnvironment().isRendering && !sharp, (target, pass) => {
+          aim(target, pass, t);
           draw(art);
         });
       } while (await loadMissing());
@@ -63,7 +65,7 @@ export function BayHorizon({ sharp = false }: { sharp?: boolean }) {
 
   return (
     <AbsoluteFill>
-      <Audio src={staticFile("music/bay-horizon.wav")} />
+      <Audio src={staticFile("music/bay-horizon.wav")} trimBefore={START * fps} />
       <canvas ref={canvas} width={W} height={H} />
     </AbsoluteFill>
   );
