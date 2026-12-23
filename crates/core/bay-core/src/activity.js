@@ -47,10 +47,13 @@ function watchPageActivity(reportActivity) {
       }
       continue;
     }
-    if (field.type === "color") {
-      const def = /^#[0-9a-f]{6}$/i.test(field.defaultValue) ? field.defaultValue.toLowerCase() : "#000000";
-      if (field.value !== def) edits.add(field);
-      continue;
+    if (field.type === "color" && !field.hasAttribute("alpha") && !field.hasAttribute("colorspace")) {
+      const def = field.defaultValue || "#000000";
+      if (/^#[0-9a-f]{6}$/i.test(def)) {
+        if (field.value !== def.toLowerCase()) edits.add(field);
+        continue;
+      }
+      // The browser decides which CSS colors it accepts and how they reset.
     }
     if (field.defaultValue && field.value === field.defaultValue) continue;
     probeForm ||= document.createElement("form");

@@ -1759,9 +1759,16 @@
     };
 
     let lastTheme;
+    let lastThemeSample = -Infinity;
+    let scrollThemeTimer;
 
     const reportTheme = guard(() => {
       if (!document.documentElement) return;
+      lastThemeSample = performance.now();
+      if (scrollThemeTimer) {
+        clearTimeout(scrollThemeTimer);
+        scrollThemeTimer = undefined;
+      }
       let color = metaColor();
       let source = color ? "meta" : null;
 
@@ -1795,13 +1802,13 @@
       scheduleTheme();
     };
 
-    const SCROLL_THEME_INTERVAL = 120;
-    let scrollThemeTimer;
-
+    // One pending sample covers the whole burst. Later events must not postpone it indefinitely.
+    const SCROLL_THEME_INTERVAL = 100;
     const scheduleScrollTheme = () => {
-      // Debounce until scroll settles so elementFromPoint/getComputedStyle don't force layout mid-scroll.
-      clearTimeout(scrollThemeTimer);
-      scrollThemeTimer = setTimeout(scheduleTheme, SCROLL_THEME_INTERVAL);
+      if (themeQueued || scrollThemeTimer) return;
+      const remaining = SCROLL_THEME_INTERVAL - (performance.now() - lastThemeSample);
+      if (remaining <= 0) scheduleTheme();
+      else scrollThemeTimer = setTimeout(scheduleTheme, remaining);
     };
 
     const startTheme = () => {
