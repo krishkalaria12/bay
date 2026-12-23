@@ -140,6 +140,10 @@ def restore_python_zstd(root, archive):
         try:
             with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
                 restore_python_tar(root, tar)
+            # tarfile stops at the first end marker. Drain the remaining padding
+            # so zstd can finish writing and verify its checksum before we close.
+            while proc.stdout.read(64 * 1024):
+                pass
         finally:
             if proc.stdout:
                 proc.stdout.close()

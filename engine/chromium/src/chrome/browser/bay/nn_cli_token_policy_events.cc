@@ -184,6 +184,7 @@ bool TokenClient::FilterEvent(std::string& message) {
 }
 
 void TokenClient::ForgetSession(const std::string& session) {
+  visible_tabs_.Release(session);
   std::erase_if(outstanding_, [&](const auto& entry) {
     return entry.first.first == session;
   });
@@ -351,6 +352,7 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
       return false;
     }
     targets_[*child] = *target_id;
+    visible_tabs_.Hold(*child, *target_id);
     return true;
   }
   return ScopedTarget(target_id);
