@@ -5,8 +5,17 @@
 //! (cli); Settings › Extensions & Apps draws them (settings_host/coding_agents.rs).
 
 mod dev;
+mod dispatch;
+mod driven;
+mod events;
+mod marks;
+mod pill;
 mod plugins;
 mod scripts;
+mod socket;
+
+pub use driven::{moving as driving_moves, page_marks, ring as driven_ring};
+pub use pill::layer as control_pill_layer;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -82,6 +91,7 @@ struct CliState {
     installer: Installer,
     sheet: Option<SpacesSheet>,
     scripts: scripts::Runner,
+    socket: socket::SocketRuntime,
 }
 
 impl Global for CliState {}
@@ -126,6 +136,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     });
     let install = InstallState::restore(installer.installed_version(), saved.as_deref());
     let scripts = scripts::Runner::new(data.as_deref());
+    let socket = socket::SocketRuntime::new(data);
     cx.set_global(CliState {
         shell: shell.clone(),
         sender,
@@ -136,6 +147,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         installer,
         sheet: None,
         scripts,
+        socket,
     });
     cx.spawn(async move |cx| {
         while let Some(msg) = inbound.next().await {
@@ -143,8 +155,10 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
         }
     })
     .detach();
+    events::emit("app.launched", json!({}), cx);
     let (kick, mut kicked) = unbounded::<()>();
     cx.observe(shell, move |shell, cx| {
+        events::on_store_changed(&shell, cx);
         if state(cx).is_some_and(|s| {
             s.control.needs_shell_updates(control_on(&shell, cx))
                 || !s.agents.requests.is_empty()
@@ -189,6 +203,12 @@ pub fn engine_event(event: &Event, cx: &App) -> bool {
     true
 }
 
+/// Emits an out-of-band lifecycle event (`tab.crashed`, `media.started`, `app.*`, `system.*`, `user.*`)
+/// to any native control socket event subscribers.
+pub fn emit_control_event(event: &str, payload: Value, cx: &mut App) {
+    events::emit(event, payload, cx);
+}
+
 /// An engine service call; `reply` gets its answer on the app's queue.
 fn call(cx: &App, name: &str, args: Value, reply: impl FnOnce(Value) -> Msg + 'static) {
     let Some(s) = state(cx) else { return };
@@ -208,6 +228,7 @@ fn tick(cx: &mut App) {
         return;
     };
     let on = control_on(&shell, cx);
+    socket::sync(on, cx);
     if let Some(ask) = with(cx, |s| s.control.follow(on)).flatten() {
         let request = ask.request;
         call(cx, "nn_cli_control", ask.args, move |answer| Msg::Control {
@@ -240,9 +261,16 @@ fn handle(msg: Msg, cx: &mut App) {
             if let Some(key) = payload["plugin"].as_str() {
                 return plugins::claim(key, cx);
             }
+            if let Some(report) = payload.get("driving") {
+                return socket::note_driving(report, cx);
+            }
             if with(cx, |s| s.control.reported(&payload, on)) == Some(true) {
                 turn_control_off(&shell, cx);
             }
+            let connections = state(cx)
+                .and_then(|s| s.control.server.as_ref())
+                .map_or(0, |srv| srv.connections);
+            socket::note_devtools_connections(connections, cx);
             // A new server forgets the tab: it's told again at once.
             tick(cx);
         }
@@ -250,6 +278,10 @@ fn handle(msg: Msg, cx: &mut App) {
             if with(cx, |s| s.control.answered(request, &answer, on)) == Some(true) {
                 turn_control_off(&shell, cx);
             }
+            let connections = state(cx)
+                .and_then(|s| s.control.server.as_ref())
+                .map_or(0, |srv| srv.connections);
+            socket::note_devtools_connections(connections, cx);
             tick(cx);
         }
         Msg::Active(answer) => {
