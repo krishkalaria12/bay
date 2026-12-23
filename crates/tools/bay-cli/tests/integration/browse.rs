@@ -431,6 +431,19 @@ async fn a_closed_tab_is_reported_once_and_then_left() {
 }
 
 #[tokio::test]
+async fn a_snapshot_of_a_closed_tab_is_an_error() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("no-snapshot", ws_url).await;
+    daemon.send("snapshot", json!({})).await.unwrap();
+
+    browser.close_tabs();
+    let failed = daemon.send("snapshot", json!({})).await.unwrap_err();
+
+    assert!(matches!(failed, BrowseClientError::Remote { ref code, .. } if code == "tab_closed"));
+}
+
+#[tokio::test]
 async fn a_long_data_folder_path_works() {
     let browser = MockCdpState::new();
     let (ws_url, _server) = start_mock_cdp(browser.clone()).await;

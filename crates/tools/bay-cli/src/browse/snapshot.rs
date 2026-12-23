@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::control_client::sanitize_terminal_text;
 
-use super::cdp::{BrowseError, WarmCdp};
+use super::cdp::{BrowseError, WarmCdp, evaluated_value};
 use super::notes::load_note_for_url;
 use super::render::{
     DEFAULT_TOKEN_BUDGET_CHARS, LineTier, SnapshotLine, compute_incremental_diff, fit_to_budget,
@@ -313,7 +313,7 @@ pub async fn capture_snapshot(
     if let Some(ctx) = world_id {
         eval_params["contextId"] = json!(ctx);
     }
-    let probe = cdp
+    let reply = cdp
         .cdp_call(
             state,
             "Runtime.evaluate",
@@ -322,10 +322,8 @@ pub async fn capture_snapshot(
             false,
             15_000,
         )
-        .await
-        .ok()
-        .and_then(|v| v.pointer("/result/value").cloned())
-        .unwrap_or_else(|| json!({}));
+        .await?;
+    let probe = evaluated_value(&reply)?;
 
     let url = probe
         .get("url")
