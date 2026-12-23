@@ -447,7 +447,7 @@ async fn host_call(bridge: &Bridge, op: &str, arg: &str) -> String {
         "pinned" => {
             let root = parsed.get("root").and_then(Value::as_str);
 
-            match crate::browsing::pinned(root.map(PathBuf::from)) {
+            match crate::browsing::pinned(root.map(PathBuf::from)).await {
                 Ok(rows) => ok(rows),
                 Err(error) => failure("browsing", &error),
             }
@@ -456,9 +456,13 @@ async fn host_call(bridge: &Bridge, op: &str, arg: &str) -> String {
             let root = parsed.get("root").and_then(Value::as_str);
             let options = parsed.get("options").cloned().unwrap_or_else(|| json!({}));
 
-            match crate::browsing::history(root.map(PathBuf::from), &options) {
-                Ok(rows) => ok(rows),
-                Err(error) => failure("browsing", &error),
+            let root = root.map(PathBuf::from);
+            match tokio::task::spawn_blocking(move || crate::browsing::history(root, &options))
+                .await
+            {
+                Ok(Ok(rows)) => ok(rows),
+                Ok(Err(error)) => failure("browsing", &error),
+                Err(error) => failure("browsing", &error.to_string()),
             }
         }
         other => failure("internal", &format!("unknown host operation: {other}")),
