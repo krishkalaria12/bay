@@ -16,6 +16,7 @@ use super::state::{RefEntry, SessionState};
 /// Parsed structured locator ready to send into the isolated-world resolver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocatorStep {
+    Ref(String),
     Css(String),
     Text(String),
     Role { role: String, name: Option<String> },
@@ -34,13 +35,7 @@ pub fn parse_locator(
     prefer_label: bool,
 ) -> Vec<LocatorStep> {
     if let Some(entry) = ref_entry {
-        if let Some(sel) = entry.selector.as_deref().filter(|s| !s.is_empty()) {
-            return vec![LocatorStep::Css(sel.to_owned())];
-        }
-        return vec![LocatorStep::Role {
-            role: entry.role.clone(),
-            name: (!entry.name.is_empty()).then(|| entry.name.clone()),
-        }];
+        return vec![LocatorStep::Ref(entry.ref_id.clone())];
     }
 
     let trimmed = raw.trim();
@@ -144,6 +139,7 @@ pub fn steps_to_json(steps: &[LocatorStep]) -> Value {
         steps
             .iter()
             .map(|s| match s {
+                LocatorStep::Ref(v) => json!({ "kind": "ref", "value": v }),
                 LocatorStep::Css(v) => json!({ "kind": "css", "value": v }),
                 LocatorStep::Text(v) => json!({ "kind": "text", "value": v }),
                 LocatorStep::Role { role, name } => {
@@ -218,6 +214,10 @@ const __bayResolveSteps = (steps) => {
 
   let roots = [document];
   for (const step of steps) {
+    if (step.kind === 'ref') {
+      const el = globalThis.__bayRefs?.get(step.value)?.deref();
+      return el?.isConnected && el.ownerDocument === document ? [el] : [];
+    }
     if (step.kind === 'nth') {
       roots = roots[step.index] ? [roots[step.index]] : [];
       continue;
@@ -308,10 +308,19 @@ pub async fn resolve_ref(
     if !ref_id.starts_with("@e") {
         return Ok(None);
     }
-    cdp.ensure_current_world(state, target_id).await?;
+    // Check the exact node in place of a separate world liveness probe. A
+    // navigation during this call also invalidates the Rust table below.
+    let check = format!(
+        "Boolean(globalThis.__bayRefs?.get({})?.deref()?.isConnected)",
+        json!(ref_id)
+    );
+    let connected = cdp
+        .eval_in_tab(state, target_id, &check, true, false, 5_000)
+        .await?;
     let entry = state
         .attached
         .get(target_id)
+        .filter(|tab| connected == true && tab.world_id.is_some())
         .and_then(|tab| tab.refs.get(ref_id));
     match entry {
         Some(entry) => Ok(Some(entry.clone())),
@@ -391,14 +400,11 @@ return {{
 }})()"#
     );
 
-    let mut eval_params = json!({
+    let eval_params = json!({ "contextId": world_id,
         "expression": expr,
         "returnByValue": true,
         "awaitPromise": false,
     });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
     let reply = cdp
         .cdp_call(
             state,

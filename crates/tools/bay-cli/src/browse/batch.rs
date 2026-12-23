@@ -56,6 +56,12 @@ pub async fn execute_batch(
         .unwrap_or(false);
     let default_target = params.get("targetId").and_then(Value::as_str);
 
+    let target = |index: usize| {
+        steps[index]["params"]["targetId"]
+            .as_str()
+            .or(default_target)
+    };
+
     let mut results: Vec<Value> = Vec::with_capacity(steps.len());
     let mut held_form_lines = 0usize;
     let mut healed_refs = 0usize;
@@ -69,22 +75,14 @@ pub async fn execute_batch(
         if is_coalesceable_form_op(cmd) {
             let mut j = i;
             while j < steps.len()
+                && target(j) == target(i)
                 && is_coalesceable_form_op(
                     steps[j].get("cmd").and_then(Value::as_str).unwrap_or(""),
                 )
             {
                 j += 1;
             }
-            let tid = cdp
-                .resolve_target(
-                    state,
-                    steps[i]
-                        .get("params")
-                        .and_then(|p| p.get("targetId"))
-                        .and_then(Value::as_str)
-                        .or(default_target),
-                )
-                .await?;
+            let tid = cdp.resolve_target(state, target(i)).await?;
             let pre = capture_pre_action(cdp, state, &tid, data_dir).await;
             let mut had_error = false;
             for step in &steps[i..j] {
@@ -107,6 +105,7 @@ pub async fn execute_batch(
                         held_form_lines += 1;
                     }
                     Err(err) => {
+                        cdp.release_held_inputs(state).await;
                         results.push(json!({
                             "ok": false,
                             "cmd": scmd,
@@ -148,6 +147,7 @@ pub async fn execute_batch(
         if parallel && runs_in_parallel(cmd) {
             let mut j = i;
             while j < steps.len()
+                && target(j) == target(i)
                 && (j - i) < MAX_PARALLEL_READS
                 && runs_in_parallel(steps[j].get("cmd").and_then(Value::as_str).unwrap_or(""))
             {
@@ -155,7 +155,7 @@ pub async fn execute_batch(
             }
             if j - i >= 2 {
                 parallel_used = true;
-                let tid = cdp.resolve_target(state, default_target).await?;
+                let tid = cdp.resolve_target(state, target(i)).await?;
                 let mut reads = Vec::with_capacity(j - i);
                 for step in &steps[i..j] {
                     let scmd = step.get("cmd").and_then(Value::as_str).unwrap_or("");
@@ -229,6 +229,7 @@ pub async fn execute_batch(
         match res {
             Ok(v) => results.push(json!({ "ok": true, "cmd": cmd, "result": v })),
             Err(err) => {
+                cdp.release_held_inputs(state).await;
                 results.push(json!({
                     "ok": false,
                     "cmd": cmd,
@@ -364,13 +365,10 @@ async fn run_single_batch_step(
 async fn read_value(
     conn: &Cdp,
     session: &str,
-    world_id: Option<i64>,
+    world_id: i64,
     expression: &str,
 ) -> Result<Value, BrowseError> {
-    let mut params = json!({ "expression": expression, "returnByValue": true });
-    if let Some(world_id) = world_id {
-        params["contextId"] = json!(world_id);
-    }
+    let params = json!({ "contextId": world_id, "expression": expression, "returnByValue": true });
     let reply = conn
         .call("Runtime.evaluate", &params, Some(session), 10_000)
         .await

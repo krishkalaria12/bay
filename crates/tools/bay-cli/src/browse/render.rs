@@ -141,51 +141,31 @@ pub fn compute_incremental_diff(prev: &[String], next: &[String]) -> Option<Vec<
     if prev.is_empty() || next.is_empty() {
         return None;
     }
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
-    // Strip leading `@eN ` ref prefixes when comparing semantic stability so renumbered identical
-    // controls don't count as noise, while still showing updated refs on changed/added lines.
-    let strip_ref = |s: &str| -> String {
-        let trimmed = s.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("@e")
-            && let Some((_, tail)) = rest.split_once(' ')
-        {
-            return tail.to_owned();
+    // Stable refs distinguish duplicate labels and make replacement of an
+    // otherwise identical control visible to the caller.
+    let prev_set: HashSet<&str> = prev.iter().map(|line| line.trim_start()).collect();
+    let next_set: HashSet<&str> = next.iter().map(|line| line.trim_start()).collect();
+    fn line_key(line: &str) -> Option<&str> {
+        let line = line.trim_start();
+        if line.starts_with("@e") {
+            return line.split_once(' ').map(|(id, _)| id);
         }
-        trimmed.to_owned()
-    };
-
-    let prev_set: HashSet<String> = prev.iter().map(|l| strip_ref(l)).collect();
-    let next_set: HashSet<String> = next.iter().map(|l| strip_ref(l)).collect();
-
-    // Map by role+name key for detecting `~` modified lines (e.g. checked/value changed).
-    let line_key = |s: &str| -> Option<String> {
-        let sem = strip_ref(s);
-        let first_quote = sem.find('"')?;
-        let rest = &sem[first_quote + 1..];
-        let end_quote = rest.find('"')?;
-        Some(format!(
-            "{}::{}",
-            sem[..first_quote].trim(),
-            &rest[..end_quote]
-        ))
-    };
-    let mut prev_by_key: HashMap<String, &String> = HashMap::new();
-    for line in prev {
-        if let Some(k) = line_key(line) {
-            prev_by_key.insert(k, line);
-        }
+        let (_, name) = line.split_once('"')?;
+        let (_, rest) = name.split_once('"')?;
+        Some(&line[..line.len() - rest.len()])
     }
+    let prev_by_key: HashSet<&str> = prev.iter().filter_map(|line| line_key(line)).collect();
 
     let mut added_or_changed = Vec::new();
     let mut matched_prev_keys = HashSet::new();
     for line in next {
-        let sem = strip_ref(line);
-        if prev_set.contains(&sem) {
+        if prev_set.contains(line.trim_start()) {
             continue;
         }
         if let Some(k) = line_key(line)
-            && prev_by_key.contains_key(&k)
+            && prev_by_key.contains(k)
         {
             matched_prev_keys.insert(k);
             added_or_changed.push(format!("~ {line}"));
@@ -196,12 +176,11 @@ pub fn compute_incremental_diff(prev: &[String], next: &[String]) -> Option<Vec<
 
     let mut removed = Vec::new();
     for line in prev {
-        let sem = strip_ref(line);
-        if next_set.contains(&sem) {
+        if next_set.contains(line.trim_start()) {
             continue;
         }
         if let Some(k) = line_key(line)
-            && matched_prev_keys.contains(&k)
+            && matched_prev_keys.contains(k)
         {
             continue;
         }

@@ -79,13 +79,21 @@ pub fn build_config(opts: &BrowseClientOptions) -> DaemonConfig {
         data_dir: opts.data_dir.clone(),
     };
     let key = daemon_key(&choice, &session);
+    // Freeze the endpoint before detaching. A URL from the environment has the same
+    // precedence over native socket discovery as --ws, but yields to --port.
+    let ws = match (choice.ws, choice.port) {
+        (None, None) => std::env::var_os("BAY_CDP_URL")
+            .filter(|url| !url.is_empty())
+            .map(|url| url.to_string_lossy().into_owned()),
+        (ws, _) => ws,
+    };
     DaemonConfig {
         protocol: DAEMON_PROTOCOL,
         key,
         session,
         browse_dir: browse_dir(opts.data_dir.as_deref()),
-        data_dir: opts.data_dir.clone(),
-        ws: opts.ws.clone(),
+        data_dir: choice.data_dir,
+        ws,
         port: opts.port,
         idle_cdp_drop_secs: opts
             .idle_cdp_drop_secs
@@ -140,6 +148,7 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
         .map_err(|e| format!("couldn't locate current bay executable: {e}"))?;
     let mut cmd = Command::new(&exe);
     cmd.arg(DAEMON_ARG)
+        .env_remove("BAY_CDP_URL")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -266,10 +266,7 @@ pub async fn cmd_vitals(
     domNodes: document.getElementsByTagName('*').length,
   };
 })()"#;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let vitals = cdp
         .cdp_call(
             state,
@@ -357,10 +354,7 @@ pub async fn cmd_a11y(
   }
   return { url: location.href, passed: issues.length === 0, issueCount: issues.length, issues };
 })()"#;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let report = cdp
         .cdp_call(
             state,
@@ -431,10 +425,7 @@ pub async fn cmd_network(
   transferSize: r.transferSize || 0,
   status: r.responseStatus || null
 })))()"#;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let requests = cdp
         .cdp_call(
             state,

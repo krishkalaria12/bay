@@ -150,7 +150,7 @@ impl SnapshotOptions {
 /// Isolated-world DOM probe returning page metadata, visible interactive elements with
 /// disambiguators (`near`, `testid`, `icon`, `href`, `rect`, `value`, `disabled`, `checked`),
 /// and top modal dialog detection while piercing open shadow roots.
-const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
+const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode, roles, nextId) => {
   const root = scopeSel ? document.querySelector(scopeSel) : document.body;
   const base = {
     url: location.href,
@@ -177,6 +177,12 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
     }
   }
 
+  // Keep the same ref when a control moves. Only the current snapshot needs
+  // a reverse lookup, and neither direction should retain detached subtrees.
+  const ids = globalThis.__bayRefIds ??= new WeakMap();
+  // A cancelled snapshot may have assigned IDs before its reply reached the daemon.
+  nextId = Math.max(nextId, globalThis.__bayNextRefId ?? 1);
+  const refs = new Map();
   const out = [];
   const seen = new Set();
   const walk = (node, depth) => {
@@ -205,7 +211,7 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
           tag === 'form' ? 'form' :
           tag === 'dialog' ? 'dialog' : ''
         )).toLowerCase();
-        const isInteractive = ['button','link','textbox','searchbox','combobox','listbox','option','checkbox','radio','switch','slider','spinbutton','tab','menuitem','summary'].includes(role) || el.tabIndex >= 0 || el.isContentEditable;
+        const isInteractive = roles.includes(role) || el.tabIndex >= 0 || el.isContentEditable;
         if (role || isInteractive) {
           const r = el.getBoundingClientRect();
           const ariaLabel = el.getAttribute('aria-label') || '';
@@ -227,11 +233,18 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
           const nearHeading = el.closest('section,article,form,dialog,li,tr')?.querySelector('h1,h2,h3,h4,legend,th')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 48) || '';
           const isSecret = tag === 'input' && el.type === 'password';
           const val = ('value' in el && el.value != null && String(el.value).length > 0) ? (isSecret ? '***' : String(el.value).slice(0, 80)) : null;
-          let css = '';
-          if (el.id) css = `#${CSS.escape(el.id)}`;
-          else if (testid) css = `[data-testid="${CSS.escape(testid)}"]`;
-          else if (el.getAttribute('name')) css = `${tag}[name="${CSS.escape(el.getAttribute('name'))}"]`;
+          let refId;
+          if (isInteractive) {
+            refId = ids.get(el);
+            if (refId === undefined) {
+              refId = nextId++;
+              globalThis.__bayNextRefId = nextId;
+              ids.set(el, refId);
+            }
+            refs.set('@e' + refId, new WeakRef(el));
+          }
           out.push({
+            refId,
             role: role || (isInteractive ? 'button' : tag),
             tag,
             name: text,
@@ -244,7 +257,6 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
             testid,
             icon,
             near: nearHeading,
-            selector: css,
             rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]
           });
         }
@@ -256,6 +268,8 @@ const DOM_PROBE_SCRIPT: &str = r#"((scopeSel, allMode) => {
     }
   };
   walk(activeRoot, 0);
+  globalThis.__bayRefs = refs;
+  base.nextId = nextId;
   base.elements = out;
   return base;
 })"#;
@@ -287,32 +301,20 @@ pub async fn capture_snapshot(
 
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
 
-    // 1. Query Chromium's full AX tree (best-effort; falls back cleanly to DOM probe on minimal mocks).
-    let ax_nodes = cdp
-        .cdp_call(
-            state,
-            "Accessibility.getFullAXTree",
-            &json!({}),
-            Some(&session),
-            false,
-            15_000,
-        )
-        .await
-        .ok()
-        .and_then(|v| v.get("nodes").and_then(Value::as_array).cloned())
-        .unwrap_or_default();
-
-    // 2. Query isolated-world DOM geometry & disambiguator probe (Runtime.enable stays OFF!).
+    // The DOM probe supplies both the rendering data and exact element handles.
     let scope_json = serde_json::to_string(&opts.scope).unwrap_or_else(|_| "null".into());
-    let probe_expr = format!("({DOM_PROBE_SCRIPT})({scope_json}, {})", opts.all);
-    let mut eval_params = json!({
+    let probe_expr = format!(
+        "({DOM_PROBE_SCRIPT})({scope_json}, {}, {}, {})",
+        opts.all,
+        json!(INTERACTIVE_ROLES),
+        state.next_ref_id
+    );
+    let eval_params = json!({
         "expression": probe_expr,
         "returnByValue": true,
         "awaitPromise": false,
+        "contextId": world_id,
     });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
     let reply = cdp
         .cdp_call(
             state,
@@ -324,6 +326,9 @@ pub async fn capture_snapshot(
         )
         .await?;
     let probe = evaluated_value(&reply)?;
+    if let Some(next_id) = probe["nextId"].as_u64() {
+        state.next_ref_id = next_id;
+    }
 
     let url = probe
         .get("url")
@@ -340,13 +345,35 @@ pub async fn capture_snapshot(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let (lines, refs, boxes) = build_snapshot_lines(&ax_nodes, &probe, opts);
-
-    // Save refs into the attached tab state.
+    // The full AX tree is expensive and only used as a fallback. Never
+    // substitute the whole document for an empty scope or dialog.
+    let ax = if opts.scope.is_none()
+        && !modal_detected
+        && probe["elements"].as_array().is_none_or(Vec::is_empty)
+    {
+        cdp.cdp_call(
+            state,
+            "Accessibility.getFullAXTree",
+            &json!({}),
+            Some(&session),
+            false,
+            15_000,
+        )
+        .await
+        .ok()
+    } else {
+        None
+    };
+    let ax_nodes = ax
+        .as_ref()
+        .and_then(|tree| tree["nodes"].as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let (lines, refs, boxes) = build_snapshot_lines(ax_nodes, &probe, opts);
     let prev_lines = state
         .attached
         .get(target_id)
-        .map(|t| t.last_snapshot_lines.clone())
+        .map(|t| t.last_snapshot_lines.as_slice())
         .unwrap_or_default();
     let (fitted, omitted) = fit_to_budget(&lines, opts.max_chars);
 
@@ -372,15 +399,16 @@ pub async fn capture_snapshot(
     if opts.interactive_only
         && !opts.full
         && opts.find_query.is_none()
-        && let Some(diff_lines) = compute_incremental_diff(&prev_lines, &fitted)
+        && let Some(diff_lines) = compute_incremental_diff(prev_lines, &fitted)
     {
         display_lines = diff_lines;
         is_diff = true;
     }
 
+    let ref_count = refs.len();
     if let Some(tab) = state.attached.get_mut(target_id) {
-        tab.earlier_refs = std::mem::replace(&mut tab.refs, refs.clone());
-        tab.last_snapshot_lines = fitted.clone();
+        tab.earlier_refs = std::mem::replace(&mut tab.refs, refs);
+        tab.last_snapshot_lines = fitted;
     }
 
     // Optional atomic screenshot capture with pixel bounding boxes.
@@ -436,7 +464,7 @@ pub async fn capture_snapshot(
         "title": title,
         "modalScoped": modal_detected,
         "diff": is_diff,
-        "refs": refs.len(),
+        "refs": ref_count,
         "omitted": omitted,
         "chars": body.len(),
         "text": wrapped,
@@ -461,29 +489,26 @@ pub fn build_snapshot_lines(
     let mut lines: Vec<SnapshotLine> = Vec::new();
     let mut refs: HashMap<String, RefEntry> = HashMap::new();
     let mut boxes = serde_json::Map::new();
-    let mut ref_counter = 0usize;
 
     let probe_elements = probe
         .get("elements")
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
 
     // Detect duplicate `(role, name)` pairs so we add disambiguators (`(near "...")`, `(testid "...")`, `(icon "...")`).
-    let mut role_name_counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut role_name_counts = HashMap::new();
     if !probe_elements.is_empty() {
-        for el in &probe_elements {
+        for el in probe_elements {
             let role = el.get("role").and_then(Value::as_str).unwrap_or("");
             let name = el.get("name").and_then(Value::as_str).unwrap_or("");
-            *role_name_counts
-                .entry((role.to_owned(), name.to_owned()))
-                .or_insert(0) += 1;
+            *role_name_counts.entry((role, name)).or_insert(0) += 1;
         }
     }
 
     if !probe_elements.is_empty() {
         let mut folded_keys: HashSet<String> = HashSet::new();
-        for el in &probe_elements {
+        for el in probe_elements {
             let role = el.get("role").and_then(Value::as_str).unwrap_or("generic");
             let name = sanitize_terminal_text(el.get("name").and_then(Value::as_str).unwrap_or(""));
             let depth = el.get("depth").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -511,12 +536,6 @@ pub fn build_snapshot_lines(
             let testid = el.get("testid").and_then(Value::as_str).unwrap_or("");
             let icon = el.get("icon").and_then(Value::as_str).unwrap_or("");
             let near = el.get("near").and_then(Value::as_str).unwrap_or("");
-            let selector = el
-                .get("selector")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-
             if opts.fold && !interactive && !name.is_empty() {
                 let fk = format!("{role}:{name}");
                 if !folded_keys.insert(fk) {
@@ -529,17 +548,14 @@ pub fn build_snapshot_lines(
             let mut text = String::new();
             text.push_str(&pad);
 
-            let ref_id = if interactive {
-                ref_counter += 1;
-                let id = format!("@e{ref_counter}");
+            if interactive && let Some(number) = el["refId"].as_u64() {
+                let id = format!("@e{number}");
                 refs.insert(
                     id.clone(),
                     RefEntry {
                         ref_id: id.clone(),
                         role: role.to_owned(),
                         name: name.clone(),
-                        backend_node_id: None,
-                        selector,
                     },
                 );
                 if let Some(rect) = el.get("rect") {
@@ -547,10 +563,7 @@ pub fn build_snapshot_lines(
                 }
                 text.push_str(&id);
                 text.push(' ');
-                Some(id)
-            } else {
-                None
-            };
+            }
 
             text.push_str(role);
             if !name.is_empty() {
@@ -570,7 +583,7 @@ pub fn build_snapshot_lines(
             }
 
             let is_dup = role_name_counts
-                .get(&(role.to_owned(), name.clone()))
+                .get(&(role, name.as_str()))
                 .copied()
                 .unwrap_or(0)
                 > 1;
@@ -584,7 +597,6 @@ pub fn build_snapshot_lines(
                 }
             }
 
-            let _ = ref_id;
             let tier = if interactive {
                 LineTier::Interactive
             } else if is_structure {
@@ -633,7 +645,6 @@ pub fn build_snapshot_lines(
         if !interactive && !is_structure && name.is_empty() {
             continue;
         }
-        let backend_node_id = node.get("backendDOMNodeId").and_then(Value::as_i64);
         let disabled = node
             .get("properties")
             .and_then(Value::as_array)
@@ -644,24 +655,9 @@ pub fn build_snapshot_lines(
                 })
             });
 
-        let mut text = String::new();
-        if interactive {
-            ref_counter += 1;
-            let id = format!("@e{ref_counter}");
-            refs.insert(
-                id.clone(),
-                RefEntry {
-                    ref_id: id.clone(),
-                    role: role.clone(),
-                    name: name.clone(),
-                    backend_node_id,
-                    selector: None,
-                },
-            );
-            text.push_str(&id);
-            text.push(' ');
-        }
-        text.push_str(&role);
+        // AX-only entries lack an exact DOM handle. Show their text without
+        // advertising a ref that would have to guess between similar controls.
+        let mut text = role.clone();
         if !name.is_empty() {
             text.push_str(&format!(" \"{name}\""));
         }
@@ -684,4 +680,65 @@ pub fn build_snapshot_lines(
     }
 
     (lines, refs, boxes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browse::locators::{JS_RESOLVE_LOCATOR_HELPER, parse_locator, steps_to_json};
+
+    #[test]
+    fn refs_follow_the_exact_button_across_reordering_and_expire_on_removal() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let fixture = r#"
+                const location = { href: 'https://example.org' };
+                const document = { querySelectorAll: () => [] };
+                const getComputedStyle = () => ({});
+                const button = () => ({
+                    ownerDocument: document, isConnected: true, nodeType: 1,
+                    tagName: 'BUTTON', children: [], textContent: 'Delete',
+                    getAttribute: () => null, closest: () => null, querySelector: () => null,
+                    getBoundingClientRect: () => ({ width: 12, height: 12 }),
+                });
+                const first = button(), second = button();
+                document.body = { ...button(), tagName: 'DIV', children: [first, second] };
+            "#;
+            let setup = format!(
+                "{fixture}\n{JS_RESOLVE_LOCATOR_HELPER}\nconst probe = {DOM_PROBE_SCRIPT};\nconst initial = probe(null, true, {}, 1); JSON.stringify(initial)",
+                json!(INTERACTIVE_ROLES),
+            );
+            let raw = ctx.eval::<String,_>(setup).unwrap();
+            let probe: Value = serde_json::from_str(&raw).unwrap();
+            let (_, refs, _) = build_snapshot_lines(&[], &probe, &SnapshotOptions::default());
+            let steps = steps_to_json(&parse_locator("@e2", Some(&refs["@e2"]), false));
+            let check = format!(
+                r#"const selected = () => __bayResolveSteps({steps})[0];
+                const before = selected() === second;
+                document.body.children.reverse();
+                const reordered = probe(null, true, {}, initial.nextId);
+                const after = selected() === second && reordered.elements[0].refId === 2;
+                second.isConnected = false;
+                document.body.children = [first, button()];
+                const retry = probe(null, true, ['button'], 1);
+                before && after && selected() === undefined && retry.elements[1].refId === 3"#,
+                json!(INTERACTIVE_ROLES),
+            );
+            assert!(ctx.eval::<bool,_>(check).unwrap());
+        });
+    }
+
+    #[test]
+    fn replacing_a_control_with_the_same_label_updates_the_diff() {
+        let prev: Vec<String> = (1..=5)
+            .map(|i| format!("@e{i} button \"Delete\""))
+            .collect();
+        let mut next = prev.clone();
+        next[1] = "@e6 button \"Delete\"".into();
+        assert_eq!(
+            compute_incremental_diff(&prev, &next).unwrap(),
+            ["- @e2 button \"Delete\"", "+ @e6 button \"Delete\""]
+        );
+    }
 }

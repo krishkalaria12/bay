@@ -17,7 +17,7 @@ use crate::http::get_json;
 
 use super::DaemonConfig;
 use super::keys::modifiers_of;
-use super::state::{AttachedTab, ISOLATED_WORLD_NAME, SessionState, now_ms};
+use super::state::{AttachedTab, ISOLATED_WORLD_NAME, SessionState, TabOptions, now_ms};
 
 /// Blocked URL patterns applied to session tabs when `--lean` mode is enabled.
 const LEAN_BLOCKED_URLS: &[&str] = &[
@@ -107,6 +107,7 @@ pub fn evaluated_value(reply: &Value) -> Result<Value, BrowseError> {
 /// Live CDP link owned by one `bay browse` daemon.
 pub struct WarmCdp {
     config: DaemonConfig,
+    world_name: String,
     cdp: Option<Cdp>,
     active_endpoint_url: Option<String>,
     intentional_idle_drop: bool,
@@ -115,14 +116,18 @@ pub struct WarmCdp {
 }
 
 impl WarmCdp {
-    pub fn new(config: DaemonConfig) -> Self {
-        Self {
+    pub fn new(config: DaemonConfig) -> Result<Self, String> {
+        // Concurrent daemons can attach to the same frame. Chromium can reuse named
+        // worlds, so each instance needs its own registry of exact DOM references.
+        let nonce = getrandom::u64().map_err(|e| format!("rng failed: {e}"))?;
+        Ok(Self {
             config,
+            world_name: format!("{ISOLATED_WORLD_NAME}-{nonce:016x}"),
             cdp: None,
             active_endpoint_url: None,
             intentional_idle_drop: false,
             caller: CallerPayload::default(),
-        }
+        })
     }
 
     /// Notes which program's command runs next, and tells Bay when it's another than before.
@@ -191,6 +196,7 @@ impl WarmCdp {
         {
             // Browser restarted — clear stale target pointers.
             state.attached.clear();
+            state.tab_options.clear();
             state.current_target_id = None;
         }
         state.browser_generation = generation;
@@ -306,7 +312,7 @@ impl WarmCdp {
         if let Some(world_id) = tab.world_id {
             return Some(world_id);
         }
-        self.create_isolated_world(state, session_id).await
+        self.create_isolated_world(state, session_id).await.ok()
     }
 
     async fn call_once(
@@ -459,6 +465,9 @@ impl WarmCdp {
             )
             .await;
 
+        if let Some(options) = state.tab_options.get(target_id).copied() {
+            self.apply_tab_options(state, &session_id, options).await?;
+        }
         let owned = state.owned_targets.contains(target_id);
         state.attached.insert(
             target_id.to_owned(),
@@ -467,9 +476,6 @@ impl WarmCdp {
                 session_id: session_id.clone(),
                 world_id: None,
                 bay_tab_id: None,
-                lean: false,
-                instant_motion: false,
-                viewport: None,
                 owned_by_session: owned,
                 refs: Default::default(),
                 earlier_refs: Default::default(),
@@ -485,13 +491,13 @@ impl WarmCdp {
         &mut self,
         state: &mut SessionState,
         target_id: &str,
-    ) -> Result<(String, Option<i64>), BrowseError> {
+    ) -> Result<(String, i64), BrowseError> {
         let session_id = self.ensure_attached(state, target_id, false).await?;
         if let Some(world_id) = state.attached.get(target_id).and_then(|t| t.world_id) {
-            return Ok((session_id, Some(world_id)));
+            return Ok((session_id, world_id));
         }
-        // Best effort; falls back cleanly to the default world on minimal CDP mocks.
-        let world_id = self.create_isolated_world(state, &session_id).await;
+        // Never run automation helpers in the page's own context on setup failure.
+        let world_id = self.create_isolated_world(state, &session_id).await?;
         Ok((session_id, world_id))
     }
 
@@ -501,11 +507,8 @@ impl WarmCdp {
         &mut self,
         state: &mut SessionState,
         target_id: &str,
-    ) -> Result<(String, Option<i64>), BrowseError> {
-        let (session_id, Some(world_id)) = self.ensure_isolated_world(state, target_id).await?
-        else {
-            return self.ensure_isolated_world(state, target_id).await;
-        };
+    ) -> Result<(String, i64), BrowseError> {
+        let (session_id, world_id) = self.ensure_isolated_world(state, target_id).await?;
         self.cdp_call(
             state,
             "Runtime.evaluate",
@@ -522,7 +525,7 @@ impl WarmCdp {
         &mut self,
         state: &mut SessionState,
         session_id: &str,
-    ) -> Option<i64> {
+    ) -> Result<i64, BrowseError> {
         let frame_tree = self
             .call_once(
                 state,
@@ -532,29 +535,34 @@ impl WarmCdp {
                 false,
                 5_000,
             )
-            .await
-            .ok()?;
+            .await?;
         let frame_id = frame_tree
             .pointer("/frameTree/frame/id")
-            .and_then(Value::as_str)?;
+            .and_then(Value::as_str)
+            .ok_or_else(|| BrowseError::failed("Missing main frame for isolated world."))?;
         let world = self
             .call_once(
                 state,
                 "Page.createIsolatedWorld",
                 &json!({
                     "frameId": frame_id,
-                    "worldName": ISOLATED_WORLD_NAME,
+                    "worldName": self.world_name,
                     "grantUniveralAccess": false
                 }),
                 Some(session_id),
                 false,
                 5_000,
             )
-            .await
-            .ok()?;
-        let world_id = world.get("executionContextId").and_then(Value::as_i64)?;
-        state.tab_of_session(session_id)?.world_id = Some(world_id);
-        Some(world_id)
+            .await?;
+        let world_id = world
+            .get("executionContextId")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| BrowseError::failed("Cannot create isolated world."))?;
+        state
+            .tab_of_session(session_id)
+            .ok_or_else(|| BrowseError::failed("Tab detached while creating isolated world."))?
+            .world_id = Some(world_id);
+        Ok(world_id)
     }
 
     /// Evaluates an expression in a tab and gives back its value; what the expression throws is the error.
@@ -568,7 +576,8 @@ impl WarmCdp {
         timeout_ms: u64,
     ) -> Result<Value, BrowseError> {
         let (session, world_id) = if isolated {
-            self.ensure_isolated_world(state, tid).await?
+            let (session, id) = self.ensure_isolated_world(state, tid).await?;
+            (session, Some(id))
         } else {
             (self.ensure_attached(state, tid, mutating).await?, None)
         };
@@ -603,57 +612,77 @@ impl WarmCdp {
         viewport: Option<(u32, u32)>,
     ) -> Result<(), BrowseError> {
         let session_id = self.ensure_attached(state, target_id, true).await?;
-        if lean {
-            let _ = self
-                .cdp_call(
-                    state,
-                    "Network.enable",
-                    &json!({}),
-                    Some(&session_id),
-                    false,
-                    5_000,
-                )
-                .await;
-            let _ = self
-                .cdp_call(
-                    state,
-                    "Network.setBlockedURLs",
-                    &json!({ "urls": LEAN_BLOCKED_URLS }),
-                    Some(&session_id),
-                    true,
-                    5_000,
-                )
-                .await;
-            if let Some(tab) = state.attached.get_mut(target_id) {
-                tab.lean = true;
-            }
+        let current = state
+            .tab_options
+            .get(target_id)
+            .copied()
+            .unwrap_or_default();
+        let changes = TabOptions {
+            lean: lean && !current.lean,
+            instant_motion: instant_motion && !current.instant_motion,
+            viewport: viewport.filter(|size| Some(*size) != current.viewport),
+        };
+        if changes != TabOptions::default() {
+            self.apply_tab_options(state, &session_id, changes).await?;
+            state.tab_options.insert(
+                target_id.to_owned(),
+                TabOptions {
+                    lean: lean || current.lean,
+                    instant_motion: instant_motion || current.instant_motion,
+                    viewport: viewport.or(current.viewport),
+                },
+            );
         }
-        if instant_motion {
-            let _ = self
-                .cdp_call(
-                    state,
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    &json!({ "source": INSTANT_MOTION_SCRIPT }),
-                    Some(&session_id),
-                    true,
-                    5_000,
-                )
-                .await;
-            let _ = self
-                .cdp_call(
-                    state,
-                    "Runtime.evaluate",
-                    &json!({ "expression": INSTANT_MOTION_SCRIPT, "returnByValue": true }),
-                    Some(&session_id),
-                    true,
-                    5_000,
-                )
-                .await;
-            if let Some(tab) = state.attached.get_mut(target_id) {
-                tab.instant_motion = true;
-            }
+        Ok(())
+    }
+
+    async fn apply_tab_options(
+        &mut self,
+        state: &mut SessionState,
+        session_id: &str,
+        options: TabOptions,
+    ) -> Result<(), BrowseError> {
+        if options.lean {
+            self.cdp_call(
+                state,
+                "Network.enable",
+                &json!({}),
+                Some(session_id),
+                false,
+                5_000,
+            )
+            .await?;
+            self.cdp_call(
+                state,
+                "Network.setBlockedURLs",
+                &json!({ "urls": LEAN_BLOCKED_URLS }),
+                Some(session_id),
+                true,
+                5_000,
+            )
+            .await?;
         }
-        if let Some((w, h)) = viewport {
+        if options.instant_motion {
+            self.cdp_call(
+                state,
+                "Page.addScriptToEvaluateOnNewDocument",
+                &json!({ "source": INSTANT_MOTION_SCRIPT }),
+                Some(session_id),
+                true,
+                5_000,
+            )
+            .await?;
+            self.cdp_call(
+                state,
+                "Runtime.evaluate",
+                &json!({ "expression": INSTANT_MOTION_SCRIPT, "returnByValue": true }),
+                Some(session_id),
+                true,
+                5_000,
+            )
+            .await?;
+        }
+        if let Some((w, h)) = options.viewport {
             self.cdp_call(
                 state,
                 "Emulation.setDeviceMetricsOverride",
@@ -663,14 +692,11 @@ impl WarmCdp {
                     "deviceScaleFactor": 1,
                     "mobile": false
                 }),
-                Some(&session_id),
+                Some(session_id),
                 true,
                 5_000,
             )
             .await?;
-            if let Some(tab) = state.attached.get_mut(target_id) {
-                tab.viewport = Some((w, h));
-            }
         }
         Ok(())
     }

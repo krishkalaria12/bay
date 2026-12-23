@@ -35,6 +35,8 @@ struct MockCdpState {
     attaches: AtomicUsize,
     visibility_polls: AtomicUsize,
     drop_next_mouse_pressed: AtomicBool,
+    reject_enter: AtomicBool,
+    reject_close: AtomicBool,
     /// The isolated world of the page now showing; `navigate` ends it.
     world: AtomicU64,
     /// How many of the first sessions belong to tabs that were closed.
@@ -55,6 +57,8 @@ impl MockCdpState {
             attaches: AtomicUsize::new(0),
             visibility_polls: AtomicUsize::new(0),
             drop_next_mouse_pressed: AtomicBool::new(false),
+            reject_enter: AtomicBool::new(false),
+            reject_close: AtomicBool::new(false),
             world: AtomicU64::new(42),
             closed_sessions: AtomicUsize::new(0),
             methods: Mutex::new(Vec::new()),
@@ -140,6 +144,19 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                     }
 
                     if method == "Input.dispatchKeyEvent"
+                        && params["type"] != "keyUp"
+                        && params["key"] == "Enter"
+                        && state.reject_enter.load(Ordering::SeqCst)
+                    {
+                        let reply = json!({
+                            "id": id, "sessionId": session,
+                            "error": { "code": -32000, "message": "failed chord" }
+                        });
+                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                        continue;
+                    }
+
+                    if method == "Input.dispatchKeyEvent"
                         && params.get("type").and_then(Value::as_str) == Some("keyUp")
                         && let Some(k) = params.get("key").and_then(Value::as_str)
                     {
@@ -175,14 +192,17 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                     }
 
                     let result = match method.as_str() {
-                        "Target.getTargets" => json!({
-                            "targetInfos": [{
-                                "targetId": "T1",
-                                "type": "page",
-                                "title": "Bay Fast Page",
-                                "url": "https://bay.example"
-                            }]
-                        }),
+                        "Target.getTargets" => {
+                            let mut pages = vec![json!({
+                                "targetId":"T1", "type":"page", "title":"Bay Fast Page", "url":"https://bay.example"
+                            })];
+                            if !state.created_targets.lock().await.is_empty() {
+                                pages.push(
+                                    json!({"targetId":"T2", "type":"page", "url":"about:blank"}),
+                                );
+                            }
+                            json!({"targetInfos":pages})
+                        }
                         "Target.createTarget" => {
                             state.created_targets.lock().await.push(params.clone());
                             json!({ "targetId": "T2" })
@@ -196,8 +216,13 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             let n = state.attaches.fetch_add(1, Ordering::SeqCst) + 1;
                             json!({ "sessionId": format!("S{n}") })
                         }
-                        "Target.closeTarget" => json!({ "success": true }),
+                        "Target.closeTarget" => {
+                            json!({ "success": !state.reject_close.load(Ordering::SeqCst) })
+                        }
                         "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "F1" } } }),
+                        "Page.createIsolatedWorld" if state.world.load(Ordering::SeqCst) == 0 => {
+                            json!({})
+                        }
                         "Page.createIsolatedWorld" => {
                             json!({ "executionContextId": state.world.load(Ordering::SeqCst) })
                         }
@@ -236,7 +261,7 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                     "url": "https://bay.example",
                                     "title": "Bay Fast Page",
                                     "elements": [
-                                        { "role": "button", "name": "Next", "interactive": true }
+                                        { "role": "button", "name": "Next", "refId": 1, "interactive": true }
                                     ]
                                 })
                             } else if expr.contains("const middle = ()") {
@@ -338,6 +363,27 @@ impl TestDaemon {
             .await
             .map(|reply| reply.value)
     }
+}
+
+#[tokio::test]
+async fn isolated_reads_never_fall_back_to_the_page_context() {
+    let browser = MockCdpState::new();
+    browser.world.store(0, Ordering::SeqCst);
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("no-world", ws_url).await;
+    let error = daemon
+        .send("get", json!({ "what": "title" }))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("isolated world"));
+    assert!(
+        !browser
+            .methods
+            .lock()
+            .await
+            .iter()
+            .any(|m| m == "Runtime.evaluate")
+    );
 }
 
 #[tokio::test]
@@ -926,10 +972,11 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
         .await
         .unwrap();
     assert_eq!(st.value["cdpConnected"], json!(false));
+    cdp_state.methods.lock().await.clear();
     let after_idle = send_command(
         &opts,
         "get",
-        json!({ "what": "title" }),
+        json!({ "what": "title", "targetId": "T2" }),
         Duration::from_secs(5),
         false,
     )
@@ -937,6 +984,20 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
     .unwrap();
     assert_eq!(after_idle.value["value"], json!("Bay Fast Page"));
     assert_eq!(cdp_state.connections.load(Ordering::SeqCst), 2);
+    {
+        let methods = cdp_state.methods.lock().await;
+        for method in [
+            "Network.setBlockedURLs",
+            "Page.addScriptToEvaluateOnNewDocument",
+            "Emulation.setDeviceMetricsOverride",
+        ] {
+            assert_eq!(
+                methods.iter().filter(|m| *m == method).count(),
+                1,
+                "{method}"
+            );
+        }
+    }
 
     // 6. Browser-initiated disconnect during an in-flight mutating click returns `outcome_unknown`
     // and NEVER auto-retries!
@@ -962,6 +1023,82 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
     assert_eq!(stopped.value["stopped"], json!(true));
     let _ = tokio::time::timeout(Duration::from_secs(2), daemon_task).await;
     server_handle.abort();
+}
+
+#[tokio::test]
+async fn a_failed_close_keeps_the_tab_owned_for_cleanup() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("failed-close", ws_url).await;
+    daemon.send("open", json!({})).await.unwrap();
+    browser.reject_close.store(true, Ordering::SeqCst);
+    let close = json!({ "allOwned": true });
+    assert!(daemon.send("close", close.clone()).await.is_err());
+    assert_eq!(
+        daemon.send("status", json!({})).await.unwrap()["ownedTabs"],
+        1
+    );
+    browser.reject_close.store(false, Ordering::SeqCst);
+    assert_eq!(
+        daemon.send("close", close).await.unwrap()["closed"],
+        json!(["T2"])
+    );
+    assert_eq!(
+        daemon.send("status", json!({})).await.unwrap()["ownedTabs"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_failed_chord_releases_held_modifiers_before_the_next_command() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("failed-chord", ws_url).await;
+    browser.reject_enter.store(true, Ordering::SeqCst);
+    let err = daemon
+        .send("press", json!({ "key": "Shift+Enter" }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("failed chord"), "{err}");
+    assert_eq!(*browser.key_ups.lock().await, ["Enter", "Shift"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn explicit_environment_endpoint_skips_native_control_discovery() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let root = tempfile::tempdir().unwrap();
+    let native =
+        std::os::unix::net::UnixListener::bind(root.path().join("BayControl.sock")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        root.path().join("BayControl.sock"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    native.set_nonblocking(true).unwrap();
+    let run = |cmd| {
+        let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_bay"));
+        process
+            .args(["browse", "--session", "explicit-url", "--data-dir"])
+            .arg(root.path())
+            .arg(cmd)
+            .env("BAY_CDP_URL", &ws_url);
+        process
+    };
+    let result = run("tabs").output().await.unwrap();
+    let _ = run("stop").output().await;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(browser.connections.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        native.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 #[cfg(unix)]
@@ -1235,8 +1372,8 @@ fn phase3_untrusted_boundaries_budget_collapsing_diff_and_locators() {
         "url": "https://bay.example/orders",
         "title": "Orders",
         "elements": [
-            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "near": "Order #101", "rect": [10, 20, 60, 24] },
-            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "near": "Order #102", "rect": [10, 60, 60, 24] }
+            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "refId": 1, "near": "Order #101", "rect": [10, 20, 60, 24] },
+            { "role": "button", "name": "Delete", "interactive": true, "depth": 1, "refId": 2, "near": "Order #102", "rect": [10, 60, 60, 24] }
         ]
     });
     let (built, refs, boxes) = build_snapshot_lines(
@@ -1359,7 +1496,9 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
                                 "url": "https://bay.example/app"
                             }]
                         }),
-                        "Target.attachToTarget" => json!({ "sessionId": "S1" }),
+                        "Target.attachToTarget" => {
+                            json!({ "sessionId": if params["targetId"] == "T2" { "S2" } else { "S1" } })
+                        }
                         "Target.createTarget" => json!({ "targetId": "T_CLONE" }),
                         "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "F1" } } }),
                         "Page.createIsolatedWorld" => json!({ "executionContextId": 99 }),
@@ -1380,8 +1519,16 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
                                 .get("expression")
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
-                            let val = if expr == "document.title" {
-                                json!("Bay Rich App")
+                            let val = if expr.starts_with("Boolean(") {
+                                json!(true)
+                            } else if expr == "document.title" {
+                                if session.as_deref() == Some("S2") {
+                                    json!("Second")
+                                } else {
+                                    json!("Bay Rich App")
+                                }
+                            } else if expr == "location.origin" {
+                                json!("https://bay.example")
                             } else if expr == "location.href" {
                                 json!("https://bay.example/app")
                             } else if expr.contains("__bayClickDelivered = false")
@@ -1401,7 +1548,7 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
                                     els.push(json!({
                                         "role": if i == 25 { "button" } else { "textbox" },
                                         "name": if i == 25 { "Submit Form".to_owned() } else { format!("Field {i} Long Descriptive Name") },
-                                        "interactive": true,
+                                        "refId": i, "interactive": true,
                                         "depth": 1,
                                         "checked": checked,
                                         "rect": [10, i * 30, 180, 24]
@@ -1616,6 +1763,27 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
     assert!(pdf_res.value["bytes"].as_u64().unwrap_or(0) > 0);
     assert_eq!(mock.runtime_enables.load(Ordering::SeqCst), 0);
 
+    // A run can fan out only within its target. The default still applies after an override.
+    let mixed = send_command(
+        &opts,
+        "batch",
+        json!({
+            "parallel": true, "targetId": "T1", "steps": [
+                {"cmd":"get", "params":{"what":"title","targetId":"T2"}},
+                {"cmd":"get", "params":{"what":"title","targetId":"T2"}},
+                {"cmd":"get", "params":{"what":"title"}}
+            ]
+        }),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(mixed.value["parallel"], true);
+    for (index, expected) in ["Second", "Second", "Bay Rich App"].iter().enumerate() {
+        assert_eq!(mixed.value["results"][index]["result"]["value"], *expected);
+    }
+
     // 6. Saved Flows: v1 API flow detects shape drift; v2 action flow heals broken primary locator!
     let api_flow = SavedFlow {
         version: 1,
@@ -1662,6 +1830,21 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
             value: None,
         }],
     };
+    let mut wrong_site = action_flow.clone();
+    wrong_site.origin = Some("https://other.example".into());
+    save_flow(Some(&data_dir), &wrong_site).unwrap();
+    let err = send_command(
+        &opts,
+        "flow.run",
+        json!({"name":"submit_flow"}),
+        Duration::from_secs(5),
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, BrowseClientError::Remote { ref code, .. } if code == "cross_origin_refused")
+    );
     save_flow(Some(&data_dir), &action_flow).unwrap();
     let healed = send_command(
         &opts,

@@ -106,8 +106,8 @@ pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
     let _lock_file = wait_for_lock(&lock_path).await?;
 
     let core = Arc::new(Mutex::new(DaemonCore {
-        cdp: WarmCdp::new(config.clone()),
-        state: SessionState::new(config.session.clone(), config.browse_dir.clone()),
+        cdp: WarmCdp::new(config.clone())?,
+        state: SessionState::for_daemon(&config),
         data_dir: config.data_dir.clone(),
         last_activity: Instant::now(),
         stop_requested: false,
@@ -341,20 +341,16 @@ async fn handle_connection<R, W>(
                     }
                 }
             };
-            match outcome {
-                Some(res) => {
-                    guard.last_activity = Instant::now();
-                    guard.state.commands_served += 1;
-                    res
-                }
-                None => {
-                    // Client disconnected (Ctrl-C): future is dropped, release held inputs cleanly!
-                    let DaemonCore { cdp, state, .. } = &mut *guard;
-                    cdp.release_held_inputs(state).await;
-                    guard.last_activity = Instant::now();
-                    return;
-                }
-            }
+            // The command future is gone. Finish bounded input cleanup even if
+            // its client disconnects while we're recovering from a CDP error.
+            let DaemonCore { cdp, state, .. } = &mut *guard;
+            cdp.release_held_inputs(state).await;
+            guard.last_activity = Instant::now();
+            let Some(result) = outcome else {
+                return;
+            };
+            guard.state.commands_served += 1;
+            result
         }
     };
 
@@ -436,9 +432,10 @@ async fn run_command(
                 .and_then(Value::as_str)
                 .ok_or_else(|| BrowseError::failed("Target.createTarget returned no targetId"))?
                 .to_owned();
+            // A failed attach still leaves the new target open and owned by this session.
+            state.record_owned_tab(&tid, None, url);
             let _ = cdp.ensure_attached(state, &tid, true).await?;
             state.current_target_id = Some(tid.clone());
-            state.record_owned_tab(&tid, None, url);
             apply_optional_tab_flags(cdp, state, &tid, params).await?;
             Ok(json!({ "targetId": tid, "url": url }))
         }
@@ -476,52 +473,47 @@ async fn run_command(
             }))
         }
         "close" => {
-            if params
-                .get("allOwned")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                let owned: Vec<String> = state.owned_targets.iter().cloned().collect();
-                let mut closed = Vec::new();
-                for tid in owned {
-                    let _ = cdp
-                        .cdp_call(
-                            state,
-                            "Target.closeTarget",
-                            &json!({ "targetId": tid }),
-                            None,
-                            true,
-                            5_000,
-                        )
-                        .await;
-                    state.attached.remove(&tid);
-                    state.remove_owned_tab(&tid);
-                    if state.current_target_id.as_deref() == Some(tid.as_str()) {
-                        state.current_target_id = None;
-                    }
-                    closed.push(tid);
+            let targets = if params["allOwned"].as_bool() == Some(true) {
+                let mut owned: Vec<_> = state.owned_targets.iter().cloned().collect();
+                if !owned.is_empty() {
+                    // A tab closed outside the daemon must not block cleanup of the rest.
+                    let pages = cdp.list_page_targets(state).await?;
+                    let live: std::collections::HashSet<_> = pages
+                        .iter()
+                        .filter_map(|page| page["targetId"].as_str())
+                        .collect();
+                    owned.retain(|tid| {
+                        if live.contains(tid.as_str()) {
+                            return true;
+                        }
+                        state.forget_target(tid);
+                        false
+                    });
                 }
-                return Ok(json!({ "closed": closed }));
+                owned
+            } else {
+                vec![
+                    cdp.resolve_target(state, str_opt(params, "targetId"))
+                        .await?,
+                ]
+            };
+            for tid in &targets {
+                let result = cdp
+                    .cdp_call(
+                        state,
+                        "Target.closeTarget",
+                        &json!({ "targetId": tid }),
+                        None,
+                        true,
+                        10_000,
+                    )
+                    .await?;
+                if result["success"].as_bool() == Some(false) {
+                    return Err(BrowseError::failed(format!("Couldn't close tab '{tid}'.")));
+                }
+                state.forget_target(tid);
             }
-            let tid = cdp
-                .resolve_target(state, str_opt(params, "targetId"))
-                .await?;
-            let _ = cdp
-                .cdp_call(
-                    state,
-                    "Target.closeTarget",
-                    &json!({ "targetId": tid }),
-                    None,
-                    true,
-                    10_000,
-                )
-                .await?;
-            state.attached.remove(&tid);
-            state.remove_owned_tab(&tid);
-            if state.current_target_id.as_deref() == Some(tid.as_str()) {
-                state.current_target_id = None;
-            }
-            Ok(json!({ "closed": [tid] }))
+            Ok(json!({ "closed": targets }))
         }
         "get" => {
             let tid = cdp
@@ -873,8 +865,8 @@ async fn run_command(
                         5_000,
                     )
                     .await?;
-                if let Some(tab) = state.attached.get_mut(&tid) {
-                    tab.viewport = None;
+                if let Some(options) = state.tab_options.get_mut(&tid) {
+                    options.viewport = None;
                 }
                 return Ok(json!({ "cleared": true, "targetId": tid }));
             }

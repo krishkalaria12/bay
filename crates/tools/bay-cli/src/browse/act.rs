@@ -108,10 +108,8 @@ pub async fn confirmed_click(
     // Arm isolated-world capture listener to verify trusted click delivery.
     let (_, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
     let arm_script = "(() => { window.__bayClickDelivered = false; const h = () => { window.__bayClickDelivered = true; }; window.addEventListener('pointerdown', h, { capture: true, once: true }); window.addEventListener('click', h, { capture: true, once: true }); return true; })()";
-    let mut arm_params = json!({ "expression": arm_script, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        arm_params["contextId"] = json!(ctx);
-    }
+    let arm_params =
+        json!({ "contextId": world_id, "expression": arm_script, "returnByValue": true });
     let _ = cdp
         .cdp_call(
             state,
@@ -180,11 +178,7 @@ pub async fn confirmed_click(
     state.held.mouse_button = None;
 
     // No flag means the click left the page, which counts as delivered.
-    let mut check_params =
-        json!({ "expression": "window.__bayClickDelivered ?? true", "returnByValue": true });
-    if let Some(ctx) = world_id {
-        check_params["contextId"] = json!(ctx);
-    }
+    let check_params = json!({ "contextId": world_id, "expression": "window.__bayClickDelivered ?? true", "returnByValue": true });
     let delivered = cdp
         .cdp_call(
             state,
@@ -213,6 +207,52 @@ pub async fn confirmed_click(
     Ok(out)
 }
 
+fn prepare_fill(steps_json: &str, value: &str) -> String {
+    let val_json = json!(value);
+    format!(
+        r#"(() => {{
+{JS_RESOLVE_LOCATOR_HELPER}
+const matches = __bayResolveSteps({steps_json});
+if (matches.length === 0) return {{ found: false }};
+const el = matches[0];
+const tag = el.tagName.toLowerCase();
+const itype = (el.type || '').toLowerCase();
+const nativeTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'];
+const textTypes = ['text', 'email', 'number', 'password', 'search', 'tel', 'url'];
+if (el.matches(':disabled,[aria-disabled="true"]')) return {{ error: 'disabled' }};
+if (el.readOnly || el.matches('[aria-readonly="true"]')) return {{ error: 'readonly' }};
+if (!(tag === 'input' && (nativeTypes.includes(itype) || textTypes.includes(itype))) &&
+    tag !== 'textarea' && !el.isContentEditable) return {{ error: 'not_editable' }};
+const focused = () => {{
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return el.isConnected && active === el;
+}};
+el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+el.focus();
+if (!focused()) return {{ error: 'focus_lost' }};
+if (tag === 'input' && nativeTypes.includes(itype)) {{
+  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  if (proto && proto.set) proto.set.call(el, {val_json});
+  else el.value = {val_json};
+  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  return {{ found: true, mode: 'native', value: el.value }};
+}}
+if ('select' in el && typeof el.select === 'function') el.select();
+if ('value' in el) {{
+  el.value = '';
+  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+}} else if (el.isContentEditable) {{
+  el.textContent = '';
+}}
+// Clearing the previous value can synchronously rerender or redirect focus.
+if (!focused()) return {{ error: 'focus_lost' }};
+return {{ found: true, mode: 'insertText', secret: tag === 'input' && itype === 'password' }};
+}})()"#
+    )
+}
+
 /// Fast unified fill supporting `@eN`, CSS, plain field labels (`fill "Email" "a@b.com"`),
 /// single-call `Input.insertText` for text/textarea, and native value+events for
 /// `date`/`time`/`color`/`range`.
@@ -234,43 +274,12 @@ pub async fn confirmed_fill(
     let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
     let steps = parse_locator(locator, ref_entry.as_ref(), true);
     let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
-    let val_json = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
 
-    let prep_expr = format!(
-        r#"(() => {{
-{JS_RESOLVE_LOCATOR_HELPER}
-const matches = __bayResolveSteps({steps_json});
-if (matches.length === 0) return {{ found: false }};
-const el = matches[0];
-el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
-el.focus();
-const tag = el.tagName.toLowerCase();
-const itype = (el.type || '').toLowerCase();
-const nativeTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'];
-if (tag === 'input' && nativeTypes.includes(itype)) {{
-  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-  if (proto && proto.set) proto.set.call(el, {val_json});
-  else el.value = {val_json};
-  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-  return {{ found: true, mode: 'native', value: el.value }};
-}}
-if ('select' in el && typeof el.select === 'function') el.select();
-if ('value' in el) {{
-  el.value = '';
-  el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-}} else if (el.isContentEditable) {{
-  el.textContent = '';
-}}
-return {{ found: true, mode: 'insertText', secret: tag === 'input' && itype === 'password' }};
-}})()"#
-    );
+    let prep_expr = prepare_fill(&steps_json, value);
 
-    let mut eval_params = json!({ "expression": prep_expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
+    let eval_params =
+        json!({ "contextId": world_id, "expression": prep_expr, "returnByValue": true });
     let prep = cdp
         .cdp_call(
             state,
@@ -285,6 +294,18 @@ return {{ found: true, mode: 'insertText', secret: tag === 'input' && itype === 
         .cloned()
         .unwrap_or_else(|| json!({ "found": false }));
 
+    if let Some(reason) = prep.get("error").and_then(Value::as_str) {
+        let code = match reason {
+            "disabled" => "disabled",
+            "readonly" => "readonly",
+            "focus_lost" => "focus_lost",
+            _ => "not_editable",
+        };
+        return Err(BrowseError::new(
+            code,
+            format!("Cannot fill '{locator}' ({code})."),
+        ));
+    }
     if prep.get("found").and_then(Value::as_bool) != Some(true) {
         return Err(BrowseError::new(
             "not_found",
@@ -369,10 +390,7 @@ return {{ ok: false, error: 'option_not_found' }};
 }})()"#
     );
 
-    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
+    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let res = cdp
         .cdp_call(
             state,
@@ -444,10 +462,7 @@ return {{ ok: true, checked: after }};
 }})()"#
     );
 
-    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
+    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let res = cdp
         .cdp_call(
             state,
@@ -521,10 +536,7 @@ if (single) {{
 return {{ ok: false, filled: 0 }};
 }})()"#
     );
-    let mut eval_params = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
+    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let res = cdp
         .cdp_call(
             state,
@@ -671,8 +683,8 @@ pub async fn drag_and_drop(
 
     let dragged = async {
         drag_mouse(cdp, state, &session, "mouseMoved", from.x, from.y).await?;
-        drag_mouse(cdp, state, &session, "mousePressed", from.x, from.y).await?;
         state.held.mouse_button = Some("left".to_owned());
+        drag_mouse(cdp, state, &session, "mousePressed", from.x, from.y).await?;
         for step in DRAG_START_STEPS {
             drag_mouse(
                 cdp,
@@ -874,13 +886,10 @@ pub async fn clone_tab(
     target_id: &str,
 ) -> Result<Value, BrowseError> {
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-    let mut eval_params = json!({
+    let eval_params = json!({ "contextId": world_id,
         "expression": "({ url: location.href, scrollX: window.scrollX || 0, scrollY: window.scrollY || 0 })",
         "returnByValue": true,
     });
-    if let Some(ctx) = world_id {
-        eval_params["contextId"] = json!(ctx);
-    }
     let meta = cdp
         .cdp_call(
             state,
@@ -918,9 +927,9 @@ pub async fn clone_tab(
         .and_then(Value::as_str)
         .ok_or_else(|| BrowseError::failed("Target.createTarget returned no targetId"))?
         .to_owned();
+    state.record_owned_tab(&new_tid, None, &url);
     let new_session = cdp.ensure_attached(state, &new_tid, true).await?;
     state.current_target_id = Some(new_tid.clone());
-    state.record_owned_tab(&new_tid, None, &url);
     if sx != 0.0 || sy != 0.0 {
         let _ = cdp
             .cdp_call(
@@ -939,4 +948,39 @@ pub async fn clone_tab(
         "url": url,
         "scroll": [sx, sy],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_requires_an_editable_target_that_actually_got_focus() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let prepare = prepare_fill(r#"[{"kind":"css","value":"input"}]"#, "new");
+            let script = format!(
+                r#"const field = {{
+                    tagName: 'INPUT', type: 'text', value: 'original', isConnected: true,
+                    matches: selector => selector.includes('disabled') && field.disabled,
+                    scrollIntoView() {{}}, focus() {{}}, dispatchEvent() {{}}
+                }};
+                const document = {{ activeElement: {{}}, querySelectorAll: () => [field] }};
+                const fill = () => {prepare};
+                field.disabled = true;
+                const disabled = fill().error;
+                field.disabled = false;
+                field.readOnly = true;
+                const readonly = fill().error;
+                field.readOnly = false;
+                const redirected = fill().error;
+                [disabled, readonly, redirected, field.value].join(',')"#,
+            );
+            assert_eq!(
+                ctx.eval::<String, _>(script).unwrap(),
+                "disabled,readonly,focus_lost,original"
+            );
+        });
+    }
 }

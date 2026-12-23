@@ -213,13 +213,7 @@ pub async fn cmd_read(
         .unwrap_or(24_000);
 
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-    let eval_in = |expr: String| {
-        let mut ep = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
-        if let Some(ctx) = world_id {
-            ep["contextId"] = json!(ctx);
-        }
-        ep
-    };
+    let eval_in = |expr: String| json!({ "contextId": world_id, "expression": expr, "returnByValue": true, "awaitPromise": true });
 
     let page_url = cdp
         .cdp_call(
@@ -408,10 +402,10 @@ pub async fn cmd_read_urls(
   const tasks = urls.map(async (raw) => {{
     try {{
       const resolved = new URL(raw, location.href);
-      if (origin !== 'null' && resolved.origin !== origin) {{
+      if (origin === 'null' || resolved.origin !== origin) {{
         return {{ url: raw, ok: false, error: 'cross_origin_refused' }};
       }}
-      const res = await fetch(resolved.href, {{ credentials: 'same-origin' }});
+      const res = await fetch(resolved.href, {{ mode: 'same-origin', credentials: 'same-origin' }});
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       const body = await res.text();
       if (ct.includes('application/json')) {{
@@ -427,10 +421,7 @@ pub async fn cmd_read_urls(
   return await Promise.all(tasks);
 }})()"#
     );
-    let mut ep = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true, "awaitPromise": true });
     let mut pages = cdp
         .cdp_call(
             state,
@@ -601,10 +592,7 @@ pub async fn cmd_query(
   }});
 }})()"#
     );
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let rows = cdp
         .cdp_call(
             state,
@@ -662,10 +650,7 @@ pub async fn cmd_form(
     };
   });
 })()"#;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
     let fields = cdp
         .cdp_call(
             state,

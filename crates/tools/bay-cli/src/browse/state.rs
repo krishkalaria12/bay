@@ -14,6 +14,14 @@ use super::keys::Key;
 /// Isolated world name used by `bay browse` so page scripts can't interfere with automation helpers.
 pub const ISOLATED_WORLD_NAME: &str = "bay-browse";
 
+/// Preferences apply to a target, even after its CDP session is dropped for idle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TabOptions {
+    pub lean: bool,
+    pub instant_motion: bool,
+    pub viewport: Option<(u32, u32)>,
+}
+
 /// Cached metadata for one attached flat CDP tab session.
 #[derive(Clone, Debug)]
 pub struct AttachedTab {
@@ -21,9 +29,6 @@ pub struct AttachedTab {
     pub session_id: String,
     pub world_id: Option<i64>,
     pub bay_tab_id: Option<String>,
-    pub lean: bool,
-    pub instant_motion: bool,
-    pub viewport: Option<(u32, u32)>,
     pub owned_by_session: bool,
     pub refs: HashMap<String, RefEntry>,
     /// The refs of the snapshot before, to find a redrawn control again by role and name.
@@ -38,6 +43,7 @@ impl AttachedTab {
         self.world_id = None;
         self.refs.clear();
         self.earlier_refs.clear();
+        self.last_snapshot_lines.clear();
     }
 }
 
@@ -48,8 +54,6 @@ pub struct RefEntry {
     pub ref_id: String,
     pub role: String,
     pub name: String,
-    pub backend_node_id: Option<i64>,
-    pub selector: Option<String>,
 }
 
 /// Held input state tracked so a cancelled command (Ctrl-C) releases keys/buttons/drags cleanly.
@@ -71,6 +75,9 @@ impl HeldInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedTabRecord {
+    /// Opaque scope: never persist the browser's endpoint or its token.
+    #[serde(default)]
+    pub endpoint: String,
     pub target_id: String,
     pub bay_tab_id: Option<String>,
     pub url: String,
@@ -92,6 +99,25 @@ impl SessionTabsLedger {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
+    // Daemons have distinct session locks, but share this ledger. Lock a stable
+    // sidecar since saving replaces the ledger file itself by atomic rename.
+    fn update(browse_dir: &Path, change: impl FnOnce(&mut Self)) {
+        let Ok(lock) = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(browse_dir.join("session-tabs.lock"))
+        else {
+            return;
+        };
+        if lock.lock().is_err() {
+            return;
+        }
+        let mut ledger = Self::load(browse_dir);
+        change(&mut ledger);
+        ledger.save(browse_dir);
+    }
+
     pub fn save(&self, browse_dir: &Path) {
         let path = browse_dir.join(SESSION_TABS_FILE);
         let Ok(text) = serde_json::to_string_pretty(self) else {
@@ -108,9 +134,13 @@ impl SessionTabsLedger {
 #[derive(Debug)]
 pub struct SessionState {
     pub session_name: String,
+    endpoint: String,
     pub browse_dir: PathBuf,
     pub attached: HashMap<String, AttachedTab>,
+    pub(super) tab_options: HashMap<String, TabOptions>,
     pub current_target_id: Option<String>,
+    /// New controls get distinct IDs even after navigation, reattachment or switching tabs.
+    pub next_ref_id: u64,
     pub mouse: (f64, f64),
     pub held: HeldInput,
     pub browser_generation: Option<u64>,
@@ -122,20 +152,33 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    pub fn new(session_name: String, browse_dir: PathBuf) -> Self {
+    pub(super) fn for_daemon(config: &super::DaemonConfig) -> Self {
+        let endpoint = match (&config.ws, config.port) {
+            (Some(ws), _) => super::short_sha256_hex(ws.as_bytes(), 32),
+            (None, Some(port)) => format!("port:{port}"),
+            (None, None) => "local".to_owned(),
+        };
+        Self::new(config.session.clone(), config.browse_dir.clone(), endpoint)
+    }
+
+    fn new(session_name: String, browse_dir: PathBuf, endpoint: String) -> Self {
         let ledger = SessionTabsLedger::load(&browse_dir);
         let owned_targets: HashSet<String> = ledger
             .sessions
             .get(&session_name)
             .into_iter()
             .flatten()
+            .filter(|r| r.endpoint == endpoint)
             .map(|r| r.target_id.clone())
             .collect();
         Self {
             session_name,
+            endpoint,
             browse_dir,
             attached: HashMap::new(),
+            tab_options: HashMap::new(),
             current_target_id: None,
+            next_ref_id: 1,
             mouse: (0.0, 0.0),
             held: HeldInput::default(),
             browser_generation: None,
@@ -161,42 +204,48 @@ impl SessionState {
         else {
             return;
         };
-        self.attached.remove(&target_id);
-        if self.owned_targets.contains(&target_id) {
-            self.remove_owned_tab(&target_id);
+        self.forget_target(&target_id);
+    }
+
+    pub(super) fn forget_target(&mut self, target_id: &str) {
+        self.attached.remove(target_id);
+        self.tab_options.remove(target_id);
+        if self.owned_targets.contains(target_id) {
+            self.remove_owned_tab(target_id);
         }
-        if self.current_target_id.as_deref() == Some(target_id.as_str()) {
+        if self.current_target_id.as_deref() == Some(target_id) {
             self.current_target_id = None;
         }
     }
 
     pub fn record_owned_tab(&mut self, target_id: &str, bay_tab_id: Option<String>, url: &str) {
         self.owned_targets.insert(target_id.to_owned());
-        let mut ledger = SessionTabsLedger::load(&self.browse_dir);
-        let list = ledger
-            .sessions
-            .entry(self.session_name.clone())
-            .or_default();
-        list.retain(|r| r.target_id != target_id);
-        list.push(OwnedTabRecord {
-            target_id: target_id.to_owned(),
-            bay_tab_id,
-            url: url.to_owned(),
-            created_at_ms: now_ms(),
+        SessionTabsLedger::update(&self.browse_dir, |ledger| {
+            let list = ledger
+                .sessions
+                .entry(self.session_name.clone())
+                .or_default();
+            list.retain(|r| r.endpoint != self.endpoint || r.target_id != target_id);
+            list.push(OwnedTabRecord {
+                endpoint: self.endpoint.clone(),
+                target_id: target_id.to_owned(),
+                bay_tab_id,
+                url: url.to_owned(),
+                created_at_ms: now_ms(),
+            });
         });
-        ledger.save(&self.browse_dir);
     }
 
     pub fn remove_owned_tab(&mut self, target_id: &str) {
         self.owned_targets.remove(target_id);
-        let mut ledger = SessionTabsLedger::load(&self.browse_dir);
-        if let Some(list) = ledger.sessions.get_mut(&self.session_name) {
-            list.retain(|r| r.target_id != target_id);
-            if list.is_empty() {
-                ledger.sessions.remove(&self.session_name);
+        SessionTabsLedger::update(&self.browse_dir, |ledger| {
+            if let Some(list) = ledger.sessions.get_mut(&self.session_name) {
+                list.retain(|r| r.endpoint != self.endpoint || r.target_id != target_id);
+                if list.is_empty() {
+                    ledger.sessions.remove(&self.session_name);
+                }
             }
-            ledger.save(&self.browse_dir);
-        }
+        });
     }
 
     /// Drops transient CDP session IDs on idle disconnect while retaining tab preferences,
@@ -228,4 +277,47 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_session_on_two_browsers_has_separate_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            |endpoint: &str| SessionState::new("test".into(), dir.path().into(), endpoint.into());
+        open("local").record_owned_tab("T1", None, "about:blank");
+        assert!(open("remote").owned_targets.is_empty());
+        open("remote").record_owned_tab("T1", None, "about:blank");
+        open("local").remove_owned_tab("T1");
+        assert!(open("remote").owned_targets.contains("T1"));
+        assert!(open("local").owned_targets.is_empty());
+    }
+
+    #[test]
+    fn concurrent_sessions_retain_each_others_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let mut session =
+                    SessionState::new(index.to_string(), dir.path().into(), "local".into());
+                let barrier = &start;
+                scope.spawn(move || {
+                    barrier.wait();
+                    session.record_owned_tab("keep", None, "about:blank");
+                    session.record_owned_tab("remove", None, "about:blank");
+                    session.remove_owned_tab("remove");
+                });
+            }
+        });
+        let ledger = SessionTabsLedger::load(dir.path());
+        assert_eq!(ledger.sessions.len(), 8);
+        for tabs in ledger.sessions.values() {
+            assert_eq!(tabs.len(), 1);
+            assert_eq!(tabs[0].target_id, "keep");
+        }
+    }
 }

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use url::Url;
 
 use crate::browsing::documents_root;
 use crate::endpoint::data_root;
@@ -166,6 +167,14 @@ pub fn substitute_vars(template: &str, vars: &Map<String, Value>) -> String {
     out
 }
 
+fn flow_origin(origin: &str) -> Result<String, BrowseError> {
+    Url::parse(origin)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| url.origin().ascii_serialization())
+        .ok_or_else(|| BrowseError::bad_request("Flow origin must be an HTTP or HTTPS origin."))
+}
+
 /// Executes a saved v1 API flow or v2 action flow inside the warm daemon.
 pub async fn run_flow(
     cdp: &mut WarmCdp,
@@ -178,17 +187,22 @@ pub async fn run_flow(
 ) -> Result<Value, BrowseError> {
     let mut flow = load_flow(data_dir, name)?;
 
+    let origin = flow.origin.as_deref().map(flow_origin).transpose()?;
     if flow.kind == "api" {
         let tpl = flow
             .url_template
             .as_deref()
             .ok_or_else(|| BrowseError::failed("API flow is missing urlTemplate."))?;
         let url = substitute_vars(tpl, vars);
-        let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-        let url_json = serde_json::to_string(&url).unwrap_or_default();
+        let url_json = json!(url);
+        let expected = json!(origin);
         let expr = format!(
             r#"(async () => {{
-  const res = await fetch({url_json}, {{ method: 'GET', credentials: 'same-origin' }});
+  const expected = {expected};
+  const endpoint = new URL({url_json}, location.href);
+  if (location.origin === 'null' || (expected && expected !== location.origin) ||
+      endpoint.origin !== location.origin) return {{ refused: true }};
+  const res = await fetch(endpoint.href, {{ mode: 'same-origin', credentials: 'same-origin' }});
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   const text = await res.text();
   let data = text;
@@ -198,25 +212,22 @@ pub async fn run_flow(
   return {{ ok: res.ok, status: res.status, data }};
 }})()"#
         );
-        let mut ep = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
-        if let Some(ctx) = world_id {
-            ep["contextId"] = json!(ctx);
+        let mut reply = cdp
+            .eval_in_tab(state, target_id, &expr, true, false, 20_000)
+            .await?;
+        if reply["refused"] == true {
+            return Err(BrowseError::new(
+                "cross_origin_refused",
+                "Flow and endpoint must match the current page's origin.",
+            ));
         }
-        let reply = cdp
-            .cdp_call(
-                state,
-                "Runtime.evaluate",
-                &ep,
-                Some(&session),
-                false,
-                20_000,
-            )
-            .await?
-            .pointer("/result/value")
-            .cloned()
-            .unwrap_or_else(|| json!({ "ok": false }));
-
-        let data = reply.get("data").cloned().unwrap_or(Value::Null);
+        if reply["ok"] != true {
+            return Err(BrowseError::failed(format!(
+                "API flow failed (HTTP {}).",
+                reply["status"]
+            )));
+        }
+        let data = reply["data"].take();
         let actual_keys = json_shape_keys(&data);
         let missing: Vec<String> = flow
             .expected_keys
@@ -236,10 +247,27 @@ pub async fn run_flow(
         }));
     }
 
+    if flow.kind != "actions" {
+        return Err(BrowseError::bad_request(
+            "Flow kind must be 'api' or 'actions'.",
+        ));
+    }
     // v2 action flow with ranked locator fallback and optional `flow heal`.
     let mut step_results = Vec::with_capacity(flow.steps.len());
     let mut healed_any = false;
     for step in &mut flow.steps {
+        // An earlier action may have navigated the session tab.
+        if let Some(origin) = &origin {
+            let current = cdp
+                .eval_in_tab(state, target_id, "location.origin", true, false, 5_000)
+                .await?;
+            if current.as_str() != Some(origin.as_str()) {
+                return Err(BrowseError::new(
+                    "cross_origin_refused",
+                    "This action flow belongs to another origin.",
+                ));
+            }
+        }
         let mut chosen_locator: Option<String> = None;
         let mut fallback_used = false;
         for (idx, candidate) in step.locators.iter().enumerate() {
@@ -319,7 +347,7 @@ pub async fn run_flow(
     }
 
     if healed_any {
-        let _ = save_flow(data_dir, &flow);
+        save_flow(data_dir, &flow)?;
     }
 
     Ok(json!({
