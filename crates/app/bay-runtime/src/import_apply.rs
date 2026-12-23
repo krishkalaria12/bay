@@ -633,7 +633,14 @@ pub fn clash(b: &Browser, name: &str, used: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// A new space named for a profile or space, its colour the nearest space colour and its emoji its icon.
-pub fn new_space(b: &mut Browser, name: &str, color: Option<&str>, emoji: Option<&str>) -> String {
-    b.create_space(name, profile_color_for(color), None, emoji, None)
+/// A new space named for a profile or space, its colour the nearest space colour and its emoji its icon. It shares the
+/// sign-ins of `share_with`, a space already made for the same profile there.
+pub fn new_space(
+    b: &mut Browser,
+    name: &str,
+    color: Option<&str>,
+    emoji: Option<&str>,
+    share_with: Option<&str>,
+) -> String {
+    b.create_space(name, profile_color_for(color), None, emoji, share_with)
 }

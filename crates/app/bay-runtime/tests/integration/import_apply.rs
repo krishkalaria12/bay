@@ -148,11 +148,18 @@ fn later_profiles_get_spaces_of_their_own() {
     assert_eq!(clash(&b, "work ", &[]), Some(s.clone()));
     assert_eq!(clash(&b, "work", std::slice::from_ref(&s)), None);
     assert_eq!(clash(&b, "Home", &[]), None);
-    let made = new_space(&mut b, "Work", Some("#3366CC"), Some("💼"));
+    let made = new_space(&mut b, "Work", Some("#3366CC"), Some("💼"), None);
     assert_ne!(made, s);
     assert_eq!(b.spaces[&made].name, "Work");
     assert_eq!(b.spaces[&made].color, "blue");
     assert_eq!(b.spaces[&made].icon.as_deref(), Some("💼"));
+
+    // Spaces of one profile there share its sign-ins; another profile's never do.
+    let shared = new_space(&mut b, "Side", None, None, Some(&made));
+    let apart = new_space(&mut b, "Other", None, None, None);
+    assert_eq!(b.engine_profile(&shared), b.engine_profile(&made));
+    assert_ne!(b.engine_profile(&apart), b.engine_profile(&made));
+    assert_ne!(b.engine_profile(&made), b.engine_profile(&s));
 }
 
 fn tab_at<'a>(b: &'a Browser, url: &str) -> &'a bay_state::model::Tab {

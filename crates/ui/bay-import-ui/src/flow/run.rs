@@ -66,46 +66,51 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 let _ = this.update(cx, |f, _| { for kind in &kinds { failure(f, kind, &name); } });
                 continue;
             }
-            let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut used).await;
+            let destinations = destinations(&this, cx, (&job, &cancel), &result, &name, &mut used, source.is_arc()).await;
             let mut token = result["vaultToken"].as_str().map(str::to_owned);
             let mut landed = Vec::new();
+            // Spaces that share sign-ins share one engine profile: what's kept there comes once.
+            let mut written = BTreeSet::new();
             for (space, data) in destinations {
                 if !active(&this, cx, &job, &cancel) { break }
                 let profile = this.update(cx, |f, cx| f.host.store(cx).engine_profile(&space)).unwrap_or_default();
-                let counts = this.update(cx, |f, cx| f.host.edit(cx, |store| {
-                    import_apply::apply_records(store, &space, &result, &source.name)
-                })).unwrap_or_default();
-                let _ = this.update(cx, |f, _| f.counts.add(&counts));
-                if let Some(t) = token.take() {
-                    let write = service("import.write", json!({"job": job, "token": t, "profile": profile, "kinds": kinds})).await;
-                    if !active(&this, cx, &job, &cancel) { break }
-                    token = write["token"].as_str().map(str::to_owned);
-                    let _ = this.update(cx, |f, _| {
-                        f.counts.cookies += number(&write, "cookies");
-                        f.counts.addresses += number(&write, "addresses");
-                        f.counts.cards += number(&write, "cards");
-                        for (field, kind) in [("cookiesFailed", "cookies"), ("autofillFailed", "autofill")] {
-                            if kinds.contains(kind) && (write[field] == 1 || write.get("error").is_some()) { failure(f, kind, &name); }
-                        }
-                    });
-                }
-                let (saved, expected) = passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
-                if !active(&this, cx, &job, &cancel) { break }
-                let _ = this.update(cx, |f, _| {
-                    f.counts.passwords += saved;
-                    if saved < expected { failure(f, "passwords", &name); }
-                });
-                for ext in result["extensions"].as_array().into_iter().flatten() {
-                    if !active(&this, cx, &job, &cancel) { break }
-                    let reply = service("import.extension", json!({"job": job, "browser": source.id, "source": id, "id": ext["id"], "profile": profile})).await;
+                if written.insert(profile.clone()) {
+                    let counts = this.update(cx, |f, cx| f.host.edit(cx, |store| {
+                        import_apply::apply_records(store, &space, &result, &source.name)
+                    })).unwrap_or_default();
+                    let _ = this.update(cx, |f, _| f.counts.add(&counts));
+                    if let Some(t) = token.take() {
+                        let write = service("import.write", json!({"job": job, "token": t, "profile": profile, "kinds": kinds})).await;
+                        if !active(&this, cx, &job, &cancel) { break }
+                        token = write["token"].as_str().map(str::to_owned);
+                        let _ = this.update(cx, |f, _| {
+                            f.counts.cookies += number(&write, "cookies");
+                            f.counts.addresses += number(&write, "addresses");
+                            f.counts.cards += number(&write, "cards");
+                            for (field, kind) in [("cookiesFailed", "cookies"), ("autofillFailed", "autofill")] {
+                                if kinds.contains(kind) && (write[field] == 1 || write.get("error").is_some()) { failure(f, kind, &name); }
+                            }
+                        });
+                    }
+                    let (saved, expected) = passwords(&this, cx, &job, &profile, &result["credentials"], &cancel).await;
                     if !active(&this, cx, &job, &cancel) { break }
                     let _ = this.update(cx, |f, _| {
-                        if reply.get("error").is_some() || reply.is_null() { failure(f, "extensions", &name); }
-                        else {
-                            f.counts.extensions += usize::from(reply["installed"] == true);
-                            f.counts.extension_settings += number(&reply, "storageImported");
-                        }
+                        f.counts.passwords += saved;
+                        if saved < expected { failure(f, "passwords", &name); }
                     });
+                    for ext in result["extensions"].as_array().into_iter().flatten() {
+                        if !active(&this, cx, &job, &cancel) { break }
+                        let reply = service("import.extension", json!({"job": job, "browser": source.id, "source": id, "id": ext["id"], "profile": profile})).await;
+                        if !active(&this, cx, &job, &cancel) { break }
+                        let _ = this.update(cx, |f, _| {
+                            if reply.get("error").is_some() || reply.is_null() { failure(f, "extensions", &name); }
+                            else {
+                                f.counts.extensions += usize::from(reply["installed"] == true);
+                                f.counts.extension_settings += number(&reply, "storageImported");
+                            }
+                        });
+                    }
+                    landed.push(space.clone());
                 }
                 if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, cx| f.host.edit(cx, |store| {
@@ -114,7 +119,6 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                     if let Some(data) = data { f.counts.tabs += import_apply::apply_space(store, &space, &data); }
                     f.counts.splits += store.splits.len().saturating_sub(splits);
                 }));
-                landed.push(space);
             }
             let _ = this.update(cx, |f, cx| {
                 if f.choice != choice || f.job != job || cancel.load(Ordering::Relaxed) { return }
@@ -224,13 +228,14 @@ async fn destinations(
     result: &Value,
     name: &str,
     used: &mut Vec<String>,
+    share: bool,
 ) -> Vec<(String, Option<Value>)> {
     let (job, cancel) = run;
     let spaces: Vec<Option<Value>> = match result["spaces"].as_array().filter(|s| !s.is_empty()) {
         Some(spaces) => spaces.iter().cloned().map(Some).collect(),
         None => vec![None],
     };
-    let mut out = Vec::new();
+    let mut out: Vec<(String, Option<Value>)> = Vec::new();
     for data in spaces {
         if !active(this, cx, job, cancel) {
             break;
@@ -270,6 +275,11 @@ async fn destinations(
         let dest = if reuse {
             clash.unwrap_or_default()
         } else {
+            // Spaces of one Arc profile were signed in together there.
+            let first = out
+                .first()
+                .map(|(space, _)| space.as_str())
+                .filter(|_| share);
             this.update(cx, |f, cx| {
                 f.host.edit(cx, |store| {
                     import_apply::new_space(
@@ -277,6 +287,7 @@ async fn destinations(
                         name,
                         info["color"].as_str(),
                         info["emoji"].as_str(),
+                        first,
                     )
                 })
             })
@@ -565,6 +576,7 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                 &result,
                 &profile.name,
                 &mut used,
+                false,
             )
             .await;
             for (target, _) in targets {
