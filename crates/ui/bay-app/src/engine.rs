@@ -269,19 +269,22 @@ impl EngineLink {
         });
     }
 
-    /// Writes the trees Chrome confirmed, as the store shows them, when they changed.
-    /// Offloaded off the GPUI main thread because `DataDir::write` calls `sync_all()` (`F_FULLFSYNC` on macOS).
     pub fn write_bookmark_cache(&mut self, b: &Browser) {
         self.cache_scheduled = false;
-        if let (Some(data), Some(json)) = (&self.data, self.bookmarks.take_cache(b)) {
-            let data = data.clone();
-            let _ = std::thread::Builder::new()
-                .name("bay-bookmarks-cache".into())
-                .spawn(move || {
-                    if let Err(error) = data.write(CACHE_FILE, &json) {
-                        eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
-                    }
-                });
+        if let Some(data) = &self.data {
+            match self.bookmarks.write_cache(b, data) {
+                Ok(true) => crate::diagnostics::hit("bookmark_cache_saves_queued"),
+                Ok(false) => {}
+                Err(error) => eprintln!("bay: couldn't save {CACHE_FILE}: {error}"),
+            }
+        }
+    }
+
+    pub fn flush_bookmark_cache(&mut self, b: &Browser) {
+        if let Some(data) = &self.data
+            && let Err(error) = self.bookmarks.flush_cache(b, data)
+        {
+            eprintln!("bay: couldn't save {CACHE_FILE}: {error}");
         }
     }
 

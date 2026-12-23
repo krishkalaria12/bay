@@ -1428,11 +1428,15 @@ impl WindowImageAtlasCache {
 
         let live_images = &self.live_images;
         let mut has_inactive = false;
-        let mut newly_inactive = false;
         let mut dropped_any = false;
         self.resident_tiles.retain(|params, tile| {
             if tile.last_used_frame == current_frame {
                 return true;
+            }
+            // Removing the last active tile also makes the full packed texture count
+            // towards the inactive budget. Check the transition before removing it.
+            if tile.last_used_frame == prev_frame {
+                self.eviction_dirty = true;
             }
             let image_dropped = live_images
                 .get(&params.image_id)
@@ -1442,16 +1446,13 @@ impl WindowImageAtlasCache {
                 dropped_any = true;
                 return false;
             }
-            if tile.last_used_frame == prev_frame {
-                newly_inactive = true;
-            }
             has_inactive = true;
             true
         });
 
         // Only allocate inactive-texture groups and query atlas bytes when new tiles were
         // inserted or a tile transitioned to inactive; steady-state animation frames skip this.
-        if has_inactive && (self.eviction_dirty || newly_inactive) {
+        if has_inactive && self.eviction_dirty {
             self.eviction_dirty = false;
             let mut texture_groups = FxHashMap::<AtlasTextureId, InactiveTextureGroup>::default();
             for (params, tile) in &self.resident_tiles {
@@ -1547,6 +1548,44 @@ impl WindowImageAtlasCache {
                     .any(|params| params.image_id == *image_id)
         });
     }
+}
+
+#[test]
+fn dropping_the_last_active_tile_charges_the_whole_texture() {
+    let atlas = crate::HeadlessAtlas::default();
+    let mut cache = WindowImageAtlasCache::new(4);
+    let image = || {
+        Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]))
+    };
+    let first = image();
+    let last = image();
+    let key = |image: &RenderImage| RenderImageParams {
+        image_id: image.id,
+        frame_index: 0,
+    };
+    // Model two four-byte tiles packed into the same eight-byte allocation.
+    let texture = atlas
+        .get_or_insert_with(key(&first).into(), &mut || {
+            Ok(Some((
+                size(DevicePixels(2), DevicePixels(1)),
+                Cow::Borrowed(&[0; 8]),
+            )))
+        })
+        .unwrap()
+        .unwrap()
+        .texture_id;
+    cache.record_painted(&first, 0, texture, 4);
+    cache.record_painted(&last, 0, texture, 4);
+    cache.finish_frame(&atlas, &[key(&first), key(&last)]);
+    cache.finish_frame(&atlas, &[key(&last)]);
+    assert_eq!(cache.resident_tiles.len(), 2);
+
+    drop(last);
+    cache.finish_frame(&atlas, &[]);
+    assert!(cache.resident_tiles.is_empty());
+    assert_eq!(atlas.texture_bytes(texture), 0);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
