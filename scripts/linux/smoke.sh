@@ -1,5 +1,6 @@
 #!/bin/bash
-# Starts Bay on an isolated X display and checks startup, native clicks and tab closing.
+# Starts Bay on an isolated X display and checks startup, native clicks, tab closing, and that closing the last window
+# or crashing leaves a Bay that opens its window again.
 # CI runs it under xvfb-run with Node, xdotool, curl and jq.
 #
 #   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
@@ -18,24 +19,44 @@ failure=""
 # Skip the onboarding overlay. Launch without a URL, like opening the AppImage from the desktop.
 mkdir -p "$data/BayDocuments"
 echo '{"version":1,"completedAt":1}' > "$data/BayDocuments/onboarding.json"
-BAY_DATA_DIR="$data" BAY_BACKGROUND=1 "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
-  --remote-debugging-port=0 &
-pid=$!
 
-window=""
-for ((i = 0; i < startup * 4; i++)); do
-  sleep 0.25
-  if ! kill -0 "$pid" 2>/dev/null; then
-    wait "$pid"
-    failure="Bay exited during startup with code $?"
-    break
-  fi
-  window=$(xdotool search --onlyvisible --class '^Bay$' 2>/dev/null || true)
-  [[ -n "$window" ]] && break
-done
-if [[ -z "$failure" && -z "$window" ]]; then
-  failure="Bay did not create a window in $startup seconds"
-fi
+# Starts Bay on the smoke profile and waits for a visible window: sets pid and window, or failure.
+launch() {
+  BAY_DATA_DIR="$data" BAY_BACKGROUND=1 "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
+    --remote-debugging-port=0 &
+  pid=$!
+  window=""
+  for ((i = 0; i < startup * 4; i++)); do
+    sleep 0.25
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid"
+      failure="Bay exited during $1 with code $?"
+      return
+    fi
+    window=$(xdotool search --onlyvisible --class '^Bay$' 2>/dev/null || true)
+    [[ -n "$window" ]] && return
+  done
+  failure="Bay did not show a window in $startup seconds during $1"
+}
+
+# Waits for Bay to exit by itself.
+exited() {
+  for ((i = 0; i < 80; i++)); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+# Asks the running Bay's test harness.
+ask() {
+  node --input-type=module -e '
+    const { gpuiRequest } = await import(process.argv[1]);
+    console.log(JSON.stringify(await gpuiRequest(process.argv[2], JSON.parse(process.argv[3]))));
+  ' "$(dirname "$(readlink -f "$0")")/../gpui/desktop-platform.mjs" "$data" "$1"
+}
+
+launch startup
 if [[ -z "$failure" ]]; then
   # Time for the UI and its coordinator to start, publish and fail if they will.
   sleep 10
@@ -79,6 +100,39 @@ if [[ -z "$failure" ]]; then
   fi
 fi
 
+# Bay has no icon left to reopen it from once its last window closes, so it must quit, and the next launch must bring
+# the same window back. The same goes for a launch after a crash.
+if [[ -z "$failure" ]]; then
+  before=$(ask '{"get":"windows"}' | jq -r '.[0].id')
+  ask '{"run":"closeWindow"}' >/dev/null 2>&1 || true
+  if ! exited; then
+    failure="Bay kept running with no window after its last window closed"
+  else
+    wait "$pid"
+    code=$?
+    (( code == 0 )) || failure="Bay exited with code $code when its last window closed"
+  fi
+fi
+if [[ -z "$failure" ]]; then
+  launch "a relaunch after closing the last window"
+fi
+if [[ -z "$failure" ]]; then
+  sleep 5
+  after=$(ask '{"get":"windows"}' | jq -r '.[0].id')
+  [[ -n "$before" && "$after" == "$before" ]] || failure="Bay didn't restore the window it closed with"
+fi
+if [[ -z "$failure" ]]; then
+  # The lock names the browser process, which may be a child of the AppImage's runtime.
+  lock=$(readlink "$data/SingletonLock")
+  kill -ABRT "${lock##*-}"
+  if exited; then
+    wait "$pid" 2>/dev/null
+    launch "a relaunch after a crash"
+  else
+    failure="Bay survived an abort"
+  fi
+fi
+
 if kill -0 "$pid" 2>/dev/null; then
   kill -TERM "$pid" 2>/dev/null
   for ((i = 0; i < 20; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
@@ -97,4 +151,4 @@ if [[ -n "$failure" ]]; then
   echo "::error::$failure"
   exit 1
 fi
-echo "Bay opened one window, handled native clicks and closed a tab"
+echo "Bay opened one window, handled native clicks, closed a tab, and came back after closing and crashing"
