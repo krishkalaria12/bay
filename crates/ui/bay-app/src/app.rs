@@ -2773,6 +2773,8 @@ impl Shell {
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
                     #[cfg(debug_assertions)]
                     "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "gallery" => Some(Ok(crate::gallery_pictures::dev(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))

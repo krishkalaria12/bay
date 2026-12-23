@@ -107,6 +107,10 @@ gives a control's colours on what's behind it, checked for contrast in every spa
 shared controls with them. A screen uses those controls and names; it types no values of its own.
 
 - `bay://design`, in development builds, shows every control in every state, in light, dark and high contrast.
+  `pnpm gpui:controls` compares a picture of each with the one kept in `scripts/gpui/fixtures/controls`; `--update` keeps
+  the new ones.
+- `pnpm gpui:layout` opens Bay's screens in a hidden development build and fails on controls that overlap, text that is
+  cut off, gaps that are slightly off, and screens that keep drawing while nothing happens.
 - What floats (dialogs, sheets, popovers, palettes, toasts) is a `Surface`. `Theme::surface` decides what it's made of
   from its role, the Glass setting and what the window can show: only palettes and popovers are glass, a surface on
   glass is solid, and Reduce Transparency and Increase Contrast make everything solid. Glass sees web pages but not
