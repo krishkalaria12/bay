@@ -22,9 +22,11 @@ static void FakeCancel(id menu, SEL selector) {
 static BOOL CloseDuringPopup(NSMenu *menu, SEL selector, NSMenuItem *item, NSPoint location, NSView *view) {
   (void)selector;
   (void)item;
-  (void)location;
   assert(returned);
   assert(view.window == window);
+  // Where bay_menu_popup_place put it, from the top left, whatever the pointer is over.
+  NSPoint placed = view.isFlipped ? NSMakePoint(40, 30) : NSMakePoint(40, NSHeight(view.frame) - 30);
+  assert(NSEqualPoints(location, placed));
   // Simulate a selection already recorded by AppKit before the exact parent closes.
   NSMenuItem *entry = [menu itemAtIndex:0];
   [NSApp sendAction:entry.action to:entry.target from:entry];
@@ -69,6 +71,7 @@ static void ClosedBeforePresentation(void *context, const char *choice, const ch
     window.releasedWhenClosed = NO;
     void *parent = bay_menu_popup_capture_window((__bridge void *)window);
     captured = (__bridge id)parent;
+    bay_menu_popup_place(parent, 40, 30);
     originalPopup = method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:)), (IMP)CloseDuringPopup);
     originalCancel = method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(cancelTracking)), (IMP)FakeCancel);
     returned = false;

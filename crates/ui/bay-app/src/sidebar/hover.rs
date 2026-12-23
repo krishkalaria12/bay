@@ -242,6 +242,23 @@ impl BrowserWindow {
         Some(f32::from(scroll.bounds().origin.y + scroll.offset().y) + y)
     }
 
+    /// The bottom left of a row or a favorite's tile in the window: where the keyboard opens its menu.
+    pub(super) fn under_row(
+        &self,
+        key: &str,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Point<gpui::Pixels>> {
+        let tile = key
+            .strip_prefix("t:")
+            .and_then(|id| self.tile_anchor(id, cx));
+        if let Some((left, top, _, height)) = tile {
+            return Some(point(px(left), px(top + height)));
+        }
+        let left = self.sidebar.scroll.bounds().left() + px(super::layout::SIDEBAR_INSET);
+        let bottom = self.row_top(key, cx)? + bay_runtime::sidebar::ROW_HEIGHT as f32;
+        Some(point(left, px(bottom)))
+    }
+
     /// A sidebar row's top in its list.
     fn list_row_y(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
         let b = &self.shell.read(cx).store;

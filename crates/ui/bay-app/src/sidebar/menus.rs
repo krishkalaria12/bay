@@ -511,7 +511,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     }
                     "mute" => {
                         let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
-                        b.set_muted(&ids, !muted);
+                        b.set_site_muted(&tab, !muted);
                     }
                     "ungroup" => b.remove_tabs_from_group(&ids),
                     "newGroup" => {

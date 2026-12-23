@@ -519,6 +519,7 @@ fn cursor(radius: f32, roles: &Roles) -> Div {
         .border(px(2.))
         .border_color(ink(roles.accent))
         .pointer_events_none()
+        .child(keyboard::frame())
 }
 
 /// A small button inside a tab or group, as a sidebar row's. It's no keyboard stop: the strip is, and its keys do the
