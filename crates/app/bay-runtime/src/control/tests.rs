@@ -221,6 +221,37 @@ fn control_pill_lingers_across_bursts_and_hides_immediately_on_stop() {
     assert!(pill.display(20.0).is_none());
 }
 
+#[test]
+fn a_connection_waits_for_its_answer_the_timeout_or_the_stop() {
+    use super::server::recv_with_timeout;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let minute = Duration::from_secs(60);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send_blocking(json!("late")).unwrap();
+        });
+        assert_eq!(recv_with_timeout(&rx, minute, &stop), Some(json!("late")));
+    });
+
+    assert_eq!(
+        recv_with_timeout(&rx, Duration::from_millis(5), &stop),
+        None
+    );
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(20));
+            stop.store(true, Ordering::Release);
+        });
+        assert_eq!(recv_with_timeout(&rx, minute, &stop), None);
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_control_server_round_trips_requests_and_cleans_up_socket() {

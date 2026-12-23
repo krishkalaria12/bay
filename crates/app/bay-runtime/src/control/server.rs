@@ -5,12 +5,14 @@
 //! main thread, which replies through a one-shot `async_channel::Sender<Value>`.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -295,24 +297,37 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
-fn recv_with_timeout(
+/// How often a waiting connection looks whether the server stopped.
+const STOP_CHECK: Duration = Duration::from_millis(50);
+
+/// Wakes the connection thread that waits for a reply.
+struct Unpark(std::thread::Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Waits for the app's answer, and gets it the moment it's sent. `None` after `timeout`, or once the server stops.
+pub(super) fn recv_with_timeout(
     rx: &async_channel::Receiver<Value>,
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Option<Value> {
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = Instant::now() + timeout;
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut answer = std::pin::pin!(rx.recv());
     loop {
-        match rx.try_recv() {
-            Ok(v) => return Some(v),
-            Err(async_channel::TryRecvError::Closed) => return None,
-            Err(async_channel::TryRecvError::Empty) => {}
+        if let Poll::Ready(received) = answer.as_mut().poll(&mut context) {
+            return received.ok();
         }
-        if stop.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if stop.load(Ordering::Acquire) || remaining.is_zero() {
             return None;
         }
-        // Sleep in short slices while waiting for main-thread dispatch, never blocking shutdown.
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        std::thread::park_timeout(remaining.min(STOP_CHECK));
     }
 }
 
