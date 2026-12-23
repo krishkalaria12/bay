@@ -2893,6 +2893,19 @@ impl Window {
                     .log_err();
             })
         });
+        platform_window.on_native_view_tabbed_out({
+            let mut cx = cx.to_async();
+            Box::new(move |id, backwards| {
+                handle
+                    .update(&mut cx, |_, window, cx| {
+                        window.tab_out_of_native_view(id, backwards, cx)
+                    })
+                    .with_context(|| {
+                        format!("tabbing out of a native view in window {:?}", handle.window_id())
+                    })
+                    .log_err();
+            })
+        });
         platform_window.on_move_tab_to_new_window({
             let mut cx = cx.to_async();
             Box::new(move || {

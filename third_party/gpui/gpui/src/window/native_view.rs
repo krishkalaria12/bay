@@ -70,6 +70,9 @@ impl NativeViewId {
 /// A key the view doesn't use is then dispatched from the view's element like
 /// any other key press, so key bindings apply to what the view leaves.
 ///
+/// The view is a tab stop. Tab goes through what it holds first, and then to
+/// the tab stop after it, as Shift-Tab does to the one before.
+///
 /// Two kinds of key reach key bindings before the view. Bindings for actions
 /// passed to [`reserve_action`](Self::reserve_action) apply first, and their
 /// keys never reach the view. A key held with Command or Control is offered to
@@ -217,7 +220,7 @@ impl NativeView {
         let state = Rc::new(NativeViewState {
             id,
             window: window.handle,
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             background: Cell::new(Hsla::transparent_black()),
             shown_hitbox: Cell::new(None),
             corner_radii: Cell::new(Corners::default()),
@@ -245,6 +248,16 @@ impl NativeView {
         });
     }
 
+    /// Moves focus on from the view, for a host whose page says that Tab has gone
+    /// through what it holds, or Shift-Tab (`backwards`). A platform view says
+    /// so to the window itself.
+    pub fn tab_out(&self, backwards: bool, cx: &mut App) {
+        let id = self.0.id;
+        let _ = self.0.window.update(cx, |_, window, cx| {
+            window.tab_out_of_native_view(id, backwards, cx)
+        });
+    }
+
     /// Sets the color shown where the view has not caught up with its element.
     ///
     /// The platform moves the view through its own compositor, so for a frame
@@ -262,6 +275,11 @@ impl NativeView {
         cx.defer(move |cx| {
             window.update(cx, |_, window, _| window.refresh()).ok();
         });
+    }
+
+    /// The view as an element the keyboard can't reach, for one drawn out of sight.
+    pub fn without_focus(self) -> impl IntoElement {
+        div().size_full().child(NativeViewElement(self))
     }
 
     /// Makes key bindings for `A` apply before the view sees the key.
@@ -609,6 +627,29 @@ impl Window {
             .find(|view| view.id == id);
         if let Some(view) = view {
             self.focus(&view.focus_handle, cx);
+        }
+    }
+
+    /// Moves focus to the tab stop after the view, or before it, once Tab has
+    /// gone through what the view holds. Focus that has moved on stays there.
+    pub(super) fn tab_out_of_native_view(
+        &mut self,
+        id: NativeViewId,
+        backwards: bool,
+        cx: &mut App,
+    ) {
+        let focused = self
+            .native_views
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|view| view.id == id && view.focus_handle.is_focused(self));
+        if !focused {
+            return;
+        }
+        if backwards {
+            self.focus_prev(cx);
+        } else {
+            self.focus_next(cx);
         }
     }
 
