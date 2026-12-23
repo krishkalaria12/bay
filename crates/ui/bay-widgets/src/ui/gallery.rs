@@ -1157,6 +1157,7 @@ fn focused(control: impl IntoElement, radius: f32, r: &Roles) -> AnyElement {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::theme_tooltips(&self.look.theme(false), window, cx);
         let r = &self.look.roles();
         let samples = match self.part {
             Part::Buttons => self.buttons(r, cx),

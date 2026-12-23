@@ -826,6 +826,7 @@ impl Render for BrowserWindow {
         // Sample once before deriving the backdrop, rows and footer for this frame.
         self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());

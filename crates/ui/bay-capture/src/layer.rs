@@ -412,6 +412,7 @@ impl Render for CaptureLayer {
         };
         self.image = session.image.clone();
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         if session.phase == Phase::Markup {
             let editor = match self.editor.clone() {
                 Some(editor) => editor,
