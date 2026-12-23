@@ -185,6 +185,8 @@ if (opt.help) {
 }
 
 const walks = [windowScreens, settingsScreens].map((screens) => withScratchApp({ build: opt.app, tabs: TITLES }, (app) => walk(app, screens(app))));
+// Both close their app before a failure in either ends the check.
+await Promise.allSettled(walks);
 const report = Object.assign({}, ...(await Promise.all(walks)));
 mkdirSync(opt.out, { recursive: true });
 writeFileSync(join(opt.out, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
