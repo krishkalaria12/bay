@@ -34,6 +34,8 @@ Bay builds on and ships third-party software under its own licenses, including:
 - Caveat (SIL Open Font License 1.1), the welcome's handwritten notes
 - Lucide Icons (ISC, with inherited Feather icons under MIT), bundled Windows/Linux GPUI symbols;
   license and source details in crates/ui/bay-widgets/assets/LICENSE.lucide and assets/README.md
+- Simple Icons (CC0 1.0), the coding agents' marks in the Control Pill; sources in crates/ui/bay-app/src/cli/marks/README.md.
+  The marks belong to their owners
 - GPUI (Apache-2.0, Copyright Zed Industries, https://github.com/zed-industries/gpui), the desktop app's UI framework,
   version 0.3.0 from crates.io; the crates Bay changes are forked in third_party/gpui (see its README.md)
   with changes from Ardia (Apache-2.0, Copyright 2026 Mantra Patel, https://github.com/ardia-browser/ardia): native

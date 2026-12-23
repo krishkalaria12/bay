@@ -110,7 +110,7 @@ pub fn resolve_typed(raw: &str, settings: &Settings) -> String {
 }
 
 /// Where the store's time comes from: the system's, in whole milliseconds as `Date.now()`, or a test's.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Clock {
     System,
     Manual(Cell<f64>),
@@ -358,6 +358,7 @@ impl Settings {
     }
 }
 
+#[derive(Clone)]
 struct Env {
     clock: Clock,
     launch: String,
@@ -369,6 +370,7 @@ struct Env {
 }
 
 /// The browser's state: spaces, windows, tabs and what was closed, as the TypeScript `BrowserState` holds them.
+#[derive(Clone)]
 pub struct Browser {
     pub spaces: IndexMap<String, Space>,
     pub space_order: Vec<String>,

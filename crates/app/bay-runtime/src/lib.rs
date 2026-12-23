@@ -17,6 +17,7 @@ pub mod capture;
 pub mod clear_specks;
 pub mod cli;
 pub mod command_bar;
+pub mod control;
 pub mod desktop_shortcuts;
 pub mod downloads;
 pub mod easel;

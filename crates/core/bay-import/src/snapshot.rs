@@ -1,17 +1,19 @@
 //! A database another browser may have open, read without touching it: the file and its WAL or journal are copied
-//! before SQLite opens anything (even a read-only connection may create `-shm` beside the original), the copy is
-//! checked against the original, and the copy is backed up into memory and deleted.
+//! into a private temporary directory before SQLite opens anything (even a read-only connection may create `-shm`
+//! beside the original), the copy is checked against the original, and SQLite reads the private copy directly with
+//! memory-mapped read pragmas instead of duplicating the whole database into `:memory:`.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::failure::{Failure, Result};
 
 pub struct Snapshot {
+    // Field drop order matters: `db` closes the SQLite handle before `_scratch` deletes the temp folder.
     db: Connection,
+    _scratch: Scratch,
 }
 
 /// A file's modification time and size, or `None` when it's missing.
@@ -54,24 +56,6 @@ impl Drop for Scratch {
 }
 
 const SIDECARS: [&str; 2] = ["-wal", "-journal"];
-
-/// Copies `from` into `to` in one step, retrying a busy or locked source up to 40 times, 25 ms apart.
-fn back_up(from: &Connection, to: &mut Connection) -> bool {
-    use rusqlite::backup::StepResult;
-    let Ok(backup) = Backup::new(from, to) else {
-        return false;
-    };
-    for _ in 0..40 {
-        match backup.step(-1) {
-            Ok(StepResult::Done) => return true,
-            Ok(StepResult::Busy | StepResult::Locked) => {
-                std::thread::sleep(Duration::from_millis(25))
-            }
-            _ => return false,
-        }
-    }
-    false
-}
 
 /// Copies `path` and its sidecars to `copy`; whether nothing changed meanwhile.
 fn copy_stable(path: &Path, copy: &Path) -> Result<bool> {
@@ -132,21 +116,32 @@ impl Snapshot {
                 "The source database changed while copying. Close the browser and try again",
             ));
         }
-        let source = Connection::open_with_flags(
+        let db = Connection::open_with_flags(
             &copy,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(|_| Failure::new("unreadable", "Close the source browser and try again"))?;
-        let mut db = Connection::open_in_memory()
-            .map_err(|_| Failure::new("unreadable", "Could not create database snapshot"))?;
-        if !back_up(&source, &mut db) {
-            return Err(Failure::new(
+        let _ = db.busy_timeout(Duration::from_secs(1));
+        // Validate the snapshot (also recovers any copied WAL/journal cleanly) before switching to query_only.
+        db.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|_| {
+            Failure::new(
                 "unreadable",
                 "The source database is busy. Close the browser and try again",
-            ));
-        }
-        drop(source);
-        Ok(Self { db })
+            )
+        })?;
+        let _ = db.execute_batch(
+            "PRAGMA query_only = ON;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -65536;",
+        );
+        Ok(Self {
+            db,
+            _scratch: scratch,
+        })
     }
 
     /// Runs `sql`, giving each row to `row` until it returns `Ok(false)`.

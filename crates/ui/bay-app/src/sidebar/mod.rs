@@ -634,7 +634,7 @@ fn list(
     let top_gap = layout_rows.rows.first().map_or(0., |r| r.y as f32);
     let (frames, animated_layout, list_layout) =
         row_motion::sample(view, width, top_gap, window, cx);
-    let ctx = rows::RowContext::new(view, theme, width, cx);
+    let ctx = rows::RowContext::new(view, theme, layout_rows, cx);
     // Only the rows the list draws are built: the rest would be dropped unseen.
     let shown = bay_widgets::visible_range(&list_layout, &view.sidebar.scroll);
     let first_frame = usize::from(top_gap > 0.);

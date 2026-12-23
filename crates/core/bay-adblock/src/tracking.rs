@@ -30,10 +30,23 @@ impl TrackingParams {
             return None;
         }
         let hostname = web_hostname(url)?;
-        bay_url::strip_tracking(url, |name| self.is_tracking(name, &hostname))
+        let host = hostname.strip_prefix("www.").unwrap_or(&hostname);
+        let matching_sites: Vec<&SiteParams> = self
+            .sites
+            .iter()
+            .filter(|site| {
+                site.hosts.iter().any(|h| {
+                    host == h
+                        || host
+                            .strip_suffix(h.as_str())
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+            })
+            .collect();
+        bay_url::strip_tracking(url, |name| self.is_tracking(name, &matching_sites))
     }
 
-    fn is_tracking(&self, name: &str, hostname: &str) -> bool {
+    fn is_tracking(&self, name: &str, matching_sites: &[&SiteParams]) -> bool {
         if self.global.contains(name)
             || self
                 .prefixes
@@ -42,18 +55,10 @@ impl TrackingParams {
         {
             return true;
         }
-        let host = hostname.strip_prefix("www.").unwrap_or(hostname);
-        self.sites
-            .iter()
-            .filter(|site| {
-                site.hosts
-                    .iter()
-                    .any(|h| host == h || host.ends_with(&format!(".{h}")))
-            })
-            .any(|site| {
-                site.params.iter().any(|p| p == name)
-                    || site.prefixes.iter().any(|p| name.starts_with(p.as_str()))
-            })
+        matching_sites.iter().any(|site| {
+            site.params.iter().any(|p| p == name)
+                || site.prefixes.iter().any(|p| name.starts_with(p.as_str()))
+        })
     }
 }
 
