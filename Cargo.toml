@@ -136,6 +136,26 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
+# Keep aggressive loop vectorization and inlining for the hottest network/filter/JSON/crypto crates
+# even in size-optimized release builds (mobile core, Android blocker, bay-desktop).
+[profile.release.package.adblock]
+opt-level = 3
+
+[profile.release.package.bay-adblock]
+opt-level = 3
+
+[profile.release.package.aho-corasick]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
 # For the GPUI app: fast. Unwinding stays on so a panic in an FFI callback is caught at the boundary.
 [profile.app]
 inherits = "release"
