@@ -149,6 +149,17 @@ pub struct Navigated {
     pub external_app: Option<ExternalAppAnswer>,
 }
 
+/// The kinds of prompt a page's pane shows, one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    Popups,
+    Chooser,
+    Permission,
+    ExternalApp,
+    Password,
+    Autofill,
+}
+
 /// Every tab's prompts.
 #[derive(Debug, Default)]
 pub struct PagePrompts {
@@ -310,14 +321,24 @@ impl PagePrompts {
         }
     }
 
-    /// Whether the tab has a prompt over its page.
-    pub fn has_any(&self, tab_id: &str) -> bool {
-        self.permissions.showing(tab_id).is_some()
-            || self.choosers.get(tab_id).is_some()
-            || self.passwords.contains_key(tab_id)
-            || self.autofill.contains_key(tab_id)
-            || self.external.contains_key(tab_id)
-            || self.popups.get(tab_id).is_some_and(|p| p.open)
+    /// The prompt over the tab's page. The rest wait for it, what the page itself is waiting on before what's only
+    /// offered.
+    pub fn showing(&self, tab_id: &str) -> Option<PromptKind> {
+        if self.popups.get(tab_id).is_some_and(|p| p.open) {
+            Some(PromptKind::Popups)
+        } else if self.choosers.get(tab_id).is_some() {
+            Some(PromptKind::Chooser)
+        } else if self.permissions.showing(tab_id).is_some() {
+            Some(PromptKind::Permission)
+        } else if self.external.contains_key(tab_id) {
+            Some(PromptKind::ExternalApp)
+        } else if self.passwords.contains_key(tab_id) {
+            Some(PromptKind::Password)
+        } else if self.autofill.contains_key(tab_id) {
+            Some(PromptKind::Autofill)
+        } else {
+            None
+        }
     }
 
     /// The tabs with anything held here.
@@ -395,6 +416,30 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_shows_one_prompt_and_the_others_wait() {
+        let mut p = PagePrompts::default();
+        assert_eq!(p.showing("t"), None);
+        p.external_app("t", external(false));
+        assert_eq!(p.showing("t"), Some(PromptKind::ExternalApp));
+        p.permissions.request(
+            Some("t"),
+            PermissionRequest {
+                id: "p1".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(p.showing("t"), Some(PromptKind::Permission));
+        p.popup_blocked("t", popup("one"));
+        assert_eq!(p.showing("t"), Some(PromptKind::Permission), "not open yet");
+        p.show_popups("t", true);
+        assert_eq!(p.showing("t"), Some(PromptKind::Popups));
+        p.show_popups("t", false);
+        p.permissions.dismiss_all("t");
+        assert_eq!(p.showing("t"), Some(PromptKind::ExternalApp));
+        assert_eq!(p.showing("other"), None);
+    }
+
+    #[test]
     fn a_new_page_clears_its_prompts_and_an_open_app_prompt_stays_within_its_site() {
         let mut p = PagePrompts::default();
         assert_eq!(p.navigated("t", "https://a.test/one"), Navigated::default());
@@ -419,7 +464,7 @@ mod tests {
         assert!(p.external.contains_key("t") && !p.popups.contains_key("t"));
         let n = p.navigated("t", "https://b.test/");
         assert_eq!(n.external_app.map(|a| a.open), Some(false));
-        assert!(!p.has_any("t"));
+        assert_eq!(p.showing("t"), None);
     }
 
     #[test]
@@ -438,7 +483,7 @@ mod tests {
         assert_eq!(rows[0].title(), "ads.example/3");
         assert_eq!(p.take_popup("t", "3").map(|x| x.id), Some("3".into()));
         assert_eq!(p.take_popups("t").len(), 6);
-        assert!(!p.has_any("t"));
+        assert_eq!(p.showing("t"), None);
         let blank = BlockedPopup::default();
         assert_eq!(blank.title(), "about:blank");
     }

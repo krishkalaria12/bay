@@ -38,7 +38,6 @@ pub use selection::{copy_link_to_selection, quoted};
 pub struct SiteState {
     pub tabs: SiteTabs,
     developer: bay_runtime::site::developer::Developer,
-    developer_offers: std::collections::HashMap<String, Entity<developer::Offer>>,
     shell: Option<Entity<Shell>>,
 }
 
@@ -131,7 +130,6 @@ pub fn page_layer(
     let zoom = if zoom > 0. { zoom } else { 1. };
     let site = tab(tab_id, cx);
     let mut out = Vec::new();
-    out.extend(developer::offer(view, theme, tab_id, area.0, cx));
     out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
     out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
     match site.popover {

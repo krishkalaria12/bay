@@ -4,15 +4,14 @@
 use bay_runtime::page_engines::OfferAnswer;
 use bay_state::store::{CHROMIUM, WEBKIT, engine_name, engine_symbol, protected_video_site};
 use bay_theme::Theme;
+use bay_widgets::ui::{MenuRow, Question, SurfaceRole, icon_tile, solid_look};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use crate::app::Shell;
 use crate::card::ToolbarGeometry;
-use crate::prompts::view::{Side, icon_tile, popover, popover_row, prompt_body, prompt_button};
+use crate::prompts::view as prompt;
 use crate::window::BrowserWindow;
-
-const OFFER_WIDTH: f32 = 340.;
 
 /// "Play <host> in WebKit?" under the address, while the tab's page offers it.
 pub fn offer(
@@ -25,7 +24,7 @@ pub fn offer(
 ) -> Option<AnyElement> {
     let shell = view.shell.read(cx);
     let facts = shell.page_facts(tab_id);
-    let left = geometry.url_left.min(width - OFFER_WIDTH - 8.).max(8.);
+    let look = &solid_look(SurfaceRole::Popover, theme);
     if let Some(url) = &facts.forbidden_url
         && !facts.crashed
         && !facts.unresponsive
@@ -61,42 +60,28 @@ pub fn offer(
                 });
             }
         };
-        let body = prompt_body(
-            theme,
-            vec![icon_tile(theme, "globe").into_any_element()],
-            "The site declined this request (403)",
-            Some("You can try again or open this tab in WebKit, Safari’s browser engine."),
-            None,
-            vec![
-                prompt_button(
-                    theme,
-                    "http-dismiss",
-                    "Dismiss",
-                    false,
-                    action(Recovery::Dismiss),
-                ),
-                prompt_button(
-                    theme,
-                    "http-webkit",
-                    "Open in WebKit",
-                    false,
-                    action(Recovery::WebKit),
-                ),
-                prompt_button(
-                    theme,
-                    "http-retry",
-                    "Try Again",
-                    true,
-                    action(Recovery::Retry),
-                ),
-            ],
-        );
-        return Some(popover(
-            theme,
+        let body = Question::new("The site declined this request (403)", look)
+            .icon(icon_tile(&look.roles, "globe"))
+            .message("You can try again or open this tab in WebKit, Safari’s browser engine.")
+            .answer(prompt::answer(
+                "http-webkit",
+                "Open in WebKit",
+                look,
+                action(Recovery::WebKit),
+            ))
+            .answer(prompt::main_answer(
+                "http-retry",
+                "Try Again",
+                look,
+                action(Recovery::Retry),
+            ))
+            .on_close(prompt::clicked(action(Recovery::Dismiss)));
+        return Some(prompt::under_address(
+            look,
             format!("http-forbidden:{tab_id}"),
-            OFFER_WIDTH,
-            Side::Left(left),
-            4.,
+            geometry.url_left,
+            width,
+            action(Recovery::Dismiss),
             body,
         ));
     }
@@ -105,47 +90,39 @@ pub fn offer(
         let tab = tab_id.to_owned();
         move |_: &mut gpui::App| super::answer_offer(&tab, answer)
     };
-    let body = prompt_body(
-        theme,
-        vec![icon_tile(theme, "play.rectangle").into_any_element()],
-        &format!("Play {host} in WebKit?"),
-        Some("This site's protected video doesn't play in Chromium."),
-        None,
-        vec![
-            prompt_button(
-                theme,
-                "engine-offer-stay",
-                "Stay on Page",
-                false,
-                answer(OfferAnswer::Stay),
-            ),
-            prompt_button(
-                theme,
-                "engine-offer-open",
-                "Open in WebKit",
-                true,
-                answer(OfferAnswer::Open),
-            ),
-        ],
-    );
-    let card = div()
-        .pb(px(4.))
-        .child(body)
-        .child(crate::site::popover::separator(theme))
-        .child(popover_row(
-            theme,
-            0,
-            "nosign",
-            "Don't Ask Again for This Site",
-            answer(OfferAnswer::Never),
-        ));
-    Some(popover(
-        theme,
+    let body = Question::new(format!("Play {host} in WebKit?"), look)
+        .icon(icon_tile(&look.roles, "play.rectangle"))
+        .message("This site’s protected video doesn’t play in Chromium.")
+        .answer(prompt::answer(
+            "engine-offer-stay",
+            "Stay on Page",
+            look,
+            answer(OfferAnswer::Stay),
+        ))
+        .answer(prompt::main_answer(
+            "engine-offer-open",
+            "Open in WebKit",
+            look,
+            answer(OfferAnswer::Open),
+        ))
+        .on_close(prompt::clicked(answer(OfferAnswer::Stay)));
+    let never = MenuRow::new(
+        "engine-offer-never",
+        "Don’t Ask Again for This Site",
+        &look.roles,
+    )
+    .role(gpui::Role::Button)
+    .icon("nosign")
+    .on_click(prompt::clicked(answer(OfferAnswer::Never)));
+    Some(prompt::under_address(
+        look,
         format!("engine-offer:{tab_id}"),
-        OFFER_WIDTH,
-        Side::Left(left),
-        4.,
-        card,
+        geometry.url_left,
+        width,
+        answer(OfferAnswer::Stay),
+        div()
+            .child(body)
+            .child(prompt::rows_under(&look.roles).child(never)),
     ))
 }
 

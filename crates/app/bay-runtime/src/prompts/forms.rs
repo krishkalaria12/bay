@@ -94,10 +94,6 @@ impl PasswordPrompt {
         }
     }
 
-    pub fn width(&self) -> f32 {
-        if self.is_update() { 310. } else { 350. }
-    }
-
     /// An update offered for one of several saved usernames: the list to pick from.
     pub fn choices(&self) -> &[String] {
         if self.is_update() && self.usernames.len() > 1 {

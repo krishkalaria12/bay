@@ -20,13 +20,12 @@ use crate::platform::prompts as engine;
 use bay_runtime::prompts::{
     AutofillAnswer, BlockedPopup, ChooserEvent, DeviceChooser, DialogAnswer, Dialogs,
     ExternalAppAnswer, ExternalAppRequest, Navigated, PagePrompts, PasswordAnswer, PasswordPrompt,
-    PermissionAnswer, PermissionRequest, PermissionResult, forms::parse_autofill_event, read,
+    PermissionAnswer, PermissionRequest, PermissionResult, PromptKind, forms::parse_autofill_event,
+    read,
 };
 use bay_state::Browser;
 use futures::StreamExt;
-use gpui::{
-    App, BorrowAppContext, Context, Entity, FocusHandle, Global, Image, ImageFormat, WeakEntity,
-};
+use gpui::{App, BorrowAppContext, Context, Entity, Global, Image, ImageFormat, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
@@ -37,7 +36,7 @@ pub use dialog::{
     SETTINGS, confirm, dialog_overlay, prompt, prompt_result, when_confirmed, window_gone,
 };
 pub use move_tab::{move_tab_to_space, warn_before_space_move};
-pub use view::overlays;
+pub use view::overlay;
 
 type DialogDone = Box<dyn FnOnce(DialogAnswer, &mut App)>;
 
@@ -58,8 +57,6 @@ pub struct PromptState {
     dialog_views: HashMap<u64, Entity<dialog::AppDialogView>>,
     /// External app icons decoded, by request.
     icons: HashMap<String, Option<Arc<Image>>>,
-    /// The device chooser's keys, once it's clicked: esc cancels, ↩ connects.
-    chooser_focus: Option<FocusHandle>,
     /// The answers given, newest last, for checks.
     log: Vec<Value>,
 }
@@ -98,7 +95,6 @@ fn refresh(cx: &mut App) {
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     cx.set_global(PromptState {
         shell: Some(shell.downgrade()),
-        chooser_focus: Some(cx.focus_handle()),
         ..Default::default()
     });
     dialog::bind_keys(cx);
@@ -592,6 +588,26 @@ pub fn open_popup(tab_id: &str, popup_id: &str, cx: &mut App) {
         json!({ "kind": "popup", "tab": tab_id, "id": popup.id, "sent": !fake }),
     );
     refresh(cx);
+}
+
+/// Puts the tab's prompt away without an answer: what was asked isn't given.
+pub fn dismiss(tab_id: &str, kind: PromptKind, cx: &mut App) {
+    match kind {
+        PromptKind::Popups => close_popups(tab_id, cx),
+        PromptKind::Chooser => chooser_action(tab_id, "cancel", cx),
+        PromptKind::Permission => {
+            let id = cx.try_global::<PromptState>().and_then(|s| {
+                let request = s.prompts.permissions.showing(tab_id)?;
+                Some(request.id.clone())
+            });
+            if let Some(id) = id {
+                answer_permission(tab_id, &id, PermissionResult::Dismiss, cx);
+            }
+        }
+        PromptKind::ExternalApp => answer_external_app(tab_id, false, cx),
+        PromptKind::Password => answer_password(tab_id, PasswordAnswer::Dismiss, cx),
+        PromptKind::Autofill => answer_autofill(tab_id, AutofillAnswer::Dismiss, cx),
+    }
 }
 
 pub fn close_popups(tab_id: &str, cx: &mut App) {

@@ -2,15 +2,15 @@
 
 use bay_runtime::site::developer::{self as model, Message, Run};
 use bay_theme::Theme;
+use bay_widgets::ui::{Question, SurfaceRole, icon_tile, solid_look};
 use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Render, SharedString,
-    Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::Value;
 
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
+use crate::card::ToolbarGeometry;
+use crate::prompts::view as prompt;
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
@@ -38,11 +38,7 @@ fn inspector(shell: &Shell, tab: &str, on: bool) {
 
 pub fn follow(shell: &Entity<Shell>, cx: &mut App) {
     let runs = cx.update_default_global(|state: &mut super::SiteState, cx| {
-        let runs = state.developer.follow(&shell.read(cx).store);
-        state
-            .developer_offers
-            .retain(|tab, _| state.developer.offer(tab).is_some());
-        runs
+        state.developer.follow(&shell.read(cx).store)
     });
     let shell = shell.read(cx);
     for run in runs {
@@ -299,87 +295,46 @@ pub fn bar(
         .into_any_element()
 }
 
-/// The local-server offer keeps its own focus, so Return and Escape answer it without reaching the page.
-pub struct Offer {
-    shell: Entity<Shell>,
-    tab: String,
-    site: String,
-    theme: Theme,
-    width: f32,
-    focus: FocusHandle,
-    focused: Option<String>,
-}
-
-impl Offer {
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let on = match event.keystroke.key.as_str() {
-            "enter" => true,
-            "escape" => false,
-            _ => return,
-        };
-        cx.stop_propagation();
-        answer(&self.shell, &self.tab, on, cx);
-    }
-}
-
-impl Render for Offer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focused.as_ref() != Some(&self.site) {
-            self.focused = Some(self.site.clone());
-            window.focus(&self.focus, cx);
-        }
-        let (s1, s2, t1, t2) = (
-            self.shell.clone(),
-            self.shell.clone(),
-            self.tab.clone(),
-            self.tab.clone(),
-        );
-        let card = super::popover::surface(&self.theme, self.width)
-            .id("developer-offer").role(gpui::Role::Dialog).track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
-            .p(px(14.)).gap(px(12.))
-            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
-                .child(format!("Turn on Developer Mode for {}?", self.site)))
-            .child(div().text_size(px(13.)).text_color(color(&self.theme.text_secondary))
-                .child("The full address, an element inspector and developer tools, right over the page."))
-            .child(div().flex().justify_end().gap(px(8.))
-                .child(super::popover::prompt_button("developer-not-now", &self.theme, "Not Now  esc")
-                    .on_click(move |_, _, cx| answer(&s1, &t1, false, cx)))
-                .child(super::popover::prompt_button("developer-turn-on", &self.theme, "Turn On  ↩")
-                    .on_click(move |_, _, cx| answer(&s2, &t2, true, cx))));
-        div().absolute().top(px(10.)).left(px(12.)).child(card)
-    }
-}
-
+/// The offer to turn Developer Mode on for a page this computer serves.
 pub fn offer(
     view: &BrowserWindow,
     theme: &Theme,
     tab: &str,
-    width: f64,
+    geometry: &ToolbarGeometry,
+    width: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let site = state(cx).developer.offer(tab)?.to_owned();
-    let known = state(cx).developer_offers.get(tab).cloned();
-    let offer = known.unwrap_or_else(|| {
-        let shell = view.shell.clone();
-        let offer = cx.new(|cx| Offer {
-            shell,
-            tab: tab.to_owned(),
-            site: site.clone(),
-            theme: theme.clone(),
-            width: 340.,
-            focus: cx.focus_handle(),
-            focused: None,
-        });
-        state(cx)
-            .developer_offers
-            .insert(tab.to_owned(), offer.clone());
-        offer
-    });
-    offer.update(cx, |offer, _| {
-        offer.site = site;
-        offer.theme = theme.clone();
-        offer.width = 340f32.min((width - 24.).max(120.) as f32);
-    });
-    Some(offer.into_any_element())
+    let look = &solid_look(SurfaceRole::Popover, theme);
+    let choose = |on: bool| {
+        let (shell, tab) = (view.shell.clone(), tab.to_owned());
+        move |cx: &mut App| answer(&shell, &tab, on, cx)
+    };
+    let body = Question::new(format!("Turn on Developer Mode for {site}?"), look)
+        .icon(icon_tile(
+            &look.roles,
+            "chevron.left.forwardslash.chevron.right",
+        ))
+        .message("The full address, an element inspector and developer tools, right over the page.")
+        .answer(prompt::answer(
+            "developer-not-now",
+            "Not Now",
+            look,
+            choose(false),
+        ))
+        .answer(prompt::main_answer(
+            "developer-turn-on",
+            "Turn On",
+            look,
+            choose(true),
+        ))
+        .on_close(prompt::clicked(choose(false)));
+    Some(prompt::under_address(
+        look,
+        format!("developer-offer:{tab}"),
+        geometry.url_left,
+        width,
+        choose(false),
+        body,
+    ))
 }

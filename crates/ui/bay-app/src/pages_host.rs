@@ -35,7 +35,13 @@ impl PagesHost for ShellHost {
                 .into(),
             #[cfg(debug_assertions)]
             "design" => cx
-                .new(|cx| bay_widgets::ui::gallery::Gallery::new(window, cx))
+                .new(|cx| {
+                    bay_widgets::ui::gallery::Gallery::new(
+                        crate::prompts::view::samples,
+                        window,
+                        cx,
+                    )
+                })
                 .into(),
             _ => return None,
         })

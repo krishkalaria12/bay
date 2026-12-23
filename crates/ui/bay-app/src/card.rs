@@ -12,7 +12,9 @@ use std::time::Duration;
 use bay_runtime::layout::{Divider, DividerKind, Rect, resize, split_geometry};
 use bay_state::Browser;
 use bay_theme::Theme;
-use bay_widgets::{GlassPanel, Icon, color};
+use bay_theme::design::Ground;
+use bay_widgets::ui::{Button, ButtonKind, Modal, Question, SurfaceRole, solid_look};
+use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
     SharedString, Stateful, div, prelude::*, px, rgb, rgba,
@@ -506,22 +508,12 @@ fn pane(
         ));
         // The Boost editor over its page (TabPageCard's BoostEditor).
         body = body.children(crate::boosts::overlay(&view.id, tab_id, cx));
-        // What the page asks, and what Chrome offers for it (prompts/view.rs).
-        body = body.children(crate::prompts::overlays(
-            theme,
-            tab_id,
-            &geometry,
-            rect.width as f32,
-            cx,
-        ));
-        body = body.children(crate::page_engines::view::offer(
-            view,
-            theme,
-            tab_id,
-            &geometry,
-            rect.width as f32,
-            cx,
-        ));
+        // One question at a time: what the page asks or Chrome offers for it, then what Bay offers.
+        let width = rect.width as f32;
+        let question = crate::prompts::overlay(theme, tab_id, &geometry, width, cx)
+            .or_else(|| crate::page_engines::view::offer(view, theme, tab_id, &geometry, width, cx))
+            .or_else(|| crate::site::developer::offer(view, theme, tab_id, &geometry, width, cx));
+        body = body.children(question);
         // A capture over the page (capture/layer.rs), under the toolbar.
         body = body.children(crate::capture::layer(
             || crate::capture_host::host(&view.shell),
@@ -928,35 +920,6 @@ fn overlay_page(theme: &Theme) -> Div {
         })
 }
 
-fn prompt_button(
-    id: impl Into<gpui::ElementId>,
-    title: &str,
-    primary: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .h(px(28.))
-        .px(px(14.))
-        .flex()
-        .items_center()
-        .rounded(px(7.))
-        .text_size(px(13.))
-        .role(Role::Button)
-        .aria_label(SharedString::from(title.to_owned()))
-        .keyboard_control(theme.dark)
-        .when(primary, |b| {
-            b.bg(color(&theme.go_button))
-                .text_color(color(&theme.go_button_text))
-        })
-        .when(!primary, |b| {
-            b.bg(color(&theme.toolbar_hover))
-                .text_color(color(&theme.text_primary))
-        })
-        .hover(|b| b.opacity(0.9))
-        .child(SharedString::from(title.to_owned()))
-}
-
 fn headline(theme: &Theme, symbol: &str, title: &str, text: &str) -> Vec<AnyElement> {
     vec![
         Icon::new(symbol)
@@ -984,6 +947,7 @@ fn headline(theme: &Theme, symbol: &str, title: &str, text: &str) -> Vec<AnyElem
 }
 
 fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let r = &theme.roles(Ground::Page);
     let shell = view.shell.clone();
     let tab = tab_id.to_owned();
     overlay_page(theme)
@@ -994,21 +958,24 @@ fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
             "Something went wrong with this tab. Reloading often fixes it.",
         ))
         .child(
-            prompt_button("sad-reload", "Reload", true, theme).on_click(move |_, _, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.reload_stopped_page(&tab);
-                    cx.notify();
-                })
-            }),
+            Button::new("sad-reload", "Reload", r)
+                .kind(ButtonKind::Main)
+                .on_click(move |_, _, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.reload_stopped_page(&tab);
+                        cx.notify();
+                    })
+                }),
         )
         .into_any_element()
 }
 
 fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let look = solid_look(SurfaceRole::Dialog, theme);
     // Exit Page ends the page, Wait keeps it.
-    let resolve = |id: &'static str, title: &str, exit: bool| {
+    let resolve = |id: &'static str, title: &'static str, exit: bool| {
         let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
-        prompt_button(id, title, !exit, theme).on_click(move |_, _, cx| {
+        Button::new(id, title, &look.roles).on_click(move |_, _, cx| {
             shell.update(cx, |shell, cx| {
                 shell.page_facts_mut(&tab).unresponsive = false;
                 if let Some(live) = shell.live(&tab) {
@@ -1018,48 +985,14 @@ fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement
             })
         })
     };
-    div()
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(if theme.dark {
-            rgba(0x00000059)
-        } else {
-            rgba(0x0000001f)
-        })
+    let title = "Page Unresponsive";
+    Modal::new("unresponsive", title, &look, 340.)
+        .alert()
         .child(
-            GlassPanel::new(theme).radius(14.).child(
-                div()
-                    .w(px(320.))
-                    .p(px(18.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Page Unresponsive"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_secondary))
-                            .child("You can wait for it to become responsive or exit the page."),
-                    )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(resolve("unresponsive-exit", "Exit Page", true))
-                            .child(resolve("unresponsive-wait", "Wait", false)),
-                    ),
-            ),
+            Question::new(title, &look)
+                .message("You can wait for it to become responsive or exit the page.")
+                .answer(resolve("unresponsive-exit", "Exit Page", true))
+                .answer(resolve("unresponsive-wait", "Wait", false).kind(ButtonKind::Main)),
         )
         .into_any_element()
 }
@@ -1071,6 +1004,7 @@ fn blocked_page(
     url: &str,
     can_go_back: bool,
 ) -> AnyElement {
+    let r = &theme.roles(Ground::Page);
     let host = bay_core::input::url::parse_url(url).map_or_else(|| url.to_owned(), |p| p.host);
     let (back, visit) = (view.shell.clone(), view.shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
@@ -1085,7 +1019,7 @@ fn blocked_page(
             div()
                 .flex()
                 .gap(px(8.))
-                .child(prompt_button("blocked-back", if can_go_back { "Go Back" } else { "Close Tab" }, true, theme).on_click(move |_, _, cx| {
+                .child(Button::new("blocked-back", if can_go_back { "Go Back" } else { "Close Tab" }, r).kind(ButtonKind::Main).on_click(move |_, _, cx| {
                     back.update(cx, |shell, cx| {
                         if can_go_back {
                             shell.tab_command(&t1, "back");
@@ -1095,7 +1029,7 @@ fn blocked_page(
                         }
                     })
                 }))
-                .child(prompt_button("blocked-visit", "Visit Anyway", false, theme).on_click(move |_, _, cx| {
+                .child(Button::new("blocked-visit", "Visit Anyway", r).on_click(move |_, _, cx| {
                     visit.update(cx, |shell, cx| {
                         shell.allow_blocked_page(&t2);
                         cx.notify();
@@ -1106,6 +1040,7 @@ fn blocked_page(
 }
 
 fn open_elsewhere(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let r = &theme.roles(Ground::Page);
     let shell = view.shell.clone();
     let (tab, window_id) = (tab_id.to_owned(), view.id.clone());
     overlay_page(theme)
@@ -1116,9 +1051,11 @@ fn open_elsewhere(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyEleme
             "This tab is showing in another window. Show it here to move it, as it is.",
         ))
         .child(
-            prompt_button("show-here", "Show Here", true, theme).on_click(move |_, _, cx| {
-                update_store(&shell, cx, |b| b.activate(&tab, Some(&window_id)));
-            }),
+            Button::new("show-here", "Show Here", r)
+                .kind(ButtonKind::Main)
+                .on_click(move |_, _, cx| {
+                    update_store(&shell, cx, |b| b.activate(&tab, Some(&window_id)));
+                }),
         )
         .into_any_element()
 }
@@ -1211,6 +1148,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
 
 /// A split's pane with no page yet (split/SplitEmptyState.tsx): what to show in it.
 fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
+    let r = &theme.roles(Ground::Page);
     let shell = view.shell.clone();
     let (window_id, tab) = (view.id.clone(), tab_id.to_owned());
     overlay_page(theme)
@@ -1222,12 +1160,14 @@ fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement 
             "Search, enter an address, or drag a tab from the sidebar onto this pane.",
         ))
         .child(
-            prompt_button("split-search", "Open search", true, theme).on_click(move |_, _, cx| {
-                update_store(&shell, cx, |b| {
-                    b.activate(&tab, Some(&window_id));
-                    b.open_panel(&window_id, "");
-                });
-            }),
+            Button::new("split-search", "Open Search", r)
+                .kind(ButtonKind::Main)
+                .on_click(move |_, _, cx| {
+                    update_store(&shell, cx, |b| {
+                        b.activate(&tab, Some(&window_id));
+                        b.open_panel(&window_id, "");
+                    });
+                }),
         )
         .into_any_element()
 }
