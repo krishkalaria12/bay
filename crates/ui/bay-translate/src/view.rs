@@ -2,10 +2,10 @@
 
 use bay_runtime::translate::{Status, never_translate_tab};
 use bay_theme::Theme;
-use bay_theme::design::Roles;
-use bay_widgets::ui::{MenuRow, Switch, separator};
-use bay_widgets::{Icon, MenuItem, color};
-use gpui::{AnyElement, App, MouseButton, SharedString, div, prelude::*, px};
+use bay_theme::design::{Ground, Roles};
+use bay_widgets::MenuItem;
+use bay_widgets::ui::{IconButton, IconButtonSize, MenuRow, Switch, separator};
+use gpui::{AnyElement, App, MouseButton, div, prelude::*};
 use serde_json::json;
 
 use super::Host;
@@ -22,38 +22,30 @@ pub fn button(host: impl FnOnce() -> Host, theme: &Theme, tab: &str) -> Option<A
             super::language_name(state.source.as_deref().unwrap_or_default())
         )
     } else {
-        "Translate this page".to_owned()
+        "Translate This Page".to_owned()
     };
     let host = host();
     let (host1, tab1, host2, tab2) = (host.clone(), tab.to_owned(), host, tab.to_owned());
+    let r = theme.roles(Ground::Page);
+    let roles = Roles {
+        icon: if translated { r.accent } else { r.icon },
+        ..r
+    };
+    let button = IconButton::new("address-translate", "translate", tip, &roles)
+        .size(IconButtonSize::Small)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            super::toggle(&host1, &tab1, cx);
+        });
     Some(
         div()
-            .id("address-translate")
-            .size(px(24.))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .hover(|d| d.bg(color(&theme.toolbar_hover)))
-            .active(|d| d.bg(color(&theme.toolbar_pressed)))
-            .role(gpui::Role::Button)
-            .aria_label(SharedString::from(tip.clone()))
-            .tooltip(bay_widgets::tooltip(tip))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                super::toggle(&host1, &tab1, cx);
-            })
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 cx.stop_propagation();
                 menu(&host2, &tab2, window, cx);
             })
-            .child(Icon::new("translate").size(13.).color(color(if translated {
-                &theme.accent
-            } else {
-                &theme.icon
-            })))
+            .child(button)
             .into_any_element(),
     )
 }

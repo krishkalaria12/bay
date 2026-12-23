@@ -353,7 +353,7 @@ fn offer_alerts(host: &dyn AppHost, cx: &mut App) {
         "Bay can alert you when a new meeting is about to begin. You can hide these alerts or manage how close to a meeting start they show up.",
         "Show Alerts",
     );
-    options.cancel_title = Some("Don't Show These Alerts".to_owned());
+    options.cancel_title = Some("Don’t Show These Alerts".to_owned());
     host.confirm(
         options,
         cx,

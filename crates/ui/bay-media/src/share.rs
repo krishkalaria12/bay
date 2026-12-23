@@ -9,15 +9,14 @@ use bay_runtime::media::share::{
 };
 use bay_runtime::media::{CAPTURE_RED, SHARE_BAR_HEIGHT, SHARE_PICKER_WIDTH};
 use bay_theme::Theme;
-use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, MenuRow, Question, RadioCard, Side, SurfaceRole, icon_tile,
-    ink, panel_heading, solid_look, text, well,
+    ink, panel_heading, solid_look, text, typed, well,
 };
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, FontWeight, Image, ImageFormat, SharedString, div, img, prelude::*,
-    px, rgba,
+    AnyElement, App, Context, Image, ImageFormat, SharedString, canvas, div, img, prelude::*, px,
 };
 
 use super::popover::{Kind, MediaPopover, Panel};
@@ -43,8 +42,6 @@ struct Bar {
     share: TabShare,
     presence: bay_runtime::overlay_motion::Presence,
 }
-
-const BAR_MS: u64 = 180;
 
 // MARK: The picker
 
@@ -112,7 +109,7 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             let t = host.store(cx).tabs.get(id)?.clone();
             let title = if t.title.is_empty() { &t.url } else { &t.title };
             let icon = host.tab_icon(id, space::BLOCK, &view.theme, cx);
-            let note = (id == tab_id).then(|| "This Tab".to_owned());
+            let note = (id == tab_id).then(|| "This tab".to_owned());
             Some(picker.row(&format!("{TAB_CHOICE}{id}"), icon, title, note))
         })
         .collect();
@@ -328,7 +325,8 @@ pub fn share_bar<W: MediaWindow>(
         if reduced {
             bar.presence = Presence::at_rest(!gone);
         } else {
-            bar.presence.set(!gone, 0.180, Curve::OutCubic, now);
+            bar.presence
+                .set(!gone, motion::SWITCH, Curve::OutCubic, now);
         }
         let progress = bar.presence.value(now, reduced);
         let moving = bar.presence.moving(now, reduced);
@@ -351,9 +349,6 @@ pub fn share_bar<W: MediaWindow>(
             moving,
         ))
     })?;
-    if moving {
-        super::seek::tick(&format!("share-bar:{tab_id}"), BAR_MS + 20, cx);
-    }
     let shared = share.captured_tab_id == tab_id;
     let press = |run: fn(&mut MediaContext, &str, &str)| {
         let (host, capturer, tab) = (host.clone(), capturer.clone(), tab_id.to_owned());
@@ -379,15 +374,11 @@ pub fn share_bar<W: MediaWindow>(
         .h(px(SHARE_BAR_HEIGHT as f32))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .pl(px(12.))
-        .pr(px(8.))
-        .border_b(px(0.5))
-        .border_color(if theme.dark {
-            rgba(0xFFFFFF1A)
-        } else {
-            rgba(0x00000014)
-        })
+        .gap(px(space::ITEM))
+        .pl(px(space::ROW))
+        .pr(px(space::SMALL))
+        .border_b(px(1.))
+        .border_color(ink(r.separator))
         .child(
             div()
                 .size(px(20.))
@@ -401,36 +392,43 @@ pub fn share_bar<W: MediaWindow>(
                     Icon::new("rectangle.inset.filled")
                         .size(9.)
                         .weight(700)
-                        .color(rgba(0xFFFFFFFF)),
+                        .color(ink(r.on_destructive)),
                 ),
         )
         .child(
-            div()
+            typed(div(), TextRole::Body)
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_size(px(13.))
-                .line_height(px(16.))
-                .text_color(color(&theme.text_secondary))
+                .text_color(ink(r.text_second))
                 .child("Sharing\u{a0}")
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child(if shared { "this tab" } else { "another tab" }),
-                )
+                .child(text(
+                    TextRole::Label,
+                    r.text,
+                    if shared { "this tab" } else { "another tab" },
+                ))
                 .child(SharedString::from(format!("\u{a0}with {domain}"))),
         )
         .child(act.size(ButtonSize::Small))
         .child(dismiss.size(ButtonSize::Small));
+    // Only what's drawn has the window to ask for a frame.
+    let next_frame = moving.then(|| {
+        canvas(
+            |_, window, _| window.request_animation_frame(),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    });
     Some(
         div()
             .w_full()
             .flex_none()
             .overflow_hidden()
             .child(row)
+            .children(next_frame)
             .h(px(SHARE_BAR_HEIGHT as f32 * progress))
             .into_any_element(),
     )

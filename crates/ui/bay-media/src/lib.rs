@@ -8,7 +8,7 @@
 
 mod badges;
 mod cast;
-mod kit;
+mod frames;
 mod marquee;
 mod players;
 mod popover;

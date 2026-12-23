@@ -1,14 +1,15 @@
 //! Casting: Chrome's cast dialog for a tab as the app's picker over its page (CastPicker.tsx), and what the toolbar shows
 //! of a page's captures and its profile's casts (Toolbar.tsx CaptureIndicator, ToolbarExtensions.tsx CastButton).
 
+use bay_runtime::media::CAST_PICKER_WIDTH;
 use bay_runtime::media::cast::CastSink;
-use bay_runtime::media::{CAPTURE_RED, CAST_PICKER_WIDTH};
 use bay_theme::Theme;
-use bay_theme::design::{Roles, TextRole, space};
+use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_widgets::MenuItem;
 use bay_widgets::ui::{
-    Button, ButtonSize, MenuRow, Select, Side, Spinner, SurfaceLook, panel_heading, text,
+    Button, ButtonSize, IconButton, IconButtonSize, MenuRow, Select, Side, Spinner, SurfaceLook,
+    panel_heading, text,
 };
-use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, App, Context, MouseButton, SharedString, div, prelude::*, px};
 
 use super::popover::{Kind, MediaPopover, Panel};
@@ -81,7 +82,7 @@ pub fn panel(
             .gap(px(space::SMALL))
             .child(Spinner::new(r.icon))
             .child(words(
-                "Looking for devices… They need to be on the same Wi\u{2011}Fi network as this computer.",
+                "Looking for devices… They need to be on the same Wi\u{2011}Fi network as this device.",
             ))
             .into_any_element()
     } else {
@@ -195,43 +196,26 @@ fn sink_row(host: &Host, tab_id: &str, sink: &CastSink, r: &Roles) -> AnyElement
 
 // MARK: The toolbar
 
-fn mark(
-    id: &'static str,
-    symbol: &str,
-    size: f32,
-    tint: gpui::Rgba,
-    tip: String,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .size(px(24.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .aria_label(SharedString::from(tip.clone()))
-        .tooltip(bay_widgets::tooltip(tip))
-        .child(Icon::new(symbol).size(size).color(tint))
-}
-
 /// The end of the address field: what the page captures, and the casts of the window's profile.
-pub fn toolbar_marks(host: &Host, tab_id: &str, cx: &App) -> Option<AnyElement> {
+pub fn toolbar_marks(host: &Host, tab_id: &str, theme: &Theme, cx: &App) -> Option<AnyElement> {
     let a = host.media(cx).state.access.get(tab_id).copied()?;
-    let capture = {
-        let tip = format!("This page is using your {}", a.names());
-        let (host, tab) = (host.clone(), tab_id.to_owned());
-        mark("toolbar-capture", a.symbol(), 12., color(CAPTURE_RED), tip)
-            .role(gpui::Role::Button)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                host.toggle_site_controls(&tab, cx);
-            })
+    let r = theme.roles(Ground::Page);
+    let tip = format!("This page is using your {}", a.names());
+    let (host, tab) = (host.clone(), tab_id.to_owned());
+    let red = Roles {
+        icon: r.problem,
+        ..r
     };
+    let capture = IconButton::new("toolbar-capture", a.symbol(), tip, &red)
+        .size(IconButtonSize::Small)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            host.toggle_site_controls(&tab, cx);
+        });
     Some(
         div()
             .ml_auto()
-            .pl(px(6.))
+            .pl(px(space::LABEL))
             .flex()
             .flex_none()
             .items_center()
@@ -261,75 +245,76 @@ pub fn cast_button(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Opt
     if routes.is_empty() {
         return None;
     }
-    let cast = {
-        let tip = routes
-            .iter()
-            .map(|r| r.label())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let (toggle, window) = (host.clone(), window_id.to_owned());
-        let (menu, menu_window) = (host.clone(), window_id.to_owned());
-        let hover = color(&theme.toolbar_hover);
-        mark(
-            "toolbar-cast",
-            "tv.and.mediabox.fill",
-            14.,
-            color(&theme.accent),
-            tip,
-        )
-        .hover(move |d| d.bg(hover))
-        .role(gpui::Role::Button)
+    let r = theme.roles(Ground::Page);
+    let tip = routes
+        .iter()
+        .map(|route| route.label())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let open = host
+        .store(cx)
+        .active_tab_id(window_id, None)
+        .is_some_and(|tab| host.media(cx).state.casts.dialogs.contains_key(&tab));
+    let on = Roles {
+        icon: r.accent,
+        ..r
+    };
+    let (toggle, window) = (host.clone(), window_id.to_owned());
+    let (menu, menu_window) = (host.clone(), window_id.to_owned());
+    let cast = IconButton::new("toolbar-cast", "tv.and.mediabox.fill", tip, &on)
+        .size(IconButtonSize::Small)
+        .open(open)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             toggle.change(cx, |host| {
                 super::toggle_cast(host, Some(&window));
             });
-        })
-        .on_mouse_down(MouseButton::Right, move |_, origin, cx| {
-            cx.stop_propagation();
-            let profile = bay_runtime::media::cast::cast_profile(menu.store(cx), &menu_window);
-            let (weak, window) = (menu.downgrade(), menu_window.clone());
-            let mut items: Vec<MenuItem> = routes
-                .iter()
-                .map(|r| {
-                    let title = format!("Stop Casting to {}", r.sink);
-                    MenuItem::action(format!("stop:{}", r.id), title).symbol("stop.circle")
-                })
-                .collect();
-            items.push(MenuItem::separator());
-            items.push(MenuItem::action("open", "Cast…").symbol("tv.and.mediabox"));
-            bay_platform::menus::show(origin, items, cx, move |answer, cx| {
-                let Ok(Some(choice)) = answer else { return };
-                let Some(host) = weak() else { return };
-                if !host.store(cx).windows.contains_key(&window)
-                    || bay_runtime::media::cast::cast_profile(host.store(cx), &window) != profile
-                {
-                    return;
-                };
-                host.change(cx, |host| match choice.strip_prefix("stop:") {
-                    Some(route) => {
-                        if host
-                            .media
-                            .state
-                            .casts
-                            .routes_for(host.store, &window)
-                            .iter()
-                            .any(|r| r.id == route)
-                        {
-                            super::stop_route(host, &window, route);
-                        }
-                    }
-                    None => super::toggle_cast(host, Some(&window)),
-                });
-            });
-        })
-    };
+        });
     Some(
         div()
             .size(px(28.))
             .flex()
             .items_center()
             .justify_center()
+            .on_mouse_down(MouseButton::Right, move |_, origin, cx| {
+                cx.stop_propagation();
+                let profile = bay_runtime::media::cast::cast_profile(menu.store(cx), &menu_window);
+                let (weak, window) = (menu.downgrade(), menu_window.clone());
+                let mut items: Vec<MenuItem> = routes
+                    .iter()
+                    .map(|r| {
+                        let title = format!("Stop Casting to {}", r.sink);
+                        MenuItem::action(format!("stop:{}", r.id), title).symbol("stop.circle")
+                    })
+                    .collect();
+                items.push(MenuItem::separator());
+                items.push(MenuItem::action("open", "Cast…").symbol("tv.and.mediabox"));
+                bay_platform::menus::show(origin, items, cx, move |answer, cx| {
+                    let Ok(Some(choice)) = answer else { return };
+                    let Some(host) = weak() else { return };
+                    if !host.store(cx).windows.contains_key(&window)
+                        || bay_runtime::media::cast::cast_profile(host.store(cx), &window)
+                            != profile
+                    {
+                        return;
+                    };
+                    host.change(cx, |host| match choice.strip_prefix("stop:") {
+                        Some(route) => {
+                            if host
+                                .media
+                                .state
+                                .casts
+                                .routes_for(host.store, &window)
+                                .iter()
+                                .any(|r| r.id == route)
+                            {
+                                super::stop_route(host, &window, route);
+                            }
+                        }
+                        None => super::toggle_cast(host, Some(&window)),
+                    });
+                });
+            })
             .child(cast)
             .into_any_element(),
     )
