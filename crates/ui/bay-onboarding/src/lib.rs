@@ -2,6 +2,7 @@
 //! (OnboardingOverlay.tsx). When it starts and what each step sets are bay_runtime::onboarding's; the import step's
 //! handoff runs the import window's flow (handoff.rs).
 
+mod artwork;
 mod handoff;
 mod intro;
 mod steps;

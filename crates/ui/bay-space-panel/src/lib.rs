@@ -347,13 +347,7 @@ impl SpacePanel {
     fn colors(&self) -> Vec<String> {
         match &self.look.theme {
             Some(t) if !t.colors.is_empty() => t.colors.clone(),
-            _ => vec![
-                SPACE_COLORS
-                    .iter()
-                    .find(|(id, _, _)| *id == self.look.color)
-                    .map_or("#C07A98", |(_, _, s)| s)
-                    .to_owned(),
-            ],
+            _ => vec![bay_theme::space_color(&self.look.color).swatch.to_owned()],
         }
     }
 

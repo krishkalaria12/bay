@@ -15,11 +15,11 @@ use bay_runtime::new_tab::{
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_theme::look::SPACE_COLORS;
+use bay_widgets::motion;
 use bay_widgets::ui::{
-    ColorDot, IconButton, IconButtonSize, Popover, Side, SurfaceLook, SurfaceRole, layout_picker,
-    panel_heading, solid_look, text,
+    ColorDot, IconButton, IconButtonSize, Popover, Side, SurfaceLook, SurfaceRole, ink,
+    layout_picker, panel_heading, solid_look, text,
 };
-use bay_widgets::{color, motion};
 use gpui::{
     AnyElement, App, Div, Global, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -87,15 +87,18 @@ pub fn extras(
     }
     let open = open_in(cx) == Some(view.id);
     let w = view.id.to_owned();
-    let plate = theme.backdrop_plate.then_some(&theme.ntp_bar_solid);
-    let roles = theme.roles(plate.map_or(Ground::Window, |fill| Ground::Color(fill)));
+    let roles = theme.roles(if theme.backdrop_plate {
+        Ground::Panel
+    } else {
+        Ground::Window
+    });
     let button = div()
         .child(motion::probe(view.id, "personalize"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET - GLYPH_DROP))
         .rounded(px(corner::CONTROL))
-        .when_some(plate, |d, fill| d.bg(color(fill)))
+        .when(theme.backdrop_plate, |d| d.bg(ink(roles.panel)))
         .child(
             IconButton::new("personalize", "paintpalette", "Personalize", &roles)
                 .open(open)

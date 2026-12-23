@@ -11,8 +11,9 @@ use bay_runtime::local_files::{
 };
 use bay_state::Browser;
 use bay_state::store::FileDescriptor;
-use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{ink, picture_button, typed};
+use bay_widgets::{Icon, MenuItem};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
@@ -22,6 +23,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
+use crate::sidebar::{CONTROL, LEAD, TITLE_GAP, TRAIL};
 use crate::window::BrowserWindow;
 
 thread_local! {
@@ -468,8 +470,11 @@ fn drags(event: &MouseMoveEvent) -> bool {
 
 // MARK: The rows
 
+/// The box a file's symbol is in.
+const ICON: f32 = 16.;
+
 /// A file's row, or the line under one.
-pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> AnyElement {
+pub fn render(place: Place, row: &FileRow, roles: &Roles, keyboard: bool) -> AnyElement {
     let FileRowKind::Item {
         name,
         path,
@@ -479,7 +484,7 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
         ..
     } = &row.kind
     else {
-        return note(place, row, theme);
+        return note(place, row, roles);
     };
     let (click, menu, drag) = (place.clone(), place.clone(), place.clone());
     let (clicked, dragged) = (row.clone(), row.clone());
@@ -487,52 +492,58 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
     let has_menu = row.relative.is_empty();
     let (is_folder, is_available) = (*folder, *available);
     let symbol = if *folder { "folder" } else { "doc" };
+    let (hovered, held) = (ink(roles.hovered), ink(roles.selected));
     div()
         .id(SharedString::from(row.key.clone()))
         .h(px(files::FILE_HEIGHT as f32))
         .w_full()
-        .pl(px(9. + row.indent() as f32))
-        .pr(px(8.))
+        .pl(px(LEAD + row.indent() as f32))
+        .pr(px(TRAIL))
+        .relative()
         .flex()
         .items_center()
-        .rounded(px(8.))
+        .rounded(px(corner::CONTROL))
         .opacity(if *available { 1. } else { 0.55 })
-        .when(keyboard, |d| {
-            d.border(px(2.)).border_color(color(&theme.accent))
-        })
-        .hover(|d| d.bg(color(&theme.tab_hover)))
+        .hover(move |d| d.bg(hovered))
+        .active(move |d| d.bg(held))
+        // The sidebar's keyboard moves through its rows, so none is a stop of its own.
         .role(Role::Button)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
+        .when(keyboard, |d| {
+            d.aria_active_descendant().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(corner::CONTROL))
+                    .border(px(space::HAIR))
+                    .border_color(ink(roles.accent)),
+            )
+        })
         .aria_label(SharedString::from(row.label()))
         .when(is_folder, |d| d.aria_expanded(*expanded))
         .tooltip(bay_widgets::tooltip(path.clone()))
         .child(
             div()
-                .size(px(18.))
+                .size(px(ICON))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(symbol).size(15.).color(color(&theme.icon))),
+                .child(Icon::new(symbol).size(ICON - 2.).color(ink(roles.icon))),
         )
         .child(
-            div()
+            typed(div(), TextRole::Body)
                 .flex_1()
                 .min_w_0()
-                .ml(px(7.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tab))
+                .ml(px(TITLE_GAP))
+                .truncate()
+                .text_color(ink(roles.text_second))
                 .child(SharedString::from(name.clone())),
         )
         .when(is_folder, |d| {
             d.child(
                 div()
-                    .size(px(14.))
+                    .size(px(CONTROL))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -543,7 +554,7 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
                             "chevron.right"
                         })
                         .size(9.)
-                        .color(color(&theme.text_secondary)),
+                        .color(ink(roles.icon)),
                     ),
             )
         })
@@ -595,44 +606,42 @@ pub fn render(place: Place, row: &FileRow, theme: &Theme, keyboard: bool) -> Any
         .into_any_element()
 }
 
-fn note(place: Place, row: &FileRow, theme: &Theme) -> AnyElement {
+fn note(place: Place, row: &FileRow, roles: &Roles) -> AnyElement {
     let FileRowKind::Note { text, action } = &row.kind else {
         return div().into_any_element();
     };
     let row = row.clone();
-    div()
+    typed(div(), TextRole::Support)
         .h(px(files::NOTE_HEIGHT as f32))
         .w_full()
-        .pl(px(34.))
-        .pr(px(8.))
+        .pl(px(LEAD + ICON + TITLE_GAP))
+        .pr(px(TRAIL))
         .flex()
         .items_center()
-        .gap(px(5.))
-        .text_size(px(11.))
+        .gap(px(space::LABEL))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_color(color(&theme.text_secondary))
+                .truncate()
+                .text_color(ink(roles.text_second))
                 .child(SharedString::from(text.clone())),
         )
         .when_some(*action, |d, action| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!("{}:action", row.key)))
-                    .role(Role::Button)
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-                    .aria_label(action.title())
-                    .text_color(color(&theme.text_tab))
-                    .child(action.title())
-                    .on_click(move |_, _, cx| run_note(&place, &row, action, cx)),
-            )
+            let link = div()
+                .id(SharedString::from(format!("{}:action", row.key)))
+                .flex_none()
+                .rounded(px(corner::MARK))
+                .text_color(ink(roles.text))
+                .hover(|d| d.underline())
+                .child(action.title());
+            d.child(picture_button(
+                link,
+                action.title(),
+                corner::MARK,
+                roles,
+                move |_, _, cx| run_note(&place, &row, action, cx),
+            ))
         })
         .into_any_element()
 }

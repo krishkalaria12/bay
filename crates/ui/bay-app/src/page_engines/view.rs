@@ -151,7 +151,7 @@ pub fn mark(shell: &Shell, theme: &Theme, tab_id: &str, size: f32) -> Option<Div
             .bottom(px(-side / 3.))
             .size(px(side))
             .rounded_full()
-            .bg(color(if theme.dark { "#2C2C2E" } else { "#FFFFFF" }))
+            .bg(color(&theme.panel))
             .flex()
             .items_center()
             .justify_center()

@@ -5,7 +5,6 @@ use bay_runtime::meetings::{self, CalendarEvent, Participant};
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, motion, over, space};
 use bay_widgets::color;
-use bay_widgets::tokens::sidebar_tokens;
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, ListRow, Spinner, color_dot, ink,
     text, typed,
@@ -291,8 +290,7 @@ pub fn badge(text: String, theme: &Theme) -> AnyElement {
     let (fill, glyph) = if text == "Now" {
         (ink(r.destructive), ink(r.on_destructive))
     } else {
-        let tokens = sidebar_tokens(theme.dark);
-        (tokens.badge, tokens.badge_glyph)
+        (ink(r.action), ink(r.on_action))
     };
     div()
         .absolute()

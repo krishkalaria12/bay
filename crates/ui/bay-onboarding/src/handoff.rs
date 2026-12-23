@@ -27,15 +27,13 @@ use gpui::{
 use serde_json::Value;
 
 use super::OnboardingView;
+use super::artwork::{BAY_GLOW, BAY_SKY, WHITE, glow};
 use super::ui::{ProgressInks, START, progress};
 use bay_import_ui::flow::ImportFlow;
 
 type Cx<'a> = Context<'a, OnboardingView>;
 
 const ICON: f32 = 84.;
-const BAY_SKY: &str = "#2A2C4B";
-const BAY_GLOW: &str = "#E8714A";
-const WHITE: &str = "#FFFFFF";
 /// The card's corner inside its edge. GPUI clips to rectangles, so the fills draw it themselves.
 const CORNER: f32 = corner::PALETTE - super::EDGE;
 /// The dragged app icon's own corner.
@@ -468,33 +466,6 @@ fn actions(children: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// A soft light behind an icon.
-fn glow(tint: &str, opacity: f32, top: f32) -> AnyElement {
-    let c = color(tint);
-    div()
-        .absolute()
-        .top(px(top + 12.))
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .size(px(ICON - 24.))
-                .rounded_full()
-                .bg(c)
-                .opacity(opacity)
-                .shadow(vec![gpui::BoxShadow {
-                    color: c.into(),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(70.),
-                    spread_radius: px(10.),
-                    inset: false,
-                }]),
-        )
-        .into_any_element()
-}
-
 fn app_icon(id: &str, size: f32) -> AnyElement {
     match bay_import_ui::browser_icon(id) {
         Some(image) => img(image).size(px(size)).into_any_element(),
@@ -652,7 +623,7 @@ pub fn render(
                             linear_color_stop(color(bottom_left), 1.),
                         ))
                         .children(bay_widgets::grain(0.07, 1., window))
-                        .child(glow(WHITE, 0.35, icon_top))
+                        .child(glow(WHITE, ICON, 0.35, icon_top))
                         .child(
                             div()
                                 .absolute()
@@ -721,7 +692,7 @@ pub fn render(
                     .bg(color(WHITE))
                     .opacity(0.35)
             }))
-            .child(glow(BAY_GLOW, 0.55, icon_top))
+            .child(glow(BAY_GLOW, ICON, 0.55, icon_top))
             .child(
                 div()
                     .absolute()

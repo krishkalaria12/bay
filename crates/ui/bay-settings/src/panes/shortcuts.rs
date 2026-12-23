@@ -15,6 +15,7 @@ use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::Icon;
 use bay_widgets::ui::{ButtonSize, Notice, Ring, focus_ring, ink};
 use gpui::{AnyElement, App, Context, Rgba, SharedString, div, prelude::*, px};
+use std::rc::Rc;
 
 /// The least room a shortcut's keys have.
 const FIELD_WIDTH: f32 = 110.;
@@ -103,6 +104,9 @@ pub(super) fn shortcut_field(
     let owned_id = field_id.to_owned();
     let accent = ink(roles.accent);
     let radius = corner::SMALL;
+    let clears = !recording && !combo.key.is_empty();
+    let clear = Rc::new(clear);
+    let clear_key = clear.clone();
     div()
         .id(SharedString::from(format!("keys-{field_id}")))
         .relative()
@@ -131,7 +135,11 @@ pub(super) fn shortcut_field(
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(format!("Shortcut for {label}")))
         .aria_value(SharedString::from(text.clone()))
-        .aria_description("Press to record a shortcut")
+        .aria_description(if clears {
+            "Press to record a shortcut, or Delete to remove it"
+        } else {
+            "Press to record a shortcut"
+        })
         .focusable()
         .tab_stop(true)
         .keyboard_click_on_key_down()
@@ -146,6 +154,16 @@ pub(super) fn shortcut_field(
             }
         }))
         .on_click(cx.listener(move |this, _, _, cx| record(this, cx)))
+        .when(clears, |d| {
+            d.on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                let keys = &event.keystroke;
+                if matches!(keys.key.as_str(), "backspace" | "delete") && !keys.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                    clear_key(this, cx);
+                }
+            }))
+        })
         .when(recording, |d| {
             d.on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.pane_state.recording = None;
@@ -170,11 +188,13 @@ pub(super) fn shortcut_field(
                 text
             })),
         )
-        .when(hovered && !recording && !combo.key.is_empty(), |d| {
+        .when(hovered && clears, |d| {
             d.child(
                 centered()
                     .id(SharedString::from(format!("clear-{field_id}")))
                     .size(px(14.))
+                    .role(gpui::Role::Button)
+                    .aria_label("Remove Shortcut")
                     .tooltip(bay_widgets::tooltip("Remove Shortcut"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

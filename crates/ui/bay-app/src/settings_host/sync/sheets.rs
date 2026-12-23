@@ -4,8 +4,8 @@ use super::*;
 use bay_settings::controls::{centered, text_in};
 use bay_settings::kit;
 use bay_theme::design::{Roles, TextRole, corner};
-use bay_widgets::ui::{Checkbox, ink};
-use bay_widgets::{Icon, color};
+use bay_widgets::Icon;
+use bay_widgets::ui::{Checkbox, ink, typed};
 use gpui::App;
 
 /// The sheet the pane has open, if any.
@@ -81,16 +81,12 @@ fn kit_sheet(
         .rounded(px(corner::CONTROL))
         .flex()
         .gap(px(space::SMALL))
-        .bg(color(if roles.dark {
-            "rgba(255,159,10,0.12)"
-        } else {
-            "rgba(255,149,0,0.1)"
-        }))
+        .bg(ink(roles.group))
         .child(
             centered().size(px(16.)).flex_none().child(
                 Icon::new("exclamationmark.triangle.fill")
                     .size(12.)
-                    .color(color("#FF9500")),
+                    .color(ink(roles.problem)),
             ),
         )
         .child(
@@ -510,12 +506,10 @@ fn phone_sheet(
                 "Let the phone in only if it shows the same four digits. If it doesn’t, someone else answered the code: cancel.",
                 roles,
             ),
-            div()
+            typed(div(), TextRole::Welcome)
                 .mt(px(space::BLOCK))
                 .flex()
                 .justify_center()
-                .text_size(px(34.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .font_features(bay_widgets::ui::even_digits())
                 .gap(px(6.))
                 .pr(px(6.))

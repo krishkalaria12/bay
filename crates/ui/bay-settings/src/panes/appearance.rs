@@ -2,12 +2,12 @@
 
 use super::{choice_card, choice_cards};
 use crate::SettingsWindow;
+use crate::artwork::{glass_window, mini_window, mode_window};
 use crate::controls::{next_group, section_header, set_setting, setting_toggle};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, corner};
-use bay_widgets::color;
-use bay_widgets::ui::{PictureInks, RadioCard};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
+use bay_widgets::ui::RadioCard;
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::json;
 
 /// The light or dark mode, density, the window's material, and the app's icon.
@@ -73,39 +73,7 @@ pub(super) fn appearance(
     });
     let materials = [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
         let picture = if value == "glass" {
-            div()
-                .relative()
-                .bg(color(if roles.dark { "#3A2F45" } else { "#D9D2EC" }))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(-18.))
-                        .top(px(-20.))
-                        .size(px(90.))
-                        .rounded(px(45.))
-                        .bg(color("#E58BB073")),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(30.))
-                        .bottom(px(-36.))
-                        .size(px(90.))
-                        .rounded(px(45.))
-                        .bg(color("#6FA8F266")),
-                )
-                .child(div().absolute().inset_0().bg(color(if roles.dark {
-                    "rgba(30,30,33,0.45)"
-                } else {
-                    "rgba(235,235,237,0.45)"
-                })))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .child(mini_window(roles).bg(gpui::transparent_black())),
-                )
+            glass_window(roles)
         } else {
             div().flex().child(mini_window(roles))
         };
@@ -148,7 +116,7 @@ pub(super) fn appearance(
             roles,
             Setting::WindowMaterial,
             Some(if cfg!(target_os = "macos") {
-                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Glass lets the desktop show through it."
+                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Glass lets the desktop show through it, except in full screen or with Reduce Transparency or Increase Contrast on."
             } else {
                 "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Translucent Glass is available on macOS; this platform renders an opaque surface while keeping your choice."
             }),
@@ -185,41 +153,4 @@ pub(super) fn appearance(
         ));
     }
     out
-}
-
-/// A window in miniature, in the appearance Settings has.
-fn mini_window(roles: &Roles) -> gpui::Div {
-    let PictureInks { bar, page, window } = PictureInks::new(roles);
-    miniature(0.28, bar, page).bg(window)
-}
-
-/// A window in miniature for the appearance modes, light or dark.
-fn mode_window(dark: bool) -> gpui::Div {
-    let bar = color(if dark {
-        "rgba(255,255,255,0.2)"
-    } else {
-        "rgba(0,0,0,0.12)"
-    });
-    let page = color(if dark { "#1A1618" } else { "#FFFFFF" });
-    miniature(0.24, bar, page).bg(color(if dark { "#2B2226" } else { "#EDE6EA" }))
-}
-
-/// A sidebar's rows, `side` of the window wide, beside a page.
-fn miniature(side: f32, bar: gpui::Rgba, page: gpui::Rgba) -> gpui::Div {
-    div()
-        .flex_1()
-        .h_full()
-        .p(px(6.))
-        .flex()
-        .gap(px(5.))
-        .child(
-            div()
-                .w(relative(side))
-                .pt(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
-        )
-        .child(div().flex_1().rounded(px(4.)).bg(page))
 }

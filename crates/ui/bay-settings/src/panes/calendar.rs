@@ -12,7 +12,7 @@ use bay_runtime::live_doc::{self, ALERT_LEADS, CalendarSettings};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::color;
-use bay_widgets::ui::{Checkbox, Row};
+use bay_widgets::ui::{Checkbox, Row, ink};
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 
@@ -155,8 +155,7 @@ fn calendar_list(
         let tint = cal
             .get("color")
             .and_then(Value::as_str)
-            .unwrap_or("#8E8E93")
-            .to_owned();
+            .map_or(ink(roles.icon), color);
         let shown = !settings.hidden_calendar_ids.contains(&id);
         let check = Checkbox::new(
             SharedString::from(format!("calendar-{id}")),
@@ -178,7 +177,7 @@ fn calendar_list(
                     .flex_none()
                     .size(px(space::ITEM))
                     .rounded_full()
-                    .bg(color(&tint)),
+                    .bg(tint),
             )
             .content(check)
             .when(!account.is_empty(), |row| {

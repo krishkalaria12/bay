@@ -508,7 +508,7 @@ fn signal(r: &Roles, option: &DeviceOption) -> Div {
             div()
                 .w(px(space::HAIR))
                 .h(px((bar + 1) as f32 * (space::ROW / 4.)))
-                .rounded(px(1.))
+                .rounded_full()
                 .bg(ink(if bar < option.signal { r.icon } else { r.track }))
         }))
 }
