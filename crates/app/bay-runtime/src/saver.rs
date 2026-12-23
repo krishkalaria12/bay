@@ -84,11 +84,10 @@ impl Saver {
         if self.writer.as_ref().is_some_and(Writer::failed) {
             self.last = None;
         }
-        let hash = b.session_json_hash()?;
+        let (json, hash) = b.to_session_json_and_hash()?;
         if self.last == Some(hash) {
             return Ok(false);
         }
-        let json = b.to_session_json()?;
         // A timed save goes to the writer; one on quit (or one the writer can't take) is written here, after the
         // writer's.
         let here = match &self.writer {

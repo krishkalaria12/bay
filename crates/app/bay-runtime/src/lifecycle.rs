@@ -247,14 +247,29 @@ impl Lifecycle {
     }
 
     fn recent_ids(b: &Browser, count: usize) -> HashSet<&str> {
-        let mut by_recent: Vec<&bay_state::model::Tab> =
-            b.tabs.values().filter(|t| !t.url.is_empty()).collect();
-        by_recent.sort_by(|a, c| c.last_active_at.0.total_cmp(&a.last_active_at.0));
-        by_recent
-            .iter()
-            .take(count)
-            .map(|t| t.id.as_str())
-            .collect()
+        if count == 0 {
+            return HashSet::new();
+        }
+        // Keep the top `count` most recently active tabs in O(T * count) without sorting all tabs.
+        let mut top: Vec<(&str, f64)> = Vec::with_capacity(count);
+        for t in b.tabs.values().filter(|t| !t.url.is_empty()) {
+            let at = t.last_active_at.0;
+            if top.len() < count {
+                let pos = top
+                    .iter()
+                    .position(|(_, prev)| at > *prev)
+                    .unwrap_or(top.len());
+                top.insert(pos, (t.id.as_str(), at));
+            } else if at > top[count - 1].1 {
+                let pos = top
+                    .iter()
+                    .position(|(_, prev)| at > *prev)
+                    .unwrap_or(count - 1);
+                top.pop();
+                top.insert(pos, (t.id.as_str(), at));
+            }
+        }
+        top.into_iter().map(|(id, _)| id).collect()
     }
 
     fn freeze_eligible(
@@ -281,6 +296,9 @@ impl Lifecycle {
 
     /// Hidden loaded tabs past the recent few that have been out of sight long enough to freeze.
     pub fn freeze_candidates(&self, b: &Browser, loaded: &[String], now: f64) -> Vec<String> {
+        if loaded.is_empty() {
+            return Vec::new();
+        }
         let shown = shown_tabs(b);
         let recent = Self::recent_ids(b, FREEZE_RECENT);
         loaded
@@ -298,6 +316,9 @@ impl Lifecycle {
 
     /// The earliest wall-clock timestamp when an unfrozen hidden tab becomes eligible to freeze.
     pub fn next_freeze_due(&self, b: &Browser, loaded: &[String], now: f64) -> Option<f64> {
+        if loaded.is_empty() {
+            return None;
+        }
         let shown = shown_tabs(b);
         let recent = Self::recent_ids(b, FREEZE_RECENT);
         loaded
@@ -314,6 +335,11 @@ impl Lifecycle {
     /// Visibility from the latest track_shown pass, including splits and peeks.
     pub fn is_shown(&self, id: &str) -> bool {
         self.last_shown.contains(id)
+    }
+
+    /// Number of currently tracked hidden loaded tabs.
+    pub fn hidden_count(&self) -> usize {
+        self.hidden_at.len()
     }
 
     /// The tabs to try putting to sleep now, oldest out of sight first, at most a sweep's worth (sweep).
