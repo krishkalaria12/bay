@@ -9,7 +9,6 @@ use bay_runtime::prompts::{
 };
 use bay_theme::Theme;
 use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::Icon;
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, Checkbox, MenuRow, Popover, Question, Side, Spinner,
     SurfaceLook, SurfaceRole, icon_tile, ink, separator, solid_look, text, typed, well,
@@ -162,13 +161,6 @@ fn list(id: &'static str, rows: impl IntoIterator<Item = AnyElement>) -> gpui::S
         .children(rows)
 }
 
-fn tick(roles: &Roles) -> Icon {
-    Icon::new("checkmark")
-        .size(TextRole::Badge.size())
-        .weight(600)
-        .color(ink(roles.accent))
-}
-
 fn permission(look: &SurfaceLook, tab_id: &str, request: &PermissionRequest) -> AnyElement {
     let description = describe(request);
     let send = |result: PermissionResult| {
@@ -221,8 +213,7 @@ fn password(look: &SurfaceLook, tab_id: &str, state: &PasswordState) -> AnyEleme
             };
             MenuRow::new(("username", index), title.to_owned(), r)
                 .role(Role::RadioButton)
-                .selected(chosen)
-                .when(chosen, |row| row.control(tick(r)))
+                .chosen(chosen)
                 .on_click(clicked(move |cx| super::choose_username(&tab, &choice, cx)))
                 .into_any_element()
         });
@@ -481,8 +472,7 @@ fn devices(r: &Roles, tab_id: &str, state: &ChooserState) -> Div {
         let chosen = state.selected == Some(index);
         let mut row = MenuRow::new(("device", index), option.name.clone(), r)
             .role(Role::ListBoxOption)
-            .selected(chosen)
-            .when(chosen, |row| row.control(tick(r)))
+            .chosen(chosen)
             // A click picks it, a double click connects it.
             .on_click(move |event, _, cx| {
                 cx.stop_propagation();

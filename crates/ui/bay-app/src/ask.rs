@@ -1,4 +1,4 @@
-//! Ask on Page's card (components/ask/AskPageCard.tsx), at the page's top right like Find: a question, and the Mac's
+//! Ask on Page's card, at the page's top right like Find: a question, and the Mac's
 //! on-device answer (bay_runtime::ask_page, the Swift service askPage.ask). Opened by the askPage command (⌥⌘A).
 
 use std::cell::RefCell;
@@ -9,12 +9,15 @@ use crate::platform::services;
 use bay_runtime::ask_page::{self, AskState, FOOTER, PLACEHOLDER};
 use bay_state::Browser;
 use bay_theme::Theme;
+use bay_theme::design::{TextRole, space};
+use bay_widgets::Icon;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, color};
+use bay_widgets::ui::{
+    IconButton, IconButtonSize, Surface, SurfaceRole, ink, solid_look, style_field, text,
+};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
-    actions, div, px,
+    IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 use serde_json::json;
 
@@ -195,65 +198,35 @@ pub fn card(
     let state = STATE
         .with_borrow(|s| s.asks.get(tab_id).cloned())
         .unwrap_or_default();
+    let look = solid_look(SurfaceRole::Popover, theme);
+    let r = &look.roles;
     let field = field(&view.id, cx);
-    field.update(cx, |f, cx| {
-        f.style(color(&theme.placeholder).into(), 14., cx);
-        f.set_ink(
-            color(&theme.text_primary).into(),
-            color(&theme.selection).into(),
-            cx,
-        )
-    });
+    style_field(&field, r, cx);
     let shell = view.shell.clone();
     let (submit_shell, submit_tab, submit_field) =
         (shell.clone(), tab_id.to_owned(), field.clone());
     let (close_shell, close_tab) = (shell.clone(), tab_id.to_owned());
     let (button_shell, button_tab) = (shell, tab_id.to_owned());
-    let body = state.body().map(|(text, answer)| {
-        div()
-            .id("ask-body")
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .px(px(13.))
-            .pb(px(12.))
-            .text_size(px(13.))
-            .line_height(px(19.))
-            .text_color(color(if answer {
-                &theme.text_primary
-            } else {
-                &theme.text_secondary
-            }))
-            .child(SharedString::from(text.to_owned()))
-    });
-    let footer = body.is_none().then(|| {
-        div()
-            .px(px(13.))
-            .pb(px(11.))
-            .text_size(px(11.5))
-            .line_height(px(14.))
-            .text_color(color(&theme.text_tertiary))
-            .child(FOOTER)
-    });
-    let done = div()
-        .id("ask-close")
-        .size(px(26.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.))
-        .role(Role::Button)
-        .aria_label("Done")
-        .hover(|b| b.bg(color(&theme.toolbar_hover)))
-        .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        .tooltip(bay_widgets::tooltip("Done (Esc)"))
-        .child(Icon::new("xmark").size(11.).color(color(&theme.icon)))
+    let foot = match state.body() {
+        Some((words, answer)) => {
+            let ink = if answer { r.text } else { r.text_second };
+            text(TextRole::Body, ink, words.to_owned())
+                .id("ask-body")
+                .max_h(px(260.))
+                .overflow_y_scroll()
+                .into_any_element()
+        }
+        None => text(TextRole::Support, r.text_second, FOOTER).into_any_element(),
+    };
+    let done = IconButton::new("ask-close", "xmark", "Done (Esc)", r)
+        .size(IconButtonSize::Small)
         .on_click(move |_, window, cx| close(&button_shell, &button_tab, window, cx));
     Some(
         div()
             .id("ask-page")
             .absolute()
-            .top(px(10.))
-            .right(px(12.))
+            .top(px(space::HAIR))
+            .right(px(space::SMALL))
             .w(px(380.))
             .key_context("AskPage")
             .occlude()
@@ -265,54 +238,27 @@ pub fn card(
             })
             .on_action(move |_: &AskClose, window, cx| close(&close_shell, &close_tab, window, cx))
             .child(
-                div()
-                    .rounded(px(12.))
-                    .bg(color(&theme.panel))
-                    .border(px(0.5))
-                    .border_color(color(&theme.panel_border))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                        offset: gpui::point(px(0.), px(6.)),
-                        blur_radius: px(16.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .h(px(40.))
-                                    .pl(px(11.))
-                                    .pr(px(4.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .size(px(16.))
-                                            .mr(px(5.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                Icon::new("sparkles")
-                                                    .size(13.)
-                                                    .color(color(&theme.text_secondary)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_color(color(&theme.text_primary))
-                                            .child(field),
-                                    )
-                                    .child(done),
-                            )
-                            .children(body)
-                            .children(footer),
-                    ),
+                Surface::new("ask-surface", &look).child(
+                    div()
+                        .p(px(space::ROW))
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::SMALL))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::SMALL))
+                                .child(
+                                    Icon::new("sparkles")
+                                        .size(TextRole::Body.size())
+                                        .color(ink(r.icon)),
+                                )
+                                .child(div().flex_1().min_w_0().child(field))
+                                .child(done),
+                        )
+                        .child(foot),
+                ),
             )
             .into_any_element(),
     )

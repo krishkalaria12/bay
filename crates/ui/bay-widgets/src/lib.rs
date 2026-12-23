@@ -7,7 +7,6 @@ pub mod controls;
 pub mod frames;
 
 pub mod motion_probe;
-pub mod popover;
 pub mod power_up;
 
 mod backdrop;

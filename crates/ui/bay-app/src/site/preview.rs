@@ -1,15 +1,17 @@
-//! The link preview (components/site/LinkPreviewCard.tsx, linkPreview.ts): a link held with ⇧ for five seconds shows
+//! The link preview: a link held with ⇧ for five seconds shows
 //! what its page says about itself, with Open, Peek, Copy and Close.
 
 use std::time::Duration;
 
+use bay_core::input::url::host_of;
 use bay_runtime::site::TabSite;
 use bay_runtime::site::link_preview::{
     CARD_WIDTH, LOADING, PREVIEW_TIMEOUT_MS, UNREACHABLE, card_origin, request, summary_from_answer,
 };
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, div, prelude::*, px};
+use bay_theme::design::TextRole;
+use bay_widgets::ui::{Button, ButtonKind, Popover, Question, Side, SurfaceRole, solid_look, text};
+use gpui::{AnyElement, App, Context, Entity, prelude::*};
 use serde_json::Value;
 
 use super::{copy_text, state};
@@ -87,44 +89,6 @@ pub fn run(shell: &Entity<Shell>, tab_id: &str, action: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn action(
-    id: &'static str,
-    theme: &Theme,
-    label: &'static str,
-    icon: &'static str,
-) -> gpui::Stateful<gpui::Div> {
-    let hover = color(&theme.row_hover);
-    div()
-        .id(id)
-        .px(px(8.))
-        .py(px(4.))
-        .rounded(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .role(Role::Button)
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .size(px(13.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(icon)
-                        .size(11.)
-                        .color(color(&theme.text_secondary)),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .line_height(px(15.))
-                .text_color(color(&theme.text_primary))
-                .child(label),
-        )
-}
-
 /// The card beside the held link.
 pub fn card(
     view: &BrowserWindow,
@@ -144,59 +108,32 @@ pub fn card(
         .summary
         .clone()
         .unwrap_or_else(|| LOADING.to_owned());
-    let buttons = [
-        ("preview-open", "Open", "arrow.up.right", "open"),
-        ("preview-peek", "Peek", "eye", "peek"),
-        ("preview-copy", "Copy", "link", "copy"),
-        ("preview-close", "Close", "xmark", "close"),
-    ]
-    .into_iter()
-    .map(|(id, label, icon, act)| {
+    let look = solid_look(SurfaceRole::Popover, theme);
+    let r = &look.roles;
+    let press = |action: &'static str| {
         let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
-        action(id, theme, label, icon).on_click(move |_, _, cx| {
+        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
             cx.stop_propagation();
-            run(&shell, &tab, act, cx);
-        })
-    });
+            run(&shell, &tab, action, cx);
+        }
+    };
+    let url = &preview.link.url;
+    let question = Question::new(host_of(url), &look)
+        .message(summary)
+        .detail(text(TextRole::Support, r.text_second, url.clone()).line_clamp(2))
+        .answer(Button::new("preview-copy", "Copy Link", r).on_click(press("copy")))
+        .answer(Button::new("preview-peek", "Peek", r).on_click(press("peek")))
+        .answer(
+            Button::new("preview-open", "Open", r)
+                .kind(ButtonKind::Main)
+                .on_click(press("open")),
+        )
+        .on_close(press("close"));
+    let side = Side::Left(left as f32);
     Some(
-        div()
-            .absolute()
-            .left(px(left as f32))
-            .top(px(top as f32))
-            .w(px(CARD_WIDTH as f32))
-            .p(px(12.))
-            .rounded(px(12.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., 0.18),
-                offset: gpui::point(px(0.), px(6.)),
-                blur_radius: px(16.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .occlude()
-            .child(
-                div()
-                    .mb(px(6.))
-                    .text_size(px(13.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .line_clamp(2)
-                    .child(SharedString::from(summary)),
-            )
-            .child(
-                div()
-                    .mb(px(8.))
-                    .text_size(px(11.5))
-                    .line_height(px(14.))
-                    .text_color(color(&theme.text_secondary))
-                    .truncate()
-                    .child(SharedString::from(preview.link.url.clone())),
-            )
-            .child(div().flex().gap(px(6.)).children(buttons))
+        Popover::new("link-preview", "Link preview", &look, side, top as f32)
+            .width(CARD_WIDTH as f32)
+            .child(question)
             .into_any_element(),
     )
 }

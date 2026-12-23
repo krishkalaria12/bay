@@ -786,6 +786,7 @@ fn code(
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
+    let r = &theme.roles(bay_theme::design::Ground::Panel);
     let script = crate::library::state(cx)
         .map(|s| model::script(&s.boosts.0, &e.id))
         .unwrap_or_default();
@@ -845,7 +846,7 @@ fn code(
                 .gap(px(8.))
                 .child(title("JavaScript", theme))
                 .child(
-                    bay_widgets::popover::toggle("boost-script", script.enabled, theme)
+                    bay_widgets::ui::Switch::new("boost-script", "JavaScript", script.enabled, r)
                         .on_click(cx.listener(|e, _, _, cx| e.script_toggle(cx))),
                 ),
         )
@@ -868,7 +869,7 @@ fn code(
                             .child("Run in private windows"),
                     )
                     .child(
-                        bay_widgets::popover::toggle("boost-script-private", private, theme)
+                        bay_widgets::ui::Switch::new("boost-script-private", "Run in private windows", private, r)
                             .on_click(cx.listener(move |e, _, _, cx| {
                                 if !e.valid(cx) {
                                     return;
