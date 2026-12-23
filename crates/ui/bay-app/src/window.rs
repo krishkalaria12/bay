@@ -70,7 +70,7 @@ pub struct BrowserWindow {
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
     pub live_icon: Option<Entity<crate::icon_grid::IconGrid>>,
     /// A bookmark sheet or ⌘D's panel, when the shell asks this window for one.
-    bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
+    pub(crate) bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
     /// The app's own pages its tabs show (bay://history…).
     pub pages: crate::pages::Pages,
     /// The store revision `pages` were made for.
@@ -1457,7 +1457,10 @@ impl Render for BrowserWindow {
             card::render(self, &theme, &card_layout, window, cx)
         });
         let switcher = self.render_switcher(&theme, cx);
-        // The hovered row's card, beside the sidebar or its peek.
+        // The hovered row's card, beside the sidebar or its peek. A panel that opens ends it.
+        if !extension_overlays.is_empty() || self.panel_is_open(cx) {
+            self.dismiss_hover(cx);
+        }
         let hover_card = if window.is_window_active()
             && (sidebar_open
                 || (can_peek && self.peek_out)

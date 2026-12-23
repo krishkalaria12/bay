@@ -448,6 +448,17 @@ fn cast_event(host: &mut MediaContext, name: &str, payload: Value) {
     }
 }
 
+/// Whether the window's Media Tabs list, or one of its shown tabs' share or cast picker, is open.
+pub fn popover_open(state: &MediaState, window_id: &str, shown: &[String]) -> bool {
+    state
+        .session_list
+        .as_ref()
+        .is_some_and(|list| list.window_id == window_id)
+        || shown.iter().any(|tab| {
+            state.shares.request_of(tab).is_some() || state.casts.dialogs.contains_key(tab)
+        })
+}
+
 // MARK: Following the store
 
 /// After each store change: tabs that went forget their media, a page that moved on takes its share request with it,

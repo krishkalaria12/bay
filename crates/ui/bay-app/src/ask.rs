@@ -95,7 +95,7 @@ pub fn open(b: &Browser, window_id: &str) {
     });
 }
 
-fn is_open(tab_id: &str) -> bool {
+pub fn is_open(tab_id: &str) -> bool {
     STATE.with_borrow(|s| s.asks.get(tab_id).is_some_and(|a| a.open))
 }
 

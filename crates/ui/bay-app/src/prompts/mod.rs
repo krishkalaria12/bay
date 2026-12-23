@@ -84,6 +84,12 @@ pub fn is_asking(window_id: &str, cx: &App) -> bool {
         .is_some_and(|s| s.dialogs.shown(window_id).is_some())
 }
 
+/// Whether the tab's page has a prompt up.
+pub fn is_prompting(tab_id: &str, cx: &App) -> bool {
+    cx.try_global::<PromptState>()
+        .is_some_and(|s| s.prompts.showing(tab_id).is_some())
+}
+
 /// Redraws the windows; not from inside the shell's own update.
 fn refresh(cx: &mut App) {
     if let Some(shell) = shell_of(cx) {
