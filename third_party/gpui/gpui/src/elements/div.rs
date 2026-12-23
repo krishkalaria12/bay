@@ -2807,8 +2807,13 @@ impl Interactivity {
 
                                         if window.a11y.is_active() {
                                             if let Some(global_id) = global_id {
+                                                let node_id = global_id.accesskit_node_id();
+                                                if window.a11y.captures_debug()
+                                                    && let Some(part) = window.drawn_part(bounds)
+                                                {
+                                                    window.a11y.drawn.nodes.insert(node_id, part);
+                                                }
                                                 if !self.a11y_action_listeners.is_empty() {
-                                                    let node_id = global_id.accesskit_node_id();
                                                     for (action, listener) in
                                                         self.a11y_action_listeners.drain(..)
                                                     {
