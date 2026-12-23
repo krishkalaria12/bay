@@ -490,6 +490,8 @@ const char kPageReportsKey = 0;
   __weak NNCoreWindowController *_returnWindow;
   NSUInteger _pipDeparture;
   BOOL _openingVideoPip;
+  // The page shows the playing video over itself for the return (kCoverPlayer).
+  BOOL _liveCover;
   // The page reported a Picture in Picture window open (a video's or its document's), however it opened.
   BOOL _inPictureInPicture;
   // Whether the user saw this page when last asked (-userSightChanged), and the observer of its window's changes.
@@ -2126,6 +2128,97 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   [self callFrame:_nowPlayingFrame ?: @"" kind:@"media" json:JSONString(@{@"action" : action ?: @"", @"seconds" : @(seconds)})];
 }
 
+// The live video over the page until it is back in full screen. A swipe shows the Space before the page can have its
+// video back, and Chrome's own placeholder ("Playing in picture-in-picture") takes a while to fade once it has. The page
+// keeps painting while its video is in Picture in Picture, so it draws the frames itself, where the player had them:
+// each one while the user can see the page, one a second while they can't. Answers whether the cover has painted.
+static NSString *const kCoverPlayer = @R"JS(
+  const key = Symbol.for('bay.pipFullscreen'), coverKey = Symbol.for('bay.pipCover');
+  const element = document.fullscreenElement;
+  if (!element) return post('result', 'false');
+  // Kept from before Chrome can open a document PiP on its own (noteShown:).
+  document[key] = element;
+  document[coverKey]?.remove();
+  const area = v => v.clientWidth * v.clientHeight;
+  const video = [element, ...element.querySelectorAll('video')]
+    .filter(v => v instanceof HTMLVideoElement && v.readyState >= 2 && v.videoWidth && !v.paused)
+    .sort((a, b) => area(b) - area(a))[0];
+  if (!video || !video.requestVideoFrameCallback) return post('result', 'false');
+
+  const at = video.getBoundingClientRect(), look = getComputedStyle(video);
+  const host = document.createElement('div'), canvas = document.createElement('canvas');
+  const style = (e, css) => { e.style.cssText = css.replaceAll(';', '!important;'); };
+  style(host, 'all:initial;display:block;position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;' +
+    'overflow:hidden;background:#000;pointer-events:none;');
+  style(canvas, `all:initial;display:block;position:absolute;left:${at.left}px;top:${at.top}px;width:${at.width}px;` +
+    `height:${at.height}px;object-fit:${look.objectFit};object-position:${look.objectPosition};`);
+  host.popover = 'manual';
+  host.ariaHidden = 'true';
+  host.append(canvas);
+  const context = canvas.getContext('2d', { alpha: false });
+  const draw = () => {
+    if (video.readyState < 2 || !video.videoWidth) return;
+    const scale = Math.min(1, Math.max(at.width * devicePixelRatio / video.videoWidth, at.height * devicePixelRatio / video.videoHeight));
+    const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    context.drawImage(video, 0, 0, width, height);
+  };
+  let frame = 0, timer = 0;
+  const stop = () => { clearTimeout(timer); video.cancelVideoFrameCallback(frame); };
+  const play = () => {
+    stop();
+    draw();
+    if (document.hidden) timer = setTimeout(play, 1000);
+    else frame = video.requestVideoFrameCallback(play);
+  };
+  const cover = {
+    // The player is back in full screen, its Picture in Picture closed at `closed`: covers it until Chrome's placeholder
+    // has faded (300 ms), or the player leaves full screen again (Escape).
+    finish(closed) {
+      // Not quite opaque: a player with nothing of it to be seen isn't drawn, and shows an old frame first once uncovered.
+      host.style.setProperty('opacity', '0.99', 'important');
+      // Above the element that has just gone full screen.
+      host.hidePopover();
+      host.showPopover();
+      // The event for going full screen can still be on its way, so not any event will do.
+      document.addEventListener('fullscreenchange', left);
+      setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(cover.remove)), Math.max(0, 400 - (performance.now() - closed)));
+    },
+    remove() {
+      stop();
+      document.removeEventListener('visibilitychange', play);
+      document.removeEventListener('fullscreenchange', left);
+      host.remove();
+      if (document[coverKey] === cover) delete document[coverKey];
+    },
+  };
+  const left = () => { if (document.fullscreenElement !== element) cover.remove(); };
+  document[coverKey] = cover;
+  try {
+    document.documentElement.append(host);
+    host.showPopover();
+    play();
+  } catch {
+    cover.remove();
+    return post('result', 'false');
+  }
+  document.addEventListener('visibilitychange', play);
+  requestAnimationFrame(() => requestAnimationFrame(() => post('result', String(host.isConnected))));
+)JS";
+
+- (void)coverPlayer {
+  _liveCover = NO;
+  if (![_tab respondsToSelector:@selector(evaluate:completion:)]) return;
+  const NSUInteger departure = _pipDeparture;
+  __weak NNCoreWebView *weakSelf = self;
+  [_tab evaluate:kCoverPlayer completion:^(NSString *json) {
+    NNCoreWebView *view = weakSelf;
+    if (!view || !view->_returnWindow || view->_pipDeparture != departure || ![json isEqualToString:@"true"]) return;
+    view->_liveCover = YES;
+    [view->_returnWindow pageCoversFullScreenReturn:view->_tab];
+  }];
+}
+
 - (void)cancelFullScreenReturn {
   NNCoreWindowController *controller = _returnWindow;
   if (!controller) return;
@@ -2133,7 +2226,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   ++_pipDeparture;
   _openingVideoPip = NO;
   [self stopAwaitingKey];
-  [self executeJavaScript:@"delete document[Symbol.for('bay.pipFullscreen')]"];
+  [self executeJavaScript:@"delete document[Symbol.for('bay.pipFullscreen')]; document[Symbol.for('bay.pipCover')]?.remove();"];
   [controller endFullScreenReturn:_tab];
 }
 
@@ -2188,8 +2281,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   dispatch_group_t capture = [controller beginFullScreenReturn:_tab];
   if (capture) {
     _returnWindow = controller;
-    // Remember the element before Chrome can open a document PiP on its own (noteShown:).
-    [self executeJavaScript:@"if (document.fullscreenElement) document[Symbol.for('bay.pipFullscreen')] = document.fullscreenElement;"];
+    [self coverPlayer];
   }
   if (!capture && !wantsDocument) return [self openAutoPictureInPicture:NO];
   // Chrome may call a site's handler for a call. Allow for noteShown:'s 300 ms delay before checking who owns PiP.
@@ -2239,8 +2331,8 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
   }
 }
 
-// A swipe exposes the Space before it can take focus. Keep PiP playing until then, and keep the last
-// full-screen frame over the page until Chrome has had a paint in the restored layout.
+// A swipe exposes the Space before it can take focus. Keep PiP playing until then, with the live video over the page
+// (kCoverPlayer; else the last full-screen frame) until Chrome has had a paint in the restored layout.
 - (void)exitAutoPictureInPicture {
   const NSUInteger departure = _pipDeparture;
   if (_returnWindow && _openingVideoPip) return; // The request completion calls us back.
@@ -2253,6 +2345,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
                   "  if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});"
                   "  window.documentPictureInPicture && documentPictureInPicture.window && documentPictureInPicture.window.close();"
                   "  const key = Symbol.for('bay.pipFullscreen'), element = document[key];"
+                  "  const cover = document[Symbol.for('bay.pipCover')], closed = performance.now();"
                   "  if (!%@ || !element) return post('result', 'null');"
                   // A site's handler can decline PiP. Release the pending return so Escape still works immediately.
                   "  if (document.fullscreenElement && !%@) return post('result', 'unchanged');"
@@ -2262,9 +2355,10 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
                   "    if (document.fullscreenElement === element) await document.exitFullscreen();"
                   "    if (document[key] !== element) return post('result', 'null');"
                   "    delete document[key];"
-                  "    if (!element.isConnected || document.fullscreenElement) return post('result', 'false');"
+                  "    if (!element.isConnected || document.fullscreenElement) { cover?.remove(); return post('result', 'false'); }"
                   "    await element.requestFullscreen();"
-                  "  } catch { delete document[key]; return post('result', 'false'); }"
+                  "  } catch { delete document[key]; cover?.remove(); return post('result', 'false'); }"
+                  "  cover?.finish(closed);"
                   "  requestAnimationFrame(() => requestAnimationFrame(() => post('result', String(document.fullscreenElement === element))));"
                   "})()", _returnWindow ? @"true" : @"false", interrupted ? @"true" : @"false"]
       completion:^(NSString *json) {
@@ -2272,7 +2366,7 @@ static void SaveCapture(NSString *base64, void (^completion)(NSDictionary *)) {
         if (!view || !view->_returnWindow || view->_pipDeparture != departure) return;
         if ([json isEqualToString:@"unchanged"]) return [view cancelFullScreenReturn];
         if ([json isEqualToString:@"true"] || [json isEqualToString:@"false"]) {
-          [view emit:@"fullscreenReturn" payload:@{@"restored" : @([json isEqualToString:@"true"])}];
+          [view emit:@"fullscreenReturn" payload:@{@"restored" : @([json isEqualToString:@"true"]), @"live" : @(view->_liveCover)}];
           [view->_returnWindow endFullScreenReturn:view->_tab];
           view->_returnWindow = nil;
         }
