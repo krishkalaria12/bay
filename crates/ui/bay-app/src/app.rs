@@ -1715,6 +1715,7 @@ impl Shell {
                 |_| {},
             ),
             Effect::EndPrivateSession { space_id } => {
+                self.engine.forget_profile_icons(&space_id);
                 crate::page_engines::end_private_session(self, &space_id)
             }
             other => log_unhandled(&other),

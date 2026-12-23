@@ -204,14 +204,6 @@ NSString *ReportedTitle(NSString *title, NSString *url, BOOL loading) {
   return [title isEqualToString:shown] ? @"" : title;
 }
 
-NSString *PNGDataURL(NSImage *image) {
-  CGImageRef cg = [image CGImageForProposedRect:nil context:nil hints:nil];
-  if (!cg) return nil;
-  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
-  NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  return png.length ? [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] : nil;
-}
-
 id JSONValue(NSString *json) {
   NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
   return data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil] : nil;
@@ -1440,8 +1432,13 @@ const char kPageReportsKey = 0;
   }
   // As packages/cefPatches (NNClient): a report that changes nothing isn't sent.
   if ([navigation isEqualToDictionary:_sentNavigation]) return;
+  // The app drops a tab's icon with its address. A regular tab's comes back from Chrome's store by page; a private
+  // tab's is only here, so it is sent again once the new page is in.
+  const BOOL isPrivate = nncore_host::IsIncognito(_profile);
+  if (isPrivate && !SamePage(url, _sentNavigation[@"url"])) _lastFavicon = nil;
   _sentNavigation = navigation;
   [self emit:@"navigation" payload:navigation];
+  if (isPrivate && !_lastFavicon && !_tab.loading) [self tabDidChangeFavicon:_tab];
 }
 
 // Title, URL, loading and history change together during a navigation: one report per run-loop turn.
@@ -1527,9 +1524,12 @@ const char kPageReportsKey = 0;
 - (void)tabDidChangeFavicon:(NNCoreTab *)tab {
   NSImage *image = tab.favicon;
   if (!image) return;
-  NSString *url = [tab respondsToSelector:@selector(faviconURL)] ? tab.faviconURL : nil;
+  // A private profile has no favicon store to look an address up in: the app gets the image itself, as from the
+  // Windows and Linux host (TabObserver::Favicon), and nothing here keeps it past the session.
+  NSString *url = nil;
+  if (!nncore_host::IsIncognito(_profile) && [tab respondsToSelector:@selector(faviconURL)]) url = tab.faviconURL;
   if (url.length) [NNCoreFavicons noteImage:image forURL:url profile:_profile];
-  else url = PNGDataURL(image);
+  else url = [NNCoreFavicons dataURLForImage:image];
   if (!url.length || [url isEqualToString:_lastFavicon]) return;
   _lastFavicon = url;
   [self emit:@"favicon" payload:@{@"url" : url, @"urls" : @[ url ]}];
