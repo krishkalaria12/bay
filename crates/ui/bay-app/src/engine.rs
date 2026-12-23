@@ -634,8 +634,7 @@ impl EngineLink {
         urls: impl Iterator<Item = &'a str>,
     ) {
         if all {
-            let gone = self.favicons.remove_profile(profile);
-            self.let_go.extend(gone.into_iter().flatten());
+            self.forget_profile_icons(profile);
             return;
         }
         for url in urls {
@@ -643,6 +642,12 @@ impl EngineLink {
                 self.let_go.push(icon);
             }
         }
+    }
+
+    /// Forgets every icon of a profile: its history was cleared, or its private session ended.
+    pub fn forget_profile_icons(&mut self, profile: &str) {
+        let gone = self.favicons.remove_profile(profile);
+        self.let_go.extend(gone.into_iter().flatten());
     }
 
     fn keep_favicon(&mut self, profile: &str, url: &str, icon: Option<Favicon>) {
@@ -684,7 +689,7 @@ impl EngineLink {
             }
         }
         for (profile, (pages, icons)) in by_profile {
-            // A private profile has no store: it shows the icons pages report, nothing more.
+            // A private profile has no store: its pages report their icons as data URLs (`lookup`), nothing more.
             if profile.starts_with("incognito") {
                 for url in pages.iter().chain(&icons) {
                     if self.favicons.finish(&profile, url) {
