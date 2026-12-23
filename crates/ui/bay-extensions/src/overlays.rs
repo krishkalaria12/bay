@@ -3,7 +3,7 @@
 
 use bay_runtime::extensions::{self as model, POPUP_MIN_SIZE};
 use bay_theme::Theme;
-use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, motion, space};
 use bay_widgets::Icon;
 use bay_widgets::ui::{
     Button, ButtonKind, Checkbox, MenuRow, Modal, Question, SurfaceRole, ink, shadow, solid_look,
@@ -37,7 +37,7 @@ pub fn render(
                 super::page_view(&key, &popup.url, &popup.page_profile, "popup", window, cx)
             {
                 window.set_native_view_corner_radius(&native, px(POPUP_RADIUS - 0.5));
-                out.push(action_popup(theme, &popup, native, window));
+                out.push(action_popup(theme, &popup, native, window, cx));
             }
         }
         None => super::drop_page(&key, cx),
@@ -58,6 +58,7 @@ fn action_popup(
     popup: &super::Popup,
     native: gpui::NativeView,
     window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let viewport = window.viewport_size();
     let size = popup.size.unwrap_or(POPUP_MIN_SIZE);
@@ -93,10 +94,10 @@ fn action_popup(
                 .border(px(0.5))
                 .border_color(ink(r.panel_edge)),
         );
-    let card = if shown {
+    let card = if shown && !bay_widgets::motion::reduced(cx) {
         card.with_animation(
             SharedString::from(format!("extension-popup-in:{}", popup.url)),
-            gpui::Animation::new(std::time::Duration::from_millis(150))
+            gpui::Animation::new(std::time::Duration::from_secs_f64(motion::SWITCH))
                 .with_easing(|t| 1. - (1. - t).powi(3)),
             |d, t| d.opacity(t).mt(px((1. - t) * -4.)),
         )

@@ -55,7 +55,7 @@ impl PluginHost for ShellHost {
         )?;
         crate::platform::prepare_embedded_page(&page);
         let native = crate::platform::attach_page(&page, window, cx).ok()?;
-        native.set_background(gpui::rgb(0xffffff), cx);
+        native.set_background(gpui::white(), cx);
         page.set_visible(true);
         Some((page, native))
     }

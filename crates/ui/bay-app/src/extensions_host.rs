@@ -1,7 +1,7 @@
 //! Browser page access and toolbar contributions for desktop extensions.
 use bay_extensions::ExtensionsHost;
 use bay_media::Page;
-use bay_theme::Theme;
+use bay_theme::design::Roles;
 use gpui::{AnyElement, App};
 
 use crate::host::ShellHost;
@@ -34,7 +34,7 @@ impl ExtensionsHost for ShellHost {
         bay_plugins_ui::toolbar::count()
     }
 
-    fn plugin_buttons(&self, window: &str, theme: &Theme) -> Vec<AnyElement> {
-        bay_plugins_ui::toolbar::render(window, theme)
+    fn plugin_buttons(&self, window: &str, r: &Roles) -> Vec<AnyElement> {
+        bay_plugins_ui::toolbar::render(window, r)
     }
 }

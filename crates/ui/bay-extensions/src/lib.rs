@@ -47,7 +47,7 @@ pub trait ExtensionsHost: AppHost {
     fn changed(&self, cx: &mut App);
     fn manage_extensions(&self, cx: &mut App);
     fn plugin_count(&self) -> usize;
-    fn plugin_buttons(&self, window: &str, theme: &bay_theme::Theme) -> Vec<gpui::AnyElement>;
+    fn plugin_buttons(&self, window: &str, r: &bay_theme::design::Roles) -> Vec<gpui::AnyElement>;
 }
 
 type Host = Rc<dyn ExtensionsHost>;
