@@ -135,7 +135,8 @@ pub const KINDS: [(&str, &str, &str); 10] = [
 /// The kinds a Chromium-family browser seals with its keychain key ("<Browser> Safe Storage").
 pub const ENCRYPTED: [&str; 3] = ["passwords", "cookies", "autofill"];
 
-pub const DIA_NOT_SHARED: &str = "Custom tab names, colours, spaces and folders stay in Dia: its AppleScript doesn't share them.";
+pub const DIA_NOT_SHARED: &str =
+    "Custom tab names, colors, spaces and folders stay in Dia: its AppleScript doesn’t share them.";
 
 /// How long the finished progress list stays before the summary.
 pub const DONE_DELAY_MS: u64 = 700;
@@ -326,7 +327,7 @@ pub fn offered_kinds(source: &BrowserSource) -> Vec<(&'static str, String)> {
 pub fn choose_note(source: &BrowserSource, kinds: &BTreeSet<String>) -> Option<String> {
     if source.is_dia_tabs() {
         return Some(format!(
-            "Bay asks Dia for each profile's open and pinned tabs while Dia is running. {DIA_NOT_SHARED}"
+            "Bay asks Dia for each profile’s open and pinned tabs while Dia is running. {DIA_NOT_SHARED}"
         ));
     }
     if !kinds.contains("extensions") {
@@ -355,7 +356,7 @@ pub fn row_detail(source: &BrowserSource) -> String {
     if source.needs_full_disk_access {
         "Needs Full Disk Access".into()
     } else if source.is_dia_tabs() {
-        "Asks Dia while it's open".into()
+        "Asks Dia while it’s open".into()
     } else if source.requires_export {
         "Direct or from an exported .zip".into()
     } else if source.is_arc() && spaces > 0 {
@@ -425,9 +426,9 @@ pub fn selected_profiles<'a>(
 /// Replacing an existing space requires confirmation; Cancel and Esc import into a new one.
 pub fn space_clash_prompt() -> crate::prompts::dialog::ConfirmOptions {
     let mut options = crate::prompts::dialog::ConfirmOptions::new(
-        "Replace this Space?",
-        "If you replace a Space, your passwords, cookies, and payment info will be replaced, while your bookmarks and history will be combined. Import as a new Space to avoid data loss.",
-        "Replace this Space",
+        "Replace this space?",
+        "If you replace a space, your passwords, cookies, and payment info will be replaced, while your bookmarks and history will be combined. Import as a new space to avoid data loss.",
+        "Replace This Space",
     )
     .destructive();
     options.cancel_title = Some("Import as New Space".into());
@@ -442,8 +443,13 @@ pub fn failure_lines(failures: &[Failure]) -> Vec<String> {
             if f.profiles.is_empty() {
                 format!("{} import failed", kind_title(&f.kind))
             } else {
+                let noun = if f.profiles.len() == 1 {
+                    "profile"
+                } else {
+                    "profiles"
+                };
                 format!(
-                    "{} import failed for profiles {}",
+                    "{} import failed for {noun} {}",
                     kind_title(&f.kind),
                     f.profiles.join(", ")
                 )
@@ -630,7 +636,7 @@ pub fn handoff_colors(id: &str) -> [&'static str; 2] {
 /// Where the passwords of profiles with a primary password come in, when the flow didn't ask for it (lockedNote).
 pub fn locked_note(browser: &str, locked: &[Locked]) -> String {
     format!(
-        "{} {} passwords behind {browser}'s primary password. Import them from Bay › Import from Another Browser.",
+        "{} {} passwords behind {browser}’s primary password. Import them from Bay › Import from Another Browser.",
         names(locked),
         if locked.len() == 1 {
             "keeps its"
@@ -643,7 +649,7 @@ pub fn locked_note(browser: &str, locked: &[Locked]) -> String {
 /// What the keychain's refusal says (unlock).
 pub fn unlock_failed(browser: &str) -> String {
     format!(
-        "macOS didn't allow access to {browser}'s keychain item. Try again, or skip the encrypted data."
+        "macOS didn’t allow access to {browser}’s keychain item. Try again, or skip the encrypted data."
     )
 }
 
@@ -733,7 +739,7 @@ pub fn password_retry_outcome(
         .collect();
     let error = if remaining.iter().any(|p| failed_write(&p.id)) {
         Some(
-            "Some passwords couldn't be saved. Try again, or skip passwords and import them later."
+            "Some passwords couldn’t be saved. Try again, or skip passwords and import them later."
                 .into(),
         )
     } else {
@@ -757,7 +763,7 @@ pub fn still_locked_text(locked: &[Locked], still: &[Locked]) -> Option<String> 
         .cloned()
         .collect();
     Some(if opened.is_empty() {
-        "That password didn't open them. Check it and try again.".into()
+        "That password didn’t open them. Check it and try again.".into()
     } else {
         format!(
             "That opened {}. Enter the primary password of {}.",
@@ -882,7 +888,7 @@ pub fn welcome_subtitle(counts: &Counts, failures: &[Failure]) -> String {
     if !failed.is_empty() {
         let mut text = listed(&failed);
         text[..1].make_ascii_uppercase();
-        parts.push(format!("{text} didn't make it."));
+        parts.push(format!("{text} didn’t make it."));
     }
     parts.join(" ")
 }
@@ -1035,7 +1041,7 @@ mod tests {
             window_id: "import".into(),
             kind: DialogKind::Confirm(space_clash_prompt()),
         };
-        assert_eq!(request.confirm_title(), "Replace this Space");
+        assert_eq!(request.confirm_title(), "Replace This Space");
         assert_eq!(request.cancel_title(), Some("Import as New Space"));
         assert_eq!(
             request.cancelled(),
@@ -1108,13 +1114,13 @@ mod tests {
         };
         let result = serde_json::json!({"failed": ["passwords"], "warnings": [
             {"kind": "passwords", "code": "locked", "message": "Locked"},
-            {"kind": "cookies", "code": "skipped", "message": "2 cookies from containers weren't imported"},
+            {"kind": "cookies", "code": "skipped", "message": "2 cookies from containers weren’t imported"},
         ]});
         assert!(kept_locked(&firefox, &result));
         assert!(!kept_locked(&chrome(), &result));
         assert_eq!(
             warning_notes(&result),
-            ["2 cookies from containers weren't imported."]
+            ["2 cookies from containers weren’t imported."]
         );
         let both = [locked("Work"), locked("Home")];
         let failures = [
@@ -1137,7 +1143,7 @@ mod tests {
         );
         assert_eq!(
             still_locked_text(&both, &both).unwrap(),
-            "That password didn't open them. Check it and try again."
+            "That password didn’t open them. Check it and try again."
         );
         assert_eq!(still_locked_text(&both, &[]), None);
     }
@@ -1158,7 +1164,7 @@ mod tests {
             );
             assert_eq!(result.remaining, [locked[0].clone()]);
             assert_eq!(result.failures[0].profiles, ["Work"]);
-            assert!(result.error.unwrap().contains("couldn't be saved"));
+            assert!(result.error.unwrap().contains("couldn’t be saved"));
         }
         let result = password_retry_outcome(
             &failures,
@@ -1231,7 +1237,7 @@ mod tests {
         assert_eq!(handoff_colors("nope"), ["#7A78F0", "#2B2A63"]);
         assert_eq!(
             locked_note("Firefox", &[locked("Work")]),
-            "Work keeps its passwords behind Firefox's primary password. Import them from Bay › Import from Another Browser."
+            "Work keeps its passwords behind Firefox’s primary password. Import them from Bay › Import from Another Browser."
         );
     }
 }
