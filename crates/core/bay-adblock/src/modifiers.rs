@@ -19,9 +19,9 @@
 //!   exceptions (`#@#selector`) un-hide a selector on every site.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
@@ -116,18 +116,41 @@ struct Rule {
 enum RuleMatcher {
     /// An unconstrained `*$all` rule matches every supported request.
     All,
-    Engine(Box<Mutex<Engine>>),
+    /// Common rule shapes (`""`, `"*"`, `||host^`, optional `1p`/`3p` and plain `domain=...`)
+    /// matched directly without constructing a per-rule FlatBuffer `adblock::Engine`.
+    Simple {
+        host: Option<String>,
+        party: Option<bool>,
+        domains: Vec<String>,
+    },
+    Engine(Box<Engine>),
 }
 
 impl RuleMatcher {
-    fn matches(&self, request: &Request) -> bool {
+    fn matches(&self, request: &Request, source_host: &str) -> bool {
         match self {
             Self::All => request.is_supported,
-            Self::Engine(engine) => engine
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .check_network_request(request)
-                .should_block(),
+            Self::Simple {
+                host,
+                party,
+                domains,
+            } => {
+                if !request.is_supported {
+                    return false;
+                }
+                if let Some(first_party) = party
+                    && request.is_third_party == *first_party
+                {
+                    return false;
+                }
+                if let Some(host) = host
+                    && !domain_matches(host, &request.hostname)
+                {
+                    return false;
+                }
+                domains.is_empty() || domain_list_matches(domains, source_host)
+            }
+            Self::Engine(engine) => engine.check_network_request(request).should_block(),
         }
     }
 }
@@ -181,27 +204,182 @@ pub struct Modifiers {
     spec: Spec,
     rules: Vec<Rule>,
     /// Plain exceptions, as block rules: one matching means uBO's `matchHeaders` allows.
-    exceptions: Mutex<Engine>,
+    exceptions: Engine,
     html: HtmlRules,
+    response_headers: ResponseHeaderIndex,
     index: RuleIndex,
 }
 
-// Each consent period owns a distinct counter. A late request can only
-// update the period in which it started, even after an identity reset.
-static PRUNE_PEAK: Mutex<Option<Arc<AtomicUsize>>> = Mutex::new(None);
+/// Host/entity index for `##^responseheader(...)` rules so `discards_response_cookies`
+/// and `removed_headers` avoid scanning every response-header rule on every request.
+struct ResponseHeaderIndex {
+    hosts: HashMap<String, Vec<usize>>,
+    entities: HashMap<String, Vec<usize>>,
+    others: Vec<usize>,
+    cookie_hosts: HashMap<String, Vec<usize>>,
+    cookie_entities: HashMap<String, Vec<usize>>,
+    cookie_others: Vec<usize>,
+    has_cookie_rules: bool,
+}
+
+impl ResponseHeaderIndex {
+    fn new(rules: &[ResponseHeaderSpec]) -> Self {
+        let mut index = Self {
+            hosts: HashMap::new(),
+            entities: HashMap::new(),
+            others: Vec::new(),
+            cookie_hosts: HashMap::new(),
+            cookie_entities: HashMap::new(),
+            cookie_others: Vec::new(),
+            has_cookie_rules: false,
+        };
+        for (at, rule) in rules.iter().enumerate() {
+            let touches_cookie = rule.names.iter().any(|name| name == "set-cookie")
+                || (rule.exception && rule.names.is_empty());
+            if touches_cookie && !rule.exception {
+                index.has_cookie_rules = true;
+            }
+            let mut indexed = false;
+            for domain in rule.domains.iter().filter(|d| !d.starts_with('~')) {
+                if let Some(entity) = domain
+                    .strip_suffix(".*")
+                    .filter(|e| !e.contains(['*', '?']))
+                {
+                    index
+                        .entities
+                        .entry(entity.to_owned())
+                        .or_default()
+                        .push(at);
+                    if touches_cookie {
+                        index
+                            .cookie_entities
+                            .entry(entity.to_owned())
+                            .or_default()
+                            .push(at);
+                    }
+                } else if domain.contains(['*', '?']) {
+                    index.others.push(at);
+                    if touches_cookie {
+                        index.cookie_others.push(at);
+                    }
+                } else {
+                    index.hosts.entry(domain.clone()).or_default().push(at);
+                    if touches_cookie {
+                        index
+                            .cookie_hosts
+                            .entry(domain.clone())
+                            .or_default()
+                            .push(at);
+                    }
+                }
+                indexed = true;
+            }
+            if !indexed {
+                index.others.push(at);
+                if touches_cookie {
+                    index.cookie_others.push(at);
+                }
+            }
+        }
+        index
+    }
+
+    fn candidates(
+        hosts: &HashMap<String, Vec<usize>>,
+        entities: &HashMap<String, Vec<usize>>,
+        others: &[usize],
+        host: &str,
+    ) -> Vec<usize> {
+        let mut found = Vec::new();
+        for label in host_labels(host) {
+            if let Some(list) = hosts.get(label) {
+                found.extend_from_slice(list);
+            }
+        }
+        if !entities.is_empty()
+            && let Some(stem) = entity_stem(host)
+        {
+            for label in host_labels(stem) {
+                if let Some(list) = entities.get(label) {
+                    found.extend_from_slice(list);
+                }
+            }
+        }
+        found.extend_from_slice(others);
+        if found.len() > 1 {
+            found.sort_unstable();
+            found.dedup();
+        }
+        found
+    }
+}
+
+fn host_labels(host: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(host), |rest| {
+        rest.split_once('.').map(|(_, rest)| rest)
+    })
+}
+
+// Lock-free period-isolated prune peak counter:
+// - bit 63: diagnostics enabled
+// - bits 32..62: monotonic period epoch (late requests from an old epoch cannot pollute a new period)
+// - bits 0..31: max candidate count seen in the current period
+const PRUNE_ENABLED_BIT: u64 = 1 << 63;
+const PRUNE_EPOCH_SHIFT: u32 = 32;
+const PRUNE_PEAK_MASK: u64 = u32::MAX as u64;
+static PRUNE_STATE: AtomicU64 = AtomicU64::new(0);
 
 /// Start a fresh diagnostics period, or discard the counter when sharing is off.
 pub fn set_prune_diagnostics(enabled: bool) {
-    *PRUNE_PEAK.lock().unwrap_or_else(|e| e.into_inner()) = enabled.then(Arc::default);
+    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
+    loop {
+        let next_epoch =
+            ((current & !PRUNE_ENABLED_BIT) >> PRUNE_EPOCH_SHIFT).wrapping_add(1) & 0x7fff_ffff;
+        let next =
+            (if enabled { PRUNE_ENABLED_BIT } else { 0 }) | (next_epoch << PRUNE_EPOCH_SHIFT);
+        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
+        {
+            Ok(_) => break,
+            Err(observed) => current = observed,
+        }
+    }
 }
 
-fn prune_peak() -> Option<Arc<AtomicUsize>> {
-    PRUNE_PEAK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+#[inline]
+fn prune_ticket() -> Option<u64> {
+    let state = PRUNE_STATE.load(Ordering::Relaxed);
+    (state & PRUNE_ENABLED_BIT != 0).then_some(state & !PRUNE_PEAK_MASK)
+}
+
+#[inline]
+fn record_prune_peak(ticket: u64, count: usize) {
+    let count = (count as u64).min(PRUNE_PEAK_MASK);
+    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
+    while (current & !PRUNE_PEAK_MASK) == ticket && (current & PRUNE_PEAK_MASK) < count {
+        let next = ticket | count;
+        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+        {
+            Ok(_) => break,
+            Err(observed) => current = observed,
+        }
+    }
 }
 
 /// Largest number of candidate removeparam rules since the previous summary.
 pub fn take_max_prune_candidates() -> Option<usize> {
-    prune_peak().map(|peak| peak.swap(0, Ordering::Relaxed))
+    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
+    loop {
+        if current & PRUNE_ENABLED_BIT == 0 {
+            return None;
+        }
+        let peak = (current & PRUNE_PEAK_MASK) as usize;
+        let next = current & !PRUNE_PEAK_MASK;
+        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
+        {
+            Ok(_) => return Some(peak),
+            Err(observed) => current = observed,
+        }
+    }
 }
 
 /// Exact prunes need a raw, case-sensitive query key. For other rules, search all
@@ -252,13 +430,15 @@ impl UrlIndex {
 
     fn candidates(&self, lower: &str, prune_url: Option<&str>) -> Cow<'_, [usize]> {
         // Overlapping hosts and repeated keys can select the same rule more than once.
-        let mut hits = BTreeSet::new();
+        let mut hits: Vec<usize> = Vec::new();
         if let Some(matcher) = &self.literals {
             for found in matcher.find_overlapping_iter(lower) {
-                hits.insert(self.literal_rules[found.pattern().as_usize()]);
+                hits.push(self.literal_rules[found.pattern().as_usize()]);
             }
         }
-        if let Some(url) = prune_url {
+        if let Some(url) = prune_url
+            && !self.names.is_empty()
+        {
             // Prune::apply only removes keys. If it removes the entire query, a
             // following fragment containing '?' can become the next prune's input.
             for query in url
@@ -268,7 +448,7 @@ impl UrlIndex {
                 for part in query.split('&') {
                     let key = part.split_once('=').map_or(part, |(key, _)| key);
                     if let Some(indices) = self.names.get(key) {
-                        hits.extend(indices);
+                        hits.extend_from_slice(indices);
                     }
                 }
             }
@@ -276,8 +456,12 @@ impl UrlIndex {
         if hits.is_empty() {
             return Cow::Borrowed(&self.fallback);
         }
-        hits.extend(&self.fallback);
-        Cow::Owned(hits.into_iter().collect())
+        hits.extend_from_slice(&self.fallback);
+        if hits.len() > 1 {
+            hits.sort_unstable();
+            hits.dedup();
+        }
+        Cow::Owned(hits)
     }
 }
 
@@ -287,11 +471,12 @@ struct RuleIndex {
     removeparams: UrlIndex,
     urlskips: UrlIndex,
     urlskip_exceptions: UrlIndex,
-    blocks: Vec<usize>,
-    responses: Vec<usize>,
-    replaces: Vec<usize>,
-    request_headers: Vec<usize>,
+    blocks: UrlIndex,
+    responses: UrlIndex,
+    replaces: UrlIndex,
+    request_headers: UrlIndex,
     cnames: Vec<usize>,
+    has_non_exception_replaces: bool,
 }
 
 impl RuleIndex {
@@ -304,6 +489,8 @@ impl RuleIndex {
                 .map(|(at, _)| at)
                 .collect()
         };
+        let replace_indices: Vec<usize> = select(|rule| rule.replaces);
+        let has_non_exception_replaces = replace_indices.iter().any(|&at| !rules[at].exception);
         Self {
             transforms: UrlIndex::new(
                 rules,
@@ -315,13 +502,17 @@ impl RuleIndex {
                 select(|rule| rule.urlskip.is_some() && !rule.exception),
             ),
             urlskip_exceptions: UrlIndex::new(rules, select(|rule| rule.urlskip_exception)),
-            blocks: select(|rule| rule.block),
-            responses: select(|rule| {
-                rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some()
-            }),
-            replaces: select(|rule| rule.replaces),
-            request_headers: select(|rule| rule.request_header.is_some()),
+            blocks: UrlIndex::new(rules, select(|rule| rule.block)),
+            responses: UrlIndex::new(
+                rules,
+                select(|rule| {
+                    rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some()
+                }),
+            ),
+            replaces: UrlIndex::new(rules, replace_indices),
+            request_headers: UrlIndex::new(rules, select(|rule| rule.request_header.is_some())),
             cnames: select(|rule| rule.cname),
+            has_non_exception_replaces,
         }
     }
 
@@ -955,17 +1146,27 @@ fn modifier_actions(line: &str) -> Option<Vec<Action>> {
 
 impl Modifiers {
     pub fn new(spec: Spec) -> Self {
+        let exceptions = build_exceptions(&spec.exceptions);
+        Self::with_exceptions(spec, exceptions)
+    }
+
+    pub(crate) fn with_exceptions(spec: Spec, exceptions: Engine) -> Self {
         let rules: Vec<Rule> = spec.rules.iter().filter_map(parse_rule).collect();
         let index = RuleIndex::new(&rules);
-        let exceptions = Mutex::new(build_exceptions(&spec.exceptions));
         let html = HtmlRules::new(spec.html_rules.clone());
+        let response_headers = ResponseHeaderIndex::new(&spec.response_headers);
         Self {
             spec,
             rules,
             exceptions,
             html,
+            response_headers,
             index,
         }
+    }
+
+    pub(crate) fn serialize_exceptions(&self) -> Vec<u8> {
+        self.exceptions.serialize()
     }
 
     fn rules_at<'a>(&'a self, index: &'a [usize]) -> impl Iterator<Item = &'a Rule> {
@@ -988,12 +1189,19 @@ impl Modifiers {
     /// Match just the host rule before the request starts. No request parsing, header
     /// lists or network-rule matching on the common (uncovered) path.
     pub fn discards_response_cookies(&self, host: &str) -> bool {
+        if !self.response_headers.has_cookie_rules {
+            return false;
+        }
+        let candidates = ResponseHeaderIndex::candidates(
+            &self.response_headers.cookie_hosts,
+            &self.response_headers.cookie_entities,
+            &self.response_headers.cookie_others,
+            host,
+        );
         let mut discard = false;
-        for rule in &self.spec.response_headers {
-            if (rule.names.iter().any(|name| name == "set-cookie")
-                || (rule.exception && rule.names.is_empty()))
-                && domain_list_matches(&rule.domains, host)
-            {
+        for at in candidates {
+            let rule = &self.spec.response_headers[at];
+            if domain_list_matches(&rule.domains, host) {
                 if rule.exception {
                     return false;
                 }
@@ -1017,10 +1225,7 @@ impl Modifiers {
 
     /// Whether a response body can be rewritten at all (`$replace`, HTML `##^`).
     pub fn has_body_rules(&self) -> bool {
-        !self.html.is_empty()
-            || self
-                .rules_at(&self.index.replaces)
-                .any(|rule| !rule.exception)
+        !self.html.is_empty() || self.index.has_non_exception_replaces
     }
 
     /// Whether [`Modifiers::filter_body`] should see this response: uBO's body-filter gates plus a matching
@@ -1078,10 +1283,10 @@ impl Modifiers {
             }
         }
         if is_html(&mime) {
-            let host = &hop.host;
-            if self.html.applies(host) {
+            let html_rules = self.html.for_host(&hop.host);
+            if html_rules.iter().any(|rule| !rule.spec.exception) {
                 let mut document = scraper::Html::parse_document(&text);
-                if html::filter(&mut document, &self.html.for_host(host)) {
+                if html::filter(&mut document, &html_rules) {
                     text = document.html();
                     changed = true;
                 }
@@ -1100,8 +1305,10 @@ impl Modifiers {
         if self.index.replaces.is_empty() {
             return Vec::new();
         }
-        let matched: Vec<&Rule> = self
-            .rules_at(&self.index.replaces)
+        let candidates = self.index.replaces.candidates(&hop.lower, None);
+        let matched: Vec<&'a Rule> = candidates
+            .iter()
+            .map(|&at| &self.rules[at])
             .filter(|rule| hop.matches(rule))
             .collect();
         let excepted: Vec<&str> = matched
@@ -1158,18 +1365,19 @@ impl Modifiers {
         blocked
             && !hop.parsed().is_some_and(|request| {
                 self.exceptions
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .check_network_request(request)
                     .should_block()
             })
     }
 
-    fn request_header_rules_for(&self, hop: &BayFilterRequest) -> Vec<&Rule> {
+    fn request_header_rules_for<'a>(&'a self, hop: &BayFilterRequest) -> Vec<&'a Rule> {
         if self.index.request_headers.is_empty() {
             return Vec::new();
         }
-        self.rules_at(&self.index.request_headers)
+        let candidates = self.index.request_headers.candidates(&hop.lower, None);
+        candidates
+            .iter()
+            .map(|&at| &self.rules[at])
             .filter(|rule| hop.matches(rule))
             .collect()
     }
@@ -1232,13 +1440,13 @@ impl Modifiers {
             // A URL with no query has nothing to prune. Avoid hundreds of global
             // $removeparam lookups for ordinary scripts, stylesheets and images.
             if url.contains('?') || rewrite.is_some() {
-                let peak = prune_peak();
+                let ticket = prune_ticket();
                 let candidates = self
                     .index
                     .removeparams
                     .candidates(&hop.lower, Some(rewrite.as_deref().unwrap_or(url)));
-                if let Some(peak) = peak {
-                    peak.fetch_max(candidates.len(), Ordering::Relaxed);
+                if let Some(ticket) = ticket {
+                    record_prune_peak(ticket, candidates.len());
                 }
                 let mut excepted: Vec<&str> = Vec::new();
                 for rule in self.rules_at(&candidates) {
@@ -1328,31 +1536,43 @@ impl Modifiers {
         }
 
         // A rule whose only effect is its strict party constraint blocks like an ordinary block rule.
-        let mut strict_blocked = false;
-        let mut strict_excepted = false;
-        for rule in self.rules_at(&self.index.blocks) {
-            if !hop.matches(rule) {
-                continue;
+        if !self.index.blocks.is_empty() {
+            let mut strict_blocked = false;
+            let mut strict_excepted = false;
+            for rule in self.rules_at(&self.index.blocks.candidates(&hop.lower, None)) {
+                if !hop.matches(rule) {
+                    continue;
+                }
+                if rule.exception {
+                    strict_excepted = true;
+                } else {
+                    strict_blocked = true;
+                }
             }
-            if rule.exception {
-                strict_excepted = true;
-            } else {
-                strict_blocked = true;
+            if strict_excepted {
+                blocked = false;
+            } else if strict_blocked {
+                blocked = true;
             }
-        }
-        if strict_excepted {
-            blocked = false;
-        } else if strict_blocked {
-            blocked = true;
         }
         (blocked, rewrite, false)
     }
 
     pub(crate) fn removed_headers(&self, host: &str) -> Vec<String> {
+        if self.spec.response_headers.is_empty() {
+            return Vec::new();
+        }
         // ##^responseheader(name): a removable set, less the names (or the whole site) an exception keeps.
+        let candidates = ResponseHeaderIndex::candidates(
+            &self.response_headers.hosts,
+            &self.response_headers.entities,
+            &self.response_headers.others,
+            host,
+        );
         let mut removed: Vec<String> = Vec::new();
         let mut header_exceptions: Vec<String> = Vec::new();
-        for rule in &self.spec.response_headers {
+        for at in candidates {
+            let rule = &self.spec.response_headers[at];
             if !domain_list_matches(&rule.domains, host) {
                 continue;
             }
@@ -1385,6 +1605,9 @@ impl Modifiers {
             removed_headers: self.removed_headers(&hop.host),
             ..Default::default()
         };
+        if self.index.responses.is_empty() {
+            return matched;
+        }
         // An IP or permissions rule (including generic ones) never needs headers.
         // Materialize them once, only after a $header rule matches this request.
         let headers = std::cell::LazyCell::new(headers);
@@ -1394,7 +1617,7 @@ impl Modifiers {
         let mut ip_blocked = false;
         let mut ip_excepted = false;
         let mut stand_in = None;
-        for rule in self.rules_at(&self.index.responses) {
+        for rule in self.rules_at(&self.index.responses.candidates(&hop.lower, None)) {
             if !hop.matches(rule)
                 || rule
                     .ip
@@ -1436,8 +1659,6 @@ impl Modifiers {
             // run them through the full exception engine preemptively.
             let excepted = hop.parsed().is_some_and(|request| {
                 self.exceptions
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .check_network_request(request)
                     .should_block()
             });
@@ -1464,18 +1685,16 @@ impl Prune {
         if query.is_empty() {
             return None;
         }
-        let mut kept: Vec<String> = Vec::new();
+        let mut kept: Vec<&str> = Vec::new();
         let mut removed = false;
         for part in query.split('&') {
             let (key, raw_value) = part.split_once('=').unwrap_or((part, ""));
             if self.matches(key, raw_value) {
                 removed = true;
+            } else if raw_value.is_empty() {
+                kept.push(key);
             } else {
-                kept.push(if raw_value.is_empty() {
-                    key.to_owned()
-                } else {
-                    format!("{key}={raw_value}")
-                });
+                kept.push(part);
             }
         }
         if !removed {
@@ -1507,7 +1726,7 @@ fn matches_rule(
     let Some(request) = request else {
         return false;
     };
-    rule.matcher.matches(request)
+    rule.matcher.matches(request, source_host)
 }
 
 fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
@@ -1684,12 +1903,14 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
     }
     let matcher = if matches!(pattern, "" | "*") && kept.is_empty() && permissions.is_none() {
         RuleMatcher::All
+    } else if let Some(simple) = try_simple_matcher(pattern, &kept) {
+        simple
     } else {
-        RuleMatcher::Engine(Box::new(Mutex::new(build_engine(
+        RuleMatcher::Engine(Box::new(build_engine(
             pattern,
             &kept,
             permissions.is_some(),
-        )?)))
+        )?))
     };
     Some(Rule {
         matcher,
@@ -1739,6 +1960,79 @@ fn build_exceptions(lines: &[String]) -> Engine {
     let mut set = FilterSet::new(false);
     set.add_filter_list(list, ParseOptions::default());
     Engine::new_with_filter_set(set)
+}
+
+fn try_simple_matcher(pattern: &str, kept: &[&str]) -> Option<RuleMatcher> {
+    let host = if matches!(pattern, "" | "*") {
+        None
+    } else {
+        let inner = pattern
+            .strip_prefix("||")
+            .and_then(|s| s.strip_suffix('^'))?;
+        if inner.is_empty()
+            || !inner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return None;
+        }
+        Some(inner.to_ascii_lowercase())
+    };
+
+    let mut party: Option<bool> = None;
+    let mut domains: Vec<String> = Vec::new();
+    for &option in kept {
+        let negated = option.starts_with('~');
+        let bare = option.trim_start_matches('~');
+        let (name, value) = bare.split_once('=').unwrap_or((bare, ""));
+        let name = name.trim();
+        if is_type_option(name) || name == "important" {
+            continue;
+        }
+        match name {
+            "1p" | "first-party" => {
+                let want_first = !negated;
+                if party.is_some_and(|p| p != want_first) {
+                    return None;
+                }
+                party = Some(want_first);
+            }
+            "3p" | "third-party" => {
+                let want_first = negated;
+                if party.is_some_and(|p| p != want_first) {
+                    return None;
+                }
+                party = Some(want_first);
+            }
+            "domain" | "from" if !negated && !value.is_empty() => {
+                if !domains.is_empty() {
+                    return None;
+                }
+                for item in value.split('|') {
+                    let trimmed = item.trim();
+                    let bare_dom = trimmed.strip_prefix('~').unwrap_or(trimmed);
+                    if bare_dom.is_empty()
+                        || !bare_dom
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                    {
+                        return None;
+                    }
+                    domains.push(trimmed.to_ascii_lowercase());
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    if host.is_none() && party.is_none() && domains.is_empty() {
+        return Some(RuleMatcher::All);
+    }
+    Some(RuleMatcher::Simple {
+        host,
+        party,
+        domains,
+    })
 }
 
 fn build_engine(pattern: &str, kept: &[&str], permissions: bool) -> Option<Engine> {
@@ -2239,28 +2533,49 @@ fn domain_matches(domain: &str, host: &str) -> bool {
     if let Some(entity) = domain.strip_suffix(".*")
         && !entity.contains(['*', '?'])
     {
-        return entity_stem(host)
-            .is_some_and(|stem| stem == entity || stem.ends_with(&format!(".{entity}")));
+        return entity_stem(host).is_some_and(|stem| {
+            stem == entity
+                || stem
+                    .strip_suffix(entity)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        });
     }
     if domain.contains(['*', '?']) {
-        let mut pattern = String::from("^");
-        for c in domain.chars() {
-            match c {
-                '*' => pattern.push_str(".*"),
-                '?' => pattern.push('.'),
-                c => pattern.push_str(&regex::escape(&c.to_string())),
-            }
-        }
-        pattern.push('$');
-        return regex::RegexBuilder::new(&pattern)
-            .case_insensitive(true)
-            .build()
-            .is_ok_and(|re| re.is_match(host));
+        return glob_matches_ascii_ci(domain, host);
     }
     host == domain
         || host
             .strip_suffix(domain)
             .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+/// Zero-allocation case-insensitive glob matcher (`*` matches 0+ chars, `?` matches 1 char).
+fn glob_matches_ascii_ci(pattern: &str, text: &str) -> bool {
+    let p = pattern.as_bytes();
+    let t = text.as_bytes();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi].eq_ignore_ascii_case(&t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 /// A hostname less its public suffix, which `example.*` in a list names: `www.example` for `www.example.co.uk`.
@@ -2325,7 +2640,7 @@ mod tests {
                 for method in ["GET", "POST", "HEAD", "not-a-method"] {
                     if let Ok(request) = Request::new(url, "https://site.example/", kind, method) {
                         assert_eq!(
-                            RuleMatcher::All.matches(&request),
+                            RuleMatcher::All.matches(&request, "site.example"),
                             engine.check_network_request(&request).should_block(),
                             "{url} {kind} {method}"
                         );
@@ -2532,11 +2847,14 @@ mod tests {
     #[test]
     fn prune_diagnostics_discard_late_updates_from_a_previous_period() {
         set_prune_diagnostics(true);
-        let old = prune_peak().unwrap();
+        let old = prune_ticket().unwrap();
         set_prune_diagnostics(true);
-        let current = prune_peak().unwrap();
-        old.store(usize::MAX, Ordering::Relaxed);
-        assert_ne!(current.load(Ordering::Relaxed), usize::MAX);
+        let current = prune_ticket().unwrap();
+        record_prune_peak(old, usize::MAX);
+        assert_ne!(old, current);
+        assert_eq!(take_max_prune_candidates(), Some(0));
+        record_prune_peak(current, 42);
+        assert_eq!(take_max_prune_candidates(), Some(42));
         set_prune_diagnostics(false);
         assert!(take_max_prune_candidates().is_none());
     }
