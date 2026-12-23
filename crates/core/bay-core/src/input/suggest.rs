@@ -168,15 +168,28 @@ pub struct SuggestionResult {
 
 const DAY: f64 = 86_400_000.0;
 
-static TRAILING_SLASH: Pattern = Pattern::new(|| pattern(r"/$"));
-static ORIGIN: Pattern = Pattern::new(|| pattern(r"(?i)^https?://[^/?#]+"));
+#[inline]
+fn http_origin(url: &str) -> Option<&str> {
+    let prefix_len = if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+        8
+    } else if url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &url[prefix_len..];
+    let host_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    (host_len > 0).then(|| &url[..prefix_len + host_len])
+}
 
 /// An address as the rows show it.
 #[uniffi::export]
 pub fn display_url(url: &str) -> String {
-    TRAILING_SLASH
-        .replace(&url_for_display(url), "")
-        .into_owned()
+    let mut shown = url_for_display(url);
+    if shown.ends_with('/') {
+        shown.pop();
+    }
+    shown
 }
 
 fn page_key(url: &str) -> String {
@@ -217,7 +230,7 @@ impl PageText {
             key: key(url),
             shown_lower: fold_for_match(&shown),
             host: host_part(&shown).to_lowercase(),
-            origin: ORIGIN.find(url).map(|m| m.as_str().to_owned()),
+            origin: http_origin(url).map(str::to_owned),
             shown,
             title_lower: fold_for_match(title),
         }
@@ -514,11 +527,11 @@ fn frecency(c: &Candidate, tab_id: bool, cleaned_id: bool, now: f64) -> f64 {
         }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Ranked<'a> {
     c: &'a Candidate,
-    tab_id: Option<String>,
-    cleaned_id: Option<String>,
+    tab_id: Option<&'a str>,
+    cleaned_id: Option<&'a str>,
     m: f64,
     s: f64,
 }
@@ -981,14 +994,14 @@ impl SuggestionIndex {
             }
             let tab_id = c
                 .tab_id
-                .clone()
-                .or_else(|| over.tab_ids.get(&c.text.key).cloned());
+                .as_deref()
+                .or_else(|| over.tab_ids.get(&c.text.key).map(String::as_str));
             let cleaned_id = if tab_id.is_some() {
                 None
             } else {
                 c.cleaned_id
-                    .clone()
-                    .or_else(|| over.cleaned_ids.get(&c.text.key).cloned())
+                    .as_deref()
+                    .or_else(|| over.cleaned_ids.get(&c.text.key).map(String::as_str))
             };
             let derank = if current_key.as_deref() == Some(c.text.key.as_str()) {
                 80.0
@@ -1010,7 +1023,7 @@ impl SuggestionIndex {
                 && inline.as_ref().is_none_or(|inline| ranked.s > inline.s)
                 && inline_match(&c.text, &q)
             {
-                inline = Some(ranked.clone());
+                inline = Some(ranked);
             }
             top.offer(ranked);
         }
@@ -1064,7 +1077,11 @@ impl SuggestionIndex {
             .first()
             .filter(|best| options.website_first && best.m >= 40.0)
         {
-            page_suggestion(best.c, best.tab_id.clone(), best.cleaned_id.clone())
+            page_suggestion(
+                best.c,
+                best.tab_id.map(str::to_owned),
+                best.cleaned_id.map(str::to_owned),
+            )
         } else {
             search.clone()
         };
@@ -1095,9 +1112,15 @@ impl SuggestionIndex {
             .collect();
         let page_rows: Vec<Suggestion> = ranked
             .iter()
-            .map(|x| page_suggestion(x.c, x.tab_id.clone(), x.cleaned_id.clone()))
+            .map(|x| {
+                page_suggestion(
+                    x.c,
+                    x.tab_id.map(str::to_owned),
+                    x.cleaned_id.map(str::to_owned),
+                )
+            })
             .collect();
-        let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(ORIGIN.find(url).map_or("", |m| m.as_str())));
+        let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(http_origin(url).unwrap_or("")));
         // Other sites' pages first; a shown site's deeper pages fill what room is left.
         // Count emitted destinations, including the default. Duplicates never consume a slot.
         let mut pages = out

@@ -43,8 +43,8 @@ thread_local! {
     static DRAGGED_FILE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The file's icon (FileIcon): the Finder's, else a document symbol.
-pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
+/// The Finder's icon for the file or app; None where the system has none to give.
+pub fn file_icon_image(path: &str, size: f32) -> Option<Arc<Image>> {
     let key = (
         if path.is_empty() {
             "file.bin".to_owned()
@@ -53,7 +53,7 @@ pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
         },
         size as u32,
     );
-    let image = ICONS.with_borrow_mut(|icons| {
+    ICONS.with_borrow_mut(|icons| {
         if let Some(Some(image)) = icons.get(&key) {
             return Some(image.clone());
         }
@@ -61,8 +61,12 @@ pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
             .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
         icons.insert(key, image.clone());
         image
-    });
-    match image {
+    })
+}
+
+/// The file's icon (FileIcon): the Finder's, else a document symbol.
+pub fn file_icon_element(path: &str, size: f32, theme: &Theme) -> AnyElement {
+    match file_icon_image(path, size) {
         Some(image) => img(image).size(px(size)).into_any_element(),
         None => Icon::new("doc")
             .size(size * 0.62)

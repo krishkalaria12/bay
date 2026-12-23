@@ -187,7 +187,6 @@ pub fn render(
         .relative()
         .size_full()
         .on_drag_move::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::moved))
-        .on_drop::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::released))
         .on_drag_move::<DividerDrag>(cx.listener(
             |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
@@ -244,12 +243,13 @@ pub fn render(
     {
         root = root.child(crate::peek::layer(view, theme, &peek, *rect, window, cx));
     }
-    // The window's toast (toast.rs), at the card's foot.
+    // The window's toast (toast.rs) and active CLI control pill (cli/pill.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
     if fullscreen.is_none() && view.shell.read(cx).store.shown_peek(&view.id).is_none() {
         root = root.children(split_drop::overlay(view, theme, window, cx));
     }
-    if crate::site::toolbar::moving(cx) {
+    root = root.children(crate::cli::control_pill_layer(theme, window, cx));
+    if crate::site::toolbar::moving(cx) || crate::cli::driving_moves(cx) {
         window.request_animation_frame();
     }
     root.into_any_element()
@@ -417,7 +417,15 @@ fn pane(
             } else {
                 radius
             };
-        body = body.child(rounded_page(page, top, radius));
+        body = body
+            .child(rounded_page(page, top, radius))
+            .children(crate::cli::page_marks(
+                view.shell.read(cx).page_facts(tab_id).chrome_tab,
+                (top, radius),
+                (rect.width as f32, page_height as f32),
+                theme,
+                cx,
+            ));
     }
     // The app's own pages have no web page to load, find in, swipe or point at.
     if !elsewhere && !blank && internal.is_none() {

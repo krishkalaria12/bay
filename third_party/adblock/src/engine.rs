@@ -396,6 +396,16 @@ impl Engine {
         )
     }
 
+    /// Returns only the injected scriptlet code for `url`, avoiding `$generichide` checks and
+    /// generic/specific cosmetic selector materialization.
+    pub fn url_scriptlets(&self, url: &str) -> String {
+        let Ok(request) = Request::new(url, url, "document", "get") else {
+            return String::new();
+        };
+        self.cosmetic_cache
+            .hostname_scriptlets(&self.resources, &request.hostname)
+    }
+
     pub fn set_regex_discard_policy(&self, new_discard_policy: RegexManagerDiscardPolicy) {
         self.blocker.set_regex_discard_policy(new_discard_policy);
     }

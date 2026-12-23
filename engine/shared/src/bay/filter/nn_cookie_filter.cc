@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -22,6 +23,37 @@
 
 namespace nncore {
 namespace {
+
+// Fast pre-filter: if raw response headers contain no ASCII case-insensitive
+// "set-cookie", net::HttpResponseHeaders::HasHeader("set-cookie") cannot match.
+bool MayContainSetCookie(std::string_view raw) {
+  constexpr std::string_view kNeedle = "set-cookie";
+  if (raw.size() < kNeedle.size()) {
+    return false;
+  }
+  const size_t limit = raw.size() - kNeedle.size();
+  for (size_t i = 0; i <= limit; ++i) {
+    const unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c != 's' && c != 'S') {
+      continue;
+    }
+    bool match = true;
+    for (size_t j = 1; j < kNeedle.size(); ++j) {
+      unsigned char ch = static_cast<unsigned char>(raw[i + j]);
+      if (ch >= 'A' && ch <= 'Z') {
+        ch += 'a' - 'A';
+      }
+      if (ch != static_cast<unsigned char>(kNeedle[j])) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // One network loader, including all of its ordinary server redirects. Existing
 // clients decide first; cookie suppression is applied to their final headers.
@@ -75,12 +107,14 @@ class CookieHeaderClient : public network::mojom::TrustedHeaderClient {
       return;
     }
     const std::string& final_headers = modified ? *modified : original;
-    auto parsed = base::MakeRefCounted<net::HttpResponseHeaders>(final_headers);
-    if (parsed->HasHeader("set-cookie") && policy_.Run(url_)) {
-      parsed->RemoveHeader("set-cookie");
-      std::move(callback).Run(net::OK, parsed->raw_headers(),
-                              preserve_fragment);
-      return;
+    if (MayContainSetCookie(final_headers) && policy_.Run(url_)) {
+      auto parsed = base::MakeRefCounted<net::HttpResponseHeaders>(final_headers);
+      if (parsed->HasHeader("set-cookie")) {
+        parsed->RemoveHeader("set-cookie");
+        std::move(callback).Run(net::OK, parsed->raw_headers(),
+                                preserve_fragment);
+        return;
+      }
     }
     std::move(callback).Run(net::OK, modified, preserve_fragment);
   }

@@ -10,6 +10,12 @@ npx remotion render src/index.ts bay-1-5-4 out/bay-1-5-4-music-1440p60.mp4 \
   --codec=h264 --crf=12 --x264-preset=slow --image-format=png --audio-codec=aac --audio-bitrate=320k
 ```
 
+## Fast and beautiful
+
+`src/bay-horizon` (composition `bay-horizon`): the 54 s launch film, one unbroken shot at 1440p60, drawn on a canvas over real photographs and
+recordings of the released app. `pnpm run render:horizon` exports `out/bay-horizon.mp4`. Its
+[README](src/bay-horizon/README.md) covers the timeline, how it was recorded, what is staged, and the photo credits.
+
 ## Bay center cut
 
 Select `bay-center-cut` in Studio to preview the seven-second logo film. With Node 24, run
