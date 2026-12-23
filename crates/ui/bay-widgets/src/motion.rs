@@ -1,4 +1,5 @@
-//! New Tab's interrupted springs and timings, sampled on the window's animation frames.
+//! Springs and timings that turn back from where they stand, kept by window and name. They're worked out when the
+//! window draws: while `moving` says so, the window asks for the display's next frame.
 
 use std::collections::HashMap;
 
@@ -9,6 +10,7 @@ thread_local! {
     static FRAMES: std::cell::RefCell<HashMap<String, [f32; 4]>> = std::cell::RefCell::default();
 }
 
+/// Remembers where `id` was drawn, for `describe`.
 pub fn probe(window: &str, id: &str) -> impl IntoElement {
     let key = format!("{window}|{id}");
     gpui::canvas(
@@ -39,17 +41,18 @@ pub const CUBIC_IN: [f64; 4] = [1. / 3., 0., 2. / 3., 0.];
 struct Motion {
     timings: HashMap<(String, String), Tween>,
     springs: HashMap<(String, String), Animated>,
-    ticking: bool,
     reduced: Option<bool>,
 }
 impl Global for Motion {}
 
+/// Whether motion is off: Reduce Motion, or what a test set.
 pub fn reduced(cx: &App) -> bool {
     cx.try_global::<Motion>()
         .and_then(|s| s.reduced)
         .unwrap_or_else(|| cx.reduce_motion())
 }
 
+/// Sets Reduce Motion for a test copy of the app.
 pub fn set_reduced(reduced: Option<bool>, cx: &mut App) {
     if std::env::var_os("BAY_BACKGROUND").is_some() {
         cx.default_global::<Motion>().reduced = reduced;
@@ -57,8 +60,9 @@ pub fn set_reduced(reduced: Option<bool>, cx: &mut App) {
     }
 }
 
+/// Every motion in `window`, for the tests.
 pub fn describe(window: &str, cx: &App) -> serde_json::Value {
-    let now = bay_widgets::clock::now();
+    let now = crate::clock::now();
     let Some(state) = cx.try_global::<Motion>() else {
         return serde_json::Value::Null;
     };
@@ -76,33 +80,7 @@ pub fn describe(window: &str, cx: &App) -> serde_json::Value {
     serde_json::json!({"reduced":reduced(cx),"timings":timings,"springs":springs,"frames":frames})
 }
 
-fn tick(cx: &mut App) {
-    if cx.default_global::<Motion>().ticking {
-        return;
-    }
-    cx.default_global::<Motion>().ticking = true;
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let moving = cx.update(|cx| {
-                let now = bay_widgets::clock::now();
-                let state = cx.default_global::<Motion>();
-                let moving = state.timings.values().any(|run| !run.done(now))
-                    || state.springs.values().any(|run| run.moving(now));
-                state.ticking = moving;
-                cx.refresh_windows();
-                moving
-            });
-            if !moving {
-                break;
-            }
-        }
-    })
-    .detach();
-}
-
+/// Forgets the motions whose names start with `prefix`, so they start over.
 pub fn reset(window: &str, prefix: &str, cx: &mut App) {
     let state = cx.default_global::<Motion>();
     state
@@ -113,6 +91,7 @@ pub fn reset(window: &str, prefix: &str, cx: &mut App) {
         .retain(|(w, id), _| w != window || !id.starts_with(prefix));
 }
 
+/// Where `id` is on its way to `target`; `timing` is its seconds, its delay and its curve.
 pub fn timing(
     window: &str,
     id: &str,
@@ -122,7 +101,7 @@ pub fn timing(
     cx: &mut App,
 ) -> f32 {
     let (duration, delay, curve) = timing;
-    let now = bay_widgets::clock::now();
+    let now = crate::clock::now();
     let reduced = reduced(cx);
     let run = cx
         .default_global::<Motion>()
@@ -138,13 +117,10 @@ pub fn timing(
     } else if run.to != target {
         run.to(target, duration, curve, now, 0.);
     }
-    let (value, moving) = (run.value(now) as f32, !run.done(now));
-    if moving {
-        tick(cx);
-    }
-    value
+    run.value(now) as f32
 }
 
+/// Where `id` is on its spring to `target`.
 pub fn spring(
     window: &str,
     id: &str,
@@ -153,7 +129,7 @@ pub fn spring(
     spring: Spring,
     cx: &mut App,
 ) -> f32 {
-    let now = bay_widgets::clock::now();
+    let now = crate::clock::now();
     let reduced = reduced(cx);
     let run = cx
         .default_global::<Motion>()
@@ -165,18 +141,15 @@ pub fn spring(
     } else {
         run.spring_to(target, spring, now);
     }
-    let (value, moving) = (run.value(now) as f32, run.moving(now));
-    if moving {
-        tick(cx);
-    }
-    value
+    run.value(now) as f32
 }
 
+/// Whether anything in `window` still moves.
 pub fn moving(window: &str, cx: &App) -> bool {
     let Some(state) = cx.try_global::<Motion>() else {
         return false;
     };
-    let now = bay_widgets::clock::now();
+    let now = crate::clock::now();
     state
         .timings
         .iter()

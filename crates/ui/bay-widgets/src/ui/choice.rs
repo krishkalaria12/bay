@@ -108,6 +108,34 @@ impl From<bool> for Check {
     }
 }
 
+/// A checkbox's box, `check` in it.
+pub(super) fn check_box(check: Check, r: &Roles) -> gpui::Div {
+    let mark = match check {
+        Check::Off => None,
+        Check::Some => Some("minus"),
+        Check::On => Some("checkmark"),
+    };
+    div()
+        .flex_none()
+        .size(px(Checkbox::SIDE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(corner::MARK))
+        .map(|d| match mark {
+            Some(mark) => d.bg(ink(r.accent)).child(
+                Icon::new(mark)
+                    .size(10.)
+                    .weight(700)
+                    .color(ink(r.on_accent)),
+            ),
+            None => d
+                .bg(ink(r.field))
+                .border(px(1.))
+                .border_color(ink(r.mark_edge)),
+        })
+}
+
 /// A checkbox with its words, which click it too.
 #[derive(IntoElement)]
 pub struct Checkbox {
@@ -152,30 +180,7 @@ impl Checkbox {
 impl RenderOnce for Checkbox {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
-        let mark = match self.check {
-            Check::Off => None,
-            Check::Some => Some("minus"),
-            Check::On => Some("checkmark"),
-        };
-        let square = div()
-            .flex_none()
-            .size(px(Self::SIDE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(corner::MARK))
-            .map(|d| match mark {
-                Some(mark) => d.bg(ink(r.accent)).child(
-                    Icon::new(mark)
-                        .size(10.)
-                        .weight(700)
-                        .color(ink(r.on_accent)),
-                ),
-                None => d
-                    .bg(ink(r.field))
-                    .border(px(1.))
-                    .border_color(ink(r.field_edge)),
-            });
+        let square = check_box(self.check, &r);
         let frame = div()
             .id(self.id)
             .flex()
@@ -293,7 +298,7 @@ impl RenderOnce for RadioCard {
                             .color(ink(r.on_accent)),
                     )
                 } else {
-                    d.border(px(1.)).border_color(ink(r.field_edge))
+                    d.border(px(1.)).border_color(ink(r.mark_edge))
                 }
             });
         pressable(

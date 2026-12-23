@@ -113,7 +113,7 @@ impl RenderOnce for Field {
             .border(px(width))
             .border_color(ink(edge));
         let input = if self.disabled {
-            let words = SharedString::from(self.input.read(cx).text().to_owned());
+            let words = SharedString::from(self.input.read(cx).shown_text());
             text(TextRole::Body, r.text, words)
                 .truncate()
                 .into_any_element()
