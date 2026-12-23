@@ -62,8 +62,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// The saved session, or `None` when there is none or it is another version (the app then starts afresh). A session
-    /// from before spaces had that name (`profiles`) is migrated.
+    /// The saved session, or `None` when there is none. A session from before spaces had that name (`profiles`) is migrated.
     pub fn load(dir: &DataDir) -> Result<Option<Self>, DocumentError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -86,7 +85,9 @@ impl Session {
         }
         let probe: Probe = serde_json::from_str(&text).map_err(unreadable)?;
         if probe.version != Some(u64::from(SESSION_VERSION)) {
-            return Ok(None);
+            return Err(DocumentError::OtherVersion {
+                name: SESSION.to_owned(),
+            });
         }
         let migrated = probe.spaces.is_none() && probe.profiles.is_some();
         if !migrated {

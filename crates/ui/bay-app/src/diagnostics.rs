@@ -36,6 +36,10 @@ struct Diagnostics {
     gone: u64,
     freezes: u8,
     launch_ms: Option<u64>,
+    /// How the saved session loaded (session_loaded).
+    session_load: Option<&'static str>,
+    /// Turns of the app's own clock since the last summary: an idle Bay has about one a minute.
+    wakeups: u64,
     memory: Value,
     next_probe: u64,
     next_engine: u64,
@@ -77,7 +81,29 @@ pub fn painted() -> bool {
     STATE.with_borrow(|s| s.launch_ms.is_some())
 }
 pub fn launch() -> Value {
-    STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows}))
+    STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows,"session_load":s.session_load.unwrap_or("ok")}))
+}
+/// How launch found the saved session, for `app_launched`.
+pub fn session_loaded(problem: Option<&bay_runtime::saver::LaunchProblem>) {
+    use bay_runtime::saver::LaunchProblem;
+    let found = match problem {
+        None => "ok",
+        Some(LaunchProblem::SetAside {
+            other_version: true,
+            ..
+        }) => "other_version",
+        Some(LaunchProblem::SetAside { .. }) => "damaged",
+        Some(LaunchProblem::NotSaving(_)) => "unreadable",
+    };
+    STATE.with_borrow_mut(|s| s.session_load = Some(found));
+}
+/// The app's clock turned.
+pub fn woke() {
+    STATE.with_borrow_mut(|s| {
+        if s.epoch.is_some() {
+            s.wakeups += 1;
+        }
+    });
 }
 pub fn hit(field: &'static str) {
     add(field, 1);
@@ -286,6 +312,10 @@ pub fn performance() -> Value {
         }
         if let Some(max) = bay_adblock::take_max_prune_candidates() {
             out["blocker_max_prune_candidates"] = json!(max);
+        }
+        let wakeups = std::mem::take(&mut s.wakeups);
+        if wakeups > 0 {
+            out["wakeups"] = json!(wakeups);
         }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);

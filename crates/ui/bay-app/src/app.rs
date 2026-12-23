@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
+use bay_runtime::saver::LaunchProblem;
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
 use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
@@ -477,6 +478,8 @@ pub struct Shell {
     pending_offers: host::adoption::PendingOffers,
     renderer_recovery: host::adoption::RendererRecovery,
     saver: Option<Saver>,
+    /// Why launch couldn't load the saved session, until the person is told.
+    launch_problem: Option<LaunchProblem>,
     harness: Option<bay_dev::Harness>,
     /// When the harness last answered: it's polled quickly for a while after.
     harness_at: Option<std::time::Instant>,
@@ -540,15 +543,12 @@ impl Shell {
         let _restore = crate::diagnostics::span("restore");
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
-        let saver = data_dir().and_then(|dir| match Saver::launch(&mut store, dir) {
-            Ok(saver) => Some(saver),
-            Err(error) => {
-                eprintln!(
-                    "bay: the saved session couldn't be loaded; session saving is disabled: {error}"
-                );
-                None
-            }
-        });
+        let (saver, launch_problem) =
+            data_dir().map_or((None, None), |dir| Saver::launch(&mut store, dir));
+        if let Some(problem) = &launch_problem {
+            eprintln!("bay: the saved session couldn't be loaded: {problem:?}");
+        }
+        crate::diagnostics::session_loaded(launch_problem.as_ref());
         Self {
             store,
             sites: bay_core::input::discovery::SiteShortcuts::open(
@@ -564,6 +564,7 @@ impl Shell {
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
             saver,
+            launch_problem,
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),
@@ -626,6 +627,7 @@ impl Shell {
             return;
         }
         self.deferred_started = true;
+        self.tell_launch_problem(cx);
         crate::telemetry::start();
         crate::settings::restore_app_icon();
         let (memory, low_power, on_battery) = host::system_state();
@@ -656,6 +658,38 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// Says that the tabs open now aren't the ones last saved, and where those are.
+    fn tell_launch_problem(&mut self, cx: &mut Context<Self>) {
+        let (Some(problem), Some(window)) = (
+            self.launch_problem.take(),
+            self.store.resolve_window_id(None),
+        ) else {
+            return;
+        };
+        let toast = match problem {
+            LaunchProblem::SetAside {
+                kept,
+                other_version,
+            } => bay_host::Toast::new(
+                "exclamationmark.triangle",
+                if other_version {
+                    "Your saved tabs are from another version of Bay"
+                } else {
+                    "Bay couldn't read your saved tabs"
+                },
+            )
+            .message("Bay started fresh and kept the old file.")
+            .reveal(kept.to_string_lossy().into_owned())
+            .stays_ms(30_000),
+            LaunchProblem::NotSaving(_) => {
+                bay_host::Toast::new("exclamationmark.triangle", "Bay can't open your saved tabs")
+                    .message("Tabs you open now won't be saved. Check your disk, then restart Bay.")
+                    .stays_ms(30_000)
+            }
+        };
+        cx.defer(move |cx| crate::toast::show(cx, &window, toast));
     }
 
     /// Exclude swipe previews from both sleep and freeze scheduling. An overdue preview
@@ -2630,6 +2664,7 @@ impl Shell {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        crate::diagnostics::woke();
         crate::diagnostics::context(&self.store, self.lifecycle.system);
         let mut changed = false;
         crate::telemetry::tick(&self.store);
@@ -3281,13 +3316,21 @@ impl Shell {
         let _save = crate::diagnostics::span("save");
         if !self.quitting
             && let Some(saver) = &mut self.saver
-            && let Err(error) = saver.tick(&self.store)
         {
-            crate::telemetry::emit(
-                "log",
-                serde_json::json!({"level":"error","message":"Session save failed"}),
-            );
-            eprintln!("bay: the session couldn't be saved: {error}");
+            if let Err(error) = saver.tick(&self.store) {
+                eprintln!("bay: the session couldn't be saved: {error}");
+            }
+            let report = saver.take_report();
+            if report.failed > 0 {
+                crate::diagnostics::add("session_saves_failed", report.failed);
+                crate::telemetry::emit(
+                    "log",
+                    serde_json::json!({"level":"error","message":"Session save failed"}),
+                );
+            }
+            if report.recovered > 0 {
+                crate::diagnostics::add("session_saves_recovered", report.recovered);
+            }
         }
         if changed {
             self.changed(cx);
