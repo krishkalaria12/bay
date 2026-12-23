@@ -2108,7 +2108,9 @@ impl Shell {
                 }
                 match &event {
                     PageEvent::Discarded { .. } => {
-                        self.sleep_queue.cancel(&tab_id);
+                        if self.sleep_queue.discarded(&tab_id) {
+                            self.tab_command(&tab_id, "reload");
+                        }
                         if !was_discarded {
                             self.tab_metric(&tab_id, "tab_sleep");
                         }

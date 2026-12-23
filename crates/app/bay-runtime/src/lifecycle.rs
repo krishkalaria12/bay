@@ -420,13 +420,30 @@ impl Lifecycle {
 #[derive(Default)]
 pub struct SleepQueue {
     waiting: VecDeque<(String, bool)>,
-    active: Option<(String, u64, f64)>,
+    active: Option<ActiveSleep>,
     ticket: u64,
+}
+
+struct ActiveSleep {
+    id: String,
+    ticket: u64,
+    due: f64,
+    phase: SleepPhase,
+}
+
+#[derive(PartialEq)]
+enum SleepPhase {
+    Checking,
+    DiscardSent,
+    WakeWhenDiscarded,
 }
 
 impl SleepQueue {
     pub fn push(&mut self, id: &str, automatic: bool) {
-        if self.active.as_ref().is_some_and(|(tab, ..)| tab == id) {
+        if let Some(active) = self.active.as_mut().filter(|a| a.id == id) {
+            if !automatic && active.phase == SleepPhase::WakeWhenDiscarded {
+                active.phase = SleepPhase::DiscardSent;
+            }
             return;
         }
         if let Some((_, queued)) = self.waiting.iter_mut().find(|(tab, _)| tab == id) {
@@ -443,23 +460,62 @@ impl SleepQueue {
         self.active = None;
         let (id, automatic) = self.waiting.pop_front()?;
         self.ticket += 1;
-        self.active = Some((id.clone(), self.ticket, now + 5000.));
+        self.active = Some(ActiveSleep {
+            id: id.clone(),
+            ticket: self.ticket,
+            due: now + 5000.,
+            phase: SleepPhase::Checking,
+        });
         Some((id, automatic, self.ticket))
     }
 
     pub fn due(&self) -> Option<f64> {
-        self.active.as_ref().map(|(_, _, due)| *due)
+        self.active.as_ref().map(|a| a.due)
     }
 
     pub fn current(&self, id: &str, ticket: u64) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|(tab, key, _)| tab == id && *key == ticket)
+            .is_some_and(|a| a.id == id && a.ticket == ticket && a.phase == SleepPhase::Checking)
+    }
+
+    pub fn discard_sent(&mut self, id: &str, ticket: u64) {
+        if let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|a| a.id == id && a.ticket == ticket)
+        {
+            active.phase = SleepPhase::DiscardSent;
+        }
+    }
+
+    /// A pending check can be cancelled. A discard already sent to Chromium
+    /// must be allowed to finish before a reload can safely wake the page.
+    pub fn wake(&mut self, id: &str) {
+        if let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|a| a.id == id && a.phase != SleepPhase::Checking)
+        {
+            active.phase = SleepPhase::WakeWhenDiscarded;
+        } else {
+            self.cancel(id);
+        }
+    }
+
+    /// Returns whether a wake superseded this discard.
+    pub fn discarded(&mut self, id: &str) -> bool {
+        let wake = self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.id == id && a.phase == SleepPhase::WakeWhenDiscarded);
+        self.cancel(id);
+        wake
     }
 
     pub fn cancel(&mut self, id: &str) {
         self.waiting.retain(|(tab, _)| tab != id);
-        if self.active.as_ref().is_some_and(|(tab, ..)| tab == id) {
+        if self.active.as_ref().is_some_and(|a| a.id == id) {
             self.active = None;
         }
     }
