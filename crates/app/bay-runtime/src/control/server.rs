@@ -4,12 +4,12 @@
 //! `bay-runtime`). Verified requests are forwarded over `async_channel` to the desktop app's
 //! main thread, which replies through a one-shot `async_channel::Sender<Value>`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -47,10 +47,30 @@ pub enum ControlEvent {
 }
 
 #[cfg(unix)]
-type OpenStreams = Arc<Mutex<HashMap<u64, std::os::unix::net::UnixStream>>>;
+type Stream = std::os::unix::net::UnixStream;
 #[cfg(not(unix))]
-type OpenStreams = Arc<Mutex<HashMap<u64, std::net::TcpStream>>>;
-type Subscribers = Arc<Mutex<HashSet<u64>>>;
+type Stream = std::net::TcpStream;
+type OpenStreams = Arc<Mutex<HashMap<u64, Connection>>>;
+
+struct Connection {
+    stream: Stream,
+    subscription: Option<Subscription>,
+}
+
+// Keep a slow subscriber's backlog bounded. Only subscribers get a writer thread,
+// and only once the connection thread has sent the subscription acknowledgment.
+const EVENT_BACKLOG: usize = 256;
+struct Subscription {
+    tx: mpsc::SyncSender<Value>,
+    rx: Option<mpsc::Receiver<Value>>,
+}
+
+impl Subscription {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::sync_channel(EVENT_BACKLOG);
+        Self { tx, rx: Some(rx) }
+    }
+}
 
 /// Handle to a running native control server. Dropping it stops the listener, closes active
 /// client sockets, and removes the socket file (if its inode still matches).
@@ -58,7 +78,6 @@ pub struct ControlServer {
     path: PathBuf,
     stop: Arc<AtomicBool>,
     open: OpenStreams,
-    subscribers: Subscribers,
     #[cfg(unix)]
     socket_identity: Option<(u64, u64)>,
     #[cfg(unix)]
@@ -98,40 +117,37 @@ impl ControlServer {
         &self.path
     }
 
-    /// Marks `connection_id` as an event subscriber so idle read timeouts keep the stream open.
+    /// Start queueing events immediately, even if the subscription reply hasn't been sent yet.
     pub fn mark_subscriber(&self, connection_id: u64) {
-        if let Ok(mut guard) = self.subscribers.lock() {
-            guard.insert(connection_id);
+        if let Ok(mut open) = self.open.lock()
+            && let Some(connection) = open.get_mut(&connection_id)
+        {
+            connection
+                .subscription
+                .get_or_insert_with(Subscription::new);
         }
     }
 
-    /// Pushes one NDJSON event frame directly to a connected subscriber. Returns `false` if the
-    /// connection is gone or writing failed.
-    pub fn push_frame(&self, connection_id: u64, frame: &Value) -> bool {
-        let Ok(mut encoded) = serde_json::to_vec(frame) else {
-            return false;
-        };
-        encoded.push(b'\n');
-        let stream_clone = self
-            .open
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(&connection_id).and_then(|s| s.try_clone().ok()));
-        let Some(mut stream) = stream_clone else {
-            return false;
-        };
-        stream.write_all(&encoded).is_ok() && stream.flush().is_ok()
+    /// Never block the UI on socket I/O. Disconnect a lagging subscriber so it can reconnect
+    /// instead of silently losing events while the connection appears healthy.
+    pub fn push_frame(&self, connection_id: u64, frame: Value) -> bool {
+        let queued = self.open.lock().ok().is_some_and(|open| {
+            open.get(&connection_id)
+                .and_then(|connection| connection.subscription.as_ref())
+                .is_some_and(|subscription| subscription.tx.try_send(frame).is_ok())
+        });
+        if !queued {
+            self.disconnect(connection_id);
+        }
+        queued
     }
 
     /// Forcefully disconnects one client connection (e.g. after revocation).
     pub fn disconnect(&self, connection_id: u64) {
-        if let Ok(mut subs) = self.subscribers.lock() {
-            subs.remove(&connection_id);
-        }
         if let Ok(mut guard) = self.open.lock()
-            && let Some(stream) = guard.remove(&connection_id)
+            && let Some(connection) = guard.remove(&connection_id)
         {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = connection.stream.shutdown(std::net::Shutdown::Both);
         }
     }
 
@@ -147,8 +163,8 @@ impl ControlServer {
             let _ = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(50));
         }
         if let Ok(mut guard) = self.open.lock() {
-            for (_, stream) in guard.drain() {
-                let _ = stream.shutdown(std::net::Shutdown::Both);
+            for (_, connection) in guard.drain() {
+                let _ = connection.stream.shutdown(std::net::Shutdown::Both);
             }
         }
         if let Some(handle) = self.thread.take() {
@@ -169,21 +185,32 @@ impl Drop for ControlServer {
     }
 }
 
+fn write_frame(stream: &mut Stream, frame: &Value) -> io::Result<()> {
+    let mut encoded = serde_json::to_vec(frame)?;
+    encoded.push(b'\n');
+    stream.write_all(&encoded)
+}
+
+fn write_subscription(mut stream: Stream, rx: mpsc::Receiver<Value>) {
+    for frame in rx {
+        if write_frame(&mut stream, &frame).is_err() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            break;
+        }
+    }
+}
+
 /// Shared per-connection NDJSON request/reply loop used by both Unix and Windows transports.
-#[allow(clippy::too_many_arguments)]
-fn serve_stream<S>(
+fn serve_stream(
     connection_id: u64,
     peer: PeerIdentity,
-    stream: S,
+    mut reader: BufReader<Stream>,
     tx: async_channel::Sender<ControlEvent>,
     stop: Arc<AtomicBool>,
     open: OpenStreams,
-    subscribers: Subscribers,
     active_count: Arc<AtomicUsize>,
-) where
-    S: io::Read + io::Write,
-{
-    let mut reader = BufReader::new(stream);
+) {
+    let mut writer: Option<(mpsc::SyncSender<Value>, JoinHandle<()>)> = None;
     let mut line_buf: Vec<u8> = Vec::new();
     while !stop.load(Ordering::Acquire) {
         line_buf.clear();
@@ -197,11 +224,7 @@ fn serve_stream<S>(
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                let is_sub = subscribers
-                    .lock()
-                    .ok()
-                    .is_some_and(|s| s.contains(&connection_id));
-                if is_sub {
+                if writer.is_some() && line_buf.is_empty() {
                     continue;
                 }
                 break;
@@ -214,9 +237,11 @@ fn serve_stream<S>(
         if line_buf.is_empty() {
             continue;
         }
+        let mut subscribing = false;
         let response = match parse_request(&line_buf) {
             Err((id, err)) => reply_err(id, err),
             Ok(request) => {
+                subscribing = request.method == "events.subscribe";
                 let req_id = request.id.clone();
                 let (reply_tx, reply_rx) = async_channel::bounded::<Value>(1);
                 let inbound = Box::new(InboundRequest {
@@ -241,21 +266,42 @@ fn serve_stream<S>(
                 }
             }
         };
-        let Ok(mut encoded) = serde_json::to_vec(&response) else {
-            break;
-        };
-        encoded.push(b'\n');
-        let writer = reader.get_mut();
-        if writer.write_all(&encoded).is_err() || writer.flush().is_err() {
-            break;
+        if let Some((outbound, _)) = &writer {
+            // A single writer serializes subsequent replies with event frames.
+            if outbound.try_send(response).is_err() {
+                let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
+                break;
+            }
+        } else {
+            if write_frame(reader.get_mut(), &response).is_err() {
+                break;
+            }
+            if subscribing
+                && let Some((outbound, rx)) = open.lock().ok().and_then(|mut streams| {
+                    let sub = streams.get_mut(&connection_id)?.subscription.as_mut()?;
+                    Some((sub.tx.clone(), sub.rx.take()?))
+                })
+            {
+                let Ok(stream) = reader.get_ref().try_clone() else {
+                    break;
+                };
+                let Ok(thread) = std::thread::Builder::new()
+                    .name(format!("bay-events-{connection_id}"))
+                    .spawn(move || write_subscription(stream, rx))
+                else {
+                    break;
+                };
+                writer = Some((outbound, thread));
+            }
         }
-    }
-    let _ = tx.send_blocking(ControlEvent::Disconnected(connection_id));
-    if let Ok(mut subs) = subscribers.lock() {
-        subs.remove(&connection_id);
     }
     if let Ok(mut guard) = open.lock() {
         guard.remove(&connection_id);
+    }
+    let _ = tx.send_blocking(ControlEvent::Disconnected(connection_id));
+    if let Some((outbound, thread)) = writer {
+        drop(outbound);
+        let _ = thread.join();
     }
     active_count.fetch_sub(1, Ordering::AcqRel);
 }
@@ -411,20 +457,17 @@ mod unix_impl {
 
         let stop = Arc::new(AtomicBool::new(false));
         let open: OpenStreams = Arc::new(Mutex::new(HashMap::new()));
-        let subscribers: Subscribers = Arc::new(Mutex::new(HashSet::new()));
         let stop_clone = Arc::clone(&stop);
         let open_clone = Arc::clone(&open);
-        let subs_clone = Arc::clone(&subscribers);
 
         let thread = std::thread::Builder::new()
             .name("bay-control-sock".into())
-            .spawn(move || accept_loop(listener, woken, tx, stop_clone, open_clone, subs_clone))?;
+            .spawn(move || accept_loop(listener, woken, tx, stop_clone, open_clone))?;
 
         Ok(ControlServer {
             path: socket_path,
             stop,
             open,
-            subscribers,
             socket_identity: Some(socket_identity),
             wake: Some(wake),
             _lock: lock_file,
@@ -528,7 +571,6 @@ mod unix_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
-        subscribers: Subscribers,
     ) {
         let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
@@ -581,18 +623,31 @@ mod unix_impl {
                         if let Ok(cloned) = stream.try_clone()
                             && let Ok(mut guard) = open.lock()
                         {
-                            guard.insert(conn_id, cloned);
+                            guard.insert(
+                                conn_id,
+                                Connection {
+                                    stream: cloned,
+                                    subscription: None,
+                                },
+                            );
                         }
                         active_count.fetch_add(1, Ordering::AcqRel);
                         let tx = tx.clone();
                         let stop = Arc::clone(&stop);
                         let open = Arc::clone(&open);
-                        let subs = Arc::clone(&subscribers);
                         let active = Arc::clone(&active_count);
                         let _ = std::thread::Builder::new()
                             .name(format!("bay-ctrl-{conn_id}"))
                             .spawn(move || {
-                                serve_stream(conn_id, peer, stream, tx, stop, open, subs, active);
+                                serve_stream(
+                                    conn_id,
+                                    peer,
+                                    BufReader::new(stream),
+                                    tx,
+                                    stop,
+                                    open,
+                                    active,
+                                );
                             });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
@@ -740,29 +795,19 @@ mod tcp_impl {
 
         let stop = Arc::new(AtomicBool::new(false));
         let open: OpenStreams = Arc::new(Mutex::new(HashMap::new()));
-        let subscribers: Subscribers = Arc::new(Mutex::new(HashSet::new()));
         let stop_clone = Arc::clone(&stop);
         let open_clone = Arc::clone(&open);
-        let subs_clone = Arc::clone(&subscribers);
         let expected_token = token;
         let thread = std::thread::Builder::new()
             .name("bay-control-tcp".into())
             .spawn(move || {
-                accept_loop(
-                    listener,
-                    expected_token,
-                    tx,
-                    stop_clone,
-                    open_clone,
-                    subs_clone,
-                );
+                accept_loop(listener, expected_token, tx, stop_clone, open_clone);
             })?;
 
         Ok(ControlServer {
             path: descriptor_path,
             stop,
             open,
-            subscribers,
             addr: Some(addr),
             thread: Some(thread),
         })
@@ -774,7 +819,6 @@ mod tcp_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
-        subscribers: Subscribers,
     ) {
         let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
@@ -794,19 +838,24 @@ mod tcp_impl {
             if let Ok(cloned) = stream.try_clone()
                 && let Ok(mut guard) = open.lock()
             {
-                guard.insert(conn_id, cloned);
+                guard.insert(
+                    conn_id,
+                    Connection {
+                        stream: cloned,
+                        subscription: None,
+                    },
+                );
             }
             active_count.fetch_add(1, Ordering::AcqRel);
             let tx = tx.clone();
             let stop = Arc::clone(&stop);
             let open = Arc::clone(&open);
-            let subs = Arc::clone(&subscribers);
             let active = Arc::clone(&active_count);
             let token = expected_token.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("bay-ctrl-{conn_id}"))
                 .spawn(move || {
-                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, open, subs, active);
+                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, open, active);
                 });
         }
     }
@@ -819,14 +868,11 @@ mod tcp_impl {
         tx: async_channel::Sender<ControlEvent>,
         stop: Arc<AtomicBool>,
         open: OpenStreams,
-        subscribers: Subscribers,
         active: Arc<AtomicUsize>,
     ) {
         // First line must be `AUTH <token>\n` before NDJSON requests start.
-        let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| {
-            // Unreachable for an accepted socket, fallback handled below.
-            panic!("cloned tcp stream")
-        }));
+        // The first NDJSON request can arrive in the same TCP packet as AUTH.
+        let mut reader = BufReader::new(stream);
         let mut auth_line = Vec::new();
         let ok = read_bounded_line(&mut reader, &mut auth_line, 2048)
             .ok()
@@ -837,7 +883,7 @@ mod tcp_impl {
             })
             .is_some_and(|given| constant_time_eq(given.as_bytes(), expected_token.as_bytes()));
         if !ok {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
             if let Ok(mut guard) = open.lock() {
                 guard.remove(&conn_id);
             }
@@ -845,7 +891,7 @@ mod tcp_impl {
             return;
         }
         let peer = PeerIdentity::from_process(0, None, None, true);
-        serve_stream(conn_id, peer, stream, tx, stop, open, subscribers, active);
+        serve_stream(conn_id, peer, reader, tx, stop, open, active);
     }
 
     fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -857,5 +903,65 @@ mod tcp_impl {
             diff |= x ^ y;
         }
         diff == 0
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::control::reply_ok;
+    use serde_json::json;
+
+    fn pending_subscription() -> (
+        tempfile::TempDir,
+        ControlServer,
+        ControlReceiver,
+        BufReader<Stream>,
+        Box<InboundRequest>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = channel();
+        let server = ControlServer::start(dir.path().join("BayControl.sock"), tx).unwrap();
+        let mut client = Stream::connect(server.path()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write_frame(&mut client, &json!({"id":1,"method":"events.subscribe"})).unwrap();
+        let ControlEvent::Request(req) = rx.recv_blocking().unwrap() else {
+            panic!("subscriber disconnected");
+        };
+        server.mark_subscriber(req.connection_id);
+        (dir, server, rx, BufReader::new(client), req)
+    }
+
+    #[test]
+    fn queued_events_follow_subscription_reply_and_share_one_writer_with_later_replies() {
+        let (_dir, server, rx, mut reader, req) = pending_subscription();
+        let event = json!({"event":"tab.opened","payload":{"title":"x".repeat(128 * 1024)}});
+        assert!(server.push_frame(req.connection_id, event.clone()));
+        let ack = reply_ok(req.request.id, json!({"subscribed":true}));
+        req.reply.try_send(ack.clone()).unwrap();
+        write_frame(reader.get_mut(), &json!({"id":2,"method":"ping"})).unwrap();
+        let ControlEvent::Request(ping) = rx.recv_blocking().unwrap() else {
+            panic!("subscriber disconnected");
+        };
+        let pong = reply_ok(ping.request.id, json!({"ok":true}));
+        ping.reply.try_send(pong.clone()).unwrap();
+        for expected in [ack, event, pong] {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn full_event_queue_disconnects_instead_of_blocking() {
+        // Hold the acknowledgment to deterministically keep the writer from draining the queue.
+        let (_dir, server, _rx, mut reader, req) = pending_subscription();
+        for _ in 0..EVENT_BACKLOG {
+            assert!(server.push_frame(req.connection_id, json!({"event":"tab.opened"})));
+        }
+        assert!(!server.push_frame(req.connection_id, json!({"event":"tab.closed"})));
+        assert_eq!(reader.read_line(&mut String::new()).unwrap(), 0);
     }
 }

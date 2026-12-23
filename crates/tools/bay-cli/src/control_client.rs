@@ -58,7 +58,7 @@ type Stream = tokio::net::TcpStream;
 
 /// Connected NDJSON client to Bay's native control socket.
 pub struct ControlClient {
-    reader: BufReader<tokio::io::ReadHalf<Stream>>,
+    reader: tokio::io::Lines<BufReader<tokio::io::ReadHalf<Stream>>>,
     writer: tokio::io::WriteHalf<Stream>,
     next_id: AtomicU64,
     pub hello: Value,
@@ -83,7 +83,7 @@ impl ControlClient {
         let stream = open_stream(path, timeout).await?;
         let (read_half, write_half) = tokio::io::split(stream);
         let mut client = Self {
-            reader: BufReader::new(read_half),
+            reader: BufReader::new(read_half).lines(),
             writer: write_half,
             next_id: AtomicU64::new(1),
             hello: Value::Null,
@@ -106,10 +106,10 @@ impl ControlClient {
     /// Reads the next pushed NDJSON event frame from a subscribed control connection.
     /// Returns `Ok(None)` cleanly on EOF (e.g. Bay quit or disabled control).
     pub async fn next_event(&mut self) -> Result<Option<Value>, ControlClientError> {
-        let mut line = String::new();
-        match self.reader.read_line(&mut line).await {
-            Ok(0) => Ok(None),
-            Ok(_) => {
+        // A scheduler tick can cancel this future mid-frame. Lines keeps partial bytes.
+        match self.reader.next_line().await {
+            Ok(None) => Ok(None),
+            Ok(Some(line)) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     return Ok(Some(Value::Null));
@@ -171,8 +171,7 @@ impl ControlClient {
             ))
         })?;
 
-        let mut line = String::new();
-        let read = tokio::time::timeout(timeout, self.reader.read_line(&mut line))
+        let line = tokio::time::timeout(timeout, self.reader.next_line())
             .await
             .map_err(|_| {
                 ControlClientError::ConnectionLost(
@@ -185,12 +184,12 @@ impl ControlClient {
                 ))
             })?;
 
-        if read == 0 {
+        let Some(line) = line else {
             return Err(ControlClientError::ConnectionLost(
                 "Bay closed the connection before answering; the command may or may not have run."
                     .to_owned(),
             ));
-        }
+        };
 
         let reply: Value = serde_json::from_str(line.trim_end()).map_err(|_| {
             ControlClientError::ConnectionLost("Bay returned malformed JSON.".to_owned())
@@ -414,6 +413,30 @@ pub fn sanitize_terminal_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn interrupted_event_read_keeps_the_partial_frame() {
+        let (stream, mut server) = Stream::pair().unwrap();
+        let (reader, writer) = tokio::io::split(stream);
+        let mut client = ControlClient {
+            reader: BufReader::new(reader).lines(),
+            writer,
+            next_id: AtomicU64::new(1),
+            hello: Value::Null,
+        };
+        server.write_all(br#"{"event":"tab."#).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), client.next_event())
+                .await
+                .is_err()
+        );
+        server.write_all(b"opened\"}\n").await.unwrap();
+        assert_eq!(
+            client.next_event().await.unwrap(),
+            Some(json!({"event":"tab.opened"}))
+        );
+    }
 
     #[test]
     fn parse_call_params_merges_json_and_typed_flags() {

@@ -87,14 +87,10 @@ impl SocketRuntime {
         let Some(server) = self.server.as_ref() else {
             return;
         };
-        let mut dropped = Vec::new();
         for (conn_id, frame) in self.events.deliveries(event) {
-            if !server.push_frame(conn_id, &frame) {
-                dropped.push(conn_id);
+            if !server.push_frame(conn_id, frame) {
+                self.events.unsubscribe(conn_id);
             }
-        }
-        for conn_id in dropped {
-            self.events.unsubscribe(conn_id);
         }
     }
 
