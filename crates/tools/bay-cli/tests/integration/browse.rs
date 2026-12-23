@@ -138,6 +138,9 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                         "Page.createIsolatedWorld" => {
                             json!({ "executionContextId": state.world.load(Ordering::SeqCst) })
                         }
+                        "Page.navigate" if params["url"] == "https://gone.example" => {
+                            json!({ "frameId": "F1", "errorText": "net::ERR_NAME_NOT_RESOLVED" })
+                        }
                         "Page.navigate" => json!({ "frameId": "F1", "loaderId": "L1" }),
                         "Runtime.evaluate" => {
                             let expr = params
@@ -373,6 +376,19 @@ async fn content_boundaries_can_be_turned_off() {
         .await
         .unwrap();
     assert_eq!(page["text"], "# Bay\nFast page");
+}
+
+#[tokio::test]
+async fn goto_fails_when_the_page_cannot_be_reached() {
+    let (ws_url, _server) = start_mock_cdp(MockCdpState::new()).await;
+    let daemon = TestDaemon::start("gone-host", ws_url).await;
+
+    let failed = daemon
+        .send("goto", json!({ "url": "https://gone.example" }))
+        .await
+        .unwrap_err();
+
+    assert!(failed.to_string().contains("net::ERR_NAME_NOT_RESOLVED"));
 }
 
 #[tokio::test]

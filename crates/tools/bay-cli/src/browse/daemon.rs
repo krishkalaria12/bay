@@ -456,6 +456,12 @@ async fn run_command(
             if let Some(tab) = state.attached.get_mut(&tid) {
                 tab.leave_page();
             }
+            let is_download = nav["isDownload"] == json!(true);
+            if let Some(reason) = str_opt(&nav, "errorText").filter(|_| !is_download) {
+                return Err(BrowseError::failed(format!(
+                    "Couldn't open {url}: {reason}"
+                )));
+            }
             Ok(json!({
                 "targetId": tid,
                 "url": url,
