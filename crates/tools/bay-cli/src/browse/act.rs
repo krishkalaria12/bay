@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::cdp::{BrowseError, WarmCdp};
 use super::changes::{build_change_report, capture_pre_action};
+use super::keys::{modifiers_of, parse_chord};
 use super::locators::{
     JS_RESOLVE_LOCATOR_HELPER, parse_locator, probe_locator, resolve_ref, steps_to_json,
 };
@@ -538,6 +539,48 @@ return {{ ok: false, filled: 0 }};
     Ok(res)
 }
 
+/// Presses a key or chord, holds it for `hold_ms`, and lets go in reverse order.
+pub async fn press_keys(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    session: &str,
+    chord: &str,
+    hold_ms: u64,
+) -> Result<(), BrowseError> {
+    let presses = parse_chord(chord)?;
+    state.held.target_session = Some(session.to_owned());
+    for (key, down) in presses {
+        state.held.keys.push(key);
+        cdp.cdp_call(
+            state,
+            "Input.dispatchKeyEvent",
+            &down,
+            Some(session),
+            true,
+            10_000,
+        )
+        .await?;
+    }
+    if hold_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(hold_ms.min(60_000))).await;
+    }
+    while let Some(key) = state.held.keys.last().cloned() {
+        let others = state.held.keys.len() - 1;
+        let up = key.up(modifiers_of(&state.held.keys[..others]));
+        cdp.cdp_call(
+            state,
+            "Input.dispatchKeyEvent",
+            &up,
+            Some(session),
+            true,
+            10_000,
+        )
+        .await?;
+        state.held.keys.pop();
+    }
+    Ok(())
+}
+
 /// Edits a spreadsheet/grid cell (`edit-cell`): double-clicks to enter edit mode, clears, inserts
 /// text, and presses Enter.
 pub async fn edit_cell(
@@ -567,26 +610,7 @@ pub async fn edit_cell(
             10_000,
         )
         .await?;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchKeyEvent",
-            &json!({ "type": "keyDown", "key": "Enter" }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await?;
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchKeyEvent",
-            &json!({ "type": "keyUp", "key": "Enter" }),
-            Some(&session),
-            true,
-            5_000,
-        )
-        .await?;
+    press_keys(cdp, state, &session, "Enter", 0).await?;
     Ok(json!({ "edited": true, "targetId": target_id }))
 }
 

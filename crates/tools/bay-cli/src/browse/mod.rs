@@ -13,6 +13,7 @@ pub mod client;
 pub mod daemon;
 pub mod debug;
 pub mod flows;
+pub mod keys;
 pub mod locators;
 pub mod notes;
 pub mod read;

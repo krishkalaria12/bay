@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::SESSION_TABS_FILE;
+use super::keys::Key;
 
 /// Isolated world name used by `bay browse` so page scripts can't interfere with automation helpers.
 pub const ISOLATED_WORLD_NAME: &str = "bay-browse";
@@ -51,7 +52,7 @@ pub struct RefEntry {
 /// Held input state tracked so a cancelled command (Ctrl-C) releases keys/buttons/drags cleanly.
 #[derive(Clone, Debug, Default)]
 pub struct HeldInput {
-    pub keys: Vec<String>,
+    pub keys: Vec<Key>,
     pub mouse_button: Option<String>,
     pub dragging: bool,
     pub target_session: Option<String>,

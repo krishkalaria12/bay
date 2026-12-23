@@ -15,6 +15,7 @@ use crate::endpoint::{EndpointChoice, resolve_endpoint};
 use crate::http::get_json;
 
 use super::DaemonConfig;
+use super::keys::modifiers_of;
 use super::state::{AttachedTab, ISOLATED_WORLD_NAME, SessionState, now_ms};
 
 /// Blocked URL patterns applied to session tabs when `--lean` mode is enabled.
@@ -620,11 +621,12 @@ impl WarmCdp {
                     )
                     .await;
             }
-            for key in held.keys.into_iter().rev() {
+            let mut keys = held.keys;
+            while let Some(key) = keys.pop() {
                 let _ = cdp
                     .call(
                         "Input.dispatchKeyEvent",
-                        &json!({ "type": "keyUp", "key": key }),
+                        &key.up(modifiers_of(&keys)),
                         Some(session_id),
                         100,
                     )

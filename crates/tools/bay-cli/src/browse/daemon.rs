@@ -18,7 +18,7 @@ use tokio::sync::{Mutex, Notify};
 
 use super::act::{
     browse_here, clone_tab, confirmed_check, confirmed_click, confirmed_fill, confirmed_select,
-    drag_and_drop, edit_cell, fill_otp,
+    drag_and_drop, edit_cell, fill_otp, press_keys,
 };
 use super::batch::execute_batch;
 use super::cdp::{BrowseError, WarmCdp};
@@ -1104,32 +1104,7 @@ async fn cmd_press(
     let key = req_str(params, "key")?;
     let hold_ms = params.get("holdMs").and_then(Value::as_u64).unwrap_or(0);
 
-    state.held.target_session = Some(session.clone());
-    state.held.keys.push(key.to_owned());
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchKeyEvent",
-            &json!({ "type": "keyDown", "key": key }),
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?;
-    if hold_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(hold_ms.min(60_000))).await;
-    }
-    let _ = cdp
-        .cdp_call(
-            state,
-            "Input.dispatchKeyEvent",
-            &json!({ "type": "keyUp", "key": key }),
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?;
-    state.held.keys.retain(|k| k != key);
+    press_keys(cdp, state, &session, key, hold_ms).await?;
     Ok(json!({ "pressed": key, "targetId": tid }))
 }
 

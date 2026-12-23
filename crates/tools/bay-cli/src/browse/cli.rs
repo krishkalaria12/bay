@@ -340,7 +340,7 @@ pub enum BrowseCommand {
     },
     /// insert text at the current focus
     Type { text: String },
-    /// press a key (e.g. Enter, Tab, Escape, ArrowDown)
+    /// press a key (e.g. Enter, Tab, ArrowDown, a) or a chord (e.g. Meta+a, Shift+Tab)
     Press {
         key: String,
         /// optional hold duration in milliseconds
