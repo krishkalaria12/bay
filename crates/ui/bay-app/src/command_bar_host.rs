@@ -144,6 +144,12 @@ impl CommandBarHost for ShellHost {
     fn new_tab_panel_switched(&self) {
         crate::diagnostics::hit("command_bar_new_tab_switches");
     }
+    fn suggestions_failed(&self) {
+        crate::diagnostics::hit("command_bar_suggestions_failed");
+    }
+    fn tabs_searched_web(&self) {
+        crate::diagnostics::hit("command_bar_tabs_searched_web");
+    }
     fn history_search_opened(&self) {
         crate::diagnostics::hit("command_bar_history_searches_opened");
     }
@@ -168,7 +174,7 @@ impl CommandBarHost for ShellHost {
         &self,
         (provider, generation, input): (String, u64, String),
         cx: &mut App,
-    ) -> gpui::Task<Vec<bay_core::input::suggest::Suggestion>> {
+    ) -> gpui::Task<Result<Vec<bay_core::input::suggest::Suggestion>, String>> {
         cx.spawn(async move |cx| crate::plugins::suggest(&provider, generation, &input, cx).await)
     }
 

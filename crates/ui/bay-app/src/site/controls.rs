@@ -126,7 +126,7 @@ fn favicon(
     let image = view.shell.update(cx, |shell, _| {
         shell.engine.favicon(&profile, &url, icon.as_deref())
     });
-    crate::command_bar::tab_icon(None, image, &url, 20., theme)
+    crate::command_bar::tab_icon(None, image, &url, 20., &theme.roles(Ground::Panel))
 }
 
 /// What's on the panel, `width` wide and `max_height` high at most.

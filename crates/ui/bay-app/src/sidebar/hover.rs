@@ -6,6 +6,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use bay_theme::Theme;
+use bay_theme::design::Ground;
 use bay_widgets::{Icon, color};
 use gpui::AnimationExt as _;
 use gpui::{
@@ -543,7 +544,7 @@ impl BrowserWindow {
                                         icon,
                                         &tab.url,
                                         14.,
-                                        theme,
+                                        &theme.roles(Ground::Panel),
                                     ))
                                     .children(crate::page_engines::view::mark(
                                         self.shell.read(cx),
@@ -604,6 +605,7 @@ impl BrowserWindow {
         } else {
             format!("{} tabs", ids.len())
         };
+        let roles = theme.roles(Ground::Panel);
         let rows: Vec<AnyElement> = ids
             .iter()
             .take(PEEK_ROWS)
@@ -639,7 +641,7 @@ impl BrowserWindow {
                             icon,
                             &url,
                             14.,
-                            theme,
+                            &roles,
                         ))
                         .child(
                             div()
