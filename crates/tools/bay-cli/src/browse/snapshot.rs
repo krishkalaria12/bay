@@ -15,7 +15,7 @@ use super::cdp::{BrowseError, WarmCdp};
 use super::notes::load_note_for_url;
 use super::render::{
     DEFAULT_TOKEN_BUDGET_CHARS, LineTier, SnapshotLine, compute_incremental_diff, fit_to_budget,
-    wrap_untrusted_content,
+    wants_boundaries, wrap_untrusted_content,
 };
 use super::state::{RefEntry, SessionState};
 
@@ -137,10 +137,7 @@ impl SnapshotOptions {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
-            content_boundaries: !params
-                .get("noContentBoundaries")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            content_boundaries: wants_boundaries(params),
             max_chars: params
                 .get("maxChars")
                 .and_then(Value::as_u64)

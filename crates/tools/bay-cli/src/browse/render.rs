@@ -7,6 +7,14 @@ use crate::control_client::sanitize_terminal_text;
 
 pub const DEFAULT_TOKEN_BUDGET_CHARS: usize = 12_000;
 
+/// Whether a command puts page text between untrusted-content markers: yes, unless `contentBoundaries` is false.
+pub fn wants_boundaries(params: &Value) -> bool {
+    params
+        .get("contentBoundaries")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 /// Wraps untrusted page-sourced text in random-nonce boundaries so LLM callers can reliably
 /// distinguish browser content from trusted instructions. Escapes C0/C1/DEL control chars.
 pub fn wrap_untrusted_content(text: &str, source_label: &str, use_boundaries: bool) -> String {

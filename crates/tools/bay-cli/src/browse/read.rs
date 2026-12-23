@@ -10,7 +10,7 @@ use url::Url;
 
 use super::cdp::{BrowseError, WarmCdp};
 use super::locators::element_expression;
-use super::render::wrap_untrusted_content;
+use super::render::{wants_boundaries, wrap_untrusted_content};
 use super::state::SessionState;
 
 pub const MAX_READ_URLS: usize = 50;
@@ -121,6 +121,77 @@ async fn try_fast_markdown_probe(page_url: &str) -> Option<(String, String)> {
     None
 }
 
+/// JavaScript for `pageText(document)`: the main content as Markdown, one block to a line. Works on a page that is
+/// showing and on one only parsed, which has no layout to read line breaks from.
+const PAGE_TEXT: &str = r#"
+const pageText = (doc) => {
+  const skipped = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','NAV','ASIDE','FOOTER','IFRAME','SELECT']);
+  const blocks = new Set(['P','DIV','SECTION','ARTICLE','MAIN','HEADER','UL','OL','DL','DT','DD','TABLE','TR','FORM','FIELDSET','FIGURE','FIGCAPTION','BLOCKQUOTE','ADDRESS','DETAILS','SUMMARY','HR']);
+  const apart = new Set(['BUTTON','LABEL','INPUT','TEXTAREA','IMG']);
+  const view = doc.defaultView;
+  const lines = [];
+  let line = '';
+  const endLine = () => {
+    const text = line.replace(/\s+/g, ' ').trim();
+    if (text) lines.push(text);
+    line = '';
+  };
+  const walkChildren = (node, depth) => {
+    for (const child of (node.shadowRoot || node).childNodes) walk(child, depth);
+  };
+  const walk = (node, depth) => {
+    if (node.nodeType === 3) line += node.data;
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toUpperCase();
+    if (skipped.has(tag) || tag === 'SVG') return;
+    if (node.hidden || view?.getComputedStyle(node).display === 'none') return;
+    if (tag === 'BR') return endLine();
+    if (tag === 'SLOT') return (node.assignedNodes().length ? node.assignedNodes() : [...node.childNodes]).forEach((child) => walk(child, depth));
+    if (tag === 'PRE') {
+      endLine();
+      const code = node.textContent.trimEnd();
+      if (code.trim()) lines.push('```\n' + code + '\n```');
+      return;
+    }
+    if (/^H[1-6]$/.test(tag)) {
+      endLine();
+      line = '#'.repeat(Number(tag[1])) + ' ';
+      walkChildren(node, depth);
+      if (/^#+\s*$/.test(line)) line = '';
+      return endLine();
+    }
+    if (tag === 'LI') {
+      endLine();
+      const first = lines.length;
+      walkChildren(node, depth + 1);
+      endLine();
+      if (lines.length > first) lines[first] = '  '.repeat(depth) + '- ' + lines[first].trimStart();
+      return;
+    }
+    if (tag === 'TD' || tag === 'TH') {
+      if (line.trim()) line += ' | ';
+      return walkChildren(node, depth);
+    }
+    if (blocks.has(tag)) {
+      const inCell = tag !== 'TABLE' && tag !== 'TR' && node.parentElement?.closest('td,th');
+      if (inCell) line += ' ';
+      else endLine();
+      walkChildren(node, depth);
+      if (inCell) line += ' ';
+      else endLine();
+      return;
+    }
+    if (apart.has(tag)) line += ' ';
+    walkChildren(node, depth);
+    if (apart.has(tag)) line += ' ';
+  };
+  const root = doc.querySelector('main,article,[role="main"]') || doc.body;
+  if (root) walk(root, 0);
+  endLine();
+  return lines.join('\n');
+};
+"#;
+
 /// Multi-tier page reading (`read --fast|--scroll|--data`).
 pub async fn cmd_read(
     cdp: &mut WarmCdp,
@@ -134,10 +205,7 @@ pub async fn cmd_read(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let data_mode = params.get("data").and_then(Value::as_bool).unwrap_or(false);
-    let boundaries = !params
-        .get("noContentBoundaries")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let boundaries = wants_boundaries(params);
     let max_chars = params
         .get("maxChars")
         .and_then(Value::as_u64)
@@ -275,33 +343,18 @@ pub async fn cmd_read(
         }));
     }
 
-    // 4. Readability-style main content extraction from the isolated world.
-    let readability_expr = r#"(() => {
-  const main = document.querySelector('main,article,[role="main"]') || document.body;
-  if (!main) return '';
-  const clone = main.cloneNode(true);
-  for (const sel of ['script','style','noscript','nav','aside','footer','svg','iframe']) {
-    for (const n of clone.querySelectorAll(sel)) n.remove();
-  }
-  const text = (clone.innerText || clone.textContent || '')
-    .split('\n')
-    .map(l => l.trim())
-    .filter(Boolean)
-    .join('\n');
-  return text;
-})()"#;
+    // 4. The main content of the page, from the isolated world.
     let raw = cdp
-        .cdp_call(
+        .eval_in_tab(
             state,
-            "Runtime.evaluate",
-            &eval_in(readability_expr.to_owned()),
-            Some(&session),
+            target_id,
+            &format!("(() => {{ {PAGE_TEXT}\nreturn pageText(document); }})()"),
+            true,
             false,
             15_000,
         )
         .await?
-        .pointer("/result/value")
-        .and_then(Value::as_str)
+        .as_str()
         .unwrap_or("")
         .to_owned();
     let truncated: String = raw.chars().take(max_chars).collect();
@@ -347,6 +400,7 @@ pub async fn cmd_read_urls(
     let urls_json = serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into());
     let expr = format!(
         r#"(async () => {{
+  {PAGE_TEXT}
   const urls = {urls_json};
   const limit = {max_chars};
   const origin = location.origin;
@@ -364,9 +418,7 @@ pub async fn cmd_read_urls(
         return {{ url: resolved.href, ok: res.ok, status: res.status, kind: 'json', text: body.slice(0, limit) }};
       }}
       const doc = parser.parseFromString(body, 'text/html');
-      for (const s of doc.querySelectorAll('script,style,noscript,nav,footer')) s.remove();
-      const root = doc.querySelector('main,article,[role="main"]') || doc.body;
-      const text = (root ? (root.innerText || root.textContent || '') : '').replace(/\s+/g, ' ').trim().slice(0, limit);
+      const text = pageText(doc).slice(0, limit);
       return {{ url: resolved.href, ok: res.ok, status: res.status, title: doc.title || '', text }};
     }} catch (err) {{
       return {{ url: raw, ok: false, error: String(err) }};
@@ -379,7 +431,7 @@ pub async fn cmd_read_urls(
     if let Some(ctx) = world_id {
         ep["contextId"] = json!(ctx);
     }
-    let pages = cdp
+    let mut pages = cdp
         .cdp_call(
             state,
             "Runtime.evaluate",
@@ -392,6 +444,12 @@ pub async fn cmd_read_urls(
         .pointer("/result/value")
         .cloned()
         .unwrap_or_else(|| json!([]));
+    for page in pages.as_array_mut().into_iter().flatten() {
+        let url = page["url"].as_str().unwrap_or("").to_owned();
+        if let Some(text) = page["text"].as_str() {
+            page["text"] = json!(wrap_untrusted_content(text, &url, wants_boundaries(params)));
+        }
+    }
     Ok(json!({ "targetId": target_id, "pages": pages }))
 }
 

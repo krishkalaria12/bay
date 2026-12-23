@@ -151,6 +151,8 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 json!(true)
                             } else if expr.contains("el.innerText ??") {
                                 json!("Next")
+                            } else if expr.contains("pageText(document)") {
+                                json!("# Bay\nFast page")
                             } else if expr == "document.title" {
                                 json!("Bay Fast Page")
                             } else if expr == "location.href" {
@@ -348,6 +350,29 @@ async fn a_failed_batch_step_fails_the_command() {
     let worked = run(r#"[{"cmd":"press","params":{"key":"Enter"}}]"#).await;
 
     assert_eq!((failed, worked), (Some(1), Some(0)));
+}
+
+#[tokio::test]
+async fn content_boundaries_can_be_turned_off() {
+    let (ws_url, _mock) = start_mock_cdp(MockCdpState::new()).await;
+    let daemon = TestDaemon::start("boundaries", ws_url).await;
+
+    for cmd in ["read", "snapshot"] {
+        let marked = daemon.send(cmd, json!({})).await.unwrap();
+        assert!(marked["text"].as_str().unwrap().contains("UNTRUSTED"));
+
+        let plain = daemon
+            .send(cmd, json!({ "contentBoundaries": false }))
+            .await
+            .unwrap();
+        assert!(!plain["text"].as_str().unwrap().contains("UNTRUSTED"));
+    }
+
+    let page = daemon
+        .send("read", json!({ "contentBoundaries": false }))
+        .await
+        .unwrap();
+    assert_eq!(page["text"], "# Bay\nFast page");
 }
 
 #[tokio::test]

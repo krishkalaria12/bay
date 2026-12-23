@@ -1015,15 +1015,9 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     if args.json {
         let text = serde_json::to_string_pretty(&reply.value).unwrap_or_else(|_| "null".into());
         say(&text);
-    } else if matches!(cmd, "snapshot" | "here" | "find") {
+    } else if matches!(cmd, "snapshot" | "here" | "find" | "read") {
         if let Some(text) = reply.value.get("text").and_then(Value::as_str) {
             say(text);
-        } else {
-            say(&format_outline(&reply.value, 0));
-        }
-    } else if cmd == "read" {
-        if let Some(md) = reply.value.get("content").and_then(Value::as_str) {
-            say(md);
         } else {
             say(&format_outline(&reply.value, 0));
         }
