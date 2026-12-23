@@ -391,6 +391,19 @@ sign() {
   done
   die "couldn't sign ${*: -1}"
 }
+echo "==> bay CLI (Developer ID)"
+# Bay lets a command in without asking when it carries Bay's own team and the hardened runtime
+# (crates/app/bay-runtime/src/control/code.rs). The app pins the signed archive's checksum before it's sealed.
+cli_stage="$(mktemp -d "${TMPDIR:-/tmp}/bay-cli-sign.XXXXXX")"
+tar -xzf "$cli_tarball" -C "$cli_stage"
+sign --options runtime --identifier "$bundle_id.cli" "$cli_stage/bay-cli-$version/bin/bay"
+codesign --verify --strict "$cli_stage/bay-cli-$version/bin/bay"
+[ "$("$cli_stage/bay-cli-$version/bin/bay" --version | awk '{ print $NF }')" = "$version" ] || die "the signed CLI doesn't run"
+COPYFILE_DISABLE=1 tar -czf "$cli_tarball" -C "$cli_stage" "bay-cli-$version"
+rm -rf "$cli_stage"
+(cd "$dist" && shasum -a 256 "$(basename "$cli_tarball")" >"$(basename "$cli_tarball").sha256")
+install -m 0644 "$cli_tarball.sha256" "$archive/Products/Applications/Bay.app/Contents/Resources/bay-cli.sha256"
+
 [ -n "$provisioning_profile" ] || die "GPUI export requires RELEASE_PROVISIONING_PROFILE"
 passkeys="$root/scripts/lib/browser_passkeys.py"
 template="$(/usr/bin/python3 -I "$passkeys" select "$provisioning_profile")"

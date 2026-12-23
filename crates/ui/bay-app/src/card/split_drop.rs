@@ -81,7 +81,7 @@ pub(super) fn moved(
     }
 }
 
-pub(super) fn released(
+fn released(
     view: &mut BrowserWindow,
     drag: &SidebarDrag,
     window: &mut Window,
@@ -145,7 +145,7 @@ pub(super) fn overlay(
     view: &BrowserWindow,
     theme: &Theme,
     window: &Window,
-    cx: &App,
+    cx: &Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     if !cx.has_active_drag() {
         return None;
@@ -165,10 +165,12 @@ pub(super) fn overlay(
         Placement::Detach => "Detach pane",
     };
     let (r, panel) = (&theme.roles(Ground::Window), &theme.roles(Ground::Panel));
+    // The native page blocks hits on its parents. Receive the drop on the preview
+    // above it, while the card keeps tracking the drag in the capture phase.
     let mut layer = div()
         .absolute()
         .inset_0()
-        .pointer_events_none()
+        .on_drop::<SidebarDrag>(cx.listener(released))
         .overflow_hidden();
     for (tab, rect) in &plan.geometry.panes {
         let incoming = tab == &plan.source;

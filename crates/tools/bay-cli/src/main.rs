@@ -12,15 +12,27 @@ use std::io::{IsTerminal, Read};
 use clap::{Args, Parser, Subcommand};
 
 use bay_cli::agent_access::{AccessOptions, is_valid_agent_id, request_agent_access, with_token};
+use bay_cli::browse::cli::{self as browse_cli, BrowseArgs};
+use bay_cli::browse::notes::{self as notes_cli, NotesArgs};
+use bay_cli::browse::script_runner::{self as repl_cli, ReplArgs};
 use bay_cli::browser::Session;
+use bay_cli::call_cli::{self, CallArgs, MethodsArgs};
+use bay_cli::computer::{self as computer_cli, ComputerArgs};
+use bay_cli::config_cli::{self, ConfigArgs, ThemeArgs};
 use bay_cli::endpoint::{self, EndpointChoice};
 use bay_cli::engine::{self, ExecFailure};
+use bay_cli::events_cli::{self, EventsArgs};
 use bay_cli::hooks::{self, HookEvent, HookOptions, WatchOutcome, hook_filter, watch_hooks};
-use bay_cli::mcp::{self, McpAgent};
+use bay_cli::hooks_daemon::{self, HooksArgs};
+use bay_cli::mcp::{self, McpAgent, McpRuntimeContext};
 use bay_cli::output::{complain, fail, say};
 use bay_cli::scripts_cli;
 use bay_cli::skills;
 use bay_cli::version::VERSION;
+use bay_cli::workspace_cli::{
+    self, ApplyArgs, BookmarksArgs, CommandsArgs, DownloadsArgs, GroupsArgs, HistoryArgs, RunArgs,
+    SpacesArgs, TabsArgs, WindowsArgs,
+};
 
 const DESCRIPTION: &str = "Control a running Bay from the terminal.";
 
@@ -52,8 +64,11 @@ Targets and where they install (user level; --project uses the current directory
 #[derive(Parser)]
 #[command(name = "bay", version = VERSION, about = DESCRIPTION, disable_help_subcommand = true)]
 struct Cli {
+    /// print the bundled Bay agent SKILL.md to stdout and exit
+    #[arg(long = "skill")]
+    skill: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -80,6 +95,51 @@ enum Command {
     /// run a program when something happens in Bay
     #[command(long_about = hooks::ON_DESCRIPTION)]
     On(OnArgs),
+    /// call any method on Bay over its native control socket
+    #[command(long_about = call_cli::CALL_DESCRIPTION)]
+    Call(CallArgs),
+    /// list every method Bay offers over its native control socket
+    #[command(long_about = call_cli::METHODS_DESCRIPTION)]
+    Methods(MethodsArgs),
+    /// list and control Bay tabs, pins, sleep, mute, and tidy
+    Tabs(TabsArgs),
+    /// list and manage Bay tab groups
+    Groups(GroupsArgs),
+    /// list and manage Bay spaces and profiles
+    Spaces(SpacesArgs),
+    /// list and manage Bay windows and Little Bay
+    Windows(WindowsArgs),
+    /// atomically apply up to 500 workspace operations with $0/$1 backreferences
+    Apply(ApplyArgs),
+    /// list safe Bay app commands callable via `bay run`
+    Commands(CommandsArgs),
+    /// run a safe Bay app command without stealing OS focus
+    Run(RunArgs),
+    /// query and manage live Bay browsing history
+    History(HistoryArgs),
+    /// list, search, and manage Bay bookmarks
+    Bookmarks(BookmarksArgs),
+    /// list and control Bay downloads
+    Downloads(DownloadsArgs),
+    /// read or edit Bay settings (live over control socket or offline)
+    Config(ConfigArgs),
+    /// inspect or edit Bay appearance, window material, density, and space themes
+    Theme(ThemeArgs),
+    /// fast persistent-session page automation backed by a warm background daemon
+    #[command(long_about = browse_cli::BROWSE_DESCRIPTION)]
+    Browse(BrowseArgs),
+    /// interactive persistent JS/TS REPL connected to the warm `bay browse` daemon
+    Repl(ReplArgs),
+    /// read, write, list, or delete per-site plain-text notes auto-injected into snapshots
+    Notes(NotesArgs),
+    /// stream real-time typed lifecycle events over Bay's native control socket
+    #[command(long_about = events_cli::EVENTS_DESCRIPTION)]
+    Events(EventsArgs),
+    /// manage and run persistent declarative Bay hooks (hooks.json)
+    Hooks(HooksArgs),
+    /// operate native desktop applications outside Bay (accessibility, screenshots, input)
+    #[command(long_about = computer_cli::COMPUTER_DESCRIPTION)]
+    Computer(ComputerArgs),
 }
 
 #[derive(Subcommand)]
@@ -237,9 +297,29 @@ enum SkillsCommand {
         /// where the skill goes (repeatable)
         #[arg(long = "target", value_parser = ["claude-code", "codex", "cursor", "general", "opencode"])]
         target: Vec<String>,
+        /// auto-detect installed coding agents on this computer
+        #[arg(long)]
+        auto: bool,
         /// install into the current directory instead of your home folder
         #[arg(long)]
         project: bool,
+    },
+    /// show installation and SHA-256 freshness across supported agent skill directories
+    Status {
+        #[arg(long)]
+        project: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// refresh any outdated Bay skill installations
+    Refresh {
+        #[arg(long)]
+        project: bool,
+    },
+    /// print the bundled SKILL.md (or SKILL.md + all references with --full)
+    Get {
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -273,6 +353,23 @@ enum McpCommand {
         /// the agent to add Bay to (repeatable)
         #[arg(long, value_enum, required = true)]
         agent: Vec<McpAgent>,
+        /// preview the updated config without writing to disk
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// remove Bay from an agent's MCP servers
+    Uninstall {
+        /// the agent to remove Bay from (repeatable)
+        #[arg(long, value_enum, required = true)]
+        agent: Vec<McpAgent>,
+        /// preview removal without writing to disk
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// report which supported coding agents have Bay MCP installed
+    Status {
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -337,6 +434,9 @@ fn main() {
     if args == [plugin_test::HOST] {
         std::process::exit(i32::from(plugin_test::host().is_err()));
     }
+    if args == [bay_cli::browse::DAEMON_ARG] {
+        std::process::exit(bay_cli::browse::daemon::run_daemon_entrypoint());
+    }
     let status = run(&args);
 
     std::process::exit(status);
@@ -349,9 +449,19 @@ fn run(args: &[String]) -> i32 {
             Err(error) => return clap_failure(&error, args),
         };
 
-    let measurement = telemetry::Measurement::start(&cli.command);
+    if cli.skill {
+        say(&skills::get_skill_text(false));
+        return 0;
+    }
+
+    let Some(command) = cli.command else {
+        let _ = Cli::try_parse_from(["bay", "--help"]);
+        return 0;
+    };
+
+    let measurement = telemetry::Measurement::start(&command);
     let lease = bay_cli::lease::take_lease();
-    let status = match cli.command {
+    let status = match command {
         Command::Feedback(args) => block_on(feedback::run(args)),
         Command::Plugins {
             command: PluginsCommand::Host(command),
@@ -422,8 +532,14 @@ fn run(args: &[String]) -> i32 {
         },
         Command::Exec(args) => run_exec(args),
         Command::Skills(args) => match args.command {
-            SkillsCommand::Install { target, project } => {
-                let targets = if target.is_empty() {
+            SkillsCommand::Install {
+                target,
+                auto,
+                project,
+            } => {
+                let targets = if auto {
+                    skills::detect_auto_targets(project)
+                } else if target.is_empty() {
                     vec!["general".to_owned()]
                 } else {
                     target
@@ -431,10 +547,36 @@ fn run(args: &[String]) -> i32 {
 
                 skills::install(&targets, project)
             }
+            SkillsCommand::Status { project, json } => skills::status(project, json),
+            SkillsCommand::Refresh { project } => skills::refresh(project),
+            SkillsCommand::Get { full } => {
+                say(&skills::get_skill_text(full));
+                0
+            }
         },
         Command::Scripts(args) => run_scripts(args.command),
         Command::Mcp(args) => run_mcp(args.command),
         Command::On(args) => block_on(run_on(args)),
+        Command::Call(args) => block_on(call_cli::run_call(args)),
+        Command::Methods(args) => block_on(call_cli::run_methods(args)),
+        Command::Tabs(args) => block_on(workspace_cli::run_tabs(args)),
+        Command::Groups(args) => block_on(workspace_cli::run_groups(args)),
+        Command::Spaces(args) => block_on(workspace_cli::run_spaces(args)),
+        Command::Windows(args) => block_on(workspace_cli::run_windows(args)),
+        Command::Apply(args) => block_on(workspace_cli::run_apply(args)),
+        Command::Commands(args) => block_on(workspace_cli::run_commands(args)),
+        Command::Run(args) => block_on(workspace_cli::run_app_command(args)),
+        Command::History(args) => block_on(workspace_cli::run_history(args)),
+        Command::Bookmarks(args) => block_on(workspace_cli::run_bookmarks(args)),
+        Command::Downloads(args) => block_on(workspace_cli::run_downloads(args)),
+        Command::Config(args) => block_on(config_cli::run_config(args)),
+        Command::Theme(args) => block_on(config_cli::run_theme(args)),
+        Command::Browse(args) => block_on(async move { browse_cli::run_browse(args).await.0 }),
+        Command::Repl(args) => repl_cli::run_repl(args),
+        Command::Notes(args) => notes_cli::run_notes(args),
+        Command::Events(args) => block_on(events_cli::run_events(args)),
+        Command::Hooks(args) => block_on(hooks_daemon::run_hooks_cli(args)),
+        Command::Computer(args) => block_on(computer_cli::run_computer(args)),
     };
 
     lease.release();
@@ -452,9 +594,15 @@ fn run_mcp(command: McpCommand) -> i32 {
             port,
             ws,
         } => block_on(async move {
+            let ctx = McpRuntimeContext {
+                data_dir: data_dir.clone(),
+                ws: ws.clone(),
+                port,
+                session: agent.clone().or_else(|| Some("mcp".to_owned())),
+            };
             let choice = EndpointChoice { ws, port, data_dir };
 
-            mcp::serve_mcp(
+            mcp::serve_mcp_with_context(
                 || {
                     let choice = choice.clone();
                     let agent = agent.clone();
@@ -491,18 +639,29 @@ fn run_mcp(command: McpCommand) -> i32 {
                         Ok(own)
                     }
                 },
+                ctx,
                 VERSION,
             )
             .await
         }),
-        McpCommand::Install { agent } => {
+        McpCommand::Install { agent, dry_run } => {
             for item in agent {
-                match mcp::install_mcp(item, None) {
-                    Ok(path) => say(&format!(
-                        "{}: added bay to {}",
-                        item.as_str(),
-                        path.display()
-                    )),
+                match mcp::install_mcp_options(item, None, dry_run) {
+                    Ok((path, preview)) => {
+                        if dry_run {
+                            say(&format!(
+                                "[dry-run] {}: would write {}:\n{preview}",
+                                item.as_str(),
+                                path.display()
+                            ));
+                        } else {
+                            say(&format!(
+                                "{}: added bay to {}",
+                                item.as_str(),
+                                path.display()
+                            ));
+                        }
+                    }
                     Err(error) => {
                         return fail(1, &format!("bay mcp install: {}: {error}", item.as_str()))
                             .status;
@@ -510,6 +669,64 @@ fn run_mcp(command: McpCommand) -> i32 {
                 }
             }
 
+            0
+        }
+        McpCommand::Uninstall { agent, dry_run } => {
+            for item in agent {
+                match mcp::uninstall_mcp(item, None, dry_run) {
+                    Ok((path, removed)) => {
+                        if dry_run {
+                            say(&format!(
+                                "[dry-run] {}: {} in {}",
+                                item.as_str(),
+                                if removed {
+                                    "would remove bay"
+                                } else {
+                                    "bay not present"
+                                },
+                                path.display()
+                            ));
+                        } else if removed {
+                            say(&format!(
+                                "{}: removed bay from {}",
+                                item.as_str(),
+                                path.display()
+                            ));
+                        } else {
+                            say(&format!(
+                                "{}: bay was not configured in {}",
+                                item.as_str(),
+                                path.display()
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        return fail(1, &format!("bay mcp uninstall: {}: {error}", item.as_str()))
+                            .status;
+                    }
+                }
+            }
+            0
+        }
+        McpCommand::Status { json } => {
+            let status = mcp::status_mcp(None);
+            if json {
+                say(&serde_json::to_string_pretty(&status).unwrap_or_else(|_| "{}".into()));
+            } else if let Some(rows) = status.get("agents").and_then(serde_json::Value::as_array) {
+                for row in rows {
+                    let state = if row["installed"] == serde_json::json!(true) {
+                        "installed"
+                    } else {
+                        "not-installed"
+                    };
+                    say(&format!(
+                        "{:12} {:14} {}",
+                        row["agent"].as_str().unwrap_or(""),
+                        state,
+                        row["path"].as_str().unwrap_or("")
+                    ));
+                }
+            }
             0
         }
     }
@@ -615,7 +832,15 @@ fn format_clap_error(error: &clap::Error, args: &[String]) -> String {
     let top = args.first().map(String::as_str).filter(|arg| {
         matches!(
             *arg,
-            "exec" | "skills" | "scripts" | "mcp" | "on" | "plugins" | "feedback"
+            "exec"
+                | "skills"
+                | "scripts"
+                | "mcp"
+                | "on"
+                | "plugins"
+                | "feedback"
+                | "call"
+                | "methods"
         )
     });
     let command = match top {
@@ -795,5 +1020,27 @@ mod tests {
                 "unexpected error for {args:?}: {formatted}"
             );
         }
+    }
+
+    #[test]
+    fn every_example_command_in_skill_docs_parses_through_real_cli() {
+        let docs = [
+            ("SKILL.md", skills::SKILL_MD),
+            ("references/browse.md", skills::BROWSE_MD),
+            ("references/control.md", skills::CONTROL_MD),
+        ];
+        let mut checked = 0usize;
+        for (doc_name, text) in docs {
+            for argv in skills::extract_shell_bay_commands(text) {
+                Cli::try_parse_from(&argv).unwrap_or_else(|err| {
+                    panic!("example command in {doc_name} failed CLI parse: {argv:?}\n{err}")
+                });
+                checked += 1;
+            }
+        }
+        assert!(
+            checked >= 40,
+            "expected >=40 verified CLI examples in skill docs, got {checked}"
+        );
     }
 }

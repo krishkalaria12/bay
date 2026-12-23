@@ -23,6 +23,7 @@ const SHARED: &[&str] = &["crates/ui/bay-widgets/src/ui/"];
 
 /// Drawings, whose numbers are the picture, and colors that aren't the design's to choose.
 const ARTWORK: &[&str] = &[
+    "crates/ui/bay-app/src/cli/marks.rs",
     "crates/ui/bay-library/src/artwork.rs",
     "crates/ui/bay-live-ui/src/artwork.rs",
     "crates/ui/bay-new-tab/src/postcard.rs",

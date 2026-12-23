@@ -4,13 +4,13 @@ use std::{collections::HashSet, fmt};
 
 use flatbuffers::ForwardsUOffset;
 
+use crate::blocker::RegexManagerProvider;
 use crate::filters::fb_network::FlatNetworkFilter;
 use crate::filters::filter_data_context::FilterDataContext;
 use crate::filters::flatbuffer_generated::fb;
-use crate::filters::network::{NetworkFilterMask, NetworkMatchable};
+use crate::filters::network::NetworkFilterMask;
 use crate::flatbuffers::containers::flat_multimap::FlatMultiMapView;
 use crate::flatbuffers::unsafe_tools::fb_vector_to_slice;
-use crate::regex_manager::RegexManager;
 use crate::request::Request;
 use crate::sourcemap::FilterRuleDebugInfo;
 use crate::utils::{Hash, ShortHash, to_short_hash};
@@ -58,7 +58,7 @@ impl NetworkFilterList<'_> {
         )
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.list.filter_map_index().is_empty() && self.list.opt_domains_map_index().is_empty()
     }
 
@@ -71,7 +71,7 @@ impl NetworkFilterList<'_> {
         &self,
         request: &Request,
         active_tags: &HashSet<String>,
-        regex_manager: &mut RegexManager,
+        regex_manager: &mut impl RegexManagerProvider,
     ) -> Option<CheckResult> {
         if self.is_empty() {
             return None;
@@ -118,7 +118,7 @@ impl NetworkFilterList<'_> {
         &self,
         request: &Request,
         active_tags: &HashSet<String>,
-        regex_manager: &mut RegexManager,
+        regex_manager: &mut impl RegexManagerProvider,
     ) -> Vec<CheckResult> {
         let mut filters: Vec<CheckResult> = vec![];
 
@@ -161,7 +161,7 @@ impl NetworkFilterList<'_> {
         tokens: I,
         request: &Request,
         active_tags: &HashSet<String>,
-        regex_manager: &mut RegexManager,
+        regex_manager: &mut impl RegexManagerProvider,
         mut on_match: impl FnMut(CheckResult) -> bool,
     ) -> bool
     where
@@ -173,7 +173,7 @@ impl NetworkFilterList<'_> {
                     let filter = FlatNetworkFilter::new(&fb_filter, self.filter_data_context);
 
                     // if matched, also needs to be tagged with an active tag (or not tagged at all)
-                    if filter.matches(request, regex_manager)
+                    if filter.matches_lazy(request, regex_manager)
                         && filter.tag().is_none_or(|t| active_tags.contains(t))
                         && on_match(CheckResult {
                             filter_mask: filter.mask,

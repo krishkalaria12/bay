@@ -97,7 +97,7 @@ impl Browser {
                     .filter(|f| {
                         tab.folder_id.as_deref() == Some(&f.id) && tab.space_id == f.space_id
                     })
-                    .and_then(|f| self.folder_root_id(&f.id));
+                    .and_then(|f| self.folder_root_ref(&f.id));
                 let entry =
                     root.map_or_else(|| self.split_entry(id, &splits), |root| format!("f:{root}"));
                 if seen.insert(entry.clone()) {
@@ -198,19 +198,53 @@ impl Browser {
             return Vec::new();
         };
         let children = self.child_folder_ids(Some(folder_id), Some(&folder.space_id));
-        let mut child_for_tab = HashMap::new();
-        for child in &children {
-            for id in self.folder_tab_ids(child, true) {
-                child_for_tab.insert(id, child.clone());
-            }
-        }
         let splits = self.split_index();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for id in self.folder_tab_ids(folder_id, true) {
-            let entry = child_for_tab
-                .get(&id)
-                .map_or_else(|| self.split_entry(&id, &splits), |c| format!("f:{c}"));
+        // Single pass over the space's tab list: walk up each pinned row's ancestor chain
+        // (max depth 5, stack-allocated cycle guard) to check membership and find any immediate
+        // child folder under `folder_id` without scanning the list once per child folder.
+        for id in self.list_ids(&self.space_list_key(&folder.space_id)) {
+            let Some(t) = self
+                .tabs
+                .get(id)
+                .filter(|t| t.is_row() && t.space_id == folder.space_id)
+            else {
+                continue;
+            };
+            let Some(own) = &t.folder_id else {
+                continue;
+            };
+            let mut immediate_child: Option<&str> = None;
+            let mut belongs = false;
+            let mut seen_ancestors: [&str; 10] = [""; 10];
+            let mut seen_len = 0usize;
+            let mut at = self.pinned_folders.get(own);
+            while let Some(x) = at {
+                if seen_ancestors[..seen_len].contains(&x.id.as_str()) {
+                    break;
+                }
+                if x.id == folder_id {
+                    belongs = true;
+                    break;
+                }
+                immediate_child = Some(x.id.as_str());
+                if seen_len < seen_ancestors.len() {
+                    seen_ancestors[seen_len] = x.id.as_str();
+                    seen_len += 1;
+                } else {
+                    break;
+                }
+                at = x
+                    .parent_id
+                    .as_ref()
+                    .and_then(|p| self.pinned_folders.get(p));
+            }
+            if !belongs {
+                continue;
+            }
+            let entry =
+                immediate_child.map_or_else(|| self.split_entry(id, &splits), |c| format!("f:{c}"));
             if seen.insert(entry.clone()) {
                 out.push(entry);
             }

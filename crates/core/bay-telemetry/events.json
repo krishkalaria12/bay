@@ -107,7 +107,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold or close tabs there, and resize split panes with the keyboard or even them out.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold or close tabs there, and resize split panes with the keyboard or even them out.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -168,6 +168,7 @@
         "clear_animations": "number",
         "media_toggled": "number",
         "bookmarks_added": "number",
+        "bookmark_cache_saves_queued": "number",
         "bookmarks_bar_toggled": "number",
         "bookmarks_bar_opened": "number",
         "groups_created": "number",
@@ -575,7 +576,116 @@
       "fields": {
         "duration_ms": "number",
         "success": "boolean",
-        "command": ["exec", "plugins", "skills", "scripts", "mcp", "on", "feedback"]
+        "command": [
+          "exec",
+          "plugins",
+          "skills",
+          "scripts",
+          "mcp",
+          "on",
+          "feedback",
+          "call",
+          "methods",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "apply",
+          "commands",
+          "run",
+          "history",
+          "bookmarks",
+          "downloads",
+          "config",
+          "theme",
+          "browse",
+          "repl",
+          "notes",
+          "events",
+          "hooks",
+          "computer"
+        ]
+      }
+    },
+    "browse_perf": {
+      "group": "Speed",
+      "line": "Browse total and IPC latency, cold-start flag, snapshot length and diff flag, batch coalesced count and parallel flag, fast-read tier, stale-ref heal count and error category, without page addresses, page contents or user text.",
+      "fields": {
+        "total_ms": "number",
+        "ipc_ms": "number",
+        "daemon_cold_start": "boolean",
+        "snapshot_chars": "number",
+        "snapshot_diff": "boolean",
+        "batch_lines_held": "number",
+        "batch_parallel": "boolean",
+        "read_method": ["accept_markdown", "md_sibling", "dom_readability", "dom_scroll", "embedded_data", "other"],
+        "stale_ref_healed": "number",
+        "error_code": ["none", "not_found", "covered_by", "outside_viewport", "disabled", "stale_ref", "outcome_unknown", "timeout", "other"]
+      }
+    },
+    "computer_action": {
+      "group": "Usage",
+      "line": "Native desktop computer-use route, tool category, duration and success, without window titles, screen contents or typed text.",
+      "fields": {
+        "computer_route": ["macos-helper", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
+        "tool": [
+          "list_apps",
+          "list_windows",
+          "accessibility_tree",
+          "screenshot",
+          "focus_app",
+          "open_app",
+          "click",
+          "type_text",
+          "press_key",
+          "scroll",
+          "other"
+        ],
+        "duration_ms": "number",
+        "success": "boolean"
+      }
+    },
+    "control_request": {
+      "group": "Speed",
+      "line": "Native control socket request area, duration, mutation flag, caller category and outcome, without arguments, page addresses or program names.",
+      "fields": {
+        "area": [
+          "control",
+          "plugins",
+          "events",
+          "workspace",
+          "tabs",
+          "groups",
+          "spaces",
+          "windows",
+          "splits",
+          "commands",
+          "bookmarks",
+          "history",
+          "downloads",
+          "settings",
+          "sites",
+          "shields",
+          "extensions",
+          "media",
+          "boosts",
+          "easels",
+          "live",
+          "sync",
+          "other"
+        ],
+        "mutates": "boolean",
+        "ipc_ms": "number",
+        "caller_kind": ["agent", "app", "cli", "unknown"],
+        "outcome": ["ok", "refused", "unauthorized", "bad_request", "unknown_method", "error"]
+      }
+    },
+    "control_pill": {
+      "group": "Usage",
+      "line": "Whether you stopped terminal control or hid its pill, and the kind of program that was in control, without program names.",
+      "fields": {
+        "action": ["stop", "dismiss"],
+        "caller_kind": ["agent", "app", "cli", "unknown"]
       }
     },
     "site_page_view": {

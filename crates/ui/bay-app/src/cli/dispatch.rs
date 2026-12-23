@@ -1,0 +1,1933 @@
+//! Full 18-area live dispatcher for `BayControl.sock` inside `bay-app`.
+//!
+//! Routes synchronous `bay_state::Browser` mutations through `bay_runtime::control::{ops, apply}`
+//! via `update_store(&shell, cx, ...)`, executes host post-effects cleanly on GPUI's main thread,
+//! gates destructive actions (`spaces.delete`, `extensions.uninstall`) through in-app
+//! confirmations, and dispatches async engine/subsystem operations (`history.search` via
+//! `nn_history_query`, `sites.*`, `shields.*`, `extensions.*`, `downloads.*`, `media.*`,
+//! `boosts.*`, `easels.*`, `live.*`, `sync.*`, `passwords.summary`, `autofill.summary`).
+
+use std::collections::HashMap;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use bay_runtime::control::{
+    CallerKind, ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot,
+    check_command, dispatch_store_method, execute_apply, is_public_tab, is_public_window,
+    list_commands_json, reply_ok, resolve_public_space, resolve_public_window,
+};
+use bay_runtime::library::doc::easel_url;
+use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_state::model::Download;
+use gpui::{App, Entity};
+use serde_json::{Map, Value, json};
+
+use super::socket::{record_telemetry, send_error};
+use super::{control_on, state};
+use crate::app::{Shell, update_store};
+
+pub(super) struct DispatchContext {
+    pub id: Value,
+    pub method: String,
+    pub params: Value,
+    pub reply: ControlReply,
+    pub area: &'static str,
+    pub mutates: bool,
+    pub started: Instant,
+    pub caller_kind: CallerKind,
+}
+
+impl DispatchContext {
+    fn ok(&self, value: Value) {
+        record_telemetry(
+            self.area,
+            self.mutates,
+            self.started.elapsed().as_millis(),
+            self.caller_kind,
+            "ok",
+        );
+        let _ = self.reply.try_send(reply_ok(self.id.clone(), value));
+    }
+
+    fn err(&self, error: ControlError) {
+        send_error(
+            self.id.clone(),
+            error,
+            &self.reply,
+            self.area,
+            self.mutates,
+            self.started,
+            self.caller_kind,
+        );
+    }
+}
+
+/// Dispatches any Phase 1 method (everything except Phase 0 `hello`/`ping`/`methods`/`caller`/
+/// `control.devtoolsEndpoint`/`plugins.*`).
+pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
+    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
+        ctx.err(ControlError::control_off());
+        return;
+    };
+
+    // 1. Atomic `apply` layout engine.
+    if ctx.method == "apply" {
+        let facts = collect_runtime_facts(&shell, cx);
+        let outcome = shell.update(cx, |shell, cx| {
+            let res = execute_apply(&mut shell.store, &ctx.params, &facts);
+            if res.is_ok()
+                && !ctx
+                    .params
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            {
+                shell.changed(cx);
+            }
+            res
+        });
+        match outcome {
+            Ok(out) => {
+                super::events::on_store_changed(&shell, cx);
+                apply_post_effects(&shell, &out.effects, cx);
+                ctx.ok(out.value);
+            }
+            Err(err) => ctx.err(err),
+        }
+        return;
+    }
+
+    // 2. Destructive confirmation-gated actions.
+    if ctx.method == "spaces.delete" {
+        dispatch_space_delete(ctx, shell, cx);
+        return;
+    }
+    if ctx.method == "extensions.uninstall" {
+        dispatch_extension_uninstall(ctx, shell, cx);
+        return;
+    }
+
+    // 3. Safe app commands (`commands.list`, `commands.run`).
+    if ctx.method == "commands.list" {
+        let payload = list_commands_json(crate::commands::runs);
+        ctx.ok(payload);
+        return;
+    }
+    if ctx.method == "commands.run" {
+        dispatch_command_run(ctx, &shell, cx);
+        return;
+    }
+
+    // 4. Live engine history query (`history.search`).
+    if ctx.method == "history.search" {
+        dispatch_history_search(ctx, shell, cx);
+        return;
+    }
+
+    // 5. Downloads host actions (`pause`, `resume`, `cancel`, `reveal`).
+    if matches!(
+        ctx.method.as_str(),
+        "downloads.pause" | "downloads.resume" | "downloads.cancel" | "downloads.reveal"
+    ) {
+        dispatch_download_action(ctx, &shell, cx);
+        return;
+    }
+
+    // 6. Site settings, zoom, clear data, passwords/autofill metadata summaries.
+    if ctx.method.starts_with("sites.")
+        || matches!(
+            ctx.method.as_str(),
+            "passwords.summary" | "autofill.summary"
+        )
+    {
+        dispatch_sites(ctx, shell, cx);
+        return;
+    }
+
+    // 7. Content blocker / Shields.
+    if ctx.method.starts_with("shields.") {
+        dispatch_shields(ctx, cx);
+        return;
+    }
+
+    // 8. Extensions (`list`, `setEnabled`, `configure`, `reload`, `executeAction`).
+    if ctx.method.starts_with("extensions.") {
+        dispatch_extensions(ctx, shell, cx);
+        return;
+    }
+
+    // 9. Media, PiP & Cast.
+    if ctx.method.starts_with("media.") {
+        dispatch_media(ctx, &shell, cx);
+        return;
+    }
+
+    // 10. Boosts & Easels / Library.
+    if ctx.method.starts_with("boosts.") {
+        dispatch_boosts(ctx, cx);
+        return;
+    }
+    if ctx.method.starts_with("easels.") {
+        dispatch_easels(ctx, &shell, cx);
+        return;
+    }
+
+    // 11. Live Folders.
+    if ctx.method.starts_with("live.") {
+        dispatch_live(ctx, &shell, cx);
+        return;
+    }
+
+    // 12. Sync status & manual trigger (read-only status + trigger; never toggles sync or exposes keys).
+    if ctx.method.starts_with("sync.") {
+        dispatch_sync(ctx);
+        return;
+    }
+
+    // 13. Pure synchronous `bay_state::Browser` reads and mutations.
+    let want_usage = ctx
+        .params
+        .get("usage")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && matches!(ctx.method.as_str(), "workspace.get" | "tabs.list");
+    // Only list operations serialize existing tabs other than the requested one.
+    let facts = match ctx.method.as_str() {
+        "workspace.get" | "tabs.list" => collect_runtime_facts(&shell, cx),
+        method if method.starts_with("tabs.") => {
+            let sh = shell.read(cx);
+            str_opt(&ctx.params, "tabId")
+                .filter(|id| {
+                    sh.store
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|tab| is_public_tab(&sh.store, tab))
+                })
+                .map(|id| HashMap::from([(id.to_owned(), tab_facts(sh, id))]))
+                .unwrap_or_default()
+        }
+        _ => HashMap::new(),
+    };
+    let mutates = ctx.mutates;
+    let res = shell.update(cx, |shell, cx| {
+        let out = dispatch_store_method(&mut shell.store, &ctx.method, &ctx.params, &facts);
+        if mutates && matches!(out, Ok(Some(_))) {
+            shell.changed(cx);
+        }
+        out
+    });
+    match res {
+        Ok(Some(mut outcome)) => {
+            if mutates {
+                // Before the page work the change brings, which subscribers needn't wait for.
+                super::events::on_store_changed(&shell, cx);
+            }
+            if want_usage
+                && let Some(usage) = collect_usage_snapshot()
+                && let Some(obj) = outcome.value.as_object_mut()
+            {
+                obj.insert("usage".into(), usage.to_json());
+            }
+            apply_post_effects(&shell, &outcome.effects, cx);
+            ctx.ok(outcome.value);
+        }
+        Ok(None) => ctx.err(ControlError::unknown_method(&ctx.method)),
+        Err(err) => ctx.err(err),
+    }
+}
+
+fn collect_runtime_facts(shell: &Entity<Shell>, cx: &App) -> HashMap<String, TabRuntimeFacts> {
+    let sh = shell.read(cx);
+    let mut out = HashMap::with_capacity(sh.store.tabs.len());
+    for (id, tab) in &sh.store.tabs {
+        if !is_public_tab(&sh.store, tab) {
+            continue;
+        }
+        out.insert(id.clone(), tab_facts(sh, id));
+    }
+    out
+}
+
+fn tab_facts(sh: &Shell, id: &str) -> TabRuntimeFacts {
+    let pf = sh.page_facts(id);
+    TabRuntimeFacts {
+        chrome_tab: pf.chrome_tab,
+        browser_id: pf.browser_id,
+        asleep: sh.is_asleep(id),
+        crashed: pf.crashed,
+        unresponsive: pf.unresponsive,
+        fullscreen: pf.fullscreen,
+        blocked_count: pf.blocked_count,
+        target_id: None,
+        page_generation: None,
+        renderer_pid: None,
+    }
+}
+
+fn collect_usage_snapshot() -> Option<UsageSnapshot> {
+    let raw = bay_platform::diagnostics::memory();
+    let obj = raw.as_object()?;
+    Some(UsageSnapshot {
+        browser_mb: obj
+            .get("memory_browser_mb")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        renderer_mb: obj
+            .get("memory_renderer_mb")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        gpu_mb: obj
+            .get("memory_gpu_mb")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        total_mb: obj
+            .get("memory_total_mb")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        renderers: obj
+            .get("memory_renderers")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32,
+        cpu_pct: obj
+            .get("memory_cpu_pct")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+    })
+}
+
+fn apply_post_effects(shell: &Entity<Shell>, effects: &[ControlPostEffect], cx: &mut App) {
+    for effect in effects {
+        match effect {
+            ControlPostEffect::SetWindowFrame { window_id, frame } => {
+                if let Some(chrome) = shell.read(cx).chrome(window_id) {
+                    chrome.place(Some(*frame), None);
+                }
+            }
+            ControlPostEffect::FocusWindow { window_id } => {
+                if let Some(handle) = shell.read(cx).window_handle(window_id) {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+            }
+            ControlPostEffect::TabCommand { tab_id, command } => {
+                shell.read(cx).tab_command(tab_id, command);
+            }
+            ControlPostEffect::GoHistory { tab_id, back } => {
+                shell.update(cx, |sh, cx| {
+                    if sh.go(tab_id, *back) {
+                        sh.changed(cx);
+                    }
+                });
+            }
+            ControlPostEffect::SleepTab { tab_id } => {
+                shell.update(cx, |sh, cx| {
+                    sh.put_to_sleep(tab_id);
+                    sh.changed(cx);
+                });
+            }
+            ControlPostEffect::WakeTab { tab_id } => {
+                shell.update(cx, |sh, _| sh.wake_page(tab_id));
+            }
+            ControlPostEffect::SetTabZoom { tab_id, zoom } => {
+                if let Some(live) = shell.read(cx).live(tab_id) {
+                    live.page().set_zoom(*zoom);
+                }
+            }
+        }
+    }
+}
+
+fn dispatch_command_run(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
+    let Some(cmd) = str_opt(&ctx.params, "command") else {
+        ctx.err(ControlError::bad_request(
+            "Parameter 'command' is required.",
+        ));
+        return;
+    };
+    let spec = match check_command(cmd) {
+        Ok(s) => s,
+        Err(err) => {
+            ctx.err(err);
+            return;
+        }
+    };
+    if !crate::commands::runs(spec.name) {
+        ctx.err(ControlError::refused(format!(
+            "Command '{}' is not available on this platform.",
+            spec.name
+        )));
+        return;
+    }
+    let arg = str_opt(&ctx.params, "arg");
+    if arg.is_some() && !spec.accepts_arg {
+        ctx.err(ControlError::bad_request(format!(
+            "Command '{}' does not accept an argument.",
+            spec.name
+        )));
+        return;
+    }
+
+    let req_window = str_opt(&ctx.params, "windowId");
+    let req_tab = str_opt(&ctx.params, "tabId");
+    let resolved_window = {
+        let store = &shell.read(cx).store;
+        if let Some(tid) = req_tab {
+            let Some(tab) = store.tabs.get(tid).filter(|t| is_public_tab(store, t)) else {
+                ctx.err(ControlError::bad_request(format!(
+                    "No non-private tab '{tid}' exists."
+                )));
+                return;
+            };
+            let target_win = req_window.or_else(|| {
+                (!tab.window_id.is_empty() && is_public_window(store, &tab.window_id))
+                    .then_some(tab.window_id.as_str())
+            });
+            resolve_public_window(store, target_win)
+        } else {
+            resolve_public_window(store, req_window)
+        }
+    };
+    let window_id = match resolved_window {
+        Ok(w) => w,
+        Err(err) => {
+            ctx.err(err);
+            return;
+        }
+    };
+
+    let full_id = match arg {
+        Some(a) => format!("{}|{a}", spec.name),
+        None => spec.name.to_owned(),
+    };
+    let tab_to_activate = req_tab.map(str::to_owned);
+    shell.update(cx, |sh, cx| {
+        if let Some(tid) = tab_to_activate.as_deref() {
+            sh.store.activate(tid, Some(&window_id));
+            sh.changed(cx);
+        }
+        crate::commands::run_for_window(sh, &window_id, &full_id, cx);
+    });
+    ctx.ok(json!({
+        "ok": true,
+        "command": spec.name,
+        "windowId": window_id,
+    }));
+}
+
+fn dispatch_space_delete(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    let Some(sid) = str_opt(&ctx.params, "spaceId") else {
+        ctx.err(ControlError::bad_request(
+            "Parameter 'spaceId' is required.",
+        ));
+        return;
+    };
+    let (space_id, space_name, is_last) = {
+        let store = &shell.read(cx).store;
+        match resolve_public_space(store, Some(sid)) {
+            Ok(id) => {
+                let name = store
+                    .spaces
+                    .get(&id)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                let only_one = store.space_order.len() <= 1;
+                (id, name, only_one)
+            }
+            Err(err) => {
+                ctx.err(err);
+                return;
+            }
+        }
+    };
+    if is_last {
+        ctx.err(ControlError::refused(
+            "Cannot delete the last remaining space.",
+        ));
+        return;
+    }
+
+    let mut options = ConfirmOptions::new(
+        &format!("Delete space \"{space_name}\"?"),
+        "A CLI client asked to delete this space and all of its tabs. This cannot be undone.",
+        "Delete Space",
+    );
+    options.cancel_title = Some("Cancel".to_owned());
+    options.destructive = true;
+    crate::prompts::confirm(options, cx, move |confirmed, _, cx| {
+        if !control_on(&shell, cx) {
+            ctx.err(ControlError::control_off());
+            return;
+        }
+        if !confirmed {
+            ctx.ok(json!({ "deleted": false, "spaceId": space_id }));
+            return;
+        }
+        update_store(&shell, cx, |b| b.delete_space(&space_id));
+        ctx.ok(json!({ "deleted": true, "spaceId": space_id }));
+    });
+}
+
+fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    let query = str_opt(&ctx.params, "query")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let days = ctx
+        .params
+        .get("days")
+        .and_then(Value::as_f64)
+        .filter(|d| d.is_finite() && *d >= 0.0);
+    let limit = ctx
+        .params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1, 5000))
+        .unwrap_or(100);
+    let domains = ctx
+        .params
+        .get("domains")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let req_space = str_opt(&ctx.params, "spaceId");
+
+    // Collect distinct non-private engine profiles to query.
+    let profiles: Vec<(String, String)> = {
+        let store = &shell.read(cx).store;
+        if let Some(sid) = req_space {
+            match resolve_public_space(store, Some(sid)) {
+                Ok(id) => {
+                    let name = store
+                        .spaces
+                        .get(&id)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| id.clone());
+                    vec![(store.engine_profile(&id), name)]
+                }
+                Err(err) => {
+                    ctx.err(err);
+                    return;
+                }
+            }
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for sid in &store.space_order {
+                let prof = store.engine_profile(sid);
+                if seen.insert(prof.clone()) {
+                    let name = store
+                        .spaces
+                        .get(sid)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| sid.clone());
+                    out.push((prof, name));
+                }
+            }
+            out
+        }
+    };
+
+    if profiles.is_empty() {
+        ctx.ok(json!({ "entries": [], "domains": domains }));
+        return;
+    }
+
+    let cutoff_ms = days.map(|d| now_ms() - d * 86_400_000.0);
+    let max_urls = if query.is_some() || domains {
+        (limit * 8).clamp(500, 10_000)
+    } else {
+        limit.clamp(200, 5_000)
+    };
+    let mut args = json!({ "maxUrls": max_urls, "maxVisits": 10 });
+    if let Some(cutoff) = cutoff_ms {
+        args["sinceMs"] = json!(cutoff);
+    }
+
+    let (tx, rx) = futures::channel::mpsc::unbounded::<(String, Value)>();
+    let total = profiles.len();
+    for (profile, space_name) in profiles {
+        let tx = tx.clone();
+        shell
+            .read(cx)
+            .engine
+            .call("nn_history_query", &profile, args.clone(), move |answer| {
+                let _ = tx.unbounded_send((space_name, answer));
+            });
+    }
+    drop(tx);
+
+    cx.spawn(async move |cx| {
+        use futures::StreamExt;
+        let mut rx = rx;
+        let mut raw_rows: Vec<(String, String, f64, usize, String)> = Vec::new();
+        let mut received = 0usize;
+        while received < total {
+            let Some((space_name, answer)) = rx.next().await else {
+                break;
+            };
+            received += 1;
+            if let Some(entries) = answer.get("entries").and_then(Value::as_array) {
+                for entry in entries {
+                    let Some(url) = entry.get("u").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let title = entry.get("t").and_then(Value::as_str).unwrap_or("");
+                    let visits = entry.get("v").and_then(Value::as_array);
+                    let last_visit = visits
+                        .and_then(|v| v.iter().filter_map(Value::as_f64).reduce(f64::max))
+                        .unwrap_or(0.0);
+                    let visit_count = visits.map_or(1, Vec::len);
+                    if let Some(cutoff) = cutoff_ms
+                        && last_visit < cutoff
+                    {
+                        continue;
+                    }
+                    if let Some(ref q) = query
+                        && !url.to_ascii_lowercase().contains(q)
+                        && !title.to_ascii_lowercase().contains(q)
+                    {
+                        continue;
+                    }
+                    raw_rows.push((
+                        url.to_owned(),
+                        title.to_owned(),
+                        last_visit,
+                        visit_count,
+                        space_name.clone(),
+                    ));
+                }
+            }
+        }
+
+        let still_on = cx.update(|cx| control_on(&shell, cx));
+        if !still_on {
+            ctx.err(ControlError::control_off());
+            return;
+        }
+
+        // Deduplicate by URL keeping newest timestamp & summing visits across profiles.
+        let mut by_url: HashMap<String, (String, f64, usize, String)> = HashMap::new();
+        for (url, title, ts, visits, space) in raw_rows {
+            by_url
+                .entry(url)
+                .and_modify(|e| {
+                    e.2 += visits;
+                    if ts > e.1 {
+                        e.1 = ts;
+                        if !title.is_empty() {
+                            e.0 = title.clone();
+                        }
+                        e.3 = space.clone();
+                    }
+                })
+                .or_insert((title, ts, visits, space));
+        }
+
+        if domains {
+            let mut by_domain: HashMap<String, (usize, usize, f64)> = HashMap::new();
+            for (url, (_, ts, visits, _)) in by_url {
+                let host = url::Url::parse(&url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default();
+                if host.is_empty() {
+                    continue;
+                }
+                by_domain
+                    .entry(host)
+                    .and_modify(|e| {
+                        e.0 += visits;
+                        e.1 += 1;
+                        if ts > e.2 {
+                            e.2 = ts;
+                        }
+                    })
+                    .or_insert((visits, 1, ts));
+            }
+            let mut list: Vec<(String, usize, usize, f64)> = by_domain
+                .into_iter()
+                .map(|(d, (v, u, ts))| (d, v, u, ts))
+                .collect();
+            list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.3.total_cmp(&a.3)));
+            list.truncate(limit);
+            let entries: Vec<Value> = list
+                .into_iter()
+                .map(|(domain, visits, urls, last_visit)| {
+                    json!({
+                        "domain": domain,
+                        "visits": visits,
+                        "urls": urls,
+                        "lastVisit": last_visit,
+                    })
+                })
+                .collect();
+            ctx.ok(json!({ "entries": entries, "domains": true }));
+        } else {
+            let mut list: Vec<(String, String, f64, usize, String)> = by_url
+                .into_iter()
+                .map(|(url, (title, ts, visits, space))| (url, title, ts, visits, space))
+                .collect();
+            list.sort_by(|a, b| b.2.total_cmp(&a.2));
+            list.truncate(limit);
+            let entries: Vec<Value> = list
+                .into_iter()
+                .map(|(url, title, last_visit, visits, space)| {
+                    json!({
+                        "url": url,
+                        "title": title,
+                        "lastVisit": last_visit,
+                        "visits": visits,
+                        "space": space,
+                    })
+                })
+                .collect();
+            ctx.ok(json!({ "entries": entries, "domains": false }));
+        }
+    })
+    .detach();
+}
+
+fn dispatch_download_action(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
+    let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+        ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+        return;
+    };
+    let found = {
+        let sh = shell.read(cx);
+        sh.store
+            .downloads
+            .iter()
+            .find(|d| {
+                d.id == id
+                    && d.profile
+                        .as_deref()
+                        .is_none_or(|p| !p.starts_with("incognito"))
+            })
+            .cloned()
+    };
+    let Some(dl) = found else {
+        ctx.err(ControlError::bad_request(format!(
+            "No non-private download '{id}' exists."
+        )));
+        return;
+    };
+    match ctx.method.as_str() {
+        "downloads.pause" => download_command(ctx, shell, &dl, "pause", cx),
+        "downloads.resume" => download_command(ctx, shell, &dl, "resume", cx),
+        "downloads.cancel" => download_command(ctx, shell, &dl, "cancel", cx),
+        "downloads.reveal" => {
+            if dl.path.is_empty() {
+                ctx.err(ControlError::failed("Download has no saved file path."));
+                return;
+            }
+            cx.reveal_path(std::path::Path::new(&dl.path));
+            ctx.ok(json!({ "revealed": true, "id": id }));
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+/// Answers once the engine has paused, resumed or canceled the download.
+fn download_command(
+    ctx: DispatchContext,
+    shell: &Entity<Shell>,
+    dl: &Download,
+    command: &str,
+    cx: &mut App,
+) {
+    let host = crate::pages_host::host(shell);
+    let id = dl.id.clone();
+    let done = Box::new(
+        move |result: Result<(), String>, _: &mut App| match result {
+            Ok(()) => ctx.ok(json!({ "ok": true, "id": id })),
+            Err(message) => ctx.err(ControlError::failed(message)),
+        },
+    );
+    bay_pages::downloads::actions::command(&host, dl, command, cx, done);
+}
+
+fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    let profile = match resolve_profile(&shell, &ctx.params, cx) {
+        Ok(p) => p,
+        Err(err) => {
+            ctx.err(err);
+            return;
+        }
+    };
+
+    match ctx.method.as_str() {
+        "sites.origins" => {
+            engine_call_reply(
+                ctx,
+                shell,
+                "nn_site_settings_origins",
+                &profile,
+                json!({}),
+                cx,
+            );
+        }
+        "sites.get" => {
+            let Some(origin) = str_opt(&ctx.params, "origin") else {
+                ctx.err(ControlError::bad_request("Parameter 'origin' is required."));
+                return;
+            };
+            let origin_owned = origin.to_owned();
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_site_settings_get",
+                &profile,
+                json!({ "origin": origin_owned }),
+                move |answer| {
+                    let _ = tx.send(answer);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let answer = rx.await.unwrap_or(Value::Null);
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                let settings = answer.get("settings").cloned().unwrap_or_else(|| json!({}));
+                ctx.ok(json!({ "origin": origin_owned, "settings": settings }));
+            })
+            .detach();
+        }
+        "sites.set" => {
+            let (Some(origin), Some(kind), Some(val)) = (
+                str_opt(&ctx.params, "origin"),
+                str_opt(&ctx.params, "type"),
+                str_opt(&ctx.params, "value"),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "sites.set requires origin, type, and value.",
+                ));
+                return;
+            };
+            if !matches!(val, "default" | "allow" | "block" | "ask") {
+                ctx.err(ControlError::bad_request(
+                    "value must be 'default', 'allow', 'block', or 'ask'.",
+                ));
+                return;
+            }
+            let origin = origin.to_owned();
+            let kind = kind.to_owned();
+            let val = val.to_owned();
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_site_settings_set",
+                &profile,
+                json!({ "origin": origin, "type": kind, "value": val }),
+                move |answer| {
+                    let _ = tx.send(answer);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "origin": origin, "type": kind, "value": val }));
+            })
+            .detach();
+        }
+        "sites.reset" => {
+            let Some(origin) = str_opt(&ctx.params, "origin").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'origin' is required."));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_site_settings_reset",
+                &profile,
+                json!({ "origin": origin }),
+                move |answer| {
+                    let _ = tx.send(answer);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "origin": origin }));
+            })
+            .detach();
+        }
+        "sites.zoomList" => {
+            engine_call_reply(ctx, shell, "nn_zoom_list", &profile, json!({}), cx);
+        }
+        "sites.setZoom" => {
+            let Some(host) = str_opt(&ctx.params, "host").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'host' is required."));
+                return;
+            };
+            let Some(level) = ctx
+                .params
+                .get("level")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'level' must be a number.",
+                ));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_zoom_set",
+                &profile,
+                json!({ "host": host, "level": level }),
+                move |answer| {
+                    let _ = tx.send(answer);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "host": host, "level": level }));
+            })
+            .detach();
+        }
+        "sites.clearData" => {
+            let Some(origin) = str_opt(&ctx.params, "origin").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'origin' is required."));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_site_data_clear",
+                &profile,
+                json!({ "origin": origin }),
+                move |answer| {
+                    let _ = tx.send(answer);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let answer = rx.await.unwrap_or_else(|_| json!({}));
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "cleared": true, "origin": origin, "result": answer }));
+            })
+            .detach();
+        }
+        "sites.clearBrowsingData" => {
+            let Some(arr) = ctx.params.get("types").and_then(Value::as_array) else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'types' must be an array of data type names.",
+                ));
+                return;
+            };
+            let types: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            if types.is_empty() {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'types' must not be empty.",
+                ));
+                return;
+            }
+            let since = ctx.params.get("sinceMs").and_then(Value::as_f64);
+            let refs: Vec<&str> = types.iter().map(String::as_str).collect();
+            let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+            bay_platform::privacy::clear_browsing_data(&profile, &refs, since, move |ok| {
+                let _ = tx.send(ok);
+            });
+            cx.spawn(async move |cx| {
+                let ok = rx.await.unwrap_or(false);
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                if ok {
+                    ctx.ok(json!({ "cleared": true, "types": types }));
+                } else {
+                    ctx.err(ControlError::failed("Bay couldn’t clear browsing data."));
+                }
+            })
+            .detach();
+        }
+        "passwords.summary" => {
+            // Strictly metadata counts only — never expose usernames or passwords!
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell
+                .read(cx)
+                .engine
+                .call("nn_passwords_list", &profile, json!({}), move |answer| {
+                    let _ = tx.send(answer);
+                });
+            cx.spawn(async move |cx| {
+                let answer = rx.await.unwrap_or(Value::Null);
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                let count = answer
+                    .get("passwords")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let never = answer
+                    .get("neverSaved")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                ctx.ok(json!({ "count": count, "neverSavedCount": never }));
+            })
+            .detach();
+        }
+        "autofill.summary" => {
+            // Strictly metadata counts only — never expose card numbers or personal info!
+            let (tx_a, rx_a) = futures::channel::oneshot::channel::<Value>();
+            let (tx_c, rx_c) = futures::channel::oneshot::channel::<Value>();
+            {
+                let sh = shell.read(cx);
+                sh.engine
+                    .call("nn_autofill_addresses", &profile, json!({}), move |a| {
+                        let _ = tx_a.send(a);
+                    });
+                sh.engine
+                    .call("nn_autofill_cards", &profile, json!({}), move |c| {
+                        let _ = tx_c.send(c);
+                    });
+            }
+            cx.spawn(async move |cx| {
+                let addrs = rx_a.await.unwrap_or(Value::Null);
+                let cards = rx_c.await.unwrap_or(Value::Null);
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                let addr_count = addrs
+                    .get("addresses")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let card_count = cards
+                    .get("cards")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                ctx.ok(json!({ "addressCount": addr_count, "cardCount": card_count }));
+            })
+            .detach();
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_shields(ctx: DispatchContext, cx: &mut App) {
+    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
+        ctx.err(ControlError::control_off());
+        return;
+    };
+    let (cmd, args, echo): (&'static str, Value, Option<Value>) = match ctx.method.as_str() {
+        "shields.status" => ("state", json!({}), None),
+        "shields.setEnabled" => {
+            let Some(enabled) = ctx.params.get("enabled").and_then(Value::as_bool) else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'enabled' must be a boolean.",
+                ));
+                return;
+            };
+            (
+                "setEnabled",
+                json!({ "enabled": enabled }),
+                Some(json!({ "enabled": enabled })),
+            )
+        }
+        "shields.setList" => {
+            let (Some(id), Some(enabled)) = (
+                str_opt(&ctx.params, "id"),
+                ctx.params.get("enabled").and_then(Value::as_bool),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "shields.setList requires id and enabled.",
+                ));
+                return;
+            };
+            (
+                "setList",
+                json!({ "id": id, "enabled": enabled }),
+                Some(json!({ "id": id, "enabled": enabled })),
+            )
+        }
+        "shields.addList" => {
+            let (Some(url), Some(title)) =
+                (str_opt(&ctx.params, "url"), str_opt(&ctx.params, "title"))
+            else {
+                ctx.err(ControlError::bad_request(
+                    "shields.addList requires url and title.",
+                ));
+                return;
+            };
+            ("addList", json!({ "url": url, "title": title }), None)
+        }
+        "shields.removeList" => {
+            let Some(id) = str_opt(&ctx.params, "id") else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            (
+                "removeList",
+                json!({ "id": id }),
+                Some(json!({ "removed": true, "id": id })),
+            )
+        }
+        "shields.setAllowed" => {
+            let (Some(host), Some(allowed)) = (
+                str_opt(&ctx.params, "host"),
+                ctx.params.get("allowed").and_then(Value::as_bool),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "shields.setAllowed requires host and allowed.",
+                ));
+                return;
+            };
+            (
+                "setAllowed",
+                json!({ "host": host, "allowed": allowed }),
+                Some(json!({ "host": host, "allowed": allowed })),
+            )
+        }
+        "shields.userFilters" => ("userFilters", json!({}), None),
+        "shields.setUserFilters" => {
+            let Some(text) = ctx.params.get("text").and_then(Value::as_str) else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'text' must be a string.",
+                ));
+                return;
+            };
+            (
+                "setUserFilters",
+                json!({ "text": text }),
+                Some(json!({ "ok": true })),
+            )
+        }
+        _ => {
+            ctx.err(ControlError::unknown_method(&ctx.method));
+            return;
+        }
+    };
+
+    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    bay_platform::privacy::content_blocker(cmd, args, move |answer| {
+        let _ = tx.send(answer);
+    });
+    cx.spawn(async move |cx| {
+        let answer = rx.await.unwrap_or_else(|_| json!({ "error": "cancelled" }));
+        if !cx.update(|cx| control_on(&shell, cx)) {
+            ctx.err(ControlError::control_off());
+            return;
+        }
+        if let Some(error) = answer.get("error").and_then(Value::as_str) {
+            ctx.err(ControlError::failed(error));
+            return;
+        }
+        ctx.ok(echo.unwrap_or(answer));
+    })
+    .detach();
+}
+
+fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    if ctx.method == "extensions.executeAction" {
+        let Some(ext_id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+            ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+            return;
+        };
+        let window_id = {
+            let store = &shell.read(cx).store;
+            match resolve_public_window(store, str_opt(&ctx.params, "windowId")) {
+                Ok(w) => w,
+                Err(err) => {
+                    ctx.err(err);
+                    return;
+                }
+            }
+        };
+        shell.update(cx, |sh, cx| {
+            bay_extensions::command(
+                &mut sh.store,
+                &window_id,
+                "openExtension",
+                Some(&ext_id),
+                cx,
+            );
+            sh.changed(cx);
+        });
+        ctx.ok(json!({ "ok": true, "id": ext_id, "windowId": window_id }));
+        return;
+    }
+
+    let profile = match resolve_profile(&shell, &ctx.params, cx) {
+        Ok(p) => p,
+        Err(err) => {
+            ctx.err(err);
+            return;
+        }
+    };
+    match ctx.method.as_str() {
+        "extensions.list" => {
+            engine_call_reply(ctx, shell, "nn_extensions_list", &profile, json!({}), cx);
+        }
+        "extensions.setEnabled" => {
+            let (Some(id), Some(enabled)) = (
+                str_opt(&ctx.params, "id").map(str::to_owned),
+                ctx.params.get("enabled").and_then(Value::as_bool),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "extensions.setEnabled requires id and enabled.",
+                ));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_extensions_set_enabled",
+                &profile,
+                json!({ "id": id, "enabled": enabled }),
+                move |a| {
+                    let _ = tx.send(a);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "id": id, "enabled": enabled }));
+            })
+            .detach();
+        }
+        "extensions.configure" => {
+            let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let mut body = Map::new();
+            body.insert("id".into(), json!(id));
+            if let Some(pinned) = ctx.params.get("pinned").and_then(Value::as_bool) {
+                body.insert("pinned".into(), json!(pinned));
+            }
+            if let Some(access) = str_opt(&ctx.params, "siteAccess") {
+                if !matches!(access, "ON_ALL_SITES" | "ON_SPECIFIC_SITES" | "ON_CLICK") {
+                    ctx.err(ControlError::bad_request(
+                        "siteAccess must be ON_ALL_SITES, ON_SPECIFIC_SITES, or ON_CLICK.",
+                    ));
+                    return;
+                }
+                body.insert("siteAccess".into(), json!(access));
+            }
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_extensions_configure",
+                &profile,
+                Value::Object(body),
+                move |a| {
+                    let _ = tx.send(a);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "id": id }));
+            })
+            .detach();
+        }
+        "extensions.reload" => {
+            let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+            shell.read(cx).engine.call(
+                "nn_extensions_reload",
+                &profile,
+                json!({ "id": id }),
+                move |a| {
+                    let _ = tx.send(a);
+                },
+            );
+            cx.spawn(async move |cx| {
+                let _ = rx.await;
+                if !cx.update(|cx| control_on(&shell, cx)) {
+                    ctx.err(ControlError::control_off());
+                    return;
+                }
+                ctx.ok(json!({ "ok": true, "id": id }));
+            })
+            .detach();
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+        ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+        return;
+    };
+    let profile = match resolve_profile(&shell, &ctx.params, cx) {
+        Ok(p) => p,
+        Err(err) => {
+            ctx.err(err);
+            return;
+        }
+    };
+    let mut options = ConfirmOptions::new(
+        "Uninstall extension?",
+        &format!("A CLI client asked to uninstall extension '{id}'."),
+        "Uninstall",
+    );
+    options.cancel_title = Some("Cancel".to_owned());
+    options.destructive = true;
+    crate::prompts::confirm(options, cx, move |confirmed, _, cx| {
+        if !control_on(&shell, cx) {
+            ctx.err(ControlError::control_off());
+            return;
+        }
+        if !confirmed {
+            ctx.ok(json!({ "uninstalled": false, "id": id }));
+            return;
+        }
+        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+        shell.read(cx).engine.call(
+            "nn_extensions_uninstall",
+            &profile,
+            json!({ "id": id }),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
+        cx.spawn(async move |cx| {
+            let _ = rx.await;
+            if !cx.update(|cx| control_on(&shell, cx)) {
+                ctx.err(ControlError::control_off());
+                return;
+            }
+            ctx.ok(json!({ "uninstalled": true, "id": id }));
+        })
+        .detach();
+    });
+}
+
+fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
+    match ctx.method.as_str() {
+        "media.list" => {
+            let media = shell.read(cx).media.describe();
+            ctx.ok(json!({ "media": media }));
+        }
+        "media.control" => {
+            let (Some(tab_id), Some(action)) = (
+                str_opt(&ctx.params, "tabId"),
+                str_opt(&ctx.params, "action"),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "media.control requires tabId and action.",
+                ));
+                return;
+            };
+            if !matches!(
+                action,
+                "play"
+                    | "pause"
+                    | "nexttrack"
+                    | "previoustrack"
+                    | "seekforward"
+                    | "seekbackward"
+                    | "seekto"
+            ) {
+                ctx.err(ControlError::bad_request(
+                    "Unsupported media action (use play, pause, nexttrack, previoustrack, seekforward, seekbackward, or seekto).",
+                ));
+                return;
+            }
+            let seconds = ctx
+                .params
+                .get("seconds")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let sh = shell.read(cx);
+            if !sh
+                .store
+                .tabs
+                .get(tab_id)
+                .is_some_and(|t| is_public_tab(&sh.store, t))
+            {
+                ctx.err(ControlError::bad_request(format!(
+                    "No non-private tab '{tab_id}' exists."
+                )));
+                return;
+            }
+            let Some(live) = sh.live(tab_id) else {
+                ctx.err(ControlError::failed("Tab has no active web view."));
+                return;
+            };
+            bay_platform::media::command(live.page(), action, seconds);
+            ctx.ok(json!({ "ok": true, "tabId": tab_id, "action": action }));
+        }
+        "media.pauseAll" => {
+            let wid = match resolve_public_window(
+                &shell.read(cx).store,
+                str_opt(&ctx.params, "windowId"),
+            ) {
+                Ok(w) => w,
+                Err(err) => {
+                    ctx.err(err);
+                    return;
+                }
+            };
+            let paused = {
+                let sh = shell.read(cx);
+                let ids = sh.media.state.pause_all(&sh.store, &wid);
+                for id in &ids {
+                    if let Some(live) = sh.live(id) {
+                        bay_platform::media::command(live.page(), "pause", 0.0);
+                    }
+                }
+                ids.len()
+            };
+            ctx.ok(json!({ "paused": paused, "windowId": wid }));
+        }
+        "media.pip" => {
+            let Some(tab_id) = str_opt(&ctx.params, "tabId").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'tabId' is required."));
+                return;
+            };
+            let mode = str_opt(&ctx.params, "mode").unwrap_or("toggle");
+            if !matches!(mode, "toggle" | "enter" | "exit") {
+                ctx.err(ControlError::bad_request(
+                    "mode must be 'toggle', 'enter', or 'exit'.",
+                ));
+                return;
+            }
+            {
+                let sh = shell.read(cx);
+                if !sh
+                    .store
+                    .tabs
+                    .get(&tab_id)
+                    .is_some_and(|t| is_public_tab(&sh.store, t))
+                {
+                    ctx.err(ControlError::bad_request(format!(
+                        "No non-private tab '{tab_id}' exists."
+                    )));
+                    return;
+                }
+            }
+            match mode {
+                "enter" => {
+                    if let Some(live) = shell.read(cx).live(&tab_id) {
+                        bay_platform::media::request_pip(live.page(), |_| {});
+                    }
+                }
+                "exit" => {
+                    if let Some(live) = shell.read(cx).live(&tab_id) {
+                        bay_platform::media::exit_pip(live.page());
+                    }
+                }
+                _ => {
+                    shell.update(cx, |sh, cx| {
+                        sh.with_media(|m| bay_media::toggle_pip(m, &tab_id));
+                        sh.changed(cx);
+                    });
+                }
+            }
+            ctx.ok(json!({ "ok": true, "tabId": tab_id }));
+        }
+        "media.cast" => {
+            let Some(action) = str_opt(&ctx.params, "action") else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'action' ('toggle' or 'stop') is required.",
+                ));
+                return;
+            };
+            let wid = match resolve_public_window(
+                &shell.read(cx).store,
+                str_opt(&ctx.params, "windowId"),
+            ) {
+                Ok(w) => w,
+                Err(err) => {
+                    ctx.err(err);
+                    return;
+                }
+            };
+            match action {
+                "toggle" => {
+                    shell.update(cx, |sh, cx| {
+                        sh.with_media(|m| bay_media::toggle_cast(m, Some(&wid)));
+                        sh.changed(cx);
+                    });
+                    ctx.ok(json!({ "ok": true, "windowId": wid }));
+                }
+                "stop" => {
+                    let Some(route_id) = str_opt(&ctx.params, "routeId") else {
+                        ctx.err(ControlError::bad_request(
+                            "media.cast stop requires routeId.",
+                        ));
+                        return;
+                    };
+                    let sh = shell.read(cx);
+                    let space_id = sh
+                        .store
+                        .windows
+                        .get(&wid)
+                        .map(|w| w.space_id.clone())
+                        .unwrap_or_else(|| sh.store.settings.default_space_id().to_owned());
+                    let profile = sh.store.engine_profile(&space_id);
+                    bay_platform::media::stop_cast_route(sh.chrome(&wid), &profile, route_id);
+                    ctx.ok(json!({ "ok": true, "routeId": route_id }));
+                }
+                _ => ctx.err(ControlError::bad_request(
+                    "action must be 'toggle' or 'stop'.",
+                )),
+            }
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_boosts(ctx: DispatchContext, cx: &mut App) {
+    bay_library::library::start(cx);
+    match ctx.method.as_str() {
+        "boosts.list" => {
+            let Some(st) = bay_library::library::state(cx) else {
+                ctx.ok(json!({ "enabled": false, "boosts": [] }));
+                return;
+            };
+            let rows: Vec<Value> = st
+                .boosts
+                .rows()
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "id": r.id,
+                        "host": r.host,
+                        "name": r.name,
+                        "enabled": r.enabled,
+                        "summary": r.summary,
+                        "createdAt": r.created_at,
+                    })
+                })
+                .collect();
+            ctx.ok(json!({
+                "enabled": st.boosts.on(),
+                "boosts": rows,
+            }));
+        }
+        "boosts.setGlobal" => {
+            let Some(enabled) = ctx.params.get("enabled").and_then(Value::as_bool) else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'enabled' must be a boolean.",
+                ));
+                return;
+            };
+            bay_library::library::change_boosts(cx, |doc| {
+                doc.set_on(enabled);
+                true
+            });
+            ctx.ok(json!({ "enabled": enabled }));
+        }
+        "boosts.setEnabled" => {
+            let (Some(id), Some(enabled)) = (
+                str_opt(&ctx.params, "id").map(str::to_owned),
+                ctx.params.get("enabled").and_then(Value::as_bool),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "boosts.setEnabled requires id and enabled.",
+                ));
+                return;
+            };
+            let now = now_ms();
+            let mut found = false;
+            bay_library::library::change_boosts(cx, |doc| {
+                found = doc.set_enabled(&id, enabled, now);
+                found
+            });
+            if !found {
+                ctx.err(ControlError::bad_request(format!(
+                    "No boost '{id}' exists."
+                )));
+                return;
+            }
+            ctx.ok(json!({ "ok": true, "id": id, "enabled": enabled }));
+        }
+        "boosts.delete" => {
+            let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let mut deleted = false;
+            bay_library::library::change_boosts(cx, |doc| {
+                deleted = doc.delete(&id);
+                deleted
+            });
+            ctx.ok(json!({ "deleted": deleted, "id": id }));
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_easels(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
+    bay_library::library::start(cx);
+    match ctx.method.as_str() {
+        "easels.list" => {
+            let Some(st) = bay_library::library::state(cx) else {
+                ctx.ok(json!({ "easels": [], "mediaCount": 0 }));
+                return;
+            };
+            let easels: Vec<Value> = st
+                .data
+                .easels
+                .values()
+                .map(|e| {
+                    json!({
+                        "id": e.id,
+                        "title": e.title,
+                        "spaceId": e.space_id,
+                        "url": easel_url(&e.id),
+                        "itemCount": e.items.len(),
+                        "createdAt": e.created_at,
+                        "updatedAt": e.updated_at,
+                    })
+                })
+                .collect();
+            ctx.ok(json!({
+                "easels": easels,
+                "mediaCount": st.data.media.len(),
+            }));
+        }
+        "easels.create" => {
+            let title = str_opt(&ctx.params, "title")
+                .unwrap_or("Untitled Easel")
+                .to_owned();
+            let open = ctx
+                .params
+                .get("open")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let space_id = {
+                let store = &shell.read(cx).store;
+                resolve_public_space(store, str_opt(&ctx.params, "spaceId"))
+                    .unwrap_or_else(|_| store.settings.default_space_id().to_owned())
+            };
+            let id = format!("easel-{}", now_ms() as u64);
+            let now = now_ms();
+            let mut created: Option<Value> = None;
+            bay_library::library::change(cx, |data| {
+                let eid = data.create_easel(id.clone(), &space_id, &title, now);
+                if let Some(e) = data.easels.get(&eid) {
+                    created = Some(json!({
+                        "id": e.id,
+                        "title": e.title,
+                        "spaceId": e.space_id,
+                        "url": easel_url(&e.id),
+                    }));
+                }
+                true
+            });
+            let url = easel_url(&id);
+            if open
+                && let Ok(wid) =
+                    resolve_public_window(&shell.read(cx).store, str_opt(&ctx.params, "windowId"))
+            {
+                let open_url = url.clone();
+                update_store(shell, cx, |b| {
+                    let _ = b.new_tab(
+                        &wid,
+                        bay_state::store::NewTab {
+                            url: Some(open_url),
+                            ..Default::default()
+                        },
+                    );
+                });
+            }
+            ctx.ok(json!({
+                "easel": created.unwrap_or_else(|| json!({ "id": id, "title": title })),
+                "url": url,
+            }));
+        }
+        "easels.rename" => {
+            let (Some(id), Some(title)) = (
+                str_opt(&ctx.params, "id").map(str::to_owned),
+                str_opt(&ctx.params, "title").map(str::to_owned),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "easels.rename requires id and title.",
+                ));
+                return;
+            };
+            let now = now_ms();
+            let mut renamed = false;
+            bay_library::library::change(cx, |data| {
+                renamed = data.rename_easel(&id, &title, now);
+                renamed
+            });
+            if !renamed {
+                ctx.err(ControlError::bad_request(format!(
+                    "No easel '{id}' exists."
+                )));
+                return;
+            }
+            ctx.ok(json!({ "ok": true, "id": id }));
+        }
+        "easels.duplicate" => {
+            let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let new_id = format!("easel-{}", now_ms() as u64);
+            let now = now_ms();
+            let mut item_seq = 0u64;
+            let mut dup: Option<Value> = None;
+            bay_library::library::change(cx, |data| {
+                let make_item_id = || {
+                    item_seq += 1;
+                    format!("item-{}-{item_seq}", now as u64)
+                };
+                if let Some(created_id) =
+                    data.duplicate_easel(&id, new_id.clone(), make_item_id, now)
+                    && let Some(e) = data.easels.get(&created_id)
+                {
+                    dup = Some(json!({
+                        "id": e.id,
+                        "title": e.title,
+                        "spaceId": e.space_id,
+                        "url": easel_url(&e.id),
+                    }));
+                    return true;
+                }
+                false
+            });
+            let Some(easel) = dup else {
+                ctx.err(ControlError::bad_request(format!(
+                    "No easel '{id}' exists."
+                )));
+                return;
+            };
+            ctx.ok(json!({ "easel": easel }));
+        }
+        "easels.delete" => {
+            let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let mut deleted = false;
+            bay_library::library::change(cx, |data| {
+                deleted = data.delete_easel(&id);
+                deleted
+            });
+            ctx.ok(json!({ "deleted": deleted, "id": id }));
+        }
+        "easels.export" => {
+            let Some(id) = str_opt(&ctx.params, "id") else {
+                ctx.err(ControlError::bad_request("Parameter 'id' is required."));
+                return;
+            };
+            let exported = bay_library::library::state(cx)
+                .and_then(|st| st.data.easels.get(id))
+                .and_then(|e| serde_json::to_value(e).ok());
+            let Some(easel) = exported else {
+                ctx.err(ControlError::bad_request(format!(
+                    "No easel '{id}' exists."
+                )));
+                return;
+            };
+            ctx.ok(json!({ "easel": easel }));
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_live(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
+    match ctx.method.as_str() {
+        "live.list" => {
+            let req_space = str_opt(&ctx.params, "spaceId");
+            let folders: Vec<Value> = bay_live_ui::read(|state| {
+                state
+                    .folder_order
+                    .iter()
+                    .filter_map(|id| state.folders.get(id))
+                    .filter(|f| req_space.is_none_or(|s| f.space_id == s))
+                    .map(|f| {
+                        let items = state.items_of(&f.id);
+                        json!({
+                            "id": f.id,
+                            "spaceId": f.space_id,
+                            "name": f.name,
+                            "icon": f.icon,
+                            "collapsed": f.collapsed,
+                            "sources": f.sources,
+                            "itemCount": items.len(),
+                            "createdAt": f.created_at,
+                        })
+                    })
+                    .collect()
+            });
+            ctx.ok(json!({ "folders": folders }));
+        }
+        "live.items" => {
+            let Some(fid) = str_opt(&ctx.params, "folderId") else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'folderId' is required.",
+                ));
+                return;
+            };
+            let result = bay_live_ui::read(|state| {
+                if !state.folders.contains_key(fid) {
+                    return None;
+                }
+                let items: Vec<Value> = state
+                    .items_of(fid)
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "id": item.id,
+                            "source": item.source,
+                            "url": item.url,
+                            "title": item.title,
+                            "subtitle": item.subtitle,
+                            "updatedAt": item.updated_at,
+                            "unread": state.is_unread(fid, &item.id),
+                        })
+                    })
+                    .collect();
+                Some(items)
+            });
+            let Some(items) = result else {
+                ctx.err(ControlError::bad_request(format!(
+                    "No live folder '{fid}' exists."
+                )));
+                return;
+            };
+            ctx.ok(json!({ "folderId": fid, "items": items }));
+        }
+        "live.refresh" => {
+            if let Some(fid) = str_opt(&ctx.params, "folderId") {
+                bay_live_ui::refresh_folder(fid, cx);
+                ctx.ok(json!({ "refreshed": true, "folderId": fid }));
+            } else if let Some(source) = str_opt(&ctx.params, "source") {
+                bay_live_ui::refresh_source(source, cx);
+                ctx.ok(json!({ "refreshed": true, "source": source }));
+            } else {
+                let ids: Vec<String> = bay_live_ui::read(|st| st.folder_order.clone());
+                for fid in &ids {
+                    bay_live_ui::refresh_folder(fid, cx);
+                }
+                ctx.ok(json!({ "refreshed": true, "count": ids.len() }));
+            }
+        }
+        "live.rename" => {
+            let (Some(fid), Some(name)) = (
+                str_opt(&ctx.params, "folderId"),
+                str_opt(&ctx.params, "name"),
+            ) else {
+                ctx.err(ControlError::bad_request(
+                    "live.rename requires folderId and name.",
+                ));
+                return;
+            };
+            let wid =
+                resolve_public_window(&shell.read(cx).store, str_opt(&ctx.params, "windowId"))
+                    .unwrap_or_default();
+            let host = bay_live_ui::host(cx);
+            bay_live_ui::rename_folder(&host, &wid, fid, name, cx);
+            ctx.ok(json!({ "ok": true, "folderId": fid }));
+        }
+        "live.delete" => {
+            let Some(fid) = str_opt(&ctx.params, "folderId") else {
+                ctx.err(ControlError::bad_request(
+                    "Parameter 'folderId' is required.",
+                ));
+                return;
+            };
+            let host = bay_live_ui::host(cx);
+            bay_live_ui::delete_folder(&host, fid, cx);
+            ctx.ok(json!({ "deleted": true, "folderId": fid }));
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn dispatch_sync(ctx: DispatchContext) {
+    match ctx.method.as_str() {
+        "sync.status" => {
+            let ui = crate::sync::ui();
+            ctx.ok(json!({
+                "enabled": ui.enabled,
+                "status": format!("{:?}", ui.status),
+                "lastSyncedAt": ui.last_synced_at,
+                "pending": ui.pending,
+                "error": ui.error,
+                "deviceCount": ui.devices.len(),
+                "relay": ui.relay,
+            }));
+        }
+        "sync.now" => {
+            let Some(handle) = crate::sync::handle() else {
+                ctx.ok(json!({ "triggered": false }));
+                return;
+            };
+            if !handle.ui().enabled {
+                ctx.err(ControlError::refused("Bay Sync is not enabled."));
+                return;
+            }
+            drop(handle.sync_now());
+            ctx.ok(json!({ "triggered": true }));
+        }
+        _ => ctx.err(ControlError::unknown_method(&ctx.method)),
+    }
+}
+
+fn engine_call_reply(
+    ctx: DispatchContext,
+    shell: Entity<Shell>,
+    service: &str,
+    profile: &str,
+    args: Value,
+    cx: &mut App,
+) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    shell
+        .read(cx)
+        .engine
+        .call(service, profile, args, move |answer| {
+            let _ = tx.send(answer);
+        });
+    cx.spawn(async move |cx| {
+        let answer = rx.await.unwrap_or(Value::Null);
+        if !cx.update(|cx| control_on(&shell, cx)) {
+            ctx.err(ControlError::control_off());
+            return;
+        }
+        if let Some(error) = answer.get("error").and_then(Value::as_str) {
+            ctx.err(ControlError::failed(error));
+            return;
+        }
+        ctx.ok(answer);
+    })
+    .detach();
+}
+
+fn resolve_profile(
+    shell: &Entity<Shell>,
+    params: &Value,
+    cx: &App,
+) -> Result<String, ControlError> {
+    let store = &shell.read(cx).store;
+    let sid = resolve_public_space(store, str_opt(params, "spaceId"))?;
+    Ok(store.engine_profile(&sid))
+}
+
+fn str_opt<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}

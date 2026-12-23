@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Spring launch · Plan</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%233563e9%22/%3E%3Cpath d=%22M8 10h10M12 16h12M8 22h8%22 stroke=%22%23fff%22 stroke-width=%223%22 stroke-linecap=%22round%22/%3E%3C/svg%3E"
+    />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url(../harbor/inter.woff2);
+        font-weight: 100 900;
+      }
+      :root {
+        --ink: #16203a;
+        --muted: #6d7690;
+        --line: #e4e9f4;
+        --blue: #3563e9;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        padding: 40px 48px;
+        background: #f7f9fe;
+        color: var(--ink);
+        font:
+          15px/1.4 Inter,
+          system-ui,
+          sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+      h1 {
+        margin: 0;
+        font-size: 58px;
+        font-weight: 650;
+        letter-spacing: -0.045em;
+        line-height: 1;
+      }
+      .sub {
+        margin: 14px 0 0;
+        font-size: 18px;
+        color: var(--muted);
+      }
+      .team {
+        display: flex;
+      }
+      .team i,
+      .bar i {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        margin-left: -10px;
+        border: 3px solid #f7f9fe;
+        border-radius: 50%;
+        color: #fff;
+        font: 600 14px Inter;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 18px;
+        margin: 34px 0 18px;
+      }
+      .card {
+        padding: 22px 24px;
+        border-radius: 20px;
+        background: #fff;
+        box-shadow: 0 0 0 1px var(--line);
+        color: var(--muted);
+      }
+      .card b {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--ink);
+        font-size: 38px;
+        font-weight: 650;
+        letter-spacing: -0.04em;
+        line-height: 1.1;
+      }
+      .card.on {
+        background: var(--blue);
+        box-shadow: none;
+        color: #cfdcff;
+      }
+      .card.on b {
+        color: #fff;
+      }
+      .plan {
+        position: relative;
+        padding: 62px 24px 16px;
+        border-radius: 24px;
+        background: #fff;
+        box-shadow: 0 0 0 1px var(--line);
+        overflow: hidden;
+      }
+      .weeks {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 550;
+        text-align: center;
+      }
+      .weeks span {
+        padding-top: 20px;
+      }
+      .weeks span + span {
+        border-left: 1px solid var(--line);
+      }
+      .bar {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 66px;
+        margin: 0 0 12px var(--from);
+        width: var(--long);
+        padding: 0 11px 0 22px;
+        border-radius: 20px;
+        background: var(--tint);
+        color: var(--tone);
+        font-size: 18px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .bar i {
+        width: 44px;
+        height: 44px;
+        margin: 0;
+        border: 0;
+        background: var(--tone);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Spring launch</h1>
+        <p class="sub">Six weeks, one plan, everyone on it.</p>
+      </div>
+      <div class="team">
+        <i style="background: #3563e9">MO</i><i style="background: #7a4fe0">JL</i><i style="background: #0f9b8e">AK</i><i style="background: #e0644f">RS</i>
+      </div>
+    </header>
+    <div class="stats">
+      <div class="card on"><b>Week 4</b>of six, on time</div>
+      <div class="card"><b>18 of 24</b>tasks done</div>
+      <div class="card"><b>12 days</b>until launch</div>
+    </div>
+    <div class="plan">
+      <div class="weeks"><span>Week 1</span><span>Week 2</span><span>Week 3</span><span>Week 4</span><span>Week 5</span><span>Week 6</span></div>
+      <div class="bar" style="--from: 0%; --long: 34%; --tint: #dfe8ff; --tone: #3563e9">Story and name <i>MO</i></div>
+      <div class="bar" style="--from: 14%; --long: 40%; --tint: #ebe3ff; --tone: #7a4fe0">Site design <i>JL</i></div>
+      <div class="bar" style="--from: 32%; --long: 34%; --tint: #d8f3ef; --tone: #0c8276">Build and test <i>AK</i></div>
+      <div class="bar" style="--from: 46%; --long: 36%; --tint: #ffe5df; --tone: #cf4f39">Launch film <i>RS</i></div>
+      <div class="bar" style="--from: 76%; --long: 24%; --tint: #3563e9; --tone: #ffffff">Launch day</div>
+    </div>
+  </body>
+</html>

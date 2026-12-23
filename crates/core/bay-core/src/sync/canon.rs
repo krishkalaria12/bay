@@ -2,41 +2,80 @@
 //! whether a value changed since it last published it.
 
 use std::borrow::Cow;
+use std::io::Write;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// A key JavaScript takes for an array index ("0", "42", not "042"): its objects list these first, in number order.
 fn index(key: &str) -> Option<u32> {
-    let number: u32 = key.parse().ok().filter(|n| *n != u32::MAX)?;
-    (number.to_string() == key).then_some(number)
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    if !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|n| *n != u32::MAX)
 }
 
-fn sort_keys(value: &Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.iter().map(sort_keys).collect()),
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            // JavaScript sorts keys by UTF-16 code units.
-            keys.sort_by(|a, b| match (index(a), index(b)) {
-                (Some(a), Some(b)) => a.cmp(&b),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => a.encode_utf16().cmp(b.encode_utf16()),
-            });
-            Value::Object(
-                keys.into_iter()
-                    .map(|key| (key.clone(), sort_keys(&map[key])))
-                    .collect::<Map<_, _>>(),
-            )
+fn cmp_js_keys(a: &str, b: &str) -> std::cmp::Ordering {
+    match (index(a), index(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => {
+            if a.is_ascii() && b.is_ascii() {
+                a.as_bytes().cmp(b.as_bytes())
+            } else {
+                a.encode_utf16().cmp(b.encode_utf16())
+            }
         }
-        // A whole number is written without a fraction, as JavaScript writes it.
+    }
+}
+
+fn write_canonical(out: &mut Vec<u8>, value: &Value) {
+    match value {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(true) => out.extend_from_slice(b"true"),
+        Value::Bool(false) => out.extend_from_slice(b"false"),
         Value::Number(number) => match number.as_f64() {
             Some(n) if number.is_f64() && n.fract() == 0. && n.abs() < 9_007_199_254_740_992. => {
-                (n as i64).into()
+                let _ = write!(out, "{}", n as i64);
             }
-            _ => value.clone(),
+            _ => {
+                serde_json::to_writer(&mut *out, number).expect("a JSON number serializes");
+            }
         },
-        other => other.clone(),
+        Value::String(s) => {
+            serde_json::to_writer(&mut *out, s).expect("a JSON string serializes");
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_canonical(out, item);
+            }
+            out.push(b']');
+        }
+        Value::Object(map) => {
+            out.push(b'{');
+            let mut entries: Vec<(&str, &Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            if entries.len() > 1 {
+                entries.sort_unstable_by(|(a, _), (b, _)| cmp_js_keys(a, b));
+            }
+            for (i, (key, val)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, key).expect("a JSON key serializes");
+                out.push(b':');
+                write_canonical(out, val);
+            }
+            out.push(b'}');
+        }
     }
 }
 
@@ -75,7 +114,9 @@ pub fn without_lone_surrogates(json: &str) -> Cow<'_, str> {
 }
 
 pub fn canonical(value: &Value) -> String {
-    serde_json::to_string(&sort_keys(value)).expect("a JSON value serializes")
+    let mut out = Vec::with_capacity(128);
+    write_canonical(&mut out, value);
+    String::from_utf8(out).expect("canonical JSON is valid UTF-8")
 }
 
 #[cfg(test)]

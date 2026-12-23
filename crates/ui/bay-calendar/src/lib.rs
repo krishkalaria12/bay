@@ -224,9 +224,20 @@ fn refresh(now: f64, cx: &mut App) {
 }
 
 pub fn next_due() -> Option<f64> {
-    bay_platform::capabilities::CURRENT
-        .system_calendar
-        .then(|| with(|cal| cal.next_check.min(cal.next_refresh).min(cal.next_sweep)))
+    if !bay_platform::capabilities::CURRENT.system_calendar {
+        return None;
+    }
+    with(|cal| {
+        let mut due = cal.next_refresh.min(cal.next_sweep);
+        if cal.access.connected()
+            || !cal.events.is_empty()
+            || cal.alert.is_some()
+            || cal.joinable.is_some()
+        {
+            due = due.min(cal.next_check);
+        }
+        due.is_finite().then_some(due)
+    })
 }
 
 /// The shell's tick: the reads when due, the alert and the badges' minute, and the sweep of the call groups. True

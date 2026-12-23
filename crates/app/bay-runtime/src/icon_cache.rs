@@ -1,11 +1,12 @@
 //! Icons by profile and address, read without building a key, and bounded: past `cap` entries, the ones not read since
 //! the last sweep are let go (and handed back, so their decoded images can be released too).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 struct Slot<V> {
     value: V,
-    read: bool,
+    read: Cell<bool>,
     stale: bool,
 }
 
@@ -27,6 +28,17 @@ impl<V> IconCache<V> {
         }
     }
 
+    /// Fast read-only cache lookup for render paths: returns `Some(&V)` when a fresh
+    /// entry is already cached, marking it read without requiring `&mut self`.
+    pub fn peek(&self, profile: &str, url: &str) -> Option<&V> {
+        let slot = self.by_profile.get(profile)?.get(url)?;
+        if slot.stale {
+            return None;
+        }
+        slot.read.set(true);
+        Some(&slot.value)
+    }
+
     /// The last answer and whether the caller should ask Chrome. Keep drawing a known
     /// icon while refreshing it, even when several rows ask for the same address.
     pub fn lookup(&mut self, profile: &str, url: &str) -> (Option<&V>, bool) {
@@ -45,7 +57,7 @@ impl<V> IconCache<V> {
             false
         };
         let value = slot.map(|slot| {
-            slot.read = true;
+            slot.read.set(true);
             &slot.value
         });
         (value, ask)
@@ -84,7 +96,7 @@ impl<V> IconCache<V> {
         let slots = self.by_profile.entry(profile.to_owned()).or_default();
         let slot = Slot {
             value,
-            read: true,
+            read: Cell::new(true),
             stale: false,
         };
         let mut gone = Vec::new();
@@ -130,18 +142,13 @@ impl<V> IconCache<V> {
     fn sweep(&mut self) -> Vec<V> {
         let mut gone = Vec::new();
         for slots in self.by_profile.values_mut() {
-            let unread: Vec<String> = slots
-                .iter()
-                .filter(|(_, slot)| !slot.read)
-                .map(|(url, _)| url.clone())
-                .collect();
-            for url in unread {
-                if let Some(slot) = slots.remove(&url) {
-                    gone.push(slot.value);
-                }
-            }
-            for slot in slots.values_mut() {
-                slot.read = false;
+            gone.extend(
+                slots
+                    .extract_if(|_, slot| !slot.read.get())
+                    .map(|(_, slot)| slot.value),
+            );
+            for slot in slots.values() {
+                slot.read.set(false);
             }
         }
         self.by_profile.retain(|_, slots| !slots.is_empty());
