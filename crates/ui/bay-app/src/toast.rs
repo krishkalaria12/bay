@@ -72,29 +72,38 @@ fn hide(cx: &mut App, window_id: &str, id: u64) {
     }
 }
 
-fn tick(cx: &mut App, window_id: &str, id: u64) {
+/// Whether the window's toast still comes or goes: the window draws every frame until it lands.
+pub fn moving(window_id: &str, cx: &App) -> bool {
+    cx.try_global::<Toasts>()
+        .and_then(|toasts| toasts.shown.get(window_id))
+        .is_some_and(|shown| {
+            shown
+                .motion
+                .moving(crate::motion::now(), cx.reduce_motion())
+        })
+}
+
+/// Takes a dismissed toast away once it has faded.
+fn hide_when_gone(cx: &mut App, window_id: &str, id: u64) {
     let window = window_id.to_owned();
+    let fade = if cx.reduce_motion() {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f64(ToastMotion::LEAVE)
+    };
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let moving = cx.update(|cx| {
-                let now = crate::motion::now();
-                let reduced = cx.reduce_motion();
-                let Some(shown) = toasts(cx).shown.get(&window).filter(|shown| shown.id == id)
-                else {
-                    return false;
-                };
-                let gone = shown.motion.gone(now, reduced);
-                let moving = shown.motion.moving(now, reduced);
-                if gone {
+            cx.background_executor().timer(fade).await;
+            let done = cx.update(|cx| {
+                let (now, reduced) = (crate::motion::now(), cx.reduce_motion());
+                let shown = toasts(cx).shown.get(&window).filter(|shown| shown.id == id);
+                let done = shown.is_none_or(|shown| shown.motion.gone(now, reduced));
+                if done {
                     hide(cx, &window, id);
                 }
-                cx.refresh_windows();
-                moving
+                done
             });
-            if !moving {
+            if done {
                 break;
             }
         }
@@ -111,7 +120,7 @@ fn dismiss(cx: &mut App, window_id: &str, id: u64) {
         .filter(|shown| shown.id == id)
     {
         shown.motion.dismiss(now, reduced);
-        tick(cx, window_id, id);
+        hide_when_gone(cx, window_id, id);
         cx.refresh_windows();
     }
 }
@@ -152,7 +161,6 @@ pub fn show(cx: &mut App, window_id: &str, toast: Toast) {
         .shown
         .insert(window_id.to_owned(), ShownToast { id, toast, motion });
     cx.refresh_windows();
-    tick(cx, window_id, id);
     // One already going away keeps its time.
     if sticky || before.is_some_and(|(_, sticky, _)| !sticky) {
         return;

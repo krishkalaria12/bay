@@ -38,51 +38,68 @@ pub fn follow(store: &bay_state::Browser, cx: &mut App) {
     });
 }
 
-fn tick(tab_id: &str, cx: &mut App) {
+/// Whether a peek in the window still opens or closes: the window draws every frame until it lands.
+pub fn moving(window_id: &str, cx: &App) -> bool {
+    let (now, reduced) = (crate::motion::now(), cx.reduce_motion());
+    cx.try_global::<Peeks>().is_some_and(|peeks| {
+        peeks.0.values().any(|entry| {
+            entry.visible_in.as_deref() == Some(window_id) && entry.motion.moving(now, reduced)
+        })
+    })
+}
+
+/// Closes a dismissed peek's tab once its card has gone.
+fn close_when_gone(tab_id: &str, cx: &mut App) {
     let tab = tab_id.to_owned();
+    let exit = if cx.reduce_motion() {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f64(PeekMotion::LEAVE)
+    };
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let moving = cx.update(|cx| {
+            cx.background_executor().timer(exit).await;
+            let done = cx.update(|cx| {
                 let (now, reduced) = (crate::motion::now(), cx.reduce_motion());
                 let Some(entry) = cx.default_global::<Peeks>().0.get(&tab) else {
-                    return false;
+                    return true;
                 };
-                let shell = entry.shell.as_ref().and_then(gpui::WeakEntity::upgrade);
-                let gone = entry.motion.gone(now, reduced);
-                let moving = entry.motion.moving(now, reduced);
-                if gone {
-                    cx.default_global::<Peeks>().0.remove(&tab);
-                    let tab = tab.clone();
-                    if let Some(shell) = shell {
-                        let mut from = None;
-                        update_store(&shell, cx, |b| {
-                            if !b.parked_peek(&tab) {
-                                from = b.tabs.get(&tab).and_then(|tab| tab.peek_of.clone());
-                            }
-                            b.close_peek_tab(&tab);
-                        });
-                        if let Some(live) = from.as_deref().and_then(|tab| shell.read(cx).live(tab))
-                        {
-                            live.page().command("focus");
-                        }
-                    } else {
-                        crate::prompts::change_store(cx, move |b| {
-                            b.close_peek_tab(&tab);
-                        });
-                    }
+                if !entry.motion.gone(now, reduced) {
+                    return false;
                 }
+                let shell = entry.shell.as_ref().and_then(gpui::WeakEntity::upgrade);
+                cx.default_global::<Peeks>().0.remove(&tab);
+                close_tab(&tab, shell.as_ref(), cx);
                 cx.refresh_windows();
-                moving
+                true
             });
-            if !moving {
+            if done {
                 break;
             }
         }
     })
     .detach();
+}
+
+/// Closes a peek's tab, and gives the page under it the keyboard.
+fn close_tab(tab: &str, shell: Option<&gpui::Entity<Shell>>, cx: &mut App) {
+    let tab = tab.to_owned();
+    let Some(shell) = shell else {
+        crate::prompts::change_store(cx, move |b| {
+            b.close_peek_tab(&tab);
+        });
+        return;
+    };
+    let mut from = None;
+    update_store(shell, cx, |b| {
+        if !b.parked_peek(&tab) {
+            from = b.tabs.get(&tab).and_then(|tab| tab.peek_of.clone());
+        }
+        b.close_peek_tab(&tab);
+    });
+    if let Some(live) = from.as_deref().and_then(|tab| shell.read(cx).live(tab)) {
+        live.page().command("focus");
+    }
 }
 
 /// Close from the dim, Close, Escape or Command-W, retaining its page through the 300 ms exit.
@@ -102,7 +119,7 @@ pub fn dismiss(window_id: &str, tab_id: &str, cx: &mut App) {
         return;
     }
     entry.motion.dismiss(now, reduced);
-    tick(tab_id, cx);
+    close_when_gone(tab_id, cx);
     cx.refresh_windows();
 }
 
@@ -133,7 +150,7 @@ pub fn layer(
     if entry.visible_in.as_deref() != Some(&view.id) {
         entry.visible_in = Some(view.id.clone());
         if entry.motion.moving(now, reduced) {
-            tick(&peek.tab_id, cx);
+            window.request_animation_frame();
         }
         let (shell, id, tab) = (view.shell.clone(), view.id.clone(), peek.tab_id.clone());
         let handle = window.window_handle();
