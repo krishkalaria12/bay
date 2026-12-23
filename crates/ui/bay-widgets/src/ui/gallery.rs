@@ -12,10 +12,11 @@ use gpui::{
 
 use super::{
     Button, ButtonKind, ButtonSize, Check, Checkbox, Field, GlassState, IconButton, IconButtonSize,
-    MenuRow, Notice, Question, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface,
-    SurfaceLook, SurfaceRole, Switch, Tile, focus_ring, glass_state, group, icon_tile, ink,
-    key_hint, labelled, letter_tile, page_header, panel_heading, section_header, separator, shadow,
-    solid_look, style_field, surface_look, surface_presence, text, well,
+    ListRow, MenuRow, Notice, Progress, Question, RadioCard, Ring, Row, Segmented, Select, Spinner,
+    Surface, SurfaceLook, SurfaceRole, Switch, Tab, Tile, focus_ring, glass_state, group,
+    group_slice, icon_tile, ink, key_hint, labelled, letter_tile, page_header, panel_heading,
+    section_header, separator, shadow, solid_look, style_field, surface_look, surface_presence,
+    text, well,
 };
 use crate::Icon;
 use crate::text_input::TextInput;
@@ -717,7 +718,17 @@ impl Gallery {
 
     fn pages(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
         style_field(&self.search, r, cx);
-        let clear = Button::new("page-clear", "Clear History", r).into_any_element();
+        let clear = |id: &'static str| Button::new(id, "Clear History", r).into_any_element();
+        let search = || Some(Field::search(&self.search, r).into_any_element());
+        let header = |width: f32, id| {
+            div()
+                .w(px(width))
+                .max_w_full()
+                .rounded(px(corner::CARD))
+                .border(px(1.))
+                .border_color(ink(r.group_edge))
+                .child(page_header(r, width, "History", search(), [clear(id)]))
+        };
         let boxed = |content: AnyElement| {
             div()
                 .flex_1()
@@ -729,13 +740,21 @@ impl Gallery {
                 .child(content)
         };
         vec![
-            page_header(
+            header(700., "page-clear").into_any_element(),
+            header(420., "page-clear-narrow").into_any_element(),
+            shown(
                 r,
-                "History",
-                Some(Field::search(&self.search, r).into_any_element()),
-                [clear],
-            )
-            .into_any_element(),
+                "Tabs",
+                [
+                    Tab::new("tab-chosen", "clock", "History", true, r).into_any_element(),
+                    Tab::new("tab", "arrow.down.circle", "Downloads", false, r).into_any_element(),
+                    div()
+                        .w(px(64.))
+                        .child(Tab::new("tab-stacked", "photo", "Media", true, r).stacked())
+                        .into_any_element(),
+                ],
+            ),
+            Self::list_rows(r),
             div()
                 .flex()
                 .flex_wrap()
@@ -768,6 +787,44 @@ impl Gallery {
                 ],
             ),
         ]
+    }
+
+    /// A list's rows, in each state.
+    fn list_rows(r: &Roles) -> AnyElement {
+        let more =
+            |id| IconButton::new(id, "ellipsis", "More Actions", r).size(IconButtonSize::Small);
+        let tile = || letter_tile(r, "B", space::BLOCK);
+        let under_way = |paused| Some(Progress { share: 0.4, paused });
+        let rows = [
+            ListRow::new("list-plain", "One line", r)
+                .lead(tile())
+                .beside("example.com")
+                .control(more("list-more-1")),
+            ListRow::new("list-selected", "Selected, its controls kept", r)
+                .lead(tile())
+                .selected(true)
+                .keep_controls(true)
+                .control(more("list-more-2")),
+            ListRow::new("list-aimed", "What’s dragged would land here", r).aimed(true),
+            ListRow::new("list-going", "Two lines, under way", r)
+                .under("example.com · 4 MB of 10 MB")
+                .progress(under_way(false)),
+            ListRow::new("list-paused", "Two lines, paused", r)
+                .under("example.com · Paused")
+                .progress(under_way(true)),
+            ListRow::new("list-gone", "Its file is gone", r)
+                .under("example.com · Deleted")
+                .gone(true),
+        ];
+        let last = rows.len() - 1;
+        let rows = rows.into_iter().enumerate().map(|(at, row)| {
+            div().child(
+                group_slice(r, at == 0, at == last, row)
+                    .h_auto()
+                    .py(px(space::TIGHT)),
+            )
+        });
+        div().max_w(px(560.)).children(rows).into_any_element()
     }
 
     fn texts(r: &Roles) -> Vec<AnyElement> {

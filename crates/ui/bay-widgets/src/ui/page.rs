@@ -3,51 +3,117 @@
 use bay_theme::design::{Roles, TextRole, space};
 use gpui::{
     AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, prelude::*, px,
+    canvas, div, prelude::*, px,
 };
 
-use super::{Spinner, ink, text};
+use super::{ButtonSize, Spinner, ink, text};
 use crate::Icon;
 
-/// The room each side of a page header's search field, so the field stays in the middle.
-const HEADER_SIDE: f32 = 200.;
 /// The widest a search field or a message gets.
 const SEARCH_WIDTH: f32 = 480.;
 const MESSAGE_WIDTH: f32 = 360.;
+/// The narrowest page whose search still fits beside its title and actions.
+const ONE_LINE: f32 = 560.;
 
-/// A page's title, its search field in the middle, and its actions at the end.
+/// How wide a page's content gets. Grids take the whole page.
+const COLUMN: f32 = 760.;
+
+/// The page's column, in the middle of it.
+pub fn column(content: impl IntoElement) -> Div {
+    div()
+        .size_full()
+        .px(px(space::PAGE))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(COLUMN))
+                .h_full()
+                .min_w_0()
+                .child(content),
+        )
+}
+
+/// The room each side of the column on a page `width` wide, for a list whose scroll bar stays at the page's edge.
+pub fn column_margin(width: f32) -> f32 {
+    ((width - COLUMN) / 2.).max(space::PAGE)
+}
+
+/// Draws a page for the width it turns out to have.
+pub fn by_width(
+    draw: impl FnOnce(f32, &mut Window, &mut App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let mut page = draw(f32::from(bounds.size.width), window, cx);
+            page.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            page
+        },
+        |_, mut page, window, cx| page.paint(window, cx),
+    )
+    .size_full()
+}
+
+/// The top of a page `width` wide: its title, its search field in the middle, and its actions at the end. On a narrow
+/// page the search goes under them.
 pub fn page_header(
     roles: &Roles,
+    width: f32,
     title: impl Into<SharedString>,
     search: Option<AnyElement>,
     actions: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    div()
-        .flex_none()
-        .h(px(64.))
-        .px(px(space::PAGE))
+    let (beside, under) = if width < ONE_LINE {
+        (None, search)
+    } else {
+        (search, None)
+    };
+    let line = div()
+        .h(px(ButtonSize::Regular.height()))
         .flex()
         .items_center()
         .gap(px(space::BLOCK))
         .child(
             text(TextRole::PageTitle, roles.text, title)
-                .w(px(HEADER_SIDE))
-                .truncate(),
+                .flex_1()
+                .whitespace_nowrap(),
         )
-        .child(
-            div().flex_1().min_w_0().flex().justify_center().children(
-                search.map(|search| div().w_full().max_w(px(SEARCH_WIDTH)).child(search)),
-            ),
-        )
+        .children(beside.map(|search| {
+            div()
+                .flex_shrink_1()
+                .flex_basis(px(SEARCH_WIDTH))
+                .min_w_0()
+                .child(search)
+        }))
         .child(
             div()
-                .w(px(HEADER_SIDE))
+                .flex_1()
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(px(space::SMALL))
                 .children(actions),
-        )
+        );
+    div()
+        .flex_none()
+        .px(px(space::PAGE))
+        .py(px(space::BLOCK))
+        .flex()
+        .flex_col()
+        .gap(px(space::ROW))
+        .child(line)
+        .children(under)
+}
+
+/// How many of a page's rows are picked, beside what can be done with them.
+pub fn picked_count(roles: &Roles, count: usize) -> Div {
+    text(
+        TextRole::Support,
+        roles.text_second,
+        format!("{count} selected"),
+    )
+    .whitespace_nowrap()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +158,11 @@ impl Notice {
         roles: &Roles,
     ) -> Self {
         Self::new(NoticeKind::Empty, icon.into(), title, roles)
+    }
+
+    /// What a search shows when it finds nothing.
+    pub fn no_matches(roles: &Roles) -> Self {
+        Self::empty("magnifyingglass", "No matches", roles)
     }
 
     pub fn loading(title: impl Into<SharedString>, roles: &Roles) -> Self {

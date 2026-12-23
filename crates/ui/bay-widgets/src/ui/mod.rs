@@ -27,6 +27,7 @@ mod choice;
 mod field;
 #[cfg(debug_assertions)]
 pub mod gallery;
+mod list;
 mod mark;
 mod page;
 mod panel;
@@ -37,8 +38,9 @@ pub use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, labelled, style_field};
+pub use list::{ListRow, Progress, Tab, group_slice};
 pub use mark::{Spinner, key_hint, letter_tile};
-pub use page::{Notice, page_header};
+pub use page::{Notice, by_width, column, column_margin, page_header, picked_count};
 pub use panel::{
     Modal, Popover, Question, Side, Tile, dim, icon_tile, panel_heading, separator, solid_look,
     well,
@@ -137,6 +139,26 @@ pub(crate) fn pressable(
         .when_some(click, |d, click| {
             d.on_click(move |event, window, cx| click(event, window, cx))
         })
+}
+
+/// Makes what has its own picture a button, `radius` its corner: an image, a board.
+pub fn picture_button(
+    picture: gpui::Stateful<Div>,
+    name: impl Into<SharedString>,
+    radius: f32,
+    roles: &Roles,
+    click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<Div> {
+    let ring = Ring::Around(radius);
+    pressable(
+        picture,
+        gpui::Role::Button,
+        name.into(),
+        ring,
+        false,
+        roles,
+        Some(Box::new(click)),
+    )
 }
 
 /// How faint a control that's off is.

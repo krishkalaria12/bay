@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use super::{Click, Ring, Spinner, explained, ink, pressable, typed};
+use super::{Click, Ring, Spinner, explained, ink, key_hint, pressable, typed};
 use crate::Icon;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +72,7 @@ pub struct Button {
     disabled: bool,
     busy: bool,
     tip: Option<SharedString>,
+    keys: Option<SharedString>,
     focus: Option<gpui::FocusHandle>,
     click: Option<Click>,
 }
@@ -89,6 +90,7 @@ impl Button {
             disabled: false,
             busy: false,
             tip: None,
+            keys: None,
             focus: None,
             click: None,
         }
@@ -125,6 +127,12 @@ impl Button {
     /// A tooltip that says more than the title does.
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// Its shortcut after the title, in a panel that's worked from the keyboard. Only for a button with no fill.
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = Some(keys.into());
         self
     }
 
@@ -208,7 +216,8 @@ impl RenderOnce for Button {
                     .size(TextRole::Label.size())
                     .color(ink(words))
             }))
-            .when(!self.title.is_empty(), |d| d.child(self.title.clone()));
+            .when(!self.title.is_empty(), |d| d.child(self.title.clone()))
+            .children(self.keys.map(|keys| key_hint(&r, &keys)));
         let click = if self.busy { None } else { self.click };
         pressable(
             frame,
