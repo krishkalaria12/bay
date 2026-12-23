@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Timelike;
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -170,6 +170,24 @@ pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
     }
 }
 
+/// Fire once per scheduled local minute, including across a repeated hour at the end of DST.
+fn daily_due(
+    last_run: &mut HashMap<String, (NaiveDate, u32, u32)>,
+    id: &str,
+    at: &str,
+    now: NaiveDateTime,
+) -> bool {
+    if parse_hhmm(at) != Some((now.hour(), now.minute())) {
+        return false;
+    }
+    let minute = (now.date(), now.hour(), now.minute());
+    if last_run.get(id) == Some(&minute) {
+        return false;
+    }
+    last_run.insert(id.to_owned(), minute);
+    true
+}
+
 /// Generates the OS login-service descriptor for `bay hooks run` on the current platform.
 pub fn render_service_descriptor(
     bay_bin: &Path,
@@ -212,10 +230,24 @@ pub fn render_service_descriptor(
 
     #[cfg(target_os = "linux")]
     {
-        let path = home_dir().join(".config/systemd/user/bay-hooks.service");
+        let path = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home_dir().join(".config"))
+            .join("systemd/user/bay-hooks.service");
         let exec_start = args
             .iter()
-            .map(|a| format!("\"{}\"", a.replace('"', "\\\"")))
+            .map(|a| {
+                format!(
+                    "\"{}\"",
+                    a.replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('%', "%%")
+                        .replace('$', "$$")
+                        .replace('\n', "\\n")
+                        .replace('\r', "\\r")
+                )
+            })
             .collect::<Vec<_>>()
             .join(" ");
         let unit = format!(
@@ -229,10 +261,10 @@ pub fn render_service_descriptor(
         let path = data_root(data_dir).join("bay-hooks-task.cmd");
         let cmdline = args
             .iter()
-            .map(|a| format!("\"{}\"", a.replace('"', "\"\"")))
+            .map(|a| format!("\"{}\"", a.replace('%', "%%").replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" ");
-        let script = format!("@echo off\r\n{cmdline}\r\n");
+        let script = format!("@echo off\r\nsetlocal DisableDelayedExpansion\r\n{cmdline}\r\n");
         (path, script, "windows-task-scheduler")
     }
 }
@@ -242,6 +274,77 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// Commands use direct argument vectors so paths with spaces survive registration.
+/// launchd picks up the plist in ~/Library/LaunchAgents at login.
+fn service_commands(kind: &str, path: &Path, install: bool) -> Vec<Command> {
+    let command = |program: &str, args: &[&str]| {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    };
+    match (kind, install) {
+        ("systemd-user", true) => vec![
+            command("systemctl", &["--user", "daemon-reload"]),
+            command(
+                "systemctl",
+                &["--user", "enable", "--now", "bay-hooks.service"],
+            ),
+        ],
+        ("systemd-user", false) => vec![command(
+            "systemctl",
+            &["--user", "disable", "--now", "bay-hooks.service"],
+        )],
+        ("windows-task-scheduler", true) => vec![command(
+            "schtasks.exe",
+            &[
+                "/Create",
+                "/TN",
+                "BayHooks",
+                "/SC",
+                "ONLOGON",
+                "/IT",
+                "/TR",
+                &format!("\"{}\"", path.display()),
+                "/F",
+            ],
+        )],
+        ("windows-task-scheduler", false) => vec![
+            command("schtasks.exe", &["/End", "/TN", "BayHooks"]),
+            command("schtasks.exe", &["/Delete", "/TN", "BayHooks", "/F"]),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+async fn register_service(kind: &str, path: &Path, install: bool) -> Result<(), String> {
+    for mut command in service_commands(kind, path, install) {
+        let program = command
+            .as_std()
+            .get_program()
+            .to_string_lossy()
+            .into_owned();
+        // A task that hasn't run since installation may already be stopped.
+        let stopping = command
+            .as_std()
+            .get_args()
+            .next()
+            .is_some_and(|a| a == "/End");
+        let output = command
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .map_err(|err| format!("couldn't run {program}: {err}"))?;
+        if !output.status.success() && !stopping {
+            return Err(format!(
+                "{program} exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -446,6 +549,9 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
                 )
                 .status;
             }
+            if let Err(err) = register_service(kind, &path, true).await {
+                return fail(1, &format!("bay hooks install: {err}")).status;
+            }
             if args.json {
                 say(
                     &json!({ "installed": true, "kind": kind, "path": path.to_string_lossy() })
@@ -459,11 +565,22 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
         HooksCommand::Uninstall => {
             let bay_bin = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bay"));
             let (path, _, kind) = render_service_descriptor(&bay_bin, args.data_dir.as_deref());
-            let removed = if path.exists() {
-                std::fs::remove_file(&path).is_ok()
-            } else {
-                false
-            };
+            let removed = path.exists();
+            if removed {
+                if let Err(err) = register_service(kind, &path, false).await {
+                    return fail(1, &format!("bay hooks uninstall: {err}")).status;
+                }
+                if let Err(err) = std::fs::remove_file(&path) {
+                    return fail(
+                        1,
+                        &format!(
+                            "bay hooks uninstall: couldn't remove {}: {err}",
+                            path.display()
+                        ),
+                    )
+                    .status;
+                }
+            }
             if args.json {
                 say(&json!({ "uninstalled": removed, "kind": kind, "path": path.to_string_lossy() }).to_string());
             } else if removed {
@@ -480,6 +597,24 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
     }
 }
 
+async fn subscribe_to_events(data_dir: Option<&str>) -> ControlClient {
+    loop {
+        if let Ok(mut client) = ControlClient::connect(data_dir, Duration::from_secs(2)).await
+            && client
+                .call(
+                    "events.subscribe",
+                    json!({ "events": ["*"], "fullUrls": false }),
+                    Duration::from_secs(3),
+                )
+                .await
+                .is_ok()
+        {
+            return client;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
     let ctrl_c = interrupted();
     tokio::pin!(ctrl_c);
@@ -487,42 +622,37 @@ async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
     let mut cfg = load_hooks_config(cfg_path).unwrap_or_default();
     let mut last_mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
     let mut last_interval_run: HashMap<String, Instant> = HashMap::new();
-    let mut last_at_minute: HashMap<String, (u32, u32)> = HashMap::new();
+    let mut last_at_minute = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
 
+    // Keep the in-flight handshake across ticks. A slow or offline browser must
+    // neither block scheduled rules nor trigger a new connection every second.
+    let subscribe = subscribe_to_events(data_dir);
+    tokio::pin!(subscribe);
     let mut client: Option<ControlClient> = None;
+    let mut needs_events = false;
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
-        // Hot-reload hooks.json when modified on disk.
-        let mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
-        if mtime != last_mtime {
-            last_mtime = mtime;
-            if let Ok(reloaded) = load_hooks_config(cfg_path) {
-                cfg = reloaded;
-            }
-        }
-
-        if client.is_none()
-            && let Ok(mut c) = ControlClient::connect(data_dir, Duration::from_secs(2)).await
-            && c.call(
-                "events.subscribe",
-                json!({ "events": ["*"], "fullUrls": false }),
-                Duration::from_secs(3),
-            )
-            .await
-            .is_ok()
-        {
-            client = Some(c);
-        }
-
         tokio::select! {
             biased;
             _ = &mut ctrl_c => return 130,
             _ = tick.tick() => {
+                // Check the file once a second, independent of the event rate.
+                let mtime = std::fs::metadata(cfg_path).and_then(|m| m.modified()).ok();
+                if mtime != last_mtime && let Ok(reloaded) = load_hooks_config(cfg_path) {
+                    cfg = reloaded;
+                    last_mtime = mtime;
+                }
+                let enabled = cfg.hooks.iter().any(|r| r.enabled && r.on.is_some());
+                if needs_events && !enabled {
+                    client = None;
+                    subscribe.set(subscribe_to_events(data_dir));
+                }
+                needs_events = enabled;
                 // Fire `every_secs` and `at` scheduled hooks.
                 let now = Instant::now();
-                let local_now = chrono::Local::now();
-                let hm = (local_now.hour(), local_now.minute());
+                let local_now = chrono::Local::now().naive_local();
                 for rule in &cfg.hooks {
                     if !rule.enabled {
                         continue;
@@ -542,11 +672,8 @@ async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
                         }
                     }
                     if let Some(ref at_str) = rule.at
-                        && let Some(target_hm) = parse_hhmm(at_str)
-                        && target_hm == hm
-                        && last_at_minute.get(&rule.id).copied() != Some(hm)
+                        && daily_due(&mut last_at_minute, &rule.id, at_str, local_now)
                     {
-                        last_at_minute.insert(rule.id.clone(), hm);
                         dispatch_rule(
                             rule.clone(),
                             json!({ "trigger": "at", "at": at_str }),
@@ -555,6 +682,9 @@ async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
                         );
                     }
                 }
+            }
+            connected = &mut subscribe, if needs_events && client.is_none() => {
+                client = Some(connected);
             }
             ev_res = async {
                 match client.as_mut() {
@@ -580,6 +710,7 @@ async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
                     }
                     Ok(None) | Err(_) => {
                         client = None;
+                        subscribe.set(subscribe_to_events(data_dir));
                     }
                 }
             }
@@ -670,12 +801,122 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pending_event_handshake_does_not_delay_a_scheduled_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_str();
+        let cfg = dir.path().join("hooks.json");
+        std::fs::write(
+            &cfg,
+            json!({"hooks":[
+                {"id":"event","on":"tab.*","call":"ping"},
+                {"id":"timer","everySecs":60,"call":"ping"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let listener =
+            tokio::net::UnixListener::bind(crate::control_client::socket_path(data)).unwrap();
+        // Neither handshake gets a reply. Both must start before the first timeout.
+        let accept_both = async {
+            let _first = listener.accept().await.unwrap();
+            let _second = listener.accept().await.unwrap();
+        };
+        tokio::select! {
+            _ = run_hooks_daemon(data, &cfg) => panic!("hooks daemon stopped"),
+            result = tokio::time::timeout(Duration::from_secs(1), accept_both) => result.unwrap(),
+        }
+    }
+
+    #[test]
+    fn daily_hooks_fire_once_per_local_minute_and_again_tomorrow() {
+        let mut last = HashMap::new();
+        let today = "2026-12-31T09:00:00".parse::<NaiveDateTime>().unwrap();
+        assert!(!daily_due(&mut last, "tidy", "09:01", today));
+        assert!(daily_due(&mut last, "tidy", "09:00", today));
+        assert!(!daily_due(
+            &mut last,
+            "tidy",
+            "09:00",
+            today + chrono::Duration::seconds(57)
+        ));
+        assert!(daily_due(&mut last, "other", "09:00", today));
+        assert!(daily_due(
+            &mut last,
+            "tidy",
+            "09:00",
+            today + chrono::Duration::days(1)
+        ));
+    }
+
     #[test]
     fn parse_hhmm_validates_bounds() {
         assert_eq!(parse_hhmm("09:30"), Some((9, 30)));
         assert_eq!(parse_hhmm("23:59"), Some((23, 59)));
         assert_eq!(parse_hhmm("24:00"), None);
         assert_eq!(parse_hhmm("12:60"), None);
+    }
+
+    #[test]
+    fn service_install_and_uninstall_use_login_managers() {
+        let commands = |kind, install| {
+            service_commands(kind, Path::new(r"C:\Bay Data\bay-hooks-task.cmd"), install)
+                .iter()
+                .map(|command| {
+                    let cmd = command.as_std();
+                    std::iter::once(cmd.get_program())
+                        .chain(cmd.get_args())
+                        .map(|arg| arg.to_str().unwrap().to_owned())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            commands("systemd-user", true),
+            [
+                vec!["systemctl", "--user", "daemon-reload"],
+                vec![
+                    "systemctl",
+                    "--user",
+                    "enable",
+                    "--now",
+                    "bay-hooks.service"
+                ],
+            ]
+        );
+        assert_eq!(
+            commands("systemd-user", false),
+            [vec![
+                "systemctl",
+                "--user",
+                "disable",
+                "--now",
+                "bay-hooks.service"
+            ],]
+        );
+        assert_eq!(
+            commands("windows-task-scheduler", true),
+            [vec![
+                "schtasks.exe",
+                "/Create",
+                "/TN",
+                "BayHooks",
+                "/SC",
+                "ONLOGON",
+                "/IT",
+                "/TR",
+                r#""C:\Bay Data\bay-hooks-task.cmd""#,
+                "/F"
+            ],]
+        );
+        assert_eq!(
+            commands("windows-task-scheduler", false),
+            [
+                vec!["schtasks.exe", "/End", "/TN", "BayHooks"],
+                vec!["schtasks.exe", "/Delete", "/TN", "BayHooks", "/F"],
+            ]
+        );
     }
 
     #[test]
