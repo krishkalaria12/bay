@@ -192,7 +192,7 @@ pub struct Roles {
     pub dark: bool,
     /// Increase Contrast is on.
     pub contrast: bool,
-    /// What's behind, from its top to its foot.
+    /// What's behind, from its top to its foot. A glass frame's is what it shows with no desktop through it.
     pub ground: [Rgba; 2],
     pub text: Rgba,
     pub text_second: Rgba,
@@ -235,8 +235,19 @@ pub struct Roles {
     pub panel_edge: Rgba,
 }
 
-pub(crate) const fn rgb(hex: u32) -> Rgba {
+/// An opaque color from its hex number.
+pub const fn rgb(hex: u32) -> Rgba {
     ink(hex, 1.)
+}
+
+/// An opaque gray, from 0 (black) to 1.
+pub(crate) const fn gray(shade: f32) -> Rgba {
+    Rgba {
+        r: shade,
+        g: shade,
+        b: shade,
+        a: 1.,
+    }
 }
 
 const fn ink(hex: u32, a: f32) -> Rgba {
@@ -246,6 +257,11 @@ const fn ink(hex: u32, a: f32) -> Rgba {
         b: (hex & 0xff) as f32 / 255.,
         a,
     }
+}
+
+/// On, chosen in a form, focused.
+pub const fn accent(dark: bool) -> Rgba {
+    rgb(if dark { 0x0a84ff } else { 0x007aff })
 }
 
 const WHITE: u32 = 0xff_ffff;
@@ -289,6 +305,25 @@ pub(crate) fn readable(ink: Rgba, alpha: f32, least: f64, ground: &[Rgba]) -> Rg
         .unwrap_or(Rgba { a: 1., ..ink })
 }
 
+impl Roles {
+    /// `hue` as text on `ground`: itself where it reads, else as little of the text's own color over it as makes it.
+    pub fn readable(&self, hue: Rgba, ground: &[Rgba]) -> Rgba {
+        const STEPS: u8 = 10;
+        let least = if self.contrast {
+            TEXT_CONTRAST_INCREASED
+        } else {
+            TEXT_CONTRAST
+        };
+        (0..STEPS)
+            .map(|step| {
+                let a = f32::from(step) / f32::from(STEPS);
+                over(Rgba { a, ..self.text }, hue)
+            })
+            .find(|&ink| contrast_on(ink, ground) >= least)
+            .unwrap_or(self.text)
+    }
+}
+
 impl Theme {
     /// An app page's own background: always opaque, whatever the window is made of.
     pub const fn page_color(&self) -> &'static str {
@@ -305,7 +340,16 @@ impl Theme {
         };
         let panel = read(&self.panel);
         let ground = match ground {
-            Ground::Window => [read(&self.window_tint[0]), read(&self.window_tint[1])],
+            Ground::Window => {
+                let shown = [read(&self.window_tint[0]), read(&self.window_tint[1])];
+                if !self.glass {
+                    return self.roles_over(shown, panel);
+                }
+                return Roles {
+                    ground: shown,
+                    ..self.roles_over(self.frame_at_worst(), panel)
+                };
+            }
             Ground::Page => [read(self.page_color()); 2],
             Ground::Panel => [panel; 2],
             Ground::Color(color) => [read(color); 2],
@@ -349,7 +393,7 @@ impl Theme {
             action_hover: pick(rgb(0xe2e2e6), rgb(0x2f2f32)),
             action_pressed: pick(rgb(0xcfcfd5), rgb(0x3f3f43)),
             on_action: pick(rgb(0x1c1c1e), rgb(WHITE)),
-            accent: pick(rgb(0x0a84ff), rgb(0x007aff)),
+            accent: accent(dark),
             on_accent: rgb(WHITE),
             link: match (dark, more) {
                 (true, false) => rgb(0x3d9bff),
