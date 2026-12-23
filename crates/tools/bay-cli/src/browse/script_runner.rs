@@ -15,6 +15,7 @@ use clap::Args;
 use rquickjs::{Context, Function, Promise, Runtime};
 use serde_json::{Value, json};
 
+use crate::engine::error_text;
 use crate::output::{complain, fail, say};
 use crate::transform::prepare;
 
@@ -131,10 +132,11 @@ pub fn run_script_capture(
         match promise.finish::<String>() {
             Ok(raw) => serde_json::from_str::<Value>(&raw).map_err(|e| format!("bad JSON: {e}")),
             Err(err) => {
+                let message = error_text(&ctx, &err);
                 let trace: String = ctx
                     .eval("JSON.stringify(__bayTrace)")
                     .unwrap_or_else(|_| "[]".to_owned());
-                Err(format!("{err} (trace: {trace})"))
+                Err(format!("{message}\n(trace: {trace})"))
             }
         }
     })
@@ -229,7 +231,8 @@ pub fn run_repl(args: ReplArgs) -> i32 {
         }
         turn += 1;
         let result: Result<Value, String> = ctx.with(|ctx| {
-            let val: rquickjs::Value<'_> = ctx.eval(trimmed).map_err(|e| e.to_string())?;
+            let val: rquickjs::Value<'_> =
+                ctx.eval(trimmed).map_err(|e| error_text(&ctx, &e))?;
             ctx.globals()
                 .set(format!("$out{turn}"), val.clone())
                 .map_err(|e| e.to_string())?;

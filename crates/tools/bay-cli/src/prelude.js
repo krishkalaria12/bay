@@ -66,6 +66,12 @@ async function call(op, arg) {
 
 // MARK: inspect
 
+/** An error with its message: QuickJS keeps only the place it was thrown in `stack`. */
+function bayErrorText(error) {
+  if (!(error instanceof Error)) return String(error);
+  return `${error.name}: ${error.message}\n${error.stack || ""}`.trimEnd();
+}
+
 function inspect(value, depth = 0, seen = []) {
   if (value === null) return "null";
 
@@ -87,7 +93,7 @@ function inspect(value, depth = 0, seen = []) {
 
   seen = seen.concat([value]);
 
-  if (value instanceof Error) return value.stack || `${value.name}: ${value.message}`;
+  if (value instanceof Error) return bayErrorText(value);
 
   if (Array.isArray(value)) {
     const items = value.slice(0, 100).map((item) => inspect(item, depth + 1, seen));
