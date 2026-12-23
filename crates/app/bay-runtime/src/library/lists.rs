@@ -429,7 +429,7 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
     let space_name = |id: &str| {
         b.spaces
             .get(id)
-            .map_or("Deleted Space".to_owned(), |s| s.name.clone())
+            .map_or("Deleted space".to_owned(), |s| s.name.clone())
     };
     let list = |tabs: &[&TabSnapshot]| {
         tabs.iter()
@@ -489,7 +489,7 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
         entries.push(ArchiveEntry {
             id: entry.id.clone(),
             title: if entry.group.name.is_empty() {
-                "Tab Group".into()
+                "Tab group".into()
             } else {
                 entry.group.name.clone()
             },
@@ -513,7 +513,7 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
         }
         entries.push(ArchiveEntry {
             id: entry.id.clone(),
-            title: "Closed Window".into(),
+            title: "Closed window".into(),
             detail: format!(
                 "{} · {} tabs · {}",
                 space_name(&entry.window.space_id),
@@ -551,7 +551,7 @@ pub fn file_kind(name: &str) -> String {
         "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" => "Video",
         "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" => "Audio",
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => "Archive",
-        "dmg" => "Disk Image",
+        "dmg" => "Disk image",
         _ => return ext.to_ascii_uppercase(),
     };
     kind.into()

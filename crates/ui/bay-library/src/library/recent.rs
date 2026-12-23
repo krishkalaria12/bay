@@ -149,7 +149,7 @@ fn file_row(
             cx.stop_propagation();
             if exists {
                 close(&w, cx);
-                bay_platform::files::open_with_feedback(&path, &w, "Couldn’t Open File", cx);
+                bay_platform::files::open_with_feedback(&path, &w, "Couldn’t open file", cx);
             }
         })
 }

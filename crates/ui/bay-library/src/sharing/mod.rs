@@ -46,12 +46,12 @@ pub fn share_collection(host: &Host, window_id: &str, source: CollectionSource, 
                     show(
                         cx,
                         &window,
-                        Toast::new("link", "Share Link Copied").message(plan.copied),
+                        Toast::new("link", "Share link copied").message(plan.copied),
                     );
                 }),
             );
         }
-        Err(message) => tell("Cannot Share Collection", &message, Some(window_id), cx),
+        Err(message) => tell("Can’t share this collection", &message, Some(window_id), cx),
     }
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn import_url(host: &Host, url: &str, window_id: Option<&str>, cx: &m
         Err(message) => {
             PENDING.with(|p| p.borrow_mut().remove(url));
             return tell(
-                "Cannot Add Shared Folder",
+                "Can’t add this shared folder",
                 &message,
                 plan_window(host, window_id, cx).as_deref(),
                 cx,
@@ -113,10 +113,10 @@ pub(crate) fn import_url(host: &Host, url: &str, window_id: Option<&str>, cx: &m
                 Ok((window, _)) => show(
                     cx,
                     &window,
-                    Toast::new("folder", "Folder Added").message(plan.collection_title.clone()),
+                    Toast::new("folder", "Folder added").message(plan.collection_title.clone()),
                 ),
                 Err(message) => tell(
-                    "Cannot Add Shared Folder",
+                    "Can’t add this shared folder",
                     &message,
                     plan.window_id.as_deref(),
                     cx,

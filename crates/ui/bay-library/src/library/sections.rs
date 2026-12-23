@@ -656,7 +656,7 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
         let chosen = usize::from(b.only_small);
         let pick = Segmented::new(
             "archive-filter",
-            "Tabs Shown",
+            "Tabs shown",
             ["All", "Little Bay"],
             chosen,
             &b.roles,
