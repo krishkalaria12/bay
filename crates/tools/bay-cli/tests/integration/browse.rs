@@ -39,6 +39,7 @@ struct MockCdpState {
     /// How many of the first sessions belong to tabs that were closed.
     closed_sessions: AtomicUsize,
     methods: Mutex<Vec<String>>,
+    created_targets: Mutex<Vec<Value>>,
     key_ups: Mutex<Vec<String>>,
 }
 
@@ -52,6 +53,7 @@ impl MockCdpState {
             world: AtomicU64::new(42),
             closed_sessions: AtomicUsize::new(0),
             methods: Mutex::new(Vec::new()),
+            created_targets: Mutex::new(Vec::new()),
             key_ups: Mutex::new(Vec::new()),
         })
     }
@@ -151,7 +153,10 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 "url": "https://bay.example"
                             }]
                         }),
-                        "Target.createTarget" => json!({ "targetId": "T2" }),
+                        "Target.createTarget" => {
+                            state.created_targets.lock().await.push(params.clone());
+                            json!({ "targetId": "T2" })
+                        }
                         "Target.attachToTarget" => {
                             let n = state.attaches.fetch_add(1, Ordering::SeqCst) + 1;
                             json!({ "sessionId": format!("S{n}") })
@@ -470,6 +475,23 @@ fn an_action_flow_needs_no_expected_keys() {
     .unwrap();
 
     assert!(flow.expected_keys.is_empty());
+}
+
+#[tokio::test]
+async fn open_and_clone_leave_the_front_tab_in_front() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("background", ws_url).await;
+
+    daemon
+        .send("open", json!({ "url": "https://bay.example" }))
+        .await
+        .unwrap();
+    daemon.send("clone", json!({})).await.unwrap();
+
+    let created = browser.created_targets.lock().await;
+    assert_eq!(created.len(), 2);
+    assert!(created.iter().all(|tab| tab["background"] == json!(true)));
 }
 
 #[tokio::test]

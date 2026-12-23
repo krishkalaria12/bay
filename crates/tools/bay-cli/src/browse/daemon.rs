@@ -419,7 +419,7 @@ async fn run_command(
                 .cdp_call(
                     state,
                     "Target.createTarget",
-                    &json!({ "url": url }),
+                    &json!({ "url": url, "background": true }),
                     None,
                     true,
                     15_000,

@@ -778,7 +778,7 @@ pub async fn clone_tab(
         .cdp_call(
             state,
             "Target.createTarget",
-            &json!({ "url": url }),
+            &json!({ "url": url, "background": true }),
             None,
             true,
             15_000,
