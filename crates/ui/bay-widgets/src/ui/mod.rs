@@ -38,6 +38,7 @@ mod surface;
 pub use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
+pub(crate) use field::selection;
 pub use field::{Field, labelled, style_field};
 pub use list::{ListRow, Progress, Tab, group_slice};
 pub use look::{ColorDot, PictureInks, color_dot, layout_picker, picture_frame};
@@ -49,8 +50,8 @@ pub use panel::{
 };
 pub use row::{MenuRow, Row, found_tint, group, section_header};
 pub use surface::{
-    Surface, glass_state, reduce_transparency, set_reduce_transparency, shadow, surface_look,
-    surface_presence,
+    Surface, frame_on_glass, glass_state, reduce_transparency, see_through,
+    set_reduce_transparency, shadow, surface_look, surface_presence,
 };
 
 use std::sync::{Arc, LazyLock};

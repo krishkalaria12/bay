@@ -76,8 +76,6 @@ pub struct TextInput {
     accessibility_label: Option<SharedString>,
     placeholder_color: Option<gpui::Hsla>,
     placeholder_offset_y: f32,
-    selection_color: Option<gpui::Hsla>,
-    caret_color: Option<gpui::Hsla>,
     tab_navigation: bool,
     text_size: f32,
     metrics: Option<(f32, f32)>,
@@ -116,8 +114,6 @@ impl TextInput {
             accessibility_label: None,
             placeholder_color: None,
             placeholder_offset_y: 0.,
-            selection_color: None,
-            caret_color: None,
             tab_navigation: false,
             text_size: 15.,
             metrics: None,
@@ -247,34 +243,6 @@ impl TextInput {
     pub fn set_text_size(&mut self, text_size: f32, cx: &mut Context<Self>) {
         if self.text_size != text_size {
             self.text_size = text_size;
-            cx.notify();
-        }
-    }
-
-    /// The selected text's fill (TextInput selectionColor), leaving the caret's color unchanged.
-    pub fn set_selection_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
-        if self.selection_color != Some(color) {
-            self.selection_color = Some(color);
-            cx.notify();
-        }
-    }
-
-    /// The caret's color (an AppKit field's insertion point takes the text's color), blue when unset.
-    pub fn set_caret_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
-        if self.caret_color != Some(color) {
-            self.caret_color = Some(color);
-            cx.notify();
-        }
-    }
-
-    /// The insertion point's color (TextInput cursorColor).
-    pub fn set_cursor_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
-        self.set_caret_color(color, cx);
-    }
-
-    pub fn set_placeholder_color(&mut self, color: gpui::Hsla, cx: &mut Context<Self>) {
-        if self.placeholder_color != Some(color) {
-            self.placeholder_color = Some(color);
             cx.notify();
         }
     }

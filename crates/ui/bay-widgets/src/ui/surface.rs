@@ -34,6 +34,16 @@ pub fn glass_state(theme: &Theme, window: &Window) -> GlassState {
     theme.glass_state(window.composites_liquid_glass(), reduce_transparency())
 }
 
+/// Whether this window has glass in it: it's chosen, nothing asks for solid colours, and the system has the materials.
+pub fn see_through(theme: &Theme, window: &Window) -> bool {
+    theme.glass && !theme.contrast && !reduce_transparency() && window.composites_visual_effects()
+}
+
+/// Whether the window's frame shows the desktop through it. A full-screen window has no desktop behind it.
+pub fn frame_on_glass(theme: &Theme, window: &Window) -> bool {
+    see_through(theme, window) && !window.is_fullscreen()
+}
+
 /// What a surface is made of in this window, and the colours of what goes on it.
 pub fn surface_look(role: SurfaceRole, theme: &Theme, window: &Window) -> SurfaceLook {
     theme.surface(role, glass_state(theme, window))

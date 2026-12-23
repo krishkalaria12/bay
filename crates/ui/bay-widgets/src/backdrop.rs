@@ -1,21 +1,21 @@
-//! The window's backdrop: a solid window's colours as a top-to-bottom OKLab
-//! gradient with film grain; a glass one's (Appearance › Window › Glass) the desktop through a system material, under
-//! its space's tint and the same grain. Content draws over it.
+//! The window's backdrop: its colours as a top-to-bottom OKLab gradient with film grain or, on glass (Appearance ›
+//! Window › Glass), the desktop through a system material under its space's gradient and the same grain
+//! (`bay_theme::frame`). Content draws over it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bay_theme::Theme;
+use bay_theme::frame::FrameGlass;
 use gpui::{
-    App, ColorSpace, IntoElement, ParentElement, RenderImage, RenderOnce, Styled, Window, div,
-    linear_color_stop, linear_gradient, px,
+    App, Bounds, ColorSpace, Corners, IntoElement, ParentElement, Pixels, RenderImage, RenderOnce,
+    Rgba, Styled, VisualEffectBlending, VisualEffectMaterial, VisualEffectState, Window, div,
+    linear_color_stop, linear_gradient, px, visual_effect,
 };
 
-#[cfg(target_os = "macos")]
-use gpui::{VisualEffectBlending, VisualEffectMaterial, VisualEffectState, visual_effect};
-
 use crate::color;
+use crate::ui::ink;
 
 /// Grain cells a tile holds on a side.
 const GRAIN_CELLS: u32 = 128;
@@ -68,148 +68,137 @@ fn tile_image(points: f32, backing: f32) -> Option<Arc<RenderImage>> {
 }
 
 /// A layer filling its parent.
-#[cfg(target_os = "macos")]
 fn cover() -> gpui::Div {
-    div().absolute().top_0().left_0().size_full()
+    div().absolute().inset_0()
+}
+
+/// Two colours from the top to the foot.
+fn gradient([top, foot]: [Rgba; 2]) -> gpui::Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(foot, 1.),
+    )
+    .color_space(ColorSpace::Oklab)
 }
 
 /// The window's backdrop for a theme: fills its parent, behind the window's content.
 #[derive(IntoElement)]
 pub struct WindowBackdrop {
-    #[cfg(target_os = "macos")]
-    dark: bool,
-    #[cfg(target_os = "macos")]
-    glass: bool,
+    glass: Option<FrameGlass>,
+    solid: [Rgba; 2],
     grain: f32,
-    #[cfg(target_os = "macos")]
-    backdrop: bay_theme::BackdropTint,
-    window_tint: [gpui::Rgba; 2],
-    /// Points to a grain cell.
-    grain_scale: f32,
+    corner: f32,
 }
 
 impl WindowBackdrop {
-    pub fn new(theme: &Theme) -> Self {
+    /// The window's own, on glass or solid (`ui::frame_on_glass`).
+    pub fn new(theme: &Theme, glass: bool) -> Self {
         Self {
-            #[cfg(target_os = "macos")]
-            dark: theme.dark,
-            #[cfg(target_os = "macos")]
-            glass: theme.glass,
+            glass: glass.then(|| theme.frame_glass()),
+            solid: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
             grain: theme.grain as f32,
-            #[cfg(target_os = "macos")]
-            backdrop: theme.backdrop.clone(),
-            window_tint: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
-            grain_scale: 1.0,
+            corner: 0.,
         }
+    }
+
+    /// A part of the frame that slides out over the page, `corner` its corners: always solid.
+    pub fn over_page(theme: &Theme, corner: f32) -> Self {
+        Self {
+            corner,
+            ..Self::new(theme, false)
+        }
+    }
+
+    /// Only the colour of the frame's top, for what's no taller than the tabs there.
+    pub fn top(mut self) -> Self {
+        self.solid[1] = self.solid[0];
+        self
     }
 }
 
 /// The grain over the whole window: painted in a single canvas element (1 layout node instead of 100-240 `img()` nodes).
 pub fn grain(opacity: f32, scale: f32, window: &Window) -> Option<gpui::Div> {
+    rounded_grain(opacity, scale, 0., window)
+}
+
+fn rounded_grain(opacity: f32, scale: f32, corner: f32, window: &Window) -> Option<gpui::Div> {
     if opacity <= 0.0 {
         return None;
     }
-    let backing = window.scale_factor();
-    let tile = tile_image(scale, backing)?;
+    let tile = tile_image(scale, window.scale_factor())?;
     let side = GRAIN_CELLS as f32 * scale;
     Some(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .opacity(opacity.clamp(0.0, 1.0))
-            .child(
-                gpui::canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| {
-                        let width = bounds.size.width.as_f32();
-                        let height = bounds.size.height.as_f32();
-                        if width <= 0.0 || height <= 0.0 || side <= 0.0 {
-                            return;
-                        }
-                        let columns = (width / side).ceil() as usize;
-                        let rows = (height / side).ceil() as usize;
-                        let tile_size = gpui::size(px(side), px(side));
-                        for row in 0..rows {
-                            let y = bounds.origin.y + px(row as f32 * side);
-                            for col in 0..columns {
-                                let tile_bounds = gpui::Bounds {
-                                    origin: gpui::point(bounds.origin.x + px(col as f32 * side), y),
-                                    size: tile_size,
-                                };
-                                let _ = window.paint_image(
-                                    tile_bounds.intersect(&bounds),
-                                    tile_bounds,
-                                    gpui::Corners::default(),
-                                    tile.clone(),
-                                    0,
-                                    false,
-                                );
-                            }
-                        }
-                    },
-                )
-                .size_full(),
-            ),
+        cover().opacity(opacity.clamp(0.0, 1.0)).child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| paint_grain(bounds, &tile, side, corner, window),
+            )
+            .size_full(),
+        ),
     )
+}
+
+/// Lays `side` point tiles over `bounds`, cut to its round corners.
+fn paint_grain(
+    bounds: Bounds<Pixels>,
+    tile: &Arc<RenderImage>,
+    side: f32,
+    corner: f32,
+    window: &mut Window,
+) {
+    let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+    if width <= 0.0 || height <= 0.0 || side <= 0.0 {
+        return;
+    }
+    let columns = (width / side).ceil() as usize;
+    let rows = (height / side).ceil() as usize;
+    for row in 0..rows {
+        for col in 0..columns {
+            let tile_bounds = Bounds {
+                origin: bounds.origin + gpui::point(px(col as f32 * side), px(row as f32 * side)),
+                size: gpui::size(px(side), px(side)),
+            };
+            let round = |at_corner: bool| px(if at_corner { corner } else { 0. });
+            let (top, foot) = (row == 0, row + 1 == rows);
+            let (left, right) = (col == 0, col + 1 == columns);
+            let corners = Corners {
+                top_left: round(top && left),
+                top_right: round(top && right),
+                bottom_right: round(foot && right),
+                bottom_left: round(foot && left),
+            };
+            let _ = window.paint_image(
+                tile_bounds.intersect(&bounds),
+                tile_bounds,
+                corners,
+                tile.clone(),
+                0,
+                false,
+            );
+        }
+    }
 }
 
 impl RenderOnce for WindowBackdrop {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let grain = grain(self.grain, self.grain_scale, window);
-        let fill = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .overflow_hidden();
-        #[cfg(target_os = "macos")]
-        if self.glass {
-            // Glass: the desktop through the material, a base wash for the appearance, then the space's gradient as a
-            // solid window runs it, at the tint's alpha.
-            let tint = &self.backdrop;
-            let alpha = tint.tint_alpha as f32 * if self.dark { 0.5 } else { 0.75 };
-            let at = |hex: &str| {
-                let mut c = color(hex);
-                c.a = alpha;
-                c
-            };
-            let base = if self.dark {
-                gpui::rgba(0x00000066)
-            } else {
-                gpui::rgba(0xffffffcc)
-            };
-            let material = visual_effect(VisualEffectMaterial::HudWindow)
-                .blending(VisualEffectBlending::BehindWindow)
-                .state(VisualEffectState::FollowsWindowActiveState)
-                .emphasized(true)
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full();
-            let wash = cover().bg(base);
-            let tinted = cover().bg(linear_gradient(
-                180.,
-                linear_color_stop(at(&tint.tint_color), 0.),
-                linear_color_stop(at(&tint.tint_end), 1.),
-            )
-            .color_space(ColorSpace::Oklab));
+        let grain = rounded_grain(self.grain, 1., self.corner, window);
+        let fill = cover().overflow_hidden();
+        let Some(glass) = self.glass else {
             return fill
-                .child(material)
-                .child(wash)
-                .child(tinted)
-                .children(grain)
-                .into_any_element();
-        }
-        // GPUI's native materials currently have no Windows/Linux implementation. Use the theme's opaque
-        // inactive-window colours there so text remains readable even when the saved theme requests glass.
-        let gradient = linear_gradient(
-            180.,
-            linear_color_stop(self.window_tint[0], 0.),
-            linear_color_stop(self.window_tint[1], 1.),
-        )
-        .color_space(ColorSpace::Oklab);
-        fill.bg(gradient).children(grain).into_any_element()
+                .rounded(px(self.corner))
+                .bg(gradient(self.solid))
+                .children(grain);
+        };
+        let material = visual_effect(VisualEffectMaterial::HudWindow)
+            .blending(VisualEffectBlending::BehindWindow)
+            .state(VisualEffectState::FollowsWindowActiveState)
+            .emphasized(true)
+            .absolute()
+            .inset_0();
+        fill.child(material)
+            .child(cover().bg(ink(glass.layer)))
+            .child(cover().bg(gradient(glass.tint.map(ink))))
+            .children(grain)
     }
 }
