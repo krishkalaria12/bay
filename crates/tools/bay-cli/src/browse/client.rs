@@ -103,38 +103,31 @@ pub async fn send_command(
     let config = build_config(opts);
     ensure_private_browse_dir(&config.browse_dir).map_err(BrowseClientError::Transport)?;
 
-    let mut cold_start = false;
-    let first_attempt = try_round_trip(&config, cmd, &params, timeout).await;
-    match first_attempt {
-        Ok(value) => return Ok(BrowseReply { value, cold_start }),
-        Err(BrowseClientError::Remote { code, message }) => {
-            return Err(BrowseClientError::Remote { code, message });
-        }
-        Err(BrowseClientError::Transport(_)) if !spawn_if_missing => {
+    let (link, cold_start) = match connect(&config).await {
+        Ok(link) => (link, false),
+        Err(_) if !spawn_if_missing => {
             return Err(BrowseClientError::Transport(
                 "No browse daemon is running for this session.".to_owned(),
             ));
         }
-        Err(BrowseClientError::Transport(_)) => {}
-    }
+        Err(_) => (start_daemon(&config).await?, true),
+    };
 
-    // Cold start: spawn detached daemon passing config exclusively over stdin.
-    cold_start = true;
-    spawn_detached_daemon(&config).map_err(BrowseClientError::Transport)?;
+    // Sent once: a command that got no answer may still have run.
+    let value = round_trip(link, cmd, &params, timeout).await?;
+    Ok(BrowseReply { value, cold_start })
+}
+
+/// Spawns the detached daemon, passing its config exclusively over stdin, and connects once it listens.
+async fn start_daemon(config: &DaemonConfig) -> Result<DaemonLink, BrowseClientError> {
+    spawn_detached_daemon(config).map_err(BrowseClientError::Transport)?;
 
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        match try_round_trip(&config, cmd, &params, timeout).await {
-            Ok(value) => return Ok(BrowseReply { value, cold_start }),
-            Err(BrowseClientError::Remote { code, message }) => {
-                return Err(BrowseClientError::Remote { code, message });
-            }
-            Err(err) => {
-                if Instant::now() >= deadline {
-                    return Err(err);
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
+        match connect(config).await {
+            Ok(link) => return Ok(link),
+            Err(error) if Instant::now() >= deadline => return Err(error),
+            Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
         }
     }
 }
@@ -180,67 +173,32 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// An open connection to a session's daemon.
+struct DaemonLink {
+    #[cfg(unix)]
+    stream: tokio::net::UnixStream,
+    #[cfg(windows)]
+    stream: tokio::net::TcpStream,
+    /// Sent ahead of the command where the socket alone doesn't say who is calling.
+    #[cfg(windows)]
+    token: String,
+}
+
 #[cfg(unix)]
-async fn try_round_trip(
-    config: &DaemonConfig,
-    cmd: &str,
-    params: &Value,
-    timeout: Duration,
-) -> Result<Value, BrowseClientError> {
-    use tokio::net::UnixStream;
-
+async fn connect(config: &DaemonConfig) -> Result<DaemonLink, BrowseClientError> {
     let sock_path = config.browse_dir.join(format!("{}.sock", config.key));
-    let stream = tokio::time::timeout(Duration::from_secs(1), UnixStream::connect(&sock_path))
-        .await
-        .map_err(|_| BrowseClientError::Transport("browse daemon connect timed out".into()))?
-        .map_err(|e| BrowseClientError::Transport(format!("couldn't connect to daemon: {e}")))?;
-
-    let (reader, mut writer) = stream.into_split();
-    let mut line = serde_json::to_string(&json!({
-        "id": 1,
-        "cmd": cmd,
-        "params": params,
-    }))
-    .unwrap_or_else(|_| "{}".into());
-    line.push('\n');
-
-    writer
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|e| BrowseClientError::Transport(format!("daemon write failed: {e}")))?;
-    writer
-        .flush()
-        .await
-        .map_err(|e| BrowseClientError::Transport(format!("daemon flush failed: {e}")))?;
-
-    let mut lines = BufReader::new(reader);
-    let mut reply_line = String::new();
-    let n = tokio::time::timeout(timeout, lines.read_line(&mut reply_line))
-        .await
-        .map_err(|_| {
-            BrowseClientError::Transport(format!(
-                "browse command '{cmd}' timed out after {:.1}s",
-                timeout.as_secs_f64()
-            ))
-        })?
-        .map_err(|e| BrowseClientError::Transport(format!("daemon read failed: {e}")))?;
-    if n == 0 {
-        return Err(BrowseClientError::Transport(
-            "browse daemon closed the connection unexpectedly".into(),
-        ));
-    }
-    parse_reply(&reply_line)
+    let stream = tokio::time::timeout(
+        Duration::from_secs(1),
+        tokio::net::UnixStream::connect(&sock_path),
+    )
+    .await
+    .map_err(|_| BrowseClientError::Transport("browse daemon connect timed out".into()))?
+    .map_err(|e| BrowseClientError::Transport(format!("couldn't connect to daemon: {e}")))?;
+    Ok(DaemonLink { stream })
 }
 
 #[cfg(windows)]
-async fn try_round_trip(
-    config: &DaemonConfig,
-    cmd: &str,
-    params: &Value,
-    timeout: Duration,
-) -> Result<Value, BrowseClientError> {
-    use tokio::net::TcpStream;
-
+async fn connect(config: &DaemonConfig) -> Result<DaemonLink, BrowseClientError> {
     let ep_path = config.browse_dir.join(format!("{}.endpoint", config.key));
     let raw = std::fs::read_to_string(&ep_path)
         .map_err(|e| BrowseClientError::Transport(format!("no daemon endpoint: {e}")))?;
@@ -253,24 +211,32 @@ async fn try_round_trip(
     let token = parsed
         .get("token")
         .and_then(Value::as_str)
-        .ok_or_else(|| BrowseClientError::Transport("endpoint missing token".into()))?;
-
+        .ok_or_else(|| BrowseClientError::Transport("endpoint missing token".into()))?
+        .to_owned();
     let stream = tokio::time::timeout(
         Duration::from_secs(1),
-        TcpStream::connect(("127.0.0.1", port as u16)),
+        tokio::net::TcpStream::connect(("127.0.0.1", port as u16)),
     )
     .await
     .map_err(|_| BrowseClientError::Transport("browse daemon connect timed out".into()))?
     .map_err(|e| BrowseClientError::Transport(format!("couldn't connect to daemon: {e}")))?;
+    Ok(DaemonLink { stream, token })
+}
 
-    let (reader, mut writer) = stream.into_split();
-    let req = serde_json::to_string(&json!({
-        "id": 1,
-        "cmd": cmd,
-        "params": params,
-    }))
-    .unwrap_or_else(|_| "{}".into());
-    let payload = format!("AUTH {token}\n{req}\n");
+/// Sends one command and waits for its answer.
+async fn round_trip(
+    link: DaemonLink,
+    cmd: &str,
+    params: &Value,
+    timeout: Duration,
+) -> Result<Value, BrowseClientError> {
+    let request = json!({ "id": 1, "cmd": cmd, "params": params });
+    #[cfg(unix)]
+    let payload = format!("{request}\n");
+    #[cfg(windows)]
+    let payload = format!("AUTH {}\n{request}\n", link.token);
+
+    let (reader, mut writer) = link.stream.into_split();
     writer
         .write_all(payload.as_bytes())
         .await

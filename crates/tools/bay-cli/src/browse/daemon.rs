@@ -38,6 +38,15 @@ struct DaemonCore {
     data_dir: Option<String>,
     last_activity: Instant,
     stop_requested: bool,
+    /// What clients look for to connect; gone as soon as the daemon stops taking commands.
+    listen_path: PathBuf,
+}
+
+impl DaemonCore {
+    fn stop_listening(&mut self) {
+        self.stop_requested = true;
+        let _ = std::fs::remove_file(&self.listen_path);
+    }
 }
 
 /// Entrypoint for `bay __browse-daemon` (invoked detached by `BrowseClient`).
@@ -76,12 +85,20 @@ pub fn run_daemon_entrypoint() -> i32 {
     }
 }
 
+/// The socket (or on Windows the endpoint file) that says a session's daemon is up.
+fn listen_path(config: &DaemonConfig) -> PathBuf {
+    let extension = if cfg!(windows) { "endpoint" } else { "sock" };
+    config
+        .browse_dir
+        .join(format!("{}.{extension}", config.key))
+}
+
 /// Runs the browse daemon until `stop`, idle exit timeout, or fatal socket error.
 pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
     ensure_private_browse_dir(&config.browse_dir)?;
 
     let lock_path = config.browse_dir.join(format!("{}.lock", config.key));
-    let _lock_file = acquire_exclusive_lock(&lock_path)?;
+    let _lock_file = wait_for_lock(&lock_path).await?;
 
     let core = Arc::new(Mutex::new(DaemonCore {
         cdp: WarmCdp::new(config.clone()),
@@ -89,6 +106,7 @@ pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
         data_dir: config.data_dir.clone(),
         last_activity: Instant::now(),
         stop_requested: false,
+        listen_path: listen_path(&config),
     }));
     let shutdown = Arc::new(Notify::new());
 
@@ -114,7 +132,7 @@ pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
             if idle >= idle_exit {
                 let DaemonCore { cdp, state, .. } = &mut *guard;
                 cdp.close(state).await;
-                guard.stop_requested = true;
+                guard.stop_listening();
                 watcher_shutdown.notify_waiters();
                 break;
             }
@@ -148,7 +166,7 @@ async fn serve_platform_listener(
     // Bind via relative path inside the 0700 browse dir (immune to macOS 104-byte sun_path limit),
     // restoring the previous cwd under a mutex so concurrent in-process test daemons never collide.
     let sock_name = format!("{}.sock", config.key);
-    let sock_abs = config.browse_dir.join(&sock_name);
+    let sock_abs = listen_path(config);
     let _ = std::fs::remove_file(&sock_abs);
 
     let listener = {
@@ -188,7 +206,6 @@ async fn serve_platform_listener(
         }
     }
 
-    let _ = std::fs::remove_file(&sock_abs);
     Ok(())
 }
 
@@ -212,7 +229,7 @@ async fn serve_platform_listener(
         .map_err(|e| format!("local_addr failed: {e}"))?
         .port();
 
-    let ep_path = config.browse_dir.join(format!("{}.endpoint", config.key));
+    let ep_path = listen_path(config);
     let tmp = config
         .browse_dir
         .join(format!(".{}.endpoint.tmp", config.key));
@@ -248,7 +265,6 @@ async fn serve_platform_listener(
         }
     }
 
-    let _ = std::fs::remove_file(&ep_path);
     Ok(())
 }
 
@@ -305,7 +321,7 @@ async fn handle_connection<R, W>(
         let mut guard = core.lock().await;
         guard.last_activity = Instant::now();
         if cmd == "stop" {
-            guard.stop_requested = true;
+            guard.stop_listening();
             let DaemonCore { cdp, state, .. } = &mut *guard;
             cdp.close(state).await;
             shutdown.notify_waiters();
@@ -1256,6 +1272,19 @@ fn str_opt<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 fn req_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, BrowseError> {
     str_opt(v, key)
         .ok_or_else(|| BrowseError::bad_request(format!("Parameter '{key}' is required.")))
+}
+
+/// Waits out a daemon of the same session that is still closing.
+async fn wait_for_lock(path: &PathBuf) -> Result<File, String> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match acquire_exclusive_lock(path) {
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(unix)]

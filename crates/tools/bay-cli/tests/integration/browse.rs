@@ -260,6 +260,54 @@ async fn commands_follow_the_tab_to_the_page_a_click_opened() {
 }
 
 #[tokio::test]
+async fn a_command_that_times_out_is_not_sent_again() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("times-out", ws_url).await;
+
+    let error = send_command(
+        &daemon.opts,
+        "press",
+        json!({ "key": "Shift", "holdMs": 5000 }),
+        Duration::from_millis(100),
+        true,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("timed out"), "{error}");
+    let methods = browser.methods.lock().await;
+    let presses = methods.iter().filter(|m| *m == "Input.dispatchKeyEvent");
+    // The press, and the release of a key left held.
+    assert!(presses.count() <= 2);
+}
+
+#[tokio::test]
+async fn a_command_right_after_stop_gets_a_new_daemon() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("restarts", ws_url).await;
+
+    daemon
+        .send("get", json!({ "what": "title" }))
+        .await
+        .unwrap();
+    daemon.send("stop", json!({})).await.unwrap();
+    let config = build_config(&daemon.opts);
+    tokio::spawn(async move { serve_daemon(config).await });
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let read = loop {
+        match daemon.send("get", json!({ "what": "title" })).await {
+            Ok(read) => break read,
+            Err(error) => assert!(Instant::now() < deadline, "{error}"),
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert_eq!(read["value"], json!("Bay Fast Page"));
+}
+
+#[tokio::test]
 async fn a_ref_from_the_page_before_is_refused() {
     let browser = MockCdpState::new();
     let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
