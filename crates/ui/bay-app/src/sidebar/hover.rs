@@ -1,7 +1,7 @@
 //! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state under its page's
 //! last picture (tab_pictures.rs), a calendar favorite's agenda (calendar/preview.rs), a pinned Gmail or GitHub tab's
 //! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at
-//! once while one already shows, and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
+//! and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -93,6 +93,7 @@ pub fn watch(
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HoverTarget {
+    Strip(String),
     Tab(String),
     Folder(String),
     Group(String),
@@ -172,9 +173,9 @@ impl BrowserWindow {
             ),
             anchor,
         };
-        if self.sidebar.hover.is_some() {
-            self.sidebar.hover = Some(card);
-            return cx.notify();
+        // Scrubbing across a row of tabs must not flash every intermediate page.
+        if self.sidebar.hover.take().is_some() {
+            cx.notify();
         }
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(SHOW_DELAY).await;
@@ -260,6 +261,7 @@ impl BrowserWindow {
         sidebar_left: f32,
         sidebar_width: f32,
         right: bool,
+        viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let card = self.sidebar.hover.clone()?;
@@ -294,6 +296,7 @@ impl BrowserWindow {
                 }
                 None => self.tab_card(theme, id, cx)?,
             },
+            HoverTarget::Strip(id) => self.tab_card(theme, id, cx)?,
             HoverTarget::Live(key) => {
                 let (body, w) = crate::live::card::card(self, theme, key, cx)?;
                 width = w;
@@ -342,12 +345,21 @@ impl BrowserWindow {
                 if media { beside.max(edge) } else { beside }
             }
         });
+        let (left, top) =
+            if let (HoverTarget::Strip(_), Some((x, y, w, h))) = (&card.target, card.anchor) {
+                (
+                    (x + (w - width) / 2.).clamp(8., (viewport_width - width - 8.).max(8.)),
+                    y + h + 5.,
+                )
+            } else {
+                (left, (card.top - 6.).max(8.))
+            };
         let tokens = bay_runtime::media::media_tokens(theme.dark);
         let panel = div()
             .id("hover-card")
             .absolute()
             .left(px(left))
-            .top(px((card.top - 6.).max(8.)))
+            .top(px(top))
             .w(px(width))
             .p(px(pad))
             .rounded(px(12.))
@@ -410,6 +422,15 @@ impl BrowserWindow {
             let profile = b.engine_profile(&tab.space_id);
             (tab, on_screen, shell.is_asleep(tab_id), profile)
         };
+        let unread = self
+            .shell
+            .read(cx)
+            .store
+            .settings
+            .value("unreadBadges")
+            .is_none_or(|v| v.as_bool() != Some(false))
+            .then(|| bay_runtime::unread::unread_from_title(&tab.url, &tab.title))
+            .flatten();
         let away = !on_screen && bay_state::store::away_from_pin(&tab);
         let icon = self.shell.update(cx, |shell, _| {
             shell
@@ -531,6 +552,16 @@ impl BrowserWindow {
                                     .child(SharedString::from(site)),
                             ),
                     )
+                })
+                .when_some(unread, |d, unread| {
+                    use bay_runtime::unread::{Unread, unread_label};
+                    d.child(note(
+                        match unread {
+                            Unread::Count(n) => format!("{} unread", unread_label(n)),
+                            Unread::Dot => "Unread".to_owned(),
+                        },
+                        Some("circle.fill"),
+                    ))
                 })
                 .when(!on_screen && asleep, |d| {
                     d.child(note("This tab needs to reload".into(), Some("moon.zzz")))

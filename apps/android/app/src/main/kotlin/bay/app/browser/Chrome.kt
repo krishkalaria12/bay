@@ -4,10 +4,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.statusBarsPadding
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -76,6 +80,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.role
@@ -90,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import bay.app.AppModel
 import bay.app.Strings
+import bay.core.BrowserTab
 import bay.core.PageErrorId
 import bay.core.PageErrorKind
 import bay.core.WallpaperId
@@ -129,8 +135,6 @@ fun PagesHost(
     // `visible`: the page shows (not under the switcher or Settings); `reachable`: TalkBack can reach it (no sheet over it).
     val shown = visible
     val mounted = browser.mounted
-    // Every space's: a page kept loaded from the space switched away from still gets hidden here.
-    val tabs = browser.app.allTabs
     AndroidView(
         factory = { context -> FrameLayout(context) },
         modifier = modifier,
@@ -138,7 +142,10 @@ fun PagesHost(
             container.importantForAccessibility =
                 if (reachable) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             fun sync() {
-                for ((index, id) in mounted.withIndex()) {
+                // Read live IDs here. The initial sync can be posted until after a close or retirement.
+                if (browser.mounted != mounted) return
+                val tabs = browser.app.allTabs
+                for (id in mounted) {
                     val tab = tabs.firstOrNull { it.id == id } ?: continue
                     val view = browser.view(tab)
                     if (view.parent !== container) {
@@ -149,7 +156,7 @@ fun PagesHost(
                     view.refreshBackground = header.toArgb()
                     // Hidden pages stay visible to Android, only transparent: the tab on screen takes the window's one
                     // compositor (isActive), and a page made INVISIBLE stops drawing for good.
-                    val showing = shown && index == 0
+                    val showing = shown && id == browser.app.activeTabId
                     view.alpha = if (showing) 1f else 0f
                     view.isActive = showing
                     if (showing) view.bringToFront()
@@ -222,7 +229,16 @@ private fun Monogram(letter: String, fontSize: TextUnit, color: Color) {
 
 /** Bay's start-page wallpaper: a wash under fine grain, the theme's background for Plain. */
 @Composable
-fun Wallpaper(id: WallpaperId, modifier: Modifier = Modifier) {
+fun Wallpaper(app: AppModel, id: WallpaperId = app.preferences.wallpaper, modifier: Modifier = Modifier) {
+    val photo = if (id == WallpaperId.PHOTO) app.wallpaperPhoto else null
+    if (photo != null) {
+        val paper = if (photo.contrast.darkSurface) Color.Black else Color.White
+        Image(
+            photo.image, contentDescription = null, contentScale = ContentScale.Crop,
+            alpha = 1f - photo.contrast.wash, modifier = modifier.fillMaxSize().background(paper),
+        )
+        return
+    }
     val palette = wallpaperPalette(id.name.lowercase(), isSystemInDarkTheme())
     if (palette == null) {
         Box(modifier.fillMaxSize().background(Theme.colors.background).semantics { invisibleToUser() })
@@ -304,6 +320,7 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
     val view = androidx.compose.ui.platform.LocalView.current
     // Dragging the bar sideways slides the page to the tab before (right) or after (left) under the finger, as Arc
     // Search's bar does (TabSwipe); dragging it up opens the tab switcher.
+    val slide = remember { SpaceSlide() }
     val swipeable = browser.hasPage && browser.overlay == Overlay.NONE
     val swipe = browser.tabSwipe
     val dragged = if (!swipeable) modifier else modifier.pointerInput(app.activeTabId, app.tabs.size) {
@@ -331,6 +348,7 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
             },
             onDragCancel = { if (axis == 1) swipe.cancel() },
             onDrag = { change, amount ->
+                if (slide.sliding) return@detectDragGestures
                 tracker.addPosition(change.uptimeMillis, change.position)
                 up -= amount.y
                 sideways += amount.x
@@ -339,7 +357,6 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
             },
         )
     }
-    val slide = remember { SpaceSlide() }
     BarRow(browser, strings, onSettings, dragged, onChecks, slide)
 }
 
@@ -351,12 +368,24 @@ private class SpaceSlide {
     var row = androidx.compose.ui.geometry.Rect.Zero
     var button = Offset.Zero
     var moved = 0f
+    var origin = ""
+    var previews = emptyList<BrowserTab>()
+    val targets = mutableMapOf<SlideTarget, Rect>()
+
+    fun dismiss() {
+        sliding = false
+        target = null
+        previews = emptyList()
+        targets.clear()
+    }
 }
 
 /** What a held Tabs button's finger is over in the row of spaces. */
 private sealed interface SlideTarget {
     data class Space(val index: Int) : SlideTarget
     data object Add : SlideTarget
+    data class Recent(val id: String) : SlideTarget
+    data class Trail(val forward: Boolean) : SlideTarget
 }
 
 private val SLIDE_CELL = 52.dp
@@ -379,7 +408,7 @@ private fun SpaceSlideColumn(browser: BrowserModel, strings: Strings, slide: Spa
     val targetName = when (val target = slide.target) {
         is SlideTarget.Space -> spaces.getOrNull(target.index)?.let { spaceName(it, strings) }
         SlideTarget.Add -> strings.t("tabsMenu.newSpace")
-        null -> null
+        is SlideTarget.Recent, is SlideTarget.Trail, null -> null
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     // What's under the finger, named over the column: outside its rounded surface, which would cut it off.
@@ -416,7 +445,8 @@ private fun SpaceSlideColumn(browser: BrowserModel, strings: Strings, slide: Spa
 
 /** The cell under a point in the window, counting up from the column's bottom; nothing far to either side of it. */
 private fun SpaceSlide.targetAt(point: Offset, count: Int, cell: Float, inset: Float): SlideTarget? {
-    if (row.height <= 0f || point.x < row.left - cell || point.x > row.right + cell * 2) return null
+    targets.entries.firstOrNull { it.value.contains(point) }?.let { return it.key }
+    if (row.height <= 0f || point.x < row.left - inset || point.x > row.right + inset) return null
     val index = kotlin.math.floor((row.bottom - inset - point.y) / cell).toInt()
     return when {
         index == count -> SlideTarget.Add
@@ -430,9 +460,28 @@ private fun BarRow(browser: BrowserModel, strings: Strings, onSettings: () -> Un
     val app = browser.app
     val view = androidx.compose.ui.platform.LocalView.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-        if (browser.overlay == Overlay.TABS) {
+        if (browser.overlay == Overlay.TABS && browser.organizer.selecting) {
+            val organizer = browser.organizer
+            val ids = organizer.selection
+            BarButton("tab-select-cancel", strings.t("tabs.cancel"), organizer::cancel) { BayIconView(BayIcon.CLOSE, size = IconSize.control) }
+            Row(
+                Modifier.weight(1f).height(BAR_HEIGHT).testTag("tab-select-actions")
+                    .background(Theme.colors.flatSurface, CircleShape)
+                    .pressFeedback(enabled = ids.isNotEmpty()) { organizer.commands(ids) }
+                    .clearAndSetSemantics {
+                        role = Role.Button
+                        contentDescription = strings.t("tabGroup.menu") + ", " + strings.t("tabGroup.selected", mapOf("count" to "${ids.size}"))
+                        if (ids.isEmpty()) disabled()
+                    },
+                horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BayText(strings.t("tabGroup.selected", mapOf("count" to "${ids.size}")), variant = TextVariant.CALLOUT, maxLines = 1)
+                BayIconView(BayIcon.MORE, size = IconSize.small, color = Theme.colors.muted)
+            }
+        } else if (browser.overlay == Overlay.TABS) {
             BarButton("bar-archive", strings.t("bar.archive"), { browser.openDrawer(archive = true) }) { BayIconView(BayIcon.ARCHIVE, size = IconSize.control) }
-            SpacesCapsule(browser, strings)
+            SpacesCapsule(browser, strings, Modifier.weight(1f, fill = false))
             BarButton("bar-search", strings.t("bar.newTab"), { browser.search(inNewTab = true, privately = browser.activeTab?.private == true) }) { BayIconView(BayIcon.ADD, size = IconSize.control) }
         } else {
             BarCapsule(browser, strings, onSettings, onChecks, slide)
@@ -460,10 +509,12 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
     var holdEnded by remember { mutableStateOf(0L) }
     val cell = with(density) { SLIDE_CELL.toPx() }
     val inset = with(density) { Space.sm.toPx() }
-    val hold = Modifier.pointerInput(app.spaces.size) {
+    val hold = Modifier.pointerInput(app.spaces.size, app.activeTabId, browser.locked) {
         detectDragGesturesAfterLongPress(
             onDragStart = {
                 slide.moved = 0f
+                slide.origin = app.activeTabId
+                slide.previews = browser.recentChoices.take(3)
                 slide.sliding = true
                 Haptics.tick(view)
             },
@@ -477,29 +528,26 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
             },
             onDragEnd = {
                 // The row goes first: switching space can take this button away before the gesture ends.
-                val target = slide.target
-                slide.sliding = false
-                slide.target = null
+                val target = slide.target.takeIf { slide.sliding && !browser.tabChoicesLocked && slide.origin == app.activeTabId }
+                slide.dismiss()
                 holdEnded = android.os.SystemClock.uptimeMillis()
                 when (target) {
-                    is SlideTarget.Space -> browser.switchSpace(app.spaces[target.index].id)
+                    is SlideTarget.Space -> app.spaces.getOrNull(target.index)?.let { browser.switchSpace(it.id) }
                     SlideTarget.Add -> browser.newSpace()
+                    is SlideTarget.Recent -> browser.pickRecent(target.id)
+                    is SlideTarget.Trail -> browser.jumpTab(target.forward)
                     null -> Unit
                 }
             },
             onDragCancel = {
-                slide.sliding = false
-                slide.target = null
+                slide.dismiss()
                 holdEnded = android.os.SystemClock.uptimeMillis()
             },
         )
     }
     // A gesture cut short by the button leaving (the bar changing under it) never ends; the row goes with the button.
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose {
-            slide.sliding = false
-            slide.target = null
-        }
+    androidx.compose.runtime.DisposableEffect(app.spaces.size, app.activeTabId, browser.locked) {
+        onDispose { slide.dismiss() }
     }
     Box(
         Modifier.onGloballyPositioned { slide.button = it.positionInWindow() }.then(hold)
@@ -525,7 +573,15 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
         ) { TabStack(browser, count) }
         // The spaces stand in a column above the button while it's held, the nearest first. It's placed without taking
         // room in the bar.
-        if (slide.sliding) {
+        if (slide.sliding && !browser.tabChoicesLocked) {
+            if (slide.previews.isNotEmpty() || app.store.canJumpTab(false) || app.store.canJumpTab(true)) {
+                RecentSlide(browser, strings, slide, Modifier.align(Alignment.BottomCenter).layout { measurable, _ ->
+                    val panel = measurable.measure(androidx.compose.ui.unit.Constraints())
+                    layout(0, 0) {
+                        panel.placeRelative((SLIDE_CELL / 2 + Space.sm).roundToPx(), -panel.height - (BAR_HEIGHT + Space.md).roundToPx())
+                    }
+                })
+            }
             SpaceSlideColumn(
                 browser, strings, slide,
                 Modifier.align(Alignment.BottomCenter).layout { measurable, _ ->
@@ -533,6 +589,61 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
                     layout(0, 0) { column.place(-column.width / 2, -column.height - (52.dp + Space.md).roundToPx()) }
                 },
             )
+        }
+    }
+}
+
+/** Draw the frozen slots beside the Space selector. Only the original Tabs gesture can commit. */
+@Composable
+private fun RecentSlide(browser: BrowserModel, strings: Strings, slide: SpaceSlide, modifier: Modifier) {
+    val colors = Theme.colors
+    val slots = slide.previews
+    val tabs = browser.app.tabs
+    val selected = slots.firstOrNull { tab -> slide.target == SlideTarget.Recent(tab.id) && tabs.any { it.id == tab.id } }
+    val shape = RoundedCornerShape(Radius.control)
+    Column(
+        modifier.width(222.dp).slideSurface(RoundedCornerShape(Radius.card)).padding(Space.sm)
+            .clearAndSetSemantics {}.testTag("recent-slide"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        if (slots.isNotEmpty()) {
+            BayText(
+                selected?.let { it.title.ifEmpty { hostOf(it.url) } } ?: strings.t("tabs.recent"),
+                variant = TextVariant.FOOTNOTE, weight = FontWeight.SemiBold, maxLines = 1,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                slots.forEach { tab ->
+                    val live = tabs.any { it.id == tab.id && it.private == tab.private }
+                    val key = SlideTarget.Recent(tab.id)
+                    // Reserve the closed card's slot so its neighbour cannot move under the finger.
+                    val surface = if (live) Modifier.clip(shape).background(colors.fill)
+                        .border(if (slide.target == key) 3.dp else 0.dp, if (slide.target == key) colors.accent else Color.Transparent, shape)
+                        .onGloballyPositioned { slide.targets[key] = it.boundsInWindow() } else Modifier
+                    Box(Modifier.weight(1f).height(84.dp).then(surface), contentAlignment = Alignment.Center) {
+                        if (live) {
+                            val bitmap = rememberFileImage(tab.snapshot, with(LocalDensity.current) { 128.dp.roundToPx() })
+                            if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+                            else SiteIcon(browser.app, tab.url, 24.dp)
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            listOf(false, true).forEach { forward ->
+                val key = SlideTarget.Trail(forward)
+                val enabled = browser.app.store.canJumpTab(forward)
+                Row(
+                    Modifier.weight(1f).sizeIn(minHeight = 44.dp).alpha(if (enabled) 1f else 0.4f)
+                        .background(if (slide.target == key) colors.accent.copy(alpha = 0.32f) else colors.fill, shape)
+                        .onGloballyPositioned { if (enabled) slide.targets[key] = it.boundsInWindow() else slide.targets.remove(key) }
+                        .padding(horizontal = Space.xs),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                ) {
+                    BayIconView(if (forward) BayIcon.FORWARD else BayIcon.BACK, size = IconSize.small, color = colors.foreground)
+                    BayText(strings.t(if (forward) "tabs.trailForward" else "tabs.trailBack"), variant = TextVariant.CAPTION, maxLines = 2)
+                }
+            }
         }
     }
 }
@@ -620,14 +731,28 @@ private fun SearchSegment(browser: BrowserModel, strings: Strings) {
 
 /** The tab view's spaces between archive and new tab: each space's emoji or a dot in its colour, the one showing larger. */
 @Composable
-private fun SpacesCapsule(browser: BrowserModel, strings: Strings) {
+private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Modifier) {
     val app = browser.app
     val view = androidx.compose.ui.platform.LocalView.current
     val colors = Theme.colors
     // Hold the spaces, then slide: the space under the finger shows, with a tick as each one comes and its name above.
     var scrubLabel by remember { mutableStateOf<String?>(null) }
     var scrubbed by remember { mutableStateOf(-1) }
-    Box {
+    val scroll = rememberScrollState()
+    val cell = with(LocalDensity.current) { SPACE_TARGET.roundToPx() }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val activeIndex = app.spaces.indexOfFirst { it.id == app.activeSpaceId }
+    // Only the Space strip scrolls. Keep both add buttons reachable on narrow phones
+    // and reveal a Space selected by moving a tab, Undo, or the overview.
+    LaunchedEffect(activeIndex, scroll.viewportSize, cell, scrubbed) {
+        if (activeIndex < 0 || scroll.viewportSize == 0 || scrubbed >= 0) return@LaunchedEffect
+        val start = activeIndex * cell
+        val end = start + cell
+        if (start < scroll.value || end > scroll.value + scroll.viewportSize) {
+            scroll.animateScrollTo((start - (scroll.viewportSize - cell) / 2).coerceIn(0, scroll.maxValue))
+        }
+    }
+    Box(modifier) {
     scrubLabel?.let { label ->
         BayText(
             label,
@@ -644,9 +769,10 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.widthIn(max = SPACE_TARGET * 5).horizontalScroll(rememberScrollState()).pointerInput(app.spaces.size) {
+            Modifier.weight(1f, fill = false).widthIn(max = SPACE_TARGET * 5).horizontalScroll(scroll).pointerInput(app.spaces.size, rtl) {
                 fun reach(x: Float) {
-                    val index = (x / size.width * app.spaces.size).toInt().coerceIn(0, app.spaces.size - 1)
+                    val logicalX = if (rtl) size.width - x else x
+                    val index = (logicalX / size.width * app.spaces.size).toInt().coerceIn(0, app.spaces.size - 1)
                     if (index == scrubbed) return
                     scrubbed = index
                     Haptics.press(view)
@@ -664,6 +790,9 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings) {
             app.spaces.forEach { space ->
                 val active = space.id == app.activeSpaceId
                 // A tab card dragged over it lights it in its colour: let go, and the tab moves here.
+                androidx.compose.runtime.DisposableEffect(space.id) {
+                    onDispose { browser.spaceDropFrames.remove(space.id) }
+                }
                 val dropping = browser.cardDropSpace == space.id
                 val grow by androidx.compose.animation.core.animateFloatAsState(if (dropping) 1.25f else 1f, label = "drop")
                 Box(
@@ -806,11 +935,38 @@ private const val LOAD_CREEP_LIMIT = 0.92f
 /** How long a stopped load waits before finishing the line, for the load that often follows at once (a redirect). */
 private const val LOAD_SETTLE_MS = 160L
 
+/** A stopped page stays covered until Chromium reports an actual paint from the replacement. */
+@Composable
+internal fun RendererCover(browser: BrowserModel, strings: Strings, renderer: bay.engine.RendererState) {
+    val tab = browser.activeTab ?: return
+    val stopped = renderer == bay.engine.RendererState.STOPPED
+    val image = rememberFileImage(tab.snapshot.takeUnless { tab.private }, BrowserModel.TAB_PICTURE_WIDTH)
+    Box(
+        Modifier.fillMaxSize().background(Theme.colors.background).statusBarsPadding()
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (image != null) Image(
+            image, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, alpha = 0.45f,
+        )
+        Column(
+            Modifier.padding(Space.xl).background(Theme.colors.surface, RoundedCornerShape(Radius.control))
+                .padding(Space.lg).testTag(if (stopped) "tab-life-stopped" else "tab-life-recovering"),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.md),
+        ) {
+            BayText(strings.t(if (stopped) "tabLife.stopped" else "tabLife.recovering"), textAlign = TextAlign.Center)
+            if (stopped) PillButton(strings.t("tabLife.reload"), Modifier.testTag("tab-life-reload"), onClick = browser::reload)
+        }
+    }
+}
+
 /** A page that failed to load, in plain words, and a way to try again. */
 @Composable
-fun PageError(message: String, strings: Strings, retry: () -> Unit, modifier: Modifier = Modifier) {
+fun PageError(failure: PageFailure, strings: Strings, retry: () -> Unit, modifier: Modifier, signIn: () -> Unit) {
+    val message = failure.message
+    val portal = needsNetworkSignIn(failure)
     val id = pageErrorId(message)
-    val key = when (id) {
+    val key = if (portal) "portal" else when (id) {
         PageErrorId.OFFLINE -> "offline"
         PageErrorId.NOT_FOUND -> "notFound"
         PageErrorId.TIMEOUT -> "timeout"
@@ -819,13 +975,15 @@ fun PageError(message: String, strings: Strings, retry: () -> Unit, modifier: Mo
         PageErrorId.UNKNOWN -> "unknown"
     }
     Column(
-        modifier.fillMaxSize().background(Theme.colors.background).padding(Space.xl).testTag("page-error"),
+        modifier.fillMaxSize().background(Theme.colors.background).testTag("page-error")
+            .verticalScroll(rememberScrollState()).padding(Space.xl),
         verticalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BayIconView(if (describePageError(message).kind == PageErrorKind.OFFLINE) BayIcon.OFFLINE else BayIcon.ERROR, size = 40.dp, color = Theme.colors.muted)
         BayText(strings.t("pageError.$key.title"), variant = TextVariant.HEADLINE, textAlign = TextAlign.Center)
-        BayText(if (id == PageErrorId.UNKNOWN) message else strings.t("pageError.$key.detail"), variant = TextVariant.CALLOUT, tone = TextTone.MUTED, textAlign = TextAlign.Center)
+        BayText(if (!portal && id == PageErrorId.UNKNOWN) message else strings.t("pageError.$key.detail"), variant = TextVariant.CALLOUT, tone = TextTone.MUTED, textAlign = TextAlign.Center)
+        if (portal) PillButton(strings.t("pageError.portal.settings"), Modifier.testTag("page-error-sign-in"), onClick = signIn)
         PillButton(strings.t("pageError.tryAgain"), Modifier.testTag("page-error-retry"), onClick = retry)
     }
 }

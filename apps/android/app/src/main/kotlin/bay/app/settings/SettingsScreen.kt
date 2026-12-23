@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +45,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import bay.app.R
+import bay.app.browser.PanelScroll
+import bay.app.browser.rememberPanelScroll
 import bay.app.browser.Toast
 import bay.core.RowKind
 import bay.core.SettingsPageView
@@ -100,7 +100,8 @@ fun SettingsScreen(settings: SettingsModel) {
     BackHandler(onBack = settings::back)
     Box(Modifier.fillMaxSize().background(Theme.colors.background).testTag("settings-screen")) {
         val page = settings.stack.lastOrNull()
-        if (page == null) SettingsIndex(settings) else PageView(settings, settingsPage(page, context))
+        var query by remember(settings) { mutableStateOf("") }
+        if (page == null) SettingsIndex(settings, query) { query = it } else PageView(settings, settingsPage(page, context))
         Row(
             Modifier.fillMaxWidth().background(Theme.colors.background.copy(alpha = 0.96f)).statusBarsPadding().height(52.dp).padding(horizontal = Space.md),
             verticalAlignment = Alignment.CenterVertically,
@@ -132,13 +133,13 @@ fun SettingsScreen(settings: SettingsModel) {
 }
 
 @Composable
-private fun SettingsIndex(settings: SettingsModel) {
+private fun SettingsIndex(settings: SettingsModel, query: String, updateQuery: (String) -> Unit) {
     val strings = settings.strings
     val context = settings.context
-    var query by remember { mutableStateOf("") }
+    val position = rememberPanelScroll(settings.browser, "settings-index", query)
     val rows = settingsIndex(context, settings.counts)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().then(position.modifier).statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = Space.gutter).padding(top = 52.dp + Space.sm, bottom = 40.dp).testTag("settings-index"),
         verticalArrangement = Arrangement.spacedBy(Space.section),
     ) {
@@ -150,7 +151,7 @@ private fun SettingsIndex(settings: SettingsModel) {
             BayIconView(BayIcon.SEARCH, size = IconSize.small, color = Theme.colors.muted)
             BasicTextField(
                 query,
-                { query = it },
+                updateQuery,
                 Modifier.weight(1f).testTag("settings-search-field").semantics { contentDescription = strings.t("settings.search.placeholder") },
                 singleLine = true,
                 textStyle = TextVariant.BODY.style(color = Theme.colors.foreground),
@@ -165,7 +166,7 @@ private fun SettingsIndex(settings: SettingsModel) {
             if (query.isNotEmpty()) {
                 Box(
                     Modifier.size(24.dp).testTag("settings-search-clear").clearAndSetSemantics { contentDescription = strings.t("settings.search.clear"); role = Role.Button }
-                        .pressFeedback { query = "" }.background(Theme.colors.foreground.copy(alpha = 0.15f), CircleShape),
+                        .pressFeedback { updateQuery("") }.background(Theme.colors.foreground.copy(alpha = 0.15f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { BayIconView(BayIcon.CLOSE, size = IconSize.inline) }
             }
@@ -175,7 +176,7 @@ private fun SettingsIndex(settings: SettingsModel) {
                 IndexCard {
                     group.forEachIndexed { index, row ->
                         if (index > 0) RowDivider()
-                        IndexEntryRow(row.tile, row.title, row.value, "settings-${row.id}") { settings.open(row.entry) }
+                        IndexEntryRow(position, row.tile, row.title, row.value, "settings-${row.id}") { settings.open(row.entry) }
                     }
                 }
             }
@@ -188,7 +189,7 @@ private fun SettingsIndex(settings: SettingsModel) {
                     matches.forEachIndexed { index, match ->
                         if (index > 0) RowDivider()
                         val row = rows.flatten().firstOrNull { it.entry == match.entry }
-                        IndexEntryRow(row?.tile ?: SettingsTile("settings", null), row?.title.orEmpty(), match.detail, "settings-result-${match.id}") {
+                        IndexEntryRow(position, row?.tile ?: SettingsTile("settings", null), row?.title.orEmpty(), match.detail, "settings-result-${match.id}") {
                             settings.open(match.entry, match)
                         }
                     }
@@ -220,9 +221,9 @@ fun SettingsTileView(tile: SettingsTile, size: Dp = 30.dp) {
 fun hexColor(hex: String): Color = Color(0xFF000000 or hex.removePrefix("#").toLong(16))
 
 @Composable
-private fun IndexEntryRow(tile: SettingsTile, title: String, detail: String?, testID: String, onClick: () -> Unit) {
+private fun IndexEntryRow(position: PanelScroll, tile: SettingsTile, title: String, detail: String?, testID: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().testTag(testID)
+        position.row(testID).fillMaxWidth().testTag(testID)
             .semantics(mergeDescendants = true) { role = Role.Button; detail?.let { stateDescription = it } }
             .pressFeedback(onClick = onClick)
             .heightIn(min = 50.dp).padding(horizontal = Space.md, vertical = 5.dp),
@@ -240,8 +241,9 @@ private fun IndexEntryRow(tile: SettingsTile, title: String, detail: String?, te
 /** A page: its header (tile, name, one line), its sections of rows, and what it draws itself. */
 @Composable
 private fun PageView(settings: SettingsModel, view: SettingsPageView) {
+    val position = rememberPanelScroll(settings.browser, "settings-${view.page.id}", focus = settings.focus)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().then(position.modifier).statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = Space.gutter).padding(top = 52.dp, bottom = 40.dp).testTag("settings-page-${view.page.id}"),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
@@ -250,7 +252,10 @@ private fun PageView(settings: SettingsModel, view: SettingsPageView) {
             BayText(view.title, Modifier.testTag("settings-page-title").semantics { heading() }, variant = TextVariant.TITLE, textAlign = TextAlign.Center)
             view.blurb?.let { BayText(it, Modifier.padding(horizontal = Space.xl), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, textAlign = TextAlign.Center) }
         }
-        view.sections.forEach { section -> SettingsSectionView(section, settings.focus) { row -> tap(settings, row) } }
+        view.sections.forEach { section -> SettingsSectionView(section, settings.focus, position) { row -> tap(settings, row) } }
+        if (view.page == bay.core.SettingsPage.GENERAL) {
+            Box(position.row("preferences")) { PreferenceTransfer(settings) }
+        }
         if (view.drawn) DrawnBody(settings, view.page)
     }
 }
@@ -267,7 +272,7 @@ private fun tap(settings: SettingsModel, row: SettingsRow) {
 
 /** A section: its title in small capitals, the card of rows, the words under it. */
 @Composable
-fun SettingsSectionView(section: SettingsSection, lit: String?, tap: (SettingsRow) -> Unit) {
+private fun SettingsSectionView(section: SettingsSection, lit: String?, position: PanelScroll, tap: (SettingsRow) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         section.title?.let {
             BayText(it.uppercase(), Modifier.padding(horizontal = Space.sm).semantics { heading() }, variant = TextVariant.CAPTION, tone = TextTone.MUTED)
@@ -277,7 +282,7 @@ fun SettingsSectionView(section: SettingsSection, lit: String?, tap: (SettingsRo
                 section.rows.forEachIndexed { index, row ->
                     if (index > 0) RowDivider(afterIcon = row.icon != null)
                     val kind = row.kind
-                    Box(Modifier.background(if (lit == row.id) Theme.colors.accent.copy(alpha = 0.15f) else Color.Transparent)) {
+                    Box(position.row(row.id).background(if (lit == row.id) Theme.colors.accent.copy(alpha = 0.15f) else Color.Transparent)) {
                         ActionRow(
                             row.label,
                             row.testId,

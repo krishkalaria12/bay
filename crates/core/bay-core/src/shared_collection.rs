@@ -581,7 +581,7 @@ fn is_private_host(hostname: &str, path: &str) -> Result<bool> {
     Ok(!host.contains('.') || LOCAL.is_match(&host))
 }
 
-fn validate_url(value: Option<&Value>, path: &str) -> Result<String> {
+pub(crate) fn validate_url(value: Option<&Value>, path: &str) -> Result<String> {
     let Some(value) = value.and_then(Value::as_str).filter(|v| !v.is_empty()) else {
         return invalid(format!("{path} must be a nonempty HTTP(S) URL"));
     };

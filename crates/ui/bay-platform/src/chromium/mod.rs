@@ -77,7 +77,10 @@ pub(super) fn open_auxiliary_window<V: 'static + Render>(
     static NEXT_AUXILIARY: AtomicU64 = AtomicU64::new(0);
     let kind = match kind {
         super::AuxiliaryWindowKind::Settings => shell::AuxiliaryWindowKind::Settings,
-        super::AuxiliaryWindowKind::Import => shell::AuxiliaryWindowKind::Import,
+        // Import is the host's non-settings, standalone auxiliary window profile.
+        super::AuxiliaryWindowKind::Document | super::AuxiliaryWindowKind::Import => {
+            shell::AuxiliaryWindowKind::Import
+        }
     };
     let id = format!(
         "gpui-aux-{}",

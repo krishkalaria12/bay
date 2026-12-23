@@ -89,3 +89,14 @@ fn a_solid_window_takes_its_pages_colour_unless_its_space_has_a_theme_and_glass_
     b.update_settings([("windowMaterial".to_owned(), serde_json::json!("glass"))]);
     assert_eq!(theme_key(&b, Some(&w), None, &look), "blue:dark:glass");
 }
+
+#[test]
+fn backdrop_controls_have_a_solid_fallback_when_the_desktop_or_a_clashing_page_shows() {
+    use bay_theme::theme_for;
+    assert!(theme_for("blue:dark:glass").backdrop_plate);
+    assert!(theme_for("blue:light:glass").backdrop_plate);
+    assert!(theme_for("blue:dark@#FFFFFF").backdrop_plate);
+    assert!(theme_for("blue:light@#141414").backdrop_plate);
+    assert!(!theme_for("blue:light@#FAFAFA").backdrop_plate);
+    assert!(!theme_for("blue:dark@#141414").backdrop_plate);
+}

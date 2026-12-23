@@ -210,6 +210,18 @@
     "alt": true
   },
   {
+    "command": "tabBack",
+    "key": "[",
+    "mod": true,
+    "alt": true
+  },
+  {
+    "command": "tabForward",
+    "key": "]",
+    "mod": true,
+    "alt": true
+  },
+  {
     "command": "nextTab",
     "key": "PageDown",
     "mod": true,
@@ -262,6 +274,12 @@
     "key": "1",
     "alt": true,
     "note": "Alt+1 … Alt+9 as in Arc for Windows, arg #N names the Nth space"
+  },
+  {
+    "command": "splitActions",
+    "key": "Y",
+    "mod": true,
+    "shift": true
   },
   {
     "command": "focusNextPane",

@@ -18,6 +18,7 @@ use crate::command_bar::CommandBar;
 use crate::sidebar;
 
 mod drag_input;
+mod outline;
 
 #[path = "tab_switcher.rs"]
 mod switcher;
@@ -94,10 +95,13 @@ pub struct BrowserWindow {
     /// Find on the shown tab: its field, and the request it was last focused for.
     pub find_field: Entity<TextInput>,
     pub replace_field: Entity<TextInput>,
+    outline: Option<outline::Outline>,
     find_request: Option<(String, u64)>,
     /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
     pub find_note: Option<(String, bool)>,
     find_note_version: u64,
+    pub(crate) card_size: (f64, f64),
+    pub(crate) split_drop: Option<card::split_drop::Preview>,
     /// Where a divider drag started.
     pub divider_origin: Option<Point<Pixels>>,
     /// Each pane's bookmarks bar: the first bookmark that doesn't fit, while one doesn't.
@@ -128,6 +132,9 @@ impl BrowserWindow {
             })
         });
         if cancelled {
+            self.split_drop = None;
+            cx.stop_active_drag(window);
+            cx.notify();
             self.drag_out = None;
         }
         cancelled
@@ -183,6 +190,8 @@ impl BrowserWindow {
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
+                this.dismiss_hover(cx);
+                this.hint_modifiers(gpui::Modifiers::default(), cx);
                 this.cancel_swipe(cx);
             }
         })
@@ -267,9 +276,12 @@ impl BrowserWindow {
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
+            outline: None,
             find_request: None,
             find_note: None,
             find_note_version: 0,
+            card_size: (0., 0.),
+            split_drop: None,
             divider_origin: None,
             motion: Default::default(),
             launch_tabs,
@@ -285,6 +297,15 @@ impl BrowserWindow {
     /// page (as in Chrome, so Space reaches the page rather than the row that was clicked). A blank tab switched to opens
     /// the command bar (BlankTabSurface), unless the window opened showing it.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.update(cx, |shell, _| {
+            shell
+                .overview_request
+                .take_if(|id| *id == self.id)
+                .is_some()
+        }) {
+            self.show_overview(window, cx);
+        }
+        self.refresh_hints(cx);
         crate::ask::follow(self, window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
         let (rename, focus) = self.shell.update(cx, |shell, _| {
@@ -412,7 +433,8 @@ impl BrowserWindow {
             {
                 live.page().find(&query, true, false);
             }
-            self.find_request = Some((tab, request));
+            self.find_request = Some((tab.clone(), request));
+            self.load_outline(&tab, cx);
             self.find_field
                 .update(cx, |field, cx| field.set_text(query, cx));
             window.focus(&self.find_field.focus_handle(cx), cx);
@@ -974,6 +996,7 @@ impl BrowserWindow {
     pub fn close_find(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
         let tab = tab.to_owned();
         self.find_request = None;
+        self.outline = None;
         self.find_note = None;
         let shell = self.shell.clone();
         shell.update(cx, |shell, cx| {
@@ -1318,6 +1341,10 @@ impl Render for BrowserWindow {
             address_in_sidebar,
             small,
         };
+        self.card_size = (card_layout.width as f64, card_layout.height as f64);
+        if !cx.has_active_drag() {
+            self.split_drop = None;
+        }
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
         if !can_peek {
@@ -1422,14 +1449,18 @@ impl Render for BrowserWindow {
         });
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek.
-        let hover_card = if sidebar_open || (can_peek && self.peek_out) {
+        let hover_card = if window.is_window_active()
+            && (sidebar_open
+                || (can_peek && self.peek_out)
+                || (strip.is_some() && !crate::tab_strip::drag::is_active(&self.id)))
+        {
             let edge = if sidebar_open { 0. } else { 6. };
             let left = if right {
                 viewport_width - edge - sidebar_width
             } else {
                 edge
             };
-            self.render_hover_card(&theme, left, sidebar_width, right, cx)
+            self.render_hover_card(&theme, left, sidebar_width, right, viewport_width, cx)
         } else {
             None
         };
@@ -1526,6 +1557,16 @@ impl Render for BrowserWindow {
                 },
             ))
             .child(self.drag_events(cx))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    if this.sidebar.overview.is_open() && !crate::prompts::is_asking(&this.id, cx) {
+                        this.hide_overview(window, cx);
+                        cx.stop_propagation();
+                    }
+                    this.hint_modifiers(gpui::Modifiers::default(), cx);
+                    this.dismiss_hover(cx);
+                }
+            }))
             .on_action(cx.listener(Self::on_close_find))
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
@@ -1751,6 +1792,7 @@ impl Render for BrowserWindow {
             })
             .on_modifiers_changed(cx.listener(
                 move |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                    this.hint_modifiers(event.modifiers, cx);
                     this.switcher_modifiers(event, window, cx);
                     let option_shows = this
                         .shell
@@ -1791,6 +1833,7 @@ impl Render for BrowserWindow {
                     root.child(self.command_bar.clone())
                 },
             )
+            .children(self.render_overview(&theme, cx))
             .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))

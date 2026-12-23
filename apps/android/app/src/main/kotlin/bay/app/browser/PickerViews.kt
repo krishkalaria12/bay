@@ -17,6 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -40,6 +44,7 @@ import bay.app.Strings
 import bay.core.FontKind
 import bay.core.InspectedFont
 import bay.core.fontOrigin
+import bay.core.elementRuleLabel
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -60,6 +65,7 @@ import bay.design.style
 fun PickerCard(browser: BrowserModel, strings: Strings, mode: PickMode) {
     val colors = Theme.colors
     val picked = browser.picked
+    val review = browser.previewRule
     val hint = if (mode == PickMode.HIDE) strings.t("picker.hideHint") else strings.t("picker.inspectHint")
     val shape = RoundedCornerShape(Radius.card)
     // Solid, not the bar's translucent surface: it sits over page text.
@@ -73,32 +79,65 @@ fun PickerCard(browser: BrowserModel, strings: Strings, mode: PickMode) {
             }
             Column(Modifier.weight(1f)) {
                 BayText(
-                    picked?.label ?: hint,
+                    review?.let { elementRuleLabel(it) } ?: picked?.label ?: hint,
                     Modifier.testTag(if (mode == PickMode.HIDE) "hide-instructions" else "inspect-instructions"),
                     variant = TextVariant.CALLOUT,
                     weight = FontWeight.Medium,
                     maxLines = 1,
                 )
                 BayText(
-                    picked?.let { "${it.tag} · ${it.width} × ${it.height}" } ?: strings.t("picker.linksClosed"),
+                    when {
+                        browser.editingLayout -> strings.t("picker.drag")
+                        review != null -> strings.t(if (browser.previewPaused) "picker.paused" else "picker.preview")
+                        else -> picked?.let { "${it.tag} · ${it.width} × ${it.height}" } ?: strings.t("picker.linksClosed")
+                    },
                     variant = TextVariant.FOOTNOTE,
                     tone = TextTone.MUTED,
                     maxLines = 1,
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            if (mode == PickMode.HIDE) {
-                if (picked != null) {
-                    ToolButton("hide-parent", strings.t("picker.parent"), BayIcon.UP, onClick = browser::pickParent)
-                    ToolButton("hide-zap", strings.t("picker.hide"), primary = true, onClick = browser::hidePicked)
-                } else {
-                    val none = browser.activeHidden.isEmpty()
-                    ToolButton("hide-undo", strings.t("picker.undo"), enabled = !none, onClick = browser::undoHide)
-                    ToolButton("hide-reset", strings.t("picker.resetSite"), enabled = !none, onClick = browser::showHidden)
+        if (mode == PickMode.HIDE) {
+            if (browser.editingLayout) {
+                val axes = listOf("x", "y", "width", "height")
+                var axis by remember { mutableIntStateOf(0) }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    ToolButton("layout-axis", strings.t("picker." + axes[axis])) { axis = (axis + 1) % axes.size }
+                    ToolButton("layout-minus", "−1 px") { browser.editElement(axes[axis], -1) }
+                    ToolButton("layout-plus", "+1 px") { browser.editElement(axes[axis], 1) }
                 }
-                ToolButton("hide-done", strings.t("picker.done"), onClick = browser::endPicking)
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    ToolButton("layout-cancel", strings.t("save.cancel")) { browser.editElement("clear") }
+                    ToolButton("layout-save", strings.t("pageMenu.save"), primary = true) { browser.editElement("save") }
+                }
+            } else if (review != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    ToolButton("hide-back", strings.t("save.cancel")) { browser.editElement("clear") }
+                    if (browser.activeHidden.size > 1) ToolButton("hide-next", strings.t("picker.next"), onClick = browser::previewNextRule)
+                    ToolButton("hide-restore", strings.t(if (browser.previewPaused) "picker.remove" else "picker.restore"), primary = true, onClick = browser::restoreRule)
+                }
             } else {
+                val none = browser.activeHidden.isEmpty()
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    if (picked != null) {
+                        ToolButton("hide-parent", strings.t("picker.parent"), BayIcon.UP, onClick = browser::pickParent)
+                        ToolButton("hide-zap", strings.t("picker.hide"), primary = true, onClick = browser::hidePicked)
+                    } else {
+                        ToolButton("hide-undo", strings.t("picker.undo"), enabled = !none || browser.elementUndo.isNotEmpty(), onClick = browser::undoHide)
+                        ToolButton("hide-reset", strings.t("picker.resetSite"), enabled = !none, onClick = browser::showHidden)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    if (picked != null) {
+                        ToolButton("layout-start", strings.t("picker.layout")) { browser.editElement("begin") }
+                    } else if (!none) {
+                        ToolButton("hide-review", strings.t("picker.review"), onClick = browser::previewNextRule)
+                    }
+                    ToolButton("hide-done", strings.t("picker.done"), onClick = browser::endPicking)
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 if (picked != null) {
                     ToolButton("inspect-parent-pick", strings.t("picker.parent"), BayIcon.UP, onClick = browser::pickParent)
                     ToolButton("inspect-open", strings.t("picker.details"), primary = true, onClick = browser::inspectPicked)

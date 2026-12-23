@@ -88,6 +88,7 @@ struct SearchCard: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @Environment(\.dynamicTypeSize) private var sizeCategory
+  @Environment(\.colorScheme) private var scheme
   @ObservedObject var browser: BrowserModel
   @StateObject private var remote: TypingFetch<String>
   @StateObject private var siteResults: TypingFetch<Suggestion>
@@ -108,10 +109,13 @@ struct SearchCard: View {
   @State private var address: String
   /// Opened from a page's bar for a new tab, that page: its row comes first, and tapping it edits its address instead.
   private let page: BrowserTab?
+  private let onSettings: () -> Void
+  @State private var confirmSpace: String?
 
-  init(browser: BrowserModel, initialText: String, privately: Bool, page: BrowserTab? = nil) {
+  init(browser: BrowserModel, initialText: String, privately: Bool, page: BrowserTab? = nil, onSettings: @escaping () -> Void) {
     self.browser = browser
     self.page = page
+    self.onSettings = onSettings
     _address = State(initialValue: initialText)
     _remote = StateObject(wrappedValue: TypingFetch(http: browser.app.http))
     _siteResults = StateObject(wrappedValue: TypingFetch(http: browser.app.http))
@@ -120,25 +124,43 @@ struct SearchCard: View {
     _suppressed = State(initialValue: !initialText.isEmpty)
   }
 
-  private var result: SuggestionResult {
-    // Until the prefilled address is changed, the rows are the space's recent pages, as on an empty field: the address
-    // alone matches little more than its own page.
-    app.store.suggestions(
-      // The page the sheet is over isn't a recent page to go to: it's in its own row, or in the field.
-      query: untouched ? "" : query, remote: remote.items, currentUrl: address.isEmpty ? page?.url : address,
-      now: Double(AppModel.now()))
+  private var pageAvailable: Bool {
+    overPage && browser.activeTab?.private == privately && siteHost != nil
   }
 
-  private var rows: [Suggestion] {
+  private var siteHost: String? {
+    guard let url = URL(string: browser.activeUrl), ["https", "http"].contains(url.scheme?.lowercased()) else { return nil }
+    return url.host
+  }
+
+  private var showsSite: Bool {
+    pageAvailable && scope == nil && !address.isEmpty && (untouched || query.isEmpty)
+  }
+
+  private func addressSearch(_ value: String) -> AddressSearch {
+    app.store.addressSearch(
+      text: scope == nil && value != address ? value : "", locale: strings.locale, page: pageAvailable,
+      reading: browser.readerTab == app.activeTabId, privately: privately)
+  }
+
+  private func suggestions(_ search: AddressSearch) -> ([Suggestion], String) {
+    if showsSite || confirmSpace != nil { return ([], "") }
     if let scope {
-      return app.store.scopedSuggestions(scope: scope, query: query, results: siteResults.items, now: Double(AppModel.now()))
+      return (app.store.scopedSuggestions(
+        scope: scope, query: query, results: privately ? [] : siteResults.items, now: Double(AppModel.now()), privately: privately), "")
     }
-    return result.items.filter {
-      switch $0 {
-      case .page, .search, .calc, .scope: return true
-      default: return false
-      }
+    if search.scope != .web {
+      return (app.store.localSuggestions(scope: search.scope, query: search.query, privately: privately), "")
     }
+    let result = app.store.suggestions(
+      query: untouched ? "" : query, remote: search.localOnly ? [] : remote.items, currentUrl: address.isEmpty ? page?.url : address,
+      now: Double(AppModel.now()), privately: privately)
+    return (result.items, suppressed || !search.commands.isEmpty ? "" : result.completion)
+  }
+
+  private func matchingSpaces(_ search: AddressSearch) -> [BrowserSpace] {
+    guard search.scope == .spaces else { return [] }
+    return app.spaces.filter { search.query.isEmpty || spaceName($0, strings).localizedCaseInsensitiveContains(search.query) }
   }
 
   private var colors: ScopeColors? { ScopeColors(hex: scope?.color) }
@@ -147,12 +169,13 @@ struct SearchCard: View {
   private var untouched: Bool { !address.isEmpty && query == address }
 
   /// The page under a new tab's search, until something is typed.
-  private var pageRow: BrowserTab? { address.isEmpty && scope == nil && query.isEmpty ? page : nil }
+  private var pageRow: BrowserTab? { address.isEmpty && scope == nil && query.isEmpty && page?.private == privately ? page : nil }
 
-  private var showsShortcuts: Bool { scope == nil && query.isEmpty && !shortcuts.isEmpty }
+  private var showsShortcuts: Bool { !privately && !showsSite && scope == nil && query.isEmpty && !shortcuts.isEmpty }
 
   // Measure the stack inside the scroll view, including shortcuts, private notice and scaled text.
   @State private var resultsHeight: CGFloat = SearchSheet.bottomInset
+  @State private var movingRemoteResults = false
 
   /// Search was opened over a page: to edit its address, or from its bar for a new tab.
   private var overPage: Bool { browser.hasPage && browser.searchKeepsPage }
@@ -161,9 +184,13 @@ struct SearchCard: View {
   private var secondary: Color { privately ? Color(RGBA(0xA1, 0xA1, 0xAA)) : BayColor.muted }
 
   var body: some View {
-    let completion = suppressed || scope != nil ? "" : result.completion
-    let rows = rows
-    let hasResults = !rows.isEmpty || showsShortcuts || pageRow != nil || privately
+    let search = addressSearch(query)
+    let (rows, completion) = suggestions(search)
+    let spaces = matchingSpaces(search)
+    let syncEligible = !privately && scope == nil && !search.query.isEmpty && (search.scope == .tabs || search.scope == .web)
+    let remoteTabs = syncEligible ? app.syncedTabMatches(query: search.query) : []
+    let hasResults = showsSite || !rows.isEmpty || showsShortcuts || pageRow != nil || privately
+      || !remoteTabs.isEmpty || search.scope != .web || !search.commands.isEmpty
     ZStack(alignment: .bottom) {
       // The page stays where it is, blurred and dimmed behind the sheet.
       if overPage {
@@ -192,32 +219,35 @@ struct SearchCard: View {
               })
         ScrollView(showsIndicators: false) {
           VStack(alignment: .leading, spacing: 0) {
-            if privately {
-              BayText(strings.t("search.privateNotice"), variant: .footnote, color: secondary)
-                .padding(.leading, Space.lg).padding(.top, 2)
-                .accessibilityIdentifier("private-notice")
-            }
-            if let pageRow {
-              pageButton(pageRow)
-            }
-            if showsShortcuts {
-              shortcutRow
-            }
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-              SuggestionRow(row: row, index: index, engineName: browser.engine.name, text: text, secondary: secondary) {
-                choose(row)
-              } fill: { fill($0) }
-            }
+            searchResults(search, rows: rows, spaces: spaces, remoteTabs: remoteTabs)
           }
           .padding(.horizontal, Space.sm)
           .padding(.bottom, SearchSheet.bottomInset)
           .background(GeometryReader { geometry in
             Color.clear
               .onAppear { resultsHeight = min(geometry.size.height, SearchSheet.resultsLimit) }
-              .onChange(of: geometry.size.height) { resultsHeight = min($0, SearchSheet.resultsLimit) }
+              .onChange(of: geometry.size.height) { height in
+                let next = min(height, SearchSheet.resultsLimit)
+                if next > resultsHeight && (!remote.items.isEmpty || !siteResults.items.isEmpty) {
+                  movingRemoteResults = true
+                }
+                resultsHeight = next
+              }
           })
         }
+        .id(query)
         .frame(maxHeight: hasResults ? resultsHeight : 0)
+        // A late network response can slide a suggestion under a finger aiming at the clear button.
+        // Absorb touches on the moving list without interfering with typing or keyboard submission.
+        .overlay {
+          if movingRemoteResults {
+            Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+              .task(id: resultsHeight) {
+                try? await Task.sleep(nanoseconds: UInt64(Motion.settleDuration * 1_000_000_000))
+                if !Task.isCancelled { movingRemoteResults = false }
+              }
+          }
+        }
         .padding(.top, hasResults ? SearchSheet.rowsTopGap : SearchSheet.bottomInset + Space.xs)
       }
       .animation(Motion.settle.animation, value: hasResults ? resultsHeight : 0)
@@ -228,6 +258,7 @@ struct SearchCard: View {
       )
       .offset(y: dragged)
       .accessibilityElement(children: .contain)
+      .environment(\.colorScheme, privately ? .dark : scheme)
       .accessibilityIdentifier(privately ? "search-card-private" : "search-sheet")
     }
     .accessibilityElement(children: .contain)
@@ -242,23 +273,73 @@ struct SearchCard: View {
       shortcuts = app.store.scopeShortcuts(limit: UInt32(Self.shortcutPlaces))
     }
     .onChange(of: query) { next in
+      movingRemoteResults = false
+      confirmSpace = nil
       // A space after a site's keyword or name ("yt ", "imdb ", "!w ") turns the field into its chip.
-      if scope == nil, next.hasSuffix(" "), !next.dropLast().contains(" "), let found = app.store.searchScope(text: String(next.dropLast())) {
+      if scope == nil, next.hasSuffix(" "), !next.dropLast().contains(" "), search.scope == .web, search.commands.isEmpty,
+         let found = app.store.searchScope(text: String(next.dropLast())),
+         !privately || (found.engineId != "opensearch" && found.kind != .history) {
         enter(found)
         return
       }
-      let enabled = app.preferences.searchSuggestions
-      if let scope {
-        siteResults.request(enabled ? scopeSuggestRequest(scope: scope, query: next) : nil) {
-          parseScopeSuggestions(scope: scope, body: $0)
-        }
-      } else {
-        remote.request(enabled ? suggestionsRequestUrl(engine: browser.engine, query: next) : nil) { parseSuggestionsBody(body: $0) }
-      }
+      fetchSuggestions(next)
+    }
+    .onChange(of: privately) { _ in
+      confirmSpace = nil
+      fetchSuggestions(query)
     }
     .onDisappear {
       remote.cancel()
       siteResults.cancel()
+    }
+  }
+
+  @ViewBuilder private func searchResults(
+    _ search: AddressSearch, rows: [Suggestion], spaces: [BrowserSpace], remoteTabs: [SyncedTabMatch]
+  ) -> some View {
+    if privately {
+      BayText(strings.t("search.privateNotice"), variant: .footnote, color: secondary)
+        .padding(.leading, Space.lg).padding(.top, 2)
+        .accessibilityIdentifier("private-notice")
+    }
+    if let confirmSpace {
+      confirmation(confirmSpace)
+    } else if showsSite, let siteHost {
+      siteCard(siteHost)
+    } else {
+      if let pageRow { pageButton(pageRow) }
+      if showsShortcuts { shortcutRow }
+      ForEach(search.commands, id: \.keyword) { command in
+        commandButton(command)
+      }
+      ForEach(spaces, id: \.id) { space in
+        ActionRow(strings.t("tabs.switchSpace", ["name": spaceName(space, strings)]),
+                  testID: "search-space-\(space.id)", icon: .tabs) {
+          dismiss()
+          browser.switchSpace(space.id)
+        }
+      }
+      ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+        SuggestionRow(
+          row: row, index: index, engineName: browser.engine.name, text: text, secondary: secondary,
+          open: { choose(row) }, fill: fill, openNew: openNew)
+      }
+      if !remoteTabs.isEmpty { SyncedTabResults(browser: browser, matches: remoteTabs) }
+      if search.scope != .web && search.commands.isEmpty && spaces.isEmpty && rows.isEmpty && remoteTabs.isEmpty {
+        BayText(strings.t("find.noMatches"), variant: .footnote, color: secondary)
+          .padding(Space.lg).accessibilityIdentifier("search-no-matches")
+      }
+    }
+  }
+
+  private func fetchSuggestions(_ next: String) {
+    let enabled = app.preferences.searchSuggestions && !privately && !untouched && !addressSearch(next).localOnly
+    if let scope {
+      siteResults.request(enabled ? scopeSuggestRequest(scope: scope, query: next) : nil) {
+        parseScopeSuggestions(scope: scope, body: $0)
+      }
+    } else {
+      remote.request(enabled ? suggestionsRequestUrl(engine: browser.engine, query: next) : nil) { parseSuggestionsBody(body: $0) }
     }
   }
 
@@ -345,10 +426,115 @@ struct SearchCard: View {
     focused = true
   }
 
+  private func recordSiteSearch() {
+    if !privately, scope?.engineId == "opensearch", !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      app.telemetry.browserAction(action: .siteSearchUsed, nowMs: AppModel.now())
+    }
+  }
+
+  private func openNew(_ tabId: String, _ url: String) {
+    guard let tab = app.allTabs.first(where: { $0.id == tabId && $0.private == privately }) else { return }
+    dismiss()
+    if tab.spaceId != app.activeSpaceId { browser.selectSpace(tab.spaceId) }
+    browser.openTab(url, privately: privately)
+  }
+
+  private func commandButton(_ command: AddressCommand) -> some View {
+    let prefix = command.keyword.hasPrefix("@") ? command.keyword : "> " + command.keyword
+    return ActionRow(
+      command.title, testID: "search-command-\(command.keyword.replacingOccurrences(of: " ", with: "-"))",
+      icon: command.action.icon, detail: prefix, inset: Space.sm
+    ) { run(command) }
+  }
+
+  private func run(_ command: AddressCommand) {
+    if !privately { app.telemetry.browserAction(action: .commandRun, nowMs: AppModel.now()) }
+    switch command.action {
+    case .searchTabs, .searchHistory, .searchSpaces: fill(command.keyword + " ")
+    case .commands: fill(">")
+    case .clearHistory: confirmSpace = app.activeSpaceId
+    case .downloads: dismiss(); browser.panel = .downloads
+    case .history: dismiss(); browser.panel = .history
+    case .settings: dismiss(); onSettings()
+    case .bookmarks: dismiss(); browser.openDrawer()
+    case .reader: dismiss(); browser.openReader()
+    case .translate: dismiss(); browser.translate()
+    case .find: dismiss(); browser.startFind()
+    case .siteSettings: dismiss(); browser.panel = .siteSettings
+    case .copyLink: dismiss(); browser.copyLink()
+    case .share: dismiss(); browser.share()
+    }
+  }
+
+  @ViewBuilder private func confirmation(_ space: String) -> some View {
+    ActionRow(
+      strings.t("history.clearAll"), testID: "search-clear-confirm", icon: .delete,
+      detail: strings.t("history.clearAll.detail"), destructive: true
+    ) {
+      guard !privately, app.activeSpaceId == space else { return }
+      dismiss()
+      app.dispatch(.clearHistory(spaceId: space))
+    }
+    ActionRow(strings.t("history.keep"), testID: "search-clear-cancel", icon: .back) {
+      confirmSpace = nil
+      focused = true
+    }
+  }
+
+  private var blockingLabel: String {
+    switch browser.blocking {
+    case .on:
+      let count = browser.blocked[app.activeTabId] ?? 0
+      return count == 1 ? strings.t("pageMenu.blockedOne") : strings.t("pageMenu.blockedCount", ["count": "\(count)"])
+    case .paused: return strings.t("pageMenu.blocking.paused")
+    case .off: return strings.t("pageMenu.blockingPaused")
+    case .restored: return strings.t("pageMenu.blocking.restored")
+    }
+  }
+
+  private func siteCard(_ host: String) -> some View {
+    let secure = browser.failure?.tabId != app.activeTabId && browser.activeUrl.lowercased().hasPrefix("https://")
+    return VStack(spacing: 0) {
+      Button {
+        dismiss()
+        browser.panel = .siteSettings
+      } label: {
+        HStack(spacing: Space.md) {
+          BayIconView(secure ? .lock : .error, size: IconSize.control, color: secure ? secondary : BayColor.danger)
+          VStack(alignment: .leading, spacing: Space.xs) {
+            BayText(host, weight: .semibold, color: text).fixedSize(horizontal: false, vertical: true)
+            BayText(strings.t(secure ? "pageMenu.secure" : "pageMenu.notSecure") + " · " + blockingLabel, variant: .footnote, color: secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 0)
+          BayIconView(.tune, size: IconSize.row, color: secondary)
+        }
+        .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
+        .frame(minHeight: SearchSheet.rowHeight).contentShape(Rectangle())
+      }
+      .buttonStyle(.pressFeedback)
+      .accessibilityHint(Text(verbatim: strings.t("pageMenu.siteSettings")))
+      .accessibilityIdentifier("search-site-settings")
+      ZoomRow(zoom: browser.pageZoom, onZoom: browser.setZoom)
+      HStack(spacing: Space.sm) {
+        MenuTile(id: "search-site-copy", icon: .link, label: strings.t("pageMenu.copyLink")) { dismiss(); browser.copyLink() }
+        MenuTile(id: "search-site-share", icon: .share, label: strings.t("pageMenu.share")) { dismiss(); browser.share() }
+        MenuTile(id: "search-site-find", icon: .find, label: strings.t("pageMenu.find")) { dismiss(); browser.startFind() }
+        MenuTile(id: "search-site-reader", icon: .reader, label: strings.t("pageMenu.reader")) { dismiss(); browser.openReader() }
+      }
+      .padding(.horizontal, Space.sm)
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("search-site-card")
+  }
+
   private func choose(_ row: Suggestion) {
     switch row {
     case .scope(let site):
       enter(site)
+    case .search where scope != nil:
+      recordSiteSearch()
+      open(target(for: row))
     case .page(let url, _, _, nil, nil, _, _, let place?) where place.spaceId != app.activeSpaceId:
       // A bookmark from another space opens in that space.
       focused = false
@@ -462,6 +648,7 @@ struct SearchCard: View {
 
   private func selectAll(after seconds: Double) {
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+      guard focused, untouched else { return }
       UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
     }
   }
@@ -528,8 +715,20 @@ struct SearchCard: View {
   }
 
   private func submit(completion: String, rows: [Suggestion]) {
+    guard confirmSpace == nil else { return }
     if let scope {
+      recordSiteSearch()
       open(.url(scopedSearchUrl(scope: scope, query: query, defaultEngineUrl: browser.engine.url)))
+      return
+    }
+    let local = addressSearch(query)
+    if local.scope != .web {
+      if !local.query.isEmpty, let command = local.commands.first { run(command) }
+      else if let first = rows.first { choose(first) }
+      else if let space = matchingSpaces(local).first {
+        dismiss()
+        browser.switchSpace(space.id)
+      } else { focused = true }
       return
     }
     if !completion.isEmpty, let first = rows.first {
@@ -564,6 +763,27 @@ struct SearchCard: View {
   }
 }
 
+private extension AddressAction {
+  var icon: BayIcon {
+    switch self {
+    case .downloads: return .download
+    case .reader: return .reader
+    case .translate: return .translate
+    case .bookmarks: return .bookmark
+    case .history, .searchHistory: return .history
+    case .settings: return .settings
+    case .find: return .find
+    case .siteSettings: return .tune
+    case .copyLink: return .link
+    case .share: return .share
+    case .clearHistory: return .delete
+    case .searchTabs: return .tabs
+    case .searchSpaces: return .globe
+    case .commands: return .tools
+    }
+  }
+}
+
 /// One suggestion: a page, a search or a sum, with a button that fills its text into the field.
 private struct SuggestionRow: View {
   @EnvironmentObject private var strings: Strings
@@ -575,58 +795,88 @@ private struct SuggestionRow: View {
   let secondary: Color
   let open: () -> Void
   let fill: (String) -> Void
+  let openNew: (String, String) -> Void
 
   var body: some View {
+    if case .page(let url, _, _, let tabId?, _, _, _, _) = row {
+      let label = strings.t("linkMenu.openTab")
+      button
+        .contextMenu {
+          Button { openNew(tabId, url) } label: { Label(label, systemImage: "plus") }
+            .accessibilityIdentifier("suggestion-new-tab-\(index)")
+        }
+        .accessibilityAction(named: Text(verbatim: label)) { openNew(tabId, url) }
+    } else {
+      button
+    }
+  }
+
+  private var button: some View {
     let (title, detail, fillText, url) = parts
-    Button(action: open) {
-      HStack(spacing: Space.md) {
-        Group {
-          if case .result(_, _, let image?, let link) = row, let address = URL(string: image) {
-            AsyncImage(url: address) { picture in
-              picture.resizable().scaledToFill()
-            } placeholder: {
-              SiteIcon(url: link)
+    // The fill action needs its own hit target and VoiceOver element.
+    return HStack(spacing: 0) {
+      Button(action: open) {
+        HStack(spacing: Space.md) {
+          Group {
+            if case .result(_, _, let image?, let link) = row, let address = URL(string: image) {
+              AsyncImage(url: address) { picture in
+                picture.resizable().scaledToFill()
+              } placeholder: {
+                SiteIcon(url: link)
+              }
+              .frame(width: 28, height: 40)
+              .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+              .accessibilityHidden(true)
+            } else if let url {
+              SiteIcon(url: url)
+            } else {
+              BayIconView(.search, size: IconSize.row, color: secondary)
             }
-            .frame(width: 28, height: 40)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .accessibilityHidden(true)
-          } else if let url {
-            SiteIcon(url: url)
-          } else {
-            BayIconView(.search, size: IconSize.row, color: secondary)
           }
-        }
-        .frame(width: 28)
-        VStack(alignment: .leading, spacing: 0) {
-          BayText(title, color: text).lineLimit(1)
-          HStack(spacing: Space.xs) {
-            if place != nil {
-              BayIconView(.bookmarked, size: IconSize.inline, color: secondary)
+          .frame(width: 28)
+          VStack(alignment: .leading, spacing: 0) {
+            BayText(title, color: text).lineLimit(1)
+            HStack(spacing: Space.xs) {
+              if place != nil {
+                BayIconView(.bookmarked, size: IconSize.inline, color: secondary)
+              }
+              BayText(detail, variant: .footnote, color: secondary).lineLimit(1)
             }
-            BayText(detail, variant: .footnote, color: secondary).lineLimit(1)
           }
+          .padding(.vertical, 6)
+          Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
-        Spacer(minLength: 0)
-        if let fillText {
-          Button {
-            fill(fillText)
-          } label: {
-            BayIconView(.fill, size: IconSize.small, color: secondary).frame(width: 44, height: 44).contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(Text(verbatim: strings.t("search.fillIn", ["title": title])))
-          .accessibilityIdentifier("suggestion-fill-\(index)")
+        .padding(.leading, Space.sm)
+        .frame(minHeight: SearchSheet.rowHeight)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.pressFeedback)
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel(Text(verbatim: "\(title), \(detail)"))
+      .accessibilityIdentifier("suggestion-\(index)")
+      if let fillText {
+        Button {
+          fill(fillText)
+        } label: {
+          BayIconView(.fill, size: IconSize.small, color: secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: strings.t("search.fillIn", ["title": title])))
+        .accessibilityIdentifier("suggestion-fill-\(index)")
+      }
+    }
+    #if BAY_LAB
+    .background {
+      if index == 0 {
+        GeometryReader { geometry in
+          let rect = geometry.frame(in: .global)
+          Color.clear
+            .onAppear { MotionProbe.firstResult = rect }
+            .onChange(of: rect) { MotionProbe.firstResult = $0 }
         }
       }
-      .padding(.leading, Space.sm)
-      .frame(minHeight: SearchSheet.rowHeight)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.pressFeedback)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(Text(verbatim: "\(title), \(detail)"))
-    .accessibilityIdentifier("suggestion-\(index)")
+    #endif
   }
 
   /// Where the row's page is saved as a bookmark: "Personal · Watchlist", or the space alone at its top level.

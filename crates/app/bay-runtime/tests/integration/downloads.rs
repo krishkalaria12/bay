@@ -65,7 +65,26 @@ fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_m
     assert!(parse_download(&report, "work").is_none());
     let download = parse_engine_download(&report, "work", &b, &pages).unwrap();
     assert_eq!(download.profile.as_deref(), Some(owner.as_str()));
+    b.set_focused_window(&private);
+    b.cue_download(&download);
     b.upsert_download(download);
+    assert_eq!(
+        b.window_ui[&private].download_cue.as_deref(),
+        Some("private-file")
+    );
+    b.reveal_download(&regular, "private-file");
+    assert!(
+        !b.window_ui
+            .get(&regular)
+            .is_some_and(|ui| ui.downloads_open)
+    );
+    b.reveal_download(&private, "private-file");
+    assert_eq!(
+        b.window_ui[&private].download_focus.as_deref(),
+        Some("private-file")
+    );
+    b.set_downloads_open(&private, false);
+    assert!(b.window_ui[&private].download_focus.is_none());
     assert!(b.downloads_in(&regular).is_empty());
     assert_eq!(b.downloads_in(&private).len(), 1);
 
@@ -158,4 +177,73 @@ fn the_panel_filters_by_kind_and_picks_the_return_action() {
     assert_eq!(primary_of(Some(&running), true), Primary::Pause);
     assert_eq!(primary_of(Some(&zip), true), Primary::Open);
     assert_eq!(primary_of(Some(&zip), false), Primary::Remove);
+}
+
+#[test]
+fn duplicate_downloads_require_a_repeatable_request_and_live_file_in_this_profile() {
+    use bay_runtime::downloads::duplicate;
+    let item = |id: &str, profile: &str, state: &str, repeatable: bool| {
+        parse_download(
+            &json!({
+                "id": id, "url": "https://example.org/file?key=x#page=2", "state": state,
+                "path": "/saved/file", "repeatable": repeatable,
+            }),
+            profile,
+        )
+        .unwrap()
+    };
+    let mut request = item("next", "work", "downloading", true);
+    request.url = "https://example.org/file?key=x".into();
+    let mut previous = vec![
+        item("private", "incognito-w", "downloading", true),
+        item("post", "work", "downloading", false),
+        item("saved", "work", "finished", true),
+    ];
+    assert!(duplicate(&request, &previous, |_| false).is_none());
+    assert_eq!(
+        duplicate(&request, &previous, |_| true).unwrap().id,
+        "saved"
+    );
+    previous.push(item("existing", "work", "downloading", true));
+    assert_eq!(
+        duplicate(&request, &previous, |_| true).unwrap().id,
+        "existing"
+    );
+    request.url.push('y');
+    assert!(duplicate(&request, &previous, |_| true).is_none());
+    assert!(
+        duplicate(
+            &item("post2", "work", "downloading", false),
+            &previous,
+            |_| true
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn history_hydration_and_progress_do_not_repeat_a_download_cue() {
+    use bay_state::store::{CreateWindow, resolve_typed};
+    let mut b = bay_state::Browser::new(resolve_typed);
+    let window = b.create_window(CreateWindow::default());
+    b.set_focused_window(&window);
+    let transfer =
+        |id: &str| parse_download(&json!({"id":id, "state":"downloading"}), "work").unwrap();
+    b.upsert_download(transfer("restored"));
+    b.cue_download(&transfer("restored"));
+    assert!(
+        b.window_ui
+            .get(&window)
+            .and_then(|ui| ui.download_cue.as_ref())
+            .is_none()
+    );
+    b.cue_download(&transfer("new"));
+    b.upsert_download(transfer("new"));
+    b.cue_download(&transfer("restored"));
+    assert_eq!(b.window_ui[&window].download_cue.as_deref(), Some("new"));
+    b.reveal_download(&window, "restored");
+    assert_eq!(
+        b.window_ui[&window].download_focus.as_deref(),
+        Some("restored")
+    );
 }

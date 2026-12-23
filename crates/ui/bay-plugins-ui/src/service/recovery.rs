@@ -56,7 +56,7 @@ pub fn diagnostics(id: &str) -> Vec<String> {
             live.generation,
             live.runs.len()
         )];
-        if live.manifest.manifest_version == 1 {
+        if live.package.manifest.manifest_version == 1 {
             lines.push(format!("{} active requests", live.fetches));
         }
         lines

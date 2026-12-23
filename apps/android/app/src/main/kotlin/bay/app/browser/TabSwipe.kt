@@ -233,14 +233,16 @@ fun TabSwipeLayer(browser: BrowserModel, strings: Strings) {
 @Composable
 private fun NewTabPicture(browser: BrowserModel, strings: Strings, modifier: Modifier) {
     Box(modifier.fillMaxSize().clearAndSetSemantics {}) {
-        Wallpaper(browser.app.preferences.wallpaper)
-        Column(
-            Modifier.align(Alignment.Center).padding(Space.xl),
-            verticalArrangement = Arrangement.spacedBy(Space.md),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            BayIconView(BayIcon.ADD, size = 40.dp, color = Theme.colors.overWallpaper)
-            BayText(strings.t("tabs.newTab"), variant = TextVariant.HEADLINE, color = Theme.colors.overWallpaper)
+        Wallpaper(browser.app)
+        bay.design.BayTheme(dark = browser.app.wallpaperDark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+            Column(
+                Modifier.align(Alignment.Center).padding(Space.xl),
+                verticalArrangement = Arrangement.spacedBy(Space.md),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BayIconView(BayIcon.ADD, size = 40.dp, color = Theme.colors.overWallpaper)
+                BayText(strings.t("tabs.newTab"), variant = TextVariant.HEADLINE, color = Theme.colors.overWallpaper)
+            }
         }
     }
 }

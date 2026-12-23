@@ -77,10 +77,11 @@ pub static SOURCES: [SourceInfo; 6] = [
 ];
 
 /// The sources a kind of folder can have (SOURCE_GROUPS).
-pub fn sources_for(kind: FolderKind) -> [&'static str; 3] {
+pub fn sources_for(kind: FolderKind) -> &'static [&'static str] {
     match kind {
-        FolderKind::PullRequests => ["github", "gitlab", "bitbucket"],
-        FolderKind::Documents => ["notion", "confluence", "gdrive"],
+        FolderKind::PullRequests => &["github", "gitlab", "bitbucket"],
+        FolderKind::Documents => &["notion", "confluence", "gdrive"],
+        FolderKind::Feed => &["feed"],
     }
 }
 
@@ -95,6 +96,14 @@ pub fn set_plugin_sources(find: PluginSources) {
 
 /// A source by id: one of Bay's own, or a plugin's (`plugin:…`), "A plugin" when it's gone (liveSource).
 pub fn source_info(id: &str) -> SourceInfo {
+    if id == "feed" {
+        return SourceInfo {
+            id: Cow::Borrowed("feed"),
+            name: Cow::Borrowed("RSS or Atom feed"),
+            kind: FolderKind::Feed,
+            site: Cow::Borrowed(""),
+        };
+    }
     SOURCES
         .iter()
         .find(|s| s.id == id)

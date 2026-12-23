@@ -36,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.BrowserTab
 import bay.core.PinKind
+import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
 import bay.design.PanelSheet
+import bay.design.RowDivider
+import bay.design.RowGroup
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -58,7 +61,7 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val app = browser.app
     val tab: BrowserTab = browser.pinTab ?: return
     val title = tab.title.ifEmpty { displayUrl(tab.url) }
-    val pin = app.pins.firstOrNull { it.url == tab.url }
+    val pin = browser.pinFor(tab)
     var naming by remember(tab.id) { mutableStateOf(false) }
     fun close() {
         browser.panel = null
@@ -91,6 +94,24 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
             MenuTile("pin-menu-close-tab", BayIcon.CLOSE, strings.t("tabSheet.close"), description = strings.t("pin.close")) {
                 close()
                 browser.archive(tab.id)
+            }
+        }
+        TabLifeActions(browser.lifecycle, strings, tab.id)
+        if (tab.private) return@PanelSheet
+        if (browser.overlay == Overlay.TABS && pin == null && tab.organizable) {
+            RowGroup(modifier = Modifier.padding(top = Space.md)) {
+                ActionRow(strings.t("tabGroup.select"), "tab-sheet-select", BayIcon.CHECK) {
+                    close()
+                    browser.organizer.begin(listOf(tab.id))
+                }
+                ActionRow(strings.t("tabGroup.group"), "tab-sheet-group", BayIcon.TABS, chevron = true) {
+                    close()
+                    browser.organizer.present(TabTask(listOf(tab.id), TabTool.GROUP))
+                }
+                ActionRow(strings.t("pageMenu.pin"), "tab-sheet-pin-position", BayIcon.PIN, chevron = true) {
+                    close()
+                    browser.organizer.present(TabTask(listOf(tab.id), TabTool.PIN))
+                }
             }
         }
         if (app.spaces.size > 1) {
@@ -129,6 +150,51 @@ fun PinPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 }
             }
         }
+        browser.toast?.takeIf { it.editor == Panel.PIN }?.let { Toast(it, browser::dismissToast) }
+        val tabs = browser.switcherTabs
+        val index = tabs.indexOfFirst { it.id == tab.id }
+        if (tabs.size > 1 && index >= 0) {
+            RowGroup(strings.t("pin.position"), Modifier.padding(top = Space.lg)) {
+                ActionRow(strings.t("pin.earlier"), "tab-earlier", icon = BayIcon.BACK, enabled = index > 0) {
+                    close()
+                    browser.reorderTab(tab.id, tabs[index - 1].id, after = false)
+                }
+                RowDivider()
+                ActionRow(strings.t("pin.later"), "tab-later", icon = BayIcon.FORWARD, enabled = index < tabs.lastIndex) {
+                    close()
+                    browser.reorderTab(tab.id, tabs[index + 1].id, after = true)
+                }
+            }
+        }
+    }
+}
+
+/** Show the live reason, including a change that arrives while the sheet is open. */
+@Composable
+internal fun TabLifeActions(lifecycle: TabLifecycle, strings: Strings, id: String) {
+    val reason = lifecycle.reason(id)
+    val kept = lifecycle.kept(id)
+    val protected = reason in listOf("draft", "transfer", "call", "media", "pip", "kept")
+    RowGroup(modifier = Modifier.padding(top = Space.md)) {
+        val status = strings.t("tabLife.$reason")
+        BayText(
+            if (protected) strings.t("tabLife.protected") + " · " + status else status,
+            Modifier.testTag("tab-life-status").padding(horizontal = Space.md, vertical = Space.xs),
+            variant = TextVariant.FOOTNOTE, weight = FontWeight.SemiBold, tone = TextTone.MUTED,
+        )
+        if (reason == "sleeping") {
+            ActionRow(strings.t("tabLife.wake"), "tab-life-wake", BayIcon.PLAY) { lifecycle.wake(id) }
+        } else if (reason == "warm") {
+            ActionRow(strings.t("tabLife.sleep"), "tab-life-sleep", BayIcon.DARK) { lifecycle.sleep(id) }
+        }
+        ActionRow(
+            strings.t(if (kept) "tabLife.allowSleep" else "tabLife.keep"),
+            if (kept) "tab-life-allow" else "tab-life-keep", BayIcon.SHIELD,
+        ) { lifecycle.keep(id, !kept) }
+        BayText(
+            strings.t("tabLife.help"), Modifier.testTag("tab-life-help").padding(horizontal = Space.md),
+            variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED,
+        )
     }
 }
 

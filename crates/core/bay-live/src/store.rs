@@ -82,6 +82,7 @@ pub fn folder_defaults(kind: FolderKind) -> (&'static str, &'static str) {
     match kind {
         FolderKind::PullRequests => ("Pull Requests", "github"),
         FolderKind::Documents => ("Documents", "notion"),
+        FolderKind::Feed => ("Feed", "feed"),
     }
 }
 
@@ -128,7 +129,7 @@ impl LiveState {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        Self {
+        let mut state = Self {
             folders,
             folder_order: read(part("folderOrder")),
             items,
@@ -139,7 +140,9 @@ impl LiveState {
             accounts: read(part("accounts")),
             config: read(part("config")),
             ..Default::default()
-        }
+        };
+        state.restore_feeds();
+        state
     }
 
     /// The document with this state's keys in it and every other key as `doc` has it.

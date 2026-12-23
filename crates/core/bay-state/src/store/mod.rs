@@ -23,6 +23,7 @@ mod organize;
 mod pages;
 mod peeks;
 mod placing;
+mod portable;
 mod settings;
 mod shared;
 mod sidebar;
@@ -147,8 +148,14 @@ pub struct Panel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowUi {
+    // Session-only, scoped to this window. Disappears with a private window.
+    tab_trails: HashMap<String, bay_core::tab_trail::TabTrail>,
     pub panel: Panel,
     pub downloads_open: bool,
+    /// A transfer explicitly revealed by a duplicate request, scoped to this panel opening.
+    pub download_focus: Option<String>,
+    /// The most recent live start in the focused window. List restoration never changes it.
+    pub download_cue: Option<String>,
 }
 
 /// What the store asks of the engine: the app sends each to it (the engine ABI) and the engine reports back.
@@ -411,7 +418,7 @@ pub struct Browser {
     pub selection: HashMap<String, Vec<String>>,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
-    /// Each window's peek, and the last one it closed.
+    /// Live peeks by parent tab ID. Reopen history stays per window.
     pub peeks: HashMap<String, Peek>,
     pub closed_peeks: HashMap<String, ClosedPeek>,
     /// Find in each tab's page, by tab.

@@ -155,6 +155,22 @@ fn build_seeded_browser() -> (Browser, String, String, Vec<String>) {
 
 fn main() {
     let (mut b, w, s1, tab_ids) = build_seeded_browser();
+    if std::env::args().any(|arg| arg == "--developer-startup") {
+        println!(
+            "Developer inline storage: {} bytes",
+            std::mem::size_of::<Developer>()
+        );
+        bench(
+            "Developer startup (ordinary restored workspace)",
+            100_000,
+            || {
+                let mut developer = Developer::default();
+                black_box(developer.follow(black_box(&b)));
+                black_box(developer);
+            },
+        );
+        return;
+    }
     let active = b.active_tab_id(&w, None).unwrap();
     let now = 1_760_000_000_000.0;
 

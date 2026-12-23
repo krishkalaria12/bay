@@ -7,6 +7,7 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use bay_core::input::idn::punycode_encode;
+use bay_core::input::space_routes::{domain_key, domain_matches, link_domain};
 use bay_core::input::url::parse_url;
 
 /// Where a rule's links open.
@@ -21,9 +22,10 @@ pub enum LinkDestination {
     NewWindow,
 }
 
-/// "contains" or "equals"; none for an older rule's host/path wildcard.
+/// None for an older rule’s host/path wildcard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkMatchType {
+    Domain,
     Contains,
     Equals,
 }
@@ -259,6 +261,7 @@ pub fn validate_link_pattern(
     match_type: Option<LinkMatchType>,
 ) -> Option<&'static str> {
     match match_type {
+        Some(LinkMatchType::Domain) => domain_key(pattern).is_none().then_some("Enter a domain such as example.com without a path or wildcard."),
         Some(kind) => {
             if pattern.trim().is_empty() || pattern.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
                 return Some("Enter the URL or text to match.");
@@ -311,6 +314,7 @@ pub fn normalize_external_link_rules(input: Option<&Value>) -> Vec<ExternalLinkR
             let pattern = rule.get("pattern")?.as_str()?;
             let match_type = match rule.get("matchType") {
                 None => None,
+                Some(Value::String(s)) if s == "domain" => Some(LinkMatchType::Domain),
                 Some(Value::String(s)) if s == "contains" => Some(LinkMatchType::Contains),
                 Some(Value::String(s)) if s == "equals" => Some(LinkMatchType::Equals),
                 Some(_) => return None,
@@ -341,13 +345,33 @@ pub fn normalize_external_link_rules(input: Option<&Value>) -> Vec<ExternalLinkR
         .collect()
 }
 
-/// The first rule an address (from `source_app`, if a link from another app) matches.
+/// Prefer the longest matching domain. Equal domains and all legacy patterns retain their list order.
 pub fn matching_link_rule<'a>(
     rules: &'a [ExternalLinkRule],
     address: &str,
     source_app: Option<&str>,
 ) -> Option<&'a ExternalLinkRule> {
     let url = web_url(address)?;
+    if let Some(host) = link_domain(address)
+        && let Some((_, rule)) = rules
+            .iter()
+            .rev()
+            .filter_map(|rule| {
+                if rule.match_type != Some(LinkMatchType::Domain)
+                    || rule
+                        .source_app
+                        .as_ref()
+                        .is_some_and(|app| !source_app.is_some_and(|s| s.eq_ignore_ascii_case(app)))
+                {
+                    return None;
+                }
+                let domain = domain_key(&rule.pattern)?;
+                domain_matches(&host, &domain).then_some((domain.len(), rule))
+            })
+            .max_by_key(|(len, _)| *len)
+    {
+        return Some(rule);
+    }
     rules.iter().find(|rule| {
         if let Some(app) = &rule.source_app
             && !source_app.is_some_and(|s| s.eq_ignore_ascii_case(app))
@@ -355,6 +379,7 @@ pub fn matching_link_rule<'a>(
             return false;
         }
         match rule.match_type {
+            Some(LinkMatchType::Domain) => false,
             Some(LinkMatchType::Contains) => {
                 url.href.contains(&url_text(&rule.pattern, None))
                     || url

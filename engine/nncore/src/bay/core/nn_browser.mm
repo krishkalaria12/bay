@@ -1267,7 +1267,13 @@ void TabBridge::PrimaryMainFrameRenderProcessGone(
       &bay::EngineTotals::process_gone);
   NNCoreTab* tab = tab_;
   id<NNCoreTabDelegate> delegate = tab.delegate;
-  if ([delegate respondsToSelector:@selector(tab:rendererGone:code:)]) {
+  if ([delegate respondsToSelector:@selector(tab:rendererGone:code:retryURL:)]) {
+    [delegate tab:tab
+        rendererGone:@(TerminationName(status))
+                code:web_contents()->GetCrashedErrorCode()
+            retryURL:base::SysUTF8ToNSString(
+                         nncore::RendererRetryURL(web_contents()))];
+  } else if ([delegate respondsToSelector:@selector(tab:rendererGone:code:)]) {
     [delegate tab:tab
         rendererGone:@(TerminationName(status))
                 code:web_contents()->GetCrashedErrorCode()];

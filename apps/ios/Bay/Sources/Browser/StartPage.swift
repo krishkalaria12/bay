@@ -7,7 +7,7 @@ struct StartPage: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   let onOpen: (String) -> Void
-  let onUnpin: (PinnedSite) -> Void
+  @ObservedObject var browser: BrowserModel
 
   private static let pinCount = 8
   private static let columns = 4
@@ -36,6 +36,7 @@ struct StartPage: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("start-page")
+    .modifier(PinHomeConfirmation(browser: browser))
   }
 
   /// The latest page of each site that isn't pinned, newest first.
@@ -75,21 +76,33 @@ struct StartPage: View {
     let grid = Array(repeating: GridItem(.fixed(Self.pinTile), spacing: columnGap), count: Self.columns)
     return LazyVGrid(columns: grid, alignment: .leading, spacing: Space.lg) {
       ForEach(Array(pins.enumerated()), id: \.element.id) { index, site in
-        let name = site.title.isEmpty ? siteName(url: site.url) : site.title
+        let badge = app.pinBadges[site.id]
+        let title = badge?.title ?? site.title
+        let name = title.isEmpty ? siteName(url: site.url) : title
         VStack(spacing: Space.sm) {
           SiteIcon(url: site.url, size: Self.pinIcon, bare: true)
             .frame(width: Self.pinTile, height: Self.pinTile)
             .baySurface(radius: Radius.tile)
+            .overlay(alignment: .topTrailing) { PinUnread(badge: badge).padding(3) }
           BayText(name, variant: .caption).lineLimit(1).frame(width: Self.pinTile + columnGap - Space.xs)
         }
         .contentShape(Rectangle())
-        .onTapGesture { onOpen(site.url) }
-        .onLongPressGesture { onUnpin(site) }
+        .onTapGesture { browser.openPin(site) }
+        .contextMenu {
+          if browser.canReturnHome(site) {
+            Button(strings.t("tabGroup.home")) { browser.returnPin = site }
+              .accessibilityIdentifier("pin-home-\(site.id)")
+          }
+          Button(strings.t("pin.unpin"), role: .destructive) { browser.unpin(site) }
+            .accessibilityIdentifier("start-unpin-\(index)")
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: strings.t("start.openSite", ["name": name])))
-        .accessibilityHint(Text(verbatim: strings.t("start.longPressToUnpin")))
-        .accessibilityAction { onOpen(site.url) }
+        .accessibilityLabel(Text(verbatim: strings.t("start.openSite", ["name": badge?.spoken(name, strings) ?? name])))
+        .accessibilityHint(Text(verbatim: strings.t("pin.holdHint")))
+        .accessibilityAction { browser.openPin(site) }
+        .accessibilityAction(named: Text(verbatim: strings.t("pin.unpin"))) { browser.unpin(site) }
+        .modifier(PinHomeAction(browser: browser, pin: site))
         .accessibilityIdentifier("start-pin-\(index)")
       }
     }

@@ -8,6 +8,7 @@ pub mod developer;
 pub mod palette;
 pub use bay_widgets::popover;
 mod preview;
+mod repair;
 mod selection;
 pub mod toolbar;
 mod zoom;
@@ -90,7 +91,8 @@ pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
         return;
     };
     if origin_of(&tab.url).is_some() {
-        crate::platform::site::share(live.page(), &tab.url, page_title(tab));
+        let url = bay_core::input::clean::clean_url(&tab.url);
+        crate::platform::site::share(live.page(), &url, page_title(tab));
     }
 }
 
@@ -328,6 +330,9 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
     let Some(t) = s.store.tabs.get(tab_id) else {
         return;
     };
+    let Some(target) = repair::Target::capture(s, tab_id) else {
+        return;
+    };
     let host = model::host_of(origin_of(&t.url).as_deref());
     let window = t.window_id.clone();
     let (shell, id) = (shell.clone(), tab_id.to_owned());
@@ -342,6 +347,9 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
                 json!({ "host": host.clone() }),
                 cx,
                 move |a, cx| {
+                    if !target.current(shell.read(cx)) {
+                        return;
+                    }
                     let allowed = a.get("allowed").and_then(Value::as_bool).unwrap_or(false);
                     if let Some(b) = state(cx).tabs.tab(&id).blocker.as_mut() {
                         b.allowed = allowed;
@@ -374,11 +382,22 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
         return;
     };
     let host = model::host_of(Some(&origin));
+    let Some(target) = repair::Target::capture(s, tab_id) else {
+        return;
+    };
     let (title, message) = model::clear_question(&host);
     if !confirmed {
         let options = ConfirmOptions::new(&title, message, "Clear").destructive();
         let (shell, id) = (shell.clone(), tab_id.to_owned());
-        return when_confirmed(options, cx, move |cx| clear_data(&shell, &id, true, cx));
+        let from_repair = tab(tab_id, cx).repair_open;
+        return when_confirmed(options, cx, move |cx| {
+            if target.current(shell.read(cx)) {
+                if from_repair {
+                    target.record("repair_clear");
+                }
+                clear_data(&shell, &id, true, cx);
+            }
+        });
     }
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
     if s.store.tab_engine(tab_id) == bay_state::store::WEBKIT || profile.starts_with("incognito") {
@@ -387,6 +406,9 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
             live.page().clear_site_data(json_reply(to));
         }
         when_answered(answer, cx, move |a, cx| {
+            if !target.current(shell2.read(cx)) {
+                return;
+            }
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a.unwrap_or(Value::Null)));
             shell2.read(cx).tab_command(&id, "reload");
             cx.refresh_windows();
@@ -400,6 +422,9 @@ pub fn clear_data(shell: &Entity<Shell>, tab_id: &str, confirmed: bool, cx: &mut
         json!({ "origin": origin }),
         cx,
         move |a, cx| {
+            if !target.current(shell2.read(cx)) {
+                return;
+            }
             state(cx).tabs.tab(&id).cleared = Some(model::cleared_text(&a));
             shell2.read(cx).tab_command(&id, "reload");
             cx.refresh_windows();
@@ -701,6 +726,8 @@ fn describe(tab_id: &str, cx: &App) -> Value {
     json!({
         "popover": t.popover.map(|p| format!("{p:?}")),
         "details": t.details_open,
+        "repair": t.repair_open,
+        "boostsPaused": t.paused_boost_host.is_some(),
         "certificate": t.certificate_open,
         "cleared": t.cleared,
         "security": t.security.as_ref().map(|s| format!("{:?}", s.level)),

@@ -123,6 +123,7 @@ pub fn parse_site_setting(value: &Value) -> SiteSetting {
         force_dark: setting.get("forceDark") == Some(&Value::Bool(true)),
         // On unless turned off, so settings saved before it existed keep the player.
         mini_player: setting.get("miniPlayer") != Some(&Value::Bool(false)),
+        hide_unread: setting.get("hideUnread") == Some(&Value::Bool(true)),
     }
 }
 
@@ -475,6 +476,7 @@ pub fn parse_browser_data(
                         string(entry.get("error")).map(str::to_owned)
                     },
                     waiting: None,
+                    profile: non_empty(entry.get("profile")).map(str::to_owned),
                     started_at: timestamp(entry.get("startedAt"))?,
                     private: false,
                 })
@@ -515,7 +517,26 @@ pub fn parse_browser_data(
     let excess = favicons.len().saturating_sub(FAVICON_LIMIT);
     favicons.drain(..excess);
 
-    Ok(BrowserData {
+    let mut data = BrowserData {
+        tab_pairs: array(get("tabPairs"))
+            .iter()
+            .filter_map(|row| serde_json::from_value(row.clone()).ok())
+            .collect(),
+        tab_groups: array(get("tabGroups"))
+            .iter()
+            .filter_map(|row| serde_json::from_value(row.clone()).ok())
+            .collect(),
+        pin_tabs: record(get("pinTabs"))
+            .iter()
+            .filter_map(|(id, tab)| Some((id.clone(), tab.as_str()?.to_owned())))
+            .collect(),
+        portable_details: record(get("portableDetails"))
+            .iter()
+            .filter(|(id, _)| space_ids.contains(*id))
+            .filter_map(|(id, value)| {
+                Some((id.clone(), serde_json::from_value(value.clone()).ok()?))
+            })
+            .collect(),
         bookmarks: parse_space_bookmarks(get("bookmarks"), &space_ids),
         spaces,
         active_space_id,
@@ -532,7 +553,17 @@ pub fn parse_browser_data(
         archive,
         downloads,
         preferences: parse_preferences(record(get("preferences"))),
+        link_routes: record(get("linkRoutes"))
+            .iter()
+            .filter_map(|(key, target)| {
+                let id = target.as_str().filter(|id| space_ids.contains(*id))?;
+                Some((crate::input::space_routes::domain_key(key)?, id.to_owned()))
+            })
+            .collect(),
         favicons,
         left_at: number(get("leftAt")).map(|at| at as i64),
-    })
+    };
+    super::grid::normalize(&mut data);
+    super::pairs::focus(&mut data);
+    Ok(data)
 }

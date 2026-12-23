@@ -13,8 +13,8 @@ use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::{ListItem, MenuItem, color, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::{empty_state, open_from_page, page_header, page_theme, search_box};
@@ -37,7 +37,6 @@ pub struct HistoryPage {
     initial: String,
     selected: HashSet<String>,
     last_clicked: Option<String>,
-    scroll: ScrollHandle,
     /// Clear Browsing Data, while it shows.
     clear: Option<Entity<super::clear_data::ClearData>>,
 }
@@ -80,7 +79,6 @@ impl HistoryPage {
             initial,
             selected: HashSet::new(),
             last_clicked: None,
-            scroll: ScrollHandle::new(),
             clear: None,
         }
     }
@@ -241,7 +239,7 @@ impl Render for HistoryPage {
         super::style_search(&self.search, &theme, cx);
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
-        let (items, entries, profile) = {
+        let (items, entries, profile, cleared) = {
             let b = self.host.store(cx);
             let history = b.history.get(&space).map(Vec::as_slice).unwrap_or_default();
             let now = std::time::SystemTime::now()
@@ -261,7 +259,7 @@ impl Render for HistoryPage {
                     HistoryItem::Day { .. } => None,
                 })
                 .collect();
-            (items, entries, b.engine_profile(&space))
+            (items, entries, b.engine_profile(&space), history.is_empty())
         };
         // Selected pages no longer listed (removed elsewhere) drop out.
         self.selected.retain(|u| entries.contains_key(u));
@@ -300,7 +298,14 @@ impl Render for HistoryPage {
             .flex_col()
             .line_height(gpui::relative(1.2))
             .child(header);
+        let panel = ("history", &self.window_id, &self.tab_id, &space);
+        let positions = cx.default_global::<bay_widgets::PanelPositions>();
+        let scroll = positions.get(panel, &query);
         if items.is_empty() {
+            scroll.clear();
+            if cleared {
+                positions.clear(panel);
+            }
             let title = if query.trim().is_empty() {
                 "Your browsing history appears here"
             } else {
@@ -346,7 +351,7 @@ impl Render for HistoryPage {
         page = page.child(div().flex_1().min_h_0().child(virtual_list(
             "history-list",
             &list,
-            &self.scroll,
+            scroll.list(&list),
             {
                 move |range, _, cx| {
                     range

@@ -237,7 +237,10 @@ pub(super) async fn execute(
             Ok(Value::Null)
         }
         Call::Toolbar { id: button, state } => {
-            MODEL.with_borrow_mut(|m| m.toolbar.insert(plugin_host::key(id, &button), state));
+            MODEL.with_borrow_mut(|m| {
+                m.toolbar.insert(plugin_host::key(id, &button), state);
+                m.action_revision += 1;
+            });
             cx.update(|cx| cx.refresh_windows());
             Ok(Value::Null)
         }

@@ -50,6 +50,9 @@ impl PagesHost for ShellHost {
             }
         })
     }
+    fn clear_reading(&self, space: &str, cx: &App) {
+        self.0.read(cx).reading.clear_space(Some(space.to_owned()));
+    }
     fn take_clear_request(&self, window_id: &str, cx: &mut App) -> bool {
         self.0.update(cx, |shell, _| {
             shell

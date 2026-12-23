@@ -490,6 +490,9 @@ fn favicon(
     size: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
+    if let Some(key) = view.sidebar.hints.tabs.get(tab_id) {
+        return crate::sidebar::hints::badge(key, theme);
+    }
     crate::sidebar::rows::tab_favicon(&view.shell, theme, tab_id, size, true, cx)
 }
 
@@ -561,6 +564,15 @@ fn tab_chip(
         false,
         theme.dark,
     );
+    let icon = crate::sidebar::rows::pin_icon(
+        icon,
+        &view.shell,
+        &view.id,
+        tab_id,
+        "strip-chip",
+        theme,
+        cx,
+    );
     let website = {
         let b = &view.shell.read(cx).store;
         (b.settings
@@ -580,7 +592,7 @@ fn tab_chip(
         std::borrow::Cow::Borrowed(theme)
     };
     let theme = &*selected_theme;
-    let tooltip = tooltip_text(&title, &url);
+
     // TabStrip.tsx TabChip: ✕ closes; a collapsed group's shown tab trades it for "–", handing the window back.
     let close_button = |id: String| {
         let (shell, tab, w) = (view.shell.clone(), tab_id.to_owned(), view.id.clone());
@@ -637,7 +649,7 @@ fn tab_chip(
     .children(driven)
     .when(compact, |c| c.justify_center().px(px(0.)))
     .aria_label(SharedString::from(title.clone()))
-    .tooltip(bay_widgets::tooltip(tooltip))
+    .map(|row| strip_hover(row, tab_id, cx))
     .child(
         div()
             .size(px(16.))
@@ -729,13 +741,16 @@ fn tab_chip(
     .map(|d| drag::tab(view, &[tab_id.to_owned()], false, d.into_any_element(), cx))
 }
 
-/// A tab's tooltip: its title, and its address under it.
-fn tooltip_text(title: &str, url: &str) -> String {
-    if url.is_empty() {
-        title.to_owned()
-    } else {
-        format!("{title}\n{url}")
+fn strip_hover(row: Stateful<Div>, id: &str, cx: &Context<BrowserWindow>) -> Stateful<Div> {
+    if FLOATING.get() {
+        return row;
     }
+    crate::sidebar::hover::watch(
+        row,
+        cx.entity().downgrade(),
+        crate::sidebar::hover::HoverTarget::Strip(id.to_owned()),
+        0.,
+    )
 }
 
 fn pinned_cell(
@@ -754,13 +769,22 @@ fn pinned_cell(
         false,
         theme.dark,
     );
+    let icon = crate::sidebar::rows::pin_icon(
+        icon,
+        &view.shell,
+        &view.id,
+        tab_id,
+        "strip-pinned",
+        theme,
+        cx,
+    );
     let tooltip = view
         .shell
         .read(cx)
         .store
         .tabs
         .get(tab_id)
-        .map(|t| tooltip_text(&tab_title(t), &t.url))
+        .map(tab_title)
         .unwrap_or_default();
     let shell = view.shell.clone();
     let (t, w) = (tab_id.to_owned(), view.id.clone());
@@ -792,7 +816,8 @@ fn pinned_cell(
                 .group_active("strip-pinned", |d| d.bg(color(&theme.tab_pressed))),
         )
         .child(icon)
-        .tooltip(bay_widgets::tooltip(tooltip))
+        .aria_label(SharedString::from(tooltip))
+        .map(|row| strip_hover(row, tab_id, cx))
         .on_click(move |event, _, cx| {
             if !drag::suppress_click(&w) {
                 crate::sidebar::rows::click_tab(&shell, &w, &t, event.modifiers(), cx);
@@ -876,7 +901,8 @@ fn split_chip(
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .tooltip(bay_widgets::tooltip(title.clone()))
+                    .aria_label(SharedString::from(title.clone()))
+                    .map(|row| strip_hover(row, &tab, cx))
                     .child(div().flex_none().child(icon))
                     .child(
                         div()

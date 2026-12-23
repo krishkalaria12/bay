@@ -87,6 +87,8 @@ if (state.host && state.host.isConnected) {
   return { ok: true, title: state.title };
 }
 ${ARTICLE_HELPERS}
+// Reader must clone original text even when a native restore is still queued.
+window[Symbol.for("bay.translation")]?.restore();
 const article = new state.Readability(clonePage(), { charThreshold: 400 }).parse();
 if (!article || !article.content || article.length < 200) return { ok: false };
 if (state.close) state.close();
@@ -113,12 +115,20 @@ const priority = document.documentElement.style.getPropertyPriority("overflow");
 document.documentElement.style.overflow = "hidden";
 document.documentElement.append(host);
 state.host = host;
+state.main = main;
+window[Symbol.for("bay.outline")]?.transfer?.(main);
 state.title = title.textContent;
 state.close = () => {
+  const outline = window[Symbol.for("bay.outline")];
+  if (outline) {
+    outline.transfer?.(document);
+    outline.transfer = null;
+  }
   host.remove();
   if (overflow) document.documentElement.style.setProperty("overflow", overflow, priority);
   else document.documentElement.style.removeProperty("overflow");
   state.host = null;
+  state.main = null;
   state.close = null;
 };
 return { ok: true, title: title.textContent };

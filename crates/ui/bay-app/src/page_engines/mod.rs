@@ -174,7 +174,10 @@ fn webkit_event(shell: &mut Shell, event: webkit::Event, cx: &mut Context<Shell>
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
-            if let Some(d) = bay_runtime::downloads::parse_download(&value, &profile) {
+            let incoming = bay_runtime::downloads::parse_download(&value, &profile);
+            if value["checkDuplicate"] == true {
+                crate::engine::duplicates::check(shell, &profile, &value, incoming, cx);
+            } else if let Some(d) = incoming {
                 crate::tidy::downloads::reported(&shell.engine, &d, cx);
                 shell.engine.download_changed(&mut shell.store, d);
             }

@@ -22,6 +22,7 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     let id: String
     let url: String
     let isPrivate: Bool
+    let profile: String?
     var filename: String
     var destination: URL?
     var observation: NSKeyValueObservation?
@@ -54,19 +55,31 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
   }
 
-  func track(_ download: WKDownload, url: URL?, isPrivate: Bool, webView: WKWebView) {
+  // A new private session gets a new identifier, even if an old download still holds its store.
+  private let sessions = NSMapTable<WKWebsiteDataStore, NSString>.weakToStrongObjects()
+
+  func hasTransfer(in webView: WKWebView) -> Bool {
+    entries.values.contains { $0.webView === webView }
+  }
+
+  func track(_ download: WKDownload, url: URL?, profile: String, isPrivate: Bool, webView: WKWebView) {
     download.delegate = self
-    askToNotify()
     let id = UUID().uuidString
-    let filename = Self.cleanFilename(url?.lastPathComponent ?? "")
-    entries[ObjectIdentifier(download)] = Entry(id: id, url: url?.absoluteString ?? "", isPrivate: isPrivate, filename: filename, webView: webView,
-                                                 privateStore: isPrivate ? webView.configuration.websiteDataStore : nil)
+    let request = download.originalRequest
+    let address = request?.url ?? url
+    let filename = Self.cleanFilename(address?.lastPathComponent ?? "")
+    let store = webView.configuration.websiteDataStore
+    var owner = profile
+    if isPrivate {
+      let session = sessions.object(forKey: store) ?? (UUID().uuidString as NSString)
+      sessions.setObject(session, forKey: store)
+      owner = "\(profile)/\(session)"
+    }
+    let repeatable = request?.httpMethod == "GET" && request?.httpBody == nil && request?.httpBodyStream == nil
+    entries[ObjectIdentifier(download)] = Entry(id: id, url: address?.absoluteString ?? "", isPrivate: isPrivate,
+      profile: repeatable ? owner : nil, filename: filename, webView: webView, privateStore: isPrivate ? store : nil)
     downloads[id] = download
     holdBackgroundTime()
-    startContinuedProcessing(id: id, title: Self.systemTitle(filename, isPrivate: isPrivate))
-    // The toast shows at once; WebKit names the file when the response arrives (decideDestination).
-    report(download, state: "started", received: 0, total: 0, waiting: "Starting…")
-    observe(download)
   }
 
   /// Reports how far the download has come, at most four times a second.
@@ -118,11 +131,27 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
       completionHandler(resumed)
       return
     }
-    let destination = Self.uniqueDestination(for: suggestedFilename)
-    entries[ObjectIdentifier(download)]?.filename = destination.lastPathComponent
-    entries[ObjectIdentifier(download)]?.destination = destination
-    report(download, state: "started", received: 0, total: max(response.expectedContentLength, 0))
-    completionHandler(destination)
+    guard let entry = entries[ObjectIdentifier(download)] else { return completionHandler(nil) }
+    let decide: (Bool) -> Void = { [self] proceed in
+      guard proceed, entries[ObjectIdentifier(download)] != nil else {
+        finish(download, success: false)
+        completionHandler(nil)
+        return
+      }
+      askToNotify()
+      let destination = Self.uniqueDestination(for: suggestedFilename)
+      entries[ObjectIdentifier(download)]?.filename = destination.lastPathComponent
+      entries[ObjectIdentifier(download)]?.destination = destination
+      startContinuedProcessing(id: entry.id, title: Self.systemTitle(destination.lastPathComponent, isPrivate: entry.isPrivate))
+      report(download, state: "started", received: 0, total: max(response.expectedContentLength, 0))
+      observe(download)
+      completionHandler(destination)
+    }
+    if let profile = entry.profile, let check = Engine.checkDownload {
+      check(entry.url, profile, entry.isPrivate, decide)
+    } else {
+      decide(true)
+    }
   }
 
   func downloadDidFinish(_ download: WKDownload) {
@@ -205,7 +234,7 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     emit?(DownloadEvent(
       id: entry.id, url: entry.url, filename: entry.filename, state: states[state] ?? .progress,
       received: max(received, 0), total: max(total, 0), path: entry.destination?.absoluteString, error: error,
-      waiting: waiting, private: entry.isPrivate
+      waiting: waiting, private: entry.isPrivate, profile: entry.profile
     ))
     if #available(iOS 26.0, *), let task = entry.task as? BGContinuedProcessingTask {
       Self.update(task, title: Self.systemTitle(entry.filename, isPrivate: entry.isPrivate), received: received, total: total)
@@ -350,7 +379,8 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     let parent = url.deletingLastPathComponent()
     guard parent.lastPathComponent == "Downloads", parent.deletingLastPathComponent().lastPathComponent == "Documents" else { return nil }
     let file = directory.appendingPathComponent(url.lastPathComponent)
-    return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    var directory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: file.path, isDirectory: &directory) && !directory.boolValue ? file : nil
   }
 
   /// Shows a downloaded file in Quick Look, which can also share it or save it elsewhere.

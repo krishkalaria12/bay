@@ -2,6 +2,7 @@ import BayCore
 import BayDesign
 import BayEngine
 import SwiftUI
+import UIKit
 
 /// How many history entries the sheet lists at once.
 private let historyShown: UInt32 = 200
@@ -26,31 +27,35 @@ struct HistoryPanel: View {
     let any = !app.store.history(spaceId: space, query: "", offset: 0, limit: 1).isEmpty
     let entries = app.store.history(spaceId: space, query: query.trimmingCharacters(in: .whitespaces), offset: 0, limit: historyShown)
     PanelSheet(title: title, testID: "history-screen", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      SheetSearchField(text: $query, placeholder: strings.t("history.search"), testID: "history-search")
-      if !any {
-        EmptyNote(title: strings.t("history.empty"), detail: strings.t("history.emptyDetail"), testID: "history-empty")
-      } else if entries.isEmpty {
-        NoMatches(text: strings.t("history.noMatches", ["query": query.trimmingCharacters(in: .whitespaces)]), testID: "history-no-matches")
-      } else {
-        ForEach(dayGroups(entries, at: \.lastVisit), id: \.id) { group in
-          SectionLabel(strings.t("history.group.\(group.id)"))
-          ForEach(group.entries, id: \.url) { entry in
-            let rowTitle = pageTitle(title: entry.title, url: entry.url)
-            SiteRow(
-              url: entry.url, title: rowTitle, detail: "\(siteName(url: entry.url)) · \(clockTime(entry.lastVisit, strings.locale))",
-              openLabel: strings.t("history.openLabel", ["title": rowTitle]), removeLabel: strings.t("history.removeLabel", ["title": rowTitle]),
-              testID: "history-open-\(entry.url)", removeTestID: "history-remove-\(entry.url)",
-              onOpen: { browser.openListed(entry.url) },
-              onRemove: { app.dispatch(.removeHistory(spaceId: space, url: entry.url)) })
+      VStack(alignment: .leading, spacing: 0) {
+        SheetSearchField(text: $query, placeholder: strings.t("history.search"), testID: "history-search")
+        if !any {
+          EmptyNote(title: strings.t("history.empty"), detail: strings.t("history.emptyDetail"), testID: "history-empty")
+        } else if entries.isEmpty {
+          NoMatches(text: strings.t("history.noMatches", ["query": query.trimmingCharacters(in: .whitespaces)]), testID: "history-no-matches")
+        } else {
+          ForEach(dayGroups(entries, at: \.lastVisit), id: \.id) { group in
+            SectionLabel(strings.t("history.group.\(group.id)"))
+            ForEach(group.entries, id: \.url) { entry in
+              let rowTitle = pageTitle(title: entry.title, url: entry.url)
+              SiteRow(
+                url: entry.url, title: rowTitle, detail: "\(siteName(url: entry.url)) · \(clockTime(entry.lastVisit, strings.locale))",
+                openLabel: strings.t("history.openLabel", ["title": rowTitle]), removeLabel: strings.t("history.removeLabel", ["title": rowTitle]),
+                testID: "history-open-\(entry.url)", removeTestID: "history-remove-\(entry.url)",
+                onOpen: { browser.openListed(entry.url) },
+                onRemove: { app.dispatch(.removeHistory(spaceId: space, url: entry.url)) })
+              .panelRow(entry.url)
+            }
           }
         }
+        if any {
+          ClearFooter(
+            confirming: $confirming, label: strings.t("history.clear"), confirmLabel: strings.t("history.clearAll"),
+            detail: strings.t("history.clearAll.detail"), keepLabel: strings.t("history.keep"), testID: "history-clear"
+          ) { app.dispatch(.clearHistory(spaceId: space)) }
+        }
       }
-      if any {
-        ClearFooter(
-          confirming: $confirming, label: strings.t("history.clear"), confirmLabel: strings.t("history.clearAll"),
-          detail: strings.t("history.clearAll.detail"), keepLabel: strings.t("history.keep"), testID: "history-clear"
-        ) { app.dispatch(.clearHistory(spaceId: space)) }
-      }
+      .panelPosition(browser, panel: "history-\(space)", query: query, cleared: !any)
     }
   }
 }
@@ -91,6 +96,7 @@ struct ArchiveList: View {
                 browser.restoreArchived(item.tab.id)
               },
               onRemove: { app.dispatch(.removeArchived(id: item.tab.id)) })
+            .panelRow(item.tab.id)
           }
         }
         if needle.isEmpty {
@@ -129,18 +135,23 @@ struct DownloadsPanel: View {
     // While private tabs are locked, their downloads stay out of sight too.
     let items = browser.locked ? app.downloads.filter { !$0.private } : app.downloads
     PanelSheet(title: title, testID: "downloads-panel", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      if items.isEmpty {
-        BayText(strings.t("downloads.empty"), tone: .muted).frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier("downloads-empty")
-      } else {
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-          DownloadRow(item: item, index: index, browser: browser)
-        }
-        if items.contains(where: { $0.state != .downloading }) {
-          ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
-            .padding(.top, Space.md)
+      VStack(alignment: .leading, spacing: 0) {
+        if items.isEmpty {
+          BayText(strings.t("downloads.empty"), tone: .muted).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("downloads-empty")
+        } else {
+          ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            DownloadRow(item: item, index: index, browser: browser)
+              .background(browser.focusedDownload == item.id ? BayColor.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: Radius.tile))
+              .panelRow(item.id)
+          }
+          if items.contains(where: { $0.state != .downloading }) {
+            ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
+              .padding(.top, Space.md)
+          }
         }
       }
+      .panelPosition(browser, panel: "downloads", query: String(browser.locked), cleared: app.downloads.isEmpty, focus: browser.focusedDownload)
     }
   }
 }
@@ -194,6 +205,7 @@ private struct DownloadRow: View {
 /// short segment sweeps across instead, so it never looks frozen. The status line says the percentage in words.
 struct DownloadProgress: View {
   let item: DownloadItem
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var sweep = false
 
   var body: some View {
@@ -202,11 +214,14 @@ struct DownloadProgress: View {
       ZStack(alignment: .leading) {
         Capsule().fill(BayColor.fill)
         if let fraction {
-          Capsule().fill(BayColor.accent).frame(width: box.size.width * fraction).animation(.easeOut(duration: 0.45), value: fraction)
+          Capsule().fill(BayColor.accent).frame(width: box.size.width * fraction).animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: fraction)
+        } else if reduceMotion {
+          Capsule().fill(BayColor.accent).frame(width: box.size.width * 0.35)
         } else {
           Capsule().fill(BayColor.accent).frame(width: box.size.width * 0.35)
             .offset(x: sweep ? box.size.width : -box.size.width * 0.35)
             .onAppear {
+              sweep = false
               withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { sweep = true }
             }
         }
@@ -460,6 +475,10 @@ struct DownloadToast: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let item: DownloadItem
+  let compact: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var travel: CGFloat = 0
+  @State private var flying = false
 
   var body: some View {
     let status = downloadStatus(item, strings)
@@ -467,9 +486,14 @@ struct DownloadToast: View {
     let heading = finished ? strings.t("downloadToast.downloaded", ["filename": item.filename]) : item.filename
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.md) {
-        BayIconView(finished ? .check : item.state == .downloading ? .download : .error, size: IconSize.row,
+        let inFlight = flying && !compact && !reduceMotion && (finished || item.state == .downloading)
+        BayIconView(inFlight ? .file : finished ? .check : item.state == .downloading ? .download : .error, size: IconSize.row,
           color: item.state == .failed ? BayColor.danger : BayColor.accent)
-        Button { browser.panel = .downloads } label: {
+          .background(Circle().fill(BayColor.surface).padding(-Space.sm).opacity(inFlight ? 1 : 0))
+          .scaleEffect(1 + (inFlight ? travel * 0.35 : 0))
+          .offset(x: inFlight ? travel * travel * 64 : 0, y: inFlight ? -travel * 96 : 0)
+          .accessibilityHidden(true)
+        Button { browser.showDownload(item.id) } label: {
           VStack(alignment: .leading, spacing: 0) {
             BayText(heading, weight: .medium).lineLimit(1)
             BayText(status, variant: .subhead, tone: .muted).lineLimit(1).accessibilityIdentifier("download-toast-status")
@@ -488,11 +512,20 @@ struct DownloadToast: View {
             .accessibilityIdentifier("download-toast-open")
         }
       }
-      if item.state == .downloading { DownloadProgress(item: item) }
+      if !compact, item.state == .downloading { DownloadProgress(item: item) }
     }
-    .padding(Space.md)
+    .padding(compact ? Space.sm : Space.md)
     .baySurface(radius: Radius.card)
-    .transition(.move(edge: .bottom).combined(with: .opacity))
+    .task {
+      guard browser.takeDownloadCue(item), !compact, !reduceMotion else { return }
+      travel = 1
+      flying = true
+      defer { flying = false }
+      try? await Task.sleep(nanoseconds: 16_000_000)
+      withAnimation(.easeOut(duration: 0.34)) { travel = 0 }
+      try? await Task.sleep(nanoseconds: 340_000_000)
+    }
+    .transition(.opacity)
   }
 }
 
@@ -744,6 +777,7 @@ struct BookmarksDrawer: View {
   @State private var frames: [String: CGRect] = [:]
   /// The row held without moving, whose actions are offered.
   @State private var actionsFor: BookmarkTreeRow?
+  @State private var preview: BookmarkTreeRow?
   /// The list is scrolled to its top, where pulling it down brings the search.
   @State private var atTop = true
 
@@ -801,6 +835,10 @@ struct BookmarksDrawer: View {
             }
             .padding(.horizontal, Space.sm)
             .padding(.bottom, 80)
+            .panelPosition(
+              browser, panel: (browser.drawerArchive ? "archive-" : "bookmarks-") + app.activeSpaceId, query: needle,
+              cleared: browser.drawerArchive ? app.store.archive(spaceId: app.activeSpaceId).isEmpty : rows.isEmpty
+            )
           }
           .coordinateSpace(name: "drawer-list")
           .onPreferenceChange(DrawerRowFrames.self) { frames = $0 }
@@ -837,7 +875,29 @@ struct BookmarksDrawer: View {
     .accessibilityAction(.escape, browser.closeDrawer)
     .accessibilityIdentifier("bookmarks-drawer")
     .onAppear {
+      open = browser.drawerOpenFolders[app.activeSpaceId] ?? []
       if let folder = browser.drawerFolder { open.insert(folder) }
+    }
+    .onChange(of: app.activeSpaceId) { id in
+      open = browser.drawerOpenFolders[id] ?? []
+      preview = nil
+    }
+    .baySheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } }), maxFraction: 0.58) {
+      if let preview {
+        FolderPreviewSheet(browser: browser, folderId: preview.id, title: preview.title, bookmarks: true, close: { self.preview = nil }) { item in
+          browser.drawerOpenFolders[app.activeSpaceId] = open
+          browser.openPreviewItem(item, bookmarks: true)
+        } actions: {
+          ForEach(DrawerRowAction.offered(for: preview).filter { $0 != .preview }, id: \.self) { action in
+            Button(strings.t(action.label), role: action == .remove ? .destructive : nil) {
+              self.preview = nil
+              perform(action, on: preview)
+            }
+          }
+        }
+        .environmentObject(app)
+        .environmentObject(strings)
+      }
     }
     .confirmationDialog(
       actionsFor.map { $0.title.isEmpty ? displayUrl(url: $0.url) : $0.title } ?? "",
@@ -885,7 +945,7 @@ struct BookmarksDrawer: View {
       row: row, current: row.url == browser.activeUrl, open: open.contains(row.id), renaming: renaming == row.id,
       targeted: dropTarget == row.id, lifted: moving
     ) {
-      guard dragging == nil, actionsFor == nil else { return }
+      guard dragging == nil, actionsFor == nil, preview == nil else { return }
       if row.folder {
         withAnimation(Motion.settle.animation) {
           if open.contains(row.id) { open.remove(row.id) } else { open.insert(row.id) }
@@ -908,6 +968,7 @@ struct BookmarksDrawer: View {
       Color.clear.preference(key: DrawerRowFrames.self, value: [row.id: proxy.frame(in: .named("drawer-list"))])
     })
     .gesture(hold(row, rows: rows))
+    .panelRow(row.id)
   }
 
   /// Holding a row: lifted and moved, it goes where it's let go; let go where it was, its actions are offered.
@@ -943,6 +1004,8 @@ struct BookmarksDrawer: View {
             dragging = nil
             dropTarget = nil
           }
+        } else if row.folder {
+          preview = row
         } else {
           actionsFor = row
         }
@@ -952,6 +1015,7 @@ struct BookmarksDrawer: View {
   /// One of a row's actions, from its menu or VoiceOver.
   private func perform(_ action: DrawerRowAction, on row: BookmarkTreeRow) {
     switch action {
+    case .preview: preview = row
     case .share: browser.share(row.url)
     case .rename: renaming = row.id
     // After the menu has gone, so the sheet can come up.
@@ -1018,6 +1082,7 @@ struct BookmarksDrawer: View {
           searching = false
           open.insert(id)
         }
+        .panelRow(id)
       }
     }
   }
@@ -1107,10 +1172,11 @@ private struct DrawerRowFrames: PreferenceKey {
 
 /// What holding a drawer row offers.
 private enum DrawerRowAction: CaseIterable {
-  case share, rename, move, remove
+  case preview, share, rename, move, remove
 
   var label: String {
     switch self {
+    case .preview: return "folder.preview"
     case .share: return "drawer.share"
     case .rename: return "drawer.rename"
     case .move: return "drawer.move"
@@ -1120,7 +1186,7 @@ private enum DrawerRowAction: CaseIterable {
 
   /// A link can be shared; anything can be renamed, moved or removed.
   static func offered(for row: BookmarkTreeRow) -> [DrawerRowAction] {
-    allCases.filter { $0 != .share || !row.folder }
+    allCases.filter { row.folder ? $0 != .share : $0 != .preview }
   }
 }
 
@@ -1304,5 +1370,158 @@ private struct DrawerToggle: View {
     .accessibilityLabel(Text(verbatim: label))
     .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
     .accessibilityIdentifier(testID)
+  }
+}
+
+// MARK: Panel scroll positions
+
+/// Keep only the session's row fingerprints and offsets, never query text or history URLs.
+private struct PanelKey: Hashable {
+  let panel: String
+  let filter: Int
+}
+
+@MainActor
+private final class PanelPositions {
+  static let sessions = NSMapTable<BrowserModel, PanelPositions>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
+  static func session(_ browser: BrowserModel) -> PanelPositions {
+    if let positions = sessions.object(forKey: browser) { return positions }
+    let positions = PanelPositions()
+    sessions.setObject(positions, forKey: browser)
+    return positions
+  }
+
+  private var recent: [PanelKey] = []
+  private var positions: [PanelKey: PanelPosition] = [:]
+
+  func position(_ key: PanelKey, cleared: Bool) -> PanelPosition {
+    if cleared {
+      recent.removeAll { $0.panel == key.panel }
+      positions = positions.filter { $0.key.panel != key.panel }
+    }
+    recent.removeAll { $0 == key }
+    recent.append(key)
+    if recent.count > 32 { positions.removeValue(forKey: recent.removeFirst()) }
+    let position = positions[key] ?? PanelPosition()
+    positions[key] = position
+    return position
+  }
+}
+
+@MainActor
+private final class PanelPosition {
+  var top: CGFloat = 0
+  var rows: [Int: CGFloat] = [:]
+
+  func restoredTop(_ next: [Int: CGFloat]) -> CGFloat {
+    guard top > 0, !rows.isEmpty, rows != next else { return top }
+    let ordered = rows.sorted { $0.value < $1.value }
+    let at = ordered.lastIndex { $0.value <= top } ?? 0
+    let offset = top - ordered[at].value
+    // If the original row disappeared, prefer the following row in a tie.
+    for distance in ordered.indices {
+      for i in [at + distance, at - distance] where ordered.indices.contains(i) {
+        if let y = next[ordered[i].key] { return max(0, y + offset) }
+      }
+    }
+    return 0
+  }
+}
+
+private struct PanelRows: PreferenceKey {
+  static let defaultValue: [Int: CGFloat] = [:]
+  static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+  }
+}
+
+extension View {
+  func panelRow(_ id: String) -> some View {
+    background(GeometryReader { geometry in
+      Color.clear.preference(key: PanelRows.self, value: [id.hashValue: geometry.frame(in: .named("panel-content")).minY])
+    })
+  }
+
+  /// Attach to the scrollable content so row positions don't change during a drag.
+  @MainActor func panelPosition(_ browser: BrowserModel, panel: String, query: String = "", cleared: Bool = false, focus: String? = nil) -> some View {
+    let key = PanelKey(panel: panel, filter: query.trimmingCharacters(in: .whitespaces).lowercased().hashValue)
+    let positions = PanelPositions.session(browser)
+    return coordinateSpace(name: "panel-content").backgroundPreferenceValue(PanelRows.self) { rows in
+      PanelScrollProbe(positions: positions, key: key, rows: rows, cleared: cleared, focus: focus?.hashValue).allowsHitTesting(false)
+    }
+  }
+}
+
+/// ScrollViewReader cannot restore a partial row on iOS 15. Observe the existing scroll view without replacing
+/// its delegate, so SwiftUI keeps ownership of keyboard adjustments, accessibility and gestures.
+private struct PanelScrollProbe: UIViewRepresentable {
+  let positions: PanelPositions
+  let key: PanelKey
+  let rows: [Int: CGFloat]
+  let cleared: Bool
+  let focus: Int?
+
+  func makeUIView(context: Context) -> Probe { Probe() }
+
+  func updateUIView(_ view: Probe, context: Context) {
+    view.prepare(self)
+  }
+
+  final class Probe: UIView {
+    private var pending: PanelScrollProbe?
+    private var focusedRow: Int?
+    private var key: PanelKey?
+    private var observation: NSKeyValueObservation?
+    private var scheduled = false
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil { schedule() } else { observation = nil }
+    }
+
+    func prepare(_ update: PanelScrollProbe) {
+      // A new filter can shrink the scroll view before the next layout. Its clamp belongs to the new list.
+      if key != update.key { observation = nil }
+      pending = update
+      schedule()
+    }
+
+    private func schedule() {
+      guard !scheduled else { return }
+      scheduled = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        scheduled = false
+        apply()
+      }
+    }
+
+    private func apply() {
+      guard window != nil, let pending, pending.cleared || !pending.rows.isEmpty else { return }
+      var parent = superview
+      while let view = parent, !(view is UIScrollView) { parent = view.superview }
+      guard let scroll = parent as? UIScrollView else { return }
+      let position = pending.positions.position(pending.key, cleared: pending.cleared)
+      let destination = pending.focus != focusedRow ? pending.focus.flatMap { pending.rows[$0] } : nil
+      guard destination != nil || key != pending.key || position.rows != pending.rows || observation == nil else { return }
+      observation = nil
+      key = pending.key
+      let top = destination.map { max(0, $0 - scroll.bounds.height / 3) } ?? position.restoredTop(pending.rows)
+      if destination != nil || pending.focus == nil { focusedRow = pending.focus }
+      position.rows = pending.rows
+      scroll.layoutIfNeeded()
+      let inset = scroll.adjustedContentInset
+      let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+      let y = min(maxY, top - inset.top)
+      if !scroll.isDragging && !scroll.isDecelerating && abs(scroll.contentOffset.y - y) > 0.5 {
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+      }
+      observation = scroll.observe(\.contentOffset, options: [.initial, .new]) { scroll, _ in
+        MainActor.assumeIsolated {
+          position.top = max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)
+        }
+      }
+    }
   }
 }

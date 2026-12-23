@@ -11,6 +11,7 @@ pub type Host = Rc<dyn LiveHost>;
 
 pub trait LiveHost: AppHost {
     fn downgrade(&self) -> Box<dyn FnOnce() -> Option<Host>>;
+    fn feed_subscribed(&self);
     fn revision(&self, cx: &App) -> u64;
     fn rename(&self, window: String, key: String, cx: &mut App);
     fn open_icon_picker(&self, window: &str, folder: &str, cx: &mut App);

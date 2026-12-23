@@ -40,6 +40,7 @@ bay-sync = { path = "crates/core/bay-sync" }
 bay-sync-protocol = { path = "crates/core/bay-sync-protocol" }
 bay-telemetry = { path = "crates/core/bay-telemetry" }
 bay-theme = { path = "crates/core/bay-theme" }
+bay-url = { path = "crates/core/bay-url" }
 bay-engine = { path = "crates/platform/bay-engine" }
 bay-engine-api = { path = "crates/platform/bay-engine-api" }
 bay-secrets = { path = "crates/platform/bay-secrets" }

@@ -146,6 +146,7 @@ impl Browser {
         self.closed_tabs
             .retain(|c| !ids.contains(&c.window_id) || !is_incognito_space(&c.tab.space_id));
         for id in ids {
+            self.closed_peeks.remove(id);
             self.windows.shift_remove(id);
             self.window_ui.remove(id);
         }
@@ -269,6 +270,17 @@ impl Browser {
         let Some(w) = self.windows.get(id).cloned() else {
             return;
         };
+        let previews: Vec<_> = self
+            .peeks
+            .values()
+            .filter(|peek| {
+                self.tabs
+                    .get(&peek.tab_id)
+                    .is_some_and(|t| t.window_id == id)
+            })
+            .map(|peek| peek.tab_id.clone())
+            .collect();
+        self.remove_tabs(&previews, false);
         if w.incognito || w.is_small() {
             // A Little Bay page goes to Recently Closed as a tab, so ⇧⌘T brings it back in Little Bay.
             let ids = self.list_ids(&self.window_list_key(&w)).to_vec();

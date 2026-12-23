@@ -70,7 +70,7 @@ pub(super) fn panel(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
-                close(&e.window, cx);
+                e.close(cx);
                 cx.stop_propagation();
             }
         }))
@@ -110,7 +110,7 @@ fn header(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
                 "Close (Esc)",
                 theme,
             )
-            .on_click(cx.listener(|e, _, _, cx| close(&e.window, cx))),
+            .on_click(cx.listener(|e, _, _, cx| e.close(cx))),
         )
         .child(
             div()
@@ -236,6 +236,7 @@ impl Editor {
                                     return;
                                 };
                                 if let Ok(value) = serde_json::to_value(&fresh) {
+                                    e.reset_elements(false,cx);
                                     e.patch(value, cx);
                                 }
                                 e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
@@ -408,7 +409,10 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
     let focusing = e.picking.as_deref() == Some("focus");
     let size = b.size;
     let case = b.text_case.clone();
-    let zap_count = b.zaps.len();
+    let edits = super::elements::read(b, cx);
+    let zap_count = edits.rules().count();
+    let layout = e.picking.as_deref() == Some("layout");
+    let editable = e.can_edit_elements(cx);
     let focus_count = b.focus.len();
     div()
         .flex()
@@ -480,32 +484,124 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
                     })),
                 ),
         )
-        .child(
-            big_button(
-                "boost-zap",
-                Some("bolt.fill"),
-                if zapping { "Done Zapping" } else { "Zap" },
-                (zap_count > 0).then(|| zap_count.to_string()),
-                zapping,
-                "#FF5F57",
-                theme,
-            )
-            .on_click(cx.listener(|e, _, _, cx| e.picking("zap", cx))),
-        )
-        .when(zapping && zap_count == 0, |d| {
-            d.child(hint(
-                "Click elements on the page to zap them. Esc stops.",
-                theme,
-            ))
+        .when(!editable, |d| {
+            d.child(hint("Open a regular window to save element edits.", theme))
         })
-        .when(zap_count > 0, |d| {
+        .when(editable, |d| {
             d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(b.zaps.iter().map(|sel| zap_row(e, sel, theme, cx))),
+                big_button(
+                    "boost-zap",
+                    Some("bolt.fill"),
+                    if zapping { "Done Zapping" } else { "Zap" },
+                    None,
+                    zapping,
+                    "#FF5F57",
+                    theme,
+                )
+                .on_click(cx.listener(|e, _, _, cx| e.picking("zap", cx))),
             )
+            .child(
+                big_button(
+                    "boost-layout",
+                    None,
+                    if layout {
+                        "Done Editing Layout"
+                    } else {
+                        "Move and Resize"
+                    },
+                    None,
+                    layout,
+                    ON,
+                    theme,
+                )
+                .on_click(cx.listener(|e, _, _, cx| e.picking("layout", cx))),
+            )
+            .when(zapping, |d| {
+                d.child(hint("Click an element to hide it. Esc stops.", theme))
+            })
+            .when(layout, |d| {
+                d.child(hint(
+                    "Click an element, drag the handles, then save for this orientation.",
+                    theme,
+                ))
+            })
+            .when(zap_count > 0, |d| {
+                d.child(hint("Select an edit to preview the original.", theme))
+                    .children(
+                        edits
+                            .rules()
+                            .enumerate()
+                            .map(|(index, rule)| edit_row(e, index, rule, theme, cx)),
+                    )
+            })
+            .when_some(e.review.as_ref(), |d, (_, shown)| {
+                d.child(hint(
+                    match shown {
+                        Some(true) => "Previewing the original on this page.",
+                        Some(false) => "Paused. No unique match or the layout no longer fits.",
+                        None => "Checking this page…",
+                    },
+                    theme,
+                ))
+                .when(shown.is_some(), |d| {
+                    d.child(
+                        big_button(
+                            "boost-restore",
+                            None,
+                            if *shown == Some(true) {
+                                "Restore Original"
+                            } else {
+                                "Remove Paused Edit"
+                            },
+                            None,
+                            false,
+                            ON,
+                            theme,
+                        )
+                        .on_click(cx.listener(|e, _, _, cx| e.restore_element(cx))),
+                    )
+                })
+                .child(
+                    big_button(
+                        "boost-cancel-preview",
+                        None,
+                        "Cancel Preview",
+                        None,
+                        false,
+                        ON,
+                        theme,
+                    )
+                    .on_click(cx.listener(|e, _, _, cx| e.review_element(None, cx))),
+                )
+            })
+            .when(!e.element_undo.is_empty(), |d| {
+                d.child(
+                    big_button(
+                        "boost-undo-edit",
+                        None,
+                        "Undo Element Edit",
+                        None,
+                        false,
+                        ON,
+                        theme,
+                    )
+                    .on_click(cx.listener(|e, _, _, cx| e.undo_element(cx))),
+                )
+            })
+            .when(zap_count > 0, |d| {
+                d.child(
+                    big_button(
+                        "boost-reset-site",
+                        None,
+                        "Reset Site Elements",
+                        None,
+                        false,
+                        ON,
+                        theme,
+                    )
+                    .on_click(cx.listener(|e, _, _, cx| e.reset_elements(true, cx))),
+                )
+            })
         })
         .child(if focus_count > 0 {
             big_button(
@@ -644,53 +740,39 @@ fn fonts(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
         .into_any_element()
 }
 
-/// A zapped selector (ZapRow): hovered, its elements show on the page; Unzap brings them back.
-fn zap_row(e: &Editor, selector: &str, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
+fn edit_row(
+    e: &Editor,
+    index: usize,
+    rule: &str,
+    theme: &Theme,
+    cx: &mut Context<Editor>,
+) -> AnyElement {
+    let selected = e.review.as_ref().is_some_and(|(r, _)| r == rule);
+    let label = model::elements::element_rule_label(rule);
+    let rule = rule.to_owned();
     let hover = color(&theme.row_hover);
-    let (host, tab, sel) = (e.host.clone(), e.tab.clone(), selector.to_owned());
-    let unzap = selector.to_owned();
     div()
-        .id(SharedString::from(format!("boost-zap-{selector}")))
+        .id(("boost-edit", index))
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(26.))
-        .pl(px(8.))
+        .h(px(28.))
+        .px(px(8.))
         .rounded(px(7.))
         .hover(move |d| d.bg(hover))
-        .on_hover(move |hovered, _, cx| {
-            let script = model::picker::preview(hovered.then_some(sel.as_str()));
-            host.boost_pages(cx).evaluate_picker(&tab, &script);
-        })
+        .when(selected, |d| d.bg(hover))
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(format!("Preview {label}")))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(bay_widgets::tokens::mono_font())
-                .text_size(px(10.5))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(selector.to_owned())),
+                .text_size(px(12.))
+                .text_color(color(&theme.text_primary))
+                .child(label),
         )
-        .child(
-            bay_widgets::controls::icon_button(
-                SharedString::from(format!("boost-unzap-{selector}")),
-                "arrow.uturn.backward",
-                11.,
-                22.,
-                7.,
-                "Unzap",
-                theme,
-            )
-            .on_click(cx.listener(move |e, _, _, cx| {
-                e.host
-                    .boost_pages(cx)
-                    .evaluate_picker(&e.tab, &model::picker::preview(None));
-                if let Some(b) = boost(&e.id, cx) {
-                    let zaps: Vec<_> = b.zaps.into_iter().filter(|z| *z != unzap).collect();
-                    e.patch(json!({ "zaps": zaps }), cx);
-                }
-            })),
+        .on_click(
+            cx.listener(move |e, _, _, cx| e.review_element((!selected).then(|| rule.clone()), cx)),
         )
         .into_any_element()
 }

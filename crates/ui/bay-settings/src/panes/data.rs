@@ -58,6 +58,7 @@ impl<T> Slot<T> {
 
 /// The sheet over Settings that one of these panes opened.
 pub enum Sheet {
+    Preferences(super::preferences::Review),
     FilterLists,
     Site(super::privacy::SiteSheet),
     AddList(super::privacy::AddListSheet),
@@ -83,6 +84,8 @@ pub struct PaneData {
     /// Until when each profile's passwords are unlocked.
     pub unlocked_until: HashMap<String, f64>,
     pub password_search: Option<Entity<TextInput>>,
+    pub preference_status: Option<&'static str>,
+    pub transferring: bool,
     pub import_status: String,
     pub export_status: String,
     pub addresses: Slot<Vec<autofill::Address>>,
@@ -203,6 +206,7 @@ pub fn sheet(
     view.data.follow(&pane);
     let kind = view.data.sheet.as_ref()?;
     Some(match kind {
+        Sheet::Preferences(review) => super::preferences::sheet(review, theme, cx),
         Sheet::FilterLists
         | Sheet::Site(_)
         | Sheet::AddList(_)

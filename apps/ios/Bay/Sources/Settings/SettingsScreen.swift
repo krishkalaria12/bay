@@ -8,6 +8,7 @@ struct SettingsScreen: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @ObservedObject var settings: SettingsModel
+  @State private var indexQuery = ""
 
   var body: some View {
     let context = settings.context
@@ -18,7 +19,7 @@ struct SettingsScreen: View {
           .id(settings.stack.count)
           .transition(.move(edge: .trailing))
       } else {
-        SettingsIndex(settings: settings, context: context).transition(.move(edge: .leading))
+        SettingsIndex(settings: settings, context: context, query: $indexQuery).transition(.move(edge: .leading))
       }
       head
       SettingsToast(browser: settings.browser, onAction: settings.close)
@@ -51,7 +52,7 @@ private struct SettingsIndex: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var settings: SettingsModel
   let context: SettingsContext
-  @State private var query = ""
+  @Binding var query: String
   @Environment(\.dynamicTypeSize) private var sizeCategory
 
   var body: some View {
@@ -64,6 +65,7 @@ private struct SettingsIndex: View {
               ForEach(Array(group.enumerated()), id: \.offset) { index, row in
                 if index > 0 { RowDivider(afterIcon: true) }
                 IndexEntryRow(tile: row.tile, title: row.title, detail: row.value, testID: "settings-\(row.id)") { settings.open(row.entry) }
+                  .panelRow(row.id)
               }
             }
           }
@@ -81,6 +83,7 @@ private struct SettingsIndex: View {
                   tile: row?.tile ?? SettingsTile(icon: "settings", tint: nil), title: row?.title ?? "", detail: match.detail,
                   testID: "settings-result-\(match.id)"
                 ) { settings.open(match.entry, match: match) }
+                .panelRow(match.id)
               }
             }
             .accessibilityIdentifier("settings-search-results")
@@ -90,6 +93,7 @@ private struct SettingsIndex: View {
       .padding(.horizontal, Space.gutter)
       .padding(.top, 52 + Space.sm)
       .padding(.bottom, 40)
+      .panelPosition(settings.browser, panel: "settings-index", query: query)
     }
     .accessibilityIdentifier("settings-index")
   }
@@ -207,14 +211,19 @@ private struct SettingsPageView: View {
             }
           }
           .padding(.top, Space.xs)
+          .panelRow("page-header")
           ForEach(view.sections, id: \.id) { section in
             SettingsSectionView(section: section, lit: settings.focus) { row in tap(row) }
+          }
+          if view.page == .general {
+            PreferenceTransfer().id("preferences").panelRow("preferences")
           }
           if view.drawn { DrawnBody(settings: settings, page: view.page) }
         }
         .padding(.horizontal, Space.gutter)
         .padding(.top, 52)
         .padding(.bottom, 40)
+        .panelPosition(settings.browser, panel: "settings-\(view.page)")
       }
       .onAppear {
         guard let focus = settings.focus else { return }
@@ -256,7 +265,7 @@ struct SettingsSectionView: View {
         VStack(spacing: 0) {
           ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
             if index > 0 { RowDivider(afterIcon: row.icon != nil) }
-            SettingsRowView(row: row, lit: lit == row.id) { tap(row) }.id(row.id)
+            SettingsRowView(row: row, lit: lit == row.id) { tap(row) }.id(row.id).panelRow(row.id)
           }
         }
         .background(BayColor.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))

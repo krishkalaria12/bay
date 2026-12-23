@@ -128,6 +128,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   private var started = false
   private var closed = false
   private var navigationQueued = false
+  private var networkAuthenticationURL: URL?
   // The app asks for the tab's page again once its view mounts (ContentCard's navigation effect): the page this view
   // was created with, or the one a transfer brought, isn't loaded twice (as NNCoreWebView loadURL:).
   private var transferredURL: String?
@@ -157,6 +158,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   private var muted = false
   private var errorURL: URL?
   private var showingError = false
+  private var pendingGet: URL?
+  private var committedGet: URL?
   private var findText = ""
   private var findCount = 0
   private var findActive = 0
@@ -421,6 +424,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       "canGoBack": view.canGoBack,
       "canGoForward": view.canGoForward,
       "isLoading": view.isLoading,
+      "networkAuthentication": networkAuthenticationURL != nil && networkAuthenticationURL == view.url && !showingError,
       "themeColor": theme ?? NSNull(),
       "themeColorSource": theme == nil ? NSNull() : "meta",
     ])
@@ -592,7 +596,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
 
   func evaluate(_ code: String, completion: @escaping (String?) -> Void) {
     guard let view = webView else { return completion(nil) }
-    let body = "return await new Promise((resolve) => { const post = (kind, json) => { if (kind === \"result\") return resolve(json); try { window.webkit.messageHandlers.bay.postMessage({ kind, data: JSON.parse(json), frame: \"\" }); } catch (e) {} }; setTimeout(() => resolve(null), 3000); try {\n\(code)\n} catch (e) { resolve(null); } });"
+    let body = "return await new Promise((resolve) => { const bayHistoryIndex = \(view.backForwardList.backList.count); const post = (kind, json) => { if (kind === \"result\") return resolve(json); try { window.webkit.messageHandlers.bay.postMessage({ kind, data: JSON.parse(json), frame: \"\" }); } catch (e) {} }; setTimeout(() => resolve(null), 3000); try {\n\(code)\n} catch (e) { resolve(null); } });"
     view.callAsyncJavaScript(body, arguments: [:], in: nil, in: WebKitHub.world) { result in
       if case .success(let value) = result { completion(value as? String) } else { completion(nil) }
     }
@@ -639,6 +643,12 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func mediaCommand(_ action: String, seconds: Double) {
+    if action == "parkPreview" {
+      webView?.pauseAllMediaPlayback(completionHandler: nil)
+      webView?.stopCapture("camera")
+      webView?.stopCapture("microphone")
+      return
+    }
     let frame = nowPlayingFrame.flatMap { mediaFrames[$0] }
     runInWorld("window.__bay && window.__bay.media(\(Self.jsString(action)), \(seconds.isFinite ? seconds : 0))", frame: frame?.isMainFrame == true ? nil : frame)
   }
@@ -755,10 +765,9 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     case "scroll":
       guard main, let state = dict?["state"] as? String, ["down", "up", "top"].contains(state) else { return }
       emit("pageMessage", ["kind": "scroll", "data": ["state": state]])
-    case "capture":
-      // Capture's selection, which the app put in the page (captureScript.ts), as Chromium's page sends it.
+    case "capture", "reading":
       guard main, let dict else { return }
-      emit("pageMessage", ["kind": "capture", "data": dict])
+      emit("pageMessage", ["kind": kind, "data": dict])
     default: break
     }
   }
@@ -796,11 +805,20 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
       if flags.contains(.option) { return decisionHandler(.download) }
     }
     // The page's ad blocking rules follow its main frame's site (paused sites get none).
-    if action.targetFrame?.isMainFrame == true { WebKitContentRules.shared.apply(to: webView.configuration.userContentController, url: url) }
+    if action.targetFrame?.isMainFrame == true {
+      networkAuthenticationURL = nil
+      pendingGet = action.request.httpMethod == "GET" && !action.shouldPerformDownload ? url : nil
+      committedGet = nil
+      WebKitContentRules.shared.apply(to: webView.configuration.userContentController, url: url)
+    }
     decisionHandler(action.shouldPerformDownload ? .download : .allow)
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+       http.statusCode == 511, http.url?.scheme == "http", pendingGet == http.url {
+      networkAuthenticationURL = http.url
+    }
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
     let attachment = disposition.hasPrefix("attachment")
     decisionHandler(!response.canShowMIMEType || (attachment && response.isForMainFrame) ? .download : .allow)
@@ -821,6 +839,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    committedGet = !showingError && pendingGet == webView.url ? pendingGet : nil
+    pendingGet = nil
     if !showingError { errorURL = nil }
     playingFrames.removeAll()
     mediaFrames.removeAll()
@@ -882,7 +902,8 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    emit("crashed", ["status": 0, "reason": "crashed", "code": 0])
+    let retry = committedGet == webView.url ? committedGet?.absoluteString : nil
+    emit("crashed", ["status": 0, "reason": "crashed", "code": 0, "retryUrl": retry ?? ""])
   }
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,

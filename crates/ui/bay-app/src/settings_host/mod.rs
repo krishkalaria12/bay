@@ -63,6 +63,10 @@ pub fn open_live_connect(shell: &Entity<Shell>, source: &str, cx: &mut App) {
 }
 
 impl SettingsHost for ShellHost {
+    fn site_shortcuts<'a>(&self, cx: &'a App) -> &'a bay_core::input::discovery::SiteShortcuts {
+        &self.0.read(cx).sites
+    }
+
     fn managed_battery_saver(&self, cx: &App) -> Option<bool> {
         self.0.read(cx).engine.battery_saver.managed()
     }

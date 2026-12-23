@@ -102,12 +102,23 @@ public enum Engine {
     BayEngineSnapshots.prune(keeping: keep)
   }
 
+  /// Explicit navigation or a change in website-data store supersedes any suspended page.
+  public static func discardTabState(_ tabID: String) {
+    BayEngineTabStates.discard(key: tabID)
+  }
+
   /// Deletes saved tab states whose tab ids aren't in `keep`.
   public static func pruneTabStates(keeping keep: [String]) {
     BayEngineTabStates.prune(keeping: keep)
   }
 
   // MARK: Downloads, images, media and voice
+
+  /// Resolves a repeatable request before WebKit creates a new file.
+  @MainActor public static var checkDownload: (@MainActor (String, String, Bool, @escaping (Bool) -> Void) -> Void)?
+  public static func downloadExists(_ path: String) -> Bool {
+    BayDownloads.current(path) != nil
+  }
 
   /// Shows a downloaded file in Quick Look.
   public static func openDownload(_ path: String) throws {

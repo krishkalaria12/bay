@@ -43,7 +43,7 @@ fn open_rule_sheet(
             .and_then(Value::as_str)
             .unwrap_or("wildcard")
             .to_owned(),
-        None => "contains".to_owned(),
+        None => "domain".to_owned(),
     };
     let destination = match rule.as_ref().and_then(|r| r.get("destination")) {
         Some(d) => links::selected_of(d),
@@ -154,6 +154,7 @@ pub(super) fn rule_sheet(
         }
     };
     let mut kinds = vec![
+        Choice::Option("domain".into(), "Matches domain".into()),
         Choice::Option("contains".into(), "Contains".into()),
         Choice::Option("equals".into(), "Is equal to".into()),
     ];
@@ -215,6 +216,11 @@ pub(super) fn rule_sheet(
     .w_full()
     .into_any_element();
     let (label, placeholder, help) = match sheet.match_type.as_str() {
+        "domain" => (
+            "Domain",
+            "example.com",
+            "Include subdomains. A rule for docs.example.com takes priority over example.com.",
+        ),
         "contains" => (
             "URL or text",
             "example.com/work?view=board",
@@ -419,7 +425,7 @@ fn link_rules(
             theme,
             "Link rules",
             Some(
-                "For links from other apps and Peek's Open as Tab. The first matching rule decides where a link opens.",
+                "The most specific domain wins, then other rules in order. Domain rules that target a Space also apply to new-tab links. Private tabs and sign-in popups stay put.",
             ),
             vec![add],
         ),

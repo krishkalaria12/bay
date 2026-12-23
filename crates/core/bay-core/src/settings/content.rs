@@ -1370,7 +1370,11 @@ fn privacy(ctx: &SettingsContext, words: &Words) -> Vec<SettingsSection> {
             ],
         )
         .title(Some(t("settings.telemetry.sent")))
-        .footer(t("settings.telemetry.detail"))
+        .footer(format!(
+            "{} {}",
+            t("settings.telemetry.detail"),
+            t("preferences.disclosure")
+        ))
         .footer_test_id("settings-telemetry-detail"),
         clear,
     ]);
@@ -1622,7 +1626,18 @@ pub fn search_entries(ctx: &SettingsContext) -> Vec<SearchEntry> {
                                 page: Some(*sub),
                             })
                     });
-                    own.chain(further).collect()
+                    // General's native document pickers share a scroll target.
+                    let transfer = ["preferences.import", "preferences.export"]
+                        .into_iter()
+                        .filter(|_| *page == SettingsPage::General)
+                        .map(|key| SearchRow {
+                            id: "preferences".into(),
+                            label: words.t(key),
+                            detail: None,
+                            value: None,
+                            page: None,
+                        });
+                    own.chain(further).chain(transfer).collect()
                 }
             };
             SearchEntry {

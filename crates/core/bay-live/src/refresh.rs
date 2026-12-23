@@ -15,6 +15,7 @@ pub fn refresh_interval_ms(kind: FolderKind) -> i64 {
     match kind {
         FolderKind::PullRequests => 3 * 60_000,
         FolderKind::Documents => 10 * 60_000,
+        FolderKind::Feed => crate::feed::INTERVAL_MS,
     }
 }
 
@@ -50,6 +51,13 @@ pub fn order(mut items: Vec<LiveItem>) -> Vec<LiveItem> {
 
 /// Whether a folder's last refresh is `max_age` old or more, or it has none (due).
 pub fn due(state: &LiveState, folder_id: &str, max_age: i64, now: i64) -> bool {
+    if let Some(folder) = state
+        .folders
+        .get(folder_id)
+        .filter(|f| f.kind == FolderKind::Feed)
+    {
+        return folder.feed_due(now, false);
+    }
     state.folders.contains_key(folder_id)
         && state
             .status
@@ -224,6 +232,18 @@ pub fn settle(
 
 /// What a folder's status says (statusText).
 pub fn status_text(state: &LiveState, folder_id: &str, now: i64) -> String {
+    if let Some(folder) = state
+        .folders
+        .get(folder_id)
+        .filter(|f| f.kind == FolderKind::Feed)
+    {
+        if folder.feed_paused() {
+            return "Refresh paused".into();
+        }
+        if !state.status.contains_key(folder_id) {
+            return "Waiting for refresh".into();
+        }
+    }
     let Some(st) = state.status.get(folder_id) else {
         return "Loading…".into();
     };
@@ -250,6 +270,9 @@ pub fn status_text(state: &LiveState, folder_id: &str, now: i64) -> String {
 
 /// What a failure tells the person to do (errorText).
 pub fn error_text(kind: LiveErrorKind, source: &str) -> String {
+    if source == "feed" {
+        return "Couldn’t update feed. Check the address or try again later.".into();
+    }
     let name = source_info(source).name;
     match kind {
         LiveErrorKind::NotConfigured => format!("Connect {name} in Settings"),

@@ -262,6 +262,17 @@ fn request_display_media(
         .get(tab_id)
         .map(|t| t.url.clone())
         .unwrap_or_default();
+    if !request.cancelled && host.store.parked_peek(tab_id) {
+        resolve(
+            host,
+            Answer {
+                tab_id: tab_id.to_owned(),
+                request_id: request.id,
+                source_id: None,
+            },
+        );
+        return;
+    }
     if !request.cancelled && !test_mode() {
         sources_later(host, tab_id, &request.id, cx);
     }
@@ -445,6 +456,21 @@ fn cast_event(host: &mut MediaContext, name: &str, payload: Value) {
 pub fn follow(host: &mut MediaContext) {
     if !host.media.started {
         start(host);
+    }
+    // Resolve before forgetting a closed parent, while the old view can still receive the refusal.
+    let pending: Vec<_> = host
+        .media
+        .state
+        .shares
+        .requests
+        .iter()
+        .filter(|(id, _)| !host.store.tabs.contains_key(*id) || host.store.parked_peek(id))
+        .map(|(id, pending)| (id.clone(), pending.request.id.clone()))
+        .collect();
+    for (tab, request) in pending {
+        if let Some(answer) = host.media.state.shares.answer(&tab, &request, None) {
+            resolve(host, answer);
+        }
     }
     let tabs = &host.store.tabs;
     let media = &mut host.media;

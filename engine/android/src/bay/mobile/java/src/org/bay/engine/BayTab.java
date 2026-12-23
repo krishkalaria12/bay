@@ -225,6 +225,11 @@ public final class BayTab extends WebContentsDelegateAndroid {
         if (callback != null) callback.onSnapshot(bitmap);
     }
 
+    @CalledByNative
+    private boolean canDownload() {
+        return mClient.canDownload();
+    }
+
     /** Downloads {@code url} as this page would load it, with its cookies ({@link BayDownloads}). */
     public void download(String url) {
         if (mNativeTab != 0) BayTabJni.get().download(mNativeTab, url);
@@ -542,7 +547,9 @@ public final class BayTab extends WebContentsDelegateAndroid {
         @Override
         public void didFinishNavigationInPrimaryMainFrame(NavigationHandle navigation) {
             if (navigation.isDownload()) {
-                mClient.onDownloadStarted(navigation.getUrl().getSpec(), getUrl().isEmpty());
+                if (canDownload()) {
+                    mClient.onDownloadStarted(navigation.getUrl().getSpec(), getUrl().isEmpty());
+                }
             } else if (navigation.isErrorPage()) {
                 String description = navigation.errorDescription();
                 String code = description == null ? "ERR_FAILED" : description.replace("net::", "");

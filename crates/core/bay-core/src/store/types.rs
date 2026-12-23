@@ -211,6 +211,9 @@ pub struct DownloadItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
     pub started_at: i64,
+    /// Absent on legacy records and requests that cannot safely be repeated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// From a private tab: kept in memory only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -330,6 +333,9 @@ pub struct SiteSetting {
     /// Media from here keeps playing in the mini player after its tab is left. On unless turned off.
     #[serde(default = "on")]
     pub mini_player: bool,
+    /// Hide unread counts on every pin for this host, including the spoken label.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_unread: bool,
 }
 
 impl SiteSetting {
@@ -343,6 +349,7 @@ impl SiteSetting {
         fullscreen: false,
         force_dark: false,
         mini_player: true,
+        hide_unread: false,
     };
 
     pub fn is_default(&self) -> bool {
@@ -355,6 +362,7 @@ impl SiteSetting {
             && !self.fullscreen
             && !self.force_dark
             && self.mini_player
+            && !self.hide_unread
     }
 }
 
@@ -463,11 +471,44 @@ impl Default for BrowserPreferences {
     }
 }
 
+/// An ordered stack of regular cards. IDs are local to the store and never enter the sync chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct TabGroup {
+    pub id: String,
+    pub space_id: String,
+    pub title: String,
+    pub color: SpaceColor,
+    pub collapsed: bool,
+    pub tab_ids: Vec<String>,
+}
+
+/// Left and right are physical sides, independent of the interface language.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct TabPair {
+    pub space_id: String,
+    pub left_id: String,
+    pub right_id: String,
+    pub focused_right: bool,
+    pub ratio: f64,
+}
+
 /// The whole browsing state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserData {
     pub tabs: Vec<BrowserTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_groups: Vec<TabGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_pairs: Vec<TabPair>,
+    /// A pin keeps its saved URL while its local page navigates elsewhere.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_tabs: BTreeMap<String, String>,
+    /// Desktop-only look and nesting retained by mobile for a return trip.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub portable_details: BTreeMap<String, super::portable::SpaceDetails>,
     pub spaces: Vec<BrowserSpace>,
     pub active_space_id: String,
     /// The tab last active in each space; a space reopens where it was left.
@@ -482,6 +523,9 @@ pub struct BrowserData {
     /// Newest first.
     pub downloads: Vec<DownloadItem>,
     pub preferences: BrowserPreferences,
+    /// Link destination choices on this device, keyed by canonical domain.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub link_routes: BTreeMap<String, String>,
     /// Each site's icon (host without www.), oldest first: a file:// URI.
     pub favicons: IndexMap<String, String>,
     /// When Bay last went to the background.

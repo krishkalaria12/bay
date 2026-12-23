@@ -58,6 +58,7 @@ pub fn rule_row(
         LinkDestination::NewWindow => "New window".to_owned(),
     };
     let kind = match rule.match_type {
+        Some(LinkMatchType::Domain) => "Domain and subdomains",
         Some(LinkMatchType::Contains) => "Contains",
         Some(LinkMatchType::Equals) => "Is equal to",
         None => "Wildcard (existing rule)",
@@ -125,7 +126,7 @@ pub fn rule_spaces(b: &Browser) -> Vec<(String, String)> {
 /// What the rule editor holds when saved.
 pub struct RuleInput<'a> {
     pub pattern: &'a str,
-    /// "contains", "equals" or "wildcard".
+    /// "domain", "contains", "equals" or "wildcard".
     pub match_type: &'a str,
     pub source_app: &'a str,
     pub destination: Value,
@@ -143,6 +144,7 @@ pub fn saved(
     let pattern = input.pattern.trim();
     let source = input.source_app.trim();
     let kind = match input.match_type {
+        "domain" => Some(LinkMatchType::Domain),
         "contains" => Some(LinkMatchType::Contains),
         "equals" => Some(LinkMatchType::Equals),
         _ => None,

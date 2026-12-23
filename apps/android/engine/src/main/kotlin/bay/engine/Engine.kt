@@ -99,7 +99,13 @@ object Engine {
   /** Deletes saved tab states whose tab ids aren't in `keep`. */
   fun pruneTabStates(context: Context, keep: List<String>) = BayEngineTabStates.prune(context, keep)
 
+  /** A tab moved to another Space must open its URL in the new profile, even if it was asleep. */
+  fun discardTabState(context: Context, key: String) = BayEngineTabStates.discard(context, key)
+
   // Downloads, images, media and voice
+
+  /** Resolve a known GET before Chromium accepts the new target. */
+  var checkDownload: ((String, String, Boolean, (Boolean) -> Unit) -> Unit)? = null
 
   /** Opens a finished download in the app that shows its type. */
   suspend fun openDownload(context: Context, reference: String) {
@@ -109,8 +115,8 @@ object Engine {
   fun cancelDownload(id: String) = BayDownloads.cancel(id)
 
   /** Saves a web image through the page on screen (with its cookies), shown by Bay's downloader. */
-  suspend fun saveImage(context: Context, url: String) {
-    answer<Any?> { BayEngineBackend.saveImage(context, url, it) }
+  suspend fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean) {
+    answer<Any?> { BayEngineBackend.saveImage(context, url, profile, isPrivate, it) }
   }
 
   /** Posts what's playing to the media notification, or clears it with a null title. */

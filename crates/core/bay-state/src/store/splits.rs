@@ -308,7 +308,6 @@ pub struct OpenPane {
 
 impl Browser {
     fn with_pane(
-        &self,
         existing: Option<&SplitView>,
         anchor_id: &str,
         tab_id: &str,
@@ -323,7 +322,8 @@ impl Browser {
                 [anchor_id, tab_id]
             };
             return Some(SplitView {
-                id: self.new_id("split"),
+                // Planning a drag must not consume an ID. Only the committed split gets one.
+                id: String::new(),
                 tab_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
                 orientation: if horizontal { "horizontal" } else { "vertical" }.to_owned(),
                 sizes: vec![JsNumber(0.5), JsNumber(0.5)],
@@ -355,6 +355,32 @@ impl Browser {
             extra: Default::default(),
         });
         Some(split)
+    }
+
+    /// Read-only counterpart of opening an existing tab beside an anchor. A pane already in
+    /// this split is a swap, never an insertion. A new split has no ID until it is committed.
+    pub fn preview_split_pane(
+        &self,
+        window: &str,
+        anchor: &str,
+        tab: &str,
+        side: SplitSide,
+    ) -> Option<SplitView> {
+        let w = self.windows.get(window)?;
+        let a = self.tabs.get(anchor)?;
+        let t = self.tabs.get(tab)?;
+        let current = self.split_of(anchor);
+        if w.is_small()
+            || anchor == tab
+            || a.space_id != w.space_id
+            || t.space_id != w.space_id
+            || self.tab_list_key(t) != self.window_list_key(w)
+            || self.shown_elsewhere(tab, window)
+            || current.is_some_and(|split| split.tab_ids.iter().any(|id| id == tab))
+        {
+            return None;
+        }
+        Self::with_pane(current, anchor, tab, side)
     }
 
     /// A pane joining a pinned split becomes a row in the anchor's folder.
@@ -427,9 +453,11 @@ impl Browser {
             .as_ref()
             .and_then(|v| self.splits.get(&v.id))
             .cloned();
-        let split = self
-            .with_pane(current.as_ref(), &anchor.id, &tab_id, o.side)
+        let mut split = Self::with_pane(current.as_ref(), &anchor.id, &tab_id, o.side)
             .ok_or(PaneRefused::Max)?;
+        if current.is_none() {
+            split.id = self.new_id("split");
+        }
         if pinned {
             self.pinned_along(&tab_id, anchor.folder_id.clone());
         }
@@ -469,6 +497,28 @@ impl Browser {
         };
         sync_group_order(&mut self.groups, &next);
         self.set_list(next);
+    }
+
+    /// Close just this pane, even in a pinned split. Closing the row itself intentionally
+    /// unloads all of its pages, so remove this one from the split before invoking Close.
+    pub fn close_pane(&mut self, window: &str, tab: &str) {
+        let Some(split) = self.split_of(tab) else {
+            return;
+        };
+        let Some(active) = self.active_tab_id_ref(window, None) else {
+            return;
+        };
+        if !split.tab_ids.iter().any(|id| id == active) {
+            return;
+        }
+        let sibling = split.tab_ids.iter().find(|id| id.as_str() != tab).cloned();
+        if active == tab
+            && let Some(sibling) = sibling
+        {
+            self.activate(&sibling, Some(window));
+        }
+        self.remove_tab_from_split(tab);
+        self.close_tab(tab);
     }
 
     /// New pane sizes (as many as it has slots), or the stacked pair's.

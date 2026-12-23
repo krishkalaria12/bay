@@ -10,15 +10,19 @@ use serde_json::{Value, json};
 
 /// The site a URL is on, as Developer Mode keeps it: "localhost:3000", "app.test"; "" for anything but http(s).
 pub fn site_key(url: &str) -> String {
+    authority(url).to_lowercase()
+}
+
+// Normal browsing needs only the borrowed host to decide whether to make an offer.
+fn authority(url: &str) -> &str {
     let Some((scheme, rest)) = url.split_once("://") else {
-        return String::new();
+        return "";
     };
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return String::new();
+        return "";
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    host.to_lowercase()
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h)
 }
 
 /// A site's host without its port; an IPv6 one keeps its brackets.
@@ -35,15 +39,17 @@ fn hostname(site: &str) -> &str {
 /// A server on this machine or the local network: what someone building a site runs it on. A private address counts
 /// only with a port, since a router's or a printer's page is on one without.
 pub fn is_local_dev_site(url: &str) -> bool {
-    let site = site_key(url);
+    let site = authority(url);
     if site.is_empty() {
         return false;
     }
-    let host = hostname(&site);
-    if matches!(host, "localhost" | "[::1]" | "0.0.0.0")
-        || [".localhost", ".local", ".test"]
-            .iter()
-            .any(|end| host.ends_with(end))
+    let host = hostname(site);
+    if host.eq_ignore_ascii_case("localhost")
+        || matches!(host, "[::1]" | "0.0.0.0")
+        || [".localhost", ".local", ".test"].iter().any(|end| {
+            host.get(host.len().saturating_sub(end.len())..)
+                .is_some_and(|s| s.eq_ignore_ascii_case(end))
+        })
     {
         return true;
     }
@@ -63,8 +69,12 @@ fn sites(settings: &Settings) -> impl Iterator<Item = &str> {
 }
 
 pub fn is_developer_url(settings: &Settings, url: &str) -> bool {
+    let mut enabled = sites(settings).peekable();
+    if enabled.peek().is_none() {
+        return false;
+    }
     let site = site_key(url);
-    !site.is_empty() && sites(settings).any(|s| s == site)
+    !site.is_empty() && enabled.any(|s| s == site)
 }
 
 /// The settings change that turns a site on or off.
@@ -100,10 +110,15 @@ pub fn read_message(data: &Value, developer: bool, inspecting: bool) -> Option<M
     }
 }
 
+/// Ordinary sessions don't pay for the inspector, offers, or per-tab tracking.
+/// A saved developer site, a local server or an explicit command creates the session.
+#[derive(Clone, Debug, Default)]
+pub struct Developer(Option<Box<Session>>);
+
 /// Offers and inspectors (useDeveloperUi): the site offered on a tab until it's answered, the tabs whose page shows the
 /// inspector, and the sites answered this session, which aren't offered again until the app starts over.
 #[derive(Clone, Debug, Default)]
-pub struct Developer {
+struct Session {
     offers: BTreeMap<String, String>,
     inspecting: BTreeSet<String>,
     declined: BTreeSet<String>,
@@ -122,31 +137,53 @@ pub enum Run {
 
 impl Developer {
     pub fn offer(&self, tab_id: &str) -> Option<&str> {
-        self.offers.get(tab_id).map(String::as_str)
+        self.0.as_ref()?.offers.get(tab_id).map(String::as_str)
     }
 
     pub fn inspecting(&self, tab_id: &str) -> bool {
-        self.inspecting.contains(tab_id)
+        self.0
+            .as_ref()
+            .is_some_and(|s| s.inspecting.contains(tab_id))
     }
 
     /// A site was answered or switched: no tab is offered it again.
     pub fn settle(&mut self, site: &str) {
-        self.declined.insert(site.to_owned());
-        self.offers.retain(|_, s| s != site);
+        let session = self.0.get_or_insert_default();
+        session.declined.insert(site.to_owned());
+        session.offers.retain(|_, s| s != site);
     }
 
     /// True when it changed, so the page's script runs.
     pub fn set_inspecting(&mut self, tab_id: &str, on: bool) -> bool {
         if on {
-            self.inspecting.insert(tab_id.to_owned())
+            self.0
+                .get_or_insert_default()
+                .inspecting
+                .insert(tab_id.to_owned())
         } else {
-            self.inspecting.remove(tab_id)
+            self.0.as_mut().is_some_and(|s| s.inspecting.remove(tab_id))
         }
     }
 
     /// Follows the store (startDeveloperMode): offers a local server on the tab it was first shown on, shows a JSON
     /// page's tree once it's loaded or its site is turned on, and puts the inspector back on a new document.
     pub fn follow(&mut self, b: &Browser) -> Vec<Run> {
+        if self.0.is_none()
+            && sites(&b.settings).next().is_none()
+            && !b.windows.keys().any(|window| {
+                b.active_tab_id_ref(window, None)
+                    .and_then(|id| b.tabs.get(id))
+                    .is_some_and(|tab| is_local_dev_site(&tab.url))
+            })
+        {
+            return Vec::new();
+        }
+        self.0.get_or_insert_default().follow(b)
+    }
+}
+
+impl Session {
+    fn follow(&mut self, b: &Browser) -> Vec<Run> {
         let url = |id: &str| b.tabs.get(id).map_or("", |t| t.url.as_str());
         let dev_sites: Vec<&str> = sites(&b.settings).collect();
         let has_dev_sites = !dev_sites.is_empty();
@@ -282,6 +319,32 @@ mod tests {
         ] {
             assert!(!is_local_dev_site(url), "{url}");
         }
+    }
+
+    #[test]
+    fn ordinary_browsing_stays_dormant_until_the_first_local_site() {
+        let (mut b, _, tab) = browser("https://news.example/");
+        let mut d = Developer::default();
+        assert!(d.follow(&b).is_empty());
+        assert!(!d.set_inspecting(&tab, false));
+        assert!(d.0.is_none());
+        b.tabs.get_mut(&tab).unwrap().url = "http://User@Demo.LOCALHOST:8000/".into();
+        assert!(d.follow(&b).is_empty());
+        assert_eq!(d.offer(&tab), Some("demo.localhost:8000"));
+        d.settle("demo.localhost:8000");
+        assert!(d.follow(&b).is_empty());
+        assert_eq!(d.offer(&tab), None);
+    }
+
+    #[test]
+    fn saved_sites_wake_the_session_without_a_local_server() {
+        let (mut b, _, tab) = browser("https://docs.example/");
+        turn(&mut b, "docs.example", true);
+        let mut d = Developer::default();
+        assert!(d.follow(&b).contains(&Run::JsonViewer(tab.clone())));
+        assert!(d.follow(&b).is_empty());
+        assert!(d.set_inspecting(&tab, true));
+        assert!(d.inspecting(&tab));
     }
 
     #[test]

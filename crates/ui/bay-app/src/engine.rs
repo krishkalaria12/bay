@@ -21,6 +21,7 @@ use crate::app::Inbound;
 use crate::platform::{self as host, ServiceEngine};
 
 pub mod bundled;
+pub mod duplicates;
 
 /// What an engine answer brings back to the app's queue.
 pub enum Answer {
@@ -106,8 +107,7 @@ pub struct EngineLink {
     cache_scheduled: bool,
     /// Downloads to open as they finish (Open When Done).
     pub open_when_done: HashSet<String>,
-    /// Focused window and icon path for the latest download started before the next sync.
-    pub pending_flight: Option<(String, String)>,
+    download_questions: HashSet<String>,
     launch_ms: f64,
 }
 
@@ -137,7 +137,7 @@ impl EngineLink {
             legacy_bookmarks: None,
             cache_scheduled: false,
             open_when_done: HashSet::new(),
-            pending_flight: None,
+            download_questions: HashSet::new(),
             launch_ms: host::now_ms() as f64,
             data: crate::app::data_dir(),
         }
@@ -459,19 +459,17 @@ impl EngineLink {
 
     /// Both engines' download reports share completion handling and the app's list.
     pub fn download_changed(&mut self, b: &mut Browser, d: bay_state::model::Download) {
+        if bay_runtime::downloads::flight_target(b, &d, self.launch_ms).is_some()
+            || (bay_runtime::downloads::is_finished(&d)
+                && bay_runtime::downloads::started_this_session(&d, self.launch_ms))
+        {
+            b.cue_download(&d);
+        }
         if d.state != "downloading"
             && self.open_when_done.remove(&d.id)
             && bay_runtime::downloads::is_finished(&d)
         {
             host::open_file(&d.path);
-        }
-        if let Some(window) = bay_runtime::downloads::flight_target(b, &d, self.launch_ms) {
-            let path = if d.path.is_empty() {
-                &d.filename
-            } else {
-                &d.path
-            };
-            self.pending_flight = Some((window.to_owned(), path.clone()));
         }
         b.upsert_download(d);
     }

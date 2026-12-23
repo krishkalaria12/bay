@@ -310,9 +310,11 @@ private const val DRAWER_WIDTH = 0.86f
  * (switching to it); a tap on the sliver, or Back, puts it away.
  */
 @Composable
-fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
+internal fun BookmarksDrawer(browser: BrowserModel, strings: Strings, onPreview: (FolderPreview) -> Unit) {
     val app = browser.app
-    var open by remember { mutableStateOf(setOfNotNull(browser.drawerFolder)) }
+    var open by remember(app.activeSpaceId) {
+        mutableStateOf(browser.drawerOpenFolders[app.activeSpaceId].orEmpty() + setOfNotNull(browser.drawerFolder))
+    }
     var swipe by remember { mutableStateOf(0f) }
     // Over the list: a row being renamed or moved.
     var edit by remember { mutableStateOf<DrawerEdit?>(null) }
@@ -345,6 +347,10 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
     } else {
         app.store.bookmarkTreeRows(app.activeSpaceId, open.toList())
     }
+    val position = rememberPanelScroll(
+        browser, (if (archive) "archive-" else "bookmarks-") + app.activeSpaceId, query.orEmpty(),
+        cleared = !searching && if (archive) app.store.archive(app.activeSpaceId).isEmpty() else rows.isEmpty(),
+    )
     val pullToSearch = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
     val pull = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -446,10 +452,10 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                         }
                     }
                     Column(
-                        Modifier.weight(1f).nestedScroll(pull).verticalScroll(rememberScrollState())
+                        Modifier.weight(1f).nestedScroll(pull).then(position.modifier)
                             .padding(horizontal = Space.sm).padding(bottom = 80.dp),
                     ) {
-                        if (archive) ArchiveList(browser, strings, query.orEmpty())
+                        if (archive) ArchiveList(browser, strings, query.orEmpty(), position)
                         if (!archive && rows.isEmpty() && space != null && !searching) {
                             Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
                                 BayText(strings.t("drawer.empty", mapOf("space" to spaceName(space, strings))), variant = TextVariant.CALLOUT, color = Theme.colors.muted)
@@ -460,7 +466,7 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                             }
                         }
                         rows.forEach { row ->
-                            DrawerRow(app, strings, row, row.url == browser.activeUrl, row.id in open,
+                            DrawerRow(position.row(row.id), app, strings, row, row.url == browser.activeUrl, row.id in open,
                                 offset = if (dragging == row.id) dragged else 0f,
                                 canDrag = !searching,
                                 onTap = {
@@ -470,6 +476,15 @@ fun BookmarksDrawer(browser: BrowserModel, strings: Strings) {
                                         browser.closeDrawer()
                                         browser.open(OpenTarget.Url(row.url), false)
                                     }
+                                },
+                                onPreview = {
+                                    onPreview(FolderPreview(
+                                        row.id, row.title,
+                                        onRename = { edit = DrawerEdit.Rename(row) },
+                                        onDelete = { app.dispatch(Action.RemoveBookmark(app.activeSpaceId, row.id)) },
+                                        onMove = { edit = DrawerEdit.Move(row) },
+                                        savePosition = { browser.drawerOpenFolders[app.activeSpaceId] = open },
+                                    ))
                                 },
                                 onRemove = { app.dispatch(Action.RemoveBookmark(app.activeSpaceId, row.id)) },
                                 onShare = { browser.share(row.url) },
@@ -644,6 +659,7 @@ private fun DrawerMove(app: AppModel, strings: Strings, row: bay.core.BookmarkTr
  */
 @Composable
 private fun DrawerRow(
+    modifier: Modifier,
     app: AppModel,
     strings: Strings,
     row: bay.core.BookmarkTreeRow,
@@ -652,6 +668,7 @@ private fun DrawerRow(
     offset: Float,
     canDrag: Boolean,
     onTap: () -> Unit,
+    onPreview: () -> Unit,
     onRemove: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
@@ -672,7 +689,7 @@ private fun DrawerRow(
     }
     val view = androidx.compose.ui.platform.LocalView.current
     Box(
-        Modifier.zIndex(if (lifted) 1f else 0f)
+        modifier.zIndex(if (lifted) 1f else 0f)
             .onGloballyPositioned { coordinates ->
                 val top = coordinates.positionInParent().y
                 onPlaced(top, top + coordinates.size.height)
@@ -693,7 +710,8 @@ private fun DrawerRow(
                     contentDescription = label
                     role = Role.Button
                     onClick { onTap(); true }
-                    customActions = listOf(
+                    customActions = listOfNotNull(
+                        if (row.folder) androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("folder.preview")) { onPreview(); true } else null,
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.rename")) { onRename(); true },
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.move")) { onMove(); true },
                         androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("drawer.remove")) { onRemove(); true },
@@ -724,7 +742,9 @@ private fun DrawerRow(
                                     change.consume()
                                     if (canDrag) onDrag(dy)
                                 }
-                                if (moved < 8.dp.toPx()) menu = true
+                                if (moved < 8.dp.toPx()) {
+                                    if (row.folder) onPreview() else menu = true
+                                }
                                 if (canDrag) onDragEnd()
                             }
                         }

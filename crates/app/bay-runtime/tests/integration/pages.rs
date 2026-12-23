@@ -505,10 +505,12 @@ fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
     let right_tab = open(&right, "https://c.com");
     let center = open(&middle, "https://b.com");
     let (other, _) = window(&mut b, "https://d.com");
-    b.switch_space(&other, &middle);
+    // Mount both neighbours before the swipe. The other window's page is still foreground.
     let mut pages = Pages::default();
+    pages.system.physical_memory = 16 << 30;
     let plan = |pages: &mut Pages, b: &Browser| pages.plan(b, false, &|_| true);
     let initial = plan(&mut pages, &b);
+    b.switch_space(&other, &middle);
     for id in [&left, &center, &right_tab] {
         assert!(
             initial
@@ -832,6 +834,161 @@ fn explicit_peek_rejects_non_web_links_and_preserves_private_windows() {
     assert!(b.shown_peek(&w).is_none());
     assert_eq!(b.windows.len(), 2);
     assert!(b.windows.values().all(|w| w.incognito));
+}
+
+#[test]
+fn switching_parents_never_recreates_or_navigates_their_live_previews() {
+    let mut b = browser();
+    let mut pages = Pages::default();
+    let (w, a) = window(&mut b, "https://a.test");
+    let first = b.open_peek(&a, "https://one.test", None, None).unwrap();
+    pages.plan(&b, false, &|_| true);
+    let b_id = b
+        .new_tab(
+            &w,
+            NewTab {
+                url: Some("https://b.test".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let second = b.open_peek(&b_id, "https://two.test", None, None).unwrap();
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, PageOp::Remove { tab_id, .. } if tab_id == &first))
+    );
+    for parent in [&a, &b_id, &a, &b_id] {
+        b.activate(parent, Some(&w));
+        assert!(pages.plan(&b, false, &|_| true).is_empty());
+        let shown = bay_runtime::lifecycle::shown_tabs(&b);
+        assert_eq!(shown.contains(&first), parent == &a);
+        assert_eq!(shown.contains(&second), parent == &b_id);
+    }
+    b.close_tab(&a);
+    let ops = pages.plan(&b, false, &|_| true);
+    assert!(ops.iter().any(
+        |op| matches!(op, PageOp::Remove { tab_id, hand_off: false, .. } if tab_id == &first)
+    ));
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, PageOp::Remove { tab_id, .. } if tab_id == &second))
+    );
+}
+
+#[test]
+fn background_batch_promotes_visible_cancels_closed_and_releases_stalled_slots() {
+    let mut b = browser();
+    let (w, active) = window(&mut b, "https://foreground.example/");
+    let mut pages = Pages::default();
+    pages.system.physical_memory = 16 << 30;
+    let mut ids = Vec::new();
+    for i in 0..7 {
+        b.advance(1.);
+        ids.push(
+            b.new_tab(
+                &w,
+                NewTab {
+                    url: Some(format!("https://page-{i}.example/")),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+    }
+    let planned = |p: &mut Pages, b: &Browser| {
+        p.plan(b, false, &|_| true)
+            .into_iter()
+            .filter_map(|op| match op {
+                PageOp::Create(spec) => Some(spec.tab_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        planned(&mut pages, &b),
+        [active, ids[0].clone(), ids[1].clone()]
+    );
+    assert!(pages.background_due().is_some());
+    b.close_tab(&ids[2]);
+    b.activate(&ids[6], Some(&w));
+    assert_eq!(planned(&mut pages, &b), [ids[6].clone()]);
+    pages.apply(
+        &mut b,
+        &ids[0],
+        event(
+            "navigation",
+            json!({"url":"https://page-0.example/", "isLoading":false}),
+        ),
+        false,
+    );
+    assert_eq!(planned(&mut pages, &b), [ids[3].clone()]);
+    pages.system.low_power = true;
+    b.advance(20_001.);
+    assert_eq!(planned(&mut pages, &b), [ids[4].clone()]);
+    b.activate(&ids[4], Some(&w));
+    assert_eq!(planned(&mut pages, &b), [ids[5].clone()]);
+    assert!(pages.background_due().is_none());
+    assert!(pages.window_of(&ids[2]).is_none());
+}
+
+#[test]
+fn portal_status_applies_only_to_an_eligible_failure_until_retry() {
+    use bay_runtime::pages::NetworkSignIn;
+    let mut b = browser();
+    let url = "https://reader.example/article";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let failure = |code: &str| event("loadError", json!({"url":url, "text":code}));
+    let offline = failure("net::ERR_INTERNET_DISCONNECTED");
+    pages.apply(&mut b, &tab, offline.clone(), false);
+    assert!(!pages.facts_mut(&tab).network_status(false));
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+
+    pages.apply(&mut b, &tab, offline.clone(), false);
+    assert!(pages.facts_mut(&tab).network_status(true));
+    assert!(
+        !pages.facts_mut(&tab).network_status(true),
+        "no duplicate prompt"
+    );
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::Required);
+    assert_eq!(b.tabs[&tab].url, url);
+
+    for loading in [true, false] {
+        let report = event("navigation", json!({"url":url, "isLoading":loading}));
+        pages.apply(&mut b, &tab, report, false);
+        assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+    }
+    assert_eq!(b.tabs[&tab].url, url);
+    pages.apply(&mut b, &tab, offline, false);
+    pages.apply(
+        &mut b,
+        &tab,
+        failure("net::ERR_CERT_AUTHORITY_INVALID"),
+        false,
+    );
+    assert!(!pages.facts_mut(&tab).network_status(true), "late OS reply");
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
+}
+
+#[test]
+fn portal_challenge_is_scoped_to_the_failed_http_document() {
+    use bay_runtime::pages::NetworkSignIn;
+    let mut b = browser();
+    let url = "http://reader.example/article";
+    let (_, tab) = window(&mut b, url);
+    let mut pages = Pages::default();
+    let report = |address: &str| {
+        event(
+            "navigation",
+            json!({"url":address, "networkAuthentication":true}),
+        )
+    };
+    pages.apply(&mut b, &tab, report(url), false);
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::Required);
+    pages.apply(&mut b, &tab, report("https://reader.example/"), false);
+    assert_eq!(pages.facts(&tab).network_sign_in, NetworkSignIn::None);
 }
 
 #[test]

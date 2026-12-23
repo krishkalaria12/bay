@@ -3,7 +3,7 @@ import BayDesign
 import BayEngine
 import SwiftUI
 
-/// The browser's pages: the loaded tabs' views in one UIKit container, the one showing on top. The views are kept
+/// The browser's pages share a UIKit container that shows the active tab or its pair. The views are kept
 /// across SwiftUI updates, so a page isn't reloaded when the screen around it changes. A page view is made only once
 /// the container is in a window: WebKit restores a saved tab state into a blank page when it is set off screen.
 struct PagesHost: UIViewRepresentable {
@@ -13,9 +13,17 @@ struct PagesHost: UIViewRepresentable {
   /// How much of a page's bottom the floating bar covers, in points: WebKit keeps what a page pins to its bottom above
   /// it, while content still scrolls under the bar. 0 on a fullscreen site.
   var coveredBottom: CGFloat = 0
+  var split: PaneLayout?
 
   final class Container: UIView {
     var sync: (() -> Void)?
+    var arrange: (() -> Void)?
+    let paneTouch = PaneTouch(target: nil, action: nil)
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      arrange?()
+    }
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -37,32 +45,57 @@ struct PagesHost: UIViewRepresentable {
     container.isHidden = !shown
     // WebKit's page content answers VoiceOver from its own process, so hiding the views alone can leave it reachable.
     container.accessibilityElementsHidden = !shown
+    if let split {
+      if container.paneTouch.view == nil { container.addGestureRecognizer(container.paneTouch) }
+      container.paneTouch.focus = { [weak browser, weak container] x in
+        guard let browser, let container, shown, browser.overlay == .none,
+              browser.activePair == split.pair else { return }
+        let id = x < container.bounds.width * split.ratio ? split.pair.leftId : split.pair.rightId
+        if id != browser.app.activeTabId { browser.activate(id) }
+      }
+    } else if container.paneTouch.view != nil {
+      container.removeGestureRecognizer(container.paneTouch)
+      container.paneTouch.focus = nil
+    }
     container.sync = { [weak container] in
       guard let container else { return }
-      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered) }
+      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered, split: split) }
     }
     container.sync?()
   }
 
-  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, covered: CGFloat) {
+  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, covered: CGFloat, split: PaneLayout?) {
     guard container.window != nil else { return }
     // Every space's: a page kept loaded from the space switched away from still gets hidden here.
     let tabs = browser.app.allTabs
-    for (index, id) in browser.mounted.enumerated() {
+    var visible: [(EngineView, String)] = []
+    for id in browser.mounted {
       guard let tab = tabs.first(where: { $0.id == id }) else { continue }
       let view = browser.view(for: tab)
       if view.superview !== container {
         view.frame = container.bounds
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(view)
       }
-      let showing = index == 0 && shown
-      if showing { view.obscuredBottom = covered }
+      let showing = shown && (id == browser.app.activeTabId || split?.pair.contains(id) == true)
+      if showing {
+        visible.append((view, id))
+        view.obscuredBottom = covered
+      }
       view.isHidden = !showing
-      view.accessibilityElementsHidden = !showing
+      let blocked = browser.needsRecovery(id)
+      view.isUserInteractionEnabled = !blocked
+      view.accessibilityElementsHidden = !showing || blocked
+      view.handoffFocused = id == browser.app.activeTabId
       if view.isActive != showing { view.isActive = showing }
-      if showing, container.subviews.last !== view { container.bringSubviewToFront(view) }
     }
+    container.arrange = { [weak container] in
+      guard let container else { return }
+      for (view, id) in visible {
+        let frame = split?.frame(for: id, in: container.bounds) ?? container.bounds
+        if view.frame != frame { view.frame = frame }
+      }
+    }
+    container.arrange?()
   }
 }
 
@@ -129,12 +162,19 @@ struct SiteIcon: View {
 
 /// Bay's start-page wallpaper: a wash under a fine dot grid, the theme's background for Plain.
 struct WallpaperView: View {
+  @EnvironmentObject private var app: AppModel
   let id: WallpaperId
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     Group {
-      if let palette = Wallpapers.palette("\(id)", dark: scheme == .dark) {
+      if id == .photo, let photo = app.wallpaperPhoto {
+        let paper = photo.contrast.darkSurface ? Color.black : Color.white
+        paper.overlay(
+          Image(uiImage: photo.image).resizable().scaledToFill()
+            .opacity(1 - Double(photo.contrast.wash))
+        ).clipped()
+      } else if let palette = Wallpapers.palette("\(id)", dark: scheme == .dark) {
         ZStack {
           LinearGradient(
             stops: [.init(color: palette.top, location: 0), .init(color: palette.middle, location: 0.55), .init(color: palette.bottom, location: 1)],
@@ -204,10 +244,14 @@ struct BrowserBar: View {
   /// Holding Tabs: the column of spaces above the bar, and the one under the finger.
   @State private var sliding = false
   @State private var slideTarget: SlideTarget?
+  @GestureState private var holding = false
+  @State private var holdOrigin = ""
+  @State private var previews: [BrowserTab] = []
+  @State private var targets: [SlideTarget: CGRect] = [:]
+  @Environment(\.layoutDirection) private var direction
   @State private var tabsFrame: CGRect = .zero
 
   var body: some View {
-    let app = browser.app
     HStack(spacing: Space.md) {
       if browser.overlay == .tabs {
         GlassIconButton(.archive, label: strings.t("bar.archive")) { browser.openDrawer(archive: true) }
@@ -305,7 +349,14 @@ struct BrowserBar: View {
     }
     .buttonStyle(.pressFeedback)
     .accessibilityLabel(Text(verbatim: label))
+    .accessibilityHint(Text(verbatim: strings.t("tabs.holdHint")))
     .simultaneousGesture(spaceSlide)
+    .onChange(of: holding) { active in
+      // Gesture cancellation (including a system interruption) doesn't call onEnded.
+      if !active, sliding { dismissHold() }
+    }
+    .onChange(of: app.activeTabId) { _ in if sliding { dismissHold() } }
+    .onChange(of: browser.locked) { if $0, sliding { dismissHold() } }
     // The spaces stand in a column above the button while it's held, the nearest first.
     .overlay(alignment: .bottom) {
       if sliding {
@@ -314,6 +365,15 @@ struct BrowserBar: View {
           // Lifted clear of the button: an alignment guide here was dropped, which left the column over the button.
           .offset(y: -(SpaceSlideColumn.gap + tabsFrame.height))
           .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+      }
+    }
+    .overlay(alignment: .bottom) {
+      if sliding, !browser.tabChoicesLocked, !previews.isEmpty || app.store.canJumpTab(forward: false) || app.store.canJumpTab(forward: true) {
+        RecentSlide(browser: browser, previews: previews, target: slideTarget, frames: $targets)
+          .fixedSize()
+          .offset(x: (direction == .leftToRight ? 1 : -1) * (SpaceSlideColumn.cell / 2 + Space.sm + RecentSlide.width / 2),
+                  y: -(SpaceSlideColumn.gap + tabsFrame.height))
+          .transition(.opacity)
       }
     }
     .animation(Motion.settle.animation, value: sliding)
@@ -332,35 +392,48 @@ struct BrowserBar: View {
   private var spaceSlide: some Gesture {
     LongPressGesture(minimumDuration: 0.35)
       .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+      .updating($holding) { _, held, _ in held = true }
       .onChanged { value in
         guard case .second(true, let drag) = value else { return }
         if !sliding {
+          guard !browser.tabChoicesLocked else { return }
+          holdOrigin = browser.app.activeTabId
+          previews = Array(browser.recentChoices.prefix(3))
           sliding = true
           Haptics.tick()
         }
         guard let drag else { return }
         let moved = hypot(drag.translation.width, drag.translation.height) > 12
-        let next = moved ? SpaceSlideColumn.target(at: drag.location, above: tabsFrame, count: browser.app.spaces.count) : nil
+        let next = moved ? targets.first { $0.value.contains(drag.location) }?.key
+          ?? SpaceSlideColumn.target(at: drag.location, above: tabsFrame, count: browser.app.spaces.count) : nil
         if next != slideTarget {
           slideTarget = next
           if next != nil { UISelectionFeedbackGenerator().selectionChanged() }
         }
       }
       .onEnded { value in
+        guard sliding else { return }
         let target = slideTarget
-        sliding = false
-        slideTarget = nil
-        guard case .second(true, _) = value else { return }
-        holdEnded = Date()
+        let valid = holdOrigin == browser.app.activeTabId && !browser.tabChoicesLocked
+        dismissHold()
+        guard case .second(true, _) = value, valid else { return }
         switch target {
         case .space(let index):
-          browser.switchSpace(browser.app.spaces[index].id)
-        case .add:
-          browser.newSpace()
-        case nil:
-          break
+          if browser.app.spaces.indices.contains(index) { browser.switchSpace(browser.app.spaces[index].id) }
+        case .add: browser.newSpace()
+        case .recent(let id): browser.pickRecent(id)
+        case .trail(let forward): browser.jumpTab(forward: forward)
+        case nil: break
         }
       }
+  }
+
+  private func dismissHold() {
+    holdEnded = Date()
+    sliding = false
+    slideTarget = nil
+    previews = []
+    targets = [:]
   }
 
   /// Dragging the bar sideways slides the page to the tab before (right) or after (left) under the finger, as Arc
@@ -524,6 +597,9 @@ struct SpacesCapsule: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("bar-spaces")
+    #if BAY_LAB
+    .background(MotionProbe(name: "bar"))
+    #endif
   }
 }
 
@@ -673,20 +749,25 @@ private struct LoadStep: Equatable {
 struct PageErrorView: View {
   @EnvironmentObject private var strings: Strings
   let message: String
+  let portal: Bool
   let retry: () -> Void
+  let opened: () -> Void
 
   var body: some View {
     let id = pageErrorId(message: message)
-    let known = id != .unknown
+    let key = portal ? "portal" : String(describing: id)
     VStack(spacing: Space.md) {
       BayIconView(describePageError(message: message).kind == .offline ? .offline : .error, size: 40, color: BayColor.muted)
-      BayText(strings.t("pageError.\(id).title"), variant: .headline).multilineTextAlignment(.center)
-      BayText(known ? strings.t("pageError.\(id).detail") : message, variant: .callout, tone: .muted).multilineTextAlignment(.center)
+      BayText(strings.t("pageError.\(key).title"), variant: .headline).multilineTextAlignment(.center)
+      BayText(portal || id != .unknown ? strings.t("pageError.\(key).detail") : message, variant: .callout, tone: .muted)
+        .multilineTextAlignment(.center)
+      if portal { NetworkSignIn(opened: opened) }
       PillButton(strings.t("pageError.tryAgain"), action: retry).accessibilityIdentifier("page-error-retry")
     }
     .padding(Space.xl)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(BayColor.background)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("page-error")
   }
 }
@@ -712,9 +793,94 @@ private struct SpaceActions: ViewModifier {
 }
 
 /// What a held Tabs button's finger is over in the row of spaces.
-enum SlideTarget: Equatable {
+enum SlideTarget: Hashable {
   case space(Int)
   case add
+  case recent(String)
+  case trail(Bool)
+}
+
+/// The three most recent pages, frozen at touch-down. The bar owns the only gesture.
+/// Leaving a closed tab's slot empty prevents its neighbour moving under the finger.
+private struct RecentSlide: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let previews: [BrowserTab]
+  let target: SlideTarget?
+  @Binding var frames: [SlideTarget: CGRect]
+
+  static let width: CGFloat = 222
+
+  var body: some View {
+    let title = previews.first { target == .recent($0.id) && live($0) }
+    VStack(spacing: Space.sm) {
+      if !previews.isEmpty {
+        BayText(title.map { $0.title.isEmpty ? hostOf(url: $0.url) : $0.title } ?? strings.t("tabs.recent"),
+                variant: .footnote, weight: .semibold)
+          .lineLimit(1).frame(maxWidth: .infinity)
+        HStack(spacing: Space.xs) {
+          ForEach(previews, id: \.id) { tab in
+            let selected = target == .recent(tab.id)
+            let width = (Self.width - 2 * Space.sm - CGFloat(previews.count - 1) * Space.xs) / CGFloat(previews.count)
+            ZStack {
+              if live(tab) {
+                BayColor.fill
+                if let snapshot = tab.snapshot {
+                  FileImage(uri: snapshot, points: max(width, 84)) { image in
+                    image.resizable().scaledToFill().frame(width: width, height: 84, alignment: .top).clipped()
+                  } placeholder: { _ in SiteIcon(url: tab.url, size: 24) }
+                } else {
+                  SiteIcon(url: tab.url, size: 24)
+                }
+              }
+            }
+            .frame(width: width, height: 84)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay {
+              if selected && live(tab) {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(BayColor.accent, lineWidth: 3)
+              }
+            }
+            .background { if live(tab) { measure(.recent(tab.id)) } }
+          }
+        }
+      }
+      HStack(spacing: Space.xs) {
+        ForEach([false, true], id: \.self) { forward in
+          let enabled = browser.app.store.canJumpTab(forward: forward)
+          HStack(spacing: Space.xs) {
+            BayIconView(forward ? .forward : .back, size: IconSize.small, color: BayColor.foreground)
+            BayText(strings.t(forward ? "tabs.trailForward" : "tabs.trailBack"), variant: .caption)
+              .lineLimit(2).minimumScaleFactor(0.8)
+          }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .background(target == .trail(forward) ? BayColor.accent.opacity(0.32) : BayColor.fill,
+                      in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+          .opacity(enabled ? 1 : 0.4)
+          .background { if enabled { measure(.trail(forward)) } }
+        }
+      }
+    }
+    .padding(Space.sm)
+    .frame(width: Self.width)
+    .background(SpaceSlideColumn.solid(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)))
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+    .accessibilityIdentifier("recent-slide")
+  }
+
+  private func live(_ tab: BrowserTab) -> Bool {
+    browser.app.tabs.contains { $0.id == tab.id && $0.private == tab.private }
+  }
+
+  private func measure(_ key: SlideTarget) -> some View {
+    GeometryReader { proxy in
+      Color.clear
+        .onAppear { frames[key] = proxy.frame(in: .global) }
+        .onChange(of: proxy.frame(in: .global)) { frames[key] = $0 }
+        .onDisappear { frames.removeValue(forKey: key) }
+    }
+  }
 }
 
 /// The column of spaces above a held Tabs button: each space's glyph in a cell of its own, the nearest space at the
@@ -732,7 +898,7 @@ struct SpaceSlideColumn: View {
     switch target {
     case .space(let index): return spaces.indices.contains(index) ? spaceName(spaces[index], strings) : nil
     case .add: return strings.t("tabsMenu.newSpace")
-    case nil: return nil
+    case .recent, .trail, nil: return nil
     }
   }
 
@@ -748,7 +914,7 @@ struct SpaceSlideColumn: View {
   /// The cell under `point`, in the column standing `gap` above the Tabs button at `button`, counting up from its
   /// bottom; nothing far to either side of it.
   static func target(at point: CGPoint, above button: CGRect, count: Int) -> SlideTarget? {
-    guard button.height > 0, point.x > button.midX - cell * 1.5, point.x < button.midX + cell * 2.5 else { return nil }
+    guard button.height > 0, abs(point.x - button.midX) < cell / 2 + Space.sm else { return nil }
     let bottom = button.minY - gap
     let index = Int(((bottom - Space.sm - point.y) / cell).rounded(.down))
     if index == count { return .add }

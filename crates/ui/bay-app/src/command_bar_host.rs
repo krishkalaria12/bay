@@ -1,10 +1,113 @@
 //! Browser commands, plugins and engine state used by the palette.
 use crate::host::ShellHost;
 use bay_command_bar::{CommandBarHost, RowKind};
-use bay_runtime::bar_actions::BarAction;
+use bay_runtime::bar_actions::{BarAction, addons};
 use gpui::App;
 
 impl CommandBarHost for ShellHost {
+    fn discovered_scope(
+        &self,
+        window: &str,
+        text: &str,
+        prefix: bool,
+        cx: &App,
+    ) -> Option<bay_core::input::site_search::SearchScope> {
+        let shell = self.0.read(cx);
+        let win = shell.store.windows.get(window)?;
+        if win.incognito || bay_state::store::is_incognito_space(&win.space_id) {
+            return None;
+        }
+        shell.sites.resolve(
+            shell.store.engine_profile_ref(&win.space_id),
+            text,
+            &shell.store.settings.search_engines(),
+            prefix,
+        )
+    }
+
+    fn site_search_used(&self, window: &str, cx: &App) {
+        if self
+            .0
+            .read(cx)
+            .store
+            .windows
+            .get(window)
+            .is_some_and(|win| {
+                !win.incognito && !bay_state::store::is_incognito_space(&win.space_id)
+            })
+        {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"site_search_used"}),
+            );
+        }
+    }
+
+    fn sync_revision(&self) -> u64 {
+        crate::sync::revision()
+    }
+
+    fn synced_tabs(
+        &self,
+        window: &str,
+        query: &str,
+        cx: &App,
+    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch> {
+        let shell = self.0.read(cx);
+        let Some(window) = shell
+            .store
+            .windows
+            .get(window)
+            .filter(|w| !w.incognito && !bay_state::store::is_incognito_space(&w.space_id))
+        else {
+            return Vec::new();
+        };
+        let sync = crate::sync::ui();
+        if !sync.enabled
+            || !sync.types.tabs
+            || matches!(
+                sync.status,
+                bay_sync_engine::SyncStatus::Locked | bay_sync_engine::SyncStatus::Reset
+            )
+        {
+            return Vec::new();
+        }
+        let Some(tabs) = sync.remote_tabs.get(&window.space_id) else {
+            return Vec::new();
+        };
+        bay_core::sync::tab_search::tab_matches(
+            tabs,
+            query,
+            shell.store.now() as i64,
+            shell.reading.enabled(),
+        )
+    }
+
+    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App) {
+        let shell = self.0.read(cx);
+        let Some(tab) = shell.store.tabs.get(tab) else {
+            return;
+        };
+        if bay_state::store::is_incognito_space(&tab.space_id)
+            || shell
+                .store
+                .windows
+                .get(&tab.window_id)
+                .is_some_and(|w| w.incognito)
+        {
+            return;
+        }
+        if percent > 0 {
+            shell
+                .reading
+                .resume_synced(&tab.space_id, &tab.id, &tab.url, false, percent);
+        }
+        crate::telemetry::record(
+            "browser_action",
+            serde_json::json!({"action":"remote_tab_opened"}),
+        );
+    }
+
     fn query_timing(&self, started: bool) {
         crate::diagnostics::omnibox(started);
     }
@@ -69,29 +172,48 @@ impl CommandBarHost for ShellHost {
         cx.spawn(async move |cx| crate::plugins::suggest(&provider, generation, &input, cx).await)
     }
 
-    fn plugin_actions(&self, has_page: bool) -> Vec<BarAction> {
-        crate::plugins::bar_commands(has_page)
-            .into_iter()
-            .map(|(id, title, icon, keywords)| BarAction {
-                id,
-                title,
-                icon,
-                hint: None,
-                keywords,
-            })
-            .collect()
+    fn addon_revision(&self, window: &str, cx: &App) -> addons::Revision {
+        let shell = self.0.read(cx);
+        addons::Revision {
+            target: bay_runtime::extensions::ActionContext::capture(&shell.store, window, |tab| {
+                shell.live(tab).map(|live| live.document_stamp())
+            }),
+            focused: shell.store.ui.focused_window_id.as_deref() == Some(window),
+            extensions: crate::extensions::search::revision(cx),
+            plugins: crate::plugins::search::revision(),
+        }
+    }
+
+    fn addon_actions(&self, window: &str, cx: &App) -> Vec<BarAction> {
+        let mut rows = crate::extensions::search::actions(window, cx);
+        rows.extend(crate::plugins::search::actions(
+            &self.0.read(cx).store,
+            window,
+        ));
+        rows
     }
 
     fn run_action(&self, window: &str, id: &str, cx: &mut App) {
-        if id.starts_with("plugin:") {
-            let tab = self.0.read(cx).store.active_tab_id(window, None);
-            crate::plugins::run_choice(
-                window,
-                id,
-                crate::plugins::Source::CommandBar,
-                tab.as_deref(),
-                cx,
-            );
+        let launched = if let Some(extension) = id.strip_prefix(addons::EXTENSION) {
+            Some(crate::extensions::search::press(window, extension, cx))
+        } else if addons::is_addon(id) {
+            Some(crate::plugins::search::press(window, id, cx))
+        } else {
+            None
+        };
+        if let Some(launched) = launched {
+            if launched
+                && self.0.read(cx).store.windows.get(window).is_some_and(|w| {
+                    !w.incognito
+                        && w.private_context.is_none()
+                        && !bay_state::store::is_incognito_space(&w.space_id)
+                })
+            {
+                crate::telemetry::record(
+                    "browser_action",
+                    serde_json::json!({"action":"addon_search_invoked"}),
+                );
+            }
             return;
         }
         self.0.update(cx, |shell, cx| {

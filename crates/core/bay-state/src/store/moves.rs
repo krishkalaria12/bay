@@ -194,6 +194,7 @@ impl Browser {
                 tab.space_id.clone_from(&target.space_id);
             }
             self.tabs.insert(t.id.clone(), tab);
+            self.follow_peek_parent(&t.id);
             self.live.entry(t.id.clone()).or_default();
         }
         for (window_id, picks) in successors {
@@ -338,6 +339,7 @@ impl Browser {
             self.live.insert(tab_id.to_owned(), TabLive::default());
         }
         self.tabs.insert(tab_id.to_owned(), moved);
+        self.follow_peek_parent(tab_id);
         for (w, picks) in successors {
             self.set_window_successors(&w, picks);
         }

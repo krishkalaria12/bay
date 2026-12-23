@@ -3,6 +3,12 @@ enum WebKitPageScript {
 (() => {
   if (window.__bay) return;
   const isTop = window === window.top;
+  // WebKit injects at document start, before the generated image viewer has a body.
+  if (isTop && /^image\//i.test(document.contentType) && document.documentElement) {
+    const sheet = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+    sheet.textContent = "html:root, html:root body { background-color: #242424 !important } :where(svg:root) { background-color: #242424 }";
+    document.documentElement.appendChild(sheet);
+  }
   const frame = Math.random().toString(36).slice(2);
   const post = (kind, data) => {
     try {

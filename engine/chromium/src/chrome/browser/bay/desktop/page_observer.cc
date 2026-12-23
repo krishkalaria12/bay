@@ -12,6 +12,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "bay/core/nn_page_channel.h"
 #include "bay/core/nn_telemetry.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
@@ -110,6 +111,10 @@ void TabObserver::EnsureObservers() {
 base::DictValue TabObserver::NavigationState(const GURL& url) const {
   auto* contents = web_contents();
   auto& navigation = contents->GetController();
+  const auto* entry = navigation.GetLastCommittedEntry();
+  const bool network_authentication =
+      entry && entry->GetURL() == url && url.SchemeIs("http") &&
+      !entry->GetHasPostData() && entry->GetHttpStatusCode() == 511;
   auto theme = contents->GetThemeColor();
   const char* source = "meta";
   if (!theme || SkColorGetA(*theme) == 0) {
@@ -123,6 +128,7 @@ base::DictValue TabObserver::NavigationState(const GURL& url) const {
       .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
       .Set("isLoading", contents->IsLoading())
       .Set("documentEpoch", document_epoch_)
+      .Set("networkAuthentication", network_authentication)
       .Set("themeColor", has_theme
                              ? base::Value(base::StringPrintf(
                                    "#%02x%02x%02x", SkColorGetR(*theme),
@@ -368,6 +374,7 @@ void TabObserver::PrimaryMainFrameRenderProcessGone(
   Emit("onCrashed", base::DictValue()
                         .Set("status", static_cast<int>(status))
                         .Set("reason", CrashReason(status))
+                        .Set("retryUrl", nncore::RendererRetryURL(web_contents()))
                         .Set("code", web_contents()->GetCrashedErrorCode()));
 }
 void TabObserver::OnRendererUnresponsive(content::RenderProcessHost* process) {

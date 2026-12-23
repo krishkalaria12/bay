@@ -30,6 +30,7 @@ pub enum Place {
 
 /// What the app gives Settings. One per app, shared by every Settings window it opens.
 pub trait SettingsHost: bay_host::AppHost {
+    fn site_shortcuts<'a>(&self, cx: &'a App) -> &'a bay_core::input::discovery::SiteShortcuts;
     /// The enforced battery saver setting, if managed by policy.
     fn managed_battery_saver(&self, cx: &App) -> Option<bool>;
 

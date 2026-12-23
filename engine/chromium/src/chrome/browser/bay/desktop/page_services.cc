@@ -36,6 +36,7 @@
 #include "base/time/time.h"
 #include "bay/core/nn_devtools_call.h"
 #include "bay/core/nn_page_picture.h"
+#include "bay/core/nn_preview_media.h"
 #include "bay/core/nn_page_security.h"
 #include "bay/core/nn_page_channel.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -466,9 +467,23 @@ bool DispatchNavigation(content::WebContents* contents, const std::string& comma
     contents->SetAudioMuted(Boolean(params, 0));
   else if (command == "close" || command == "closeNow")
     contents->ClosePage();
-  else if (command == "executeJavaScript" || command == "execute" ||
-           command == "evaluateJavaScript" || command == "evaluate" ||
-           command == "evaluateWithGesture") {
+  else if (command == "evaluate") {
+    // PageView::evaluate uses the same post("result", json) contract as
+    // NNCore. Running the source as a raw DevTools expression loses replies,
+    // including delayed animation-frame and sleep checks.
+    nncore::PageChannel::GetOrCreate(contents)->Evaluate(
+        Text(params, 0), false,
+        base::BindOnce(
+            [](PageResponse callback, const std::optional<std::string>& answer) {
+              std::move(callback).Run(
+                  answer ? Success(base::Value(*answer))
+                         : Failure("Page did not answer"));
+            },
+            std::move(callback)));
+    return true;
+  } else if (command == "executeJavaScript" || command == "execute" ||
+             command == "evaluateJavaScript" ||
+             command == "evaluateWithGesture") {
     base::DictValue request;
     request.Set("expression", Text(params, 0));
     request.Set("returnByValue", true);
@@ -690,6 +705,8 @@ bool DispatchPageMethod(content::WebContents* contents,
     }
     if (command == "exitPictureInPicture")
       session->ExitPictureInPicture();
+    else if (action == "parkPreview")
+      nncore::ParkPreview(contents);
     else if (action == "play")
       session->Resume(SuspendType::kUI);
     else if (action == "pause")

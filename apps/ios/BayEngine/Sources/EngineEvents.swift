@@ -1,7 +1,13 @@
 import Foundation
 
+public enum RendererStatus: Sendable {
+  case recovering, recovered, stopped, cancelled
+}
+
 /// What a page view reports, as one stream per view (`EngineView.onEvent`): one typed enum the app switches over.
 public enum EngineEvent {
+  case activityChanged
+  case renderer(RendererStatus)
   /// The address, title, progress, loading and history the view now has.
   case navigation(NavigationState)
   /// A main-frame load failed. Native certificate validation is never bypassed.
@@ -17,7 +23,7 @@ public enum EngineEvent {
   /// A site asked something and waits: answer with `EngineView.answerPageRequest`.
   case pageRequest(PageRequest)
   /// A new window (`target=_blank`, `window.open`) that becomes a real tab, in this view's own session.
-  case newWindow(url: String, isPrivate: Bool)
+  case newWindow(url: String, isPrivate: Bool, directLink: Bool)
   /// A swipe back past the tab's first page, or forward past its last.
   case swipedPast(SwipeEnd)
   /// How many requests the blocker stopped on the page now showing.

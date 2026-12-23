@@ -3,6 +3,10 @@
 //! what sits on the page (Find, the link under the pointer, a crashed or blocked page, the load glow); and a link's peek
 //! over the pane it came from (linkOverlay/PeekLayer.tsx).
 
+mod portal;
+pub(crate) mod split_controls;
+pub(crate) mod split_drop;
+
 use std::time::Duration;
 
 use bay_runtime::layout::{Divider, DividerKind, Rect, resize, split_geometry};
@@ -177,57 +181,12 @@ pub fn render(
         .shown_peek(&view.id)
         .cloned()
         .filter(|_| fullscreen.is_none());
-    let drop_shell = view.shell.clone();
-    let drop_window = view.id.clone();
-    let card_width = card.width;
-    let accent = color(&theme.accent);
     let mut root = div()
         .id("card")
         .child(crate::onboarding::tour::anchor(&view.id, "page"))
         .relative()
         .size_full()
-        // A tab dragged from the sidebar onto the page opens beside it in Split View, on the side it's dropped.
-        .drag_over::<crate::sidebar::SidebarDrag>(move |style, _, _, _| {
-            style
-                .border_2()
-                .border_color(accent)
-                .rounded(px(layout::CARD_RADIUS))
-        })
-        .on_drop::<crate::sidebar::SidebarDrag>(move |drag, window, cx| {
-            let bay_runtime::sidebar::DragSource::Tabs {
-                ids, split: false, ..
-            } = &drag.source
-            else {
-                return;
-            };
-            let Some(tab) = ids
-                .first()
-                .cloned()
-                .filter(|_| ids.len() == 1 && drag.window_id == drop_window)
-            else {
-                return;
-            };
-            let x = f32::from(window.mouse_position().x);
-            let side = if x < f32::from(window.viewport_size().width) - card_width / 2. {
-                bay_state::store::SplitSide::Left
-            } else {
-                bay_state::store::SplitSide::Right
-            };
-            let w = drop_window.clone();
-            update_store(&drop_shell, cx, |b| {
-                if b.active_tab_id(&w, None).as_deref() == Some(tab.as_str()) {
-                    return;
-                }
-                let pane = bay_state::store::OpenPane {
-                    tab_id: Some(tab),
-                    side,
-                    ..Default::default()
-                };
-                b.record_sidebar_edit(Some(&w), |b| {
-                    let _ = crate::feature_metrics::split(b, "card", &w, pane);
-                });
-            });
-        })
+        .on_drag_move::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::moved))
         .on_drag_move::<DividerDrag>(cx.listener(
             |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
                 let drag = event.drag(cx).clone();
@@ -286,6 +245,9 @@ pub fn render(
     }
     // The window's toast (toast.rs) and active CLI control pill (cli/pill.rs), at the card's foot.
     root = root.children(crate::toast::toast_layer(view, theme, cx));
+    if fullscreen.is_none() && view.shell.read(cx).store.shown_peek(&view.id).is_none() {
+        root = root.children(split_drop::overlay(view, theme, window, cx));
+    }
     root = root.children(crate::cli::control_pill_layer(theme, window, cx));
     if crate::site::toolbar::moving(cx) || crate::cli::driving_moves(cx) {
         window.request_animation_frame();
@@ -362,7 +324,10 @@ fn pane(
         return div().into_any_element();
     };
     let geometry = card.geometry(rect);
-    let toolbar = geometry.toolbar && !fullscreen;
+    let compact = in_split
+        && (!geometry.toolbar
+            || (rect.width as f32) < geometry.url_left + geometry.caption_room + 90.);
+    let toolbar = geometry.toolbar && !fullscreen && !compact;
     let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
@@ -398,7 +363,7 @@ fn pane(
     let page_height = rect.height
         - if auto_layout && toolbar_frame.tall {
             f64::from(crate::site::toolbar::STRIP_HEIGHT)
-        } else if toolbar {
+        } else if toolbar || compact {
             f64::from(TOOLBAR_HEIGHT)
         } else {
             0.
@@ -446,11 +411,12 @@ fn pane(
         // Match the exposed window to the sidebar without changing the site's own canvas.
         page.set_background(color(&theme.window_tint[0]), cx);
         let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
-        let top = if toolbar || developer || share_bar.is_some() || bookmarks_bar.is_some() {
-            0.
-        } else {
-            radius
-        };
+        let top =
+            if toolbar || compact || developer || share_bar.is_some() || bookmarks_bar.is_some() {
+                0.
+            } else {
+                radius
+            };
         body = body
             .child(rounded_page(page, top, radius))
             .children(crate::cli::page_marks(
@@ -489,13 +455,42 @@ fn pane(
                     .child(status_bubble(theme, &facts.status, rect.width as f32 / 2.)),
             );
         }
-        if facts.crashed {
+        if view.shell.read(cx).recovering(tab_id) {
+            let picture = (!bay_state::store::is_incognito_space(&tab.space_id))
+                .then(|| crate::sidebar::tab_pictures::last_picture(tab_id))
+                .flatten();
+            body = body.child(
+                overlay_page(theme)
+                    .children(picture.map(|p| {
+                        gpui::img(p.image)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .opacity(0.42)
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .rounded(px(12.))
+                            .p(px(14.))
+                            .bg(color(&theme.panel))
+                            .text_color(color(&theme.text_primary))
+                            .child("Restoring page…"),
+                    ),
+            );
+        } else if facts.crashed {
             body = body.child(sad_tab(view, theme, tab_id));
         } else if facts.unresponsive {
             body = body.child(unresponsive(view, theme, tab_id));
         }
         if let Some(blocked) = &facts.blocked_page {
             body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
+        } else if facts.network_sign_in == bay_runtime::pages::NetworkSignIn::Required
+            && !facts.crashed
+            && !facts.unresponsive
+            && !loading
+        {
+            body = body.child(portal::sign_in(view, theme, tab_id));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
@@ -569,6 +564,11 @@ fn pane(
             p.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 update_store(&activate, cx, |b| b.activate(&activate_id, None));
             })
+        })
+        .when(compact, |p| {
+            p.child(split_controls::header(
+                view, theme, &tab, &geometry, focused,
+            ))
         })
         .when(toolbar && !auto_layout, |p| {
             p.child(toolbar_bar(
@@ -742,7 +742,7 @@ fn toolbar_bar(
         (view.shell.clone(), view.id.clone(), tab.id.clone());
     let (url_shell, url_window, url_tab) = (view.shell.clone(), view.id.clone(), tab.id.clone());
     let url_for_bar = tab.url.clone();
-    let (close_shell, close_tab) = (view.shell.clone(), tab.id.clone());
+
     let end = g.caption_room
         + if g.sidebar_button_end {
             TOOLBAR_BUTTON + 2.
@@ -750,7 +750,7 @@ fn toolbar_bar(
             0.
         };
     let marks = crate::media::toolbar_marks(&bay_media::MediaWindow::media_host(view), &tab.id, cx);
-    let right = if in_split { 12. + 2. * 28. } else { 12. }
+    let right = if in_split && focused { 44. } else { 12. }
         + end
         + crate::extensions::toolbar::width(view, cx)
         + if developer { 112. } else { 0. };
@@ -759,7 +759,7 @@ fn toolbar_bar(
         theme,
         &tab.id,
         TOOLBAR_BUTTON_MID - 14.,
-        if in_split { 68. } else { 8. } + end,
+        if in_split && focused { 40. } else { 8. } + end,
         cx,
     );
     let mut bar = div()
@@ -873,46 +873,13 @@ fn toolbar_bar(
                             .child(crate::site::developer::buttons(view, theme, &tab.id, cx)),
                     )
                 })
-                .when(in_split, |d| {
+                .when(in_split && focused, |d| {
                     d.child(
                         div()
                             .absolute()
                             .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
-                            .right(px(8. + g.caption_room))
-                            .flex()
-                            .child(
-                                toolbar_button("toolbar-split-menu", "ellipsis", theme, true, 0.)
-                                    .relative()
-                                    .left_0()
-                                    .top_0()
-                                    .aria_label("Split View actions")
-                                    .tooltip(bay_widgets::tooltip("Split View actions"))
-                                    .on_click({
-                                        let (shell, w, tab) =
-                                            (view.shell.clone(), view.id.clone(), tab.id.clone());
-                                        move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            crate::sharing::split_menu(
-                                                &crate::library_host::host(&shell),
-                                                &w,
-                                                &tab,
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                            )
-                            .child(
-                                toolbar_button("toolbar-split-close", "xmark", theme, true, 0.)
-                                    .relative()
-                                    .left_0()
-                                    .top_0()
-                                    .aria_label("Close Pane")
-                                    .tooltip(bay_widgets::tooltip("Close Pane"))
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        update_store(&close_shell, cx, |b| b.close_tab(&close_tab));
-                                    }),
-                            ),
+                            .right(px(8. + end))
+                            .child(split_controls::button(view, theme, &tab.id)),
                     )
                 })
                 .when(g.sidebar_button_end, |d| {
@@ -1037,8 +1004,7 @@ fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
         .child(
             prompt_button("sad-reload", "Reload", true, theme).on_click(move |_, _, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.page_facts_mut(&tab).crashed = false;
-                    shell.tab_command(&tab, "reload");
+                    shell.reload_stopped_page(&tab);
                     cx.notify();
                 })
             }),
@@ -1184,6 +1150,11 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                 .flex_col()
                 .items_center()
                 .gap(px(20.))
+                .when(theme.backdrop_plate, |d| {
+                    d.p(px(12.))
+                        .rounded(px(22.))
+                        .bg(color(&theme.ntp_bar_solid))
+                })
                 .role(Role::Button)
                 .aria_label("Open search")
                 .keyboard_control(theme.dark)
@@ -1193,28 +1164,13 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .opacity(0.8)
+                        .group_hover("open-search", |d| d.opacity(1.))
                         .child(
-                            div()
-                                .absolute()
-                                .group_hover("open-search", |d| d.opacity(0.))
-                                .child(
-                                    Icon::new("plus")
-                                        .size(34.)
-                                        .weight(300)
-                                        .color(color(&theme.text_tertiary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .opacity(0.)
-                                .group_hover("open-search", |d| d.opacity(1.))
-                                .child(
-                                    Icon::new("plus")
-                                        .size(34.)
-                                        .weight(300)
-                                        .color(color(&theme.text_secondary)),
-                                ),
+                            Icon::new("plus")
+                                .size(34.)
+                                .weight(300)
+                                .color(color(&theme.text_primary)),
                         ),
                 )
                 .child(
@@ -1237,20 +1193,20 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
                                 .child(
                                     Icon::new("magnifyingglass")
                                         .size(14.)
-                                        .color(color(&theme.text_secondary)),
+                                        .color(color(&theme.text_primary)),
                                 ),
                         )
                         .child(
                             div()
                                 .text_size(px(14.))
-                                .text_color(color(&theme.text_secondary))
+                                .text_color(color(&theme.text_primary))
                                 .child("Open search"),
                         )
                         .child(
                             div()
                                 .ml(px(10.))
                                 .text_size(px(12.))
-                                .text_color(color(&theme.text_tertiary))
+                                .text_color(color(&theme.text_primary))
                                 .child(bay_widgets::tokens::hint("⌘L", "Ctrl+L")),
                         ),
                 )
@@ -1560,6 +1516,18 @@ fn find_bar(
                                 // The shared field pads its text by 4 pt, AppKit's by 1.
                                 .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
                                 .child(count)
+                                .when(view.has_outline(tab_id, cx), |row| {
+                                    let browser = cx.entity();
+                                    row.child(
+                                        small("find-outline", "text.alignleft", true)
+                                            .aria_label("Page outline")
+                                            .on_click(move |_, window, cx| {
+                                                browser.update(cx, |view, cx| {
+                                                    view.show_outline(window, cx)
+                                                })
+                                            }),
+                                    )
+                                })
                                 .child(small("find-up", "chevron.up", has_matches).on_click(
                                     move |_, _, cx| {
                                         if has_matches {

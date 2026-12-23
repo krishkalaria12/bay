@@ -137,18 +137,18 @@ fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: 
             BayText(title, variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
             BayText(hostOf(tab.url), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, maxLines = 1)
         }
-        PlayerButton("mini-player-back", strings.t("player.backTen"), BayIcon.BACK) { browser.seekMedia(tab.id, -10) }
-        PlayerButton("mini-player-toggle", if (playing) strings.t("player.pause") else strings.t("player.play"), if (playing) BayIcon.PAUSE else BayIcon.PLAY, strong = true) {
+        OverlayButton("mini-player-back", strings.t("player.backTen"), BayIcon.BACK) { browser.seekMedia(tab.id, -10) }
+        OverlayButton("mini-player-toggle", if (playing) strings.t("player.pause") else strings.t("player.play"), if (playing) BayIcon.PAUSE else BayIcon.PLAY, strong = true) {
             browser.toggleMedia(tab.id)
         }
-        PlayerButton("mini-player-forward", strings.t("player.forwardTen"), BayIcon.FORWARD) { browser.seekMedia(tab.id, 10) }
-        if (media.report.video) PlayerButton("mini-player-pip", strings.t("player.pictureInPicture"), BayIcon.PIP) { browser.pictureInPicture(tab.id) }
-        PlayerButton("mini-player-close", strings.t("player.stopAndClose"), BayIcon.CLOSE) { browser.stopMedia(tab.id) }
+        OverlayButton("mini-player-forward", strings.t("player.forwardTen"), BayIcon.FORWARD) { browser.seekMedia(tab.id, 10) }
+        if (media.report.video) OverlayButton("mini-player-pip", strings.t("player.pictureInPicture"), BayIcon.PIP) { browser.pictureInPicture(tab.id) }
+        OverlayButton("mini-player-close", strings.t("player.stopAndClose"), BayIcon.CLOSE) { browser.stopMedia(tab.id) }
     }
 }
 
 @Composable
-private fun PlayerButton(id: String, label: String, icon: BayIcon, strong: Boolean = false, onClick: () -> Unit) {
+private fun OverlayButton(id: String, label: String, icon: BayIcon, strong: Boolean = false, onClick: () -> Unit) {
     val size: Dp = if (strong) 22.dp else 20.dp
     Box(
         Modifier.size(44.dp).testTag(id).clearAndSetSemantics { contentDescription = label; role = Role.Button }.pressFeedback(onClick = onClick),
@@ -247,10 +247,35 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
                 when {
                     // Across the width, top at the top, as the page lies: cut off below, never zoomed to fill.
                     picture != null -> Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth)
-                    tab.url.isEmpty() -> Wallpaper(app.preferences.wallpaper)
+                    tab.url.isEmpty() -> Wallpaper(app)
                     else -> Box(Modifier.align(Alignment.Center)) { SiteIcon(app, tab.url, size = 48.dp) }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun SelectionActions(browser: BrowserModel, strings: Strings, selection: BrowserModel.PageSelection) {
+    Row(
+        Modifier.fillMaxWidth().baySurface(Radius.card).padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val address = selection.address
+        Column(
+            Modifier.weight(1f).heightIn(min = 48.dp).testTag(if (address == null) "selection-search" else "selection-open")
+                .semantics(mergeDescendants = true) { role = Role.Button }
+                .pressFeedback { browser.useSelection(selection, search = address == null) },
+            verticalArrangement = Arrangement.Center,
+        ) {
+            if (address != null) BayText(strings.t("selection.open"), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+            BayText(address?.host ?: strings.t("bar.search"), variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
+        }
+        if (address != null) {
+            OverlayButton("selection-preview", strings.t("selection.preview"), BayIcon.VISIBILITY) { browser.previewSelection(selection) }
+            OverlayButton("selection-search", strings.t("bar.search"), BayIcon.SEARCH) { browser.useSelection(selection, search = true) }
+        }
+        OverlayButton("selection-copy", strings.t("selection.copy"), BayIcon.COPY) { browser.copySelection(selection) }
+        OverlayButton("selection-close", strings.t("tabSheet.close"), BayIcon.CLOSE) { browser.selection = null }
     }
 }

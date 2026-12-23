@@ -35,6 +35,10 @@ impl LiveHost for ShellHost {
         Box::new(move || Some(host(&weak.upgrade()?)))
     }
 
+    fn feed_subscribed(&self) {
+        crate::diagnostics::hit("feeds_subscribed");
+    }
+
     fn revision(&self, cx: &App) -> u64 {
         self.0.read(cx).revision()
     }

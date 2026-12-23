@@ -10,15 +10,18 @@ pub mod bang_list;
 pub mod bangs;
 pub mod calc;
 pub mod clean;
+pub mod discovery;
 pub mod emoji;
 pub mod engines;
 pub mod ffi;
 pub mod idn;
+pub mod mobile_commands;
 pub mod quick_create;
 pub mod scope_suggest;
 pub mod search_field;
 pub mod search_history;
 pub mod site_search;
+pub mod space_routes;
 pub mod suggest;
 pub mod url;
 

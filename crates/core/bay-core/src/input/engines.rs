@@ -135,6 +135,7 @@ pub fn engine_by_id(engines: &[SearchEngine], id: Option<&str>) -> SearchEngine 
         .unwrap_or_else(|| built_in_engines().remove(0))
 }
 
+#[uniffi::export]
 pub fn search_url(engine_url: &str, query: &str) -> String {
     search_url_for(engine_url, query)
 }

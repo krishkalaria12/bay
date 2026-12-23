@@ -32,6 +32,57 @@ pub struct NewTab {
 pub(crate) type Successors = Vec<(String, Option<String>)>;
 
 impl Browser {
+    /// Include implicit selections (a closed tab's successor, a restored window).
+    pub fn record_tab_visits(&mut self) {
+        for (id, window) in &self.windows {
+            if let Some(ui) = self.window_ui.get_mut(id) {
+                ui.tab_trails.retain(|space, _| {
+                    window.space_id == *space || self.spaces.contains_key(space)
+                });
+            }
+            if let Some(tab) = window.active_tab_ids.get(&window.space_id)
+                && self.tabs.contains_key(tab)
+            {
+                let ui = self.window_ui.entry(id.clone()).or_default();
+                ui.tab_trails
+                    .entry(window.space_id.clone())
+                    .or_default()
+                    .record(tab);
+            }
+        }
+    }
+
+    fn tab_destination(&self, window_id: &str, forward: bool) -> Option<usize> {
+        let w = self.windows.get(window_id)?;
+        let trail = self.window_ui.get(window_id)?.tab_trails.get(&w.space_id)?;
+        trail.destination(forward, |id| {
+            self.tabs.get(id).is_some_and(|tab| {
+                tab.space_id == w.space_id && !tab.is_unloaded() && self.can_show(w, tab)
+            })
+        })
+    }
+
+    pub fn can_jump_tab(&self, window_id: &str, forward: bool) -> bool {
+        self.tab_destination(window_id, forward).is_some()
+    }
+
+    pub fn jump_tab(&mut self, window_id: &str, forward: bool) -> bool {
+        let Some(index) = self.tab_destination(window_id, forward) else {
+            return false;
+        };
+        let space = &self.windows[window_id].space_id;
+        let Some(tab) = self
+            .window_ui
+            .get_mut(window_id)
+            .and_then(|ui| ui.tab_trails.get_mut(space))
+            .and_then(|trail| trail.jump(index))
+        else {
+            return false;
+        };
+        self.activate(&tab, Some(window_id));
+        true
+    }
+
     /// Whether the window can show the tab: a main window any tab of a space (it switches to it), a private window
     /// its own, a Little Bay its page.
     fn can_show(&self, w: &BrowserWindow, tab: &Tab) -> bool {
@@ -97,10 +148,18 @@ impl Browser {
         next.window_id.clone_from(&wid);
         next.last_active_at = now;
         let space_id = next.space_id.clone();
+        self.follow_peek_parent(id);
         if let Some(w) = self.windows.get_mut(&wid) {
             if !w.incognito {
                 w.space_id.clone_from(&space_id);
             }
+            self.window_ui
+                .entry(wid.clone())
+                .or_default()
+                .tab_trails
+                .entry(space_id.clone())
+                .or_default()
+                .record(id);
             w.active_tab_ids.insert(space_id, id.to_owned());
         }
         if let Some(ui) = self.window_ui.get_mut(&wid).filter(|ui| ui.panel.open) {
@@ -234,7 +293,7 @@ impl Browser {
     /// The tabs go from their lists; `record` keeps them in Recently Closed. A private window and a Little Bay with
     /// nothing left go.
     pub(crate) fn remove_tabs(&mut self, ids: &[String], record: bool) {
-        let gone: HashSet<String> = ids
+        let mut gone: HashSet<String> = ids
             .iter()
             .filter(|id| self.tabs.contains_key(*id))
             .cloned()
@@ -242,6 +301,18 @@ impl Browser {
         if gone.is_empty() {
             return;
         }
+        // Preview children never enter a list, Recently Closed, or an unrelated parent's undo.
+        self.peeks.retain(|parent, peek| {
+            if gone.contains(parent) {
+                if self.tabs.contains_key(&peek.tab_id) {
+                    gone.insert(peek.tab_id.clone());
+                }
+                return false;
+            }
+            !gone.contains(&peek.tab_id)
+        });
+        self.closed_peeks
+            .retain(|_, peek| !gone.contains(&peek.from_id));
         let now = JsNumber(self.now());
         let mut closed: Vec<ClosedTab> = Vec::new();
         let keys: Vec<String> = self.tab_lists.keys().cloned().collect();
@@ -414,6 +485,11 @@ impl Browser {
         if pinned.is_empty() {
             return;
         }
+        let previews: Vec<_> = pinned
+            .iter()
+            .filter_map(|id| self.peeks.get(id).map(|p| p.tab_id.clone()))
+            .collect();
+        self.remove_tabs(&previews, false);
         let gone: HashSet<String> = pinned.iter().cloned().collect();
         let closing: HashSet<String> = closing.into_iter().collect();
         let now = JsNumber(self.now());

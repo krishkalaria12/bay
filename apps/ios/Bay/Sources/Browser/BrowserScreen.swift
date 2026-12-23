@@ -15,7 +15,7 @@ private struct ReadingPages: View, Animatable {
   }
 
   var body: some View {
-    PagesHost(browser: browser, shown: shown, coveredBottom: coveredBottom)
+    PairPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
   }
 }
 
@@ -42,6 +42,10 @@ struct BrowserScreen: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
+  private var wallpaperScheme: ColorScheme {
+    app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
+  }
+
   private var reading: Bool {
     browser.barHidden && browser.hasPage && browser.overlay == .none && !browser.fullscreen &&
       browser.find == nil && browser.picking == nil && browser.tip == nil &&
@@ -55,7 +59,7 @@ struct BrowserScreen: View {
 
   /// Fixed site controls follow the bar's visibility and always clear the home indicator.
   private var coveredBottom: CGFloat {
-    guard !browser.fullscreen else { return 0 }
+    guard !browser.fullscreen, browser.find == nil else { return 0 }
     if reading { return safeBottom }
     return max(safeBottom, Space.md) + Space.xs + Self.barHeight + Space.sm
   }
@@ -63,13 +67,18 @@ struct BrowserScreen: View {
   var body: some View {
     ZStack(alignment: .bottom) {
       WallpaperView(id: app.preferences.wallpaper)
+      if #available(iOS 18, *), let page = browser.translations[app.activeTabId] {
+        TranslationWorker(browser: browser, page: page).id(page.id)
+      }
       if browser.hasPage && browser.overlay != .tabs { statusStrip }
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
         let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
         ReadingPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
           .animation(reduceMotion ? nil : barAnimation, value: reading)
-          .ignoresSafeArea(edges: .bottom)
+          // Give Find the actual visible viewport so even the last line can clear the keyboard.
+          .padding(.bottom, browser.find == nil ? 0 : FindBar.height + Space.xs)
+          .ignoresSafeArea(browser.find == nil ? .all : [], edges: .bottom)
           .offset(x: browser.spaceSlide + browser.swipeOffset)
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
@@ -85,6 +94,7 @@ struct BrowserScreen: View {
         let shownSwitcher = switcherRevealed && browser.zoom == nil
         WallpaperView(id: app.preferences.wallpaper)
         TabSwitcher(browser: browser, onSettings: onSettings)
+          .environment(\.colorScheme, wallpaperScheme)
           .opacity(shownSwitcher ? 1 : 0)
           // Only falling away: coming up it keeps its size, so the cards are where the page reads them to land.
           .scaleEffect(browser.zoom == nil ? 1 : Self.switcherFrom)
@@ -92,15 +102,16 @@ struct BrowserScreen: View {
           .onAppear(perform: revealSwitcher)
         if let tab = browser.opening {
           TabMorph(
-            tab: tab, color: browser.pageColors[tab.id], wallpaper: app.preferences.wallpaper, card: { [browser] in browser.cardFrames[tab.id] },
+            tab: tab, color: browser.pageColors[tab.id], wallpaper: app.preferences.wallpaper, card: { [browser] in browser.cardFrame(for: tab.id) },
             shrinking: true, onDone: browser.openingDone)
         }
       } else if browser.hasPage {
-        if let failure = browser.failure, failure.tabId == app.activeTabId {
-          PageErrorView(message: failure.message, retry: browser.retry)
+        // A pair presents its own covers below the header, one per affected pane.
+        if browser.fullscreen || browser.activePair == nil, let tab = browser.activeTab {
+          PageRecovery(browser: browser, tab: tab)
         }
       } else if browser.overlay == .none {
-        startScreen.offset(x: browser.spaceSlide)
+        startScreen.environment(\.colorScheme, wallpaperScheme).offset(x: browser.spaceSlide)
       }
       if let zoom = browser.zoom {
         TabMorph(
@@ -116,9 +127,14 @@ struct BrowserScreen: View {
             MiniPlayer(browser: browser, tab: player.tab, media: player.media)
           }
           if let item = browser.downloadToast {
-            DownloadToast(browser: browser, item: item)
+            DownloadToast(browser: browser, item: item, compact: reading).id(item.id)
           }
-          if let toast = browser.toast {
+          if let selection = browser.selection, selection.tabId == app.activeTabId, browser.overlay == .none,
+             browser.panel == nil, !browser.covered, !browser.fullscreen, browser.find == nil,
+             browser.picking == nil, !(browser.locked && browser.activeTab?.private == true) {
+            SelectionActions(browser: browser, selection: selection)
+          }
+          if let toast = browser.toast, toast.editor == nil || toast.editor != browser.panel {
             ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
           }
           if browser.tip == .bar {
@@ -132,6 +148,8 @@ struct BrowserScreen: View {
           }
           if browser.find != nil, browser.hasPage {
             FindBar(browser: browser)
+          } else if browser.overlay == .tabs, browser.tabSelection != nil {
+            TabSelectionBar(browser: browser)
           } else if !reading {
             BrowserBar(browser: browser, onSettings: onSettings, onChecks: onChecks)
               .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .center).combined(with: .opacity))
@@ -164,7 +182,7 @@ struct BrowserScreen: View {
           browser: browser, initialText: browser.searchInNewTab ? "" : (browser.activeTab?.url ?? ""),
           // A new tab starts as a normal one unless asked for private; editing a private tab's address stays private.
           privately: browser.searchPrivately || (!browser.searchInNewTab && (browser.activeTab?.private ?? false)),
-          page: browser.searchOverPage)
+          page: browser.searchOverPage, onSettings: onSettings)
         .environment(\.colorScheme, searchOverDarkPage ? .dark : scheme)
       }
       Group {
@@ -186,15 +204,23 @@ struct BrowserScreen: View {
     .background(
       GeometryReader { proxy in
         Color.clear
-          .onAppear { safeBottom = proxy.safeAreaInsets.bottom }
+          .onAppear {
+            safeBottom = proxy.safeAreaInsets.bottom
+            browser.updatePairWidth(proxy.size.width)
+          }
+          .onChange(of: proxy.size.width) { browser.updatePairWidth($0) }
           .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
       }
     )
-    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: 0.62) {
+    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
       Group {
         switch browser.panel {
+        case .translation:
+          if let page = browser.translations[app.activeTabId] { TranslationPanel(browser: browser, page: page).id(page.id) }
         case .page:
           PageMenu(browser: browser, onSettings: onSettings)
+        case .spaceOverview:
+          SpaceOverview(browser: browser)
         case .spaceEdit:
           if let space = browser.activeSpace { SpaceEditPanel(browser: browser, space: space) }
         case .history:
@@ -224,17 +250,31 @@ struct BrowserScreen: View {
       .environmentObject(strings)
       .environmentObject(app)
     }
+    .onChange(of: browser.locked) { _ in browser.resumePreview() }
+    .onChange(of: browser.covered) { _ in browser.resumePreview() }
+    .onChange(of: browser.panel) { _ in browser.resumePreview() }
     .onChange(of: app.preferences) { _ in browser.preferencesChanged() }
     .onChange(of: browser.tip) { browser.tipShown($0) }
     .onAppear {
       browser.refreshMounted()
     }
     .onChange(of: app.activeTabId) { _ in
+      browser.forgetFolderOrigin()
+      browser.selection = nil
       browser.resetBarScroll()
       browser.refreshMounted()
+      browser.resumePreview()
       browser.pauseMediaLeft()
     }
-    .onChange(of: browser.overlay) { _ in browser.pauseMediaLeft() }
+    .onChange(of: browser.overlay) { _ in
+      browser.resumePreview()
+      browser.forgetFolderOrigin()
+      browser.pauseMediaLeft()
+    }
+    .onChange(of: browser.drawerOpen) { _ in
+      browser.resumePreview()
+      browser.forgetFolderOrigin()
+    }
     .statusBarHidden(browser.fullscreen)
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
   }
@@ -261,7 +301,7 @@ struct BrowserScreen: View {
         .offset(x: browser.swipeOffset + (browser.swipeOffset < 0 ? width : -width))
     }
     if browser.swipeIncomingNew {
-      newTabPicture.offset(x: browser.swipeOffset + UIScreen.main.bounds.width + Self.swipeGap)
+      newTabPicture.environment(\.colorScheme, wallpaperScheme).offset(x: browser.swipeOffset + UIScreen.main.bounds.width + Self.swipeGap)
     }
   }
 
@@ -311,12 +351,7 @@ struct BrowserScreen: View {
         .accessibilityLabel(Text(verbatim: strings.t("start.tapToSearch")))
         .accessibilityIdentifier("start-screen")
       VStack(spacing: Space.xl) {
-        StartPage(
-          onOpen: { browser.open(.url($0), privately: false) },
-          onUnpin: { site in
-            Haptics.tick()
-            browser.unpin(site)
-          })
+        StartPage(onOpen: { browser.open(.url($0), privately: false) }, browser: browser)
         // The bar's tip covers it, keeping its place.
         if browser.tip == .bar {
           searchHint.hidden()
@@ -331,11 +366,58 @@ struct BrowserScreen: View {
   /// "Tap to search", pointing down at the bar.
   private var searchHint: some View {
     VStack(spacing: 2) {
-      BayText(strings.t("start.tapToSearch"), variant: .subhead, weight: .medium, tone: .muted)
-      BayIconView(.down, size: IconSize.small, color: BayColor.muted)
+      BayText(strings.t("start.tapToSearch"), variant: .subhead, weight: .medium, tone: .overWallpaper)
+      BayIconView(.down, size: IconSize.small, color: BayColor.foreground.opacity(0.7))
     }
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+}
+
+/// The retry action belongs to this page, even if the other pane has since taken focus.
+struct PageRecovery: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let tab: BrowserTab
+
+  var body: some View {
+    if browser.recovering.contains(tab.id) || browser.rendererStopped.contains(tab.id) {
+      rendererCover
+    } else if let failure = browser.failures[tab.id] {
+      PageErrorView(message: failure.message, portal: failure.portal, retry: {
+        browser.retry(tab.id)
+      }) {
+        if !tab.private {
+          browser.app.telemetry.browserAction(action: .networkSignIn, nowMs: AppModel.now())
+        }
+      }
+    }
+  }
+
+  private var rendererCover: some View {
+    ZStack {
+      if tab.snapshot != nil {
+        TabPicture(tab: tab, color: browser.pageColors[tab.id]).id(tab.id)
+      }
+      VStack(spacing: Space.md) {
+        if tab.snapshot == nil { SiteIcon(url: tab.url, size: 44) }
+        if browser.rendererStopped.contains(tab.id) {
+          BayText(strings.t("tabLife.stopped"), variant: .headline)
+            .multilineTextAlignment(.center)
+          PillButton(strings.t("tabLife.reload")) { browser.reloadStopped(tab) }
+            .accessibilityIdentifier("renderer-reload")
+        } else {
+          ProgressView()
+          BayText(strings.t("tabLife.recovering"), variant: .callout)
+            .accessibilityIdentifier("renderer-recovering")
+        }
+      }
+      .padding(Space.xl)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+      .padding(Space.xl)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(BayColor.background)
   }
 }
 

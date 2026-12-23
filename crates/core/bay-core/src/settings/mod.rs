@@ -4,6 +4,7 @@
 
 mod content;
 mod search;
+pub mod transfer;
 
 use std::collections::HashMap;
 
@@ -120,7 +121,8 @@ impl SettingsPage {
     pub fn is_drawn(self) -> bool {
         matches!(
             self,
-            Self::CustomEngine
+            Self::Search
+                | Self::CustomEngine
                 | Self::Wallpaper
                 | Self::AppIcon
                 | Self::TextSize

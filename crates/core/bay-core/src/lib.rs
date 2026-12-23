@@ -14,14 +14,20 @@ pub mod i18n;
 pub mod imports;
 pub mod input;
 pub mod js;
+pub mod lifecycle;
 pub mod logins;
 pub mod onboarding;
+pub mod portable_space;
+pub mod reading;
 pub mod settings;
 pub mod shared_collection;
 pub mod store;
 pub mod sync;
+pub mod tab_trail;
 pub mod telemetry;
 pub mod tidy_downloads;
+pub mod unread;
+pub mod wallpaper;
 
 /// The core's version, as the apps show it in Settings › About and send with crash reports.
 #[uniffi::export]

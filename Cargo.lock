@@ -769,6 +769,7 @@ dependencies = [
  "adblock",
  "aho-corasick",
  "base64 0.22.1",
+ "bay-url",
  "ego-tree",
  "encoding_rs",
  "fancy-regex",
@@ -928,9 +929,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bay-adblock",
+ "bay-live",
  "bay-sync",
  "bay-sync-protocol",
  "bay-telemetry",
+ "bay-url",
  "fancy-regex",
  "getrandom 0.4.3",
  "hex",
@@ -1114,8 +1117,12 @@ dependencies = [
  "chrono",
  "futures",
  "getrandom 0.4.3",
+ "hex",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "url",
 ]
 
 [[package]]
@@ -1229,6 +1236,8 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "sysinfo",
+ "windows 0.62.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -1492,6 +1501,10 @@ dependencies = [
  "gpui",
  "serde_json",
 ]
+
+[[package]]
+name = "bay-url"
+version = "0.1.0"
 
 [[package]]
 name = "bay-widgets"

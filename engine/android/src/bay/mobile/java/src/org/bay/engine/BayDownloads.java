@@ -10,6 +10,8 @@ import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
 
+import java.util.function.Consumer;
+
 /**
  * Downloads, in every profile. The engine fetches each one itself into a file in the app's cache; the app hears of it
  * here, shows its progress and moves the finished file where the person keeps downloads. A download's id is stable
@@ -21,6 +23,13 @@ public final class BayDownloads {
     public interface Listener {
         /** {@code total} is -1 when the size isn't known. {@code isPrivate}: started from a private tab. */
         void onStarted(String id, String url, String filename, String mimeType, long total, boolean isPrivate);
+
+        /** Resolve before the engine writes a target. Empty profile means the request cannot be repeated. */
+        default void onRequested(String id, String url, String filename, String mimeType, long total,
+                boolean isPrivate, String profile, Consumer<Boolean> decide) {
+            onStarted(id, url, filename, mimeType, total, isPrivate);
+            decide.accept(true);
+        }
 
         void onProgress(String id, long received, long total);
 
@@ -49,8 +58,13 @@ public final class BayDownloads {
 
     @CalledByNative
     private static void onStarted(
-            String id, String url, String filename, String mimeType, long total, boolean isPrivate) {
-        if (sListener != null) sListener.onStarted(id, url, filename, mimeType, total, isPrivate);
+            String id, String url, String filename, String mimeType, long total, boolean isPrivate, String profile) {
+        if (sListener == null) {
+            BayDownloadsJni.get().decide(id, true);
+            return;
+        }
+        sListener.onRequested(id, url, filename, mimeType, total, isPrivate, profile,
+                proceed -> BayDownloadsJni.get().decide(id, proceed));
     }
 
     @CalledByNative
@@ -76,5 +90,7 @@ public final class BayDownloads {
     @NativeMethods
     interface Natives {
         void cancel(String id);
+
+        void decide(String id, boolean proceed);
     }
 }

@@ -380,6 +380,9 @@ impl Render for AppDialogView {
         let dark = theme.dark;
         let message = request.message().map(|m| {
             div()
+                .id("dialog-message")
+                .max_h(px(260.))
+                .overflow_y_scroll()
                 .mt(px(8.))
                 .text_size(px(13.))
                 .line_height(px(18.))

@@ -20,13 +20,24 @@ struct SiteSettingsPanel: View {
   let onSettings: () -> Void
   @State private var page = Page.main
 
-  private enum Page { case main, font, blocking }
+  @State private var removal: BrowserModel.SiteRemoval?
+  private enum Page { case main, font, blocking, repair, routes }
 
   var body: some View {
     switch page {
     case .main: main
     case .font: fontChoices
     case .blocking: blockingChoices
+    case .routes:
+      if browser.activeTab?.private == false, let domain = linkDomain(url: browser.activeUrl) {
+        SpaceRoutes(domain: domain, back: { page = .main }, close: { browser.panel = nil })
+          .onChange(of: browser.activeUrl) { _ in page = .main }
+      } else { main }
+    case .repair:
+      repairChoices
+        .onChange(of: browser.activeUrl) { _ in page = .main; removal = nil }
+        .onChange(of: app.activeTabId) { _ in page = .main; removal = nil }
+        .onChange(of: browser.activeTab?.spaceId) { _ in page = .main; removal = nil }
     }
   }
 
@@ -38,7 +49,7 @@ struct SiteSettingsPanel: View {
     let swipe = setting.swipe ?? app.preferences.swipeToNavigate
     let changed =
       setting.textSize != nil || setting.reader || setting.desktopMode || setting.swipe != nil || setting.font != nil || setting.fullscreen
-      || setting.forceDark || !setting.miniPlayer
+      || setting.forceDark || !setting.miniPlayer || setting.hideUnread
     let downloaded = app.store.downloadsFrom(pageUrl: url)
     return PanelSheet(
       title: title, testID: "site-settings", words: strings.sheetWords(title), onClose: { browser.panel = nil },
@@ -57,6 +68,18 @@ struct SiteSettingsPanel: View {
           BlockingCard(browser: browser, blocking: blocking) {
             browser.panel = nil
             browser.restoreOriginal()
+          }
+        }
+        if isWebUrl(value: url) {
+          RowGroup {
+            if browser.activeTab?.private == false, linkDomain(url: url) != nil {
+              let target = app.store.spaceRoute(url: url, privately: false)?.spaceId
+              let name = app.spaces.first { $0.id == target }.map { spaceName($0, strings) }
+              ActionRow(strings.t("routes.title"), testID: "site-routes", icon: .tabs,
+                        value: name ?? strings.t("routes.current"), chevron: true) { page = .routes }
+              RowDivider()
+            }
+            ActionRow(strings.t("site.repair"), testID: "site-repair", icon: .reload, chevron: true) { page = .repair }
           }
         }
         // How Bay behaves here, the desktop site leading.
@@ -87,6 +110,12 @@ struct SiteSettingsPanel: View {
           RowDivider()
           ActionRow(strings.t("site.reader"), testID: "site-reader", icon: .reader, toggle: setting.reader) {
             browser.changeSiteSetting { $0.reader = !setting.reader }
+          }
+          if browser.isPinned || setting.hideUnread {
+            RowDivider()
+            ActionRow(strings.t("pin.showUnread"), testID: "site-pin-badges", icon: .pin, toggle: !setting.hideUnread) {
+              browser.changeSiteSetting { $0.hideUnread.toggle() }
+            }
           }
         }
         RowGroup {
@@ -127,6 +156,7 @@ struct SiteSettingsPanel: View {
                 input.fullscreen = false
                 input.forceDark = false
                 input.miniPlayer = true
+                input.hideUnread = false
               }
             }
           }
@@ -137,6 +167,79 @@ struct SiteSettingsPanel: View {
             onSettings()
           }
         }
+      }
+    }
+  }
+
+  private func repair(_ action: BrowserAction, perform: () -> Void) {
+    if browser.activeTab?.private == false { app.telemetry.browserAction(action: action, nowMs: AppModel.now()) }
+    browser.panel = nil
+    perform()
+  }
+
+  private var repairChoices: some View {
+    let title = strings.t("site.repair")
+    let host = URL(string: browser.activeUrl)?.host ?? hostOf(url: browser.activeUrl)
+    return PanelSheet(
+      title: title, testID: "site-repair-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil },
+      onBack: { if removal != nil { removal = nil } else { page = .main } }
+    ) {
+      VStack(spacing: Space.md) {
+        if let removal {
+          BayText(strings.t("site.repair.confirm", ["host": removal.domain]), variant: .headline)
+          BayText(strings.t("site.repair.clear.note", ["host": removal.domain]), variant: .footnote, tone: .muted)
+          RowGroup {
+            ActionRow(strings.t("site.repair.clear"), testID: "site-repair-confirm", icon: .delete, destructive: true) { removal.confirm() }
+            RowDivider()
+            ActionRow(strings.t("pageRequest.cancel"), testID: "site-repair-cancel") { self.removal = nil }
+          }
+        } else {
+          BayText(host, variant: .headline)
+          RowGroup {
+            ActionRow(strings.t("site.repair.reload"), testID: "site-repair-reload", icon: .reload) {
+              repair(.repairReload) { browser.repairReload() }
+            }
+            if browser.blocking == .on {
+              RowDivider()
+              ActionRow(strings.t("site.repair.blocking"), testID: "site-repair-blocking", icon: .shield) {
+                repair(.repairBlocker) { browser.restoreOriginal() }
+              }
+            }
+          }
+          RowGroup {
+            ActionRow(strings.t("site.repair.display"), testID: "site-repair-display", icon: .font) {
+              repair(.repairDisplay) {
+                browser.changeSiteSetting {
+                  $0.textSize = nil
+                  $0.reader = false
+                  $0.desktopMode = false
+                  $0.font = nil
+                  $0.fullscreen = false
+                  $0.forceDark = false
+                }
+              }
+            }
+            RowDivider()
+            ActionRow(strings.t("site.repair.permissions"), testID: "site-repair-permissions", icon: .settings,
+                      detail: strings.t("site.repair.permissions.note")) {
+              repair(.repairPermissions) { browser.resetPagePermissions() }
+            }
+          }
+          // Before iOS 17 persistent spaces share WebKit's default store.
+          if #available(iOS 17, *) {
+            clearRow
+          } else if browser.activeTab?.private == true || app.spaces.count == 1 {
+            clearRow
+          }
+        }
+      }
+    }
+  }
+
+  private var clearRow: some View {
+    RowGroup {
+      ActionRow(strings.t("site.repair.clear"), testID: "site-repair-clear", icon: .delete, chevron: true, destructive: true) {
+        browser.prepareSiteRemoval { if page == .repair { removal = $0 } }
       }
     }
   }

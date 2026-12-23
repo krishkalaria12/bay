@@ -93,7 +93,9 @@ fn shown(shell: &Shell, window_id: &str, tab_id: &str) -> bool {
 pub fn follow(shell: &Shell, cx: &mut Context<Shell>) {
     let b = &shell.store;
     SHOWN.with_borrow_mut(|seen| {
-        if shell.battery_saver_active() {
+        if shell.battery_saver_active()
+            || shell.lifecycle.system.pressure == bay_runtime::lifecycle::Pressure::Critical
+        {
             // Cancel pending captures. On resume, photograph the current pages afresh.
             seen.clear();
             return;
@@ -143,6 +145,9 @@ fn capture(window_id: String, tab_id: String, cx: &mut Context<Shell>) -> gpui::
         cx.background_executor().timer(SETTLE).await;
         let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
         let asked = shell.update(cx, |shell, _| {
+            if shell.lifecycle.system.pressure == bay_runtime::lifecycle::Pressure::Critical {
+                return None;
+            }
             let live = shell
                 .live(&tab_id)
                 .filter(|_| shown(shell, &window_id, &tab_id))?;

@@ -13,6 +13,7 @@ description = "Bay's content blocker: Brave's adblock-rust behind a C ABI and JN
 crate-type = ["lib"]
 
 [dependencies]
+bay-url.workspace = true
 adblock = { version = "0.13.5", features = ["content-blocking", "debug-info", "css-validation"] }
 aho-corasick = "1"
 base64.workspace = true

@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "bay/mobile/browser/bay_tab.h"
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
@@ -109,10 +110,39 @@ void BayDownloadManagerDelegate::Cancel(const std::string& guid) {
   }
 }
 
+// static
+void BayDownloadManagerDelegate::Decide(const std::string& guid, bool proceed) {
+  for (BayDownloadManagerDelegate* delegate : Delegates()) {
+    auto request = delegate->pending_.extract(guid);
+    if (!request.empty()) {
+      std::move(request.mapped()).Run(proceed);
+      return;
+    }
+  }
+}
+
 void BayDownloadManagerDelegate::Shutdown() {
+  pending_.clear();
   weak_factory_.InvalidateWeakPtrs();
   observations_.RemoveAllObservations();
   download_manager_ = nullptr;
+}
+
+// Resolve against the originating WebContents, before Chromium chooses a target asynchronously.
+// Dismissal, eviction or promotion must not turn a preview's request into a regular download.
+void BayDownloadManagerDelegate::CheckDownloadAllowed(
+    const content::WebContents::Getter& web_contents_getter,
+    const GURL& url,
+    const std::string& request_method,
+    std::optional<url::Origin> request_initiator,
+    bool from_download_cross_origin_redirect,
+    bool content_initiated,
+    const std::string& mime_type,
+    std::optional<ui::PageTransition> page_transition,
+    content::CheckDownloadAllowedCallback callback) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto* tab = BayTab::FromWebContents(web_contents_getter.Run());
+  std::move(callback).Run(tab && tab->CanDownload());
 }
 
 bool BayDownloadManagerDelegate::DetermineDownloadTarget(download::DownloadItem* item,
@@ -148,16 +178,31 @@ void BayDownloadManagerDelegate::OnTargetChosen(const std::string& guid,
   target.target_path = target_path;
   target.intermediate_path = target_path.AddExtension(FILE_PATH_LITERAL(".crdownload"));
   target.target_disposition = download::DownloadItem::TARGET_DISPOSITION_OVERWRITE;
+  auto* context = download_manager_->GetBrowserContext();
+  std::string profile;
+  if (item->IsRepeatableGet()) {
+    const base::FilePath path = context->GetPath();
+    profile = path.DirName().BaseName().value() == "Spaces" || context->IsOffTheRecord()
+                  ? path.BaseName().value() : "personal";
+  }
+  pending_[guid] = base::BindOnce(
+      [](download::DownloadTargetCallback done, download::DownloadTargetInfo target, bool proceed) {
+        if (!proceed) {
+          target.target_path.clear();
+          target.intermediate_path.clear();
+          target.interrupt_reason = download::DOWNLOAD_INTERRUPT_REASON_USER_CANCELED;
+        }
+        std::move(done).Run(std::move(target));
+      }, std::move(callback), std::move(target));
+  if (!observations_.IsObservingSource(item)) {
+    observations_.AddObservation(item);
+  }
   JNIEnv* env = AttachCurrentThread();
   Java_BayDownloads_onStarted(env, ConvertUTF8ToJavaString(env, guid),
                               ConvertUTF8ToJavaString(env, item->GetURL().spec()),
                               ConvertUTF8ToJavaString(env, target_path.BaseName().value()),
                               ConvertUTF8ToJavaString(env, item->GetMimeType()), item->GetTotalBytes(),
-                              download_manager_->GetBrowserContext()->IsOffTheRecord());
-  if (!observations_.IsObservingSource(item)) {
-    observations_.AddObservation(item);
-  }
-  std::move(callback).Run(std::move(target));
+                              context->IsOffTheRecord(), ConvertUTF8ToJavaString(env, profile));
 }
 
 void BayDownloadManagerDelegate::GetNextId(content::DownloadIdCallback callback) {
@@ -187,11 +232,17 @@ void BayDownloadManagerDelegate::OnDownloadUpdated(download::DownloadItem* item)
     case download::DownloadItem::MAX_DOWNLOAD_STATE:
       return;
   }
+  pending_.erase(item->GetGuid());
   observations_.RemoveObservation(item);
 }
 
 void BayDownloadManagerDelegate::OnDownloadDestroyed(download::DownloadItem* item) {
+  pending_.erase(item->GetGuid());
   observations_.RemoveObservation(item);
+}
+
+static void JNI_BayDownloads_Decide(JNIEnv* env, const JavaRef<jstring>& id, bool proceed) {
+  BayDownloadManagerDelegate::Decide(ConvertJavaStringToUTF8(env, id), proceed);
 }
 
 static void JNI_BayDownloads_Cancel(JNIEnv* env, const JavaRef<jstring>& id) {

@@ -22,12 +22,30 @@ struct PageMenu: View {
   let onSettings: () -> Void
   @State private var tools = false
 
+  @State private var outline: BrowserModel.Outline?
+  @State private var showingOutline = false
+
   var body: some View {
-    if tools {
-      toolsPage
-    } else {
-      mainPage
+    Group {
+      if showingOutline, let outline {
+        let title = strings.t("pageMenu.outline")
+        PanelSheet(title: title, testID: "outline-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { showingOutline = false }) {
+          RowGroup {
+            ForEach(outline.rows.indices, id: \.self) { index in
+              let heading = outline.rows[index]
+              ActionRow(heading.label, testID: "outline-\(index)", inset: Space.lg + CGFloat(min(5, max(0, heading.depth))) * Space.md) {
+                browser.jumpToHeading(outline, index: index)
+              }
+            }
+          }
+        }
+      } else if tools {
+        toolsPage
+      } else {
+        mainPage
+      }
     }
+    .loadOutline(browser, into: $outline)
   }
 
   /// Closes the menu, then does what was picked.
@@ -82,17 +100,24 @@ struct PageMenu: View {
             }
           }
           RowDivider()
-          ListRow(label: strings.t("pageMenu.translatePage"), testID: "page-translate", icon: .translate, primary: act { browser.translate() }) {
+          let translating = browser.translations[app.activeTabId]?.status == .running
+          ListRow(label: strings.t(translating ? "translation.original" : "pageMenu.translatePage"), testID: "page-translate", icon: .translate, primary: act { browser.translate() }) {
             ForEach(translationLanguages, id: \.id) { language in
               Button(language.name) { act { browser.translate(to: language.id) }() }
             }
           }
+          if outline != nil {
+            RowDivider()
+            ActionRow(strings.t("pageMenu.outline"), testID: "page-outline", icon: .file, chevron: true) { showingOutline = true }
+          }
           RowDivider()
           ZoomRow(zoom: zoom, onZoom: browser.setZoom)
-          RowDivider()
-          let pinned = browser.isPinned
-          ActionRow(
-            strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: "page-pin", icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
+          if browser.activeTab?.private != true {
+            RowDivider()
+            let pinned = browser.isPinned
+            ActionRow(
+              strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: "page-pin", icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
+          }
         }
         RowGroup {
           ActionRow(strings.t("pageMenu.siteSettings"), testID: "page-site-settings", icon: .tune, detail: blockedDetail, chevron: true) {
@@ -179,7 +204,7 @@ private struct AddressRow: View {
     let preferences = browser.app.preferences
     let label = addressLabel(url: url, customUrl: preferences.searchEngineId == "custom" ? preferences.customSearchUrl : nil)
     HStack(spacing: 0) {
-      icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack, action: act(browser.goBack))
+      icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack && !browser.canReturnToFolder, action: act(browser.goBack))
       icon(.forward, id: "page-forward", label: strings.t("pageMenu.forward"), disabled: !navigation.canGoForward, action: act(browser.goForward))
       Button(action: act { browser.search(inNewTab: false) }) {
         // As Arc Search writes it: the words searched on a results page, else just the site, with its lock. The whole
@@ -282,7 +307,7 @@ private struct ListRow<Items: View>: View {
 }
 
 /// Page zoom, a tenth at a time, kept for this site.
-private struct ZoomRow: View {
+struct ZoomRow: View {
   @EnvironmentObject private var strings: Strings
   let zoom: Int
   let onZoom: (Int) -> Void
@@ -358,20 +383,34 @@ struct BlockingCard: View {
   }
 }
 
+private extension View {
+  func loadOutline(_ browser: BrowserModel, into outline: Binding<BrowserModel.Outline?>) -> some View {
+    let identity = [browser.activeTab?.id, browser.activeUrl, browser.readerTab, String(browser.activeNavigation.isLoading)]
+    return task(id: identity) {
+      outline.wrappedValue = nil
+      let headings = await browser.pageOutline()
+      if !Task.isCancelled { outline.wrappedValue = headings }
+    }
+  }
+}
+
 /// Find on page: sits above the keyboard in place of the bar, like Safari's.
 struct FindBar: View {
+  static let height: CGFloat = 44 + 2 * Space.sm
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   @FocusState private var focused: Bool
+  @State private var outline: BrowserModel.Outline?
 
   var body: some View {
     let find = browser.find ?? .init()
     let matches = (find.count ?? 0) > 0
     let status =
-      find.query.isEmpty || find.count == nil || find.foundFor != find.query
+      find.query.isEmpty || find.count == nil
       ? "" : find.count == 0 ? strings.t("find.noMatches") : strings.t("find.matchCount", ["index": "\(find.index + 1)", "count": "\(find.count ?? 0)"])
     HStack(spacing: Space.xs) {
-      HStack(spacing: Space.sm) {
+      HStack(spacing: Space.xs) {
+        options(find)
         // A closure, not the method itself: Xcode 26's compiler crashes converting a main-actor method to the setter.
         TextField(strings.t("find.placeholder"), text: Binding(get: { browser.find?.query ?? "" }, set: { browser.findChanged($0) }))
           .focused($focused)
@@ -381,25 +420,53 @@ struct FindBar: View {
           .onSubmit { browser.findStep(1) }
           .accessibilityLabel(Text(verbatim: strings.t("find.placeholder")))
           .accessibilityIdentifier("find-input")
-        BayText(status, variant: .footnote, tone: .muted).accessibilityIdentifier("find-count")
+        BayText(status, variant: .footnote, tone: .muted)
+          .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("find-count")
       }
-      .padding(.leading, Space.lg)
       .padding(.trailing, Space.md)
       .frame(height: 44)
       .background(BayColor.fill, in: Capsule())
       findButton(.up, id: "find-previous", label: strings.t("find.previous"), disabled: !matches) { browser.findStep(-1) }
       findButton(.down, id: "find-next", label: strings.t("find.next"), disabled: !matches) { browser.findStep(1) }
-      Button(action: browser.endFind) {
-        BayText(strings.t("find.done"), variant: .callout, weight: .semibold).padding(.horizontal, Space.md).frame(height: 44)
-      }
-      .buttonStyle(.pressFeedback)
-      .accessibilityIdentifier("find-done")
+      findButton(.close, id: "find-done", label: strings.t("find.done"), disabled: false) { browser.endFind() }
     }
     .padding(Space.sm)
     .baySurface(radius: Radius.card)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("find-bar")
     .onAppear { focused = true }
+    .loadOutline(browser, into: $outline)
+  }
+
+  private func options(_ find: BrowserModel.FindState) -> some View {
+    let active = find.matchCase || find.wholeWords
+    return Menu {
+      Toggle(isOn: Binding(get: { find.matchCase }, set: { browser.findOptions(matchCase: $0, wholeWords: find.wholeWords) })) {
+        Text(verbatim: strings.t("find.matchCase"))
+      }
+      .accessibilityIdentifier("find-match-case")
+      Toggle(isOn: Binding(get: { find.wholeWords }, set: { browser.findOptions(matchCase: find.matchCase, wholeWords: $0) })) {
+        Text(verbatim: strings.t("find.wholeWords"))
+      }
+      .accessibilityIdentifier("find-whole-words")
+      if let outline {
+        Menu(strings.t("pageMenu.outline")) {
+          ForEach(outline.rows.indices, id: \.self) { index in
+            let row = outline.rows[index]
+            Button(String(repeating: "　", count: max(0, min(row.depth, 5))) + row.label) {
+              browser.jumpToHeading(outline, index: index)
+            }
+            .accessibilityIdentifier("outline-\(index)")
+          }
+        }
+        .accessibilityIdentifier("find-outline")
+      }
+    } label: {
+      BayIconView(.tune, size: 22, color: active ? BayColor.accent : BayColor.muted).frame(width: 44, height: 44)
+    }
+    .accessibilityLabel(Text(verbatim: strings.t("find.options")))
+    .accessibilityAddTraits(active ? .isSelected : [])
+    .accessibilityIdentifier("find-options")
   }
 
   private func findButton(_ icon: BayIcon, id: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {

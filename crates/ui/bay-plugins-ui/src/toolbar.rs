@@ -46,6 +46,15 @@ pub fn press(window_id: &str, plugin: &str, button: &str, cx: &mut App) {
     }
 }
 
+pub(crate) fn title(button: &ToolbarButton, state: Option<&Value>) -> String {
+    state
+        .and_then(|s| s.get("title"))
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&button.title)
+        .to_owned()
+}
+
 /// The buttons for the window's toolbar (PluginButton).
 pub fn render(window_id: &str, theme: &Theme) -> Vec<AnyElement> {
     buttons()
@@ -60,7 +69,7 @@ pub fn render(window_id: &str, theme: &Theme) -> Vec<AnyElement> {
                     .filter(|t| !t.is_empty())
                     .map(str::to_owned)
             };
-            let title = text("title").unwrap_or_else(|| button.title.clone());
+            let title = title(&button, state.as_ref());
             let window = window_id.to_owned();
             bay_widgets::controls::toolbar_button(
                 SharedString::from(format!("plugin:{plugin}/{}", button.id)),

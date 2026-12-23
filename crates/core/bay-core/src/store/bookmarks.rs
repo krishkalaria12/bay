@@ -108,7 +108,7 @@ pub struct BookmarkListing {
 }
 
 /// Every link node under a folder, in the order a walk from it meets them.
-fn link_nodes<'a>(bookmarks: &'a Bookmarks, folder_id: &str) -> Vec<&'a BookmarkNode> {
+pub(super) fn link_nodes<'a>(bookmarks: &'a Bookmarks, folder_id: &str) -> Vec<&'a BookmarkNode> {
     fn walk<'a>(
         bookmarks: &'a Bookmarks,
         id: &str,

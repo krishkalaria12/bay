@@ -92,6 +92,10 @@ struct SpaceEditPanel: View {
             browser.moveSpace(space.id, by: 1)
           }
         }
+        if browser.activeTab?.private == false { SpaceTransfer(spaceID: space.id) }
+        if let toast = browser.toast, toast.editor == .spaceEdit {
+          ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
+        }
         RowGroup {
           ActionRow(
             strings.t("space.edit.delete", ["name": shownName]), testID: "space-edit-delete", icon: .delete,

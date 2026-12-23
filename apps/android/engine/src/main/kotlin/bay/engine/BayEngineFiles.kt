@@ -31,28 +31,32 @@ internal object BayEngineTabStates {
   private fun file(context: Context, key: String): File? =
     if (isSafeKey(key)) File(directory(context), "$key.state") else null
 
-  fun save(context: Context, key: String, bytes: ByteArray) {
+  fun save(context: Context, key: String, profile: String, bytes: ByteArray) {
     val target = file(context, key) ?: return
     try {
       val directory = directory(context)
       if (!directory.isDirectory && !directory.mkdirs()) return
       // Written beside the old file and renamed over it, so a crash mid-write never leaves half a state.
       val draft = File(directory, "$key.state.tmp")
-      draft.writeBytes(bytes)
+      draft.outputStream().buffered().use { TabSessionState.write(it, profile, bytes) }
       if (!draft.renameTo(target)) draft.delete()
     } catch (error: Exception) {
       Log.w("BayEngine", "Couldn't save tab state for $key", error)
     }
   }
 
-  fun load(context: Context, key: String): ByteArray? {
+  fun load(context: Context, key: String, profile: String): ByteArray? {
     val source = file(context, key) ?: return null
     if (!source.isFile) return null
     return try {
-      source.readBytes()
+      source.inputStream().buffered().use { TabSessionState.read(it, profile) }
     } catch (error: Exception) {
       null
     }
+  }
+
+  fun discard(context: Context, key: String) {
+    file(context, key)?.delete()
   }
 
   /** Deletes states whose tab ids aren't in `keep`. Recent files stay: their tab may not have been told yet. */

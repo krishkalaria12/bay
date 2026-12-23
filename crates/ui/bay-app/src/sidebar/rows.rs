@@ -18,6 +18,7 @@ const SLEEPING_OPACITY: f32 = 0.45;
 
 /// What every row needs, read once per frame.
 pub struct RowContext {
+    hints: std::collections::BTreeMap<String, String>,
     view: WeakEntity<BrowserWindow>,
     shell: Entity<Shell>,
     pub(super) window_id: String,
@@ -94,6 +95,7 @@ impl RowContext {
             std::collections::HashMap::new()
         };
         Self {
+            hints: view.sidebar.hints.tabs.clone(),
             view: cx.entity().downgrade(),
             shell: view.shell.clone(),
             window_id: view.id.clone(),
@@ -302,6 +304,9 @@ impl RowContext {
 
     /// The tab's icon at the rows' icon size.
     fn favicon(&self, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
+        if let Some(key) = self.hints.get(tab_id) {
+            return super::hints::badge(key, &self.theme);
+        }
         tab_favicon(
             &self.shell,
             &self.theme,
@@ -425,8 +430,9 @@ impl RowContext {
                 let hovered = self.hovered_tile.as_deref() == Some(id.as_str());
                 let pressed = self.pressed_tile.as_deref() == Some(id.as_str());
                 let badge = self.badges.value(id, crate::motion::now()) as f32;
-                let selected_tile = selected.then(|| {
+                let selected_tile = (selected && !self.hints.contains_key(id)).then(|| {
                     let tab = self.shell.read(cx).store.tabs.get(id).cloned()?;
+                    if super::tab_icon::pull_request(&tab).is_some() { return None; }
                     let emoji = tab.custom_icon.as_deref().filter(|icon| !icon.starts_with("symbol:"));
                     let image = tab.custom_icon.is_none().then(|| page_icon(&self.shell, &tab.space_id, &tab.url, tab.favicon.as_deref(), theme.dark, cx)).flatten();
                     super::tiles::selected(emoji, image, tile_width as f32, self.metrics.tile as f32, theme, glass)
@@ -436,7 +442,7 @@ impl RowContext {
                     crate::media::badged(icon, &self.shell.read(cx).media.state, id, 16., true, theme.dark);
                 let line = self.line_before.as_deref() == Some(format!("t:{id}").as_str());
                 let tokens = sidebar_tokens(theme.dark);
-                let (back_shell, back_tab) = (self.shell.clone(), id.clone());
+                let (back_window, back_tab) = (self.window_id.clone(), id.clone());
                 // PinnedGrid.tsx PinnedTile: the shown tile is a raised card (a dark rim round a light fill with a
                 // brighter top edge); the others rest on a faint fill and hairline.
                 let tile = div()
@@ -553,9 +559,7 @@ impl RowContext {
                                 )
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
-                                    update_store(&back_shell, cx, |b| {
-                                        b.return_to_pinned_url(&back_tab)
-                                    });
+                                    crate::prompts::pin_home(&back_tab, &back_window, cx);
                                 }),
                         )
                     })
@@ -853,6 +857,7 @@ impl RowContext {
             true,
             theme.dark,
         );
+        let icon = pin_icon(icon, &self.shell, &self.window_id, tab_id, "row", theme, cx);
         let (close_symbol, close_label) = match (is_row, is_unloaded) {
             (false, _) => (
                 "xmark",
@@ -887,12 +892,36 @@ impl RowContext {
                     .color(color(&theme.text_secondary)),
             )
         });
+        let percent = self.shell.read(cx).reading_percent(tab_id, false);
+        let accessible = if percent > 0 {
+            format!("{title}, {percent}% read")
+        } else {
+            title.clone()
+        };
         let frame = self
             .row_frame(&r.key, selected)
             .role(Role::Tab)
             .aria_selected(selected)
-            .aria_label(SharedString::from(title.clone()))
+            .aria_label(SharedString::from(accessible))
             .children(self.driven_ring(tab_id, 10., cx))
+            .when(percent > 0 && !renaming, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left(px(32.))
+                        .right(px(24.))
+                        .bottom(px(2.))
+                        .pointer_events_none()
+                        .child(
+                            div()
+                                .w(gpui::relative(percent as f32 / 100.))
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(color(&theme.accent))
+                                .opacity(0.7),
+                        ),
+                )
+            })
             .when(multi, |row| {
                 row.bg(tokens.multi_selected)
                     .border(px(0.5))
@@ -993,6 +1022,15 @@ impl RowContext {
                 .role(Role::Tab)
                 .aria_label(name.clone())
                 .aria_selected(pane_active)
+                .relative()
+                .map(|row| {
+                    super::hover::watch(
+                        row,
+                        self.view.clone(),
+                        super::hover::HoverTarget::Tab(tab.clone()),
+                        r.y as f32,
+                    )
+                })
                 .keyboard_control(theme.dark)
                 .flex_1()
                 .min_w_0()
@@ -1631,6 +1669,17 @@ pub fn click_tab(
         }) {
             crate::diagnostics::hit("shared_favorites_opened");
         }
+        if b.windows.get(&w).is_some_and(|win| !win.incognito)
+            && b.tabs
+                .get(&t)
+                .and_then(super::tab_icon::pull_request)
+                .is_some()
+        {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"pr_status_selected"}),
+            );
+        }
         b.activate(&t, Some(&w));
         shell.changed(cx);
     });
@@ -1706,17 +1755,22 @@ pub(crate) fn tab_favicon(
     custom: bool,
     cx: &mut App,
 ) -> AnyElement {
-    let (space, url, favicon, custom) = match shell.read(cx).store.tabs.get(tab_id) {
+    let (space, url, favicon, custom, status) = match shell.read(cx).store.tabs.get(tab_id) {
         Some(t) => (
             t.space_id.clone(),
             t.url.clone(),
             t.favicon.clone(),
             custom.then(|| t.custom_icon.clone()).flatten(),
+            super::tab_icon::pull_request(t),
         ),
         None => return div().size(px(size)).into_any_element(),
     };
-    let image = page_icon(shell, &space, &url, favicon.as_deref(), theme.dark, cx);
-    let el = icon_for(custom.as_deref(), image, &url, size, theme);
+    let el = if let Some(status) = status {
+        super::tab_icon::pull_request_icon(status, size, theme.dark)
+    } else {
+        let image = page_icon(shell, &space, &url, favicon.as_deref(), theme.dark, cx);
+        icon_for(custom.as_deref(), image, &url, size, theme)
+    };
     let shell = shell.read(cx);
     let dim = shell.lifecycle.discarded.contains(tab_id);
     let mark = crate::page_engines::view::mark(shell, theme, tab_id, size);
@@ -1800,4 +1854,50 @@ pub(super) fn ghost_icon(
         ),
         None => div().size(px(size)).into_any_element(),
     }
+}
+
+/// Hovering a saved page reveals a separate target. The title still resumes the current page.
+pub(crate) fn pin_icon(
+    icon: AnyElement,
+    shell: &Entity<Shell>,
+    window: &str,
+    tab: &str,
+    group: &'static str,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
+    if !shell
+        .read(cx)
+        .store
+        .tabs
+        .get(tab)
+        .is_some_and(bay_state::store::away_from_pin)
+    {
+        return icon;
+    }
+    let (id, w) = (tab.to_owned(), window.to_owned());
+    div()
+        .relative()
+        .flex_none()
+        .size(px(16.))
+        .child(div().group_hover(group, |d| d.invisible()).child(icon))
+        .child(
+            icon_button(
+                format!("pin-home:{id}"),
+                "arrow.uturn.backward",
+                "Return to pinned page",
+                theme,
+            )
+            .absolute()
+            .top(px(-3.))
+            .left(px(-3.))
+            .invisible()
+            .group_hover(group, |d| d.visible())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                crate::prompts::pin_home(&id, &w, cx);
+            }),
+        )
+        .into_any_element()
 }

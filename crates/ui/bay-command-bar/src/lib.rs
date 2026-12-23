@@ -11,7 +11,7 @@ use bay_core::input::site_search::{SearchScope, find_scope_with_host, scoped_sea
 use bay_core::input::suggest::{SuggestEngine, SuggestOptions, Suggestion};
 use bay_core::input::url::resolve_input;
 use bay_platform::net;
-use bay_runtime::bar_actions::{BarAction, bar_actions, shown_actions};
+use bay_runtime::bar_actions::{BarAction, addons, bar_actions, shown_actions};
 use bay_runtime::command_bar::{
     ACTION, CommandBarSource, Disposition, ROW_LIMIT, SearchGroup, SuggestionRequests, action_row,
     fill_text, forgettable, page_address, row_markdown_link, row_url, same_destination,
@@ -51,6 +51,22 @@ pub enum RowKind {
 /// App commands, plugin contributions and profile-specific browser state.
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
+    fn sync_revision(&self) -> u64;
+    fn synced_tabs(
+        &self,
+        window: &str,
+        query: &str,
+        cx: &App,
+    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch>;
+    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App);
+    fn discovered_scope(
+        &self,
+        window: &str,
+        text: &str,
+        prefix: bool,
+        cx: &App,
+    ) -> Option<SearchScope>;
+    fn site_search_used(&self, window: &str, cx: &App);
     fn completion_opened(&self);
     fn completion_rejected(&self);
     fn row_chosen(&self, kind: RowKind, rank: usize);
@@ -65,11 +81,13 @@ pub trait CommandBarHost: AppHost {
         request: (String, u64, String),
         cx: &mut App,
     ) -> gpui::Task<Vec<Suggestion>>;
-    fn plugin_actions(&self, has_page: bool) -> Vec<BarAction>;
+    fn addon_revision(&self, window: &str, cx: &App) -> addons::Revision;
+    fn addon_actions(&self, window: &str, cx: &App) -> Vec<BarAction>;
     fn run_action(&self, window: &str, id: &str, cx: &mut App);
 }
 
 mod network;
+mod synced;
 mod view;
 
 use bay_core::input::url::host_of;
@@ -163,8 +181,12 @@ pub struct CommandBar {
     /// The completion is off after a deletion, until the next character typed.
     suppress_completion: bool,
     items: Vec<Suggestion>,
+    sync_revision: u64,
+    synced_tabs: Vec<bay_core::sync::tab_search::SyncedTabMatch>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
+    /// Reuse the page's contributions while typing.
+    addons: Option<addons::Revision>,
     available_actions: Vec<BarAction>,
     completion: String,
     /// The selected row; None while the field holds the page's own address unedited.
@@ -234,7 +256,10 @@ impl CommandBar {
             edited: false,
             suppress_completion: false,
             items: Vec::new(),
+            sync_revision: 0,
+            synced_tabs: Vec::new(),
             actions: Vec::new(),
+            addons: None,
             available_actions: Vec::new(),
             completion: String::new(),
             selected: None,
@@ -278,6 +303,7 @@ impl CommandBar {
                 bay_widgets::clock::now(),
             );
             self.session = None;
+            self.addons = None;
             self.sync_requests(cx);
             if closing {
                 cx.notify();
@@ -303,11 +329,18 @@ impl CommandBar {
                     self.restore_typed(cx);
                 }
             }
-            if requests_changed || removed {
+            if requests_changed
+                || removed
+                || (self.sync_revision != self.host.sync_revision()
+                    && (self.search_tabs || self.edited)
+                    && self.scope.is_none()
+                    && !self.typed.trim().is_empty())
+            {
                 self.refresh(cx);
             }
             return;
         }
+        self.addons = None;
         self.height = BarHeight::default();
         self.session.clone_from(&panel.session_id);
         self.new_tab = panel.mode.as_deref() == Some("newTab");
@@ -492,10 +525,13 @@ impl CommandBar {
         let selected = (self.keyboard_selection || late)
             .then(|| self.current_row())
             .flatten();
+        self.synced_tabs.clear();
+        self.sync_revision = self.host.sync_revision();
         let query = self.typed.trim().to_owned();
         if self.search_tabs {
             self.items = self.tab_rows(&query, cx);
             self.one_section();
+            self.add_synced_tabs(&query, cx);
             self.completion.clear();
             self.selected = Some(0);
             cx.notify();
@@ -562,19 +598,31 @@ impl CommandBar {
                     .active_tab_id(&self.window_id, None)
                     .and_then(|id| b.tabs.get(&id))
                     .map_or("", |tab| tab.url.as_str());
-                let mut actions = bar_actions(
+                self.available_actions = bar_actions(
                     b,
                     &self.window_id,
                     bay_library::boosts::available(url),
                     |id| self.host.runs(id),
                 );
-                actions.extend(self.host.plugin_actions(!url.is_empty()));
-                self.available_actions = actions;
+                self.addons = None;
                 let source = std::rc::Rc::new(suggestion_source(b, &self.window_id));
                 self.source = Some((current_revision, source.clone()));
                 source
             }
         };
+        let revision = query
+            .chars()
+            .nth(1)
+            .map(|_| self.host.addon_revision(&self.window_id, cx));
+        if self.addons != revision {
+            self.available_actions
+                .retain(|row| !addons::is_addon(&row.id));
+            if revision.is_some() {
+                self.available_actions
+                    .extend(self.host.addon_actions(&self.window_id, cx));
+            }
+            self.addons = revision;
+        }
         let actions = &self.available_actions;
         let (lead, after) = shown_actions(&query, actions);
         let exact_command = lead.is_some()
@@ -611,11 +659,24 @@ impl CommandBar {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         };
-        let result = source.suggest(&self.typed, &options);
+        let mut result = source.suggest(&self.typed, &options);
+        if let Some(scope) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, true, cx)
+        {
+            // Keep the normal Return target. Choosing the row or pressing Tab enters the chip.
+            result
+                .items
+                .insert(result.items.len().min(1), Suggestion::Scope { scope });
+        }
         let mut rows = source.with_commands(result, lead.as_ref(), &after);
         if late {
             if let Some(first) = self.items.first() {
-                source.preserve_rows(&mut rows.items, first, selected.as_ref());
+                // Synced results are appended separately, including the selected one.
+                let local = selected
+                    .as_ref()
+                    .filter(|row| !matches!(row, Suggestion::Result { .. }));
+                source.preserve_rows(&mut rows.items, first, local);
             }
             self.note_arrival(&rows.items);
         } else {
@@ -627,6 +688,7 @@ impl CommandBar {
         }
         self.items = rows.items;
         self.one_section();
+        self.add_synced_tabs(&query, cx);
         self.actions = lead.into_iter().chain(after).collect();
         self.restore_selection(selected, late, cx);
         cx.notify();
@@ -940,6 +1002,12 @@ impl CommandBar {
 
     fn tab_scope(&self, cx: &App) -> Option<SearchScope> {
         let b = self.host.store(cx);
+        if let Some(site) = self
+            .host
+            .discovered_scope(&self.window_id, &self.typed, false, cx)
+        {
+            return Some(site);
+        }
         find_scope_with_host(&self.typed, &b.settings.search_engines(), |host| {
             self.source
                 .as_ref()
@@ -1058,12 +1126,24 @@ impl CommandBar {
     /// Runs a command in the bar's window, the bar closed (runBarAction).
     fn run_action(&mut self, id: &str, cx: &mut Context<Self>) {
         let (w, id) = (self.window_id.clone(), id.to_owned());
+        let origin = self.addons.as_ref().and_then(|revision| {
+            self.available_actions
+                .iter()
+                .any(|row| row.id == id)
+                .then(|| revision.clone())
+        });
         self.host.edit(cx, |b| {
             b.close_panel(&w);
             b.set_focused_window(&w);
         });
         let host = self.host.clone();
-        cx.defer(move |cx| host.run_action(&w, &id, cx));
+        cx.defer(move |cx| {
+            if !addons::is_addon(&id)
+                || origin.is_some_and(|revision| revision.allows(&id, &host.addon_revision(&w, cx)))
+            {
+                host.run_action(&w, &id, cx);
+            }
+        });
     }
 
     // MARK: Opening
@@ -1116,7 +1196,7 @@ impl CommandBar {
         row: Option<Suggestion>,
         disposition: Disposition,
         background: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine(cx);
@@ -1147,6 +1227,18 @@ impl CommandBar {
                 cx,
             );
         };
+        if let Some(tab) = self.synced_row(&row) {
+            let first = &tab.sources[0];
+            if disposition == Disposition::Current && (tab.sources.len() > 1 || first.percent > 0) {
+                return self.synced_menu(row, window, cx);
+            }
+            let verb = if background { "behind" } else { "device" };
+            let action = format!("{verb}:{}", first.device_id);
+            if !self.open_synced(&row, &action, disposition, cx) {
+                self.refresh(cx);
+            }
+            return;
+        }
         self.record_choice(&row, cx);
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
             return self.run_action(&id, cx);
@@ -1217,6 +1309,13 @@ impl CommandBar {
     ) {
         if url.is_empty() {
             return;
+        }
+        if !self.typed.trim().is_empty()
+            && let Some(scope) = self.scope.as_ref()
+            && scope.engine_id.as_deref() == Some("opensearch")
+            && url == scoped_search_url(scope.clone(), self.typed.clone(), String::new())
+        {
+            self.host.site_search_used(&self.window_id, cx);
         }
         let (w, url, new_tab) = (self.window_id.clone(), url.to_owned(), self.new_tab);
         self.host.edit(cx, |b| {
@@ -1459,16 +1558,27 @@ impl CommandBar {
                         .rounded(px(3.))
                         .into_any_element()
                 } else {
-                    Icon::new("doc.text.magnifyingglass")
-                        .size(15.)
-                        .color(secondary)
-                        .into_any_element()
+                    Icon::new(if self.synced_row(s).is_some() {
+                        "desktopcomputer"
+                    } else {
+                        "doc.text.magnifyingglass"
+                    })
+                    .size(15.)
+                    .color(secondary)
+                    .into_any_element()
                 }
             }
             Suggestion::Emoji { value, .. } => div()
                 .text_size(px(17.))
                 .child(SharedString::from(value.clone()))
                 .into_any_element(),
+            Suggestion::Scope { scope } => {
+                detail = scope.host.clone();
+                Icon::new("magnifyingglass.circle")
+                    .size(15.)
+                    .color(secondary)
+                    .into_any_element()
+            }
             _ => Icon::new("magnifyingglass")
                 .size(15.)
                 .color(secondary)
@@ -1568,6 +1678,15 @@ impl CommandBar {
                         cx.notify();
                     }
                 });
+            })
+            .when(self.synced_row(s).is_some(), |d| {
+                let row = row.clone();
+                d.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |bar, _, window, cx| {
+                        bar.synced_menu(row.clone(), window, cx);
+                    }),
+                )
             })
             .on_click(move |event, window, cx| {
                 let modifiers = event.modifiers();
@@ -1745,6 +1864,16 @@ impl Focusable for CommandBar {
 
 impl Render for CommandBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Extension and plugin changes refresh windows independently of the browser store.
+        if let Some(revision) = &self.addons
+            && self.edited
+            && self.scope.is_none()
+            && !self.search_tabs
+            && self.typed.trim().chars().nth(1).is_some()
+            && *revision != self.host.addon_revision(&self.window_id, cx)
+        {
+            self.refresh(cx);
+        }
         let mut theme = bay_pages::page_theme(self.host.store(cx), &self.window_id, window);
         if !cfg!(target_os = "macos") || !theme.glass {
             view::opaque_theme(&mut theme);

@@ -1,5 +1,4 @@
-//! The selection popover (components/site/SelectionPopover.tsx, selection.ts): Search and Share Quote over the
-//! page's selected text, the page's own Search for it (its menu) and Copy Link to Highlight.
+//! Selection actions, including direct navigation and Peek for validated web addresses.
 
 use bay_runtime::capture::fragment::SelectionContext;
 use bay_runtime::capture::quote::SELECTION_CONTEXT;
@@ -23,7 +22,7 @@ use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
 /// The buttons' shaped text and fixed insets, matching `button` below.
-fn bar_width(quote: bool, cx: &App) -> f64 {
+fn bar_width(titles: &[&str], cx: &App) -> f64 {
     let mut font = gpui::font(bay_widgets::tokens::ui_font());
     font.weight = FontWeight::MEDIUM;
     let width = |text: &str| {
@@ -44,7 +43,7 @@ fn bar_width(quote: bool, cx: &App) -> f64 {
             + 16.
             + 5.
     };
-    6. + width("Search") + if quote { width("Share Quote") } else { 0. }
+    6. + titles.iter().map(|title| width(title)).sum::<f64>()
 }
 
 /// Searches the default engine for the words, in a new tab where the keys say (searchSelection); empty `text` takes
@@ -142,7 +141,7 @@ fn button(
     id: &'static str,
     theme: &Theme,
     icon: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     label: String,
 ) -> gpui::Stateful<gpui::Div> {
     let (fill, press) = (row_fill(theme, false), row_fill(theme, true));
@@ -179,7 +178,7 @@ fn button(
                 .font_family(bay_widgets::tokens::ui_font())
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(&theme.text_primary))
-                .child(title),
+                .child(title.into()),
         )
 }
 
@@ -195,10 +194,122 @@ pub fn bar(
 ) -> Option<AnyElement> {
     let selection = site.shown_selection()?.clone();
     let b = &view.shell.read(cx).store;
-    let quote = crate::platform::capabilities::CURRENT.capture_rendering
-        && quote_available(&b.tabs.get(tab_id)?.url);
+    let tab = b.tabs.get(tab_id)?;
+    let address = bay_core::input::url::selected_address(&selection.text);
+    let quote = address.is_none()
+        && crate::platform::capabilities::CURRENT.capture_rendering
+        && quote_available(&tab.url);
+    let mut open = address
+        .as_ref()
+        .map(|a| format!("Open {}", a.host))
+        .unwrap_or_default();
+    let width = |title: &str, compact: bool| {
+        let label = |text: &'static str| if compact { "" } else { text };
+        let mut titles = vec![label("Search"), label("Copy")];
+        if address.is_some() {
+            titles.extend([title, label("Preview")]);
+        } else if quote {
+            titles.push(label("Share Quote"));
+        }
+        bar_width(&titles, cx)
+    };
+    let compact = width(&open, false) + 16. > area.0;
+    if let Some(address) = &address
+        && compact
+        && width(&open, true) + 16. > area.0
+    {
+        // A validated web host is ASCII. Keep the domain end visible in narrow split panes.
+        let available = ((area.0 - 182.) / 8.).max(4.) as usize;
+        let host = &address.host;
+        open = if host.len() > available {
+            format!("…{}", &host[host.len() - available..])
+        } else {
+            host.clone()
+        };
+    }
+    let label = |text: &'static str| if compact { "" } else { text };
     let engine = b.settings.search_engine().name;
-    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(quote, cx), area)?;
+    let (x, y, above) = bar_origin(selection.rect, zoom, width(&open, compact), area)?;
+    let normal = b
+        .windows
+        .get(&tab.window_id)
+        .is_some_and(|window| !window.incognito);
+    let navigation = address
+        .into_iter()
+        .flat_map(|address| {
+            [false, true].map(|preview| {
+                let shell = view.shell.clone();
+                let id = tab_id.to_owned();
+                let url = address.url.clone();
+                let (key, icon, title) = if preview {
+                    ("selection-preview", "eye", label("Preview").to_owned())
+                } else {
+                    ("selection-open", "arrow.up.right", open.clone())
+                };
+                button(
+                    key,
+                    theme,
+                    icon,
+                    title,
+                    format!(
+                        "{} {}",
+                        if preview { "Preview" } else { "Open" },
+                        address.host
+                    ),
+                )
+                .tooltip(bay_widgets::tooltip(url.clone()))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    if !shell.read(cx).store.tabs.contains_key(&id) {
+                        return;
+                    }
+                    state(cx).tabs.clear_selection(&id);
+                    if normal {
+                        let action = if preview {
+                            "selection_preview"
+                        } else {
+                            "selection_open"
+                        };
+                        crate::telemetry::record(
+                            "browser_action",
+                            serde_json::json!({"action": action}),
+                        );
+                    }
+                    update_store(&shell, cx, |b| {
+                        if preview {
+                            b.open_peek(&id, &url, None, None);
+                        } else {
+                            bay_runtime::pages::open_from_page(
+                                b,
+                                &id,
+                                OpenRequest {
+                                    url: url.clone(),
+                                    disposition: "foreground".into(),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    });
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let copy_id = tab_id.to_owned();
+    let copied = selection.text.clone();
+    let copy_button = button(
+        "selection-copy",
+        theme,
+        "doc.on.doc",
+        label("Copy"),
+        "Copy selected text".into(),
+    )
+    .tooltip(bay_widgets::tooltip("Copy selected text"))
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        copy_text(&copied, cx);
+        state(cx).tabs.clear_selection(&copy_id);
+        cx.refresh_windows();
+    });
     let (s1, s2) = (view.shell.clone(), view.shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
     let (text, quoting) = (selection.text.clone(), site.quoting);
@@ -206,7 +317,7 @@ pub fn bar(
         "selection-search",
         theme,
         "magnifyingglass",
-        "Search",
+        label("Search"),
         format!("Search {engine}"),
     )
     .tooltip(bay_widgets::tooltip(search_tooltip(
@@ -230,7 +341,7 @@ pub fn bar(
                 "selection-quote",
                 theme,
                 "quote.bubble",
-                "Share Quote",
+                label("Share Quote"),
                 "Share Quote".to_owned(),
             )
             .px(px(8.))
@@ -291,7 +402,9 @@ pub fn bar(
                                 super::popover::fill(theme)
                             })),
                     )
+                    .children(navigation)
                     .child(search_button)
+                    .child(copy_button)
                     .children(quote_button),
             )
             .with_animation(

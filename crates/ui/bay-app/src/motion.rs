@@ -29,12 +29,16 @@ pub struct WindowMotion {
     swipe_timeout: Option<gpui::Task<()>>,
     /// The space the pager last followed: a switch made elsewhere slides there, a reorder doesn't.
     space: Option<String>,
+    /// Only the last consumed start, so restoring history and progress ticks stay quiet.
+    seen: Option<String>,
     flight: Option<Flight>,
 }
 
 /// A download on its way to the Library button: its file, when it set off, and whether it only lands (reduced motion).
 struct Flight {
+    id: String,
     path: String,
+    status: String,
     at: f64,
     still: bool,
 }
@@ -51,6 +55,7 @@ impl Default for WindowMotion {
             paused_from: None,
             swipe_timeout: None,
             space: None,
+            seen: None,
             flight: None,
         }
     }
@@ -95,12 +100,11 @@ impl crate::window::BrowserWindow {
     pub fn animating(&mut self, cx: &mut gpui::App) -> bool {
         crate::live::motion::reduce_motion(cx.reduce_motion());
         let now = now();
-        if self
-            .motion
-            .flight
-            .as_ref()
-            .is_some_and(|f| now - f.at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS)
-        {
+        self.watch_downloads(cx);
+        if self.motion.flight.as_ref().is_some_and(|flight| {
+            (cx.reduce_motion() && !flight.still)
+                || now - flight.at > bay_runtime::motion::DOWNLOAD_FLIGHT_SECONDS
+        }) {
             self.motion.flight = None;
         }
         if self.sidebar.clear.as_ref().is_some_and(|c| !c.moving(now)) {
@@ -330,20 +334,91 @@ impl crate::window::BrowserWindow {
 }
 
 impl crate::window::BrowserWindow {
-    /// A download that has just started in the focused window flies to the Library button (Arc's catch); a second
-    /// within the flight starts it again. Not while the Library itself fills the sidebar: the button isn't there.
-    pub fn start_download_flight(&mut self, path: String, cx: &mut gpui::Context<Self>) {
-        // With reduced motion the icon doesn't fly: only the landing plays.
-        let still = cx.reduce_motion();
-        let skipped = if still {
-            bay_runtime::motion::DOWNLOAD_ARRIVAL_SECONDS
-        } else {
-            0.
+    /// A new live transfer in the focused window flies to the Library button. If the button is hidden or the
+    /// user prefers reduced motion, a toast offers to reveal the transfer.
+    fn watch_downloads(&mut self, cx: &mut gpui::App) {
+        let shell = self.shell.read(cx);
+        let b = &shell.store;
+        let Some(window) = b.windows.get(&self.id) else {
+            return;
         };
-        let at = now() - skipped;
-        self.motion.flight = Some(Flight { path, at, still });
-        crate::diagnostics::hit("download_flights");
-        cx.notify();
+        let visible = |d: &bay_state::model::Download| {
+            (d.state == "downloading" || bay_runtime::downloads::is_finished(d))
+                && bay_state::store::download_visible_in(d, Some(window))
+        };
+        if let Some(flight) = &self.motion.flight
+            && !b.downloads.iter().any(|d| d.id == flight.id && visible(d))
+        {
+            self.motion.flight = None;
+        }
+        let Some(id) = b
+            .window_ui
+            .get(&self.id)
+            .and_then(|ui| ui.download_cue.as_ref())
+        else {
+            return;
+        };
+        if self.motion.seen.as_ref() == Some(id) {
+            return;
+        }
+        self.motion.seen = Some(id.clone());
+        let Some(d) = b.downloads.iter().find(|d| d.id == *id && visible(d)) else {
+            return;
+        };
+        if b.ui.focused_window_id.as_deref() != Some(self.id.as_str()) {
+            return;
+        }
+        let hidden = !window.sidebar_open
+            || window.is_small()
+            || crate::library::sidebar_section(&self.id, cx).is_some()
+            || b.active_tab_id(&self.id, None)
+                .is_some_and(|id| shell.pages_fullscreen(&id));
+        let status = if bay_runtime::downloads::is_finished(d) {
+            "Download complete"
+        } else {
+            "Download started"
+        };
+        if !window.incognito {
+            crate::telemetry::record(
+                "browser_action",
+                serde_json::json!({"action":"download_cue"}),
+            );
+        }
+        let still = cx.reduce_motion();
+        self.motion.flight = (!hidden).then(|| {
+            if !window.incognito {
+                crate::diagnostics::hit("download_flights");
+            }
+            // With reduced motion, just light the button and announce the transfer in the toast.
+            let skipped = if still {
+                bay_runtime::motion::DOWNLOAD_ARRIVAL_SECONDS
+            } else {
+                0.
+            };
+            Flight {
+                id: d.id.clone(),
+                path: if d.path.is_empty() {
+                    d.filename.clone()
+                } else {
+                    d.path.clone()
+                },
+                status: status.to_owned(),
+                at: now() - skipped,
+                still,
+            }
+        });
+        if hidden || still {
+            let id = d.id.clone();
+            let shell = self.shell.clone();
+            let window_id = self.id.clone();
+            let toast = crate::toast::Toast::new("arrow.down.circle", status).action(
+                "Downloads",
+                move |cx| {
+                    crate::app::update_store(&shell, cx, |b| b.reveal_download(&window_id, &id));
+                },
+            );
+            crate::toast::show(cx, &self.id, toast);
+        }
     }
 
     /// How big the Library button's glyph is as it catches the download (1 when it isn't).
@@ -361,8 +436,8 @@ impl crate::window::BrowserWindow {
     }
 
     /// The download on its way: the file's icon pops up over the page and swoops into the sidebar's Library button
-    /// (the strip's downloads button with top tabs, the window's corner with the sidebar hidden), which then glows and
-    /// throws sparks. `sidebar` is its width shown, 0 hidden.
+    /// (the strip's downloads button with top tabs), which then glows and throws sparks. `sidebar` is its width
+    /// shown, 0 hidden.
     pub fn download_flight(
         &self,
         size: gpui::Size<gpui::Pixels>,
@@ -372,7 +447,10 @@ impl crate::window::BrowserWindow {
         theme: &bay_theme::Theme,
     ) -> Option<gpui::AnyElement> {
         use bay_runtime::motion::{DOWNLOAD_ARRIVAL_SECONDS, download_flight, download_landing};
-        use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use gpui::{
+            InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+            div, px,
+        };
         const ICON: f64 = 44.;
         const GLYPH: f64 = 16.;
         const FOOTER_BUTTON: f64 = 28.;
@@ -384,20 +462,15 @@ impl crate::window::BrowserWindow {
         );
         let sidebar = f64::from(sidebar);
         let sidebar_left = if right { w - sidebar } else { 0. };
-        let (target, catches) = if top_strip {
-            ((w - 25., 21.), true)
+        let target = if top_strip {
+            (w - 25., 21.)
         } else if sidebar > 0. {
             (
-                (
-                    sidebar_left
-                        + f64::from(crate::window::layout::SIDEBAR_INSET)
-                        + FOOTER_BUTTON / 2.,
-                    h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
-                ),
-                true,
+                sidebar_left + f64::from(crate::window::layout::SIDEBAR_INSET) + FOOTER_BUTTON / 2.,
+                h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
             )
         } else {
-            ((24., 24.), false)
+            return None;
         };
         let start = (
             if right { 0. } else { sidebar } + (w - sidebar) / 2.,
@@ -408,6 +481,12 @@ impl crate::window::BrowserWindow {
             let side = (ICON * f.scale) as f32;
             div()
                 .absolute()
+                .id(gpui::SharedString::from(format!(
+                    "download-flight-{}",
+                    flight.id
+                )))
+                .role(gpui::Role::Status)
+                .aria_label(gpui::SharedString::from(flight.status.clone()))
                 .left(px(f.x as f32 - side / 2.))
                 .top(px(f.y as f32 - side / 2.))
                 .size(px(side))
@@ -419,9 +498,7 @@ impl crate::window::BrowserWindow {
                 ))
                 .into_any_element()
         });
-        let burst = catches
-            .then(|| download_landing(elapsed - DOWNLOAD_ARRIVAL_SECONDS))
-            .flatten()
+        let burst = download_landing(elapsed - DOWNLOAD_ARRIVAL_SECONDS)
             .map(|l| landing_burst(l, target, flight.still, theme));
         if icon.is_none() && burst.is_none() {
             return None;

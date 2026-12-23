@@ -92,3 +92,40 @@ pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
         )
         .into_any_element()
 }
+
+/// Never fetch a page or start a live folder refresh to decorate a tab.
+pub(super) fn pull_request(
+    tab: &bay_state::model::Tab,
+) -> Option<bay_runtime::pull_request::Status> {
+    if tab.custom_icon.is_some() || !tab.url.contains("/pull/") {
+        return None;
+    }
+    crate::live::read(|live| {
+        bay_runtime::pull_request::status(live, &tab.space_id, &tab.url, crate::live::now())
+    })
+}
+
+pub(super) fn pull_request_icon(
+    status: bay_runtime::pull_request::Status,
+    size: f32,
+    dark: bool,
+) -> AnyElement {
+    use bay_runtime::pull_request::Status;
+    let colors = crate::live::block::live_colors(dark);
+    let (symbol, tint, label) = match status {
+        Status::Draft => ("circle.dotted", colors.draft, "Draft pull request"),
+        Status::Open => ("arrow.triangle.pull", colors.success, "Open pull request"),
+        Status::Merged => (
+            "checkmark.circle.fill",
+            colors.merged,
+            "Merged pull request",
+        ),
+        Status::Closed => ("xmark.circle.fill", colors.failure, "Closed pull request"),
+    };
+    div()
+        .id("pull-request-status")
+        .role(gpui::Role::Image)
+        .aria_label(label)
+        .child(Icon::new(symbol).size(size).weight(600).color(tint))
+        .into_any_element()
+}

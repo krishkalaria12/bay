@@ -15,7 +15,7 @@ struct PinPanel: View {
 
   var body: some View {
     let title = tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title
-    let pin = app.pins.first { $0.url == tab.url }
+    let pin = browser.pinForTab(tab)
     PanelSheet(
       title: title, testID: "pin-menu", words: strings.sheetWords(title), onClose: close,
       header: AnyView(TabHeader(tab: tab, title: title))
@@ -38,11 +38,27 @@ struct PinPanel: View {
           browser.archive(tab.id)
         }
       }
+      if browser.overlay == .tabs && pin == nil {
+        RowGroup {
+          ActionRow(strings.t("tabGroup.select"), testID: "tab-select-card", icon: .check) {
+            close()
+            browser.tabSelection = [tab.id]
+          }
+          if browser.group(for: tab.id) != nil {
+            RowDivider()
+            ActionRow(strings.t("tabGroup.remove"), testID: "tab-group-remove", icon: .minus) {
+              close()
+              browser.ungroup([tab.id])
+            }
+          }
+        }
+        .padding(.top, Space.lg)
+      }
+      if !tab.url.isEmpty { lifecycle }
       if app.spaces.count > 1 {
         section(strings.t("pin.spaces")) {
           SpaceChips(spaces: app.spaces, chosen: tab.spaceId) { id in
             guard id != tab.spaceId else { return }
-            close()
             browser.moveTab(tab, to: id)
           }
         }
@@ -65,7 +81,60 @@ struct PinPanel: View {
           }
         }
       }
+      if let toast = browser.toast, toast.editor == .pin {
+        ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
+      }
+      let tabs = browser.switcherTabs
+      if tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+        RowGroup(strings.t("pin.position")) {
+          ActionRow(strings.t("pin.earlier"), testID: "tab-earlier", icon: .back, disabled: index == 0) {
+            guard index > 0 else { return }
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
+          }
+          RowDivider()
+          ActionRow(strings.t("pin.later"), testID: "tab-later", icon: .forward, disabled: index + 1 == tabs.count) {
+            guard index + 1 < tabs.count else { return }
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
+          }
+        }
+        .padding(.top, Space.lg)
+      }
     }
+    .modifier(TabMoveConfirmation(browser: browser, inPanel: true))
+  }
+
+  private var lifecycle: some View {
+    let reason = browser.reason(for: tab)
+    let kept = browser.keptAwake.contains(tab.id)
+    let protected = ["draft", "transfer", "call", "pip", "media", "kept"].contains(reason)
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack {
+        BayText(strings.t("tabLife.\(reason)"), variant: .footnote, weight: .medium, tone: .muted)
+          .accessibilityIdentifier("tab-life-status")
+        Spacer()
+        if protected {
+          BayText(strings.t("tabLife.protected"), variant: .footnote, tone: .muted)
+        }
+      }
+      RowGroup {
+        if reason == "sleeping" {
+          ActionRow(strings.t("tabLife.wake"), testID: "tab-life-wake", icon: .play) { browser.wake(tab) }
+          RowDivider()
+        } else if reason == "warm" {
+          ActionRow(strings.t("tabLife.sleep"), testID: "tab-life-sleep", icon: .dark) { browser.sleep(tab) }
+          RowDivider()
+        }
+        ActionRow(strings.t(kept ? "tabLife.allowSleep" : "tabLife.keep"), testID: "tab-life-keep", icon: .shield) {
+          browser.toggleKeepAwake(tab)
+        }
+      }
+      if kept || protected {
+        BayText(strings.t("tabLife.help"), variant: .footnote, tone: .muted).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .padding(.top, Space.lg)
   }
 
   private func close() {
@@ -171,5 +240,94 @@ private struct PinKindPicker: View {
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier(id)
+  }
+}
+
+extension PinBadge {
+  @MainActor func spoken(_ name: String, _ strings: Strings) -> String {
+    guard let label else { return name }
+    return label.isEmpty
+      ? strings.t("pin.new", ["name": name])
+      : strings.t("pin.count", ["name": name, "count": label])
+  }
+}
+
+struct PinUnread: View {
+  let badge: PinBadge?
+
+  @ViewBuilder var body: some View {
+    if let label = badge?.label {
+      if label.isEmpty {
+        Circle().fill(BayColor.accentFill).frame(width: 10, height: 10)
+          .accessibilityHidden(true)
+      } else {
+        Text(verbatim: label)
+          .font(.caption2.weight(.bold).monospacedDigit())
+          .foregroundColor(BayColor.accentForeground)
+          .padding(.horizontal, 5)
+          .frame(minWidth: 19, minHeight: 19)
+          .background(BayColor.accentFill, in: Capsule())
+          .accessibilityHidden(true)
+      }
+    }
+  }
+}
+
+/// A read-only view of the store. Only choosing a page is allowed to mount a tab.
+struct FolderPreviewSheet<Actions: View>: View {
+  @EnvironmentObject private var app: AppModel
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let folderId: String
+  let title: String
+  let bookmarks: Bool
+  let close: () -> Void
+  let select: (FolderPreviewItem) -> Void
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
+    let items = app.store.folderPreview(spaceId: app.activeSpaceId, folderId: folderId, bookmarks: bookmarks)
+    PanelSheet(
+      title: title, testID: "folder-preview", words: strings.sheetWords(title), onClose: close,
+      accessory: {
+        Menu(content: actions) {
+          BayIconView(.more, size: IconSize.small).frame(width: 36, height: 36).background(BayColor.fill, in: Circle())
+        }
+        .accessibilityLabel(Text(verbatim: strings.t("bar.more")))
+        .accessibilityIdentifier("folder-preview-menu")
+      }
+    ) {
+      if items.isEmpty {
+        BayText(strings.t("folder.empty"), variant: .callout, tone: .muted)
+          .frame(maxWidth: .infinity).padding(.vertical, Space.xl)
+      }
+      ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+        let name = item.title.isEmpty ? siteName(url: item.url) : item.title
+        let path = item.location.isEmpty ? displayUrl(url: item.url) : item.location + " · " + siteName(url: item.url)
+        Button {
+          close()
+          select(item)
+        } label: {
+          HStack(spacing: Space.md) {
+            SiteIcon(url: item.url, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+              BayText(name, variant: .callout, weight: .medium).lineLimit(1)
+              BayText(path, variant: .footnote, tone: .muted).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            if item.tabId == app.activeTabId { BayIconView(.tick, size: IconSize.inline, color: BayColor.accent) }
+          }
+          .frame(minHeight: 56).contentShape(Rectangle())
+        }
+        .buttonStyle(.pressFeedback)
+        .accessibilityLabel(Text(verbatim: "\(name), \(path)"))
+        .accessibilityIdentifier("folder-preview-item-\(index)")
+      }
+    }
+    .onAppear {
+      if browser.activeTab?.private != true {
+        app.telemetry.browserAction(action: .folderPreview, nowMs: AppModel.now())
+      }
+    }
   }
 }

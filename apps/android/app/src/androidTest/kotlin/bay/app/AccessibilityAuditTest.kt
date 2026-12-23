@@ -1,24 +1,45 @@
 package bay.app
 
 import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import bay.engine.BayEngineView
+import bay.engine.EngineEvent
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResultUtils.matchesViews
 import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.hamcrest.Description
 import org.hamcrest.TypeSafeMatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +72,466 @@ class AccessibilityAuditTest {
         val row = tag("suggestion-0").getUnclippedBoundsInRoot()
         val sheet = tag("search-sheet").getUnclippedBoundsInRoot()
         assertEquals(8f, (sheet.bottom - row.bottom).value, 1f)
+    }
+
+    @Test
+    fun liveLinkPreview() {
+        val requests = AtomicInteger()
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val host = "http://127.0.0.1:${server.localPort}"
+            thread(isDaemon = true) {
+                while (!server.isClosed) {
+                    val client = runCatching { server.accept() }.getOrNull() ?: break
+                    thread(isDaemon = true) {
+                        client.use {
+                            val path = it.getInputStream().bufferedReader().readLine()?.split(" ")?.getOrNull(1) ?: return@use
+                            if (path == "/child") requests.incrementAndGet()
+                            val body = """<meta name="viewport" content="width=device-width"><body style="height:5000px;background:#f8c932"><input id="draft"><a href="/child">Preview</a></body>"""
+                            it.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ${body.length}\r\n\r\n" + body).toByteArray())
+                        }
+                    }
+                }
+            }
+            openSearchCard()
+            tag("address-input").performTextReplacement("$host/parent")
+            tag("address-input").performImeAction()
+            await("bar-more")
+            fun active() = rule.runOnIdle { rule.activity.window.decorView.pages().singleOrNull { it.isActive } }
+            fun read(view: BayEngineView, script: String) = runBlocking {
+                withTimeout(5_000) { kotlinx.coroutines.withContext(Dispatchers.Main) { view.evaluate(script) } }
+            }
+            fun loaded(path: String) = active()?.let {
+                runCatching { read(it, "return location.pathname === '/$path' && !!document.querySelector('input')") == "true" }.getOrDefault(false)
+            } == true
+            rule.waitUntil(15_000) { loaded("parent") }
+            // A successful DOM query alone does not prove the compositor returned a visible frame.
+            fun draws(view: BayEngineView) = runBlocking {
+                withTimeout(5_000) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        view.edgeColors()?.first?.let { (r, g, b) -> r > 220 && g > 170 && b < 80 } == true
+                    }
+                }
+            }
+            val owner = checkNotNull(active())
+            rule.waitUntil(10_000) { draws(owner) }
+            read(owner, "window.scrollTo(0,300); return true")
+            fun peek(parent: BayEngineView = owner) {
+                rule.runOnIdle { parent.onEvent?.invoke(EngineEvent.LinkPress("$host/child", "Preview", null, null, false)) }
+                await("link-preview")
+                rule.waitUntil(15_000) { loaded("child") }
+            }
+            peek()
+            val temporary = checkNotNull(active())
+            tag("link-close").performClick()
+            rule.waitUntil(10_000) { active() === owner && !exists("link-preview") }
+            rule.waitUntil(10_000) { draws(owner) }
+            assertEquals("true", read(owner, "return scrollY >= 295"))
+            rule.runOnIdle { assertEquals(null, temporary.onEvent) }
+            peek()
+            val child = checkNotNull(active())
+            assertEquals(2, requests.get())
+            rule.waitUntil(10_000) { draws(child) }
+            val scroll = read(child, "document.querySelector('input').value='kept'; window.scrollTo(0,500); return scrollY")
+            assertEquals(500.0, scroll.toDouble(), 2.0)
+            // Park A and open a second preview on B. Neither child may be recreated or stay active offscreen.
+            tag("link-show-tabs").performClick()
+            await("tab-switcher-settings")
+            rule.runOnIdle { assertEquals(true, child.isSuspended) }
+            tag("bar-search").performClick()
+            await("address-input")
+            tag("address-input").performTextReplacement("$host/second")
+            tag("address-input").performImeAction()
+            rule.waitUntil(15_000) { loaded("second") }
+            val other = checkNotNull(active())
+            rule.waitUntil(10_000) { draws(other) }
+            peek(other)
+            val sibling = checkNotNull(active())
+            for ((action, expected) in listOf("tab-trail-back" to child, "tab-trail-forward" to sibling, "tab-trail-back" to child)) {
+                tag("link-show-tabs").performClick()
+                await("recent-tabs")
+                tag("recent-tabs").performSemanticsAction(SemanticsActions.OnClick)
+                await(action)
+                tag(action).performClick()
+                rule.waitUntil(10_000) { exists("link-preview") && active() === expected }
+                rule.waitUntil(10_000) { draws(expected) }
+                rule.runOnIdle {
+                    assertEquals(false, expected.isSuspended)
+                    assertEquals(true, (if (child === expected) sibling else child).isSuspended)
+                }
+                assertEquals(3, requests.get())
+            }
+            tag("link-open-tab").performScrollTo()
+            assertEquals(scroll.toDouble(), read(child, "return scrollY").toDouble(), 3.0)
+            tag("link-open-tab").performClick()
+            rule.waitUntil(10_000) { !exists("link-preview") && loaded("child") }
+            assertSame(child, active())
+            rule.waitUntil(10_000) { draws(child) }
+            assertEquals(3, requests.get())
+            assertEquals("true", read(child, "return document.querySelector('input').value === 'kept'"))
+            runCatching {
+                rule.waitUntil(3_000) { kotlin.math.abs(read(child, "return scrollY").toDouble() - scroll.toDouble()) < 3.0 }
+            }.onFailure { cause ->
+                val state = read(child, "return { y: scrollY, height: innerHeight, viewport: visualViewport?.height, armed: !!window.__bayPreviewOffset }")
+                throw AssertionError("Preview scroll changed on promotion. Expected $scroll, observed $state", cause)
+            }
+
+            // Reuse the origin so an accidental switch back to the regular profile is observable.
+            read(child, "localStorage.previewStore = 'regular'; return true")
+            tag("bar-search").performClick()
+            await("private-toggle")
+            tag("private-toggle").performClick()
+            await("private-notice")
+            tag("address-input").performTextReplacement("$host/private")
+            tag("address-input").performImeAction()
+            rule.waitUntil(15_000) { loaded("private") }
+            val privateParent = checkNotNull(active())
+            rule.waitUntil(10_000) { draws(privateParent) }
+            assertEquals("true", read(privateParent, "return !localStorage.previewStore"))
+            read(privateParent, "localStorage.previewStore = 'private'; return true")
+            peek(privateParent)
+            val privateChild = checkNotNull(active())
+            assertEquals("true", read(privateChild, "return localStorage.previewStore === 'private'"))
+            tag("link-open-background").performScrollTo().performClick()
+            rule.waitUntil(10_000) { !exists("link-preview") && active() === privateParent }
+            rule.waitUntil(10_000) { draws(privateParent) }
+            rule.runOnIdle {
+                assertEquals(true, privateChild.isPrivate)
+                assertEquals(null, privateChild.stateKey)
+            }
+            assertEquals(4, requests.get())
+        }
+    }
+
+    @Test
+    fun addressCommandsAndWebQueries() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("downloads nearby")
+        await("suggestion-0")
+        tag("search-command-downloads").assertDoesNotExist()
+        tag("address-input").performTextReplacement(">downloads")
+        await("search-command-downloads")
+        tag("suggestion-0").assertDoesNotExist()
+        tag("search-command-downloads").performClick()
+        await("downloads-panel")
+    }
+
+    @Test
+    fun openTabMatchSeparately() {
+        openSearchCard()
+        val marker = java.util.UUID.randomUUID().toString()
+        tag("address-input").performTextReplacement("https://example.com/?$marker")
+        tag("address-input").performImeAction()
+        await("bar-search")
+        tag("bar-search").performClick()
+        await("address-input")
+        tag("address-input").performTextReplacement("@tabs $marker")
+        await("suggestion-0")
+        tag("suggestion-1").assertDoesNotExist()
+        tag("suggestion-0").performTouchInput { longClick() }
+        await("suggestion-new-tab-0")
+        assertEquals("@tabs $marker", tag("address-input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        tag("suggestion-new-tab-0").performClick()
+        await("bar-search")
+        tag("bar-search").performClick()
+        await("address-input")
+        tag("address-input").performTextReplacement("@tabs $marker")
+        await("suggestion-1")
+        tag("suggestion-2").assertDoesNotExist()
+    }
+
+    @Test
+    fun siteLinkRoute() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        tag("bar-more").performClick()
+        for (id in listOf("page-site-settings", "site-routes", "route-space-personal", "site-routes", "route-remove-example.com")) {
+            await(id)
+            tag(id).performScrollTo().performClick()
+        }
+        rule.waitUntil(5_000) { !exists("route-remove-example.com") }
+        await("route-current")
+    }
+
+    @Test
+    fun editingAddressRestoresSiteControlsOnClear() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        tag("bar-more").performClick()
+        await("page-menu-url")
+        tag("page-menu-url").performClick()
+        await("search-site-settings")
+        await("page-zoom-in")
+        tag("address-input").performTextReplacement(">reader")
+        await("search-command-reader")
+        tag("search-site-settings").assertDoesNotExist()
+        tag("clear-address").performClick()
+        await("search-site-settings")
+    }
+
+    @Test
+    fun findOptionsKeepQuery() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        tag("bar-more").performClick()
+        await("page-find")
+        tag("page-find").performClick()
+        await("find-input")
+        tag("find-input").performTextReplacement("xam")
+        for (option in listOf("find-whole-words", "find-match-case")) {
+            tag("find-options").performClick()
+            await(option)
+            tag(option).performClick()
+            tag("find-options").assertIsSelected()
+            assertEquals("xam", tag("find-input").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        }
+        tag("find-done").performClick()
+        await("bar-more")
+    }
+
+    @Test
+    fun recentTabsMenuWalksBothWaysWithoutNavigatingThePage() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        tag("bar-tabs").performClick()
+        await("tab-switcher-settings")
+        tag("bar-search").performClick()
+        await("address-input")
+        tag("address-input").performTextReplacement("https://example.org")
+        tag("address-input").performImeAction()
+        await("bar-more")
+        for ((action, host) in listOf("tab-trail-back" to "example.com", "tab-trail-forward" to "example.org")) {
+            tag("bar-tabs").performClick()
+            await("recent-tabs")
+            tag("recent-tabs").performSemanticsAction(SemanticsActions.OnClick)
+            await(action)
+            tag(action).performClick()
+            await("bar-more")
+            val label = tag("bar-search").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+            org.junit.Assert.assertTrue(label.any { host in it })
+        }
+    }
+
+    @Test
+    fun dismissTabAndUndo() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        tag("address-input").performImeAction()
+        await("bar-tabs")
+        tag("bar-tabs").performClick()
+        await("tab-switcher-settings")
+        val selected = rule.onAllNodes(isSelected(), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+            .single { it.startsWith("tab-card-") }
+        tag(selected.replace("tab-card-", "tab-close-")).performClick()
+        await("toast-action")
+        tag("toast-action").performClick()
+        await(selected)
+        tag(selected).assertIsSelected()
+    }
+
+    private fun View.pages(): List<BayEngineView> = when (this) {
+        is BayEngineView -> listOf(this)
+        is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).pages() }
+        else -> emptyList()
+    }
+
+    /** The test range is identified by the active card, independent of the tabs already in this install. */
+    private fun addRegularCard(url: String, opened: ((BayEngineView) -> Unit)? = null): String {
+        openSearchCard()
+        if (exists("private-notice")) tag("private-toggle").performClick()
+        tag("address-input").performTextReplacement(url)
+        tag("address-input").performImeAction()
+        await("bar-tabs")
+        if (opened != null) rule.runOnIdle { opened(rule.activity.window.decorView.pages().single { it.isActive }) }
+        tag("bar-tabs").performClick()
+        await("tab-switcher-count")
+        return rule.onAllNodes(isSelected(), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+            .single { it.startsWith("tab-card-") }
+    }
+
+    private fun tagsStartingWith(prefix: String): Set<String> =
+        rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("tag begins with $prefix") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(prefix) == true
+        }, useUnmergedTree = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }.toSet()
+
+    // The floating bar can overlap a scrolled card's center. Exercise the TalkBack
+    // actions as the grid reflows and pinned rows disappear during selection.
+    private fun selectCards(vararg cards: String) {
+        tag("tab-select").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        await("tab-select-cancel")
+        for (card in cards) {
+            tag(card).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            tag(card).assertIsSelected()
+        }
+    }
+
+    @Test
+    fun tabSelectionMoveAndUndo() {
+        val marker = java.util.UUID.randomUUID()
+        val pages = mutableListOf<BayEngineView>()
+        val first = addRegularCard("https://example.com/?first=$marker") { pages.add(it) }
+        val middle = addRegularCard("https://example.com/?middle=$marker") { pages.add(it) }
+        val third = addRegularCard("https://example.com/?third=$marker") { pages.add(it) }
+        val source = rule.runOnIdle { pages.last().profile }
+        val identities = rule.runOnIdle { pages.map { checkNotNull(it.stateKey) } }
+        assertEquals(3, identities.distinct().size)
+        val existing = tagsStartingWith("bar-space-")
+        tag("bar-new-space").performClick()
+        val added = (tagsStartingWith("bar-space-") - existing).single()
+        val destination = added.removePrefix("bar-space-")
+        val destinationCount = tagsStartingWith("tab-card-").size
+        tag("bar-space-$source").performSemanticsAction(SemanticsActions.OnClick)
+        await(third)
+        selectCards(first, third)
+        tag(middle).assertIsNotSelected()
+        tag("tab-select-actions").performClick()
+        await("tab-selection-move")
+        tag("tab-selection-move").performClick()
+        val target = "tab-selection-space-$destination"
+        await(target)
+        tag(target).performScrollTo().performClick()
+        await("tab-selection-confirm")
+        fun assertProfiles(expected: List<String>) = rule.runOnIdle {
+            assertEquals(identities, pages.map { it.stateKey })
+            assertEquals(expected, pages.map { it.profile })
+        }
+        assertProfiles(listOf(source, source, source))
+        tag("tab-selection-confirm").performScrollTo().performClick()
+        await("toast-action")
+        tag(added).assertIsSelected()
+        assertEquals(destinationCount + 2, tagsStartingWith("tab-card-").size)
+        assertProfiles(listOf(destination, source, destination))
+        tag("toast-action").performClick()
+        await(third)
+        tag("bar-space-$source").assertIsSelected()
+        tag(first).assertIsNotSelected()
+        tag(middle).assertIsNotSelected()
+        tag(third).assertIsSelected()
+        assertProfiles(listOf(source, source, source))
+    }
+
+    @Test
+    fun tabSelectionGroupsArchiveAndUndo() {
+        val marker = java.util.UUID.randomUUID()
+        val first = addRegularCard("https://example.com/?first=$marker")
+        val middle = addRegularCard("https://example.com/?middle=$marker")
+        val third = addRegularCard("https://example.com/?third=$marker")
+        val before = tagsStartingWith("tab-group-menu-")
+        selectCards(first)
+        tag("tab-select-cancel").performClick()
+        await("tab-select")
+        tag(third).assertIsSelected()
+        selectCards(first, third)
+        tag(middle).assertIsNotSelected()
+        tag("tab-select-actions").performClick()
+        await("tab-selection-group")
+        tag("tab-selection-group").performClick()
+        await("tab-group-new")
+        tag("tab-group-new").performClick()
+        await("tab-group-name")
+        tag("tab-group-name").performTextReplacement("Pinned research")
+        tag("tab-group-color-green").performClick()
+        tag("tab-group-save").performScrollTo().performClick()
+        rule.waitUntil(10_000) { (tagsStartingWith("tab-group-menu-") - before).size == 1 }
+        val menu = (tagsStartingWith("tab-group-menu-") - before).single()
+        val stack = menu.replace("tab-group-menu-", "tab-group-")
+        tag(stack).assertContentDescriptionContains("Pinned research", substring = true)
+        tag(menu).performScrollTo().performClick()
+        await("tab-selection-archive")
+        tag("tab-selection-archive").performScrollTo().performClick()
+        rule.waitUntil(10_000) { !exists(stack) && exists("toast-action") }
+        tag("toast-action").performClick()
+        await(stack)
+        tag(stack).assertContentDescriptionContains("Pinned research", substring = true)
+        tag(stack).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        await(first)
+        tag(middle).assertIsSelected()
+        tag(menu).performScrollTo().performClick()
+        await("tab-group-ungroup")
+        tag("tab-group-ungroup").performClick()
+        rule.waitUntil(10_000) { !exists(stack) }
+    }
+
+    @Test
+    fun pinDropAndHome() {
+        val marker = java.util.UUID.randomUUID()
+        val card = addRegularCard("https://example.com/?home=$marker")
+        val before = tagsStartingWith("tab-pinned-") + "tab-pinned-new-folder"
+        // The count strip becomes a drop zone during the hold. Use the measured window positions.
+        tag("tab-switcher-count").performScrollTo()
+        val source = tag(card).performScrollTo()
+        val root = rule.onRoot(useUnmergedTree = true)
+        val cardCenter = source.fetchSemanticsNode().boundsInRoot.center
+        root.performTouchInput {
+            down(cardCenter)
+            advanceEventTime(800)
+            moveTo(cardCenter - androidx.compose.ui.geometry.Offset(0f, centerY * 0.1f))
+        }
+        await("tab-pin-drop")
+        val slot = tag("tab-pin-drop").performScrollTo().fetchSemanticsNode().boundsInRoot
+        root.performTouchInput {
+            moveTo(slot.center)
+            up()
+        }
+        rule.waitUntil(10_000) { (tagsStartingWith("tab-pinned-") - before).size == 1 }
+        val pinned = (tagsStartingWith("tab-pinned-") - before).single()
+        tag(pinned).performScrollTo().performClick()
+        await("bar-more")
+        tag("bar-more").performClick()
+        await("page-menu-url")
+        tag("page-menu-url").performClick()
+        await("address-input")
+        tag("address-input").performTextReplacement("https://example.com/?deep=$marker")
+        tag("address-input").performImeAction()
+        await("bar-tabs")
+        tag("bar-tabs").performClick()
+        await(pinned)
+        tag(pinned).assertIsSelected()
+        tag(pinned).performScrollTo().performTouchInput { longClick() }
+        val home = pinned.replace("tab-pinned-", "pin-home-")
+        await(home)
+        tag(home).performClick()
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(android.R.id.button1))
+            .perform(androidx.test.espresso.action.ViewActions.click())
+        await("bar-more")
+        tag("bar-more").performClick()
+        await("page-menu-url")
+        tag("page-menu-url").assertContentDescriptionContains("home=$marker", substring = true)
+        androidx.test.espresso.Espresso.pressBack()
+        tag("bar-tabs").performClick()
+        await(pinned)
+        tag(pinned).performScrollTo().performTouchInput { longClick() }
+        await("hold-menu")
+        tag(home).assertDoesNotExist()
+    }
+
+    @Test
+    fun spaceOverviewCancelsMoveAndOpensOriginalTab() {
+        addRegularCard("https://example.com/?overview=" + java.util.UUID.randomUUID())
+        tag("bar-new-space").performClick()
+        await("space-overview-open")
+        tag("space-overview-open").performScrollTo().performClick()
+        await("space-overview")
+        val move = tagsStartingWith("overview-move-").first()
+        val id = move.replace("overview-move-", "overview-tab-")
+        tag(move).performScrollTo().performClick()
+        val destination = tagsStartingWith("overview-target-").first()
+        tag(destination).performScrollTo().performClick()
+        await("overview-cancel")
+        tag("overview-cancel").performClick()
+        tag("space-overview-back").performClick()
+        await(id)
+        tag(id).performScrollTo().performClick()
+        await("bar-more")
     }
 
     @Test

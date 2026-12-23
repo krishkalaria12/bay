@@ -9,7 +9,15 @@ import org.bay.engine.BayEngine
 import org.bay.engine.BayProfile
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.function.Consumer
 import org.bay.engine.BayDownloads as EngineDownloads
+
+// Also compiles against older engine AARs that only send onStarted. A new engine's
+// Listener declares this same method, so the override handles both interfaces.
+private interface ScopedDownloadListener {
+  fun onRequested(id: String, url: String, filename: String, mimeType: String, total: Long,
+                  isPrivate: Boolean, profile: String, decide: Consumer<Boolean>)
+}
 
 /** The engine's side of BayEngineModule: Bay's own Chromium (bay-engine.aar). Main thread, like the engine itself. */
 internal object BayEngineBackend {
@@ -173,23 +181,56 @@ internal object BayEngineBackend {
   // Downloads --------------------------------------------------------------------------------------------------
 
   /** A web image saved from a page's menu: fetched by that page's tab, with its cookies. */
-  fun saveImage(context: Context, url: String, promise: Promise) {
-    val view = BayEngineView.lastActive
+  fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean, promise: Promise) {
+    val view = BayEngineView.lastActive?.takeIf { it.profile == profile && it.isPrivate == isPrivate }
     if (view == null || !view.download(url)) {
-      BayDownloads.saveImage(context, url, { null }, promise)
+      BayDownloads.saveImage(context, url, profile, isPrivate, { null }, promise)
       return
     }
     promise.resolve(null)
+  }
+
+  private val refusedDownloads = PreviewDownloadRefusals()
+
+  fun refusePreviewDownload(url: String, profile: String, isPrivate: Boolean) {
+    val refusal = refusedDownloads.record(url, profile, isPrivate)
+    // An interruption may prevent the matching callback. Never retain an abandoned entry indefinitely.
+    main.postDelayed({ refusedDownloads.forget(refusal) }, 60_000)
   }
 
   /** The engine fetches downloads; BayDownloader shows them and moves each finished file into Downloads. */
   private fun listenToDownloads(context: Context) {
     // Engine ids to BayDownloader's.
     val jobs = mutableMapOf<String, String>()
-    EngineDownloads.setListener(object : EngineDownloads.Listener {
+    EngineDownloads.setListener(object : EngineDownloads.Listener, ScopedDownloadListener {
       override fun onStarted(id: String, url: String, filename: String, mimeType: String, total: Long, isPrivate: Boolean) {
+        // Older engines can report this callback before the per-tab navigation event.
+        val preview = BayEngineView.lastActive
+        if (preview?.isLinkPreview == true && preview.isPrivate == isPrivate &&
+            preview.previewAddress?.substringBefore('#') == url.substringBefore('#')) {
+          refusedDownloads.consume(url, "", isPrivate)
+          EngineDownloads.cancel(id)
+          return
+        }
+        onRequested(id, url, filename, mimeType, total, isPrivate, "") { if (!it) EngineDownloads.cancel(id) }
+      }
+
+      override fun onRequested(id: String, url: String, filename: String, mimeType: String, total: Long,
+                               isPrivate: Boolean, profile: String, decide: Consumer<Boolean>) {
+        if (refusedDownloads.consume(url, profile, isPrivate)) {
+          decide.accept(false)
+          return
+        }
         if (isPrivate) privateDownloads += id
-        jobs[id] = BayDownloader.startFromEngine(context, url, filename, mimeType.ifEmpty { null }, total, isPrivate) { EngineDownloads.cancel(id) }
+        val answer: (Boolean) -> Unit = { proceed ->
+          if (proceed) {
+            jobs[id] = BayDownloader.startFromEngine(context, url, filename, mimeType.ifEmpty { null }, total,
+              isPrivate, profile.ifEmpty { null }) { EngineDownloads.cancel(id) }
+          }
+          decide.accept(proceed)
+        }
+        val check = Engine.checkDownload
+        if (profile.isEmpty() || check == null) answer(true) else check(url, profile, isPrivate, answer)
       }
 
       override fun onProgress(id: String, received: Long, total: Long) {

@@ -3,9 +3,6 @@ import BayDesign
 import BayEngine
 import SwiftUI
 
-/// The preview's height, above the menu's rows.
-private let peekHeight: CGFloat = 200
-
 /// A long-pressed link's (or bare image's) menu: the linked page live in a card, then what to do with it. For a link,
 /// "Where does it go?" follows its redirects and says where it ends.
 struct LinkMenu: View {
@@ -14,21 +11,59 @@ struct LinkMenu: View {
   @ObservedObject var browser: BrowserModel
   let link: LinkPress
   @State private var resolving = false
+  @State private var choosingSpace = false
+
+  private var routeDomain: String? {
+    guard !link.image, browser.activeTab?.private == false else { return nil }
+    return linkDomain(url: link.url)
+  }
+
+  private var destinationSpace: BrowserSpace? {
+    guard routeDomain != nil, let id = app.store.spaceRoute(url: link.url, privately: false)?.spaceId,
+          id != app.activeSpaceId else { return nil }
+    return app.spaces.first { $0.id == id }
+  }
+
   /// The answer once one came: the destination, or nil when the link couldn't be reached.
   @State private var answer: String??
 
   var body: some View {
+    if choosingSpace, let domain = routeDomain {
+      SpaceRoutes(domain: domain, back: { choosingSpace = false }, close: close, open: { id in
+        open(background: false, destination: id)
+      })
+    } else {
+      menu
+    }
+  }
+
+  private var menu: some View {
     let title = strings.t("linkMenu.title")
-    let tab = browser.activeTab
-    // A link on a private page opens privately, in front or behind.
-    let privately = tab?.private ?? false
-    PanelSheet(title: title, testID: "link-menu", words: strings.sheetWords(title), onClose: close) {
-      // A link to a site that keeps its desktop page previews it that way too.
-      Peek(
-        url: link.url, privately: privately, profile: tab?.spaceId ?? app.activeSpaceId,
-        desktopMode: app.store.siteSetting(url: link.url).desktopMode
-      )
-      .id(link.url)
+    let routed = destinationSpace.map { spaceName($0, strings) }
+
+    return PanelSheet(
+      title: title, testID: "link-menu", words: strings.sheetWords(title), onClose: close,
+      header: browser.preview.map { page in
+        AnyView(PreviewHeader(page: page, keep: { browser.keepPreview(background: false) }, close: close))
+      },
+      accessory: {
+        if browser.preview != nil {
+          SheetIconButton(.tabs, label: strings.t("linkMenu.showTabs"), action: browser.showTabsFromPreview)
+            .accessibilityIdentifier("link-show-tabs")
+        }
+        SheetIconButton(.close, label: strings.t("tabSheet.close"), action: close)
+          .accessibilityIdentifier("link-close")
+      }
+    ) {
+      if let page = browser.preview {
+        PreviewHost(view: page.view)
+          .overlay { PreviewRecovery(page: page) }
+          .frame(height: min(390, UIScreen.main.bounds.height * 0.41))
+          .background(BayColor.fill)
+          .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+          .padding(.bottom, Space.md)
+          .accessibilityIdentifier("link-preview")
+      }
       if !link.title.isEmpty, link.title != link.url {
         BayText(link.title, variant: .callout, weight: .medium).lineLimit(2).padding(.horizontal, Space.xs)
       }
@@ -38,7 +73,7 @@ struct LinkMenu: View {
         .accessibilityIdentifier("link-menu-url")
       RowGroup {
         if link.image {
-          ActionRow(strings.t("linkMenu.openImage"), testID: "link-open-tab", icon: .add, action: act { browser.openTab(link.url, privately: privately) })
+          ActionRow(strings.t("linkMenu.openImage"), testID: "link-open-tab", icon: .add, action: { open(background: false) })
           RowDivider()
           ActionRow(strings.t("linkMenu.copyImage"), testID: "link-image-copy", icon: .copy, action: act { browser.copy(link.url) })
           RowDivider()
@@ -46,11 +81,19 @@ struct LinkMenu: View {
           RowDivider()
           ActionRow(strings.t("linkMenu.saveImage"), testID: "link-image-save", icon: .download, action: act { browser.saveImage(link.url) })
         } else {
-          ActionRow(strings.t("linkMenu.openTab"), testID: "link-open-tab", icon: .add, action: act { browser.openTab(link.url, privately: privately) })
+          ActionRow(
+            routed.map { strings.t("routes.open", ["name": $0]) } ?? strings.t("linkMenu.openTab"),
+            testID: "link-open-tab", icon: .add, detail: routed == nil ? nil : strings.t("routes.reload"),
+            action: { open(background: false, destination: destinationSpace?.id) })
           RowDivider()
           ActionRow(
-            strings.t("linkMenu.openBackground"), testID: "link-open-background", icon: .tabs,
-            action: act { browser.openTab(link.url, privately: privately, background: true) })
+            routed.map { strings.t("routes.background", ["name": $0]) } ?? strings.t("linkMenu.openBackground"),
+            testID: "link-open-background", icon: .tabs,
+            action: { open(background: true, destination: destinationSpace?.id) })
+          if routeDomain != nil && app.spaces.count > 1 {
+            RowDivider()
+            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, chevron: true) { choosingSpace = true }
+          }
           RowDivider()
           ActionRow(strings.t("linkMenu.copyLink"), testID: "link-copy", icon: .link, action: act { browser.copy(link.url) })
           RowDivider()
@@ -77,6 +120,20 @@ struct LinkMenu: View {
           .padding(.top, Space.md)
           .accessibilityIdentifier("link-destination-error")
       }
+    }
+  }
+
+  private func open(background: Bool, destination: String? = nil) {
+    guard browser.panel == .link, let opener = browser.activeTab else { return }
+    if let destination, destination != opener.spaceId, !opener.private {
+      close()
+      browser.openPageLink(link.url, from: opener, destination: destination, background: background)
+    } else if browser.preview != nil {
+      browser.keepPreview(background: background)
+    } else {
+      let privately = browser.activeTab?.private ?? false
+      close()
+      browser.openTab(link.url, privately: privately, background: background)
     }
   }
 
@@ -107,72 +164,128 @@ struct LinkMenu: View {
   }
 }
 
-/// The link's page, live, in a card of its own. Nothing of it stays (no saved state, a private store when the tab is
-/// private) and nothing of it is answerable (dialogs, sign-ins and app links are turned down as soon as they arrive),
-/// so a preview can't change the session.
-private struct Peek: View {
-  let url: String
-  let privately: Bool
-  let profile: String
-  let desktopMode: Bool
-  @StateObject private var state = PeekState()
-
-  var body: some View {
-    ZStack(alignment: .topLeading) {
-      PeekView(url: url, privately: privately, profile: profile, desktopMode: desktopMode, state: state)
-      if state.loading {
-        GeometryReader { box in
-          Capsule().fill(BayColor.accent).frame(width: box.size.width * max(0.08, state.progress), height: 2)
-        }
-      }
-    }
-    .frame(height: peekHeight)
-    .background(BayColor.fill)
-    .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-    .padding(.bottom, Space.md)
-    .accessibilityIdentifier("link-preview")
-  }
-}
-
+/// Owned by the menu until adoption. Only a real tab can persist state or handle a page request.
 @MainActor
-private final class PeekState: ObservableObject {
-  @Published var loading = true
-  @Published var progress = 0.0
-}
+final class LinkPreview: ObservableObject {
+  let parent: BrowserTab
+  let view: EngineView
+  let link: LinkPress
+  var original: String { link.url }
+  @Published private(set) var state: NavigationState?
+  @Published private(set) var renderer: RendererStatus?
 
-private struct PeekView: UIViewRepresentable {
-  let url: String
-  let privately: Bool
-  let profile: String
-  let desktopMode: Bool
-  let state: PeekState
+  init(parent: BrowserTab, link: LinkPress) {
+    self.parent = parent
+    self.link = link
+    view = EngineView(isPrivate: parent.private, profile: parent.spaceId)
+  }
 
-  func makeUIView(context: Context) -> EngineView {
-    let view = EngineView(isPrivate: privately, profile: profile)
-    view.desktopMode = desktopMode
+  var address: String {
+    guard let url = state?.url, isWebUrl(value: url) else { return original }
+    return url
+  }
+
+  func belongs(to tab: BrowserTab?) -> Bool {
+    parent.id == tab?.id && parent.spaceId == tab?.spaceId && parent.private == tab?.private
+  }
+
+  func start(store: BrowserStore) {
+    view.isLinkPreview = true
     view.pullToRefreshEnabled = false
     view.appLinks = .browser
-    view.isUserInteractionEnabled = false
-    let state = state
-    view.onEvent = { [weak view] event in
+    view.onEvent = { [weak self] event in
       MainActor.assumeIsolated {
         switch event {
-        case .navigation(let navigation):
-          state.progress = navigation.progress
-          state.loading = navigation.isLoading
+        case .navigation(let state):
+          guard let self else { return }
+          let previous = self.address
+          self.state = state
+          // Apply user-agent changes here. Changing it during adoption would reload a filled-in form.
+          if previous != self.address {
+            self.view.desktopMode = store.siteSetting(url: self.address).desktopMode
+          }
+        case .renderer(let status):
+          switch status {
+          case .recovering, .stopped: self?.renderer = status
+          case .cancelled, .recovered: self?.renderer = nil
+          }
+        case .newWindow(let url, _, _):
+          if self?.view.isActive == true, isWebUrl(value: url) { try? self?.view.load(url) }
         case .pageRequest(let request):
-          // No one is there to answer the preview's questions: refuse at once, or the page waits forever.
-          view?.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
-        default:
-          break
+          self?.view.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
+        default: break
         }
       }
     }
-    view.loadInitial(url)
-    return view
+    view.loadInitial(original)
   }
 
-  func updateUIView(_ view: EngineView, context: Context) {}
+  func cancel() {
+    view.parkPreview()
+    view.onEvent = nil
+    view.stop()
+    view.removeFromSuperview()
+  }
+}
+
+private struct PreviewRecovery: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var page: LinkPreview
+
+  var body: some View {
+    if let status = page.renderer {
+      VStack(spacing: Space.md) {
+        if case .stopped = status {
+          BayText(strings.t("tabLife.stopped"), variant: .callout)
+          PillButton(strings.t("tabLife.reload")) { try? page.view.load(page.address) }
+        } else {
+          ProgressView()
+          BayText(strings.t("tabLife.recovering"), variant: .callout)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(BayColor.background)
+    }
+  }
+}
+
+private struct PreviewHeader: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var page: LinkPreview
+  let keep: () -> Void
+  let close: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.xs) {
+      BayText(hostOf(url: page.address), variant: .headline, weight: .semibold).lineLimit(1)
+      BayText(strings.t("linkMenu.gesture"), variant: .footnote, tone: .muted)
+      if let state = page.state, state.isLoading {
+        ProgressView(value: state.progress).accessibilityHidden(true)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    .highPriorityGesture(DragGesture(coordinateSpace: .global).onEnded { drag in
+      guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
+      if drag.translation.height < -52 { keep() }
+      if drag.translation.height > 52 { close() }
+    })
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("link-preview-handle")
+  }
+}
+
+/// SwiftUI owns this container, never the transferable WebKit view itself.
+private struct PreviewHost: UIViewRepresentable {
+  let view: EngineView
+
+  func makeUIView(context: Context) -> UIView {
+    let host = UIView()
+    view.frame = host.bounds
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    host.addSubview(view)
+    return host
+  }
+
+  func updateUIView(_ host: UIView, context: Context) {}
 }
