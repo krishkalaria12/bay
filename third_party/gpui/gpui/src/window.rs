@@ -1335,6 +1335,7 @@ struct WindowImageAtlasCache {
     max_inactive_bytes: usize,
     resident_tiles: FxHashMap<RenderImageParams, ResidentImageTile>,
     live_images: FxHashMap<ImageId, std::sync::Weak<RenderImage>>,
+    eviction_dirty: bool,
 }
 
 impl WindowImageAtlasCache {
@@ -1344,6 +1345,7 @@ impl WindowImageAtlasCache {
             max_inactive_bytes,
             resident_tiles: FxHashMap::default(),
             live_images: FxHashMap::default(),
+            eviction_dirty: false,
         }
     }
 
@@ -1364,15 +1366,21 @@ impl WindowImageAtlasCache {
         let frame_count = data.frame_count();
         let evict_when_inactive =
             frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
-        self.resident_tiles.insert(
-            params,
-            ResidentImageTile {
-                texture_id,
-                bytes,
-                last_used_frame: self.frame_counter,
-                evict_when_inactive,
-            },
-        );
+        let is_new = self
+            .resident_tiles
+            .insert(
+                params,
+                ResidentImageTile {
+                    texture_id,
+                    bytes,
+                    last_used_frame: self.frame_counter,
+                    evict_when_inactive,
+                },
+            )
+            .is_none();
+        if is_new {
+            self.eviction_dirty = true;
+        }
     }
 
     fn request_drop(
@@ -1404,8 +1412,10 @@ impl WindowImageAtlasCache {
         sprite_atlas: &dyn PlatformAtlas,
         rendered_painted: &[RenderImageParams],
     ) {
+        let prev_frame = self.frame_counter;
         self.frame_counter = self.frame_counter.wrapping_add(1);
         if self.resident_tiles.is_empty() {
+            self.eviction_dirty = false;
             return;
         }
         let current_frame = self.frame_counter;
@@ -1418,6 +1428,8 @@ impl WindowImageAtlasCache {
 
         let live_images = &self.live_images;
         let mut has_inactive = false;
+        let mut newly_inactive = false;
+        let mut dropped_any = false;
         self.resident_tiles.retain(|params, tile| {
             if tile.last_used_frame == current_frame {
                 return true;
@@ -1427,13 +1439,20 @@ impl WindowImageAtlasCache {
                 .is_some_and(|weak| weak.strong_count() == 0);
             if tile.evict_when_inactive || image_dropped {
                 sprite_atlas.remove(&AtlasKey::from(*params));
+                dropped_any = true;
                 return false;
+            }
+            if tile.last_used_frame == prev_frame {
+                newly_inactive = true;
             }
             has_inactive = true;
             true
         });
 
-        if has_inactive {
+        // Only allocate inactive-texture groups and query atlas bytes when new tiles were
+        // inserted or a tile transitioned to inactive; steady-state animation frames skip this.
+        if has_inactive && (self.eviction_dirty || newly_inactive) {
+            self.eviction_dirty = false;
             let mut texture_groups = FxHashMap::<AtlasTextureId, InactiveTextureGroup>::default();
             for (params, tile) in &self.resident_tiles {
                 let group = texture_groups.entry(tile.texture_id).or_default();
@@ -1478,12 +1497,17 @@ impl WindowImageAtlasCache {
                         self.resident_tiles.remove(&params);
                         sprite_atlas.remove(&AtlasKey::from(params));
                     }
+                    dropped_any = true;
                     total_inactive_bytes = total_inactive_bytes.saturating_sub(retained_bytes);
                 }
             }
+        } else if !has_inactive {
+            self.eviction_dirty = false;
         }
 
-        self.prune_dead_live_images();
+        if dropped_any {
+            self.prune_dead_live_images();
+        }
     }
 
     fn reap_dropped_images(
@@ -1538,6 +1562,7 @@ const MAX_GLYPH_CACHE_ENTRIES: usize = 16_384;
 struct CachedGlyph {
     raster_bounds: Bounds<DevicePixels>,
     tile: Option<AtlasTile>,
+    last_used: u64,
 }
 
 /// Foreground-only cache for glyph raster bounds and atlas tiles.
@@ -1547,17 +1572,20 @@ struct CachedGlyph {
 /// atlas was cleared or glyph tiles were removed.
 struct WindowGlyphCache {
     entries: FxHashMap<RenderGlyphParams, CachedGlyph>,
+    use_counter: u64,
 }
 
 impl WindowGlyphCache {
     fn new() -> Self {
         Self {
             entries: FxHashMap::default(),
+            use_counter: 0,
         }
     }
 
     fn clear(&mut self) {
         self.entries.clear();
+        self.use_counter = 0;
     }
 
     fn resolve_glyph(
@@ -1566,7 +1594,10 @@ impl WindowGlyphCache {
         text_system: &WindowTextSystem,
         sprite_atlas: &Arc<dyn PlatformAtlas>,
     ) -> Result<(Bounds<DevicePixels>, Option<AtlasTile>)> {
-        if let Some(&entry) = self.entries.get(&params) {
+        self.use_counter = self.use_counter.wrapping_add(1);
+        let stamp = self.use_counter;
+        if let Some(entry) = self.entries.get_mut(&params) {
+            entry.last_used = stamp;
             return Ok((entry.raster_bounds, entry.tile));
         }
 
@@ -1585,13 +1616,19 @@ impl WindowGlyphCache {
         };
 
         if self.entries.len() >= MAX_GLYPH_CACHE_ENTRIES {
-            self.entries.clear();
+            // Evict the oldest half instead of dropping all 16k glyphs in one frame spike.
+            let mut stamps: Vec<u64> = self.entries.values().map(|e| e.last_used).collect();
+            let mid = stamps.len() / 2;
+            let (_, cutoff, _) = stamps.select_nth_unstable(mid);
+            let cutoff = *cutoff;
+            self.entries.retain(|_, entry| entry.last_used > cutoff);
         }
         self.entries.insert(
             params,
             CachedGlyph {
                 raster_bounds,
                 tile,
+                last_used: stamp,
             },
         );
         Ok((raster_bounds, tile))
