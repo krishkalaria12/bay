@@ -586,14 +586,8 @@ pub async fn cmd_form(
     Ok(json!({ "targetId": target_id, "fields": fields }))
 }
 
-/// Extracts normalized links from the active page.
-pub async fn cmd_links(
-    cdp: &mut WarmCdp,
-    state: &mut SessionState,
-    target_id: &str,
-) -> Result<Value, BrowseError> {
-    let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-    let expr = r#"(() => {
+/// The page's distinct links with their texts.
+pub const LINKS_EXPRESSION: &str = r#"(() => {
   const seen = new Set();
   const out = [];
   for (const a of document.querySelectorAll('a[href]')) {
@@ -608,22 +602,15 @@ pub async fn cmd_links(
   }
   return out;
 })()"#;
-    let mut ep = json!({ "expression": expr, "returnByValue": true });
-    if let Some(ctx) = world_id {
-        ep["contextId"] = json!(ctx);
-    }
+
+/// Extracts normalized links from the active page.
+pub async fn cmd_links(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+) -> Result<Value, BrowseError> {
     let links = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &ep,
-            Some(&session),
-            false,
-            10_000,
-        )
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+        .eval_in_tab(state, target_id, LINKS_EXPRESSION, true, false, 10_000)
+        .await?;
     Ok(json!({ "targetId": target_id, "links": links }))
 }

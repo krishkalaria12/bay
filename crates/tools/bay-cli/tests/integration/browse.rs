@@ -294,6 +294,63 @@ async fn get_hover_and_wait_take_refs_and_semantic_locators() {
 }
 
 #[tokio::test]
+async fn a_batch_runs_any_command_and_reports_the_one_that_failed() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("batches", ws_url).await;
+    let steps = json!([
+        { "cmd": "goto", "params": { "url": "https://bay.example" } },
+        { "cmd": "wait", "params": { "selector": "#next" } },
+        { "cmd": "press", "params": { "key": "Enter" } },
+        { "cmd": "batch", "params": { "steps": [] } },
+        { "cmd": "get", "params": { "what": "title" } }
+    ]);
+
+    let stopped = daemon
+        .send("batch", json!({ "steps": steps }))
+        .await
+        .unwrap();
+    let finished = daemon
+        .send("batch", json!({ "steps": steps, "bail": false }))
+        .await
+        .unwrap();
+
+    let worked = |reply: &Value| {
+        let results = reply["results"].as_array().unwrap();
+        results
+            .iter()
+            .map(|r| r["ok"] == json!(true))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(worked(&stopped), [true, true, true, false]);
+    assert_eq!(worked(&finished), [true, true, true, false, true]);
+    assert_eq!(finished["results"][1]["result"]["found"], json!(true));
+}
+
+#[tokio::test]
+async fn a_failed_batch_step_fails_the_command() {
+    let browser = MockCdpState::new();
+    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("batch-status", ws_url.clone()).await;
+    let run = async |steps: &str| {
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+            .args(["browse", "--session", "batch-status", "--ws", &ws_url])
+            .args(["--data-dir", daemon.opts.data_dir.as_deref().unwrap()])
+            .args(["batch", "--bail=false", steps])
+            .output()
+            .await
+            .unwrap()
+            .status
+            .code()
+    };
+
+    let failed = run(r#"[{"cmd":"press","params":{"key":"Entr"}}]"#).await;
+    let worked = run(r#"[{"cmd":"press","params":{"key":"Enter"}}]"#).await;
+
+    assert_eq!((failed, worked), (Some(1), Some(0)));
+}
+
+#[tokio::test]
 async fn a_long_data_folder_path_works() {
     let browser = MockCdpState::new();
     let (ws_url, _server) = start_mock_cdp(browser.clone()).await;

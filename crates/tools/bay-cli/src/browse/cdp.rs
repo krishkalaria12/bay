@@ -84,6 +84,22 @@ impl BrowseError {
     }
 }
 
+/// The value in a `Runtime.evaluate` reply, or what the expression threw.
+pub fn evaluated_value(reply: &Value) -> Result<Value, BrowseError> {
+    if let Some(exception) = reply.get("exceptionDetails") {
+        let text = exception
+            .pointer("/exception/description")
+            .or_else(|| exception.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("JavaScript exception");
+        return Err(BrowseError::failed(text));
+    }
+    Ok(reply
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
 /// Live CDP link owned by one `bay browse` daemon.
 pub struct WarmCdp {
     config: DaemonConfig,
@@ -543,18 +559,7 @@ impl WarmCdp {
                 timeout_ms,
             )
             .await?;
-        if let Some(exc) = reply.get("exceptionDetails") {
-            let text = exc
-                .pointer("/exception/description")
-                .or_else(|| exc.get("text"))
-                .and_then(Value::as_str)
-                .unwrap_or("JavaScript exception");
-            return Err(BrowseError::failed(text));
-        }
-        Ok(reply
-            .pointer("/result/value")
-            .cloned()
-            .unwrap_or(Value::Null))
+        evaluated_value(&reply)
     }
 
     /// Configures `--lean`, `--instant-motion`, and `--viewport` on an attached session tab.

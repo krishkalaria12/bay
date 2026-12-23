@@ -9,6 +9,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -318,8 +319,13 @@ async fn handle_connection<R, W>(
             Ok(json!({ "stopped": true }))
         } else {
             let outcome = {
-                let fut = execute_command(&mut guard, &cmd, &params);
-                tokio::pin!(fut);
+                let DaemonCore {
+                    cdp,
+                    state,
+                    data_dir,
+                    ..
+                } = &mut *guard;
+                let mut fut = execute_command(cdp, state, data_dir.as_deref(), &cmd, &params);
                 tokio::select! {
                     biased;
                     res = &mut fut => Some(res),
@@ -363,19 +369,24 @@ async fn write_reply<W: AsyncWrite + Unpin>(writer: &mut W, value: Value) -> std
     writer.flush().await
 }
 
-async fn execute_command(
-    core: &mut DaemonCore,
+/// Runs one command. Boxed, since a `batch` runs commands of its own.
+pub(super) fn execute_command<'a>(
+    cdp: &'a mut WarmCdp,
+    state: &'a mut SessionState,
+    data_dir: Option<&'a str>,
+    cmd: &'a str,
+    params: &'a Value,
+) -> Pin<Box<dyn Future<Output = Result<Value, BrowseError>> + Send + 'a>> {
+    Box::pin(run_command(cdp, state, data_dir, cmd, params))
+}
+
+async fn run_command(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    data_dir_opt: Option<&str>,
     cmd: &str,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let DaemonCore {
-        cdp,
-        state,
-        data_dir,
-        ..
-    } = core;
-    let data_dir_opt = data_dir.as_deref();
-
     match cmd {
         "status" => Ok(state.status_json()),
         "tabs" => {

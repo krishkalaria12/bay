@@ -226,10 +226,17 @@ pub enum BrowseCommand {
         /// path to JSON file containing steps (use `-` for stdin)
         #[arg(short = 'f', long)]
         file: Option<String>,
-        /// stop on first failed step (default true)
-        #[arg(long, default_value_t = true)]
+        /// stop on first failed step; `--bail=false` runs the rest
+        #[arg(
+            long,
+            default_value_t = true,
+            action = clap::ArgAction::Set,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "true"
+        )]
         bail: bool,
-        /// run consecutive read-only steps concurrently (up to 6 at a time)
+        /// run consecutive `get` and `links` steps concurrently (up to 6 at a time)
         #[arg(long)]
         parallel: bool,
     },
@@ -1029,7 +1036,21 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     } else {
         say(&format_outline(&reply.value, 0));
     }
-    (0, reply.cold_start)
+    let status = if cmd == "batch" {
+        batch_status(&reply.value)
+    } else {
+        0
+    };
+    (status, reply.cold_start)
+}
+
+/// 1 when a step of a batch failed.
+fn batch_status(reply: &Value) -> i32 {
+    let failed = reply
+        .get("results")
+        .and_then(Value::as_array)
+        .is_some_and(|steps| steps.iter().any(|step| step["ok"] == json!(false)));
+    i32::from(failed)
 }
 
 fn parse_viewport(raw: &str) -> Result<(u32, u32), String> {

@@ -3,16 +3,20 @@
 //! - Runs up to 200 commands in a single daemon IPC round-trip.
 //! - Coalesces consecutive form-input commands (`fill`, `select`, `check`, `uncheck`) into one
 //!   pre/post snapshot + change report so multi-field forms execute at maximum speed.
-//! - `--parallel` runs batches of up to 6 read-only commands concurrently in preserved order.
+//! - `--parallel` runs up to 6 consecutive `get` and `links` commands concurrently in preserved order.
 //! - Performs safe read-only stale-ref healing (`↻ @e14→@e352`) when a unique `(role, name)`
 //!   redrew; mutating commands NEVER replay silently.
+//! - Every other `bay browse` command runs as it does on its own.
 
 use serde_json::{Value, json};
 
+use crate::cdp::Cdp;
+
 use super::act::{confirmed_check, confirmed_click, confirmed_fill, confirmed_select};
-use super::cdp::{BrowseError, WarmCdp};
+use super::cdp::{BrowseError, WarmCdp, evaluated_value};
 use super::changes::{build_change_report, capture_pre_action};
-use super::read::{cmd_form, cmd_get, cmd_links, cmd_query, cmd_read};
+use super::daemon::execute_command;
+use super::read::{LINKS_EXPRESSION, cmd_get, get_expression};
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
@@ -23,8 +27,8 @@ fn is_coalesceable_form_op(cmd: &str) -> bool {
     matches!(cmd, "fill" | "select" | "check" | "uncheck")
 }
 
-fn is_read_only_cmd(cmd: &str) -> bool {
-    matches!(cmd, "get" | "query" | "form" | "links" | "read")
+fn runs_in_parallel(cmd: &str) -> bool {
+    matches!(cmd, "get" | "links")
 }
 
 /// Executes a batch of commands inside one warm daemon turn.
@@ -137,55 +141,51 @@ pub async fn execute_batch(
         }
 
         // 2. Parallel read-only run (up to MAX_PARALLEL_READS concurrent JS/CDP reads).
-        if parallel && is_read_only_cmd(cmd) {
+        if parallel && runs_in_parallel(cmd) {
             let mut j = i;
             while j < steps.len()
                 && (j - i) < MAX_PARALLEL_READS
-                && is_read_only_cmd(steps[j].get("cmd").and_then(Value::as_str).unwrap_or(""))
+                && runs_in_parallel(steps[j].get("cmd").and_then(Value::as_str).unwrap_or(""))
             {
                 j += 1;
             }
             if j - i >= 2 {
                 parallel_used = true;
                 let tid = cdp.resolve_target(state, default_target).await?;
+                let mut reads = Vec::with_capacity(j - i);
+                for step in &steps[i..j] {
+                    let scmd = step.get("cmd").and_then(Value::as_str).unwrap_or("");
+                    let sparams = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                    let expression = if scmd == "links" {
+                        Ok(LINKS_EXPRESSION.to_owned())
+                    } else {
+                        get_expression(cdp, state, &tid, &sparams).await
+                    };
+                    reads.push((scmd, expression));
+                }
                 let (session, world_id) = cdp.ensure_current_world(state, &tid).await?;
                 let cdp_conn = cdp.ensure_connected(state, false).await?;
                 // Fan out read-only JS evaluations concurrently on the single warm WebSocket!
-                let mut futs = Vec::with_capacity(j - i);
-                for step in &steps[i..j] {
-                    let scmd = step
-                        .get("cmd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    let sparams = step.get("params").cloned().unwrap_or_else(|| json!({}));
-                    let cdp_c = cdp_conn.clone();
-                    let sess = session.clone();
-                    futs.push(async move {
-                        let expr = build_readonly_eval_expr(&scmd, &sparams);
-                        match expr {
-                            Some(js) => {
-                                let mut ep = json!({ "expression": js, "returnByValue": true });
-                                if let Some(ctx) = world_id {
-                                    ep["contextId"] = json!(ctx);
-                                }
-                                match cdp_c.call("Runtime.evaluate", &ep, Some(&sess), 10_000).await {
-                                    Ok(v) => json!({
-                                        "ok": true,
-                                        "cmd": scmd,
-                                        "result": { "value": v.pointer("/result/value").cloned().unwrap_or(Value::Null) }
-                                    }),
-                                    Err(err) => json!({
-                                        "ok": false,
-                                        "cmd": scmd,
-                                        "error": { "code": "failed", "message": err.message() }
-                                    }),
-                                }
+                let futs = reads.into_iter().map(|(scmd, expression)| {
+                    let (conn, session, tid) = (&cdp_conn, &session, &tid);
+                    let field = if scmd == "links" { "links" } else { "value" };
+                    async move {
+                        let read = match expression {
+                            Ok(expression) => read_value(conn, session, world_id, expression).await,
+                            Err(error) => Err(error),
+                        };
+                        match read {
+                            Ok(value) => {
+                                json!({ "ok": true, "cmd": scmd, "result": { "targetId": tid, field: value } })
                             }
-                            None => json!({ "ok": false, "cmd": scmd, "error": { "code": "bad_request", "message": "unsupported parallel read" } }),
+                            Err(error) => json!({
+                                "ok": false,
+                                "cmd": scmd,
+                                "error": { "code": error.code, "message": error.message }
+                            }),
                         }
-                    });
-                }
+                    }
+                });
                 let batch_out = futures_util::future::join_all(futs).await;
                 let had_err = batch_out
                     .iter()
@@ -341,19 +341,35 @@ async fn run_single_batch_step(
             }
             res
         }
-        "read" => cmd_read(cdp, state, &tid, params).await,
-        "query" => cmd_query(cdp, state, &tid, params).await,
-        "form" => cmd_form(cdp, state, &tid).await,
-        "links" => cmd_links(cdp, state, &tid).await,
-        "wait" => {
-            let ms = params.get("ms").and_then(Value::as_u64).unwrap_or(100);
-            tokio::time::sleep(std::time::Duration::from_millis(ms.min(60_000))).await;
-            Ok(json!({ "waitedMs": ms }))
-        }
-        other => Err(BrowseError::bad_request(format!(
-            "Unsupported batch step '{other}'."
+        "batch" | "stop" => Err(BrowseError::bad_request(format!(
+            "'{cmd}' can't be a batch step."
         ))),
+        _ => {
+            let mut params = params.clone();
+            if let (Some(target), Some(params)) = (default_target, params.as_object_mut()) {
+                params.entry("targetId").or_insert_with(|| json!(target));
+            }
+            execute_command(cdp, state, data_dir, cmd, &params).await
+        }
     }
+}
+
+/// Evaluates one read on its own connection handle, so several can wait at once.
+async fn read_value(
+    conn: &Cdp,
+    session: &str,
+    world_id: Option<i64>,
+    expression: String,
+) -> Result<Value, BrowseError> {
+    let mut params = json!({ "expression": expression, "returnByValue": true });
+    if let Some(world_id) = world_id {
+        params["contextId"] = json!(world_id);
+    }
+    let reply = conn
+        .call("Runtime.evaluate", &params, Some(session), 10_000)
+        .await
+        .map_err(|error| BrowseError::failed(error.message()))?;
+    evaluated_value(&reply)
 }
 
 async fn try_heal_readonly_ref(
@@ -383,36 +399,4 @@ async fn try_heal_readonly_ref(
         .collect();
     // Only heal when the refreshed snapshot has ONE unique unambiguous match!
     (matches.len() == 1).then(|| matches[0].clone())
-}
-
-fn build_readonly_eval_expr(cmd: &str, params: &Value) -> Option<String> {
-    match cmd {
-        "get" => {
-            let what = params.get("what").and_then(Value::as_str)?;
-            let sel = params.get("selector").and_then(Value::as_str);
-            Some(match what {
-                "title" => "document.title".to_owned(),
-                "url" => "location.href".to_owned(),
-                "text" => match sel {
-                    Some(s) => format!(
-                        "(() => {{ const e = document.querySelector({}); return e ? (e.innerText ?? e.textContent ?? '') : null; }})()",
-                        serde_json::to_string(s).unwrap_or_default()
-                    ),
-                    None => "document.body ? document.body.innerText : ''".to_owned(),
-                },
-                "value" => {
-                    let s = sel?;
-                    format!(
-                        "(() => {{ const e = document.querySelector({}); return e ? (e.value ?? null) : null; }})()",
-                        serde_json::to_string(s).unwrap_or_default()
-                    )
-                }
-                _ => return None,
-            })
-        }
-        "links" => Some(
-            "[...document.querySelectorAll('a[href]')].slice(0,200).map(a => ({ text: (a.innerText||a.textContent||'').trim().slice(0,120), href: a.href }))".to_owned(),
-        ),
-        _ => None,
-    }
 }
