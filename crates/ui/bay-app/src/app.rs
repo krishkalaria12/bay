@@ -2578,7 +2578,7 @@ impl Shell {
         crate::plugins::shutdown();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();
-        self.engine.write_bookmark_cache(&self.store);
+        self.engine.flush_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {
