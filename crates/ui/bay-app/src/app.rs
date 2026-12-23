@@ -1441,18 +1441,27 @@ impl Shell {
     }
 
     fn sync_visibility(&mut self, cx: &mut Context<Self>) {
-        let before_hidden = self.lifecycle.frozen.len();
+        let before_frozen = self.lifecycle.frozen.len();
+        let before_hidden = self.lifecycle.hidden_count();
         self.lifecycle
             .track_shown(&self.store, self.live.keys(), self.store.now());
+        let mut visibility_changed = self.lifecycle.frozen.len() != before_frozen
+            || self.lifecycle.hidden_count() != before_hidden;
         for (id, live) in &mut self.live {
-            if self.lifecycle.is_shown(id) && live.last_visible.get() != Some(true) {
+            let shown = self.lifecycle.is_shown(id);
+            if live.last_visible.get() != Some(shown) {
+                visibility_changed = true;
+            }
+            if shown && live.last_visible.get() != Some(true) {
                 self.sleep_queue.cancel(id);
                 live.sleep_reason = None;
             }
         }
         self.advance_sleep();
         self.show_pages(cx);
-        if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
+        if visibility_changed
+            && (self.live.len() > 1 || self.lifecycle.frozen.len() != before_frozen)
+        {
             kick_tick();
         }
     }
@@ -2449,6 +2458,9 @@ impl Shell {
 
     /// The window showing the tab draws again: what changed is drawn only by the tab's pane.
     fn redraw_pane(&self, tab_id: &str, cx: &mut Context<Self>) {
+        if !self.lifecycle.is_shown(tab_id) {
+            return;
+        }
         let window = self
             .pages
             .window_of(tab_id)
@@ -2566,7 +2578,7 @@ impl Shell {
         crate::plugins::shutdown();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();
-        self.engine.write_bookmark_cache(&self.store);
+        self.engine.flush_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {

@@ -47,19 +47,12 @@ impl RowContext {
     pub fn new(
         view: &BrowserWindow,
         theme: &Theme,
-        width: f32,
+        layout: &bay_runtime::sidebar::SidebarLayout,
         cx: &mut Context<BrowserWindow>,
     ) -> Self {
         let shell = view.shell.read(cx);
         let b = &shell.store;
         let target = view.sidebar.target.clone();
-        let layout = super::layouts::layout(
-            shell,
-            &view.id,
-            None,
-            super::inner_width(width) as f64,
-            false,
-        );
         let (line_before, line_after) = match target.as_ref().and_then(|t| t.gap_before.clone()) {
             Some(tail) if tail.starts_with("tail:") => (None, tail_row(&layout.rows, &tail)),
             other => (other, None),
@@ -1785,10 +1778,18 @@ pub(crate) fn page_icon(
     dark: bool,
     cx: &mut App,
 ) -> Option<crate::engine::Favicon> {
-    let profile = shell.read(cx).store.engine_profile(space_id);
-    shell
-        .update(cx, |shell, _| shell.engine.favicon(&profile, url, favicon))
-        .or_else(|| crate::engine::bundled::site_icon(url, dark))
+    let icon = {
+        let s = shell.read(cx);
+        let profile = s.store.engine_profile_ref(space_id);
+        match s.engine.favicon_cached(profile, url, favicon) {
+            Some(found) => found,
+            None => {
+                let profile = profile.to_owned();
+                shell.update(cx, |shell, _| shell.engine.favicon(&profile, url, favicon))
+            }
+        }
+    };
+    icon.or_else(|| crate::engine::bundled::site_icon(url, dark))
 }
 
 /// A tab's icon: its own (`custom`), its page's, the new tab's mark, or the fallback mark.
