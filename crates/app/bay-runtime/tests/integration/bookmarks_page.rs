@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
-    list_ids, path_label, select,
+    Drop, DropOver, FolderStep, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for,
+    folder_rows, folder_step, list_ids, path_label, select,
 };
 use bay_runtime::open::{FolderMode, open_folder};
 use bay_state::Browser;
@@ -251,4 +251,37 @@ fn open_all_opens_the_folders_links_in_order() {
     let windows = b.windows.len();
     open_folder(&mut b, &f, Some(&w), FolderMode::Window);
     assert_eq!(b.windows.len(), windows + 1);
+}
+
+#[test]
+fn the_arrows_walk_the_tree() {
+    // Bar (open) > Work, Travel (closed); Other.
+    let rows = [(0, Some(true)), (1, None), (1, Some(false)), (0, None)];
+    let from = |key, at| folder_step(key, Some(at), &rows);
+    assert_eq!(from("down", 0), Some(FolderStep::Choose(1)));
+    assert_eq!(
+        from("down", 3),
+        Some(FolderStep::Choose(3)),
+        "it stops at the end"
+    );
+    assert_eq!(
+        from("right", 0),
+        Some(FolderStep::Choose(1)),
+        "into an open one"
+    );
+    assert_eq!(from("right", 2), Some(FolderStep::Toggle(2)));
+    assert_eq!(from("right", 1), None);
+    assert_eq!(
+        from("left", 2),
+        Some(FolderStep::Choose(0)),
+        "out to its folder"
+    );
+    assert_eq!(from("left", 0), Some(FolderStep::Toggle(0)));
+    assert_eq!(from("left", 3), None);
+    assert_eq!(
+        folder_step("down", None, &rows),
+        Some(FolderStep::Choose(0))
+    );
+    assert_eq!(folder_step("down", None, &[]), None);
+    assert_eq!(from("x", 0), None);
 }
