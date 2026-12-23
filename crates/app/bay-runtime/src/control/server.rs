@@ -331,6 +331,19 @@ pub(super) fn recv_with_timeout(
     }
 }
 
+/// Whether the program at the other end is Bay's own command. A signed Bay goes by the signature alone, so the command
+/// it installed outside the app counts and a program that only sits in the app's folder doesn't.
+#[cfg(unix)]
+fn is_ours(code: Option<&super::code::CodeIdentity>, executable: Option<&Path>) -> bool {
+    #[cfg(target_os = "macos")]
+    if super::code::own().team.is_some() {
+        return code.is_some_and(|code| code.is_ours(super::code::own()));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = code;
+    is_bundled_bay_cli(executable)
+}
+
 /// Checks whether an executable path belongs to Bay's own bundled `bay` CLI binary or current
 /// test binary (under `cfg(test)`).
 #[cfg(unix)]
@@ -597,13 +610,14 @@ mod unix_impl {
             return None;
         }
         let executable = pid.and_then(executable_for_pid);
-        let bundled = is_bundled_bay_cli(executable.as_deref());
-        Some(PeerIdentity::from_process(
-            pid.unwrap_or(0),
-            Some(uid),
-            executable,
-            bundled,
-        ))
+        #[cfg(target_os = "macos")]
+        let code = crate::control::code::peer(stream);
+        #[cfg(not(target_os = "macos"))]
+        let code = None;
+        let ours = is_ours(code.as_ref(), executable.as_deref());
+        let mut peer = PeerIdentity::from_process(pid.unwrap_or(0), Some(uid), executable, ours);
+        peer.code = code;
+        Some(peer)
     }
 
     #[cfg(target_os = "macos")]

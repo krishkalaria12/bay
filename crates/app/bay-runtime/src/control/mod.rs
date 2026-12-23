@@ -8,6 +8,7 @@
 pub mod apply;
 pub mod caller;
 pub mod catalog;
+pub mod code;
 pub mod commands_policy;
 pub mod events;
 pub mod ops;

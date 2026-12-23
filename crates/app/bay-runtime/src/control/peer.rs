@@ -1,12 +1,14 @@
 //! Peer identity classification and approval doorbell for the native control socket.
 //!
-//! Bundled `bay` CLI binaries are admitted automatically while terminal control is on.
+//! Bay's own `bay` command is admitted automatically while terminal control is on.
 //! Unknown external binaries ring the doorbell so Bay asks the user once, deduplicating
 //! concurrent connections from the same process. Shells, interpreters, debuggers, and
 //! network relays can only receive `AllowOnce` so they never become a permanent backdoor.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+
+use super::code::CodeIdentity;
 
 pub const MAX_WAITING_CONNECTIONS: usize = 16;
 pub const ASK_DEADLINE_SECS: f64 = 60.0;
@@ -56,8 +58,8 @@ const RELAYS_AND_INTERPRETERS: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeerClass {
-    /// Bay's own bundled `bay` binary (admitted automatically when control is on).
-    BundledCli,
+    /// Bay's own `bay` command (admitted automatically when control is on).
+    BayCommand,
     /// A regular compiled native binary or app bundle (may receive Once / 30 min / Always).
     NativeApp,
     /// A shell, script interpreter, debugger, or socket relay (restricted to `AllowOnce`).
@@ -80,6 +82,8 @@ pub struct PeerIdentity {
     pub executable: Option<PathBuf>,
     pub name: String,
     pub class: PeerClass,
+    /// Its signature, where the system can check one.
+    pub code: Option<CodeIdentity>,
 }
 
 impl PeerIdentity {
@@ -87,7 +91,7 @@ impl PeerIdentity {
         pid: u32,
         uid: Option<u32>,
         executable: Option<PathBuf>,
-        bundled_cli: bool,
+        bay_command: bool,
     ) -> Self {
         let stem = executable
             .as_ref()
@@ -95,8 +99,8 @@ impl PeerIdentity {
             .and_then(|n| n.to_str())
             .unwrap_or("Unknown program")
             .to_owned();
-        let class = if bundled_cli {
-            PeerClass::BundledCli
+        let class = if bay_command {
+            PeerClass::BayCommand
         } else if executable.is_none() {
             PeerClass::Unknown
         } else if is_relay_or_interpreter(&stem) {
@@ -110,15 +114,21 @@ impl PeerIdentity {
             executable,
             name: stem,
             class,
+            code: None,
         }
     }
 
     /// Stable approval key for persistent grants (`NativeApp` only).
     pub fn approval_key(&self) -> Option<String> {
-        self.executable
+        let path = self.path()?;
+        self.code
             .as_ref()
-            .and_then(|p| p.to_str())
-            .map(str::to_owned)
+            .and_then(|code| code.approval_key(path))
+            .or_else(|| Some(path.to_owned()))
+    }
+
+    fn path(&self) -> Option<&str> {
+        self.executable.as_ref()?.to_str()
     }
 }
 
@@ -173,7 +183,7 @@ pub struct DoorbellQuestion {
 /// Result of ringing the doorbell for an inbound connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorbellStatus {
-    /// Connection is immediately admitted (bundled CLI or existing valid grant).
+    /// Connection is immediately admitted (Bay's own command or existing valid grant).
     Admitted,
     /// A new prompt should be shown to the user.
     Ask(DoorbellQuestion),
@@ -244,7 +254,7 @@ impl Doorbell {
         now: f64,
     ) -> DoorbellStatus {
         self.prune_expired_maps(now);
-        if peer.class == PeerClass::BundledCli {
+        if peer.class == PeerClass::BayCommand {
             return DoorbellStatus::Admitted;
         }
         let key = peer.approval_key();
@@ -279,7 +289,7 @@ impl Doorbell {
         let question = DoorbellQuestion {
             ask_id: id,
             name: peer.name.clone(),
-            executable: key.clone(),
+            executable: peer.path().map(str::to_owned),
             allow_persistent: peer.class.allows_persistent_grant(),
         };
         let mut connections = BTreeSet::new();
@@ -384,7 +394,7 @@ impl Doorbell {
             .collect()
     }
 
-    /// Revokes a stored approval by executable key.
+    /// Revokes a stored approval by its key.
     pub fn revoke(&mut self, key: &str) -> bool {
         self.approvals.remove(key).is_some()
     }
