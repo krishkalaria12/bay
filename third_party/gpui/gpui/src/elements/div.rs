@@ -41,7 +41,7 @@ use std::{
     time::Duration,
 };
 
-use super::ImageCacheProvider;
+use super::{ImageCacheProvider, hover_fade::HoverFade};
 
 #[cfg(feature = "stacker")]
 type StackSafe<T> = stacksafe::StackSafe<T>;
@@ -2419,6 +2419,9 @@ impl Interactivity {
                     );
                 }
 
+                if let Some(element_state) = element_state.as_mut() {
+                    element_state.advance_hover_fades(cx);
+                }
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
                 let layout_id = f(style, window, cx);
                 (layout_id, element_state)
@@ -2772,7 +2775,16 @@ impl Interactivity {
                                             }
 
                                             if let Some(group) = self.group.clone() {
-                                                GroupHitboxes::push(group, hitbox.id, cx);
+                                                let fade =
+                                                    element_state.as_mut().and_then(|state| {
+                                                        fade_hover(
+                                                            &mut state.group_hover_fade,
+                                                            hitbox.id,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    });
+                                                GroupHitboxes::push(group, hitbox.id, fade, cx);
                                             }
 
                                             if let Some(area) = self.window_control {
@@ -3693,7 +3705,7 @@ impl Interactivity {
     fn compute_style_internal(
         &self,
         hitbox: Option<&Hitbox>,
-        element_state: Option<&mut InteractiveElementState>,
+        mut element_state: Option<&mut InteractiveElementState>,
         window: &mut Window,
         cx: &mut App,
     ) -> Style {
@@ -3721,8 +3733,28 @@ impl Interactivity {
             }
         }
 
+        let group_fade = self
+            .group_hover_style
+            .as_ref()
+            .and_then(|group_hover| GroupHitboxes::fade(&group_hover.group, cx));
+        if let (Some(fade), Some(group_hover)) = (group_fade, self.group_hover_style.as_ref()) {
+            fade_into(&mut style, &group_hover.style, fade, window);
+        }
+        let hover_fade = element_state.as_deref_mut().and_then(|state| {
+            if self.hover_style.is_none() {
+                state.hover_fade = None;
+            } else if let Some(hitbox) = hitbox {
+                return fade_hover(&mut state.hover_fade, hitbox.id, window, cx);
+            } else if cx.hover_fade().is_none() {
+                state.hover_fade = None;
+            }
+            state.hover_fade
+        });
+
         if !cx.has_active_drag() {
-            if let Some(group_hover) = self.group_hover_style.as_ref() {
+            if let Some(group_hover) = self.group_hover_style.as_ref()
+                && group_fade.is_none()
+            {
                 let is_group_hovered =
                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
                         !window.last_input_was_touch() && group_hitbox_id.is_hovered(window)
@@ -3742,7 +3774,9 @@ impl Interactivity {
                 }
             }
 
-            if let Some(hover_style) = self.hover_style.as_ref() {
+            if let Some(hover_style) = self.hover_style.as_ref()
+                && hover_fade.is_none()
+            {
                 let is_hovered = if let Some(hitbox) = hitbox {
                     !window.last_input_was_touch() && hitbox.is_hovered(window)
                 } else if let Some(element_state) = element_state.as_ref() {
@@ -3760,6 +3794,9 @@ impl Interactivity {
                     style.refine(hover_style);
                 }
             }
+        }
+        if let (Some(fade), Some(hover_style)) = (hover_fade, self.hover_style.as_ref()) {
+            fade_into(&mut style, hover_style, fade, window);
         }
 
         let recorded_drag_over = element_state
@@ -3940,6 +3977,53 @@ pub struct InteractiveElementState {
     tooltip_source_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
     drag_over_state: Option<Rc<Cell<DragOverState>>>,
+    hover_fade: Option<HoverFade>,
+    /// The fade of the group the element names, which its members' group hover styles follow.
+    group_hover_fade: Option<HoverFade>,
+}
+
+impl InteractiveElementState {
+    fn advance_hover_fades(&mut self, cx: &App) {
+        let Some(duration) = cx.hover_fade() else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        for fade in [&mut self.hover_fade, &mut self.group_hover_fade]
+            .into_iter()
+            .flatten()
+        {
+            fade.advance(now, duration);
+        }
+    }
+}
+
+/// Points an element's hover fade at whether the pointer is over `hitbox`, and
+/// draws on while it moves. None when hover styles don't fade.
+fn fade_hover(
+    fade: &mut Option<HoverFade>,
+    hitbox: HitboxId,
+    window: &Window,
+    cx: &App,
+) -> Option<HoverFade> {
+    if cx.hover_fade().is_none() {
+        *fade = None;
+        return None;
+    }
+    let now = cx.background_executor().now();
+    let hovered =
+        !cx.has_active_drag() && !window.last_input_was_touch() && hitbox.is_hovered(window);
+    let fade = fade.get_or_insert_with(|| HoverFade::new(hovered, now));
+    fade.head_for(hovered, now);
+    if fade.moving() {
+        window.request_animation_frame();
+    }
+    Some(*fade)
+}
+
+fn fade_into(style: &mut Style, hover: &StyleRefinement, fade: HoverFade, window: &Window) {
+    let mut hovered = style.clone();
+    hovered.refine(hover);
+    fade.apply(style, hovered, window.text_style().color);
 }
 
 /// Whether the drag in progress was over the element, and over which of its
@@ -4386,25 +4470,36 @@ fn handle_tooltip_check_visible_and_update(
 }
 
 #[derive(Default)]
-pub(crate) struct GroupHitboxes(FxHashMap<SharedString, SmallVec<[HitboxId; 1]>>);
+pub(crate) struct GroupHitboxes(
+    FxHashMap<SharedString, SmallVec<[(HitboxId, Option<HoverFade>); 1]>>,
+);
 
 impl Global for GroupHitboxes {}
 
 impl GroupHitboxes {
     pub fn get(name: &SharedString, cx: &mut App) -> Option<HitboxId> {
+        Self::last(name, cx).map(|(hitbox_id, _)| hitbox_id)
+    }
+
+    /// The group's hover fade, when it has one: a group without an id has nowhere to keep it.
+    fn fade(name: &SharedString, cx: &mut App) -> Option<HoverFade> {
+        Self::last(name, cx).and_then(|(_, fade)| fade)
+    }
+
+    fn last(name: &SharedString, cx: &mut App) -> Option<(HitboxId, Option<HoverFade>)> {
         cx.default_global::<Self>()
             .0
             .get(name)
-            .and_then(|bounds_stack| bounds_stack.last())
-            .cloned()
+            .and_then(|stack| stack.last())
+            .copied()
     }
 
-    pub fn push(name: SharedString, hitbox_id: HitboxId, cx: &mut App) {
+    fn push(name: SharedString, hitbox_id: HitboxId, fade: Option<HoverFade>, cx: &mut App) {
         cx.default_global::<Self>()
             .0
             .entry(name)
             .or_default()
-            .push(hitbox_id);
+            .push((hitbox_id, fade));
     }
 
     pub fn pop(name: &SharedString, cx: &mut App) {
