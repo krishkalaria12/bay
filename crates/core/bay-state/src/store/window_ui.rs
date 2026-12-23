@@ -1,6 +1,7 @@
 //! What each window shows besides its tabs (store/windowUi.ts): the command bar, the Downloads panel, Find in a tab,
 //! focus, and the downloads list.
 
+use super::downloads::{START_TIME, start_time};
 use super::model::is_incognito_space;
 use super::{Browser, NewTab, Panel, WindowUi};
 use crate::model::Download;
@@ -175,10 +176,15 @@ impl Browser {
         }
     }
 
-    /// The engine's report of a download: a new one goes first (the list keeps a hundred).
-    pub fn upsert_download(&mut self, d: Download) {
-        if let Some(at) = self.downloads.iter().position(|x| x.id == d.id) {
+    /// The engine's report of a download: a new one goes in by when it started (the list keeps the newest hundred).
+    pub fn upsert_download(&mut self, mut d: Download) {
+        if let Some(at) = self.known_download(&d) {
             let old = &self.downloads[at];
+            if start_time(&d).is_none()
+                && let Some(started) = old.extra.get(START_TIME)
+            {
+                d.extra.insert(START_TIME.to_owned(), started.clone());
+            }
             // The engine still names the path it saved after Tidy Downloads renamed the file; the renamed one stands.
             let next = if old.renamed_from.is_some()
                 && old.renamed_from.as_deref() == Some(d.path.as_str())
@@ -204,8 +210,10 @@ impl Browser {
         {
             return;
         }
-        self.downloads.insert(0, d);
-        self.downloads.truncate(MAX_DOWNLOADS);
+        if self.download_removed(&d.id) {
+            return;
+        }
+        self.list_download(d);
     }
 
     /// Tidy Downloads renamed or moved the file.
@@ -218,22 +226,27 @@ impl Browser {
         }
     }
 
+    /// Takes a download off the list for good.
     pub fn remove_download(&mut self, id: &str) {
-        self.downloads.retain(|d| d.id != id);
+        if let Some(at) = self.downloads.iter().position(|d| d.id == id) {
+            let d = self.downloads.remove(at);
+            self.note_removed(&d);
+        }
     }
 
     /// Clears finished downloads: those the window shows, or every one.
     pub fn clear_downloads(&mut self, window_id: Option<&str>) {
         let window = window_id.and_then(|w| self.windows.get(w)).cloned();
-        self.downloads.retain(|d| {
-            d.state == "downloading"
-                || (window_id.is_some() && !download_visible_in(d, window.as_ref()))
-        });
-    }
-
-    pub fn forget_downloads(&mut self, profile: &str) {
-        self.downloads
-            .retain(|d| d.profile.as_deref() != Some(profile));
+        let goes = |d: &mut Download| {
+            d.state != "downloading"
+                && (window_id.is_none() || download_visible_in(d, window.as_ref()))
+        };
+        let mut gone: Vec<Download> = self.downloads.extract_if(.., goes).collect();
+        // Those past the list's end would come up in place of these.
+        gone.extend(self.unlisted_downloads.extract_if(.., goes));
+        for d in &gone {
+            self.note_removed(d);
+        }
     }
 
     pub fn downloads_in(&self, window_id: &str) -> Vec<&Download> {

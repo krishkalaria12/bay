@@ -2646,6 +2646,8 @@ impl Shell {
                 .filter_map(|live| live.recovery.deadline())
                 .min_by(f64::total_cmp),
             self.pages.background_due(),
+            self.store
+                .erase_downloads_due(&self.engine.listed_downloads),
             freeze_due,
             crate::page_engines::next_due(cx),
             sweep_due,
@@ -2691,6 +2693,7 @@ impl Shell {
             changed = true;
         }
         self.advance_sleep();
+        self.engine.erase_downloads(&mut self.store);
         if !self.quitting {
             let loaded = self.loaded_tabs();
             let due =

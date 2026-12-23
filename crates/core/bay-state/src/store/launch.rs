@@ -71,23 +71,6 @@ fn isolate_legacy_files(dir: &DataDir, isolated: &Isolated) -> Result<(), Docume
 }
 
 impl Browser {
-    /// The saved Downloads list, each given an id of this launch (the engine numbers its own afresh). A list that can't
-    /// be read is left behind: it never costs the session its load.
-    fn load_downloads(&mut self, dir: &DataDir) {
-        let saved = crate::Downloads::load(dir);
-        if saved.as_ref().is_err_and(DocumentError::is_unusable) {
-            let _ = dir.set_aside(crate::downloads::DOWNLOADS, self.now());
-        }
-        self.downloads = saved
-            .ok()
-            .flatten()
-            .map(|d| d.downloads)
-            .unwrap_or_default();
-        for (i, d) in self.downloads.iter_mut().enumerate() {
-            d.id = format!("saved-{i}");
-        }
-    }
-
     /// Loads the saved session at launch; whether there was one. On an error nothing was loaded and the file is as it
     /// was (`Saver::launch` decides what then). `reloaded`: the app's interface restarted without the engine, so each
     /// window keeps the tab it showed whatever settings.launchTab and restoreSession say.

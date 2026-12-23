@@ -52,6 +52,7 @@ pub enum Answer {
         profile: String,
         answer: Value,
     },
+    DownloadsErased(Value),
 }
 
 /// A page's icon as the app shows it: Chrome's, decoded once.
@@ -108,6 +109,8 @@ pub struct EngineLink {
     /// Downloads to open as they finish (Open When Done).
     pub open_when_done: HashSet<String>,
     download_questions: HashSet<String>,
+    /// Profiles whose downloads Chrome has listed since launch.
+    pub listed_downloads: HashSet<String>,
     launch_ms: f64,
 }
 
@@ -138,6 +141,7 @@ impl EngineLink {
             cache_scheduled: false,
             open_when_done: HashSet::new(),
             download_questions: HashSet::new(),
+            listed_downloads: HashSet::new(),
             launch_ms: host::now_ms() as f64,
             data: crate::app::data_dir(),
         }
@@ -341,6 +345,21 @@ impl EngineLink {
         );
     }
 
+    /// Asks Chrome to erase its records of the downloads taken off the list a moment ago, or before this launch.
+    pub fn erase_downloads(&self, b: &mut Browser) {
+        for (profile, ids) in b.take_downloads_to_erase(&self.listed_downloads) {
+            let to = self.sender.clone();
+            self.send(
+                "nn_downloads_remove",
+                &profile,
+                json!({ "ids": ids }),
+                move |answer| {
+                    let _ = to.unbounded_send(Inbound::Answer(Answer::DownloadsErased(answer)));
+                },
+            );
+        }
+    }
+
     fn read_history(&self, profile: &str) {
         let to = self.sender.clone();
         let owner = profile.to_owned();
@@ -398,9 +417,25 @@ impl EngineLink {
                     if let Some(d) =
                         bay_runtime::downloads::parse_engine_download(d, &profile, b, pages)
                     {
+                        if b.download_removed(&d.id) {
+                            crate::diagnostics::hit("removed_downloads_reported");
+                        }
                         b.upsert_download(d);
                     }
                 }
+                if answer.get("downloads").is_some() {
+                    self.listed_downloads.insert(profile);
+                }
+            }
+            Answer::DownloadsErased(answer) => {
+                let missing = answer.get("missing").and_then(Value::as_array);
+                b.downloads_erased(
+                    &missing
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect(),
+                );
             }
             Answer::BookmarkTree { profile, answer } => {
                 let tree = answer.get("bar").is_some().then_some(&answer);
@@ -478,7 +513,7 @@ impl EngineLink {
     pub fn event(&mut self, b: &mut Browser, pages: &bay_runtime::Pages, event: Event) {
         if event.topic == "downloads.removed" {
             if let Some(id) = event.payload.get("id").and_then(Value::as_str) {
-                b.remove_download(id);
+                b.forget_download(id);
                 self.open_when_done.remove(id);
             }
             return;

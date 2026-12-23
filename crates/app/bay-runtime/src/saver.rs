@@ -1,12 +1,13 @@
-//! Saving the session as the store changes (lib/persist.ts): a change is written once the store has been quiet for
-//! SAVE_DELAY_MS, or MAX_WAIT_MS after it when the store never is, and at once on quit. The same document is never
-//! written twice, and one that couldn't be written is tried again without waiting for another change.
+//! Saving the session and the Downloads list as the store changes (lib/persist.ts): a change is written once the store
+//! has been quiet for SAVE_DELAY_MS, or MAX_WAIT_MS after it when the store never is, and at once on quit. The same
+//! document is never written twice, and one that couldn't be written is tried again without waiting for another change.
 
 use std::hash::Hasher;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use bay_state::downloads::DOWNLOADS;
 use bay_state::session::{SESSION, Session};
 use bay_state::{Browser, DataDir, DocumentError};
 
@@ -42,7 +43,16 @@ pub struct SaveReport {
     pub recovered: u64,
 }
 
+/// The session and the Downloads list, each saved on its own: one that can't be written never holds up the other.
 pub struct Saver {
+    session: Document,
+    downloads: Document,
+}
+
+/// One saved file.
+struct Document {
+    name: &'static str,
+    render: fn(&Browser) -> Result<String, DocumentError>,
     dir: DataDir,
     /// When the store first and last changed, while a save waits (ms, the store's clock).
     changed: Option<(f64, f64)>,
@@ -96,6 +106,72 @@ impl Saver {
     /// A saver that writes on the caller's thread.
     pub fn new(dir: DataDir) -> Self {
         Self {
+            session: Document::new(SESSION, Browser::to_session_json, dir.clone()),
+            downloads: Document::new(DOWNLOADS, Browser::to_downloads_json, dir),
+        }
+    }
+
+    /// A saver whose timed saves are written and flushed to disk on a thread of its own, in order; a save on quit
+    /// waits for them, then writes on the caller's.
+    pub fn in_background(dir: DataDir) -> Self {
+        let mut saver = Self::new(dir);
+        for document in saver.documents() {
+            document.writer = Writer::start(document.dir.clone(), document.name, retry_after);
+        }
+        saver
+    }
+
+    fn documents(&mut self) -> [&mut Document; 2] {
+        [&mut self.session, &mut self.downloads]
+    }
+
+    /// The store changed: a save is due once it's quiet.
+    pub fn changed(&mut self, b: &Browser) {
+        for document in self.documents() {
+            document.changed(b);
+        }
+    }
+
+    /// Whether a save waits.
+    pub fn pending(&self) -> bool {
+        self.due_at().is_some()
+    }
+
+    /// When the next waiting save is due (the store's clock), if one waits.
+    pub fn due_at(&self) -> Option<f64> {
+        [&self.session, &self.downloads]
+            .into_iter()
+            .filter_map(Document::due_at)
+            .min_by(f64::total_cmp)
+    }
+
+    /// Saves what is due. Returns whether it wrote (or handed the write over).
+    pub fn tick(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+        let [session, downloads] = self.documents().map(|document| document.tick(b));
+        Ok(session? | downloads?)
+    }
+
+    /// Saves now (quitting), if anything changed since the last save.
+    pub fn flush(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+        let [session, downloads] = self.documents().map(|document| document.flush(b));
+        Ok(session? | downloads?)
+    }
+
+    /// How the session's saves have gone since the last report.
+    pub fn take_report(&mut self) -> SaveReport {
+        self.session.take_report()
+    }
+}
+
+impl Document {
+    fn new(
+        name: &'static str,
+        render: fn(&Browser) -> Result<String, DocumentError>,
+        dir: DataDir,
+    ) -> Self {
+        Self {
+            name,
+            render,
             dir,
             changed: None,
             last: None,
@@ -106,44 +182,26 @@ impl Saver {
         }
     }
 
-    /// A saver whose timed saves are written and flushed to disk on a thread of its own, in order; a save on quit
-    /// waits for them, then writes on the caller's.
-    pub fn in_background(dir: DataDir) -> Self {
-        Self {
-            writer: Writer::start(dir.clone(), retry_after),
-            ..Self::new(dir)
-        }
-    }
-
-    /// The store changed: a save is due once it's quiet.
-    pub fn changed(&mut self, b: &Browser) {
+    fn changed(&mut self, b: &Browser) {
         let now = b.now();
         let first = self.changed.map_or(now, |(first, _)| first);
         self.changed = Some((first, now));
     }
 
-    /// Whether a save waits.
-    pub fn pending(&self) -> bool {
-        self.changed.is_some()
-    }
-
-    /// When the waiting save is due (the store's clock), if one waits.
-    pub fn due_at(&self) -> Option<f64> {
+    fn due_at(&self) -> Option<f64> {
         let (first, last) = self.changed?;
         let due = (last + SAVE_DELAY_MS).min(first + MAX_WAIT_MS);
         Some(self.retry_at.map_or(due, |retry| retry.max(due)))
     }
 
-    /// Saves if a save is due. Returns whether it wrote (or handed the write over).
-    pub fn tick(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+    fn tick(&mut self, b: &Browser) -> Result<bool, DocumentError> {
         match self.due_at() {
             Some(due) if b.now() >= due => self.save(b, false),
             _ => Ok(false),
         }
     }
 
-    /// Saves now (quitting), if anything changed since the last save.
-    pub fn flush(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+    fn flush(&mut self, b: &Browser) -> Result<bool, DocumentError> {
         // The matching hash may still be queued, or waiting to be tried again: only a write that landed counts.
         let unwritten = self.writer.as_ref().is_some_and(Writer::settle);
         if unwritten {
@@ -154,8 +212,7 @@ impl Saver {
         saved
     }
 
-    /// How saves have gone since the last report.
-    pub fn take_report(&mut self) -> SaveReport {
+    fn take_report(&mut self) -> SaveReport {
         let mut report = std::mem::take(&mut self.report);
         if let Some(writer) = &self.writer {
             let theirs = std::mem::take(&mut writer.lock().report);
@@ -185,7 +242,7 @@ impl Saver {
     }
 
     fn write(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
-        let json = b.to_session_json()?;
+        let json = (self.render)(b)?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         hasher.write(json.as_bytes());
         let hash = hasher.finish();
@@ -195,7 +252,7 @@ impl Saver {
         // A timed save goes to the writer; one on quit is written here, after the writer's.
         match &self.writer {
             Some(writer) if !now => writer.send(json),
-            _ => self.dir.write(SESSION, &json)?,
+            _ => self.dir.write(self.name, &json)?,
         }
         self.last = Some(hash);
         Ok(true)
@@ -224,11 +281,11 @@ fn locked(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
 }
 
 impl Writer {
-    fn start(dir: DataDir, retry_after: fn(u32) -> Duration) -> Option<Self> {
+    fn start(dir: DataDir, name: &'static str, retry_after: fn(u32) -> Duration) -> Option<Self> {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let theirs = shared.clone();
         std::thread::Builder::new()
-            .name("bay-session-saver".into())
+            .name(format!("bay-saver-{name}"))
             .spawn(move || {
                 let (queue, changed) = &*theirs;
                 let mut queue = locked(queue);
@@ -254,7 +311,7 @@ impl Writer {
                     let json = queue.next.take().unwrap_or_default();
                     queue.writing = true;
                     drop(queue);
-                    let written = dir.write(SESSION, &json);
+                    let written = dir.write(name, &json);
                     queue = locked(&theirs.0);
                     queue.writing = false;
                     match written {
@@ -265,7 +322,7 @@ impl Writer {
                             (queue.failures, queue.retry_at) = (0, None);
                         }
                         Err(error) => {
-                            eprintln!("bay: the session couldn't be saved: {error}");
+                            eprintln!("bay: {name} couldn't be saved: {error}");
                             queue.report.failed += 1;
                             queue.failures += 1;
                             queue.retry_at = Some(Instant::now() + retry_after(queue.failures));
@@ -328,7 +385,9 @@ mod tests {
     #[test]
     fn a_failed_write_is_tried_again_by_itself() {
         let (scratch, path) = blocked();
-        let writer = Writer::start(DataDir::new(scratch.path()), |_| Duration::from_millis(20));
+        let writer = Writer::start(DataDir::new(scratch.path()), SESSION, |_| {
+            Duration::from_millis(20)
+        });
         let writer = writer.unwrap();
         writer.send("first".into());
         while writer.lock().report.failed == 0 {
@@ -347,7 +406,9 @@ mod tests {
     #[test]
     fn settling_takes_back_a_document_waiting_to_be_tried_again() {
         let (scratch, path) = blocked();
-        let writer = Writer::start(DataDir::new(scratch.path()), |_| Duration::from_millis(200));
+        let writer = Writer::start(DataDir::new(scratch.path()), SESSION, |_| {
+            Duration::from_millis(200)
+        });
         let writer = writer.unwrap();
         writer.send("old".into());
         assert!(writer.settle());

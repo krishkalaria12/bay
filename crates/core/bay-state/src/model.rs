@@ -643,3 +643,12 @@ pub struct Download {
     #[serde(flatten)]
     pub extra: Extra,
 }
+
+impl Download {
+    /// The engine profile whose record it is; `None` for one the engine keeps no record of (WebKit's).
+    pub fn engine_profile(&self) -> Option<&str> {
+        self.extra
+            .get("engineProfile")
+            .and_then(serde_json::Value::as_str)
+    }
+}

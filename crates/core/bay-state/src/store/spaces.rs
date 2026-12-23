@@ -501,6 +501,7 @@ impl Browser {
     /// The engine deleted a profile's data: it's no longer queued.
     pub fn profile_data_deleted(&mut self, engine_id: &str) {
         self.orphaned_profile_data.retain(|e| e != engine_id);
+        self.forget_downloads(engine_id);
     }
 
     /// The spaces' engine profiles, by space id.

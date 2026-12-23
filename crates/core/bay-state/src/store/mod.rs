@@ -7,6 +7,7 @@
 
 pub mod adaptive_dark;
 mod bookmarks;
+mod downloads;
 mod engines;
 mod folders;
 mod groups;
@@ -42,6 +43,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
+use crate::downloads::RemovedDownload;
 use crate::model::{
     BrowserWindow, ClosedGroup, ClosedTab, ClosedWindow, Download, Extra, LocalFilePin, Navigation,
     PinnedFolder, Space, SplitView, Tab, TabGroup,
@@ -423,6 +425,10 @@ pub struct Browser {
     pub find: HashMap<String, FindState>,
     /// The Downloads list, newest first.
     pub downloads: Vec<Download>,
+    /// Older downloads the engine has a record of, past the list's end.
+    pub(super) unlisted_downloads: Vec<Download>,
+    /// Downloads taken off the list that the engine may still report.
+    pub(super) removed_downloads: Vec<RemovedDownload>,
     /// Whether the app shows dark (the system's appearance or the person's choice).
     pub app_dark: bool,
     /// The session's fields this build doesn't model.
@@ -486,6 +492,8 @@ impl Browser {
             closed_peeks: HashMap::new(),
             find: HashMap::new(),
             downloads: Vec::new(),
+            unlisted_downloads: Vec::new(),
+            removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
             env: Env {

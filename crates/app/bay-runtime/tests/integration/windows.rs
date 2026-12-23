@@ -374,3 +374,41 @@ fn a_window_dragging_out_its_only_tab_keeps_it() {
         None
     );
 }
+
+#[test]
+fn a_downloads_list_that_cant_be_written_never_holds_up_the_session() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    // A folder stands in its place.
+    let blocked = dir.path("downloads.json").unwrap();
+    std::fs::create_dir_all(blocked.join("inside")).unwrap();
+    let mut b = browser();
+    window(&mut b, "https://a.com");
+    let mut saver = Saver::new(dir.clone());
+    saver.changed(&b);
+    b.advance(800.0);
+    assert!(saver.tick(&b).is_err());
+    assert!(dir.read("session.json").unwrap().is_some());
+    std::fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(saver.due_at(), Some(b.now() + 2_000.0));
+    b.advance(2_000.0);
+    assert!(saver.tick(&b).unwrap());
+    assert!(dir.read("downloads.json").unwrap().is_some());
+}
+
+#[test]
+fn a_downloads_list_from_another_version_is_kept() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    dir.write("downloads.json", "{\"version\":99,\"downloads\":[]}")
+        .unwrap();
+    let mut b = browser();
+    let (saver, problem) = Saver::launch(&mut b, dir.clone());
+    assert!(saver.is_some() && problem.is_none(), "{problem:?}");
+    assert!(dir.read("downloads.json").unwrap().is_none());
+    let kept = std::fs::read_dir(scratch.path())
+        .unwrap()
+        .filter_map(|file| file.unwrap().file_name().into_string().ok())
+        .any(|name| name.starts_with("downloads.unreadable-"));
+    assert!(kept);
+}
