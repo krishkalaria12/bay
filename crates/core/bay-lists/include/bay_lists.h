@@ -4,6 +4,9 @@
 //
 // A BayLists holds the catalogue and settings behind a lock, so any thread may call it; only bay_lists_open and
 // bay_lists_save touch the disk. The functions taking a directory work on the list files and block on the disk.
+//
+// A null handle or directory, or a failure inside, gives the answer that changes nothing: null, false, 0, or the
+// function's "not done" number. The free functions ignore null.
 
 #ifndef BAY_LISTS_H_
 #define BAY_LISTS_H_
@@ -22,8 +25,8 @@ typedef struct BayLists BayLists;
 typedef struct BayListsBuilt BayListsBuilt;
 
 // Opens the settings in `directory` (<data>/Content Blocker) with the catalogue file `catalogue`
-// (filter_lists.json, may be null); `languages` is a JSON array of the person's languages, or null. Null only when
-// `directory` is. Free with bay_lists_free.
+// (filter_lists.json, may be null); `languages` is a JSON array of the person's languages, or null. Null only when it
+// couldn't be opened. Free with bay_lists_free.
 BayLists *bay_lists_open(const char *directory, const char *catalogue, const char *languages);
 void bay_lists_free(BayLists *lists);
 
@@ -82,7 +85,8 @@ int32_t bay_lists_store(const char *directory, const char *id, const uint8_t *bo
 
 // Builds the engine for `lists` (bay_lists_selected's JSON) from the cache when `use_cache` and the files are the
 // same, else compiles and caches it; `resources` is the scriptlet and redirect resources file, or null. Blocks on the
-// disk and the CPU. Apply it with bay_lists_apply or free it with bay_lists_built_free.
+// disk and the CPU. Apply it with bay_lists_apply or free it with bay_lists_built_free. Null when it couldn't be built,
+// unreadable `lists` included: keep the engine there is.
 BayListsBuilt *bay_lists_build(const char *directory, const char *lists, const char *resources, bool use_cache);
 // The app's stand-in engine (bundled/engine.dat, made with the bundled lists), to apply while bay_lists_build compiles
 // `lists` for the first time. Null when the cache answers for them anyway, or the stand-in doesn't fit them. Blocks on
@@ -91,7 +95,7 @@ BayListsBuilt *bay_lists_stand_in(const char *directory, const char *bundled, co
 // {"lists": n, "ms": n, "source": "cache" | "standIn" | "lists", "resources": bool}.
 char *bay_lists_built_report(const BayListsBuilt *built);
 // Takes the build as the current engine (its counts and timing go into the stats) and gives the engine to the
-// caller, who frees it with bay_blocker_free. Consumes `built`.
+// caller, who frees it with bay_blocker_free; null when it couldn't: keep the engine there is. Consumes `built`.
 BayBlocker *bay_lists_apply(const BayLists *lists, BayListsBuilt *built);
 void bay_lists_built_free(BayListsBuilt *built);
 

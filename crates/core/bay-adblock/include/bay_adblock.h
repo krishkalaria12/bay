@@ -1,5 +1,8 @@
 // Bay's Rust content blocker (crates/core/bay-adblock/src/ffi.rs). Returned strings belong to the library: release them
 // with bay_string_free, and serialized bytes with bay_bytes_free.
+//
+// A NULL blocker or request, or a failure inside, gives the answer that changes nothing: false, NULL, or a request let
+// through. The bay_*_free functions ignore NULL.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -18,7 +21,8 @@ void bay_string_free(char *text);
 // bay_blocker_free, which must come after the last.
 typedef struct BayBlocker BayBlocker;
 
-// From `count` filter lists: lists[i] is a list's text, hosts[i] true for a hosts file (hosts may be NULL). Never NULL.
+// From `count` filter lists: lists[i] is a list's text, hosts[i] true for a hosts file (hosts may be NULL). NULL when
+// it couldn't be built.
 BayBlocker *bay_blocker_new(const char *const *lists, const bool *hosts, size_t count);
 // Per-list permissions: bit 1 allows trusted uBO scriptlets. NULL grants none.
 BayBlocker *bay_blocker_new_with_permissions(const char *const *lists, const bool *hosts, const uint8_t *permissions,
@@ -27,6 +31,7 @@ BayBlocker *bay_blocker_new_with_permissions(const char *const *lists, const boo
 // them instead of copying them, so they must stay readable and unchanged until release(owner), which runs once, on any
 // thread: when the blocker is freed, or before this returns NULL.
 BayBlocker *bay_blocker_deserialize(const uint8_t *data, size_t length, void *owner, void (*release)(void *owner));
+// NULL, and *length 0, when they couldn't be written.
 uint8_t *bay_blocker_serialize(const BayBlocker *blocker, size_t *length);
 void bay_bytes_free(uint8_t *data, size_t length);
 void bay_blocker_free(BayBlocker *blocker);
@@ -51,7 +56,8 @@ BayBlockerMatch bay_blocker_match(const BayBlocker *blocker, const char *url, co
 // body worker and be used with a new blocker after a list update. Free once after the final callback.
 // Arguments and result ownership are as for the corresponding bay_blocker_* functions below.
 typedef struct BayFilterRequest BayFilterRequest;
-// A nonzero Chromium navigation ID lets a throttle and loader share identical inputs.
+// A nonzero Chromium navigation ID lets a throttle and loader share identical inputs. NULL when it couldn't be made: ask
+// the bay_blocker_* functions instead.
 const BayFilterRequest *bay_filter_new(const char *url, const char *source, const char *type, const char *method,
                                        int64_t navigation_id);
 void bay_filter_free(const BayFilterRequest *hop);

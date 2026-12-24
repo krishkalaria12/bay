@@ -225,19 +225,24 @@ void Download(NSString *listId, NSArray<NSString *> *urls, NSUInteger urlIndex, 
 // MARK: Building the engine
 
 // Reports a build, then hands it to the main thread, which makes it the live engine unless a newer selection replaced it
-// meanwhile; `then` runs there with whether it did.
-void Apply(BayListsBuilt *built, NSUInteger generation, void (^_Nullable then)(BOOL current)) {
-  NSDictionary *report = JSONFrom(bay_lists_built_report(built));
-  NSLog(@"[blocker] %@ lists in %.0f ms (%@)", report[@"lists"], [report[@"ms"] doubleValue], report[@"source"]);
-  if (![report[@"resources"] boolValue]) NSLog(@"[blocker] missing or invalid bundled scriptlet/redirect resources");
+// meanwhile; `then` runs there with whether it did. A failed build (null) leaves the engine there is.
+void Apply(BayListsBuilt *_Nullable built, NSUInteger generation, void (^_Nullable then)(BOOL current)) {
+  if (built) {
+    NSDictionary *report = JSONFrom(bay_lists_built_report(built));
+    NSLog(@"[blocker] %@ lists in %.0f ms (%@)", report[@"lists"], [report[@"ms"] doubleValue], report[@"source"]);
+    if (![report[@"resources"] boolValue]) NSLog(@"[blocker] missing or invalid bundled scriptlet/redirect resources");
+  } else {
+    NSLog(@"[blocker] couldn't build the engine");
+  }
   dispatch_async(dispatch_get_main_queue(), ^{
-    const BOOL current = generation == gGeneration.load();
+    BayBlocker *blocker = nullptr;
+    if (generation == gGeneration.load()) blocker = bay_lists_apply(Lists(), built);
+    else bay_lists_built_free(built);
+    const BOOL current = blocker != nullptr;
     if (current) {
-      gEngine = std::make_shared<Engine>(bay_lists_apply(Lists(), built));
+      gEngine = std::make_shared<Engine>(blocker);
       PublishLive();
       Emit();
-    } else {
-      bay_lists_built_free(built);
     }
     if (then) then(current);
   });
@@ -436,8 +441,9 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
   completion = [completion copy];
   dispatch_async(Work(), ^{
-    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr)) ?: @"";
-    dispatch_async(dispatch_get_main_queue(), ^{ completion(key); });
+    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
+    // No key: WebKit pages keep the rules they have, rather than compiling some under an empty one.
+    if (key) dispatch_async(dispatch_get_main_queue(), ^{ completion(key); });
   });
 }
 
@@ -465,7 +471,8 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 
 + (void)setList:(NSString *)listId enabled:(BOOL)enabled completion:(void (^)(NSString *))completion {
   if (!bay_lists_known(Lists(), listId.UTF8String)) return completion([@"no list " stringByAppendingString:listId ?: @""]);
-  if (bay_lists_set_list(Lists(), listId.UTF8String, enabled) == 0) return completion(nil);
+  const int32_t changed = bay_lists_set_list(Lists(), listId.UTF8String, enabled);
+  if (changed <= 0) return completion(changed ? [@"couldn't change list " stringByAppendingString:listId] : nil);
   SaveSettings();
   // Done when the engine has it (a new list downloads first), as uBO answered once its lists had reloaded. A list that
   // couldn't be downloaded isn't turned on.
