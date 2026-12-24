@@ -412,7 +412,7 @@ fn unix_control_server_round_trips_requests_and_cleans_up_socket() {
 }
 
 fn test_browser() -> bay_state::Browser {
-    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let _ = b.create_window(bay_state::store::CreateWindow {
         url: Some("https://example.com".to_owned()),
         ..Default::default()

@@ -6,7 +6,7 @@ use bay_state::{
 use serde_json::json;
 
 fn browser() -> Browser {
-    Browser::new(bay_state::store::resolve_typed)
+    Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms)
 }
 
 #[test]

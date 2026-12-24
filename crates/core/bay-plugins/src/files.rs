@@ -8,7 +8,6 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::lock;
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
@@ -173,10 +172,9 @@ pub fn package_stamp(source: &Path) -> Result<u64, Refusal> {
     Ok(stamp.finish())
 }
 
-fn stamp() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
+/// What tells one staged or removed copy of a plugin from another: digits, as its approval record requires.
+fn copy_number() -> u64 {
+    getrandom::u64().expect("the system has randomness")
 }
 
 /// Static package validation and a SHA-256 provenance digest of the sorted, length-prefixed file contents.
@@ -377,7 +375,7 @@ pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
     let package = check_package(source)?;
     fs::create_dir_all(root)
         .map_err(|e| Refusal(format!("Couldn’t make the plugins folder: {e}")))?;
-    let staging = root.join(format!(".adding-{}-{}", package.manifest.id, stamp()));
+    let staging = root.join(format!(".adding-{}-{}", package.manifest.id, copy_number()));
     fs::create_dir(&staging).map_err(|e| Refusal(format!("Couldn’t stage the plugin: {e}")))?;
     let staged = Staged {
         folder: staging,
@@ -444,7 +442,7 @@ pub fn install(root: &Path, source: &Path) -> Result<Manifest, Refusal> {
     }
     let staged = stage(root, source)?;
     let manifest = staged.package().manifest.clone();
-    let old = root.join(format!(".removing-{}-{}", manifest.id, stamp()));
+    let old = root.join(format!(".removing-{}-{}", manifest.id, copy_number()));
     staged.activate(root, &old)?;
     let _ = fs::remove_dir_all(old);
     Ok(manifest)
@@ -459,7 +457,7 @@ pub fn remove(root: &Path, id: &str) -> bool {
     if !target.exists() {
         return true;
     }
-    let gone = root.join(format!(".removing-{id}-{}", stamp()));
+    let gone = root.join(format!(".removing-{id}-{}", copy_number()));
     fs::rename(&target, &gone).is_ok() && {
         let _ = fs::remove_dir_all(&gone);
         true

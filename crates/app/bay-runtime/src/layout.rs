@@ -261,7 +261,7 @@ mod tests {
     const TOTAL: f64 = 1007.;
 
     fn split(sides: &[SplitSide]) -> (Browser, String) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow {
             url: Some("https://a.example/".into()),
             ..Default::default()

@@ -29,7 +29,10 @@ third_party/   vendored GPUI and adblock-rust with Bay's changes (path dependenc
 
 Every crate sits in `crates/<layer>/<crate>`. A crate may depend only on its own layer and the layers above it in
 this list. `cargo xtask layers` enforces this rule in CI and in the pre-push hook. It also keeps GPUI out of every
-layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code below `tools`.
+layer below `ui`, keeps async runtimes and HTTP clients out of shipped code below `tools`, and rejects clock reads
+(`SystemTime::now`, `Instant::now`, `.elapsed()` and the like) in what `core` ships. The few functions a foreign host
+calls straight in the core, with no Rust host above to give the time, are listed with their reasons in
+`crates/tools/xtask/src/clocks.rs`.
 
 | Layer | What goes there | Crates |
 | --- | --- | --- |

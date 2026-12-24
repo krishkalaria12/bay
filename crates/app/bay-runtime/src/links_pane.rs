@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn moves_and_deletes_saved_rules() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let rule = |id: &str| json!({"id": id, "pattern": format!("{id}.com"), "matchType": "contains", "destination": {"kind": "mostRecentSpace"}});
         save_rules(&mut b, vec![rule("a"), rule("b"), rule("c")]);
         let ids = |b: &Browser| -> Vec<String> {

@@ -126,7 +126,7 @@ fn rows_are_one_gap_apart_but_for_the_line_which_parts_only_what_is_pinned() {
         layout.row("divider").unwrap().kind.clone()
     };
     assert_eq!(line(&s, &f.w), RowKind::Divider { parts: true });
-    let mut bare = Browser::new(bay_state::store::resolve_typed);
+    let mut bare = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
     let w = bare.create_window(CreateWindow {
         url: Some("https://page.example".into()),
         ..Default::default()

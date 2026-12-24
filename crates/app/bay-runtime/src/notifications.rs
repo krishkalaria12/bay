@@ -282,7 +282,7 @@ mod tests {
     }
 
     fn browser(incognito: bool) -> (Browser, String) {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow {
             url: Some("https://chat.example/".into()),
             incognito,

@@ -129,7 +129,7 @@ mod tests {
     use bay_state::store::{CreateWindow, NewTab, OpenPane, resolve_typed};
 
     fn setup() -> (Browser, String, Vec<String>) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow {
             url: Some("https://a.example/".into()),
             ..Default::default()

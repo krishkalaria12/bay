@@ -718,7 +718,7 @@ mod tests {
     }
 
     fn browser(url: Option<&str>) -> (Browser, String, String) {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow {
             url: url.map(str::to_owned),
             ..Default::default()

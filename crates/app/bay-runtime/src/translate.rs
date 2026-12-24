@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn a_tab_uses_its_space_translation_exclusions() {
         use bay_state::store::{CreateWindow, NewTab, resolve_typed};
-        let mut browser = bay_state::Browser::new(resolve_typed);
+        let mut browser = bay_state::Browser::new(resolve_typed, crate::clock::now_ms);
         let window = browser.create_window(CreateWindow::default());
         let tab = browser
             .new_tab(

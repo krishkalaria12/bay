@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn deferred_actions_reject_changed_documents_and_revoked_contributions() {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.com".into()),
             ..Default::default()
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn portable_plugins_require_their_bound_public_scope() {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow::default());
         let mut manifest = bay_plugins::manifest::check(
             r#"{"manifestVersion":1,"id":"notes","name":"Notebook","version":"1.0.0"}"#,
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn both_profile_and_current_page_must_allow_an_extension() {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow::default());
         let private = b.create_window(CreateWindow {
             incognito: true,

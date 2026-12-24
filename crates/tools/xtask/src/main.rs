@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod clocks;
 mod design;
 mod harness;
 mod headers;
@@ -14,7 +15,8 @@ commands:
   design    find design values typed into the desktop app's screens (--update shortens the list of old ones)
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
   harness   check that what ships has no dev harness
-  layers    check that each crate depends only on its own layer and the ones below (ARCHITECTURE.md)
+  layers    check that each crate depends only on its own layer and the ones below, and that the core
+            reads no clock (ARCHITECTURE.md)
   plugin-contract  check generated plugin declarations for drift
   check     run every check";
 

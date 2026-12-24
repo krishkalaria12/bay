@@ -362,7 +362,7 @@ mod pointer_tests {
     use bay_state::{Browser, number::JsNumber, store::CreateWindow};
     #[test]
     fn pointer_crosses_into_the_other_window_without_changing_screen_geometry() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let source = b.create_window(CreateWindow::default());
         let target = b.create_window(CreateWindow::default());
         b.windows.get_mut(&source).unwrap().frame = Some([0., 0., 800., 600.].map(JsNumber));
@@ -379,7 +379,7 @@ mod pointer_tests {
 
     #[test]
     fn detached_window_keeps_store_state_and_plans_reopen() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let id = b.create_window(CreateWindow::default());
         let mut windows = Windows::default();
         assert!(

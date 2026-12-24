@@ -35,9 +35,7 @@ pub trait Host: Send + Sync {
     fn changed(&self);
     /// Now, in milliseconds.
     fn now(&self) -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as i64)
+        now_ms()
     }
     /// The app is quitting: work for the store or the network now gets no answer, and sync stops waiting for one.
     fn going(&self) -> bool {
@@ -47,6 +45,13 @@ pub trait Host: Send + Sync {
     fn pause(&self, ms: u64) {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
+}
+
+/// The system's time, in milliseconds.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// Runs `work` on the store and waits for its answer; None once the app is going.

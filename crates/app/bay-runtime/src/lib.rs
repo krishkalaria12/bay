@@ -16,6 +16,7 @@ pub mod boosts_doc;
 pub mod capture;
 pub mod clear_specks;
 pub mod cli;
+pub mod clock;
 pub mod command_bar;
 pub mod control;
 pub mod desktop_shortcuts;

@@ -35,7 +35,7 @@ fn seeded_color_formats_agree_and_unicode_input_never_panics() {
 fn a_solid_window_takes_its_pages_colour_unless_its_space_has_a_theme_and_glass_never() {
     use bay_state::store::{CreateWindow, LivePatch};
     use bay_theme::{LookInputs, theme_key};
-    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, || 1_764_000_000_000.0);
     b.update_settings([("windowMaterial".to_owned(), serde_json::json!("solid"))]);
     let w = b.create_window(CreateWindow {
         url: Some("https://a.com".into()),

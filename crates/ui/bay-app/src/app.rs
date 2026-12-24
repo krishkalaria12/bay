@@ -541,7 +541,7 @@ pub struct Shell {
 impl Shell {
     fn new(sender: UnboundedSender<Inbound>) -> Self {
         let _restore = crate::diagnostics::span("restore");
-        let mut store = Browser::new(bay_state::store::resolve_typed);
+        let mut store = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         store.set_app_urls(crate::sharing::is_app_url);
         let (saver, launch_problem) =
             data_dir().map_or((None, None), |dir| Saver::launch(&mut store, dir));

@@ -603,7 +603,7 @@ mod tests {
     use bay_state::store::{CreateWindow, NewTab, resolve_typed};
 
     fn fixture() -> (Browser, String, Vec<String>) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow::default());
         for _ in 0..2 {
             b.new_tab(&window, NewTab::default());

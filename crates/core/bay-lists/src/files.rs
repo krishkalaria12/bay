@@ -12,7 +12,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bay_adblock::{Blocker, FilterList, ListCounts};
 use regex::bytes::Regex;
@@ -73,7 +73,6 @@ pub struct Built {
     pub blocker: Blocker,
     /// Each compiled list with its rule counts, in compile order.
     pub counts: Vec<(String, ListCounts)>,
-    pub ms: f64,
     pub source: Source,
     /// The scriptlet and redirect resources loaded.
     pub resources: bool,
@@ -309,13 +308,7 @@ fn cache_matches(directory: &Path, ids: &[String], key: &str) -> bool {
         && read_json(&directory.join("engine.lists.json")) == Some(json!(ids))
 }
 
-fn finish(
-    blocker: Blocker,
-    ids: Vec<String>,
-    resources: Option<&Path>,
-    source: Source,
-    start: Instant,
-) -> Built {
+fn finish(blocker: Blocker, ids: Vec<String>, resources: Option<&Path>, source: Source) -> Built {
     let resources = resources.is_some_and(|path| blocker.use_resources_file(path));
     let counts = blocker.list_counts();
     let counts = if counts.len() == ids.len() {
@@ -326,7 +319,6 @@ fn finish(
     Built {
         blocker,
         counts,
-        ms: start.elapsed().as_secs_f64() * 1000.0,
         source,
         resources,
     }
@@ -341,7 +333,6 @@ pub fn build(
     resources: Option<&Path>,
     use_cache: bool,
 ) -> Built {
-    let start = Instant::now();
     let (present, ids, key) = present(directory, lists);
     let cached = (use_cache && cache_matches(directory, &ids, &key))
         .then(|| load_engine(&directory.join("engine.dat")))
@@ -353,7 +344,7 @@ pub fn build(
             Source::Lists,
         ),
     };
-    finish(blocker, ids, resources, source, start)
+    finish(blocker, ids, resources, source)
 }
 
 /// The app's stand-in engine (`bundled/engine.dat`), to block with while [`build`] compiles `lists`: that takes a
@@ -366,7 +357,6 @@ pub fn stand_in(
     lists: &[ListSource],
     resources: Option<&Path>,
 ) -> Option<Built> {
-    let start = Instant::now();
     let (_, ids, key) = present(directory, lists);
     if ids.iter().any(|id| id == MY_FILTERS) || cache_matches(directory, &ids, &key) {
         return None;
@@ -377,13 +367,7 @@ pub fn stand_in(
         return None;
     }
     let blocker = load_engine(&bundled.join("engine.dat"))?;
-    Some(finish(
-        blocker,
-        made.lists,
-        resources,
-        Source::StandIn,
-        start,
-    ))
+    Some(finish(blocker, made.lists, resources, Source::StandIn))
 }
 
 /// What `engine.json` says of the stand-in beside it.
