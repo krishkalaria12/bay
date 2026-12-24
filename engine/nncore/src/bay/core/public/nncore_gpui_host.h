@@ -150,6 +150,31 @@ typedef struct nncore_gpui_pointer_event {
   int32_t first_mouse;
 } nncore_gpui_pointer_event;
 
+// The pointer's shape over GPUI content. A page under the pointer sets its own.
+enum {
+  NNCORE_GPUI_CURSOR_ARROW = 0,
+  NNCORE_GPUI_CURSOR_TEXT = 1,
+  NNCORE_GPUI_CURSOR_CROSSHAIR = 2,
+  NNCORE_GPUI_CURSOR_GRABBING = 3,
+  NNCORE_GPUI_CURSOR_GRAB = 4,
+  NNCORE_GPUI_CURSOR_POINTER = 5,
+  NNCORE_GPUI_CURSOR_W_RESIZE = 6,
+  NNCORE_GPUI_CURSOR_E_RESIZE = 7,
+  NNCORE_GPUI_CURSOR_EW_RESIZE = 8,
+  NNCORE_GPUI_CURSOR_N_RESIZE = 9,
+  NNCORE_GPUI_CURSOR_S_RESIZE = 10,
+  NNCORE_GPUI_CURSOR_NS_RESIZE = 11,
+  NNCORE_GPUI_CURSOR_NWSE_RESIZE = 12,
+  NNCORE_GPUI_CURSOR_NESW_RESIZE = 13,
+  NNCORE_GPUI_CURSOR_COL_RESIZE = 14,
+  NNCORE_GPUI_CURSOR_ROW_RESIZE = 15,
+  NNCORE_GPUI_CURSOR_VERTICAL_TEXT = 16,
+  NNCORE_GPUI_CURSOR_NOT_ALLOWED = 17,
+  NNCORE_GPUI_CURSOR_ALIAS = 18,
+  NNCORE_GPUI_CURSOR_COPY = 19,
+  NNCORE_GPUI_CURSOR_CONTEXT_MENU = 20,
+};
+
 enum {
   NNCORE_GPUI_WHEEL_LINES = 0,
   NNCORE_GPUI_WHEEL_PIXELS = 1,
@@ -578,6 +603,12 @@ typedef struct nncore_gpui_host_api {
   void (*window_set_a11y_tree)(void* host,
                                nncore_gpui_window* window,
                                nncore_gpui_str tree_json);
+  // Optional tail. The pointer's shape while it is over GPUI content
+  // (NNCORE_GPUI_CURSOR_*). It stays until the next call; unknown values are
+  // the arrow.
+  void (*window_set_cursor)(void* host,
+                            nncore_gpui_window* window,
+                            uint32_t cursor);
 } nncore_gpui_host_api;
 
 // ---------------------------------------------------------------------------

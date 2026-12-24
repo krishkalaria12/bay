@@ -322,6 +322,14 @@ impl ChromeWindow {
             unsafe { set_tree(h.host, self.native(), ffi::Str::new(tree_json)) };
         }
     }
+    /// The pointer's shape over GPUI content (`ffi::CURSOR_*`).
+    pub fn set_cursor(&self, cursor: u32) {
+        if let Some(h) = host()
+            && let Some(set_cursor) = h.window_set_cursor
+        {
+            unsafe { set_cursor(h.host, self.native(), cursor) };
+        }
+    }
     /// Reports an unexpected renderer/composition detach so the app can recover this window.
     pub fn emit_renderer_lost(&self) {
         if self.0.auxiliary {
@@ -608,6 +616,15 @@ struct PageInner {
     mount: RefCell<Option<(ChromeWindow, u64, u64)>>,
     queued: RefCell<Vec<(String, Value, PageReply)>>,
 }
+impl PageInner {
+    /// Mounts from the page's address from now on; whether it was to adopt a page.
+    fn forget_adoption(&self) -> bool {
+        self.props
+            .borrow_mut()
+            .as_object_mut()
+            .is_some_and(|props| props.remove("adoptId").is_some())
+    }
+}
 type PageReply = Box<dyn FnOnce(Result<Value, String>)>;
 #[derive(Clone)]
 pub struct PageView(Rc<PageInner>);
@@ -649,9 +666,6 @@ impl PageView {
     pub fn recover_failed_mount(&self, recover: bool) {
         self.0.recover_mount.set(recover);
     }
-    pub fn has_mount_recovery(&self) -> bool {
-        self.0.recover_mount.get()
-    }
     /// Registers the attachment before painting. Reservations defer until the asynchronous mount finishes.
     pub fn attach(
         &self,
@@ -685,10 +699,16 @@ impl PageView {
                 return;
             };
             if lease == 0 {
-                if let Some(page) = p.page.upgrade()
-                    && page.recover_mount.get()
-                {
-                    emit_page(page.key.clone(), "onMountFailed".into(), "{}".into());
+                if let Some(page) = p.page.upgrade() {
+                    if page.recover_mount.get() {
+                        emit_page(page.key.clone(), "onMountFailed".into(), "{}".into());
+                    } else if page.epoch.get() == p.epoch && page.forget_adoption() {
+                        // The page to adopt is gone (a tab back from a closed window): load its address instead.
+                        eprintln!("bay: reloading a page that couldn't be adopted: {error}");
+                        emit_page(page.key.clone(), "onAdoptionLost".into(), "{}".into());
+                        PageView(page).attach(&p.window, p.view, p.ready);
+                        return;
+                    }
                 }
                 (p.ready)(Err(error));
                 return;

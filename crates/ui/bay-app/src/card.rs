@@ -95,7 +95,8 @@ impl CardLayout {
                 true => (room.left - layout::CARD_INSET).max(0.),
                 false => 0.,
             },
-            window_end: if caption_end {
+            // Without a toolbar, the window buttons have their own bar above the card, or float over it.
+            window_end: if caption_end && toolbar {
                 (room.right - layout::CARD_INSET).max(0.)
             } else {
                 0.
@@ -988,7 +989,16 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
             "Open Search",
             corner::PALETTE,
             &r,
-            move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&window_id, "")),
+            move |_, _, cx| {
+                update_store(&shell, cx, |b| {
+                    if cfg!(target_os = "linux")
+                        && b.windows.get(&window_id).is_some_and(|w| !w.incognito)
+                    {
+                        crate::diagnostics::hit("new_tab_search_activations");
+                    }
+                    b.open_panel(&window_id, "");
+                });
+            },
         ))
         .into_any_element()
 }

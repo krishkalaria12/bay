@@ -89,6 +89,7 @@ fn offered(only: Only) -> bool {
         Only::AppIcon => CURRENT.app_icon,
         Only::LittleBay => CURRENT.little_bay_global,
         Only::WebKit => CURRENT.webkit_pages,
+        Only::WindowControlsBar => CURRENT.window_controls_bar,
     }
 }
 

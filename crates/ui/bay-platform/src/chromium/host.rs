@@ -346,6 +346,10 @@ impl HostedWindowHost for Adapter {
             HostedWindowCommand::SetBackground(_) => {
                 return Ok(());
             }
+            HostedWindowCommand::SetCursor(style) => {
+                self.chrome.set_cursor(cursor(style));
+                return Ok(());
+            }
             HostedWindowCommand::StartWindowMove => ffi::COMMAND_START_MOVE,
             HostedWindowCommand::ShowWindowMenu(position) => {
                 let chrome = self.chrome.clone();
@@ -786,6 +790,31 @@ fn hosted_state(state: ffi::WindowState) -> HostedWindowState {
         },
     }
 }
+fn cursor(style: CursorStyle) -> u32 {
+    match style {
+        CursorStyle::Arrow => ffi::CURSOR_ARROW,
+        CursorStyle::IBeam => ffi::CURSOR_TEXT,
+        CursorStyle::Crosshair => ffi::CURSOR_CROSSHAIR,
+        CursorStyle::ClosedHand => ffi::CURSOR_GRABBING,
+        CursorStyle::OpenHand => ffi::CURSOR_GRAB,
+        CursorStyle::PointingHand => ffi::CURSOR_POINTER,
+        CursorStyle::ResizeLeft => ffi::CURSOR_W_RESIZE,
+        CursorStyle::ResizeRight => ffi::CURSOR_E_RESIZE,
+        CursorStyle::ResizeLeftRight => ffi::CURSOR_EW_RESIZE,
+        CursorStyle::ResizeUp => ffi::CURSOR_N_RESIZE,
+        CursorStyle::ResizeDown => ffi::CURSOR_S_RESIZE,
+        CursorStyle::ResizeUpDown => ffi::CURSOR_NS_RESIZE,
+        CursorStyle::ResizeUpLeftDownRight => ffi::CURSOR_NWSE_RESIZE,
+        CursorStyle::ResizeUpRightDownLeft => ffi::CURSOR_NESW_RESIZE,
+        CursorStyle::ResizeColumn => ffi::CURSOR_COL_RESIZE,
+        CursorStyle::ResizeRow => ffi::CURSOR_ROW_RESIZE,
+        CursorStyle::IBeamCursorForVerticalLayout => ffi::CURSOR_VERTICAL_TEXT,
+        CursorStyle::OperationNotAllowed => ffi::CURSOR_NOT_ALLOWED,
+        CursorStyle::DragLink => ffi::CURSOR_ALIAS,
+        CursorStyle::DragCopy => ffi::CURSOR_COPY,
+        CursorStyle::ContextualMenu => ffi::CURSOR_CONTEXT_MENU,
+    }
+}
 pub(super) fn register(window: AnyWindowHandle, adapter: &Rc<Adapter>) {
     adapter.registration.set(Some(window));
     WINDOWS.with_borrow_mut(|all| all.insert(window, Rc::downgrade(adapter)));
@@ -811,14 +840,11 @@ pub(super) fn attach_page(
         adapter.views.borrow_mut().insert(view, id);
         adapter.pages.borrow_mut().insert(view, page.clone());
         let weak = Rc::downgrade(&adapter);
-        let recover = page.has_mount_recovery();
         page.attach(&adapter.chrome, id, move |result| {
             if let Some(adapter) = weak.upgrade() {
+                // The window stays, with nothing drawn where the page would be.
                 if let Err(e) = result {
                     adapter.operation_failed(anyhow::anyhow!(e));
-                    if !recover {
-                        adapter.detach();
-                    }
                 }
                 if let Some(h) = adapter.handle() {
                     h.resource_ready();

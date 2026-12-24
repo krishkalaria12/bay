@@ -68,13 +68,15 @@ _Static_assert(offsetof(nncore_gpui_window_delegate, file_drop) == 136,
                "file drop tail");
 _Static_assert(offsetof(nncore_gpui_window_delegate, a11y_action) == 144,
                "a11y action tail");
-_Static_assert(sizeof(nncore_gpui_host_api) == 280, "64-bit host table");
+_Static_assert(sizeof(nncore_gpui_host_api) == 288, "64-bit host table");
 _Static_assert(offsetof(nncore_gpui_host_api, page_command) == 248,
                "host table tail");
 _Static_assert(offsetof(nncore_gpui_host_api, page_release_offer) == 264,
                "offer release tail");
 _Static_assert(offsetof(nncore_gpui_host_api, window_set_a11y_tree) == 272,
                "a11y tree tail");
+_Static_assert(offsetof(nncore_gpui_host_api, window_set_cursor) == 280,
+               "cursor tail");
 _Static_assert(sizeof(nncore_gpui_app_api) == 48, "64-bit app table");
 _Static_assert(sizeof(nncore_gpui_start_params) == 56, "64-bit start params");
 #endif

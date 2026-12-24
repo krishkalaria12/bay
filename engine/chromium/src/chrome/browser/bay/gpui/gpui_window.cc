@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/bay/gpui/composition_host.h"
 #include "chrome/browser/bay/gpui/gpui_a11y.h"
 #include "chrome/browser/bay/gpui/gpui_host.h"
@@ -37,6 +38,8 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/clipboard/file_info.h"
+#include "ui/base/cursor/cursor.h"
+#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
 #include "ui/base/dragdrop/drop_target_event.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
@@ -53,6 +56,7 @@
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
@@ -67,9 +71,59 @@ namespace {
 nncore_gpui_str Borrow(const std::string& value) {
   return {value.data(), value.size()};
 }
+// Long enough for a cold start's first frame, short enough to not look stuck.
+constexpr base::TimeDelta kFirstFrameTimeout = base::Seconds(3);
 double PrimaryHeight() {
   auto* screen = display::Screen::Get();
   return screen ? screen->GetPrimaryDisplay().bounds().height() : 0;
+}
+
+ui::mojom::CursorType CursorTypeFor(uint32_t cursor) {
+  using ui::mojom::CursorType;
+  switch (cursor) {
+    case NNCORE_GPUI_CURSOR_TEXT:
+      return CursorType::kIBeam;
+    case NNCORE_GPUI_CURSOR_CROSSHAIR:
+      return CursorType::kCross;
+    case NNCORE_GPUI_CURSOR_GRABBING:
+      return CursorType::kGrabbing;
+    case NNCORE_GPUI_CURSOR_GRAB:
+      return CursorType::kGrab;
+    case NNCORE_GPUI_CURSOR_POINTER:
+      return CursorType::kHand;
+    case NNCORE_GPUI_CURSOR_W_RESIZE:
+      return CursorType::kWestResize;
+    case NNCORE_GPUI_CURSOR_E_RESIZE:
+      return CursorType::kEastResize;
+    case NNCORE_GPUI_CURSOR_EW_RESIZE:
+      return CursorType::kEastWestResize;
+    case NNCORE_GPUI_CURSOR_N_RESIZE:
+      return CursorType::kNorthResize;
+    case NNCORE_GPUI_CURSOR_S_RESIZE:
+      return CursorType::kSouthResize;
+    case NNCORE_GPUI_CURSOR_NS_RESIZE:
+      return CursorType::kNorthSouthResize;
+    case NNCORE_GPUI_CURSOR_NWSE_RESIZE:
+      return CursorType::kNorthWestSouthEastResize;
+    case NNCORE_GPUI_CURSOR_NESW_RESIZE:
+      return CursorType::kNorthEastSouthWestResize;
+    case NNCORE_GPUI_CURSOR_COL_RESIZE:
+      return CursorType::kColumnResize;
+    case NNCORE_GPUI_CURSOR_ROW_RESIZE:
+      return CursorType::kRowResize;
+    case NNCORE_GPUI_CURSOR_VERTICAL_TEXT:
+      return CursorType::kVerticalText;
+    case NNCORE_GPUI_CURSOR_NOT_ALLOWED:
+      return CursorType::kNotAllowed;
+    case NNCORE_GPUI_CURSOR_ALIAS:
+      return CursorType::kAlias;
+    case NNCORE_GPUI_CURSOR_COPY:
+      return CursorType::kCopy;
+    case NNCORE_GPUI_CURSOR_CONTEXT_MENU:
+      return CursorType::kContextMenu;
+    default:
+      return CursorType::kPointer;
+  }
 }
 
 // Preserve FillLayout's per-axis minimum sizing while reserving native menu
@@ -133,6 +187,17 @@ class InputView final : public views::Textfield {
                                             : fallback.height());
   }
   void OnPaint(gfx::Canvas*) override {}
+  // GPUI names the shape. Textfield's own answer is a caret everywhere.
+  ui::Cursor GetCursor(const ui::MouseEvent&) override { return cursor_; }
+  void SetPointerCursor(ui::mojom::CursorType type) {
+    if (cursor_.type() == type)
+      return;
+    cursor_ = ui::Cursor(type);
+    // Views asks only when the pointer moves, before GPUI has seen that move.
+    // Pages are native children with their own cursor, so leave theirs alone.
+    if (pointer_inside_ && GetWidget())
+      GetWidget()->SetCursor(cursor_);
+  }
   void OnAccessibilityInitializing(ui::AXNodeData*) override {}
   void OnBoundsChanged(const gfx::Rect&) override {
     owner_->Notify(NNCORE_GPUI_WINDOW_EVENT_STATE);
@@ -153,6 +218,7 @@ class InputView final : public views::Textfield {
     Pointer(event, NNCORE_GPUI_POINTER_MOVE);
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
+    pointer_inside_ = false;
     Pointer(event, NNCORE_GPUI_POINTER_EXIT);
   }
   bool GetDropFormats(int* formats,
@@ -419,6 +485,16 @@ class InputView final : public views::Textfield {
                               ? std::string_view(input.surrounding_text.data,
                                                  input.surrounding_text.length)
                               : std::string_view()));
+#if BUILDFLAG(IS_LINUX)
+    // Ctrl+L can open a GPUI field before the first mouse press. Give its
+    // input client native focus once, without taking it back on caret updates.
+    if (previous_type == ui::TEXT_INPUT_TYPE_NONE &&
+        GetTextInputType() != ui::TEXT_INPUT_TYPE_NONE && !HasFocus() &&
+        GetWidget() && GetWidget()->IsActive() &&
+        !(owner_->menu_bar_ && owner_->menu_bar_->tracking())) {
+      RequestFocus();
+    }
+#endif
     if (auto* ime = GetInputMethod()) {
       if (previous_type != GetTextInputType() ||
           previous_focus != snapshot_.input.focus_token)
@@ -473,6 +549,8 @@ class InputView final : public views::Textfield {
     return true;
   }
   void Pointer(const ui::MouseEvent& event, uint32_t kind) {
+    if (kind != NNCORE_GPUI_POINTER_EXIT)
+      pointer_inside_ = true;
     nncore_gpui_pointer_event value{};
     value.struct_size = sizeof(value);
     value.kind = kind;
@@ -527,6 +605,8 @@ class InputView final : public views::Textfield {
   const raw_ref<HostWindow> owner_;
   ImeSnapshot snapshot_;
   char16_t pending_surrogate_ = 0;
+  ui::Cursor cursor_{ui::mojom::CursorType::kPointer};
+  bool pointer_inside_ = false;
 };
 
 BEGIN_METADATA(InputView)
@@ -552,6 +632,13 @@ bool HostWindow::Initialize(BrowserWindowInterface* browser) {
   event_source_ = widget_->GetNativeWindow()->GetHost()->GetEventSource();
   event_source_->AddEventRewriter(this);
   auto* parent = widget_->GetClientContentsView();
+#if BUILDFLAG(IS_LINUX)
+  // The shell WebView has no document, but its full-size native child still
+  // intercepts Aura input. Hide only that child. GPUI's InputView and the
+  // page WebViews mounted inside it remain interactive.
+  if (auto* shell_view = views::AsViewClass<views::WebView>(parent))
+    shell_view->holder()->SetVisible(false);
+#endif
   root_ = parent->AddChildView(std::make_unique<InputView>(*this));
   a11y_ = std::make_unique<GpuiA11y>(
       root_,
@@ -820,15 +907,6 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
   RemoveMenuBar();
   menu_generation_ = generation;
   auto weak = weak_factory_.GetWeakPtr();
-  // On Windows, keep the classic menu bar hidden until Alt / F10 / mnemonic
-  // activation so GPUI owns y = 0 and the caption controls sit at the window's
-  // top-right corner (matching Arc for Windows and Zen Browser).
-  const bool auto_hide =
-#if BUILDFLAG(IS_WIN)
-      true;
-#else
-      false;
-#endif
   menu_bar_ = widget_->GetClientContentsView()->AddChildView(
       std::make_unique<NativeMenuBar>(
           items,
@@ -849,7 +927,6 @@ void HostWindow::InstallMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                   self->FlushPendingMenuBar();
               },
               weak),
-          auto_hide,
           base::BindRepeating(
               [](base::WeakPtr<HostWindow> self) {
                 if (!self || self->detached_)
@@ -1126,12 +1203,21 @@ void HostWindow::Show(uint32_t flags) {
   if ((flags & NNCORE_GPUI_SHOW_AFTER_FIRST_FRAME) && !first_frame_) {
     pacer_.HoldShow(focus);
     RequestFrame();
+    // A first frame that never comes must not leave Bay running with no window.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&HostWindow::ShowHeld, weak_factory_.GetWeakPtr()),
+        kFirstFrameTimeout);
     return;
   }
   if (focus)
     widget_->Show();
   else
     widget_->ShowInactive();
+}
+void HostWindow::ShowHeld() {
+  if (auto focus = pacer_.TakeHeldShow())
+    Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
 }
 void HostWindow::Place(const nncore_gpui_window_frame* frame,
                        double width,
@@ -1270,6 +1356,10 @@ void HostWindow::SetTextInput(const nncore_gpui_text_input& input) {
 void HostWindow::SetA11yTree(const std::string& tree_json) {
   if (!detached_ && a11y_)
     a11y_->ApplyTreeJson(tree_json);
+}
+void HostWindow::SetCursor(uint32_t cursor) {
+  if (!detached_ && root_)
+    root_->SetPointerCursor(CursorTypeFor(cursor));
 }
 void HostWindow::DispatchA11yAction(uint64_t node_id,
                                     const std::string& action_json) {
@@ -1473,8 +1563,7 @@ int HostWindow::Submit(uint64_t token, const nncore_gpui_frame& frame) {
                            ReservedSubmitResult::kAccepted)
     return NNCORE_GPUI_SUBMIT_TERMINAL;
   first_frame_ = true;
-  if (auto focus = pacer_.TakeHeldShow())
-    Show(*focus ? NNCORE_GPUI_SHOW_FOCUS : 0);
+  ShowHeld();
   return NNCORE_GPUI_SUBMIT_ACCEPTED;
 }
 bool HostWindow::Cancel(uint64_t token) {

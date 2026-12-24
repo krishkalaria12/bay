@@ -22,8 +22,8 @@ class MenuRunner;
 }  // namespace views
 
 namespace bay::gpui {
-// Native Views controls shared by Windows and Linux. The host calls HandleKey
-// only after GPUI declines the original pre-IME held key.
+// Windows reveals the bar on keyboard activation. Linux uses a popup so the
+// GPUI viewport stays fixed. Both register the same window accelerators.
 class NativeMenuBar final : public views::View {
   METADATA_HEADER(NativeMenuBar, views::View)
 
@@ -36,7 +36,6 @@ class NativeMenuBar final : public views::View {
                 Selection selected,
                 SaveFocus save_focus,
                 base::RepeatingClosure on_idle = {},
-                bool auto_hide = false,
                 base::RepeatingClosure on_visibility_changed = {});
   ~NativeMenuBar() override;
   void Update(const base::DictValue& states);
@@ -55,7 +54,7 @@ class NativeMenuBar final : public views::View {
   void RemovedFromWidget() override;
   bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
   bool CanHandleAccelerators() const override;
-  void Enter();
+  void Enter(std::optional<size_t> submenu = std::nullopt);
   void Leave();
   void Open(size_t index, bool keyboard);
   void UpdateMnemonics();
@@ -71,12 +70,12 @@ class NativeMenuBar final : public views::View {
   Selection selected_;
   SaveFocus save_focus_;
   base::RepeatingClosure on_idle_;
-  bool auto_hide_ = false;
   base::RepeatingClosure on_visibility_changed_;
   base::OnceClosure restore_focus_;
   std::unique_ptr<nncore::ShellMenuModel> model_;
   std::vector<std::unique_ptr<Entry>> entries_;
   std::unique_ptr<views::MenuRunner> runner_;
+  base::DictValue pending_updates_;
   std::optional<nncore::ShellMenuSelection> pending_selection_;
   std::optional<size_t> switch_to_;
   MenuNavigation navigation_;

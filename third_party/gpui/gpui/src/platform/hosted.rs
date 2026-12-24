@@ -115,6 +115,7 @@ pub enum HostedWindowCommand {
     ToggleFullscreen,
     SetTitle(String),
     SetBackground(WindowBackgroundAppearance),
+    SetCursor(CursorStyle),
     FocusNativeView(Option<NativeViewId>),
     TextInputConfiguration(TextInputConfiguration),
     TextInputStateChanged(TextInputStateChange),
@@ -189,6 +190,7 @@ struct Inner {
     blocked: Cell<bool>,
     closed: Cell<bool>,
     background: Cell<WindowBackgroundAppearance>,
+    cursor: Cell<CursorStyle>,
     title: RefCell<String>,
     a11y: RefCell<Option<A11yCallbacks>>,
     a11y_active: Cell<bool>,
@@ -383,6 +385,7 @@ impl HostedWindow {
             blocked: Cell::new(false),
             closed: Cell::new(false),
             background: Cell::new(WindowBackgroundAppearance::Transparent),
+            cursor: Cell::new(CursorStyle::Arrow),
             title: RefCell::default(),
             a11y: RefCell::default(),
             a11y_active: Cell::new(false),
@@ -787,6 +790,12 @@ impl PlatformWindow for HostedWindow {
     }
     fn resize(&mut self, size: Size<Pixels>) {
         self.0.command(HostedWindowCommand::Resize(size));
+    }
+    fn set_cursor_style(&self, style: CursorStyle) -> bool {
+        if self.0.cursor.replace(style) != style {
+            self.0.command(HostedWindowCommand::SetCursor(style));
+        }
+        true
     }
     fn scale_factor(&self) -> f32 {
         self.0.state.borrow().scale_factor

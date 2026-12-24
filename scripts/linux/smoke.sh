@@ -1,39 +1,63 @@
 #!/bin/bash
-# Starts Bay (an AppImage, or a staged app's bay-wrapper) on an X display and checks that it opens a window, keeps
-# running, survives a tab closing and that chrome://bay logs no errors. CI runs it under xvfb-run; it needs xdotool,
-# curl and jq.
+# Starts Bay on an isolated X display and checks startup, native clicks, tab closing, and that closing the last window
+# or crashing leaves a Bay that opens its window again.
+# CI runs it under xvfb-run with Node, xdotool, curl and jq.
 #
 #   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
 #
-# This is liveness only: the sandbox's AppArmor setup, GPU and video decoding still need a real desktop.
+# The sandbox's AppArmor setup, GPU and video decoding still need a real desktop.
 set -uo pipefail
 
 app=$(readlink -f "$1")
 startup=${2:-30}
+here=$(dirname "$(readlink -f "$0")")
 data=$(mktemp -d -t bay-smoke-XXXXXX)
 log="$data/chrome_debug.log"
 [[ -x "$app" ]] || { echo "not executable: $app" >&2; exit 2; }
 [[ -n "${DISPLAY:-}" ]] || { echo "no X display; run under xvfb-run" >&2; exit 2; }
 
 failure=""
-BAY_DATA_DIR="$data" "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
-  --remote-debugging-port=0 about:blank &
-pid=$!
+# Skip the onboarding overlay. Launch without a URL, like opening the AppImage from the desktop.
+mkdir -p "$data/BayDocuments"
+echo '{"version":1,"completedAt":1}' > "$data/BayDocuments/onboarding.json"
 
-window=""
-for ((i = 0; i < startup * 4; i++)); do
-  sleep 0.25
-  if ! kill -0 "$pid" 2>/dev/null; then
-    wait "$pid"
-    failure="Bay exited during startup with code $?"
-    break
-  fi
-  window=$(xdotool search --class Bay 2>/dev/null | head -1 || true)
-  [[ -n "$window" ]] && break
-done
-if [[ -z "$failure" && -z "$window" ]]; then
-  failure="Bay did not create a window in $startup seconds"
-fi
+# Starts Bay on the smoke profile and waits for a visible window: sets pid and window, or failure.
+launch() {
+  BAY_DATA_DIR="$data" BAY_BACKGROUND=1 "$app" --user-data-dir="$data" --enable-logging --log-file="$log" --no-first-run \
+    --remote-debugging-port=0 &
+  pid=$!
+  window=""
+  for ((i = 0; i < startup * 4; i++)); do
+    sleep 0.25
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid"
+      failure="Bay exited during $1 with code $?"
+      return
+    fi
+    window=$(xdotool search --onlyvisible --class '^Bay$' 2>/dev/null || true)
+    [[ -n "$window" ]] && return
+  done
+  failure="Bay did not show a window in $startup seconds during $1"
+}
+
+# Waits for Bay to exit by itself.
+exited() {
+  for ((i = 0; i < 80; i++)); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+# The first window's id, from the running Bay's test harness.
+first_window() {
+  node --input-type=module -e '
+    const { gpuiRequest } = await import(process.argv[1]);
+    console.log((await gpuiRequest(process.argv[2], { get: "windows" }))[0]?.id ?? "");
+  ' "$here/../gpui/desktop-platform.mjs" "$data"
+}
+
+launch startup
 if [[ -z "$failure" ]]; then
   # Time for the UI and its coordinator to start, publish and fail if they will.
   sleep 10
@@ -43,6 +67,16 @@ if [[ -z "$failure" ]]; then
     failure="Bay exited after creating its window: $?"
   elif (( ${ui_errors:-0} > 0 )); then
     failure="Bay's UI logged $ui_errors errors; they are listed below"
+  else
+    # The unwanted Chromium startup window can stay unmapped under Xvfb.
+    mapfile -t windows < <(xdotool search --class '^Bay$')
+    if (( ${#windows[@]} != 1 )); then
+      failure="Expected one native Bay window after startup, found ${#windows[@]}"
+    elif [[ $(xdotool search --onlyvisible --class '^Bay$') != "${windows[0]}" ]]; then
+      failure="The Bay window is no longer visible"
+    elif ! node "$here/smoke-input.mjs" "$data" "${windows[0]}"; then
+      failure="Bay failed the startup and click checks"
+    fi
   fi
 fi
 
@@ -67,6 +101,39 @@ if [[ -z "$failure" ]]; then
   fi
 fi
 
+# Bay has no icon left to reopen it from once its last window closes, so it must quit, and the next launch must bring
+# the same window back. The same goes for a launch after a crash.
+if [[ -z "$failure" ]]; then
+  if ! before=$(node "$here/smoke-windows.mjs" "$data"); then
+    failure="Bay failed the window checks"
+  elif ! exited; then
+    failure="Bay kept running with no window after its last window closed"
+  else
+    wait "$pid"
+    code=$?
+    (( code == 0 )) || failure="Bay exited with code $code when its last window closed"
+  fi
+fi
+if [[ -z "$failure" ]]; then
+  launch "a relaunch after closing the last window"
+fi
+if [[ -z "$failure" ]]; then
+  sleep 5
+  after=$(first_window)
+  [[ -n "$before" && "$after" == "$before" ]] || failure="Bay didn't restore the window it closed with"
+fi
+if [[ -z "$failure" ]]; then
+  # The lock names the browser process, which may be a child of the AppImage's runtime.
+  lock=$(readlink "$data/SingletonLock")
+  kill -ABRT "${lock##*-}"
+  if exited; then
+    wait "$pid" 2>/dev/null
+    launch "a relaunch after a crash"
+  else
+    failure="Bay survived an abort"
+  fi
+fi
+
 if kill -0 "$pid" 2>/dev/null; then
   kill -TERM "$pid" 2>/dev/null
   for ((i = 0; i < 20; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
@@ -85,4 +152,4 @@ if [[ -n "$failure" ]]; then
   echo "::error::$failure"
   exit 1
 fi
-echo "Liveness passed: Bay opened a window, kept running, closed a tab and its UI logged no errors"
+echo "Bay opened one window, handled native clicks, closed a tab, and came back after closing and crashing"

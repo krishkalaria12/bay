@@ -622,6 +622,80 @@ fn failed_private_adoption_preserves_the_page_before_unmount_and_queues_recovery
     uninstall();
 }
 
+thread_local! {
+    static MOUNTED: RefCell<Vec<serde_json::Value>> = const { RefCell::new(Vec::new()) };
+}
+unsafe extern "C" fn mount_without_adoption(
+    _: *mut c_void,
+    _: *mut ffi::Window,
+    props: ffi::Str,
+    reply: ffi::MountFn,
+    context: *mut c_void,
+) {
+    let props: serde_json::Value =
+        serde_json::from_str(&unsafe { props.to_string() }).expect("mount props");
+    let adopting = props.get("adoptId").is_some();
+    MOUNTED.with_borrow_mut(|all| all.push(props));
+    if adopting {
+        unsafe { reply(context, 0, 0, ffi::Str::new("Unknown token")) };
+    } else {
+        unsafe { reply(context, 9, 0, ffi::Str::new("")) };
+    }
+}
+unsafe extern "C" fn accept_attachment(_: *mut c_void, _: *mut ffi::Window, _: u64, _: u64) -> i32 {
+    1
+}
+unsafe extern "C" fn accept_unmount(_: *mut c_void, _: *mut ffi::Window, _: u64) -> i32 {
+    1
+}
+#[test]
+fn a_page_whose_adoption_is_gone_loads_its_address() {
+    setup();
+    MOUNTED.with_borrow_mut(Vec::clear);
+    HOST.with_borrow_mut(|slot| {
+        let api = slot.as_mut().unwrap();
+        api.window_create = Some(create_window);
+        api.window_get_state = Some(window_state);
+        api.window_release = Some(release_window);
+        api.page_mount = Some(mount_without_adoption);
+        api.page_attach = Some(accept_attachment);
+        api.page_detach = Some(accept_unmount);
+        api.page_unmount = Some(accept_unmount);
+    });
+    let window = shell::ChromeWindow::make("target", "", false, false).unwrap();
+    let page = shell::PageView::new(
+        43,
+        false,
+        "",
+        Some("https://example.test/"),
+        Some("restore:tab"),
+        "tab",
+        false,
+    )
+    .unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    shell::on_page_event(move |token, name, _| output.borrow_mut().push((token, name.to_owned())));
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let answered = answers.clone();
+    page.attach(&window, 1, move |result| {
+        answered.borrow_mut().push(result);
+    });
+    assert_eq!(*answers.borrow(), [Ok(())]);
+    assert_eq!(window.pending_mounts(), 0);
+    MOUNTED.with_borrow(|all| {
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1]["url"], "https://example.test/");
+    });
+    drain(true);
+    assert_eq!(*events.borrow(), [(43, "adoptionLost".into())]);
+    drop(page);
+    let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
+    unsafe { delegate.detached.unwrap()(delegate.context) };
+    drop(window);
+    uninstall();
+}
+
 #[derive(Debug, PartialEq)]
 struct AuxiliaryParams {
     kind: u32,

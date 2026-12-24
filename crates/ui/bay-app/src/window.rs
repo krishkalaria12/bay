@@ -4,12 +4,14 @@
 use std::{collections::HashSet, rc::Rc};
 
 use bay_runtime::sidebar_motion::PEEK_INSET;
-use bay_theme::design::{Ground, TextRole, corner};
+use bay_theme::design::{Depth, Ground, TextRole, corner};
 use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::ui::{GlassState, SurfaceLook, SurfaceRole, frame_on_glass, glass_state, ink};
+use bay_widgets::ui::{
+    GlassState, SurfaceLook, SurfaceRole, frame_on_glass, glass_state, ink, shadow,
+};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
     WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
@@ -60,6 +62,13 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The two places that keep the hidden window buttons shown.
+#[derive(Clone, Copy)]
+enum CaptionArea {
+    Edge,
+    Buttons,
+}
+
 pub struct BrowserWindow {
     pub shell: Entity<Shell>,
     pub host: std::rc::Rc<crate::host::ShellHost>,
@@ -97,6 +106,10 @@ pub struct BrowserWindow {
     peek_target: bool,
     pointer_in_peek: bool,
     peek_hide: Option<gpui::Task<()>>,
+    /// Where the pointer is while the window controls bar is hidden: the top edge, or the buttons it shows.
+    caption_pointer: [bool; 2],
+    caption_hover: bool,
+    caption_hide: Option<gpui::Task<()>>,
     /// Horizontal scroll gathered toward a swipe between spaces, and when the last one switched.
     swipe: bay_runtime::space_switcher::Wheel,
     /// The sidebar's scroll, drag, keyboard and rename state.
@@ -292,6 +305,9 @@ impl BrowserWindow {
             peek_target: false,
             pointer_in_peek: false,
             peek_hide: None,
+            caption_pointer: [false; 2],
+            caption_hover: false,
+            caption_hide: None,
             sidebar: sidebar::SidebarState::default(),
             sidebar_focus: cx.focus_handle().tab_stop(true),
             strip_focus: cx.focus_handle().tab_stop(true),
@@ -550,6 +566,82 @@ impl BrowserWindow {
                 }
             });
         }));
+    }
+
+    /// Shows the hidden window buttons while the pointer is at the top edge or on them, and a moment longer.
+    fn hover_caption(&mut self, area: CaptionArea, hovered: bool, cx: &mut Context<Self>) {
+        self.caption_pointer[area as usize] = hovered;
+        if hovered {
+            self.caption_hide = None;
+            if !self.caption_hover {
+                self.caption_hover = true;
+                crate::diagnostics::hit("window_controls_revealed");
+                cx.notify();
+            }
+        } else if self.caption_hover && self.caption_hide.is_none() {
+            self.caption_hide = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let _ = view.update(cx, |this, cx| {
+                    this.caption_hide = None;
+                    if this.caption_pointer == [false; 2] {
+                        this.caption_hover = false;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+
+    /// Moves rather than hover starts, which don't come again when the pointer returns to where it left the window.
+    fn track_caption(
+        element: gpui::Stateful<gpui::Div>,
+        area: CaptionArea,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        element
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_caption(area, true, cx)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.hover_caption(area, false, cx);
+                }
+            }))
+            .on_mouse_exit(cx.listener(move |this, _, _, cx| this.hover_caption(area, false, cx)))
+    }
+
+    /// What the hidden bar's buttons stand on when they float over the page.
+    fn caption_backdrop(
+        &self,
+        theme: &bay_theme::Theme,
+        height: f32,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let room = crate::platform::caption::room();
+        [("left", room.left), ("right", room.right)]
+            .into_iter()
+            .filter(|(_, width)| *width > 0.)
+            .map(|(side, width)| {
+                div()
+                    .id(gpui::SharedString::from(format!("caption-backdrop-{side}")))
+                    .absolute()
+                    .top_0()
+                    .w(px(width))
+                    .h(px(height))
+                    .map(|d| {
+                        if side == "left" {
+                            d.left_0().rounded_br(px(layout::CARD_RADIUS))
+                        } else {
+                            d.right_0().rounded_bl(px(layout::CARD_RADIUS))
+                        }
+                    })
+                    .bg(color(&theme.window_tint[0]))
+                    .shadow(shadow(Depth::Raised, theme.dark))
+                    .occlude()
+                    .map(|d| Self::track_caption(d, CaptionArea::Buttons, cx))
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Probes and direct view actions for a background test instance.
@@ -998,6 +1090,7 @@ impl Render for BrowserWindow {
             w_sidebar_open,
             right,
             address_in_sidebar,
+            b.settings.flag("hideWindowControls") == Some(true),
             crate::little_bay::BAR_HEIGHT,
             card::TOOLBAR_HEIGHT,
         );
@@ -1024,6 +1117,19 @@ impl Render for BrowserWindow {
         } else {
             (drag_gap, layout::CARD_INSET, layout::CARD_INSET)
         };
+        // The hidden bar's buttons come back over the page while the pointer is at the top edge. Windows' host watches
+        // its own band, as the edge there is the frame's to resize.
+        if !caption.floating {
+            self.caption_hover = false;
+            self.caption_pointer = [false; 2];
+        }
+        let caption_shown =
+            !caption.floating || self.caption_hover || crate::platform::caption::revealed(&self.id);
+        let caption_band = match (caption.floating, caption_shown) {
+            (false, _) => 0.,
+            (true, false) => layout::CARD_TOP,
+            (true, true) => caption.height,
+        };
         let caption_buttons = (!fullscreen_page)
             .then(|| {
                 let shell = self.shell.clone();
@@ -1034,8 +1140,8 @@ impl Render for BrowserWindow {
                     viewport_width,
                     caption.height,
                     caption.glyph_center,
-                    0.,
-                    false,
+                    caption_band,
+                    !caption_shown,
                     window,
                     move |_, cx| {
                         shell.update(cx, |shell, cx| {
@@ -1045,6 +1151,11 @@ impl Render for BrowserWindow {
                 )
             })
             .flatten();
+        let caption_backdrop = if caption.floating && caption_buttons.is_some() {
+            self.caption_backdrop(&theme, caption.height, cx)
+        } else {
+            Vec::new()
+        };
         self.report_bands = (slot, top, right);
         let card_layout = CardLayout {
             width: (f32::from(viewport.width) - slot - end - panel_room - docks.width).max(0.),
@@ -1365,6 +1476,9 @@ impl Render for BrowserWindow {
                         } else {
                             shown_width
                         }))
+                        .when(caption.floating, |d| {
+                            Self::track_caption(d, CaptionArea::Edge, cx)
+                        })
                         .on_mouse_down(MouseButton::Left, |event, window, _| {
                             if event.click_count == 2 {
                                 window.zoom_window();
@@ -1379,6 +1493,7 @@ impl Render for BrowserWindow {
                         ),
                 )
             })
+            .children(caption_backdrop)
             .children(caption_buttons)
             .children(self.space_panel.clone())
             .children(self.bookmark_dialog.clone().inspect(|dialog| {

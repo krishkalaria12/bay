@@ -266,7 +266,10 @@ pub(crate) fn launch() {
     if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
         return check_engine();
     }
-    let app = host::application().run_embedded(|cx| {
+    // Chromium owns the process. Off the Mac, GPUI would otherwise stop with its last window, leaving a process no launch
+    // could open a window in.
+    let app = host::application().with_quit_mode(gpui::QuitMode::Explicit);
+    let app = app.run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
@@ -298,6 +301,15 @@ pub(crate) fn launch() {
         let startup_links = listen(&sender);
         #[cfg(unix)]
         save_on_termination(sender.clone(), cx);
+        cx.on_window_closed({
+            let shell = shell.clone();
+            move |cx, _| {
+                // The store may still be mid-change: look once this update has ended.
+                let shell = shell.clone();
+                cx.defer(move |cx| quit_without_windows(&shell, cx));
+            }
+        })
+        .detach();
         start_refresh_channel(cx);
         prewarm_text_system(cx);
         let link_only_startup = shell.update(cx, |shell, cx| shell.start(startup_links, cx));
@@ -941,7 +953,14 @@ impl Shell {
             .get(window_id)
             .is_some_and(|w| w.incognito);
         let id = window_id.to_owned();
-        if private {
+        if host::capabilities::CURRENT.quits_with_last_window
+            // A quit asks each window to close; asking to quit again would cancel it.
+            && !self.quitting
+            && bay_runtime::windows::is_last_kept(&self.store, window_id)
+        {
+            // Quitting keeps the window and its tabs in the session for the next launch.
+            self.quit_asking_in(Some(window_id), cx);
+        } else if private {
             self.close_asking(window_id, "warnBeforeClosingWindow", cx, move |b| {
                 b.close_window(&id)
             });
@@ -2132,6 +2151,10 @@ impl Shell {
                 let Some(tab_id) = self.tokens.get(&token).cloned() else {
                     return;
                 };
+                if name == "adoptionLost" {
+                    self.tab_metric(&tab_id, "page_adoption_lost");
+                    return;
+                }
                 if matches!(name.as_str(), "mountReady" | "mountFailed") {
                     if let Some(window) = self.store.tabs.get(&tab_id).map(|t| t.window_id.clone())
                     {
@@ -2937,6 +2960,20 @@ fn failed_window(
         }
         s.changed(cx);
     });
+    quit_without_windows(shell, cx);
+}
+
+/// Quits once no window is left, on a desktop where nothing could bring one back. A window whose renderer is being
+/// replaced is still in the store, and an open Settings window is still a window.
+fn quit_without_windows(shell: &Entity<Shell>, cx: &mut App) {
+    let shell = shell.read(cx);
+    if host::capabilities::CURRENT.quits_with_last_window
+        && !shell.quitting
+        && shell.store.windows.is_empty()
+        && cx.windows().is_empty()
+    {
+        host::terminate();
+    }
 }
 
 /// The shell update has ended. Build the first frame and register the host on this turn

@@ -26,6 +26,7 @@ thread_local! {
     static CLOSED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     static RELEASED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     static A11Y_TREES: RefCell<Vec<(usize, String)>> = const { RefCell::new(Vec::new()) };
+    static CURSORS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static FAIL_RENDER: Cell<bool> = const { Cell::new(false) };
 }
 unsafe extern "C" fn post(_: *mut c_void, task: ffi::TaskFn, context: *mut c_void) {
@@ -103,6 +104,9 @@ unsafe extern "C" fn release(_: *mut c_void, window: *mut ffi::Window) {
 unsafe extern "C" fn set_a11y_tree(_: *mut c_void, window: *mut ffi::Window, json: ffi::Str) {
     A11Y_TREES.with_borrow_mut(|all| all.push((window.addr(), unsafe { json.to_string() })));
 }
+unsafe extern "C" fn set_cursor(_: *mut c_void, _: *mut ffi::Window, cursor: u32) {
+    CURSORS.with_borrow_mut(|all| all.push(cursor));
+}
 unsafe extern "C" fn reserve(
     _: *mut c_void,
     _: *mut ffi::Window,
@@ -126,6 +130,7 @@ fn setup() {
     CLOSED.with_borrow_mut(Vec::clear);
     RELEASED.with_borrow_mut(Vec::clear);
     A11Y_TREES.with_borrow_mut(Vec::clear);
+    CURSORS.with_borrow_mut(Vec::clear);
     FAIL_RENDER.set(false);
     let api = ffi::HostApi {
         abi_version: ffi::ABI_VERSION,
@@ -164,6 +169,7 @@ fn setup() {
         window_detach: Some(detach),
         page_release_offer: stub!((*mut c_void, ffi::Str) -> (), ()),
         window_set_a11y_tree: Some(set_a11y_tree),
+        window_set_cursor: Some(set_cursor),
     };
     let params = ffi::StartParams {
         struct_size: size_of::<ffi::StartParams>() as u32,
@@ -263,6 +269,30 @@ fn native_utility_close_obeys_veto_then_approval_and_releases_owner() {
     drain();
     assert!(weak.upgrade().is_none());
     assert_eq!(RELEASED.with_borrow(Vec::len), 1);
+    engine::uninstall();
+}
+#[test]
+fn the_host_draws_gpuis_cursor_and_hears_only_changes() {
+    setup();
+    let (chrome, adapter, backend) = backend(false);
+    for style in [
+        gpui::CursorStyle::Arrow,
+        gpui::CursorStyle::IBeam,
+        gpui::CursorStyle::IBeam,
+        gpui::CursorStyle::PointingHand,
+        gpui::CursorStyle::Arrow,
+    ] {
+        assert!(backend.set_cursor_style(style));
+    }
+    drain();
+    assert_eq!(
+        CURSORS.with_borrow(Clone::clone),
+        [ffi::CURSOR_TEXT, ffi::CURSOR_POINTER, ffi::CURSOR_ARROW]
+    );
+    drop(backend);
+    drop(adapter);
+    drop(chrome);
+    drain();
     engine::uninstall();
 }
 #[test]

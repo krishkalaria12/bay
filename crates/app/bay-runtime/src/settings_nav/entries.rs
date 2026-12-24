@@ -10,6 +10,7 @@ pub enum Only {
     AppIcon,
     LittleBay,
     WebKit,
+    WindowControlsBar,
 }
 
 /// What has to be so for a setting to do anything, which another setting decides.
@@ -136,6 +137,7 @@ settings! {
     SidebarPosition = "tabs.sidebarPosition", "Sidebar", "left right position side";
     ShowSidebarOnOption = "tabs.showSidebarOnOption", "Hold Option to show the hidden sidebar", "alt option key peek auto-hide reveal", only Mac, needs SidebarTabs;
     HideSingleSpaceHeader = "tabs.hideSingleSpaceHeader", "Hide the space header with only one space", "space name title sidebar", needs SidebarTabs;
+    HideWindowControls = "tabs.hideWindowControls", "Hide the window controls bar", "title bar titlebar close minimize maximize buttons top edge to edge fullscreen page", only WindowControlsBar, needs SidebarTabs;
     AddressBar = "tabs.addressBar", "Address bar", "url toolbar location";
     ShowFullUrl = "tabs.showFullUrl", "Show full URL in the address bar", "address";
     HideToolbarWhileScrolling = "tabs.hideToolbarWhileScrolling", "Hide toolbar while scrolling", "auto hide", needs TopTabs;

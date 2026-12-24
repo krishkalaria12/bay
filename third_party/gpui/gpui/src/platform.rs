@@ -1320,6 +1320,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn resize(&mut self, size: Size<Pixels>);
+    /// Sets the pointer's shape when a host owns this window's cursor.
+    /// Returns false for the platform to set it.
+    fn set_cursor_style(&self, _style: CursorStyle) -> bool {
+        false
+    }
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;

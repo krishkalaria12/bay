@@ -196,6 +196,14 @@ impl Windows {
     }
 }
 
+/// Whether this is the only window and one the session keeps (a private window and Little Bay close for good).
+pub fn is_last_kept(b: &Browser, window_id: &str) -> bool {
+    b.windows.len() == 1
+        && b.windows
+            .get(window_id)
+            .is_some_and(|w| !w.incognito && !w.is_small())
+}
+
 /// The window's profile, and its neighbours' (the spaces before and after its own) for a swipe (WindowProfile.tsx).
 fn profiles(b: &Browser, window_id: &str) -> (String, Vec<String>) {
     let Some(w) = b.windows.get(window_id) else {

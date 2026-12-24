@@ -24,7 +24,6 @@ enum class SubmitResult {
   kBackpressure,
   kContextUnavailable,
   kHostUnavailable,
-  kPageUnavailable,
 };
 
 struct FrameParams {

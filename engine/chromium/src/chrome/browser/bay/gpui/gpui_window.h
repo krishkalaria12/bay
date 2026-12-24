@@ -75,6 +75,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void SetOpacity(float opacity);
   void SetTextInput(const nncore_gpui_text_input& input);
   void SetA11yTree(const std::string& tree_json);
+  void SetCursor(uint32_t cursor);
   void RequestFrame();
   bool ReplyKey(uint64_t token, bool handled);
   void DispatchKey(const ui::KeyEvent& event, bool before_page, uint64_t token);
@@ -136,6 +137,7 @@ class HostWindow final : public base::RefCounted<HostWindow>,
   void OnAnimationStep(base::TimeTicks timestamp) override;
   void OnCompositingShuttingDown(ui::Compositor* compositor) override;
   void StopFrameObservation();
+  void ShowHeld();
   struct HeldKey {
     std::unique_ptr<ui::KeyEvent> event;
     Continuation continuation;

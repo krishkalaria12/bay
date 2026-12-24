@@ -9,6 +9,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/build_config.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/accelerators/accelerator_manager.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -29,6 +30,8 @@
 
 namespace bay::gpui {
 namespace {
+constexpr bool kUsePopup = BUILDFLAG(IS_LINUX);
+
 class BarButton final : public views::MenuButton {
   METADATA_HEADER(BarButton, views::MenuButton)
 
@@ -109,19 +112,16 @@ NativeMenuBar::NativeMenuBar(const std::vector<nncore::ShellMenuItem>& items,
                              Selection selected,
                              SaveFocus save_focus,
                              base::RepeatingClosure on_idle,
-                             bool auto_hide,
                              base::RepeatingClosure on_visibility_changed)
     : actions_(std::move(actions)),
       selected_(std::move(selected)),
       save_focus_(std::move(save_focus)),
       on_idle_(std::move(on_idle)),
-      auto_hide_(auto_hide),
       on_visibility_changed_(std::move(on_visibility_changed)) {
   SetLayoutManager(std::make_unique<views::BoxLayout>());
   GetViewAccessibility().SetRole(ax::mojom::Role::kMenuBar);
   GetViewAccessibility().SetName(u"Application menu");
-  if (auto_hide_)
-    SetVisible(false);
+  SetVisible(false);
   model_ = std::make_unique<nncore::ShellMenuModel>(
       items, actions_.Run(),
       base::BindRepeating(&NativeMenuBar::Selected,
@@ -182,6 +182,11 @@ void NativeMenuBar::RemovedFromWidget() {
   Cancel();
 }
 void NativeMenuBar::Update(const base::DictValue& states) {
+  // Rebuilding the popup model would invalidate its open submenu or selection.
+  if (kUsePopup && tracking()) {
+    pending_updates_.Merge(states.Clone());
+    return;
+  }
   model_->Update(states);
 }
 base::ListValue NativeMenuBar::Describe() const {
@@ -207,23 +212,45 @@ void NativeMenuBar::UpdateMnemonics() {
   }
 }
 void NativeMenuBar::UpdateVisibility() {
-  const bool visible = !fullscreen_ && (!auto_hide_ || entered_ || tracking());
+  const bool visible = !kUsePopup && !fullscreen_ && (entered_ || tracking());
   if (GetVisible() == visible)
     return;
   SetVisible(visible);
   if (on_visibility_changed_)
     on_visibility_changed_.Run();
 }
-void NativeMenuBar::Enter() {
-  if (entered_ || entries_.empty())
+void NativeMenuBar::Enter(std::optional<size_t> submenu) {
+  if (kUsePopup) {
+    // Alt/F10 opens the application menu. Alt+letter goes straight to its
+    // submenu. Neither changes the origin of the composited GPUI frame.
+    if (runner_)
+      return;
+    model_->SetActions(actions_.Run());
+    ui::MenuModel* menu = &model_->model();
+    if (submenu)
+      menu = menu->GetSubmenuModelAt(entries_[*submenu]->index);
+    runner_ = std::make_unique<views::MenuRunner>(
+        menu, views::MenuRunner::INVOKED_FROM_KEYBOARD |
+                  views::MenuRunner::HAS_MNEMONICS |
+                  views::MenuRunner::SHOULD_SHOW_MNEMONICS,
+        base::BindRepeating(&NativeMenuBar::Closed, weak_factory_.GetWeakPtr()));
+    const auto origin = GetWidget()->GetClientAreaBoundsInScreen().origin();
+    runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(origin, gfx::Size()),
+                       views::MenuAnchorPosition::kTopLeft,
+                       ui::mojom::MenuSourceType::kKeyboard);
     return;
-  entered_ = true;
-  UpdateVisibility();
-  UpdateMnemonics();
-  restore_focus_ = save_focus_.Run();
-  GetFocusManager()->StoreFocusedView(false);
-  navigation_.Select(0);
-  entries_[0]->button->RequestFocus();
+  }
+  if (!entered_) {
+    entered_ = true;
+    UpdateVisibility();
+    UpdateMnemonics();
+    restore_focus_ = save_focus_.Run();
+    GetFocusManager()->StoreFocusedView(false);
+    navigation_.Select(0);
+    entries_[0]->button->RequestFocus();
+  }
+  if (submenu)
+    Open(*submenu, true);
 }
 void NativeMenuBar::Leave() {
   navigation_.Reset();
@@ -323,6 +350,8 @@ void NativeMenuBar::Closed() {
             if (!self)
               return;
             self->ResetRunner();
+            if (!self->pending_updates_.empty())
+              self->model_->Update(std::exchange(self->pending_updates_, {}));
             if (auto next = std::exchange(self->switch_to_, std::nullopt)) {
               self->Open(*next, true);
               return;
@@ -348,7 +377,8 @@ void NativeMenuBar::Closed() {
 bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
   if (!CanHandleAccelerators() || entries_.empty())
     return false;
-  model_->SetModifiers(event.flags());
+  if (!kUsePopup || !tracking())
+    model_->SetModifiers(event.flags());
   if (tracking()) {
     navigation_.OtherKey();
     return false;  // MenuController owns menu navigation and mnemonics.
@@ -421,8 +451,7 @@ bool NativeMenuBar::HandleKey(const ui::KeyEvent& event) {
   const auto key = base::ToLowerASCII(event.GetUnmodifiedText());
   for (size_t i = 0; key && i < entries_.size(); ++i) {
     if (entries_[i]->mnemonic == key) {
-      Enter();
-      Open(i, true);
+      Enter(i);
       return true;
     }
   }

@@ -117,6 +117,8 @@ if (is_win || is_linux) {
       "//ui/accessibility",
       "//ui/aura",
       "//ui/base",
+      "//ui/base/cursor",
+      "//ui/base/cursor/mojom:cursor_type_shared",
       "//ui/base/mojom:ui_base_types",
       "//ui/compositor",
       "//ui/display",
@@ -124,6 +126,7 @@ if (is_win || is_linux) {
       "//ui/gfx",
       "//ui/native_theme",
       "//ui/views",
+      "//ui/views/controls/webview",
     ]
   }
 }
