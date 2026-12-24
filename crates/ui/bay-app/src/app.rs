@@ -255,7 +255,10 @@ pub(crate) fn launch() {
     if std::env::var_os("BAY_SPIKE_ENGINE_CHECK").is_some_and(|value| value == "1") {
         return check_engine();
     }
-    let app = host::application().run_embedded(|cx| {
+    // Chromium owns the process. Off the Mac, GPUI would otherwise stop with its last window, leaving a process no launch
+    // could open a window in.
+    let app = host::application().with_quit_mode(gpui::QuitMode::Explicit);
+    let app = app.run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
         crate::platform::a11y::start(cx);
         crate::platform::caption::set_button_observer(|_| {
@@ -862,6 +865,8 @@ impl Shell {
             .is_some_and(|w| w.incognito);
         let id = window_id.to_owned();
         if host::capabilities::CURRENT.quits_with_last_window
+            // A quit asks each window to close; asking to quit again would cancel it.
+            && !self.quitting
             && bay_runtime::windows::is_last_kept(&self.store, window_id)
         {
             // Quitting keeps the window and its tabs in the session for the next launch.
