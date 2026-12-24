@@ -9,7 +9,9 @@ use bay_widgets::color;
 use gpui::{
     AnyElement, App, BorrowAppContext, Context, Entity, Global, SharedString, div, prelude::*, px,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "harness")]
+use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -84,6 +86,7 @@ pub fn moving(cx: &App) -> bool {
         .is_some_and(|s| s.tabs.values().any(|t| t.moving(now)))
 }
 
+#[cfg(feature = "harness")]
 pub fn describe(tab: &str, cx: &App) -> Value {
     cx.try_global::<State>()
         .and_then(|s| s.frames.get(tab))

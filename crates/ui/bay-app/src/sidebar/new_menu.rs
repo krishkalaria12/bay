@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Global, Render, Role, SharedString, Window, div,
     prelude::*, px,
 };
+#[cfg(feature = "harness")]
 use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
@@ -121,6 +122,7 @@ pub fn render(
 }
 
 /// A test's state and semantic actions, with no system menu or input.
+#[cfg(feature = "harness")]
 pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     let id = command["window"].as_str().unwrap_or("w1");
     match command["do"].as_str() {

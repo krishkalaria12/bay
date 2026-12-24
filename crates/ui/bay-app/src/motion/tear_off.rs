@@ -18,6 +18,9 @@ thread_local! {
     static PICTURE: RefCell<Option<Prepared>> = const { RefCell::new(None) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static LOG: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+}
+#[cfg(feature = "harness")]
+thread_local! {
     static WINDOWS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -145,6 +148,7 @@ pub fn grow_window(shell: &Entity<Shell>, id: &str, point: (f64, f64), cx: &mut 
 }
 
 /// Background harness coverage of the same preparation, store move and grow path as a drag-out.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     if command["do"] == "pager" {
         let id = command["window"].as_str().unwrap_or("w1");
@@ -230,6 +234,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
 }
 
 /// The last deferred sample, readable while the harness holds the shell's update lease.
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     LOG.with_borrow(|log| WINDOWS.with_borrow(|windows| json!({"grows":*log,"windows":*windows})))
 }

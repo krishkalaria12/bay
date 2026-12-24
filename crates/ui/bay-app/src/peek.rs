@@ -381,6 +381,7 @@ pub fn layer(
 }
 
 /// Peek clocks and measured origins for the background replay checks.
+#[cfg(feature = "harness")]
 pub fn describe(cx: &App) -> serde_json::Value {
     let Some(state) = cx.try_global::<Peeks>() else {
         return serde_json::json!({});

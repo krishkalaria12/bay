@@ -460,6 +460,8 @@ if [ "$runtime" = gpui ]; then
 fi
 [ "$(info BayUpdateChannel)" = "$channel" ] || die "BayUpdateChannel is '$(info BayUpdateChannel)', not $channel"
 [ "$(lipo "$app/Contents/MacOS/Bay" -archs)" = arm64 ] || die "the app's executable is $(lipo "$app/Contents/MacOS/Bay" -archs), not arm64"
+# The dev harness runs commands from a file: only local builds have it (scripts/gpui/build-app.sh).
+if LC_ALL=C grep -aq 'dev-eval\.js' "$app/Contents/MacOS/Bay"; then die "the app contains the dev harness (dev-eval.js)"; fi
 for key in SUFeedURL SUPublicEDKey NSDockTilePlugIn NSCameraUsageDescription NSMicrophoneUsageDescription \
   NSBluetoothAlwaysUsageDescription NSLocationUsageDescription NSLocalNetworkUsageDescription; do
   [ -n "$(info "$key")" ] || die "Info.plist has no $key"

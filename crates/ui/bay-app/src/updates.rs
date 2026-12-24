@@ -38,6 +38,7 @@ fn request(name: &str, args: Value, cx: &mut App) {
     .detach();
 }
 
+#[cfg(feature = "harness")]
 pub fn refresh(cx: &mut App) {
     request("updater.state", json!({}), cx);
 }
@@ -95,6 +96,7 @@ pub fn last_check_text(last_check: Option<f64>) -> String {
 }
 
 /// Only the background fixture harness can replace updater state or inspect action logs.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, cx: &mut App) -> Value {
     if std::env::var("BAY_BACKGROUND").as_deref() != Ok("1") {
         return json!({"error":"updater fixtures require a background test instance"});

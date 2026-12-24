@@ -35,7 +35,7 @@ layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code 
 | --- | --- | --- |
 | `core` | Portable data work: parsing, formats, crypto, list bookkeeping, the store. No GPUI, no async runtime, no network, no clock. The host gives results, time and unlocked secrets. A crate may read and write its own files in a folder the host names. | bay-core, bay-state, bay-theme, bay-sync, bay-sync-protocol, bay-adblock, bay-lists, bay-import, bay-plugins, bay-live |
 | `platform` | The OS and the engine, kept thin: the engine's interface and its NNCore/Chromium implementation, and Keychain/DPAPI/Secret Service. | bay-engine-api, bay-engine, bay-secrets |
-| `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side. Deterministic and tested against the store alone. | bay-runtime, bay-script-engine, bay-sync-engine, bay-dev |
+| `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side (bay-dev, linked only with bay-app's `harness` feature, which no released build has). Deterministic and tested against the store alone. | bay-runtime, bay-script-engine, bay-sync-engine, bay-dev |
 | `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
 | `tools` | Command-line programs. | bay-cli, uniffi-bindgen, xtask |
@@ -118,8 +118,9 @@ From the repository root:
 ```sh
 cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
+cargo clippy --locked -p bay-app --all-targets --features harness -- -D warnings
 cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app
-cargo xtask check        # layers and C headers
+cargo xtask check        # layers, no dev harness in what ships, and C headers
 ```
 
 The desktop UI libraries that link the engine framework disable library tests because the framework loads

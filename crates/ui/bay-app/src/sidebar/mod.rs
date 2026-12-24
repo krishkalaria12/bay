@@ -4,7 +4,13 @@
 //! and ⌘. gives it the keyboard (sidebar/keyboard.ts): ↑↓ move, ←→ fold, ↩ opens, Space peeks, ⌫ closes, Esc leaves.
 
 pub(crate) mod clear;
+#[cfg(feature = "harness")]
 pub(crate) mod dev;
+#[cfg(not(feature = "harness"))]
+pub(crate) mod dev {
+    /// No trace without the dev harness: the frame is never built.
+    pub fn record(_frame: impl FnOnce() -> serde_json::Value) {}
+}
 pub(crate) mod drag_motion;
 pub(crate) mod hints;
 pub(crate) mod hover;

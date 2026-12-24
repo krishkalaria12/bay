@@ -629,6 +629,7 @@ pub fn copy_last(cx: &mut gpui::App) {
         crate::site::copy_text(&content, cx);
     }
 }
+#[cfg(feature = "harness")]
 pub fn force_freeze() {
     if std::env::var_os("BAY_DATA_DIR").is_some() {
         let _scope = span("forced");

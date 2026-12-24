@@ -23,6 +23,7 @@ const ICON: &str = "rectangle.stack";
 struct State {
     shell: Option<Entity<Shell>>,
     tabs: TidyTabs,
+    #[cfg(feature = "harness")]
     fixture: Option<tidy_tabs::Run>,
 }
 
@@ -129,6 +130,7 @@ fn report(shell: Entity<Shell>, window_id: &str, space_id: &str, outcome: &Outco
 /// window's toast's button; "offer" logs whether its divider offers Tidy, and whether it's working; "download" hands
 /// the app an engine report of a download (`"download": {…}`, `"profile"`), as Chrome sends one, for a file a check
 /// made in its own folder.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, cx: &mut App) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let window = text("window");
@@ -180,6 +182,7 @@ pub fn dev(command: &Value, cx: &mut App) {
 }
 
 /// What the dev harness reads: where the model stands, and the toasts.
+#[cfg(feature = "harness")]
 pub fn describe(cx: &App) -> Value {
     json!({
         "model": format!("{:?}", model_status()),

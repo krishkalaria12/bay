@@ -140,6 +140,7 @@ impl BrowserWindow {
         cancelled
     }
 
+    #[cfg(feature = "harness")]
     pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({
             "palette": self.command_bar.read(cx).dev_state(cx),
@@ -725,6 +726,7 @@ impl BrowserWindow {
     }
 
     /// Probes and direct view actions for a background test instance.
+    #[cfg(feature = "harness")]
     pub fn parity_dev(
         &mut self,
         command: &serde_json::Value,

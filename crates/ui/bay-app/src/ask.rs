@@ -319,6 +319,7 @@ pub fn card(
 }
 
 /// The harness's ask commands: `{"app": "ask", "do": "open" | "ask" | "close", "window": id, "question": …}`.
+#[cfg(feature = "harness")]
 pub fn dev(command: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
     let text = |k: &str| {
         command
@@ -363,6 +364,7 @@ pub fn dev(command: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
 }
 
 /// What the harness reads: each open card's state.
+#[cfg(feature = "harness")]
 pub fn describe() -> serde_json::Value {
     STATE.with_borrow(|s| {
         let asks: serde_json::Map<String, serde_json::Value> = s

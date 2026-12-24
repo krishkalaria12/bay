@@ -667,6 +667,7 @@ pub fn resume_after_quit() {
     notify_period();
 }
 
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     let mut state = json!({"sharing":sharing(),"dailyCount":daily_count(),"askDone":ask_done(),"title":runtime::SHARING_TITLE,"summary":runtime::SHARING_SUMMARY,"error":error()});
     CLIENT.with_borrow(|c| {
@@ -680,15 +681,16 @@ pub fn describe() -> Value {
     state
 }
 
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, cx: &mut App) {
     if !isolated() {
         return;
     }
     match request.get("do").and_then(Value::as_str) {
         Some("share") => set_sharing_from(request["on"].as_bool().unwrap_or(false), "settings", cx),
+        Some("daily") => set_daily_count(request["on"].as_bool().unwrap_or(false), cx),
         Some("dismiss") => dismiss_ask(cx),
         Some("freeze") => diagnostics::force_freeze(),
-        Some("daily") => set_daily_count(request["on"].as_bool().unwrap_or(false), cx),
         Some("flush") => {
             change(|c| {
                 c.summarize(true);
