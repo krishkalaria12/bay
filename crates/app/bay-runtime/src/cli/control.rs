@@ -204,4 +204,4 @@ pub fn describe_control(server: Option<&ControlStatus>) -> String {
     }
 }
 
-const OFF: &str = "Commands can use your open pages, install userscripts and use plugins. Turning this off disconnects them.";
+const OFF: &str = "Any program you run can use your open pages, install userscripts and use plugins without asking. Turning this off disconnects them.";

@@ -40,10 +40,6 @@ impl ControlError {
         Self::new("control_off", CONTROL_OFF_MSG)
     }
 
-    pub fn unauthorized(message: impl Into<String>) -> Self {
-        Self::new("unauthorized", message)
-    }
-
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new("refused", message)
     }
