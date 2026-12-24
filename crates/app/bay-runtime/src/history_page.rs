@@ -68,15 +68,57 @@ pub fn day_start(ms: f64) -> i64 {
         .map_or(ms as i64, |m| m.timestamp_millis())
 }
 
-fn day_label_with(start: i64, today: i64, yesterday: i64) -> String {
+/// How the system writes dates and times: which comes first, the day or the month, and whether hours go to 24. Every
+/// date and time a list shows is written with it, so none disagree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DateStyle {
+    pub day_first: bool,
+    pub hours_24: bool,
+}
+
+impl DateStyle {
+    /// Read from how the system writes one moment, as a date alone (`false`) or with its time (`true`). The month
+    /// first and hours to 12 where it has no answer.
+    pub fn of(write: impl Fn(f64, bool) -> Option<String>) -> Self {
+        let sample = Local
+            .with_ymd_and_hms(2001, 11, 22, 15, 4, 5)
+            .earliest()
+            .map_or(0., |d| d.timestamp_millis() as f64);
+        let date = write(sample, false).unwrap_or_default();
+        Self {
+            day_first: date
+                .find("22")
+                .zip(date.find("11"))
+                .is_some_and(|(day, month)| day < month),
+            hours_24: write(sample, true).is_some_and(|text| text.contains("15")),
+        }
+    }
+
+    /// "December 22" or "22 December".
+    fn day(self, d: &chrono::DateTime<Local>, month: &str) -> String {
+        if self.day_first {
+            format!("{} {month}", d.day())
+        } else {
+            format!("{month} {}", d.day())
+        }
+    }
+
+    fn with_year(self, day: &str, year: i32) -> String {
+        format!("{day}{} {year}", if self.day_first { "" } else { "," })
+    }
+}
+
+/// "Today – Sunday, November 29", with the year only on a day from another one.
+fn day_label_with(start: i64, today: i64, yesterday: i64, style: DateStyle) -> String {
     let d = local(start as f64);
-    let full = format!(
-        "{}, {} {}, {}",
+    let mut full = format!(
+        "{}, {}",
         DAYS[d.weekday().num_days_from_sunday() as usize],
-        MONTHS[d.month0() as usize],
-        d.day(),
-        d.year()
+        style.day(&d, MONTHS[d.month0() as usize]),
     );
+    if d.year() != local(today as f64).year() {
+        full = style.with_year(&full, d.year());
+    }
     if start == today {
         format!("Today \u{2013} {full}")
     } else if start == yesterday {
@@ -86,16 +128,51 @@ fn day_label_with(start: i64, today: i64, yesterday: i64) -> String {
     }
 }
 
-/// "9:05 PM" (timeLabel).
-pub fn time_label(ms: f64) -> String {
+/// "9:05 PM", or "21:05".
+pub fn time_label(ms: f64, style: DateStyle) -> String {
     let d = local(ms);
-    let h = d.hour();
-    format!(
-        "{}:{:02} {}",
-        if h.is_multiple_of(12) { 12 } else { h % 12 },
-        d.minute(),
-        if h < 12 { "AM" } else { "PM" }
-    )
+    if style.hours_24 {
+        return format!("{:02}:{:02}", d.hour(), d.minute());
+    }
+    let (pm, hour) = d.hour12();
+    format!("{hour}:{:02} {}", d.minute(), if pm { "PM" } else { "AM" })
+}
+
+/// When something happened, as a list says it: "Today, 10:50 AM", "Yesterday, 4:12 PM", then its date alone.
+pub fn moment_label(at: f64, now: f64, style: DateStyle) -> String {
+    match recent_day(at, now) {
+        Some(day) => format!("{day}, {}", time_label(at, style)),
+        None => short_date(at, now, style),
+    }
+}
+
+/// When something was last changed: "Edited today", "Edited yesterday", then "Edited Tue, Dec 22".
+pub fn edited_label(at: f64, now: f64, style: DateStyle) -> String {
+    let when = recent_day(at, now).map_or_else(|| short_date(at, now, style), str::to_lowercase);
+    format!("Edited {when}")
+}
+
+fn recent_day(at: f64, now: f64) -> Option<&'static str> {
+    let (day, today) = (day_start(at), day_start(now));
+    if day == today {
+        Some("Today")
+    } else if day == day_start((today - 1) as f64) {
+        Some("Yesterday")
+    } else {
+        None
+    }
+}
+
+/// "Tue, Dec 22" this year, "Dec 22, 2025" in another.
+fn short_date(at: f64, now: f64, style: DateStyle) -> String {
+    let d = local(at);
+    let day = style.day(&d, &MONTHS[d.month0() as usize][..3]);
+    if d.year() == local(now).year() {
+        let weekday = DAYS[d.weekday().num_days_from_sunday() as usize];
+        format!("{}, {day}", &weekday[..3])
+    } else {
+        style.with_year(&day, d.year())
+    }
 }
 
 /// The site a row names: the app page's own name, else the host as shown, without www (hostLabel).
@@ -121,39 +198,13 @@ pub fn host_label(url: &str) -> String {
     shown.strip_prefix("www.").unwrap_or(&shown).to_owned()
 }
 
-/// FaviconFallback's first displayed host letter; local addresses and numeric hosts use a globe.
-pub fn favicon_initial(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return String::new();
-    };
-    if !matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "http" | "https" | "ftp"
-    ) {
-        return String::new();
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-        .split(':')
-        .next()
-        .unwrap_or_default();
-    if host.is_empty()
-        || host.starts_with('[')
-        || host.chars().all(|c| c.is_ascii_digit() || c == '.')
-    {
-        return String::new();
-    }
-    let shown = bay_core::input::idn::display_host(&host.to_lowercase());
-    shown
-        .strip_prefix("www.")
-        .unwrap_or(&shown)
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default()
+/// The site to write after a page's title: none where the title is its address already, or it's one of Bay's own
+/// pages, which go by their names alone.
+pub fn site_beside(title: &str, url: &str) -> Option<String> {
+    let site = host_label(url);
+    let named = title.strip_prefix("www.").unwrap_or(title);
+    let said = title == url || named.eq_ignore_ascii_case(&site);
+    (!site.is_empty() && !said && crate::site::address::own_page(url).is_none()).then_some(site)
 }
 
 fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
@@ -262,7 +313,12 @@ pub fn matches_query(query: &str, fields: &[&str]) -> bool {
 }
 
 /// Each day's header followed by its pages that match `query` (listItems). `history` is newest first.
-pub fn list_items(history: &[HistoryEntry], query: &str, now: f64) -> Vec<HistoryItem> {
+pub fn list_items(
+    history: &[HistoryEntry],
+    query: &str,
+    now: f64,
+    style: DateStyle,
+) -> Vec<HistoryItem> {
     let compiled = CompiledQuery::new(query);
     let mut out = Vec::with_capacity(if compiled.is_empty() {
         history.len() + 32
@@ -308,7 +364,7 @@ pub fn list_items(history: &[HistoryEntry], query: &str, now: f64) -> Vec<Histor
             section_day = start;
             out.push(HistoryItem::Day {
                 start,
-                label: day_label_with(start, today, yesterday),
+                label: day_label_with(start, today, yesterday, style),
             });
             first = true;
         }
@@ -367,11 +423,11 @@ pub fn clear_plan(
 pub fn clear_failed(history: bool, site_data: bool) -> &'static str {
     match (history, site_data) {
         (true, true) => {
-            "Bay's history was cleared, but the engine couldn't clear all the selected browsing data. Try again."
+            "Bay\u{2019}s history was cleared, but the engine couldn\u{2019}t clear all the selected browsing data. Try again."
         }
         (true, false) => {
-            "Bay's history was cleared, but the engine's history couldn't be. Try again."
+            "Bay\u{2019}s history was cleared, but the engine\u{2019}s history couldn\u{2019}t be. Try again."
         }
-        _ => "Cookies, site data and cached files couldn't be cleared. Try again.",
+        _ => "Cookies, site data and cached files couldn\u{2019}t be cleared. Try again.",
     }
 }

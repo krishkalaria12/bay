@@ -102,7 +102,10 @@ fn archived_tabs_list_closed_and_cleaned_up_newest_first() {
     assert!(!small);
     let titles: Vec<&str> = entries.iter().map(|e| e.title.as_str()).collect();
     assert_eq!(titles, ["c.example", "a.example"]);
-    assert!(entries[0].detail.ends_with("· Closed · c.example"));
+    assert!(
+        entries[0].detail.ends_with("· Closed"),
+        "a title that's the site isn't said twice"
+    );
     assert_eq!(archive_entries(&b, "a.example", false).0.len(), 1);
     assert!(archive_entries(&b, "", true).0.is_empty());
 }

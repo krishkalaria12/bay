@@ -12,7 +12,7 @@ const ORIGIN: &str = "https://baybrowser.in";
 /// The records' document, this Mac's own.
 pub const RECORDS: &str = "easel-shares.json";
 const RECORDS_ERROR: &str =
-    "Couldn't read Easel sharing records. Restore easel-shares.json before changing shared pages.";
+    "Couldn’t read Easel sharing records. Restore easel-shares.json before changing shared pages.";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// Serializes the host's UI requests before the worker has loaded or saved its publication records.
@@ -97,10 +97,10 @@ pub fn records_json(records: &BTreeMap<String, Publication>) -> String {
 /// What the website's answer means, in the app's words.
 pub fn message_for_status(status: u16) -> String {
     match status {
-        400 => "This Easel couldn't be shared. Check its source links or export it as HTML instead.",
-        401 => "The sharing key wasn't accepted. Restore secure storage access before trying again.",
-        403 => "This device couldn't authorize a change to the shared page. Check its sharing key in secure storage.",
-        404 => "Web sharing isn't available on Bay's website yet. Export this Easel as HTML instead.",
+        400 => "This Easel couldn’t be shared. Check its source links or export it as HTML instead.",
+        401 => "The sharing key wasn’t accepted. Restore secure storage access before trying again.",
+        403 => "This device couldn’t authorize a change to the shared page. Check its sharing key in secure storage.",
+        404 => "Web sharing isn’t available on Bay’s website yet. Export this Easel as HTML instead.",
         409 => "A newer snapshot reached the shared page first. Publish again to share your current Easel.",
         410 => "This link has been stopped. Stop sharing here, then publish a new link.",
         413 => "This Easel is too large to share. Export it as HTML instead.",
@@ -223,10 +223,10 @@ impl EaselShares {
                 None => {
                     let (id, key) = host.identity()?;
                     if !hex(&id, 32) || !hex(&key, 64) {
-                        return Err("Couldn't create a secure sharing link.".into());
+                        return Err("Couldn’t create a secure sharing link.".into());
                     }
                     if !host.write_key(&id, &key)? {
-                        return Err("Couldn't save the sharing key in secure storage. Nothing was published.".into());
+                        return Err("Couldn’t save the sharing key in secure storage. Nothing was published.".into());
                     }
                     Publication {
                         id,
@@ -466,7 +466,7 @@ mod tests {
         assert!(
             shares
                 .publish(&mut lab, "board", || Err(
-                    "Couldn't render this Easel. Try again.".into()
+                    "Couldn’t render this Easel. Try again.".into()
                 ))
                 .is_err()
         );

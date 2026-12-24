@@ -15,6 +15,7 @@ doctest = false
 bay-engine.workspace = true
 bay-host.workspace = true
 bay-import.workspace = true
+bay-parts.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true

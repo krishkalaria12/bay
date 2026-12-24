@@ -66,12 +66,17 @@ fn host_regex(domains: &str) -> Option<&str> {
 
 /// The HTML rules, by what they name: every HTML response asks which apply, and there are hundreds.
 pub struct HtmlRules {
-    rules: Vec<HtmlSpec>,
+    rules: Vec<CompiledHtmlRule>,
     hosts: HashMap<String, Vec<usize>>,
     entities: HashMap<String, Vec<usize>>,
     regexes: Vec<(usize, Pattern)>,
     /// Rules without a plain host or entity to index by: wildcards, and exceptions that apply everywhere.
     others: Vec<usize>,
+}
+
+pub struct CompiledHtmlRule {
+    pub spec: HtmlSpec,
+    procedure: Option<Procedure>,
 }
 
 impl HtmlRules {
@@ -114,16 +119,26 @@ impl HtmlRules {
                 index.others.push(at);
             }
         }
-        index.rules = rules;
+        index.rules = rules
+            .into_iter()
+            .map(|spec| {
+                let procedure = if spec.exception {
+                    None
+                } else {
+                    Procedure::parse(&spec.selector)
+                };
+                CompiledHtmlRule { spec, procedure }
+            })
+            .collect();
         index
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rules.iter().all(|rule| rule.exception)
+        self.rules.iter().all(|rule| rule.spec.exception)
     }
 
     /// The rules that apply on `host`, exceptions included.
-    pub fn for_host(&self, host: &str) -> Vec<&HtmlSpec> {
+    pub fn for_host(&self, host: &str) -> Vec<&CompiledHtmlRule> {
         let mut found: Vec<usize> = Vec::new();
         for label in labels(host) {
             found.extend(self.hosts.get(label).into_iter().flatten());
@@ -132,7 +147,7 @@ impl HtmlRules {
             found.extend(self.entities.get(label).into_iter().flatten());
         }
         found.extend(self.others.iter());
-        found.retain(|&at| domain_list_matches(&self.rules[at].domains, host));
+        found.retain(|&at| domain_list_matches(&self.rules[at].spec.domains, host));
         found.extend(
             self.regexes
                 .iter()
@@ -146,7 +161,7 @@ impl HtmlRules {
 
     /// Whether a block rule applies on `host`.
     pub fn applies(&self, host: &str) -> bool {
-        self.for_host(host).iter().any(|rule| !rule.exception)
+        self.for_host(host).iter().any(|rule| !rule.spec.exception)
     }
 }
 
@@ -158,26 +173,26 @@ fn labels(host: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Applies every block selector an exception doesn't cancel; true when the document changed.
-pub fn filter(document: &mut Html, rules: &[&HtmlSpec]) -> bool {
+pub fn filter(document: &mut Html, rules: &[&CompiledHtmlRule]) -> bool {
     let exceptions: HashSet<&str> = rules
         .iter()
-        .filter(|rule| rule.exception)
-        .map(|rule| rule.selector.as_str())
+        .filter(|rule| rule.spec.exception)
+        .map(|rule| rule.spec.selector.as_str())
         .collect();
     let mut changed = false;
     for rule in rules {
-        if !rule.exception && !exceptions.contains(rule.selector.as_str()) {
-            changed |= apply(document, &rule.selector);
+        if !rule.spec.exception
+            && !exceptions.contains(rule.spec.selector.as_str())
+            && let Some(procedure) = &rule.procedure
+        {
+            changed |= apply_procedure(document, procedure);
         }
     }
     changed
 }
 
-/// Applies one selector: removes every node it finds; true when one was removed.
-fn apply(document: &mut Html, selector: &str) -> bool {
-    let Some(procedure) = Procedure::parse(selector) else {
-        return false;
-    };
+/// Applies one compiled procedure: removes every node it finds; true when one was removed.
+fn apply_procedure(document: &mut Html, procedure: &Procedure) -> bool {
     let nodes = procedure.exec(document, None);
     let mut changed = false;
     for id in nodes {
@@ -191,25 +206,39 @@ fn apply(document: &mut Html, selector: &str) -> bool {
     changed
 }
 
+#[derive(Clone, Copy)]
+enum Combinator {
+    Descendant,
+    Child,
+    NextSibling,
+    FollowingSibling,
+}
+
+struct CompiledSelect {
+    combinator: Combinator,
+    selector: Option<Selector>,
+}
+
 struct Procedure {
-    base: String,
+    base_empty: bool,
+    base_selector: Option<Selector>,
     steps: Vec<Step>,
 }
 
 enum Step {
     /// A CSS selector following an operator (`:upward(1) > script`).
-    Select(String),
+    Select(CompiledSelect),
     HasText(TextMatcher),
     Upward(Upward),
     Has(Box<Procedure>),
     Not(Box<Procedure>),
-    Content(String),
+    Content(Option<Selector>),
     MinTextLength(usize),
 }
 
 enum Upward {
     Distance(usize),
-    Selector(String),
+    Selector(Selector),
 }
 
 enum TextMatcher {
@@ -282,7 +311,7 @@ impl Procedure {
                     if steps.is_empty() {
                         base = segment.to_owned();
                     } else if !segment.is_empty() {
-                        steps.push(Step::Select(segment.to_owned()));
+                        steps.push(Step::Select(compile_select(segment)));
                     }
                     let argument = argument.trim();
                     let step = match name {
@@ -295,16 +324,14 @@ impl Procedure {
                                 .map_or_else(
                                     || {
                                         // A plain CSS selector, which `closest()` climbs to.
-                                        Selector::parse(argument)
-                                            .ok()
-                                            .map(|_| Upward::Selector(argument.to_owned()))
+                                        Selector::parse(argument).ok().map(Upward::Selector)
                                     },
                                     |distance| Some(Upward::Distance(distance)),
                                 )?,
                         ),
                         "has" | "if" => Step::Has(Box::new(Self::parse(argument)?)),
                         "not" | "if-not" => Step::Not(Box::new(Self::parse(argument)?)),
-                        "content" => Step::Content(argument.to_owned()),
+                        "content" => Step::Content(Selector::parse(argument).ok()),
                         "min-text-length" => Step::MinTextLength(argument.parse().ok()?),
                         _ => return None,
                     };
@@ -319,12 +346,22 @@ impl Procedure {
         if steps.is_empty() {
             base = tail.to_owned();
         } else if !tail.is_empty() {
-            steps.push(Step::Select(tail.to_owned()));
+            steps.push(Step::Select(compile_select(tail)));
         }
         if base.is_empty() && steps.is_empty() {
             return None;
         }
-        Some(Self { base, steps })
+        let base_empty = base.is_empty();
+        let base_selector = if base_empty {
+            None
+        } else {
+            Selector::parse(&base).ok()
+        };
+        Some(Self {
+            base_empty,
+            base_selector,
+            steps,
+        })
     }
 
     /// The nodes this procedure selects, starting from `input` (the document when none).
@@ -345,10 +382,20 @@ impl Procedure {
 
     fn prime(&self, document: &Html, input: Option<NodeId>) -> Vec<NodeId> {
         match input {
-            None if self.base.is_empty() => vec![document.tree.root().id()],
-            None => select(document, None, &self.base),
-            Some(id) if self.base.is_empty() => vec![id],
-            Some(id) => select(document, Some(id), &self.base),
+            None if self.base_empty => vec![document.tree.root().id()],
+            None => self
+                .base_selector
+                .as_ref()
+                .map_or_else(Vec::new, |selector| {
+                    select_compiled(document, None, selector)
+                }),
+            Some(id) if self.base_empty => vec![id],
+            Some(id) => self
+                .base_selector
+                .as_ref()
+                .map_or_else(Vec::new, |selector| {
+                    select_compiled(document, Some(id), selector)
+                }),
         }
     }
 
@@ -358,29 +405,55 @@ impl Procedure {
     }
 }
 
+fn compile_select(selector: &str) -> CompiledSelect {
+    let selector = selector.trim_start();
+    let (combinator, rest) = if let Some(rest) = selector.strip_prefix('>') {
+        (Combinator::Child, rest.trim())
+    } else if let Some(rest) = selector.strip_prefix('+') {
+        (Combinator::NextSibling, rest.trim())
+    } else if let Some(rest) = selector.strip_prefix('~') {
+        (Combinator::FollowingSibling, rest.trim())
+    } else {
+        (Combinator::Descendant, selector)
+    };
+    CompiledSelect {
+        combinator,
+        selector: if rest.is_empty() {
+            None
+        } else {
+            Selector::parse(rest).ok()
+        },
+    }
+}
+
 impl Step {
     fn apply(&self, document: &Html, node: NodeId, out: &mut Vec<NodeId>) {
         match self {
-            Self::Select(selector) => {
-                let selector = selector.trim_start();
-                if let Some(rest) = selector.strip_prefix('>') {
-                    select_children(document, node, rest.trim(), out);
-                } else if let Some(rest) = selector.strip_prefix('+') {
-                    if let Some(sibling) = next_sibling(document, node)
-                        && matches(document, sibling, rest.trim())
-                    {
-                        out.push(sibling);
-                    }
-                } else if let Some(rest) = selector.strip_prefix('~') {
-                    let mut current = next_sibling(document, node);
-                    while let Some(sibling) = current {
-                        if matches(document, sibling, rest.trim()) {
+            Self::Select(compiled) => {
+                let Some(selector) = &compiled.selector else {
+                    return;
+                };
+                match compiled.combinator {
+                    Combinator::Child => select_children_compiled(document, node, selector, out),
+                    Combinator::NextSibling => {
+                        if let Some(sibling) = next_sibling(document, node)
+                            && matches_compiled(document, sibling, selector)
+                        {
                             out.push(sibling);
                         }
-                        current = next_sibling(document, sibling);
                     }
-                } else if !selector.is_empty() {
-                    out.extend(select(document, Some(node), selector));
+                    Combinator::FollowingSibling => {
+                        let mut current = next_sibling(document, node);
+                        while let Some(sibling) = current {
+                            if matches_compiled(document, sibling, selector) {
+                                out.push(sibling);
+                            }
+                            current = next_sibling(document, sibling);
+                        }
+                    }
+                    Combinator::Descendant => {
+                        out.extend(select_compiled(document, Some(node), selector));
+                    }
                 }
             }
             Self::HasText(matcher) => {
@@ -402,7 +475,7 @@ impl Step {
                 Upward::Selector(selector) => {
                     let mut current = parent_element(document, node);
                     while let Some(candidate) = current {
-                        if matches(document, candidate, selector) {
+                        if matches_compiled(document, candidate, selector) {
                             out.push(candidate);
                             return;
                         }
@@ -421,13 +494,13 @@ impl Step {
                 }
             }
             Self::Content(selector) => {
+                let Some(selector) = selector else {
+                    return;
+                };
                 if let Some(element) = element(document, node)
-                    && element.value().name.local.to_string() == "template"
+                    && &*element.value().name.local == "template"
                 {
-                    let Ok(selector) = Selector::parse(selector) else {
-                        return;
-                    };
-                    out.extend(element.select(&selector).map(|found| found.id()));
+                    out.extend(element.select(selector).map(|found| found.id()));
                 }
             }
             Self::MinTextLength(minimum) => {
@@ -443,23 +516,22 @@ fn element<'a>(document: &'a Html, id: NodeId) -> Option<ElementRef<'a>> {
     ElementRef::wrap(document.tree.get(id)?)
 }
 
-fn select(document: &Html, input: Option<NodeId>, selector: &str) -> Vec<NodeId> {
-    let Ok(selector) = Selector::parse(selector) else {
-        return Vec::new();
-    };
+fn select_compiled(document: &Html, input: Option<NodeId>, selector: &Selector) -> Vec<NodeId> {
     match input {
-        None => document.select(&selector).map(|found| found.id()).collect(),
+        None => document.select(selector).map(|found| found.id()).collect(),
         Some(id) => match element(document, id) {
-            Some(element) => element.select(&selector).map(|found| found.id()).collect(),
+            Some(element) => element.select(selector).map(|found| found.id()).collect(),
             None => Vec::new(),
         },
     }
 }
 
-fn select_children(document: &Html, node: NodeId, selector: &str, out: &mut Vec<NodeId>) {
-    let Ok(selector) = Selector::parse(selector) else {
-        return;
-    };
+fn select_children_compiled(
+    document: &Html,
+    node: NodeId,
+    selector: &Selector,
+    out: &mut Vec<NodeId>,
+) {
     if let Some(element) = element(document, node) {
         out.extend(
             element
@@ -483,10 +555,7 @@ fn select_children(document: &Html, node: NodeId, selector: &str, out: &mut Vec<
     }
 }
 
-fn matches(document: &Html, id: NodeId, selector: &str) -> bool {
-    let Ok(selector) = Selector::parse(selector) else {
-        return false;
-    };
+fn matches_compiled(document: &Html, id: NodeId, selector: &Selector) -> bool {
     element(document, id).is_some_and(|element| selector.matches(&element))
 }
 
@@ -688,6 +757,13 @@ fn unquote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn apply(document: &mut Html, selector: &str) -> bool {
+        let Some(procedure) = Procedure::parse(selector) else {
+            return false;
+        };
+        apply_procedure(document, &procedure)
+    }
 
     fn remove(html: &str, selector: &str) -> String {
         let mut document = Html::parse_document(html);

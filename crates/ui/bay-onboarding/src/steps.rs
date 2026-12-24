@@ -6,26 +6,25 @@ use bay_runtime::onboarding::{
     TYPED,
 };
 use bay_state::Browser;
+use bay_theme::design::{Depth, Roles, TextRole, corner, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, ColorDot, PictureInks, RadioCard, Row, Segmented, group,
+    icon_tile, ink, key_hint, layout_picker, letter_tile, section_header, shadow, text,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, linear_color_stop, linear_gradient,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
     prelude::FluentBuilder, px, relative,
 };
 use serde_json::Value;
 
 use super::OnboardingView;
-use super::ui::{
-    Colors, back_button, check_mark, check_row, primary_button, secondary_button, section_label,
-    select_tile, step_layout, step_title, swatch_dot, text, traffic_lights,
-};
+use super::artwork::{POSTMARK, STAMP, line, traffic_lights, window_picture};
+use super::ui::{ProgressInks, StepParts, progress, step_layout, step_title};
 use bay_host::HostExt;
 use bay_runtime::import_flow::toggle;
 
 type Cx<'a> = Context<'a, OnboardingView>;
-
-/// The step column's width inside its padding, for tiles four to a row.
-const QUARTER_TILE: f32 = (380. - 8. * 3.) / 4.;
 
 /// What the shown step has chosen so far.
 #[derive(Clone, Debug)]
@@ -56,7 +55,7 @@ impl StepState {
             bay_platform::desktop::forget_status();
         }
         let login = state.step == Step::DefaultBrowser
-            && bay_import_ui::may_focus()
+            && bay_platform::may_focus()
             && bay_platform::desktop::login_item() == bay_platform::desktop::LoginItem::On;
         Self {
             look: logic::look_of(b, &state.window_id),
@@ -86,29 +85,33 @@ impl StepState {
 
 /// Back (but on the first step), Continue, and Skip.
 fn actions(
-    colors: &Colors,
+    roles: &Roles,
     step: Step,
-    title: &str,
-    icon: Option<&str>,
+    title: impl Into<SharedString>,
     skip: bool,
     cx: &mut Cx,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if step != logic::FIRST_STEP {
         out.push(
-            back_button(colors)
+            Button::new("onboarding-back", "Back", roles)
+                .size(ButtonSize::Large)
                 .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                 .into_any_element(),
         );
     }
     out.push(
-        primary_button(colors, "onboarding-continue", title, false, icon)
+        Button::new("onboarding-continue", title, roles)
+            .kind(ButtonKind::Main)
+            .size(ButtonSize::Large)
             .on_click(cx.listener(|this, _, _, cx| continue_step(this, cx)))
             .into_any_element(),
     );
     if skip {
         out.push(
-            secondary_button(colors, "onboarding-skip", "Skip", false)
+            Button::new("onboarding-skip", "Skip", roles)
+                .kind(ButtonKind::Plain)
+                .size(ButtonSize::Large)
                 .on_click(cx.listener(|this, _, _, cx| this.skip(cx)))
                 .into_any_element(),
         );
@@ -149,7 +152,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                 },
             );
             // A test instance never changes the Mac's default browser.
-            if s.set_default && !s.is_default && bay_import_ui::may_focus() {
+            if s.set_default && !s.is_default && bay_platform::may_focus() {
                 let check_in = s.check_in;
                 bay_platform::desktop::set_default_browser(move |set| {
                     if set && check_in {
@@ -160,7 +163,7 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                     }
                 });
             }
-            if bay_import_ui::may_focus() {
+            if bay_platform::may_focus() {
                 if s.login != s.login_was_on {
                     bay_platform::desktop::set_login_item(s.login);
                 }
@@ -221,66 +224,105 @@ fn pick_color(view: &OnboardingView, color: Option<&str>, cx: &mut Cx) {
     });
 }
 
-/// A site's favicon from the default profile's icons; its letter until it's known.
+/// The favicon of the site at `url` from the default profile's icons; its name's first letter until it's known.
 fn favicon(
     view: &OnboardingView,
-    colors: &Colors,
-    url: &str,
+    roles: &Roles,
+    (name, url): (&str, &str),
     size: f32,
     cx: &mut Cx,
 ) -> AnyElement {
-    match view.host.favicon(url, cx) {
-        Some(image) => img(image).size(px(size)).rounded(px(3.)).into_any_element(),
+    match view.host.site_icon(url, roles.dark, cx) {
+        Some(image) => img(image)
+            .flex_none()
+            .size(px(size))
+            .rounded(px(corner::MARK))
+            .into_any_element(),
         None => {
-            let host = url
-                .split("://")
-                .nth(1)
-                .unwrap_or(url)
-                .trim_start_matches("www.");
-            let letter = host
+            let letter = name
                 .chars()
                 .next()
                 .map_or(String::new(), |c| c.to_uppercase().to_string());
-            div()
-                .size(px(size))
-                .rounded(px(size * 0.25))
-                .bg(colors.button)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(size * 0.55))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(colors.title)
-                .child(text(letter))
-                .into_any_element()
+            letter_tile(roles, &letter, size).into_any_element()
         }
     }
 }
 
 pub fn render(
     view: &mut OnboardingView,
-    colors: &Colors,
+    roles: &Roles,
     window: &mut Window,
     cx: &mut Cx,
 ) -> AnyElement {
-    match view.state.step {
-        Step::Personalize => personalize(view, colors, window, cx),
-        Step::Search => search(view, colors, cx),
-        Step::PinnedTabs => pinned(view, colors, cx),
-        Step::Privacy => privacy(view, colors, cx),
-        Step::DefaultBrowser => default_browser(view, colors, cx),
-        _ => outro(view, colors, cx),
-    }
+    let step = view.state.step;
+    let parts = match step {
+        Step::Personalize => personalize(view, roles, window, cx),
+        Step::Search => search(view, roles, cx),
+        Step::PinnedTabs => pinned(view, roles, cx),
+        Step::Privacy => privacy(view, roles, cx),
+        Step::DefaultBrowser => default_browser(view, roles, cx),
+        _ => outro(view, roles, cx),
+    };
+    let inks = {
+        let b = view.host.store(cx);
+        let space = b
+            .windows
+            .get(&view.state.window_id)
+            .and_then(|w| b.spaces.get(&w.space_id));
+        ProgressInks::of_space(space, roles)
+    };
+    step_layout(roles, step, progress(step, inks, window, cx), parts)
+}
+
+/// Rows in two groups side by side, going down the first and then the second.
+fn two_groups(roles: &Roles, mut rows: Vec<AnyElement>) -> gpui::Div {
+    let second = rows.split_off(rows.len().div_ceil(2));
+    div().flex().items_start().gap(px(space::SMALL)).children(
+        [rows, second]
+            .into_iter()
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| group(roles, rows).flex_1().min_w_0()),
+    )
+}
+
+/// The title of some of a step's choices, in line with the step's own.
+fn section_title(roles: &Roles, title: &'static str) -> gpui::Div {
+    section_header(roles, title, None, None).px_0()
+}
+
+/// A choice that's on or off, and what it does.
+struct Choice {
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    on: bool,
+    /// There's nothing left to choose.
+    settled: bool,
+}
+
+fn check_row(roles: &Roles, choice: Choice, toggle: fn(&mut StepState), cx: &mut Cx) -> AnyElement {
+    let toggled = cx.listener(move |this, _, _, cx| {
+        toggle(&mut this.steps);
+        cx.notify();
+    });
+    Row::new(choice.title, roles)
+        .icon(icon_tile(roles, choice.icon))
+        .detail(choice.detail)
+        .check(choice.on)
+        .disabled(choice.settled)
+        .on_click(choice.id, toggled)
+        .into_any_element()
 }
 
 // MARK: Personalize
 
 fn personalize(
     view: &mut OnboardingView,
-    colors: &Colors,
+    roles: &Roles,
     window: &mut Window,
     cx: &mut Cx,
-) -> AnyElement {
+) -> StepParts {
     let (space, layout, appearance, incognito) = {
         let b = view.host.store(cx);
         let w = b.windows.get(&view.state.window_id);
@@ -293,411 +335,77 @@ fn personalize(
     };
     let theme = space.as_ref().and_then(|s| s.theme.clone().flatten());
     let bay = logic::is_bay_theme(theme.as_ref());
-    let mut swatches: Vec<AnyElement> = Vec::new();
+    let mut dots: Vec<ColorDot> = Vec::new();
     if !incognito {
-        swatches.push(
-            color_button(colors, "color-bay", "Bay", &BAY_THEME, bay)
-                .on_click(cx.listener(|this, _, _, cx| pick_color(this, None, cx)))
-                .into_any_element(),
+        dots.push(
+            ColorDot::new("color-bay", "Bay", BAY_THEME, bay, roles)
+                .on_click(cx.listener(|this, _, _, cx| pick_color(this, None, cx))),
         );
         for (id, name, swatch) in THEME_COLORS {
-            let selected = theme.is_none() && space.as_ref().is_some_and(|s| s.color == id);
-            swatches.push(
-                color_button(colors, format!("color-{id}"), name, &[swatch], selected)
-                    .on_click(cx.listener(move |this, _, _, cx| pick_color(this, Some(id), cx)))
-                    .into_any_element(),
+            let chosen = theme.is_none() && space.as_ref().is_some_and(|s| s.color == id);
+            dots.push(
+                ColorDot::new(format!("color-{id}"), name, [swatch], chosen, roles)
+                    .on_click(cx.listener(move |this, _, _, cx| pick_color(this, Some(id), cx))),
             );
         }
     }
-    let layouts = div().flex().gap(px(10.)).children(
-        [
-            ("sidebar", "Sidebar", "Tabs down the side"),
-            ("top", "Classic", "Tabs along the top"),
-        ]
-        .map(|(kind, title, subtitle)| {
-            layout_button(colors, kind, title, subtitle, layout == kind)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let w = this.state.window_id.clone();
-                    this.host.edit(cx, |b| logic::pick_layout(b, &w, kind));
-                }))
-                .into_any_element()
-        }),
-    );
-    let segments = div()
-        .flex()
-        .gap(px(6.))
-        .children(APPEARANCES.map(|(value, title, _)| {
-            let title = match (value, appearance.as_str(), colors.dark) {
+    let layouts = {
+        let setup = cx.entity().downgrade();
+        layout_picker(&layout, roles, move |layout, _, cx| {
+            let _ = setup.update(cx, |this, cx| {
+                let w = this.state.window_id.clone();
+                this.host.edit(cx, |b| logic::pick_layout(b, &w, layout));
+            });
+        })
+    };
+    let system_dark = super::is_dark(window, cx);
+    let appearances = Segmented::new(
+        "appearance",
+        "Appearance",
+        APPEARANCES.map(
+            |(value, title, _)| match (value, appearance.as_str(), system_dark) {
                 ("auto", "auto", true) => "System · Dark",
                 ("auto", "auto", false) => "System · Light",
                 _ => title,
-            };
-            segment(colors, value, title, appearance == value)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.host.edit(cx, |b| logic::pick_appearance(b, value));
-                }))
-                .into_any_element()
-        }));
-    let content = vec![
-        step_title(
-            colors,
-            logic::PERSONALIZE_TITLE,
-            Some(logic::PERSONALIZE_SUBTITLE),
-        ),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(div().flex().flex_wrap().gap(px(5.)).children(swatches))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(section_label(colors, logic::PERSONALIZE_LAYOUTS))
-                    .child(layouts),
-            )
-            .child(segments)
-            .into_any_element(),
-    ];
-    let preview = window_preview(colors, space.as_ref(), &layout, window);
-    let actions = actions(colors, view.state.step, "Continue", None, true, cx);
-    step_layout(colors, view.state.step, content, actions, preview)
-}
-
-fn color_button(
-    colors: &Colors,
-    id: impl Into<gpui::ElementId>,
-    name: &str,
-    swatch: &[&str],
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let size = 32.;
-    let group = SharedString::from(format!("color-button-{name}"));
-    let ring = color(swatch[0]);
-    let _ = colors;
-    let swatch: Vec<String> = swatch.iter().map(|s| (*s).to_owned()).collect();
-    div()
-        .id(id)
-        .group(group.clone())
-        .relative()
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .active(|d| d.scale(0.94))
-        .tooltip(bay_widgets::tooltip(name.to_owned()))
-        .role(gpui::Role::RadioButton)
-        .aria_label(SharedString::from(name.to_owned()))
-        .child(super::tween::selection(
-            "color-selection",
-            selected,
-            160,
-            move |t| {
-                let refs: Vec<&str> = swatch.iter().map(String::as_str).collect();
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded_full()
-                            .border(px(2.))
-                            .border_color(ring)
-                            .opacity(t),
-                    )
-                    .child(
-                        swatch_dot(&refs)
-                            .size(px(size - 8. - 4. * t))
-                            .opacity(if selected { 1. } else { 0.85 })
-                            .when(!selected, |d| {
-                                d.group_hover(group, move |d| {
-                                    d.size(px(size - 6. - 6. * t)).opacity(1.)
-                                })
-                            }),
-                    )
-                    .into_any_element()
             },
-        ))
-}
-
-fn radio(colors: &Colors, on: bool) -> AnyElement {
-    div()
-        .size(px(16.))
-        .flex_none()
-        .rounded(px(8.))
-        .bg(colors.checkbox)
-        .border(px(if on { 5. } else { 1.5 }))
-        .border_color(if on {
-            colors.checkbox_on
-        } else {
-            colors.checkbox_border
-        })
-        .into_any_element()
-}
-
-fn layout_button(
-    colors: &Colors,
-    kind: &str,
-    title: &str,
-    subtitle: &str,
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let bar = colors.progress_track;
-    let sidebar = kind == "sidebar";
-    let hover = colors.button;
-    let picture = div()
-        .h(px(64.))
-        .rounded(px(7.))
-        .p(px(5.))
-        .gap(px(4.))
-        .bg(colors.preview)
-        .border(px(1.))
-        .border_color(colors.preview_border)
-        .flex()
-        .when(!sidebar, |d| d.flex_col())
-        .child(if sidebar {
-            div()
-                .w(relative(0.26))
-                .pt(px(7.))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .children([1., 0.8, 0.9].iter().enumerate().map(|(i, w)| {
-                    div()
-                        .h(px(5.))
-                        .w(relative(*w))
-                        .rounded(px(2.))
-                        .bg(bar)
-                        .opacity(if i == 0 { 1. } else { 0.6 })
-                }))
-        } else {
-            div()
-                .flex()
-                .gap(px(3.))
-                .h(px(7.))
-                .pl(px(12.))
-                .children((0..3).map(|i| {
-                    div()
-                        .w(relative(0.22))
-                        .h(px(7.))
-                        .rounded(px(2.))
-                        .bg(bar)
-                        .opacity(if i == 0 { 1. } else { 0.6 })
-                }))
-        })
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(4.))
-                .bg(colors.card)
-                .border(px(1.))
-                .border_color(colors.preview_border),
-        );
-    div()
-        .id(SharedString::from(format!("layout-{kind}")))
-        .flex_1()
-        .p(px(10.))
-        .gap(px(10.))
+        ),
+        APPEARANCES
+            .iter()
+            .position(|(value, ..)| *value == appearance)
+            .unwrap_or(0),
+        roles,
+    )
+    .on_pick({
+        let setup = cx.entity().downgrade();
+        move |index, _, cx| {
+            let (value, ..) = APPEARANCES[index];
+            let _ = setup.update(cx, |this, cx| {
+                this.host.edit(cx, |b| logic::pick_appearance(b, value));
+            });
+        }
+    });
+    let choices = div()
         .flex()
         .flex_col()
-        .rounded(px(12.))
-        .bg(if selected { colors.button } else { colors.row })
-        .hover(move |d| d.bg(hover))
-        .border(px(if selected { 1.5 } else { 1. }))
-        .border_color(if selected {
-            colors.title
-        } else {
-            colors.row_border
-        })
-        .role(gpui::Role::RadioButton)
-        .aria_label(text(title))
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
-        .child(picture)
+        .gap(px(space::GROUP))
+        .child(div().flex().justify_between().children(dots))
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(radio(colors, selected))
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(colors.title)
-                                .child(text(title)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(colors.row_subtitle)
-                                .child(text(subtitle)),
-                        ),
-                ),
+                .child(section_title(roles, logic::PERSONALIZE_LAYOUTS))
+                .child(layouts),
         )
+        .child(div().flex().child(appearances));
+    StepParts {
+        title: step_title(roles, logic::PERSONALIZE_TITLE, logic::PERSONALIZE_SUBTITLE),
+        choices: choices.into_any_element(),
+        actions: actions(roles, view.state.step, "Continue", true, cx),
+        picture: window_picture(roles, space.as_ref(), &layout),
+    }
 }
 
-fn segment(colors: &Colors, value: &str, title: &str, selected: bool) -> gpui::Stateful<gpui::Div> {
-    let hover = colors.button;
-    div()
-        .id(SharedString::from(format!("appearance-{value}")))
-        .flex_1()
-        .h(px(30.))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(if selected { colors.button } else { colors.row })
-        .hover(move |d| d.bg(hover))
-        .border(px(if selected { 1.5 } else { 1. }))
-        .border_color(if selected {
-            colors.title
-        } else {
-            colors.row_border
-        })
-        .role(gpui::Role::RadioButton)
-        .aria_label(text(title))
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
-        .child(
-            div()
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if selected {
-                    colors.title
-                } else {
-                    colors.subtitle
-                })
-                .child(text(title)),
-        )
-}
-
-/// The window in miniature: its space's colours top to bottom, its tabs where the layout puts them (WindowPreview).
-fn window_preview(
-    colors: &Colors,
-    space: Option<&bay_state::model::Space>,
-    layout: &str,
-    _window: &Window,
-) -> AnyElement {
-    let theme = bay_theme::theme_for(&bay_theme::space_theme_key(space, colors.dark, false));
-    let accent = space
-        .and_then(|s| s.theme.clone().flatten())
-        .and_then(|t| t.colors.first().cloned())
-        .or_else(|| {
-            space.and_then(|s| {
-                THEME_COLORS
-                    .iter()
-                    .find(|(id, ..)| *id == s.color)
-                    .map(|(.., swatch)| (*swatch).to_owned())
-            })
-        })
-        .unwrap_or_else(|| "#C07A98".to_owned());
-    let line = |w: f32| {
-        div()
-            .h(px(6.))
-            .w(relative(w))
-            .rounded(px(3.))
-            .bg(colors.progress_track)
-    };
-    let card = color(&theme.card);
-    let sidebar = layout == "sidebar";
-    let chrome = if sidebar {
-        div()
-            .w(px(70.))
-            .pt(px(4.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(traffic_lights(7., 4.).mb(px(6.)))
-            .child(div().h(px(16.)).w(relative(0.9)).rounded(px(5.)).bg(card))
-            .children([0.8, 0.6, 0.7].map(line))
-    } else {
-        div()
-            .h(px(18.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(traffic_lights(7., 4.).mr(px(6.)))
-            .child(div().h(px(14.)).w(px(56.)).rounded(px(5.)).bg(card))
-            .children((0..2).map(|_| {
-                div()
-                    .h(px(6.))
-                    .w(px(44.))
-                    .rounded(px(3.))
-                    .bg(colors.progress_track)
-            }))
-    };
-    div()
-        .w(px(280.))
-        .h(px(184.))
-        .rounded(px(12.))
-        .p(px(7.))
-        .gap(px(6.))
-        .border(px(1.))
-        .border_color(colors.row_border)
-        .overflow_hidden()
-        .relative()
-        .bg(color(&theme.window_tint[0]))
-        .flex()
-        .when(!sidebar, |d| d.flex_col())
-        // React's bands take their percentages of the content box (184 less padding and border, plus each band's 1%
-        // overlap), so the gradient ends 12pt above the bottom and the top colour shows below it.
-        .when(theme.window_tint[0] != theme.window_tint[1], |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(170.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(color(&theme.window_tint[0]), 0.),
-                        linear_color_stop(color(&theme.window_tint[1]), 1.),
-                    )),
-            )
-        })
-        .child(chrome)
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(7.))
-                .bg(card)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(relative(0.62))
-                        .h(px(22.))
-                        .rounded(px(7.))
-                        .bg(colors.card)
-                        .border(px(1.))
-                        .border_color(color(&format!("{accent}99"))),
-                ),
-        )
-        .into_any_element()
-}
-
-/// A dashed line (borderStyle "dashed"), dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated
-/// quad's border as a solid path, so the postcard's and receipt's dashes are separate fills.
-fn dashes(vertical: bool, width: f32, ink: gpui::Rgba) -> gpui::Div {
+/// A dashed line, dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated quad's border as a solid
+/// path, so the postcard's and receipt's dashes are separate fills.
+fn dashes(vertical: bool, width: f32, color: gpui::Rgba) -> gpui::Div {
     let dash = width * 3.;
     div()
         .flex()
@@ -706,7 +414,7 @@ fn dashes(vertical: bool, width: f32, ink: gpui::Rgba) -> gpui::Div {
         .gap(px(dash))
         .overflow_hidden()
         .children((0..60).map(move |_| {
-            let d = div().flex_none().bg(ink);
+            let d = div().flex_none().bg(color);
             if vertical {
                 d.w_full().h(px(dash))
             } else {
@@ -716,22 +424,22 @@ fn dashes(vertical: bool, width: f32, ink: gpui::Rgba) -> gpui::Div {
 }
 
 /// A square's dashed border, laid over it.
-fn dashed_frame(size: f32, width: f32, ink: gpui::Rgba) -> gpui::Div {
+fn dashed_frame(size: f32, width: f32, color: gpui::Rgba) -> gpui::Div {
     let side = |d: gpui::Div| d.absolute();
     div()
         .absolute()
         .top_0()
         .left_0()
         .size(px(size))
-        .child(side(dashes(false, width, ink)).top_0().left_0())
-        .child(side(dashes(false, width, ink)).bottom_0().left_0())
-        .child(side(dashes(true, width, ink)).top_0().left_0())
-        .child(side(dashes(true, width, ink)).top_0().right_0())
+        .child(side(dashes(false, width, color)).top_0().left_0())
+        .child(side(dashes(false, width, color)).bottom_0().left_0())
+        .child(side(dashes(true, width, color)).top_0().left_0())
+        .child(side(dashes(true, width, color)).top_0().right_0())
 }
 
 // MARK: Search
 
-fn search(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
+fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let all = view.host.store(cx).settings.search_engines();
     let ids: Vec<String> = all.iter().map(|e| e.id.clone()).collect();
     let offered = logic::offered_engines(&ids, &view.steps.engine);
@@ -741,215 +449,186 @@ fn search(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
             .map(|e| format!("https://{}", bay_core::input::engines::engine_host(&e.url)))
     };
     let current = all.iter().find(|e| e.id == view.steps.engine).cloned();
-    let mut tiles = Vec::new();
+    let mut engines = Vec::new();
     for id in &offered {
         let Some(e) = all.iter().find(|e| e.id == *id) else {
             continue;
         };
         let url = engine_url(id).unwrap_or_default();
-        let picture = favicon(view, colors, &url, 22., cx);
-        let selected = *id == view.steps.engine;
+        let picture = favicon(view, roles, (&e.name, &url), space::BLOCK, cx);
+        let chosen = *id == view.steps.engine;
         let id = id.clone();
-        tiles.push(
-            select_tile(
-                colors,
-                SharedString::from(format!("engine-{id}")),
-                &e.name,
-                selected,
-                (QUARTER_TILE, 60.),
-                true,
-                picture,
-            )
-            .role(gpui::Role::RadioButton)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.steps.engine = id.clone();
-                cx.notify();
-            }))
-            .into_any_element(),
+        engines.push(
+            Row::new(e.name.clone(), roles)
+                .icon(picture)
+                .choice(chosen)
+                .on_click(
+                    format!("engine-{id}"),
+                    cx.listener(move |this, _, _, cx| {
+                        this.steps.engine = id.clone();
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
         );
     }
-    let typed = div()
+    let typed = TYPED.map(|(value, title, detail, _)| {
+        RadioCard::new(
+            format!("typed-{value}"),
+            title,
+            view.steps.typed == value,
+            roles,
+        )
+        .detail(detail)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.steps.typed = value.to_owned();
+            cx.notify();
+        }))
+    });
+    let choices = div()
         .flex()
-        .gap(px(6.))
-        .children(TYPED.map(|(value, title, subtitle, _)| {
+        .flex_col()
+        .gap(px(space::BLOCK))
+        .child(two_groups(roles, engines))
+        .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    check_row(
-                        colors,
-                        SharedString::from(format!("typed-{value}")),
-                        None,
-                        title,
-                        subtitle,
-                        view.steps.typed == value,
-                        false,
-                    )
-                    .role(gpui::Role::RadioButton)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.steps.typed = value.to_owned();
-                        cx.notify();
-                    })),
-                )
-                .into_any_element()
-        }));
-    let content = vec![
-        step_title(
-            colors,
-            "Search with what?",
-            Some("For anything you type that isn't a website."),
-        ),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(div().flex().flex_wrap().gap(px(8.)).children(tiles))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(section_label(colors, "When you type a single word:"))
-                    .child(typed),
-            )
-            .into_any_element(),
-    ];
-    let github = favicon(view, colors, "https://github.com", 14., cx);
-    let engine_icon = match current.as_ref().and_then(|e| engine_url(&e.id)) {
-        Some(url) => favicon(view, colors, &url, 14., cx),
+                .child(section_title(roles, "When you type a single word"))
+                .child(div().flex().gap(px(space::SMALL)).children(typed)),
+        );
+    let github = favicon(view, roles, ("GitHub", "https://github.com"), 14., cx);
+    let engine_icon = match current
+        .as_ref()
+        .and_then(|e| Some((e.name.as_str(), engine_url(&e.id)?)))
+    {
+        Some((name, url)) => favicon(view, roles, (name, &url), 14., cx),
         None => Icon::new("magnifyingglass")
             .size(11.)
-            .color(colors.subtitle)
+            .color(ink(roles.icon))
             .into_any_element(),
     };
     let website = view.steps.typed == "website";
-    let site = result_row(colors, github, "github.com", "Open", website);
+    let site = result_row(roles, github, "github.com", "Open".to_owned(), website);
     let search = result_row(
-        colors,
+        roles,
         engine_icon,
         "github",
-        &format!(
+        format!(
             "Search {}",
             current.as_ref().map_or("the web", |e| e.name.as_str())
         ),
         !website,
     );
-    let preview = div()
+    let picture = div()
         .w(px(300.))
-        .p(px(8.))
-        .gap(px(4.))
-        .rounded(px(14.))
-        .bg(colors.card)
+        .p(px(space::SMALL))
+        .gap(px(space::TIGHT))
+        .rounded(px(corner::CARD))
+        .bg(ink(roles.ground[0]))
         .border(px(1.))
-        .border_color(colors.row_border)
+        .border_color(ink(roles.group_edge))
+        .shadow(shadow(Depth::Raised, roles.dark))
         .flex()
         .flex_col()
         .child(
             div()
                 .h(px(36.))
-                .px(px(8.))
+                .px(px(space::SMALL))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(space::SMALL))
                 .child(
                     Icon::new("magnifyingglass")
                         .size(12.)
-                        .color(colors.subtitle),
+                        .color(ink(roles.icon)),
                 )
                 .child(
                     div()
-                        .text_size(px(15.))
-                        .text_color(colors.title)
-                        .child("github"),
-                )
-                .child(div().w(px(1.5)).h(px(17.)).bg(colors.title)),
+                        .flex()
+                        .items_center()
+                        .gap(px(1.))
+                        .child(text(TextRole::Prompt, roles.text, "github"))
+                        .child(div().w(px(1.5)).h(px(17.)).bg(ink(roles.text))),
+                ),
         )
-        .child(div().h(px(1.)).mb(px(4.)).bg(colors.separator))
+        .child(
+            div()
+                .h(px(1.))
+                .mb(px(space::TIGHT))
+                .bg(ink(roles.separator)),
+        )
         .children(if website {
             [site, search]
         } else {
             [search, site]
-        })
-        .into_any_element();
-    let actions = actions(colors, view.state.step, "Continue", None, true, cx);
-    step_layout(colors, view.state.step, content, actions, preview)
+        });
+    StepParts {
+        title: step_title(
+            roles,
+            "Search with what?",
+            "For anything you type that isn’t a website.",
+        ),
+        choices: choices.into_any_element(),
+        actions: actions(roles, view.state.step, "Continue", true, cx),
+        picture: picture.into_any_element(),
+    }
 }
 
+/// One of the pictured command bar's rows.
 fn result_row(
-    colors: &Colors,
+    roles: &Roles,
     icon: AnyElement,
-    title: &str,
-    detail: &str,
-    highlighted: bool,
+    title: &'static str,
+    detail: String,
+    chosen: bool,
 ) -> AnyElement {
     div()
         .h(px(34.))
-        .px(px(10.))
-        .rounded(px(8.))
+        .px(px(space::ITEM))
+        .rounded(px(corner::CONTROL))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .when(highlighted, |d| d.bg(colors.button))
+        .gap(px(space::ITEM))
+        .when(chosen, |d| d.bg(ink(roles.selected)))
         .child(icon)
         .child(
-            div()
-                .flex_1()
-                .text_size(px(13.))
-                .when(highlighted, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                .text_color(colors.title)
-                .child(text(title)),
+            text(
+                if chosen {
+                    TextRole::Label
+                } else {
+                    TextRole::Body
+                },
+                roles.text,
+                title,
+            )
+            .flex_1(),
         )
-        .child(
-            div()
-                .text_size(px(11.5))
-                .text_color(colors.subtitle)
-                .child(text(detail)),
-        )
+        .child(text(TextRole::Support, roles.text_second, detail))
         .into_any_element()
 }
 
 // MARK: Pinned tabs
 
-fn pinned(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
-    let selected = view.steps.sites.clone();
-    let mut tiles = Vec::new();
+fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
+    let picked = view.steps.sites.clone();
+    let mut sites = Vec::new();
     for (id, title, url) in PINNABLE_SITES {
-        let picture = favicon(view, colors, url, 22., cx);
-        tiles.push(
-            select_tile(
-                colors,
-                SharedString::from(format!("site-{id}")),
-                title,
-                selected.iter().any(|s| s == id),
-                (80., 70.),
-                false,
-                picture,
-            )
-            .role(gpui::Role::CheckBox)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                toggle(&mut this.steps.sites, id);
-                cx.notify();
-            }))
-            .into_any_element(),
+        let icon = favicon(view, roles, (title, url), space::BLOCK, cx);
+        let toggled = cx.listener(move |this, _, _, cx| {
+            toggle(&mut this.steps.sites, id);
+            cx.notify();
+        });
+        sites.push(
+            Row::new(title, roles)
+                .icon(icon)
+                .check(picked.iter().any(|s| s == id))
+                .on_click(SharedString::from(format!("site-{id}")), toggled)
+                .into_any_element(),
         );
     }
-    let content = vec![
-        step_title(
-            colors,
-            "Keep your favorite apps handy",
-            Some("Pin important apps so they're always available when you open Bay."),
-        ),
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .children(tiles)
-            .into_any_element(),
-    ];
-    let chosen: Vec<&str> = PINNABLE_SITES
+    let chosen: Vec<(&str, &str)> = PINNABLE_SITES
         .iter()
-        .filter(|(id, ..)| selected.iter().any(|s| s == id))
-        .map(|(.., url)| *url)
+        .filter(|(id, ..)| picked.iter().any(|s| s == id))
+        .map(|(_, title, url)| (*title, *url))
         .collect();
     let slots = 6.max(chosen.len().div_ceil(3) * 3);
     let mut cells = Vec::new();
@@ -957,103 +636,89 @@ fn pinned(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement
         let cell = div()
             .w(px(64.))
             .h(px(40.))
-            .rounded(px(9.))
+            .rounded(px(corner::CONTROL))
             .flex()
             .items_center()
             .justify_center();
         cells.push(match chosen.get(i) {
-            Some(url) => cell
-                .bg(colors.button)
-                .child(favicon(view, colors, url, 18., cx))
-                .into_any_element(),
+            Some(site) => cell
+                .bg(ink(roles.control))
+                .child(favicon(view, roles, *site, 18., cx)),
             None => cell
                 .border(px(1.))
                 .border_dashed()
-                .border_color(colors.row_border)
-                .into_any_element(),
+                .border_color(ink(roles.group_edge)),
         });
     }
-    let preview = div()
+    let bar = PictureInks::new(roles).bar;
+    let picture = div()
         .w(px(236.))
         .p(px(14.))
-        .rounded(px(14.))
-        .bg(colors.row)
+        .rounded(px(corner::CARD))
+        .bg(ink(roles.group))
         .border(px(1.))
-        .border_color(colors.row_border)
+        .border_color(ink(roles.group_edge))
         .flex()
         .flex_col()
         .gap(px(12.))
         .child(traffic_lights(9., 6.))
         .child(div().flex().flex_wrap().gap(px(6.)).children(cells))
-        .child(div().h(px(1.)).bg(colors.separator))
+        .child(div().h(px(1.)).bg(ink(roles.separator)))
         .children([0.7, 0.5, 0.6].map(|w| {
             div()
                 .h(px(22.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    div()
-                        .size(px(12.))
-                        .rounded(px(3.))
-                        .bg(colors.progress_track),
-                )
-                .child(
-                    div()
-                        .h(px(6.))
-                        .w(relative(w))
-                        .rounded(px(3.))
-                        .bg(colors.progress_track),
-                )
-        }))
-        .into_any_element();
-    let title = logic::pinned_titles(selected.len()).0;
-    let actions = actions(colors, view.state.step, &title, None, true, cx);
-    step_layout(colors, view.state.step, content, actions, preview)
+                .child(div().size(px(12.)).rounded(px(corner::MARK)).bg(bar))
+                .child(line(relative(w), bar))
+        }));
+    let title = logic::pinned_titles(picked.len()).0;
+    StepParts {
+        title: step_title(
+            roles,
+            "Keep your favorite apps handy",
+            "Pinned apps are there whenever you open Bay.",
+        ),
+        choices: two_groups(roles, sites).into_any_element(),
+        actions: actions(roles, view.state.step, title, true, cx),
+        picture: picture.into_any_element(),
+    }
 }
 
 // MARK: Privacy
 
-fn privacy(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
+fn privacy(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let on = view.steps.share;
-    let content = vec![
-        step_title(colors, logic::SHARING_TITLE, Some(logic::SHARING_SUBTITLE)),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                check_row(
-                    colors,
-                    "share",
-                    Some("stethoscope"),
-                    logic::SHARING_TOGGLE,
-                    logic::SHARING_ROW,
-                    on,
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.steps.share = !this.steps.share;
-                    cx.notify();
-                })),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .line_height(px(16.))
-                    .text_color(colors.footnote)
-                    .child(logic::SHARING_FOOTNOTE),
-            )
-            .into_any_element(),
-    ];
-    let actions = actions(colors, view.state.step, "Continue", None, true, cx);
-    step_layout(
-        colors,
-        view.state.step,
-        content,
-        actions,
-        receipt(colors, on),
-    )
+    let share = check_row(
+        roles,
+        Choice {
+            id: "share",
+            icon: "stethoscope",
+            title: logic::SHARING_TOGGLE,
+            detail: logic::SHARING_ROW,
+            on,
+            settled: false,
+        },
+        |s| s.share = !s.share,
+        cx,
+    );
+    let choices = div()
+        .flex()
+        .flex_col()
+        .gap(px(space::ROW))
+        .child(group(roles, [share]))
+        .child(text(
+            TextRole::Support,
+            roles.text_second,
+            logic::SHARING_FOOTNOTE,
+        ));
+    StepParts {
+        title: step_title(roles, logic::SHARING_TITLE, logic::SHARING_SUBTITLE),
+        choices: choices.into_any_element(),
+        actions: actions(roles, view.state.step, "Continue", true, cx),
+        picture: receipt(roles, on),
+    }
 }
 
 const SENT: [&str; 4] = [
@@ -1065,7 +730,7 @@ const SENT: [&str; 4] = [
 const NEVER: [&str; 4] = ["Sites you visit", "What you type", "Your tabs", "Your name"];
 
 /// The receipt of what's sent and what never is (Receipt).
-fn receipt(colors: &Colors, on: bool) -> AnyElement {
+fn receipt(roles: &Roles, on: bool) -> AnyElement {
     let mono = |size: f32| {
         div()
             .font_family(bay_widgets::tokens::mono_font())
@@ -1077,32 +742,40 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
             .items_center()
             .gap(px(6.))
             .when(dim, |d| d.opacity(0.35))
-            .child(mono(11.).text_color(colors.title).child(text(label)))
+            .child(
+                mono(11.)
+                    .text_color(ink(roles.text))
+                    .child(label.to_owned()),
+            )
             .child(
                 mono(11.)
                     .flex_1()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_color(colors.steps)
+                    .text_color(ink(roles.text_faint))
                     .child(".".repeat(40)),
             )
-            .child(mono(11.).text_color(colors.title).child(text(mark)))
+            .child(mono(11.).text_color(ink(roles.text)).child(mark.to_owned()))
     };
     let rule = || {
         div()
             .my(px(10.))
-            .child(dashes(false, 1., colors.row_border))
+            .child(dashes(false, 1., ink(roles.group_edge)))
     };
-    let stamp = if on { color("#2F9E5B") } else { colors.steps };
+    let stamp = if on {
+        color(STAMP)
+    } else {
+        ink(roles.text_faint)
+    };
     div()
         .rotate(gpui::radians(2_f32.to_radians()))
         .w(px(250.))
         .px(px(18.))
         .py(px(16.))
-        .rounded(px(4.))
-        .bg(colors.card)
+        .rounded(px(corner::MARK))
+        .bg(ink(roles.ground[0]))
         .border(px(1.))
-        .border_color(colors.row_border)
+        .border_color(ink(roles.group_edge))
         .flex()
         .flex_col()
         .child(
@@ -1110,7 +783,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                 .font_weight(gpui::FontWeight::BOLD)
                 .flex()
                 .justify_center()
-                .text_color(colors.title)
+                .text_color(ink(roles.text))
                 .child(super::tracked::label("BAY", 1.)),
         )
         .child(
@@ -1118,7 +791,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                 .mt(px(3.))
                 .flex()
                 .justify_center()
-                .text_color(colors.subtitle)
+                .text_color(ink(roles.text_second))
                 .child(super::tracked::label(
                     "ITEMIZED. UNLIKE SOME EXPENSES.",
                     0.6,
@@ -1149,13 +822,13 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                 .child(
                     mono(11.)
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colors.title)
+                        .text_color(ink(roles.text))
                         .child("PERSONAL DATA"),
                 )
                 .child(
                     mono(11.)
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colors.title)
+                        .text_color(ink(roles.text))
                         .child("0.00"),
                 ),
         )
@@ -1166,7 +839,7 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
                     .px(px(8.))
                     .py(px(3.))
                     .border(px(1.5))
-                    .rounded(px(3.))
+                    .rounded(px(corner::MARK))
                     .border_color(stamp)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(stamp)
@@ -1181,253 +854,199 @@ fn receipt(colors: &Colors, on: bool) -> AnyElement {
 
 // MARK: Default browser
 
-fn default_browser(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
+fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let s = view.steps.clone();
     let default_on = s.is_default || s.set_default;
-    let mut rows = vec![
-        section_label(colors, "Recommended"),
-        check_row(
-            colors,
-            "set-default",
-            Some("globe"),
-            "Set Bay as default browser",
-            if s.is_default {
+    let mut recommended = vec![check_row(
+        roles,
+        Choice {
+            id: "set-default",
+            icon: "globe",
+            title: "Set Bay as default browser",
+            detail: if s.is_default {
                 "Bay is already your default browser"
             } else {
                 "Open links and web pages in Bay by default"
             },
-            default_on,
-            s.is_default,
-        )
-        .when(!s.is_default, |d| {
-            d.on_click(cx.listener(|this, _, _, cx| {
-                this.steps.set_default = !this.steps.set_default;
-                cx.notify();
-            }))
-        })
-        .into_any_element(),
-    ];
+            on: default_on,
+            settled: s.is_default,
+        },
+        |s| s.set_default = !s.set_default,
+        cx,
+    )];
     if bay_platform::capabilities::CURRENT.mac_integration && !s.in_dock {
-        rows.push(
-            check_row(
-                colors,
-                "dock",
-                Some("dock.rectangle"),
-                "Add Bay to Dock",
-                "Quick access to Bay whenever you need it",
-                s.dock,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.steps.dock = !this.steps.dock;
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
+        recommended.push(check_row(
+            roles,
+            Choice {
+                id: "dock",
+                icon: "dock.rectangle",
+                title: "Add Bay to the Dock",
+                detail: "Quick access to Bay whenever you need it",
+                on: s.dock,
+                settled: false,
+            },
+            |s| s.dock = !s.dock,
+            cx,
+        ));
     }
-    rows.push(section_label(colors, "Optional"));
+    let mut optional = Vec::new();
     if !s.is_default && s.set_default {
-        rows.push(
-            check_row(
-                colors,
-                "trial",
-                Some("calendar"),
-                "Check in after 7 days",
-                "Show a reminder on New Tab. Your default won’t change.",
-                s.check_in,
-                false,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.steps.check_in = !this.steps.check_in;
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
+        optional.push(check_row(
+            roles,
+            Choice {
+                id: "trial",
+                icon: "calendar",
+                title: "Check in after 7 days",
+                detail: "New Tab asks how you’re liking Bay",
+                on: s.check_in,
+                settled: false,
+            },
+            |s| s.check_in = !s.check_in,
+            cx,
+        ));
     }
-    rows.push(
-        check_row(
-            colors,
-            "login",
-            Some("power"),
-            "Open Bay at login",
-            "Automatically open Bay when you sign in",
-            s.login,
-            false,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.steps.login = !this.steps.login;
-            cx.notify();
-        }))
-        .into_any_element(),
-    );
-    let content = vec![
-        step_title(
-            colors,
-            "Make Bay your home",
-            Some("Choose how Bay opens and where to find it."),
-        ),
+    optional.push(check_row(
+        roles,
+        Choice {
+            id: "login",
+            icon: "power",
+            title: "Open Bay at login",
+            detail: "Automatically open Bay when you sign in",
+            on: s.login,
+            settled: false,
+        },
+        |s| s.login = !s.login,
+        cx,
+    ));
+    let section = |title: &'static str, rows: Vec<AnyElement>| {
         div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .children(rows)
-            .into_any_element(),
-    ];
-    let chip = |on: bool, icon: &str, label: &str| {
+            .child(section_title(roles, title))
+            .child(group(roles, rows))
+    };
+    let choices = div()
+        .flex()
+        .flex_col()
+        .gap(px(space::BLOCK))
+        .child(section("Recommended", recommended))
+        .child(section("Optional", optional));
+    let chip = |on: bool, icon: &str, label: &'static str| {
         div()
-            .id(SharedString::from(label.to_owned()))
             .h(px(34.))
-            .pl(px(12.))
-            .pr(px(10.))
-            .rounded(px(17.))
+            .px(px(space::ROW))
+            .rounded_full()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .bg(colors.row)
+            .gap(px(space::SMALL))
+            .bg(ink(roles.group))
             .border(px(1.))
-            .border_color(colors.row_border)
+            .border_color(ink(roles.group_edge))
             .when(!on, |d| d.opacity(0.45))
-            .child(Icon::new(icon).size(13.).color(colors.title))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(colors.title)
-                    .child(text(label)),
-            )
-            .child(check_mark(colors, on, 16.))
+            .child(Icon::new(icon).size(13.).color(ink(roles.icon)))
+            .child(text(TextRole::Label, roles.text, label))
+            .child(div().size(px(space::ROW)).when(on, |d| {
+                d.child(
+                    Icon::new("checkmark")
+                        .size(space::ROW)
+                        .weight(600)
+                        .color(ink(roles.accent)),
+                )
+            }))
     };
-    let preview = div()
+    let picture = div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(28.))
-        .child(img(bay_import_ui::app_icon()).size(px(132.)))
+        .child(img(bay_parts::import::app_icon()).size(px(132.)))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(space::SMALL))
                 .child(chip(default_on, "globe", "Default browser"))
                 .when(bay_platform::capabilities::CURRENT.mac_integration, |d| {
                     d.child(chip(s.dock || s.in_dock, "dock.rectangle", "In your Dock"))
                 })
                 .child(chip(s.login, "power", "Opens at login")),
-        )
-        .into_any_element();
-    let actions = actions(colors, view.state.step, "Continue", None, true, cx);
-    step_layout(colors, view.state.step, content, actions, preview)
+        );
+    StepParts {
+        title: step_title(
+            roles,
+            "Make Bay your home",
+            "Choose how Bay opens and where to find it.",
+        ),
+        choices: choices.into_any_element(),
+        actions: actions(roles, view.state.step, "Continue", true, cx),
+        picture: picture.into_any_element(),
+    }
 }
 
 // MARK: Welcome
 
-fn outro(view: &mut OnboardingView, colors: &Colors, cx: &mut Cx) -> AnyElement {
+fn outro(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let lines = view.state.postcard_lines();
     let keys = div()
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap(px(space::ITEM))
         .children(SHORTCUTS.map(|(keys, label)| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .min_w(px(38.))
-                        .h(px(24.))
-                        .px(px(7.))
-                        .rounded(px(6.))
-                        .bg(colors.button)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(colors.title)
-                        .child(keys),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(colors.subtitle)
-                        .child(label),
-                )
+                .gap(px(space::ROW))
+                .child(div().min_w(px(38.)).flex().child(key_hint(roles, keys)))
+                .child(text(TextRole::Body, roles.text_second, label))
         }));
-    let content = vec![
-        step_title(
-            colors,
-            "Welcome to your new\nhome on the internet",
-            Some("Everything you set up is saved. Change any of it later in Settings."),
-        ),
-        keys.into_any_element(),
-    ];
-    let mut actions = actions(
-        colors,
-        view.state.step,
-        "Get Started",
-        Some("arrow.right"),
-        false,
-        cx,
-    );
+    let mut actions = actions(roles, view.state.step, "Get Started", false, cx);
     actions.push(
-        secondary_button(colors, "tour", "Take the Tour", false)
+        Button::new("tour", "Take the Tour", roles)
+            .size(ButtonSize::Large)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.state.tour_after = true;
                 this.finish(cx);
             }))
             .into_any_element(),
     );
-    step_layout(
-        colors,
-        view.state.step,
-        content,
+    StepParts {
+        title: step_title(
+            roles,
+            "Welcome to your new\nhome on the internet",
+            "It’s all saved, and you can change it in Settings.",
+        ),
+        choices: keys.into_any_element(),
         actions,
-        postcard(colors, &lines),
-    )
+        picture: postcard(roles, &lines),
+    }
 }
 
 /// The postcard of what you picked (Postcard).
-fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
+fn postcard(roles: &Roles, lines: &[String]) -> AnyElement {
     let message = if lines.is_empty() {
-        div()
-            .text_size(px(12.))
-            .line_height(px(17.))
-            .text_color(colors.subtitle)
-            .child("Glad you're here. Make yourself at home — your tabs, bookmarks and pins are ready.")
+        text(
+            TextRole::Support,
+            roles.text_second,
+            "Glad you’re here. Make yourself at home: your tabs, bookmarks and pins are ready.",
+        )
     } else {
         div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .text_color(colors.subtitle)
-                    .child("You picked:"),
-            )
+            .child(text(TextRole::Badge, roles.text_second, "You picked:"))
             .children(lines.iter().map(|line| {
                 div()
                     .flex()
                     .gap(px(6.))
                     .child(
-                        div().w(px(10.)).h(px(15.)).flex().items_center().child(
+                        div().w(px(10.)).h(px(14.)).flex().items_center().child(
                             Icon::new("checkmark")
                                 .size(8.)
                                 .weight(700)
-                                .color(colors.title),
+                                .color(ink(roles.text)),
                         ),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.))
-                            .line_height(px(15.))
-                            .text_color(colors.title)
-                            .child(text(line.clone())),
-                    )
+                    .child(text(TextRole::Badge, roles.text, line.clone()).flex_1())
             }))
     };
     div()
@@ -1435,12 +1054,12 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
         .relative()
         .w(px(320.))
         .min_h(px(200.))
-        .rounded(px(6.))
+        .rounded(px(corner::SMALL))
         .p(px(18.))
         .flex()
-        .bg(colors.card)
+        .bg(ink(roles.ground[0]))
         .border(px(1.))
-        .border_color(colors.row_border)
+        .border_color(ink(roles.group_edge))
         .child(
             div()
                 .flex_1()
@@ -1449,17 +1068,10 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .flex_col()
                 .gap(px(10.))
                 .pr(px(14.))
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .font_weight(gpui::FontWeight::LIGHT)
-                        .italic()
-                        .text_color(colors.title)
-                        .child("Hello!"),
-                )
+                .child(text(TextRole::Prompt, roles.text, "Hello").italic())
                 .child(message),
         )
-        .child(div().w(px(1.)).flex_none().bg(colors.separator))
+        .child(div().w(px(1.)).flex_none().bg(ink(roles.separator)))
         .child(
             div()
                 .w(px(96.))
@@ -1473,8 +1085,8 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                     div()
                         .relative()
                         .p(px(5.5))
-                        .child(img(bay_import_ui::app_icon()).size(px(46.)))
-                        .child(dashed_frame(57., 1.5, colors.row_border)),
+                        .child(img(bay_parts::import::app_icon()).size(px(46.)))
+                        .child(dashed_frame(57., 1.5, ink(roles.group_edge))),
                 )
                 .child(
                     div()
@@ -1482,7 +1094,7 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap(px(12.))
-                        .children((0..3).map(|_| div().h(px(1.)).bg(colors.separator))),
+                        .children((0..3).map(|_| div().h(px(1.)).bg(ink(roles.separator)))),
                 ),
         )
         .child(
@@ -1492,15 +1104,15 @@ fn postcard(colors: &Colors, lines: &[String]) -> AnyElement {
                 .top(px(52.))
                 .size(px(44.))
                 .rotate(gpui::radians(-12_f32.to_radians()))
-                .rounded(px(22.))
+                .rounded_full()
                 .border(px(1.))
-                .border_color(colors.steps)
+                .border_color(ink(roles.text_faint))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(6.))
+                .text_size(px(POSTMARK))
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(colors.steps)
+                .text_color(ink(roles.text_faint))
                 .child("WELCOME"),
         )
         .into_any_element()

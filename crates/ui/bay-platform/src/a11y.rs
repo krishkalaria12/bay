@@ -23,6 +23,9 @@ fn publish(value: &Value, cx: &mut App) {
     if let Some(contrast) = value["increaseContrast"].as_bool() {
         CONTRAST.with(|current| current.set(contrast));
     }
+    if let Some(reduced) = value["reduceTransparency"].as_bool() {
+        bay_widgets::ui::set_reduce_transparency(reduced);
+    }
     cx.refresh_windows();
 }
 
@@ -88,12 +91,13 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
                 .debug_a11y_tree_json()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok());
             let audit = tree.as_ref().map(bay_widgets::a11y::audit);
-            json!({"window": format!("{:?}",handle.window_id()), "active":window.is_a11y_active(), "tree":tree,"audit":audit})
+            let layout = tree.as_ref().map(bay_widgets::layout_audit::audit);
+            json!({"window": format!("{:?}",handle.window_id()), "active":window.is_a11y_active(), "tree":tree,"audit":audit,"layout":layout})
         }) {
             windows.push(value);
         }
     }
-    json!({"reduceMotion":cx.reduce_motion(),"increaseContrast":increase_contrast(),"windows":windows})
+    json!({"reduceMotion":cx.reduce_motion(),"increaseContrast":increase_contrast(),"reduceTransparency":bay_widgets::ui::reduce_transparency(),"windows":windows})
 }
 
 /// Traverses chrome controls after a focused child has declined an unmodified Tab.

@@ -62,7 +62,7 @@ impl Vault {
     /// A file under a name it already has: one the relay holds, mirrored into the folder.
     pub fn write_as(&self, scope: &str, id: &str, payload: &str) -> io::Result<()> {
         if !is_tag(id) {
-            return Err(io::Error::other("Not a sync file's name."));
+            return Err(io::Error::other("Not a sync file’s name."));
         }
         let sealed = self
             .keys

@@ -451,7 +451,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         // The page into a folder, or into a new one named in a prompt.
         "addBookmarkToFolder" => {
             if arg == Some("new") {
-                let options = PromptOptions::new("New Folder", "Create")
+                let options = PromptOptions::new("New folder", "Create")
                     .placeholder("Folder name")
                     .within(&window_id);
                 crate::prompts::prompt(options, cx, move |name, cx| {

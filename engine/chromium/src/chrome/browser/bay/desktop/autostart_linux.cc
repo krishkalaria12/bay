@@ -346,7 +346,7 @@ std::string ResponseFor(Result result) {
       return Failure("path_error", "Bay executable or wrapper is unavailable");
     case Result::kWriteError:
       return Failure("autostart_write_failed",
-                     "Bay could not save startup settings");
+                     "Bay couldn’t save startup settings");
   }
 }
 }  // namespace

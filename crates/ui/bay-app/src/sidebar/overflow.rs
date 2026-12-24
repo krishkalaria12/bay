@@ -4,9 +4,8 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use bay_runtime::sidebar_overflow::{
-    Entry, deleted_groups, plural, recently_cleaned, recently_closed,
-};
+use bay_runtime::settings_panes::plural;
+use bay_runtime::sidebar_overflow::{Entry, deleted_groups, recently_cleaned, recently_closed};
 use bay_state::Browser;
 use bay_state::model::Tab;
 use bay_widgets::MenuItem;

@@ -71,6 +71,11 @@ pub fn ui() -> SyncUi {
     handle().map(|h| h.ui()).unwrap_or_default()
 }
 
+/// Reads the current sync UI state without cloning it.
+pub fn with_ui<R>(f: impl FnOnce(&SyncUi) -> R) -> Option<R> {
+    HANDLE.with_borrow(|h| h.as_ref().map(|handle| handle.with_ui(f)))
+}
+
 pub fn revision() -> u64 {
     REVISION.get()
 }
@@ -332,11 +337,15 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
     let (kick, mut kicked) = unbounded::<()>();
     let mut seen = shell.read(cx).revision();
+    let observe_handle = handle.clone();
     cx.observe(shell, move |shell, cx| {
         let revision = shell.read(cx).revision();
         if revision != seen {
             seen = revision;
-            let _ = kick.unbounded_send(());
+            // With sync off, avoid waking the async task and arming a 1s timer on every store edit.
+            if observe_handle.is_enabled() {
+                let _ = kick.unbounded_send(());
+            }
         }
     })
     .detach();
@@ -447,7 +456,7 @@ pub fn describe() -> Value {
 /// The harness's steps (`{"app": "sync", "do": …}`); without `do`, what sync shows, the folder and the last step's
 /// answer. Steps answer at once; what they lead to shows in a later read (`last`).
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
-    let handle = handle().ok_or("sync isn't running")?;
+    let handle = handle().ok_or("sync is off")?;
     let s = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
     let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
     match s("do").as_deref() {

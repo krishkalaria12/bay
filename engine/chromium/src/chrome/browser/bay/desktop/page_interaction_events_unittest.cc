@@ -114,6 +114,16 @@ TEST_F(PageInteractionEventsTest, HoverTextChangesAndNavigationClearsIt) {
   helper_.reset();
   EXPECT_FALSE(PageInteractionEvents::TargetURL(web_contents(), GURL("https://target.example/")));
 }
+TEST_F(PageInteractionEventsTest, TabLeavesThePageForTheWindow) {
+  EXPECT_TRUE(PageInteractionEvents::TakeFocus(web_contents(), false));
+  EXPECT_TRUE(PageInteractionEvents::TakeFocus(web_contents(), true));
+  ASSERT_EQ(events_.size(), 2u);
+  EXPECT_EQ(*events_[0].GetDict().FindString("event"), "onTabOut");
+  EXPECT_EQ(events_[0].GetDict().FindBoolByDottedPath("payload.backwards"), false);
+  EXPECT_EQ(events_[1].GetDict().FindBoolByDottedPath("payload.backwards"), true);
+  helper_.reset();
+  EXPECT_FALSE(PageInteractionEvents::TakeFocus(web_contents(), false));
+}
 TEST_F(PageInteractionEventsTest, PopupEventIsDeferredAndPreservesChromeRequest) {
   bool opened = false;
   Block(&opened);

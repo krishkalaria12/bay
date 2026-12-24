@@ -20,13 +20,12 @@ use crate::platform::prompts as engine;
 use bay_runtime::prompts::{
     AutofillAnswer, BlockedPopup, ChooserEvent, DeviceChooser, DialogAnswer, Dialogs,
     ExternalAppAnswer, ExternalAppRequest, Navigated, PagePrompts, PasswordAnswer, PasswordPrompt,
-    PermissionAnswer, PermissionRequest, PermissionResult, forms::parse_autofill_event, read,
+    PermissionAnswer, PermissionRequest, PermissionResult, PromptKind, forms::parse_autofill_event,
+    read,
 };
 use bay_state::Browser;
 use futures::StreamExt;
-use gpui::{
-    App, BorrowAppContext, Context, Entity, FocusHandle, Global, Image, ImageFormat, WeakEntity,
-};
+use gpui::{App, BorrowAppContext, Context, Entity, Global, Image, ImageFormat, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
@@ -37,7 +36,7 @@ pub use dialog::{
     SETTINGS, confirm, dialog_overlay, prompt, prompt_result, when_confirmed, window_gone,
 };
 pub use move_tab::{move_tab_to_space, warn_before_space_move};
-pub use view::overlays;
+pub use view::overlay;
 
 type DialogDone = Box<dyn FnOnce(DialogAnswer, &mut App)>;
 
@@ -58,8 +57,6 @@ pub struct PromptState {
     dialog_views: HashMap<u64, Entity<dialog::AppDialogView>>,
     /// External app icons decoded, by request.
     icons: HashMap<String, Option<Arc<Image>>>,
-    /// The device chooser's keys, once it's clicked: esc cancels, ↩ connects.
-    chooser_focus: Option<FocusHandle>,
     /// The answers given, newest last, for checks.
     log: Vec<Value>,
 }
@@ -87,6 +84,12 @@ pub fn is_asking(window_id: &str, cx: &App) -> bool {
         .is_some_and(|s| s.dialogs.shown(window_id).is_some())
 }
 
+/// Whether the tab's page has a prompt up.
+pub fn is_prompting(tab_id: &str, cx: &App) -> bool {
+    cx.try_global::<PromptState>()
+        .is_some_and(|s| s.prompts.showing(tab_id).is_some())
+}
+
 /// Redraws the windows; not from inside the shell's own update.
 fn refresh(cx: &mut App) {
     if let Some(shell) = shell_of(cx) {
@@ -98,7 +101,6 @@ fn refresh(cx: &mut App) {
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     cx.set_global(PromptState {
         shell: Some(shell.downgrade()),
-        chooser_focus: Some(cx.focus_handle()),
         ..Default::default()
     });
     dialog::bind_keys(cx);
@@ -395,6 +397,23 @@ pub fn follow(shell: &Shell, cx: &mut App) {
 
 // MARK: Answers (from the prompts' buttons and the harness)
 
+/// Counts how a prompt ended, outside private windows: never the site, nor what it asked for.
+fn count(tab_id: &str, prompt: &'static str, answer: &'static str, cx: &App) {
+    let private = shell_of(cx).is_none_or(|shell| {
+        let b = &shell.read(cx).store;
+        let window = b.tabs.get(tab_id).and_then(|t| b.windows.get(&t.window_id));
+        window.is_none_or(|w| w.incognito)
+    });
+    if !private {
+        let ended = json!({ "prompt": prompt, "answer": answer });
+        crate::telemetry::record("page_prompt_answered", ended);
+    }
+}
+
+fn accepted_or_refused(accepted: bool) -> &'static str {
+    if accepted { "accepted" } else { "refused" }
+}
+
 /// Allow, Don't Allow or the ✕ for the prompt the person saw (answerPermission).
 pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResult, cx: &mut App) {
     // A site allowed to notify: the app makes sure macOS lets it (permissions.ts answerPermission).
@@ -411,6 +430,12 @@ pub fn answer_permission(tab_id: &str, request_id: &str, result: PermissionResul
         return;
     };
     send_permission(answer, cx);
+    let ended = match result {
+        PermissionResult::Accept => "accepted",
+        PermissionResult::Deny => "refused",
+        PermissionResult::Dismiss => "closed",
+    };
+    count(tab_id, "permission", ended, cx);
     if notify {
         let window = shell_of(cx).and_then(|shell| {
             let b = &shell.read(cx).store;
@@ -438,6 +463,12 @@ pub fn answer_password(tab_id: &str, answer: PasswordAnswer, cx: &mut App) {
         cx,
         json!({ "kind": "password", "tab": tab_id, "action": answer.as_str(), "username": username, "sent": !fake }),
     );
+    let ended = match answer {
+        PasswordAnswer::Save | PasswordAnswer::Update => "accepted",
+        PasswordAnswer::Never | PasswordAnswer::Nope => "refused",
+        PasswordAnswer::Dismiss => "closed",
+    };
+    count(tab_id, "password", ended, cx);
     refresh(cx);
 }
 
@@ -465,6 +496,12 @@ pub fn answer_autofill(tab_id: &str, answer: AutofillAnswer, cx: &mut App) {
         cx,
         json!({ "kind": "autofill", "tab": tab_id, "id": id, "action": answer.as_str(), "sent": !fake }),
     );
+    let ended = match answer {
+        AutofillAnswer::Accept => "accepted",
+        AutofillAnswer::Decline => "refused",
+        AutofillAnswer::Dismiss => "closed",
+    };
+    count(tab_id, "autofill", ended, cx);
     refresh(cx);
 }
 
@@ -473,6 +510,7 @@ pub fn answer_external_app(tab_id: &str, open: bool, cx: &mut App) {
         return;
     };
     send_external(answer, cx);
+    count(tab_id, "external_app", accepted_or_refused(open), cx);
     refresh(cx);
 }
 
@@ -519,6 +557,7 @@ pub fn choose_device(tab_id: &str, index: Option<usize>, cx: &mut App) {
         cx,
         json!({ "kind": "chooser", "id": id, "select": choice, "sent": id >= 0 }),
     );
+    count(tab_id, "device", "accepted", cx);
     refresh(cx);
 }
 
@@ -540,6 +579,9 @@ pub fn chooser_action(tab_id: &str, action: &str, cx: &mut App) {
         cx,
         json!({ "kind": "chooser", "id": id, "action": action, "sent": id >= 0 }),
     );
+    if action == "cancel" {
+        count(tab_id, "device", "closed", cx);
+    }
     refresh(cx);
 }
 
@@ -572,6 +614,7 @@ pub fn answer_popups(tab_id: &str, choice: &str, cx: &mut App) {
         cx,
         json!({ "kind": "popups", "tab": tab_id, "choice": choice, "count": popups.len(), "sent": !fake }),
     );
+    count(tab_id, "popups", accepted_or_refused(choice != "deny"), cx);
     refresh(cx);
 }
 
@@ -594,8 +637,29 @@ pub fn open_popup(tab_id: &str, popup_id: &str, cx: &mut App) {
     refresh(cx);
 }
 
+/// Puts the tab's prompt away without an answer: what was asked isn't given.
+pub fn dismiss(tab_id: &str, kind: PromptKind, cx: &mut App) {
+    match kind {
+        PromptKind::Popups => close_popups(tab_id, cx),
+        PromptKind::Chooser => chooser_action(tab_id, "cancel", cx),
+        PromptKind::Permission => {
+            let id = cx.try_global::<PromptState>().and_then(|s| {
+                let request = s.prompts.permissions.showing(tab_id)?;
+                Some(request.id.clone())
+            });
+            if let Some(id) = id {
+                answer_permission(tab_id, &id, PermissionResult::Dismiss, cx);
+            }
+        }
+        PromptKind::ExternalApp => answer_external_app(tab_id, false, cx),
+        PromptKind::Password => answer_password(tab_id, PasswordAnswer::Dismiss, cx),
+        PromptKind::Autofill => answer_autofill(tab_id, AutofillAnswer::Dismiss, cx),
+    }
+}
+
 pub fn close_popups(tab_id: &str, cx: &mut App) {
     with_state(cx, |s| s.prompts.show_popups(tab_id, false));
+    count(tab_id, "popups", "closed", cx);
     refresh(cx);
 }
 

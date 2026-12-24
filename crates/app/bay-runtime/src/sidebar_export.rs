@@ -134,7 +134,7 @@ fn html_items(items: &[ExportedItem], indent: &str) -> String {
         .collect()
 }
 
-/// Netscape bookmarks HTML: each space a folder, its Essentials a folder inside it (bookmarksHtml).
+/// Netscape bookmarks HTML: each space a folder, its favorites a folder inside it (bookmarksHtml).
 pub fn bookmarks_html(spaces: &[ExportedSpace]) -> String {
     let folders: Vec<ExportedItem> = spaces
         .iter()
@@ -142,7 +142,7 @@ pub fn bookmarks_html(spaces: &[ExportedSpace]) -> String {
             let mut items = Vec::new();
             if !space.essentials.is_empty() {
                 items.push(ExportedItem::Folder {
-                    title: "Essentials".into(),
+                    title: "Favorites".into(),
                     items: space.essentials.clone(),
                 });
             }
@@ -193,7 +193,7 @@ mod tests {
     fn html_nests_each_space_with_its_essentials_first() {
         let html = bookmarks_html(&[space()]);
         assert!(html.starts_with("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"));
-        let expected = "    <DT><H3>Work &amp; Play</H3>\n    <DL><p>\n        <DT><H3>Essentials</H3>\n        <DL><p>\n            <DT><A HREF=\"https://mail.example/\">Mail</A>\n        </DL><p>\n        <DT><H3>Docs</H3>\n        <DL><p>\n            <DT><A HREF=\"https://docs.example/?a=1&amp;b=2\">&quot;Spec&quot;</A>\n        </DL><p>\n    </DL><p>\n</DL><p>\n";
+        let expected = "    <DT><H3>Work &amp; Play</H3>\n    <DL><p>\n        <DT><H3>Favorites</H3>\n        <DL><p>\n            <DT><A HREF=\"https://mail.example/\">Mail</A>\n        </DL><p>\n        <DT><H3>Docs</H3>\n        <DL><p>\n            <DT><A HREF=\"https://docs.example/?a=1&amp;b=2\">&quot;Spec&quot;</A>\n        </DL><p>\n    </DL><p>\n</DL><p>\n";
         assert!(html.ends_with(expected), "{html}");
     }
 

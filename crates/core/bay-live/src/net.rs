@@ -74,19 +74,19 @@ pub trait Http {
 /// What an answer means (request): its JSON, or the failure the person sees.
 pub fn answer(response: Result<Response, ()>) -> Result<Value, LiveError> {
     let Ok(res) = response else {
-        return Err(LiveError::new(LiveErrorKind::Network, "Couldn't connect"));
+        return Err(LiveError::new(LiveErrorKind::Network, "Couldn’t connect"));
     };
     let header = |name: &str| res.headers.get(name).map(String::as_str);
     if res.status == 401 {
         return Err(LiveError::new(LiveErrorKind::SignedOut, "Signed out"));
     }
     if res.status == 403 && header("x-github-sso").is_some() {
-        return Err(LiveError::new(LiveErrorKind::Sso, "Needs Single Sign-On"));
+        return Err(LiveError::new(LiveErrorKind::Sso, "Needs single sign-on"));
     }
     if res.status == 429 || (res.status == 403 && header("x-ratelimit-remaining") == Some("0")) {
         return Err(LiveError::new(
             LiveErrorKind::RateLimited,
-            "Rate Limit Exceeded",
+            "Rate limit exceeded",
         ));
     }
     if !(200..300).contains(&res.status) {
@@ -101,7 +101,7 @@ pub fn answer(response: Result<Response, ()>) -> Result<Value, LiveError> {
             format!("{} {text}", res.status).trim().to_owned(),
         ));
     }
-    serde_json::from_str(&res.body).map_err(|_| LiveError::other("The answer wasn't readable"))
+    serde_json::from_str(&res.body).map_err(|_| LiveError::other("The answer wasn’t readable"))
 }
 
 /// Sends the request and reads its answer as JSON (request, with `Accept: application/json`).

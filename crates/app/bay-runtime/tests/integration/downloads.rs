@@ -129,17 +129,14 @@ fn a_reported_download_reads_its_state() {
     assert_eq!(d.profile.as_deref(), Some(""));
     assert_eq!(
         download_status(&d, true),
-        "500 KB of 2.0 MB, 250 KB/s \u{2014} 6 sec left"
+        "500 KB of 2.0 MB · 250 KB/s · 6 sec left"
     );
     assert!((progress(&d) - 0.25).abs() < 1e-9);
     let paused = bay_state::model::Download {
         paused: Some(true),
         ..d.clone()
     };
-    assert_eq!(
-        download_status(&paused, true),
-        "500 KB of 2.0 MB \u{2014} Paused"
-    );
+    assert_eq!(download_status(&paused, true), "500 KB of 2.0 MB · Paused");
     let done = bay_state::model::Download {
         state: "finished".into(),
         ..d.clone()
@@ -150,7 +147,7 @@ fn a_reported_download_reads_its_state() {
         state: "failed".into(),
         ..d.clone()
     };
-    assert_eq!(download_status(&failed, true), "Failed to Download");
+    assert_eq!(download_status(&failed, true), "Couldn\u{2019}t download");
     assert_eq!(matching(&[&d], "zip").len(), 1);
     assert!(matching(&[&d], "pdf").is_empty());
     assert!(parse_download(&json!({"id": ""}), "").is_none());
@@ -246,4 +243,101 @@ fn history_hydration_and_progress_do_not_repeat_a_download_cue() {
         b.window_ui[&window].download_focus.as_deref(),
         Some("restored")
     );
+}
+
+#[test]
+fn clearing_takes_only_what_the_search_found_and_undo_puts_it_back() {
+    use bay_runtime::downloads::{clear_label, matches};
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, resolve_typed},
+    };
+    let mut b = Browser::new(resolve_typed);
+    let w = b.create_window(CreateWindow::default());
+    let add = |b: &mut Browser, id: &str, name: &str, state: &str| {
+        b.upsert_download(
+            serde_json::from_value(json!({"id":id, "filename":name, "state":state})).unwrap(),
+        );
+    };
+    let ids = |b: &Browser| -> Vec<String> { b.downloads.iter().map(|d| d.id.clone()).collect() };
+    add(&mut b, "a", "report.pdf", "complete");
+    add(&mut b, "b", "photo.png", "complete");
+    add(&mut b, "c", "report-2.pdf", "failed");
+    add(&mut b, "d", "report-3.pdf", "downloading");
+    let cleared = b.clear_downloads(&w, |d| matches(d, "report"));
+    assert_eq!(cleared.count(), 2);
+    assert_eq!(ids(&b), ["d", "b"], "one still running stays");
+    add(&mut b, "e", "new.zip", "complete");
+    b.restore_downloads(&w, cleared.clone());
+    assert_eq!(ids(&b), ["e", "d", "c", "b", "a"]);
+    b.restore_downloads(&w, cleared.clone());
+    assert_eq!(b.downloads.len(), 5, "putting back twice changes nothing");
+
+    b.clear_downloads(&w, |_| true);
+    b.restore_downloads("gone", cleared);
+    assert_eq!(ids(&b), ["d"], "a closed window's stay cleared");
+
+    assert_eq!(clear_label(" ", 4), "Clear Downloads");
+    assert_eq!(clear_label("report", 1), "Clear 1 Result");
+    assert_eq!(clear_label("report", 2), "Clear 2 Results");
+}
+
+#[test]
+fn a_row_says_where_a_download_came_from_and_how_its_doing() {
+    use bay_runtime::downloads::download_detail;
+
+    let mut d = parse_download(
+        &json!({"id": "a", "url": "https://cdn.example.net/a.zip", "state": "complete",
+            "receivedBytes": 2048, "totalBytes": 2048}),
+        "work",
+    )
+    .unwrap();
+    let status = download_status(&d, true);
+    assert_eq!(
+        download_detail(&d, true),
+        format!("cdn.example.net · {status}")
+    );
+    d.tab_url = Some("https://www.example.com/files".into());
+    assert!(download_detail(&d, true).starts_with("example.com · "));
+    d.filename = "example.com".into();
+    assert_eq!(download_detail(&d, true), status, "its name says the site");
+    d.tab_url = None;
+    d.url = String::new();
+    assert_eq!(download_detail(&d, true), status, "no site to name");
+}
+
+#[test]
+fn every_list_offers_a_download_the_same_actions() {
+    use bay_runtime::palette_menu::{download_actions, panel_actions};
+
+    let ids = |d: &bay_state::model::Download, exists| -> Vec<String> {
+        let actions = download_actions(d, exists, false, None);
+        actions.into_iter().map(|a| a.id).collect()
+    };
+    let download = |state: &str| {
+        let report = json!({"id": "a", "state": state, "path": "/tmp/a.zip"});
+        parse_download(&report, "work").unwrap()
+    };
+    let mut running = download("downloading");
+    assert_eq!(
+        ids(&running, false),
+        ["pause", "whenDone", "cancel", "copy"]
+    );
+    running.paused = Some(true);
+    assert_eq!(ids(&running, false)[0], "resume");
+    let done = download("complete");
+    assert_eq!(
+        ids(&done, true),
+        [
+            "open", "reveal", "copyFile", "copyPath", "copy", "trash", "remove"
+        ]
+    );
+    assert_eq!(ids(&done, false), ["copyPath", "copy", "remove"]);
+    assert_eq!(ids(&download("failed"), false), ["copy", "remove"]);
+
+    let panel: Vec<String> = panel_actions(true, Some(false), true)
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(panel, ["folder", "all", "ask", "clear"]);
 }

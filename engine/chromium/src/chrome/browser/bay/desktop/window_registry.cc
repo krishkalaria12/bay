@@ -364,7 +364,7 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
     const auto otr = Profile::OTRProfileID::CreateUniqueForBay();
     profile = profile->GetOffTheRecordProfile(otr, true);
     if (!profile)
-      return Failure("Could not create an incognito profile");
+      return Failure("Couldn’t create an incognito profile");
     private_profiles_[profile] = profile->GetWeakPtr();
   }
   if (requester) {
@@ -430,7 +430,7 @@ WindowRegistry::Result WindowRegistry::Open(const HostContext& context,
   if (!created) {
     if (incognito)
       ReleasePrivateProfile(profile->GetWeakPtr());
-    return Failure("Chrome could not create the requested window");
+    return Failure("Chrome couldn’t create the requested window");
   }
   if (focus)
     created->GetWindow()->Show();

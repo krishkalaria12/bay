@@ -3,8 +3,7 @@
 
 use std::f64::consts::TAU;
 
-/// The wave's band height, its full amplitude and its period (spaces/constants.ts).
-pub const WAVE_HEIGHT: f64 = 56.;
+/// The wave's full amplitude and its period (spaces/constants.ts).
 pub const WAVE_AMPLITUDE: f64 = 9.;
 pub const WAVE_PERIOD: f64 = 22.;
 /// The dial's size and its steps.

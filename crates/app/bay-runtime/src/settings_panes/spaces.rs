@@ -2,6 +2,8 @@
 
 use bay_state::Browser;
 
+use super::plural;
+
 /// What a space holds, as its details say: "3 pages in history · 1 bookmark".
 pub fn stats(b: &Browser, space: &str) -> String {
     let pages = b.history.get(space).map_or(0, Vec::len);
@@ -13,10 +15,6 @@ pub fn stats(b: &Browser, space: &str) -> String {
         plural(pages, "page"),
         plural(bookmarks, "bookmark")
     )
-}
-
-fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]

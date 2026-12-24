@@ -45,12 +45,12 @@ pub fn delete_space(shell: &Entity<Shell>, window: &str, space: &str, cx: &mut A
                     String::new()
                 } else {
                     format!(
-                        " Its extensions ({}) stay installed on this Mac, turned off.",
+                        " Its extensions ({}) stay installed on this device, turned off.",
                         names.join(", ")
                     )
                 }
             }
-            None => " Its extensions stay installed on this Mac, turned off.".to_owned(),
+            None => " Its extensions stay installed on this device, turned off.".to_owned(),
         };
         cx.update(|cx| ask(&shell, &window, &space, &note, cx));
     })
@@ -68,7 +68,7 @@ fn ask(shell: &Entity<Shell>, window: &str, space: &str, note: &str, cx: &mut Ap
         };
         space.name.clone()
     };
-    let options = ConfirmOptions::new(&format!("Delete “{name}”?"), &format!("Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action cannot be undone.{note}"), "Delete Space").destructive().within(window);
+    let options = ConfirmOptions::new(&format!("Delete “{name}”?"), &format!("Its tabs will be closed, and its cookies, passwords, extensions, bookmarks and history will be removed. This action can’t be undone.{note}"), "Delete Space").destructive().within(window);
     let (shell, space) = (shell.clone(), space.to_owned());
     when_confirmed(options, cx, move |cx| {
         update_store(&shell, cx, |b| b.delete_space(&space))

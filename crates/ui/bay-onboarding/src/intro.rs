@@ -1,23 +1,22 @@
-//! Intro.tsx's icon spring, staggered wordmark and interrupted exit over the PowerUp sweep. The sweep is drawn in
+//! The intro's icon spring, staggered wordmark and interrupted exit over the PowerUp sweep. The sweep is drawn in
 //! Rust on every desktop; the music is a Mac service, so elsewhere the intro plays silently without its mute button.
 
 use std::rc::Rc;
 
 use bay_runtime::onboarding::intro as timing;
+use bay_theme::design::{Roles, TextRole};
+use bay_widgets::color;
 use bay_widgets::power_up::{self, PowerUp, PowerUpImage};
-use bay_widgets::{Icon, color};
+use bay_widgets::ui::{Button, ButtonKind, ButtonSize, IconButton, ink, text};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    img, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
-use super::{Colors, OnboardingView, tracked, ui};
+use super::{OnboardingView, artwork, tracked};
 
-/// The intro's palette and pace.
-const PALETTE: [&str; 6] = [
-    "#0358F7", "#5092C7", "#E1E1FE", "#FFD400", "#FA3D1D", "#FD02F5",
-];
+/// The sweep's pace.
 const SPEED: f32 = 0.8;
 
 /// Whether this desktop has the intro's music.
@@ -39,7 +38,7 @@ impl Intro {
     pub fn new(session: u64, muted: bool) -> Self {
         Self {
             id: format!("onboarding-intro-{session}"),
-            sweep: Rc::new(PowerUp::new(&PALETTE, SPEED)),
+            sweep: Rc::new(PowerUp::new(&artwork::SWEEP, SPEED)),
             image: PowerUpImage::default(),
             started: false,
             at: bay_widgets::clock::now(),
@@ -83,7 +82,7 @@ pub(super) fn skip(view: &mut OnboardingView, cx: &mut Context<OnboardingView>) 
 
 pub(super) fn render(
     view: &mut OnboardingView,
-    colors: &Colors,
+    roles: &Roles,
     window: &mut Window,
     cx: &mut Context<OnboardingView>,
 ) -> AnyElement {
@@ -107,11 +106,7 @@ pub(super) fn render(
             );
         }
     }
-    let (background, strength) = if colors.dark {
-        ("#000000", 0.9)
-    } else {
-        ("#FEFFFF", 0.6)
-    };
+    let (background, strength) = artwork::sweep_ground(roles.dark);
     let sweep = power_up::power_up(
         intro.sweep.clone(),
         intro.image.clone(),
@@ -121,17 +116,15 @@ pub(super) fn render(
     );
     let muted = intro.muted;
     let label = if muted {
-        "Unmute intro music"
+        "Unmute Intro Music"
     } else {
-        "Mute intro music"
+        "Mute Intro Music"
     };
-    let title = colors.title;
-    let hover = colors.outlined_hover;
+    let title = ink(roles.text);
     div()
         .id("onboarding-intro")
         .absolute()
         .inset_0()
-        .occlude()
         .line_height(gpui::relative(1.2))
         .bg(color(background))
         .child(sweep)
@@ -152,7 +145,7 @@ pub(super) fn render(
                             div()
                                 .opacity((frame.icon / 0.4).clamp(0., 1.) as f32)
                                 .scale((0.6 + frame.icon * 0.4) as f32)
-                                .child(img(bay_import_ui::app_icon()).size(px(96.))),
+                                .child(img(bay_parts::import::app_icon()).size(px(96.))),
                         )
                         .child(
                             div()
@@ -164,71 +157,59 @@ pub(super) fn render(
                                         .relative()
                                         .top(px((1. - p) * 14.))
                                         .opacity(p)
-                                        .text_size(px(64.))
+                                        .text_size(px(artwork::WORDMARK))
                                         .font_weight(gpui::FontWeight::EXTRA_LIGHT)
                                         .text_color(title)
                                         .child(tracked::label(&letter.to_string(), -1.5))
                                 })),
                         )
                         .child(
-                            div()
-                                .relative()
-                                .top(px((1. - frame.tagline as f32) * 6.))
-                                .opacity(frame.tagline as f32)
-                                .text_size(px(17.))
-                                .font_weight(gpui::FontWeight::LIGHT)
-                                .text_color(colors.subtitle)
-                                .child("Your new home on the internet"),
+                            text(
+                                TextRole::Prompt,
+                                roles.text_second,
+                                "Your new home on the internet",
+                            )
+                            .relative()
+                            .top(px((1. - frame.tagline as f32) * 6.))
+                            .opacity(frame.tagline as f32),
                         ),
                 ),
         )
         .when(music(), |d| {
             d.child(
                 div().absolute().left(px(28.)).bottom(px(28.)).child(
-                    div()
-                        .id("intro-mute")
-                        .size(px(36.))
-                        .rounded_full()
-                        .border(px(1.))
-                        .border_color(colors.no_thanks_border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover(move |d| d.bg(hover))
-                        .active(|d| d.scale(0.96))
-                        .role(gpui::Role::Button)
-                        .aria_label(label)
-                        .tooltip(bay_widgets::tooltip(label))
-                        .child(
-                            Icon::new(if muted {
-                                "speaker.slash.fill"
-                            } else {
-                                "speaker.wave.3.fill"
-                            })
-                            .size(13.)
-                            .weight(500)
-                            .color(colors.no_thanks_text),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(intro) = &mut this.intro {
-                                intro.muted = !intro.muted;
-                                super::save(
-                                    this.host.data_dir(),
-                                    json!({"introMusicMuted":intro.muted}),
-                                );
-                                bay_platform::services::ask(
-                                    "onboarding.mute",
-                                    &json!({"muted":intro.muted}),
-                                );
-                                cx.notify();
-                            }
-                        })),
+                    IconButton::new(
+                        "intro-mute",
+                        if muted {
+                            "speaker.slash.fill"
+                        } else {
+                            "speaker.wave.3.fill"
+                        },
+                        label,
+                        roles,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(intro) = &mut this.intro {
+                            intro.muted = !intro.muted;
+                            super::save(
+                                this.host.data_dir(),
+                                json!({"introMusicMuted":intro.muted}),
+                            );
+                            bay_platform::services::ask(
+                                "onboarding.mute",
+                                &json!({"muted":intro.muted}),
+                            );
+                            cx.notify();
+                        }
+                    })),
                 ),
             )
         })
         .child(
             div().absolute().right(px(28.)).bottom(px(28.)).child(
-                ui::secondary_button(colors, "intro-skip", "Skip", false)
+                Button::new("intro-skip", "Skip", roles)
+                    .kind(ButtonKind::Plain)
+                    .size(ButtonSize::Large)
                     .on_click(cx.listener(|this, _, _, cx| skip(this, cx))),
             ),
         )

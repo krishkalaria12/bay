@@ -779,6 +779,179 @@ fn is_address_title(title: &str, url: &str) -> bool {
 
 /// The next state after `action`, or `None` when it changes nothing.
 pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
+    // Fast-path actions that either return via `with_space_bookmarks(data, ...)` (which clones once
+    // internally) or frequently return `None` without modifying `data`.
+    match action {
+        Action::AddBookmarks { space_id, nodes } => {
+            if !has_space(data, space_id) {
+                return None;
+            }
+            return with_space_bookmarks(
+                data,
+                space_id,
+                add_bookmarks(&space_bookmarks(data, space_id), nodes),
+            );
+        }
+        Action::RemoveBookmark { space_id, id } => {
+            return with_space_bookmarks(
+                data,
+                space_id,
+                remove_bookmark(&space_bookmarks(data, space_id), id),
+            );
+        }
+        Action::SaveBookmark { space_id, bookmark } => {
+            let BookmarkNode::Url { url, .. } = bookmark else {
+                return None;
+            };
+            if !js::is_web_address(url) || !has_space(data, space_id) {
+                return None;
+            }
+            return with_space_bookmarks(
+                data,
+                space_id,
+                save_bookmark(&space_bookmarks(data, space_id), bookmark),
+            );
+        }
+        Action::MoveBookmark {
+            space_id,
+            id,
+            parent_id,
+            index,
+        } => {
+            let index = index.and_then(|index| usize::try_from(index).ok());
+            return with_space_bookmarks(
+                data,
+                space_id,
+                move_bookmark(&space_bookmarks(data, space_id), id, parent_id, index),
+            );
+        }
+        Action::RenameBookmark {
+            space_id,
+            id,
+            title,
+            url,
+        } => {
+            return with_space_bookmarks(
+                data,
+                space_id,
+                rename_bookmark(&space_bookmarks(data, space_id), id, title, url.as_deref()),
+            );
+        }
+        Action::ToggleBookmark { space_id, bookmark } => {
+            // A page bookmarked anywhere in the space is unbookmarked there; otherwise it joins the top of its tree, last.
+            let BookmarkNode::Url { url, .. } = bookmark else {
+                return None;
+            };
+            if !js::is_web_address(url) || !has_space(data, space_id) {
+                return None;
+            }
+            let tree = space_bookmarks(data, space_id);
+            let changed = if is_bookmarked(&tree, url) {
+                Some(remove_bookmarks_of(&tree, url))
+            } else {
+                add_bookmarks(&tree, std::slice::from_ref(bookmark))
+            };
+            return with_space_bookmarks(data, space_id, changed);
+        }
+        Action::UpdateTab { id, update } => {
+            let pos = data.tabs.iter().position(|entry| &entry.id == id)?;
+            let current = &data.tabs[pos];
+            let unchanged = update.url.as_ref().is_none_or(|v| v == &current.url)
+                && update.title.as_ref().is_none_or(|v| v == &current.title)
+                && update
+                    .favicon
+                    .as_ref()
+                    .is_none_or(|v| v == &current.favicon)
+                && update.last_visit.is_none_or(|v| v == current.last_visit)
+                && update
+                    .snapshot
+                    .as_ref()
+                    .is_none_or(|v| v == &current.snapshot);
+            if unchanged {
+                return None;
+            }
+            let mut next = data.clone();
+            let tab = &mut next.tabs[pos];
+            if let Some(url) = &update.url {
+                tab.url = url.clone();
+            }
+            if let Some(title) = &update.title {
+                tab.title = title.clone();
+            }
+            if let Some(favicon) = &update.favicon {
+                tab.favicon = favicon.clone();
+            }
+            if let Some(last_visit) = update.last_visit {
+                tab.last_visit = last_visit;
+            }
+            if let Some(snapshot) = &update.snapshot {
+                tab.snapshot = snapshot.clone();
+            }
+            if update.url.as_deref() == Some("") {
+                super::pairs::normalize(&mut next);
+            }
+            return Some(next);
+        }
+        Action::Visit {
+            space_id,
+            url,
+            title,
+            favicon,
+            now,
+        } => {
+            if !js::is_web_address(url) || !has_space(data, space_id) {
+                return None;
+            }
+            let mut next = data.clone();
+            let existing_pos = next
+                .history
+                .iter()
+                .position(|entry| &entry.space_id == space_id && &entry.url == url);
+            let visit = match existing_pos {
+                Some(idx) => {
+                    let prev = next.history.remove(idx);
+                    HistoryEntry {
+                        space_id: prev.space_id,
+                        url: prev.url,
+                        title: title.clone(),
+                        favicon: favicon.clone().or(prev.favicon),
+                        visits: prev.visits + 1,
+                        last_visit: *now,
+                    }
+                }
+                None => HistoryEntry {
+                    space_id: space_id.clone(),
+                    url: url.clone(),
+                    title: title.clone(),
+                    favicon: favicon.clone(),
+                    visits: 1,
+                    last_visit: *now,
+                },
+            };
+            // `data.history` is already maintained newest-first and capped per space; insert in
+            // descending `last_visit` order and enforce `HISTORY_LIMIT` for `space_id` in O(N)
+            // without sorting or allocating deduplication maps.
+            let insert_at = next
+                .history
+                .iter()
+                .position(|entry| entry.last_visit <= visit.last_visit)
+                .unwrap_or(next.history.len());
+            next.history.insert(insert_at, visit);
+            let mut space_count = 0usize;
+            next.history.retain(|entry| {
+                if &entry.space_id == space_id {
+                    if space_count >= HISTORY_LIMIT {
+                        return false;
+                    }
+                    space_count += 1;
+                }
+                true
+            });
+            return Some(next);
+        }
+        _ => {}
+    }
+
     let mut next = data.clone();
     match action {
         Action::NewTab { tab, background } => {
@@ -856,16 +1029,14 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 }));
         }
 
-        Action::AddBookmarks { space_id, nodes } => {
-            if !has_space(data, space_id) {
-                return None;
-            }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                add_bookmarks(&space_bookmarks(data, space_id), nodes),
-            );
-        }
+        Action::AddBookmarks { .. }
+        | Action::RemoveBookmark { .. }
+        | Action::SaveBookmark { .. }
+        | Action::MoveBookmark { .. }
+        | Action::RenameBookmark { .. }
+        | Action::ToggleBookmark { .. }
+        | Action::UpdateTab { .. }
+        | Action::Visit { .. } => unreachable!("handled above"),
 
         Action::ReplaceBookmarks { bookmarks } => {
             // A tree without its root isn't one: the store keeps what it has.
@@ -914,72 +1085,6 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             next.history = cap_history(history);
         }
 
-        Action::RemoveBookmark { space_id, id } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                remove_bookmark(&space_bookmarks(data, space_id), id),
-            );
-        }
-
-        Action::SaveBookmark { space_id, bookmark } => {
-            let BookmarkNode::Url { url, .. } = bookmark else {
-                return None;
-            };
-            if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
-            }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                save_bookmark(&space_bookmarks(data, space_id), bookmark),
-            );
-        }
-
-        Action::MoveBookmark {
-            space_id,
-            id,
-            parent_id,
-            index,
-        } => {
-            let index = index.and_then(|index| usize::try_from(index).ok());
-            return with_space_bookmarks(
-                data,
-                space_id,
-                move_bookmark(&space_bookmarks(data, space_id), id, parent_id, index),
-            );
-        }
-
-        Action::RenameBookmark {
-            space_id,
-            id,
-            title,
-            url,
-        } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                rename_bookmark(&space_bookmarks(data, space_id), id, title, url.as_deref()),
-            );
-        }
-
-        Action::ToggleBookmark { space_id, bookmark } => {
-            // A page bookmarked anywhere in the space is unbookmarked there; otherwise it joins the top of its tree, last.
-            let BookmarkNode::Url { url, .. } = bookmark else {
-                return None;
-            };
-            if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
-            }
-            let tree = space_bookmarks(data, space_id);
-            let changed = if is_bookmarked(&tree, url) {
-                Some(remove_bookmarks_of(&tree, url))
-            } else {
-                add_bookmarks(&tree, std::slice::from_ref(bookmark))
-            };
-            return with_space_bookmarks(data, space_id, changed);
-        }
-
         Action::PairTabs { left_id, right_id } => {
             super::pairs::create(&mut next, left_id, right_id)?
         }
@@ -996,56 +1101,6 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             next.active_space_id = space.clone();
             next.active_tab_id = id.clone();
             next.active_tab_ids.insert(space, id.clone());
-        }
-
-        Action::UpdateTab { id, update } => {
-            let tab = next.tabs.iter_mut().find(|entry| &entry.id == id)?;
-            let before = tab.clone();
-            if let Some(url) = &update.url {
-                tab.url = url.clone();
-            }
-            if let Some(title) = &update.title {
-                tab.title = title.clone();
-            }
-            if let Some(favicon) = &update.favicon {
-                tab.favicon = favicon.clone();
-            }
-            if let Some(last_visit) = update.last_visit {
-                tab.last_visit = last_visit;
-            }
-            if let Some(snapshot) = &update.snapshot {
-                tab.snapshot = snapshot.clone();
-            }
-            if *tab == before {
-                return None;
-            }
-        }
-
-        Action::Visit {
-            space_id,
-            url,
-            title,
-            favicon,
-            now,
-        } => {
-            if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
-            }
-            let same = |entry: &HistoryEntry| &entry.space_id == space_id && &entry.url == url;
-            let previous = data.history.iter().find(|entry| same(entry));
-            let visit = HistoryEntry {
-                space_id: space_id.clone(),
-                url: url.clone(),
-                title: title.clone(),
-                favicon: favicon
-                    .clone()
-                    .or_else(|| previous.and_then(|entry| entry.favicon.clone())),
-                visits: previous.map_or(0, |entry| entry.visits) + 1,
-                last_visit: *now,
-            };
-            let mut history = vec![visit];
-            history.extend(data.history.iter().filter(|entry| !same(entry)).cloned());
-            next.history = cap_history(history);
         }
 
         Action::PageTitle { url, title } => {

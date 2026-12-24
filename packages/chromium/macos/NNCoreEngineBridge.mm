@@ -3,7 +3,10 @@
 #import "NNCoreInternal.h"
 
 #import <dlfcn.h>
+#include <mutex>
 #include <stdlib.h>
+#include <string>
+#include <unordered_map>
 
 #include "../../../engine/chromium/src/chrome/browser/bay/public/nn_engine.h"
 
@@ -12,8 +15,16 @@ namespace {
 void (^gEventHandler)(NSString *, NSString *);
 
 void *Symbol(const char *name) {
-  // The framework is linked: its exports are in the process's namespace.
-  return dlsym(RTLD_DEFAULT, name);
+  if (!name) return nullptr;
+  // The framework is linked: its exports are fixed for the process's life.
+  // Cache lookups (including misses) to avoid repeated RTLD_DEFAULT dyld scans.
+  static std::mutex mu;
+  static std::unordered_map<std::string, void *> cache;
+  std::lock_guard<std::mutex> lock(mu);
+  if (auto it = cache.find(name); it != cache.end()) return it->second;
+  void *sym = dlsym(RTLD_DEFAULT, name);
+  cache.emplace(name, sym);
+  return sym;
 }
 
 NSString *JSON(id value) {
@@ -27,8 +38,21 @@ void Replied(void *context, const char *json) {
 }
 
 NSString *RealPath(NSString *path) {
+  if (!path.length) return path ?: @"";
+  const char *fs = path.fileSystemRepresentation;
+  static std::mutex mu;
+  static std::unordered_map<std::string, NSString *> cache;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (auto it = cache.find(fs); it != cache.end()) return it->second;
+  }
   char resolved[PATH_MAX];
-  return realpath(path.fileSystemRepresentation, resolved) ? @(resolved) : path;
+  if (!realpath(fs, resolved)) return path;
+  NSString *out = @(resolved);
+  std::lock_guard<std::mutex> lock(mu);
+  if (cache.size() >= 128) cache.clear();
+  cache.emplace(fs, out);
+  return out;
 }
 
 // The app's profile name for a profile directory the engine names.

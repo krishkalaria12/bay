@@ -186,3 +186,16 @@ async fn runtime_files_round_trip_and_invalid_inputs_fail_explicitly() {
         ])
     );
 }
+
+#[tokio::test]
+async fn an_error_says_what_went_wrong_and_where() {
+    let failure = evaluate("throw new RangeError('too far')")
+        .await
+        .unwrap_err();
+
+    let ExecFailure::User(text) = failure else {
+        panic!("{failure:?}");
+    };
+    assert!(text.starts_with("RangeError: too far\n"), "{text}");
+    assert!(text.contains(":1"), "{text}");
+}

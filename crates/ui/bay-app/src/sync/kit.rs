@@ -177,7 +177,7 @@ pub fn share_kit(cx: &mut App) {
             .open(&path)
         {
             if file.write_all(&bytes).is_ok() {
-                crate::sharing::sheet::share_file(
+                bay_parts::share::share_file(
                     &path.to_string_lossy(),
                     "Bay Recovery Kit",
                     None,

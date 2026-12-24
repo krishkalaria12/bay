@@ -3,6 +3,7 @@
 use super::Reply;
 use bay_host::AppHost;
 use bay_platform::shell::PageView;
+use bay_runtime::library::doc::{CaptureSource, LibraryMedia};
 use bay_state::Browser;
 use gpui::App;
 use std::rc::Rc;
@@ -14,6 +15,14 @@ pub trait CapturePages {
     fn page(&self, tab: &str) -> Option<&PageView>;
     fn document_stamp(&self, tab: &str) -> Option<(u64, u64)>;
     fn focus(&self, tab: &str);
+    /// A copy of the picture in the Library, or None when the Library couldn't take it.
+    fn keep_picture(
+        &self,
+        path: &str,
+        name: &str,
+        source: Option<CaptureSource>,
+        cx: &mut App,
+    ) -> Option<LibraryMedia>;
     fn send_reply(&self) -> Box<dyn FnOnce(Reply)>;
 }
 
@@ -33,10 +42,15 @@ impl dyn CapturePages + '_ {
 
 pub type Host = Rc<dyn CaptureHost>;
 pub type PageAction<'a> = Box<dyn FnOnce(&dyn CapturePages, &mut App) + 'a>;
+/// Told whether the picture went on an Easel.
+pub type PlacedOnEasel = Box<dyn FnOnce(bool, &mut App)>;
 
 pub trait CaptureHost: AppHost {
     fn with_pages(&self, cx: &mut App, action: PageAction<'_>);
-    fn library(&self) -> bay_library::Host;
+    /// Asks which Easel the Library's picture goes on, a new one included, and says whether it went on one.
+    fn place_on_easel(&self, window: &str, media: &str, cx: &mut App, done: PlacedOnEasel);
+    /// Takes a picture back out of the Library, unless an Easel has it.
+    fn forget_picture(&self, media: &LibraryMedia, cx: &mut App);
 }
 
 impl dyn CaptureHost {

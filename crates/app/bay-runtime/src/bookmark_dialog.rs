@@ -1,6 +1,6 @@
 //! The bookmark dialogs (components/bookmarks/EditBookmarkDialog.tsx, BookmarkDialog.tsx, edit.ts, actions.ts): what
-//! opens them, and what saving does. Add Bookmark, New Folder, Edit Bookmark and Rename Folder are one sheet; ⌘D's
-//! "Bookmark Added" panel and Bookmark All Tabs… another.
+//! opens them, and what saving does. Add bookmark, New folder, Edit bookmark and Rename folder are one sheet; ⌘D's
+//! "Bookmark added" panel and Bookmark All Tabs… another.
 
 use bay_state::Browser;
 use bay_state::store::{BookmarkDraft, BookmarkNode};
@@ -90,10 +90,10 @@ pub fn edit_bookmark(
 /// The sheet's heading.
 pub fn editor_heading(folder: bool, editing: bool) -> &'static str {
     match (folder, editing) {
-        (true, true) => "Rename Folder",
-        (true, false) => "New Folder",
-        (false, true) => "Edit Bookmark",
-        (false, false) => "Add Bookmark",
+        (true, true) => "Rename folder",
+        (true, false) => "New folder",
+        (false, true) => "Edit bookmark",
+        (false, false) => "Add bookmark",
     }
 }
 

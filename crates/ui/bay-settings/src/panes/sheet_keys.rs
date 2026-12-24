@@ -1,14 +1,31 @@
 //! The Return and Escape handlers explicitly wired by Settings' TextFields.
 
-use bay_widgets::text_input::TextInput;
-use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
-
 use super::data::Sheet;
 use super::{autofill, links, privacy};
 use crate::SettingsWindow;
+use bay_widgets::text_input::TextInput;
+use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
 fn focused(field: &Entity<TextInput>, window: &Window, cx: &App) -> bool {
     field.focus_handle(cx).is_focused(window)
+}
+
+/// Escape is a sheet's Cancel, wherever the focus is. My Filters stays: a page of rules is too much to lose to one key.
+fn close(view: &mut SettingsWindow) -> bool {
+    if let Some(Sheet::Password(sheet)) = &mut view.data.sheet
+        && sheet.editing.take().is_some()
+    {
+        return true;
+    }
+    let differences = std::mem::take(&mut view.pane_state.engine_differences);
+    let sheet = view
+        .data
+        .sheet
+        .take_if(|sheet| !matches!(sheet, Sheet::MyFilters(_)));
+    view.engine_sheet.take().is_some()
+        || view.pane_state.rule_sheet.take().is_some()
+        || sheet.is_some()
+        || differences
 }
 
 pub fn on_key(
@@ -36,27 +53,16 @@ pub fn on_key(
             .any(|f| focused(f, window, cx))
     });
     let privacy = privacy::keyboard_field(view, window, cx);
-    let handled = if escape && matches!(view.data.sheet, Some(Sheet::Preferences(_))) {
-        view.data.sheet = None;
+    let handled = if escape && close(view) {
         true
-    } else if engine {
-        if enter {
-            view.save_engine(cx);
-        } else {
-            view.engine_sheet = None;
-        }
+    } else if enter && engine {
+        view.save_engine(cx);
         true
-    } else if rule {
-        if enter {
-            links::save_rule(view, cx);
-        } else {
-            view.pane_state.rule_sheet = None;
-        }
+    } else if enter && rule {
+        links::save_rule(view, cx);
         true
-    } else if privacy {
-        if escape {
-            view.data.sheet = None;
-        } else if matches!(view.data.sheet, Some(Sheet::AddList(_))) {
+    } else if enter && privacy {
+        if matches!(view.data.sheet, Some(Sheet::AddList(_))) {
             privacy::add_list(view, cx);
         } else {
             privacy::use_dns(view, cx);

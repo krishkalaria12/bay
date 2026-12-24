@@ -1,37 +1,27 @@
-//! The website-coloured toolbar's ink (toolbar/colors.ts toolbarPalette).
+//! The website-colored toolbar's ink (toolbar/colors.ts toolbarPalette).
 
-use bay_theme::Theme;
+use bay_theme::design::Ground;
+use bay_theme::{Rgba, Theme};
 
-/// Applies the site's band and its contrasting ink, retaining the window's other colours.
+/// Applies the site's band and the ink that reads on it, retaining the window's other colors.
 pub fn toolbar_theme(theme: &Theme, website: Option<&str>) -> Theme {
-    let Some(website) = website.filter(|s| {
-        s.starts_with('#')
-            && s.get(1..7)
-                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+    let Some(website) = website.and_then(|s| s.get(..7)).filter(|s| {
+        s.strip_prefix('#')
+            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
     }) else {
         return theme.clone();
     };
     let mut theme = theme.clone();
-    theme.card = website[..7].to_owned();
-    if bay_theme::is_light_color(website) {
-        theme.text_primary = "#000000E6".into();
-        theme.text_secondary = "#00000080".into();
-        theme.icon = "#000000C6".into();
-        theme.icon_disabled = "#00000040".into();
-        theme.toolbar_hover = "rgba(0,0,0,0.07)".into();
-        theme.toolbar_pressed = "rgba(0,0,0,0.12)".into();
-        theme.url_pill = "rgba(0,0,0,0.06)".into();
-        theme.divider = "rgba(0,0,0,0.1)".into();
-    } else {
-        theme.text_primary = "#FFFFFF".into();
-        theme.text_secondary = "#FFFFFF99".into();
-        theme.icon = "#FFFFFFD9".into();
-        theme.icon_disabled = "#FFFFFF4D".into();
-        theme.toolbar_hover = "rgba(255,255,255,0.14)".into();
-        theme.toolbar_pressed = "rgba(255,255,255,0.22)".into();
-        theme.url_pill = "rgba(255,255,255,0.1)".into();
-        theme.divider = "rgba(255,255,255,0.12)".into();
-    }
-    theme.tab_selected_text = theme.text_primary.clone();
+    theme.dark = !bay_theme::is_light_color(website);
+    website.clone_into(&mut theme.card);
+    let r = theme.roles(Ground::Color(website));
+    theme.text_primary = hex(r.text);
+    theme.text_secondary = hex(r.text_second);
+    theme.icon = hex(r.icon);
     theme
+}
+
+fn hex(c: Rgba) -> String {
+    let [r, g, b, a] = [c.r, c.g, c.b, c.a].map(|part| (part * 255.).round() as u8);
+    format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
 }

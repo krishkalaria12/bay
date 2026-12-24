@@ -18,16 +18,17 @@
  }
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-@@ -122,6 +122,8 @@
+@@ -127,6 +127,9 @@
  
  DEFINE_USER_DATA(BrowserWebContentsDelegate);
  
 +bool (*g_bay_page_target_url)(content::WebContents*, const GURL&) = nullptr;
++bool (*g_bay_page_take_focus)(content::WebContents*, bool) = nullptr;
 +
  namespace {
  
  const extensions::Extension* GetExtensionForOrigin(
-@@ -793,6 +795,8 @@
+@@ -843,6 +846,8 @@
  
  void BrowserWebContentsDelegate::UpdateTargetURL(content::WebContents* source,
                                                   const GURL& url) {
@@ -36,3 +37,12 @@
    std::vector<StatusBubble*> status_bubbles =
        browser_ui_controller_->GetStatusBubbles();
    for (StatusBubble* status_bubble : status_bubbles) {
+@@ -894,7 +899,7 @@
+ 
+ bool BrowserWebContentsDelegate::TakeFocus(content::WebContents* source,
+                                            bool reverse) {
+-  return false;
++  return g_bay_page_take_focus && g_bay_page_take_focus(source, reverse);
+ }
+ 
+ bool BrowserWebContentsDelegate::DidAddMessageToConsole(

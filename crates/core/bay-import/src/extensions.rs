@@ -117,7 +117,7 @@ fn fresh(directory: &Path) -> PathBuf {
 
 const CHROMIUM_UNAVAILABLE: &str = "The source extension files are unavailable.";
 const INVALID_MANIFEST: &str = "The source extension has an invalid or unsupported manifest.";
-const INVALID_IDENTITY: &str = "The source extension identity could not be preserved. Add this extension from the Chrome Web Store instead.";
+const INVALID_IDENTITY: &str = "The source extension identity couldn’t be preserved. Add this extension from the Chrome Web Store instead.";
 const UNSAFE_PATH: &str = "The source extension contains an unsafe path or symbolic link.";
 
 /// Preferences' and Secure Preferences' extension settings, merged, and the pinned ids.
@@ -582,7 +582,7 @@ fn firefox_list(profile: &Path) -> Vec<Value> {
                 out["compatibility"] = json!({"status": "compatible", "reasons": []});
                 out["updateMode"] = json!("store");
                 out["warnings"] = json!([
-                    "Installed the publisher's Chromium version. Firefox extension settings aren't migrated."
+                    "Installed the publisher’s Chromium version. Firefox extension settings aren’t migrated."
                 ]);
             }
             out
@@ -1022,7 +1022,7 @@ fn convert(
                 regular.push(permission);
             } else {
                 reasons.insert(format!(
-                    "Firefox permission {permission} is unsupported and cannot be removed safely."
+                    "Firefox permission {permission} is unsupported and can’t be removed safely."
                 ));
             }
         }
@@ -1080,7 +1080,7 @@ fn convert(
         && manifest.contains_key("page_action")
     {
         reasons.insert(
-            "Separate Firefox browser_action and page_action cannot both map to one Chromium action.".into(),
+            "Separate Firefox browser_action and page_action can’t both map to one Chromium action.".into(),
         );
     }
     let browser_action = manifest.remove("browser_action");
@@ -1129,7 +1129,7 @@ fn convert(
         }
         if generated.is_match(script) {
             reasons.insert(format!(
-                "Dynamic API access or generated code in {path} cannot be checked by the compatibility adapter."
+                "Dynamic API access or generated code in {path} can’t be checked by the compatibility adapter."
             ));
         }
         if [
@@ -1323,7 +1323,7 @@ fn background_dependencies(
             for argument in call[1].split(',') {
                 let Some(imported) = literal.captures(argument).map(|c| c[1].to_owned()) else {
                     reasons.insert(format!(
-                        "Dynamic background script imports in {path} cannot be checked."
+                        "Dynamic background script imports in {path} can’t be checked."
                     ));
                     continue;
                 };

@@ -2,9 +2,9 @@
 //! sidebar view to open, with the title and badge the plugin last set (bay.toolbar.set).
 
 use bay_plugins::manifest::ToolbarButton;
-use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, SharedString, div, prelude::*, px, rgb};
+use bay_theme::design::{Roles, TextRole, corner};
+use bay_widgets::ui::{IconButton, ink, typed};
+use gpui::{AnyElement, App, SharedString, div, prelude::*, px};
 use serde_json::Value;
 
 use super::panel;
@@ -55,57 +55,47 @@ pub(crate) fn title(button: &ToolbarButton, state: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// The buttons for the window's toolbar (PluginButton).
-pub fn render(window_id: &str, theme: &Theme) -> Vec<AnyElement> {
+/// The buttons for the window's toolbar (PluginButton), on what `r` reads on.
+pub fn render(window_id: &str, r: &Roles) -> Vec<AnyElement> {
     buttons()
         .into_iter()
         .map(|(plugin, button)| {
             let state = crate::toolbar_state(&key(&plugin, &button.id));
-            let text = |name: &str| {
-                state
-                    .as_ref()
-                    .and_then(|s| s.get(name))
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_owned)
-            };
+            let badge = state
+                .as_ref()
+                .and_then(|s| s.get("badge"))
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
             let title = title(&button, state.as_ref());
             let window = window_id.to_owned();
-            bay_widgets::controls::toolbar_button(
-                SharedString::from(format!("plugin:{plugin}/{}", button.id)),
-                theme,
-                false,
-            )
-            .aria_label(SharedString::from(title.clone()))
-            .tooltip(bay_widgets::tooltip(title))
-            .child(Icon::new(&button.icon).size(14.).color(color(&theme.icon)))
-            .when_some(text("badge"), |b, badge| {
-                b.child(
-                    div()
+            let id = SharedString::from(format!("plugin:{plugin}/{}", button.id));
+            let icon = button.icon.clone();
+            let press = IconButton::new(id, icon, title, r).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                act(&window, &plugin, &button, cx);
+            });
+            div()
+                .relative()
+                .child(press)
+                .children(badge.map(|badge| {
+                    typed(div(), TextRole::Badge)
                         .absolute()
-                        .right(px(1.))
-                        .bottom(px(3.))
-                        .min_w(px(13.))
-                        .h(px(11.))
-                        .px(px(2.5))
-                        .rounded(px(3.))
-                        .bg(rgb(0x5f6368))
+                        .right_0()
+                        .bottom_0()
+                        .min_w(px(TextRole::Badge.line()))
+                        .h(px(TextRole::Badge.line()))
+                        .px(px(3.))
+                        .rounded(px(corner::MARK))
+                        .bg(ink(r.action))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(8.5))
-                        .line_height(px(11.))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(gpui::white())
+                        .text_color(ink(r.on_action))
                         .whitespace_nowrap()
-                        .child(SharedString::from(badge)),
-                )
-            })
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                act(&window, &plugin, &button, cx);
-            })
-            .into_any_element()
+                        .child(SharedString::from(badge))
+                }))
+                .into_any_element()
         })
         .collect()
 }
