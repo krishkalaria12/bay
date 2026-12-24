@@ -70,7 +70,7 @@ pub fn shadow(depth: Depth, dark: bool) -> Vec<BoxShadow> {
     vec![box_shadow(depth.shadow(dark))]
 }
 
-fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
+pub(crate) fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
     BoxShadow {
         color: gpui::hsla(0., 0., 0., s.alpha),
         offset: gpui::point(px(0.), px(s.down)),
@@ -100,6 +100,18 @@ pub fn raised(roles: &Roles) -> Vec<BoxShadow> {
         lit.push(box_shadow(Depth::Knob.shadow(false)));
     }
     lit
+}
+
+/// Shadows round a shape with corners of `radius`, and none inside it, where glass would show them.
+pub(crate) fn outside_shadows(radius: Pixels, shadows: Vec<BoxShadow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            window.paint_outside_shadows(bounds, Corners::all(radius), &shadows);
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A floating surface round its children. It adds no padding.
@@ -198,16 +210,7 @@ impl RenderOnce for Surface {
             .flex_col()
             .min_h_0()
             .group_opacity(self.shown)
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        window.paint_outside_shadows(bounds, Corners::all(radius), &shadows);
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(outside_shadows(radius, shadows))
             .child(body)
     }
 }

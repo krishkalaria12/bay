@@ -1,21 +1,25 @@
 //! The window's backdrop: its colours as a top-to-bottom OKLab gradient with film grain or, on glass (Appearance ›
 //! Window › Glass), the desktop through a system material under its space's gradient and the same grain
-//! (`bay_theme::frame`). Content draws over it.
+//! (`bay_theme::frame`). The part that slides out over a page is Liquid Glass instead, which shows that page. Content
+//! draws over it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bay_theme::Theme;
+use bay_theme::design::Depth;
 use bay_theme::frame::{FrameGlass, GRAIN_SHARE};
+use bay_theme::surface::{GLASS_SHADOWS, GlassState};
 use gpui::{
-    App, Bounds, ColorSpace, Corners, IntoElement, ParentElement, Pixels, RenderImage, RenderOnce,
-    Rgba, Styled, VisualEffectBlending, VisualEffectMaterial, VisualEffectState, Window, div,
-    linear_color_stop, linear_gradient, px, visual_effect,
+    App, BackdropAppearance, Bounds, ColorSpace, Corners, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderImage, RenderOnce, Rgba, Styled, VisualEffectBlending,
+    VisualEffectMaterial, VisualEffectState, Window, div, linear_color_stop, linear_gradient,
+    liquid_glass, px, visual_effect,
 };
 
 use crate::color;
-use crate::ui::ink;
+use crate::ui::{box_shadow, ink, outside_shadows};
 
 /// Grain cells a tile holds on a side.
 const GRAIN_CELLS: u32 = 128;
@@ -82,48 +86,108 @@ fn gradient([top, foot]: [Rgba; 2]) -> gpui::Background {
     .color_space(ColorSpace::Oklab)
 }
 
+/// What the frame's colors are over.
+#[derive(Clone, Copy)]
+enum Ground {
+    Solid,
+    /// The desktop, through the window's material.
+    Desktop(FrameGlass),
+    /// The page under the part that slid out, and the color of what the app draws there itself, which glass can't see.
+    Page(FrameGlass, bay_theme::Rgba),
+}
+
+/// How the part that slid out over the page stands over the window.
+#[derive(Clone, Copy)]
+struct Floating {
+    /// From 1 over the page to 0 as part of the frame.
+    lifted: f32,
+    /// How much of its own ground is left.
+    left: f32,
+    /// Whether the frame it comes down onto is solid.
+    onto_solid: bool,
+}
+
 /// The window's backdrop for a theme: fills its parent, behind the window's content.
 #[derive(IntoElement)]
 pub struct WindowBackdrop {
-    glass: Option<FrameGlass>,
+    ground: Ground,
     solid: [Rgba; 2],
     grain: f32,
+    dark: bool,
     corner: f32,
+    /// `None` for the window's own.
+    floating: Option<Floating>,
 }
 
 impl WindowBackdrop {
     /// The window's own, on glass or solid (`ui::frame_on_glass`).
     pub fn new(theme: &Theme, glass: bool) -> Self {
-        let grain = theme.grain * if glass { GRAIN_SHARE } else { 1. };
-        Self {
-            glass: glass.then(|| theme.frame_glass()),
-            solid: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
-            grain: grain as f32,
-            corner: 0.,
-        }
+        let ground = if glass {
+            Ground::Desktop(theme.frame_glass())
+        } else {
+            Ground::Solid
+        };
+        Self::on(theme, ground)
     }
 
-    /// A part of the frame that slides out over the page, `corner` its corners: always solid.
-    pub fn over_page(theme: &Theme, corner: f32) -> Self {
-        Self {
-            corner,
-            ..Self::new(theme, false)
-        }
-    }
-
-    /// How much of that part's solid ground is left as it comes down onto the frame, `lifted` going from 1 to 0: a
-    /// glass frame shows through once the page has gone from under it.
-    pub fn ground_over_page(theme: &Theme, lifted: f32) -> f32 {
-        if theme.glass {
+    /// The part of the frame that slides out over the page, with corners of `corner`. `lifted` goes from 1 to 0 as it
+    /// comes down onto the frame, which is glass or solid as in `new`. On `glass` it shows the page, and `behind` where
+    /// the app draws what's there itself.
+    pub fn over_page(
+        theme: &Theme,
+        glass: GlassState,
+        frame_on_glass: bool,
+        behind: bay_theme::Rgba,
+        corner: f32,
+        lifted: f32,
+    ) -> Self {
+        // A glass frame shows through once the page has gone from under it.
+        let left = if theme.glass {
             (lifted * 4.).min(1.)
         } else {
             1.
+        };
+        let ground = if glass == GlassState::On {
+            let mut look = theme.frame_over_page();
+            look.layer.a += (theme.frame_glass().layer.a - look.layer.a) * (1. - left);
+            let behind = bay_theme::Rgba { a: left, ..behind };
+            Ground::Page(look, behind)
+        } else {
+            Ground::Solid
+        };
+        Self {
+            corner,
+            floating: Some(Floating {
+                lifted,
+                left,
+                onto_solid: !frame_on_glass,
+            }),
+            ..Self::on(theme, ground)
+        }
+    }
+
+    fn on(theme: &Theme, ground: Ground) -> Self {
+        let share = match ground {
+            Ground::Solid => 1.,
+            Ground::Desktop(_) | Ground::Page(..) => GRAIN_SHARE,
+        };
+        Self {
+            ground,
+            solid: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
+            grain: (theme.grain * share) as f32,
+            dark: theme.dark,
+            corner: 0.,
+            floating: None,
         }
     }
 
     /// Only the colour of the frame's top, for what's no taller than the tabs there.
     pub fn top(mut self) -> Self {
         self.solid[1] = self.solid[0];
+        match &mut self.ground {
+            Ground::Solid => {}
+            Ground::Desktop(glass) | Ground::Page(glass, _) => glass.tint[1] = glass.tint[0],
+        }
         self
     }
 }
@@ -191,25 +255,80 @@ fn paint_grain(
     }
 }
 
+/// The shadow round the part over the page, going as it comes down.
+fn floating_shadow(ground: Ground, lifted: f32, dark: bool, radius: Pixels) -> impl IntoElement {
+    let solid = [Depth::Floating.shadow(dark)];
+    let shadows: &[_] = match ground {
+        Ground::Page(..) => &GLASS_SHADOWS,
+        Ground::Solid | Ground::Desktop(_) => &solid,
+    };
+    let shadows = shadows.iter().map(|&shadow| {
+        let mut shadow = box_shadow(shadow);
+        shadow.color = shadow.color.opacity(lifted);
+        shadow
+    });
+    outside_shadows(radius, shadows.collect())
+}
+
 impl RenderOnce for WindowBackdrop {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let radius = px(self.corner);
+        let left = self.floating.map_or(1., |floating| floating.left);
+        if left <= 0. {
+            return cover();
+        }
         let grain = rounded_grain(self.grain, 1., self.corner, window);
-        let fill = cover().overflow_hidden();
-        let Some(glass) = self.glass else {
-            return fill
-                .rounded(px(self.corner))
-                .bg(gradient(self.solid))
-                .children(grain);
+        let tinted = |glass: FrameGlass| {
+            [
+                cover().rounded(radius).bg(ink(glass.layer)),
+                cover().rounded(radius).bg(gradient(glass.tint.map(ink))),
+            ]
         };
-        let material = visual_effect(VisualEffectMaterial::HudWindow)
-            .blending(VisualEffectBlending::BehindWindow)
-            .state(VisualEffectState::FollowsWindowActiveState)
-            .emphasized(true)
-            .absolute()
-            .inset_0();
-        fill.child(material)
-            .child(cover().bg(ink(glass.layer)))
-            .child(cover().bg(gradient(glass.tint.map(ink))))
-            .children(grain)
+        let solid = cover().rounded(radius).bg(gradient(self.solid));
+        let fill = match self.ground {
+            Ground::Solid => solid.opacity(left).children(grain),
+            Ground::Desktop(glass) => {
+                let material = visual_effect(VisualEffectMaterial::HudWindow)
+                    .blending(VisualEffectBlending::BehindWindow)
+                    .state(VisualEffectState::FollowsWindowActiveState)
+                    .emphasized(true)
+                    .absolute()
+                    .inset_0();
+                cover()
+                    .child(material)
+                    .children(tinted(glass))
+                    .children(grain)
+            }
+            Ground::Page(glass, behind) => {
+                // It clears what's drawn under it, so its colors stay as it goes: they're then the frame's, over the
+                // frame's own material.
+                let pane = liquid_glass()
+                    .fades()
+                    .alpha(left)
+                    .appearance(if self.dark {
+                        BackdropAppearance::Dark
+                    } else {
+                        BackdropAppearance::Light
+                    })
+                    .backing(ink(behind))
+                    .rounded(radius)
+                    .absolute()
+                    .inset_0()
+                    .id("glass");
+                let onto_solid = self.floating.is_some_and(|floating| floating.onto_solid);
+                cover()
+                    .child(pane)
+                    .children(tinted(glass))
+                    .children(grain)
+                    .children((onto_solid && left < 1.).then(|| solid.opacity(1. - left)))
+            }
+        };
+        cover()
+            .children(
+                self.floating.map(|floating| {
+                    floating_shadow(self.ground, floating.lifted, self.dark, radius)
+                }),
+            )
+            .child(fill.overflow_hidden())
     }
 }

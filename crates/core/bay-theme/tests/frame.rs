@@ -111,6 +111,24 @@ fn an_inactive_glass_frame_has_the_colors_of_its_solid_one() {
 }
 
 #[test]
+fn text_reads_on_the_part_that_slides_out_over_a_page() {
+    // The darkest and lightest that glass gets over a page, as measured with a little to spare.
+    for (mode, shades) in [("light", [0.376, 1.]), ("dark", [0.094, 0.44])] {
+        for look in LOOKS.into_iter().chain(STRONGEST) {
+            let theme = theme_for(&format!("{look}:{mode}:glass"));
+            let roles = theme.roles(Ground::Window);
+            for shade in shades {
+                let ground = theme.frame_over_page().over(gray(shade));
+                for text in [roles.text, roles.text_second, roles.text_faint, roles.icon] {
+                    let got = contrast_on(text, &ground);
+                    assert!(got >= TEXT_CONTRAST, "{look}:{mode} over {shade}: {got:.2}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn only_the_glass_frames_controls_shine() {
     for mode in ["light", "dark"] {
         let glass = theme_for(&format!("blue:{mode}:glass"));

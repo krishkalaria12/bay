@@ -2,6 +2,7 @@
 //! the space's gradient over both. `bay_widgets::WindowBackdrop` draws it.
 
 use crate::design::{TEXT_CONTRAST, contrast, gray, over};
+use crate::surface::glass_shades;
 use crate::tint::{BackdropTint, tint_share};
 use crate::{Rgba, Theme, parse_color};
 
@@ -9,6 +10,8 @@ use crate::{Rgba, Theme, parse_color};
 const LAYER_LIGHT: f32 = 0.35;
 const LAYER_DARK: f32 = 0.40;
 const LAYER_STEP: f32 = 0.05;
+/// The least of the layer on the part of the frame that slides out over a page, which keeps the page calm behind it.
+const LAYER_OVER_PAGE: f32 = 0.35;
 /// How much of a look's grain is on glass, which has a texture of its own.
 pub const GRAIN_SHARE: f64 = 0.4;
 
@@ -24,6 +27,14 @@ pub fn material(dark: bool, desktop: f32) -> f32 {
     }
 }
 
+/// The appearance's own shade, `share` of the way over what's under it.
+fn layer_of(dark: bool, share: f32) -> Rgba {
+    Rgba {
+        a: share,
+        ..gray(if dark { 0. } else { 1. })
+    }
+}
+
 /// The frame's glass, over the material.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlass {
@@ -36,10 +47,7 @@ impl FrameGlass {
     fn new(tint: &BackdropTint, dark: bool, layer: f32) -> Self {
         let a = tint_share(tint, dark) as f32;
         Self {
-            layer: Rgba {
-                a: layer,
-                ..gray(if dark { 0. } else { 1. })
-            },
+            layer: layer_of(dark, layer),
             tint: [&tint.tint_color, &tint.tint_end].map(|color| Rgba {
                 a,
                 ..parse_color(color).unwrap_or(gray(0.5))
@@ -94,6 +102,20 @@ impl Theme {
     /// The frame's glass, for a window that shows it.
     pub fn frame_glass(&self) -> FrameGlass {
         FrameGlass::new(&self.backdrop, self.dark, self.frame_layer.share)
+    }
+
+    /// The glass of the part of the frame that slides out over a page: its layer is as thick as keeps what's under the
+    /// text no harder to read on than the frame can be.
+    pub fn frame_over_page(&self) -> FrameGlass {
+        let FrameLayer { share, behind } = self.frame_layer;
+        let frame = over(layer_of(self.dark, share), gray(behind)).r;
+        let [darkest, lightest] = glass_shades(self.dark).map(|shade| shade.r);
+        let needed = if self.dark {
+            1. - frame / lightest
+        } else {
+            1. - (1. - frame) / (1. - darkest)
+        };
+        FrameGlass::new(&self.backdrop, self.dark, needed.max(LAYER_OVER_PAGE))
     }
 
     /// The frame's colors where the desktop makes them hardest to read on.
