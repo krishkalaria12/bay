@@ -86,7 +86,7 @@
  #include "ui/base/ui_base_features.h"
  #include "ui/views/controls/menu/menu_controller.h"
  #include "ui/views/controls/menu/menu_item_view.h"
-@@ -22,6 +23,22 @@
+@@ -22,6 +23,24 @@
  MenuConfig::MenuConfig() {
    InitCommon();
    InitPlatform();
@@ -95,6 +95,8 @@
 +  // the edge. The colors are in chrome_color_mixers.cc.
 +  use_bubble_border = true;
 +  use_outer_border = true;
++  // Keep submenu icons aligned with commands that can also show a check.
++  icons_in_label = true;
 +  corner_radius = 12;
 +  auxiliary_corner_radius = 12;
 +  rounded_menu_vertical_border_size = 6;

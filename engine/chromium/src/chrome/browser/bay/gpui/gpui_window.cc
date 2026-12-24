@@ -54,6 +54,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
@@ -1619,6 +1620,10 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
       return DiscardEvent(continuation);
     return SendEvent(continuation, &event);
   }
+  // Context menus run independently of the menu bar. Let Views handle
+  // navigation and dismissal before GPUI can consume those keys.
+  if (views::MenuController::GetForOwnerWidget(widget_))
+    return SendEvent(continuation, &event);
   if (key.is_char()) {
     if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation,
                      key_focus_.epoch()}))
