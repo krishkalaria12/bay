@@ -7,11 +7,13 @@ use bay_state::JsNumber;
 use bay_state::model::SpaceTheme;
 use bay_state::store::{SPACE_EMOJI, SpacePatch};
 use bay_theme::Theme;
+use bay_theme::design::Ground;
 use bay_theme::look::{
     DEFAULT_GRAIN, DEFAULT_INTENSITY, Harmony, MAX_THEME_COLORS, SPACE_COLORS, THEME_PRESETS,
     default_harmony, harmonize, harmony_after_removing, next_harmony, wheel_color,
 };
 use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::Switch;
 use bay_widgets::{Icon, color};
 use gpui::{
     AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Role,
@@ -1049,12 +1051,16 @@ impl SpacePanel {
                     ),
             )
             .child(
-                bay_settings::controls::toggle("theme-site-color", on, false, theme)
-                    .aria_label("Take the site’s color")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.look.follow_site = Some(!on);
-                        this.changed_look(cx);
-                    })),
+                Switch::new(
+                    "theme-site-color",
+                    "Take the site’s color",
+                    on,
+                    &theme.roles(Ground::Panel),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.look.follow_site = Some(!on);
+                    this.changed_look(cx);
+                })),
             )
             .into_any_element()
     }

@@ -15,7 +15,6 @@ doctest = false
 bay-host.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
-bay-settings.workspace = true
 bay-state.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true

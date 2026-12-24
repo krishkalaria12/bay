@@ -252,6 +252,13 @@
         ]
       }
     },
+    "settings_search_ended": {
+      "group": "Usage",
+      "line": "Whether a Settings search led to a setting, or found nothing.",
+      "fields": {
+        "result": ["opened", "needs_another", "not_found"]
+      }
+    },
     "daily_active": {
       "group": "Even with sharing off",
       "line": "One daily count with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID.",

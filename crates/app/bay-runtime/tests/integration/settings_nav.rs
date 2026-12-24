@@ -1,6 +1,6 @@
 //! The settings window's panes and Back and Forward (components/settings/SettingsWindow.tsx, windows.ts).
 
-use bay_runtime::settings_nav::{Nav, item_of, search};
+use bay_runtime::settings_nav::{Found, Nav, Need, Setting, find, item_of};
 
 #[test]
 fn back_and_forward_walk_the_panes_seen() {
@@ -28,74 +28,103 @@ fn back_and_forward_walk_the_panes_seen() {
     assert_eq!(nav.pane, "general", "an unknown pane is General");
 }
 
-#[test]
-fn a_search_finds_panes_by_title_and_words() {
-    assert_eq!(search("").iter().map(Vec::len).sum::<usize>(), 17);
-    let found: Vec<&str> = search("cookies").remove(0).iter().map(|i| i.id).collect();
-    assert_eq!(found, ["privacy"]);
-    assert_eq!(search("TAB").remove(0)[0].id, "tabs");
-    assert_eq!(item_of("privacy").title, "Privacy");
+fn found(query: &str) -> Vec<Found> {
+    find(query, |_| true)
+}
+
+fn first(query: &str) -> Found {
+    found(query)[0]
 }
 
 #[test]
-fn a_search_finds_single_settings_titles_first() {
-    use bay_runtime::settings_nav::{find_settings, settings};
-    assert!(settings().len() > 80);
-    assert!(
-        settings().iter().any(|e| e.pane == "engines"),
-        "WebKit's engine settings are searchable"
-    );
-    assert!(
-        find_settings("w", |_| true).is_empty(),
-        "one letter finds nothing"
-    );
-    let found: Vec<&str> = find_settings("warn quit", |_| true)
-        .iter()
-        .map(|e| e.id.as_str())
-        .collect();
-    assert_eq!(found, ["general.warnBeforeQuitting"]);
-    let dark = find_settings("dark", |_| true);
-    assert_eq!(dark[0].pane, "appearance", "found by its words");
-    assert!(find_settings("calculator", |_| true)[0].title == "Calculator");
-    assert_eq!(
-        find_settings("icloud passwords", |_| true)[0].id,
-        "passwords.icloudPasswords"
-    );
-    assert_eq!(
-        find_settings("icloud passkey", |_| true)[0].id,
-        "engines.passkeys"
-    );
-    let diagnostics = find_settings("crash reports", |_| true);
-    assert_eq!(diagnostics[0].id, "privacy.diagnostics");
-    assert_eq!(diagnostics[0].title, "Crash reports and usage");
-    assert!(find_settings("xyzzy plugh", |_| true).is_empty());
+fn every_setting_is_in_a_pane_and_has_its_own_id() {
+    let mut ids = std::collections::HashSet::new();
+    for &setting in Setting::ALL {
+        assert!(ids.insert(setting.id()), "{} is there twice", setting.id());
+        assert_eq!(Setting::from_id(setting.id()), Some(setting));
+        assert_eq!(
+            item_of(setting.pane()).id,
+            setting.pane(),
+            "{}",
+            setting.id()
+        );
+        assert!(!setting.title().ends_with(':'), "{}", setting.id());
+    }
+    assert_eq!(Setting::from_id("general.nowhere"), None);
 }
 
 #[test]
-fn a_setting_its_pane_leaves_out_gives_its_place_to_the_next() {
-    use bay_runtime::settings_nav::find_settings;
-    let ids = |top: bool| -> Vec<&str> {
-        find_settings("sidebar", |e| !(top && e.sidebar_tabs_only))
-            .iter()
-            .map(|e| e.id.as_str())
-            .collect()
+fn a_search_leads_to_what_it_names_before_what_is_about_it() {
+    assert!(found("").is_empty());
+    assert_eq!(first("downloads"), Found::Setting(Setting::Downloads));
+    assert_eq!(
+        found("downloads")[1],
+        Found::Setting(Setting::TidyDownloads)
+    );
+    assert_eq!(
+        first("warn quit"),
+        Found::Setting(Setting::WarnBeforeQuitting)
+    );
+    assert_eq!(first("dark"), Found::Setting(Setting::AdaptiveDarkMode));
+    assert_eq!(first("icloud passkey"), Found::Setting(Setting::Passkeys));
+    assert_eq!(first("crash reports"), Found::Setting(Setting::Diagnostics));
+    assert_eq!(
+        first("bring sign-ins"),
+        Found::Setting(Setting::EngineSignIns)
+    );
+    // A pane's own name leads to it, before the settings that share a word with it or are only about it.
+    assert_eq!(first("tabs"), Found::Pane(item_of("tabs")));
+    assert_eq!(first("extensions"), Found::Pane(item_of("extensions")));
+    // Part of a name leads to a setting first.
+    assert!(matches!(first("tab"), Found::Setting(_)));
+    assert!(found("tab").contains(&Found::Pane(item_of("tabs"))));
+    assert!(found("cookies").contains(&Found::Pane(item_of("privacy"))));
+    assert!(found("xyzzy plugh").is_empty());
+}
+
+#[test]
+fn a_short_search_stays_short() {
+    assert!(found("e").iter().all(|f| matches!(f, Found::Pane(_))));
+    for query in ["a", "to", "se", "open"] {
+        assert!(found(query).len() <= 9, "{query}");
+    }
+}
+
+#[test]
+fn what_is_not_offered_gives_its_place_to_the_next() {
+    let without = find("downloads", |f| f != Found::Setting(Setting::Downloads));
+    assert_eq!(without[0], Found::Setting(Setting::TidyDownloads));
+}
+
+#[test]
+fn a_setting_says_what_it_needs_until_it_has_it() {
+    let hide = Setting::HideSingleSpaceHeader;
+    let settings = |layout: &str| {
+        let mut settings = bay_state::store::Settings::default();
+        settings.set("tabLayout", layout);
+        settings
     };
-    assert!(ids(false).contains(&"appearance.showSidebarOnOption"));
-    assert!(!ids(true).contains(&"appearance.showSidebarOnOption"));
-    assert!(!ids(true).contains(&"appearance.hideSingleSpaceHeader"));
-    assert!(ids(true).contains(&"appearance.sidebarPosition"));
+    assert_eq!(hide.unmet(&settings("sidebar"), false), None);
+    let need = hide.unmet(&settings("top"), false).expect("tabs on top");
+    assert_eq!(need, Need::SidebarTabs);
+    assert_eq!(need.decided_by(), Setting::TabLayout);
+    assert_eq!(
+        Setting::SidebarPosition.unmet(&settings("top"), false),
+        None
+    );
+
+    let tuck = Setting::HideToolbarWhileScrolling;
+    assert_eq!(tuck.unmet(&settings("sidebar"), false), Some(Need::TopTabs));
+    assert_eq!(tuck.unmet(&settings("top"), false), None);
+
+    let devices = Setting::SyncDevices;
+    assert_eq!(devices.unmet(&settings("sidebar"), false), Some(Need::Sync));
+    assert_eq!(devices.unmet(&settings("sidebar"), true), None);
 }
 
 #[test]
-fn engine_settings_have_a_sidebar_destination_and_searchable_controls() {
-    use bay_runtime::settings_nav::find_settings;
-    assert_eq!(item_of("engines").title, "Engines");
-    let mut nav = Nav::default();
-    nav.go("engines", None);
-    assert_eq!(nav.pane, "engines");
-    assert!(
-        find_settings("bring sign-ins", |_| true)
-            .iter()
-            .any(|e| e.id == "engines.engineSignIns")
-    );
+fn what_decides_a_need_needs_nothing_itself() {
+    for need in Setting::ALL.iter().filter_map(|setting| setting.need()) {
+        assert_eq!(need.decided_by().need(), None, "{need:?}");
+    }
 }

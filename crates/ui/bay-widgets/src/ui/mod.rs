@@ -38,7 +38,7 @@ pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, style_field};
 pub use mark::{Spinner, key_hint, letter_tile};
 pub use page::{Notice, page_header};
-pub use row::{MenuRow, Row, group, section_header};
+pub use row::{MenuRow, Row, found_tint, group, section_header};
 pub use surface::{
     Surface, glass_state, reduce_transparency, set_reduce_transparency, shadow, surface_look,
     surface_presence,
@@ -49,7 +49,7 @@ use gpui::{App, Div, FontWeight, SharedString, Styled, Window, div, px};
 
 /// A design colour as GPUI's.
 #[inline]
-pub(crate) fn ink(c: bay_theme::Rgba) -> gpui::Rgba {
+pub fn ink(c: bay_theme::Rgba) -> gpui::Rgba {
     gpui::Rgba {
         r: c.r,
         g: c.g,
@@ -136,6 +136,15 @@ pub(crate) fn pressable(
 
 /// How faint a control that's off is.
 pub(crate) const DISABLED: f32 = 0.4;
+
+/// What a control does, for a screen reader, when its name isn't all of it.
+pub(crate) fn explained(
+    element: gpui::Stateful<Div>,
+    about: Option<SharedString>,
+) -> gpui::Stateful<Div> {
+    use gpui::{StatefulInteractiveElement, prelude::FluentBuilder};
+    element.when_some(about, |d, about| d.aria_description(about))
+}
 
 pub(crate) type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
 

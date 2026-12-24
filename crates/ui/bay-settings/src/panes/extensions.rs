@@ -1,23 +1,20 @@
 //! Settings › Extensions (components/settings/panes/Extensions.tsx): a space's extensions, each turned on or off and
 //! opening its details, and the ways to add more.
 
-use bay_runtime::settings_panes::extensions::{self as model, Extension};
-use bay_theme::Theme;
-use bay_widgets::text_input::{TextInput, TextSubmitted};
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-};
-use serde_json::{Value, json};
-
 use super::data::{self, ask};
 use super::kit::{self, Kind};
 use crate::Host;
 use crate::SettingsWindow;
-use crate::controls::centered;
-use crate::controls::{group, row, section_header, toggle};
+use crate::controls::{centered, field_box, group, row, row_with, section_header, switch_row};
 use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::extensions::{self as model, Extension};
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::Icon;
+use bay_widgets::text_input::{TextInput, TextSubmitted};
+use bay_widgets::ui::{self, ButtonSize, Switch, ink};
+use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
+use serde_json::{Value, json};
 
 /// The space's extensions are read when the pane first shows them, and followed from then on.
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -53,7 +50,7 @@ fn icon(
     ext: &Extension,
     size: f32,
     dim: bool,
-    theme: &Theme,
+    roles: &Roles,
 ) -> AnyElement {
     match kit::data_image(&mut view.data.images, &ext.icon) {
         Some(image) => gpui::img(image)
@@ -62,7 +59,7 @@ fn icon(
             .into_any_element(),
         None => Icon::new("puzzlepiece.extension")
             .size(size * 0.7)
-            .color(color(&theme.text_secondary))
+            .color(ink(roles.text_second))
             .into_any_element(),
     }
 }
@@ -71,17 +68,16 @@ fn enabled_switch(
     id: &str,
     on: bool,
     profile: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let (id, p) = (id.to_owned(), profile.to_owned());
-    toggle(
+    Switch::new(
         SharedString::from(format!("extension-on-{id}")),
+        "Enable extension",
         on,
-        false,
-        theme,
+        roles,
     )
-    .aria_label("Enable extension")
     .on_click(cx.listener(move |this, _, _, cx| {
         cx.stop_propagation();
         change(
@@ -97,7 +93,7 @@ fn enabled_switch(
 
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let space = kit::shown_space(view, "extensions", cx);
@@ -110,12 +106,12 @@ pub(super) fn pane(
         .clone()
         .and_then(|id| list.iter().find(|e| e.id == id).cloned())
     {
-        return details(view, &ext, &profile, theme, cx);
+        return details(view, &ext, &profile, roles, cx);
     }
-    let picker = kit::space_picker(view, "extensions", theme, cx);
+    let picker = kit::space_picker(view, "extensions", roles, cx);
     let mut out = vec![kit::header(
-        theme,
-        "Extensions",
+        roles,
+        "Added to this space",
         Some(
             "Add features to Bay with extensions from the Chrome Web Store. Each space has its own.",
         ),
@@ -123,7 +119,7 @@ pub(super) fn pane(
     )];
     let rows: Vec<AnyElement> = if list.is_empty() {
         vec![row(
-            theme,
+            roles,
             "No extensions yet",
             Some("Extensions you add appear here and in the Extensions menu."),
             None,
@@ -131,77 +127,57 @@ pub(super) fn pane(
     } else {
         list.iter()
             .map(|ext| {
-                let picture = icon(view, ext, 24., true, theme);
-                let switch = enabled_switch(&ext.id, ext.enabled, &profile, theme, cx);
+                let picture = icon(view, ext, 24., true, roles);
+                let switch = enabled_switch(&ext.id, ext.enabled, &profile, roles, cx);
                 let id = ext.id.clone();
-                let body = div()
-                    .min_h(px(40.))
-                    .px(px(12.))
-                    .py(px(9.))
+                let name = div()
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(centered().size(px(24.)).child(picture))
+                    .min_w_0()
+                    .gap(px(space::LABEL))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .child(SharedString::from(ext.name.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .ml(px(6.))
-                                            .truncate()
-                                            .text_color(color(&theme.text_tertiary))
-                                            .child(SharedString::from(
-                                                ext.version_note().trim_start().to_owned(),
-                                            )),
-                                    ),
-                            )
-                            .when(!ext.row_description().is_empty(), |d| {
-                                d.child(
-                                    kit::note(ext.row_description(), 11.5, &theme.text_secondary)
-                                        .mt(px(2.)),
-                                )
-                            }),
+                            .flex_none()
+                            .child(SharedString::from(ext.name.clone())),
                     )
-                    .child(switch)
-                    .into_any_element();
-                kit::pressable_row(SharedString::from(format!("extension-{id}")), theme, body)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.data.extension = Some(id.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                    .child(div().truncate().text_color(ink(roles.text_faint)).child(
+                        SharedString::from(ext.version_note().trim_start().to_owned()),
+                    ));
+                let about = ext.row_description().to_owned();
+                row_with(roles, &ext.name, |row| {
+                    row.icon(centered().flex_none().size(px(24.)).child(picture))
+                        .content(name)
+                        .when(!about.is_empty(), |row| {
+                            row.detail(SharedString::from(about))
+                        })
+                        .control(switch)
+                        .opens()
+                        .on_click(
+                            SharedString::from(format!("extension-{id}")),
+                            cx.listener(move |this, _, _, cx| {
+                                this.data.extension = Some(id.clone());
+                                cx.notify();
+                            }),
+                        )
+                })
             })
             .collect()
     };
-    out.push(group(theme, rows));
+    out.push(group(roles, rows));
     let store = {
         let host = view.host.clone();
         kit::action(
             "open-web-store",
             "Open Web Store",
-            Kind::Default,
+            Kind::Normal,
             true,
-            theme,
+            roles,
             move |_, _, cx| open_tab(&host, model::WEB_STORE, cx),
         )
     };
     let field = match &view.data.extension_link {
         Some(field) => field.clone(),
         None => {
-            let field = kit::text_field("chromewebstore.google.com/detail/…", "", cx);
+            let field = kit::text_field("Link or ID", "", cx);
             cx.subscribe(&field, |view, field, _: &TextSubmitted, cx| {
                 let space = kit::shown_space(view, "extensions", cx);
                 let profile = data::profile_of(view, &space, cx);
@@ -217,52 +193,42 @@ pub(super) fn pane(
     let link = div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(space::SMALL))
+        .child(field_box(roles, &field, Some(210.)))
         .child(
-            div()
-                .w(px(210.))
-                .overflow_hidden()
-                .child(crate::controls::field_box(theme, &field, None)),
-        )
-        .child(
-            kit::button("add-extension-link", "Add", Kind::Default, can_add, theme).when(
-                can_add,
-                |b| {
-                    b.on_click(
-                        cx.listener(move |view, _, _, cx| add_link(&view.host, &field, &to, cx)),
-                    )
-                },
-            ),
+            kit::button("add-extension-link", "Add", Kind::Normal, can_add, roles)
+                .size(ButtonSize::Regular)
+                .on_click(cx.listener(move |view, _, _, cx| add_link(&view.host, &field, &to, cx))),
         )
         .into_any_element();
     let (to, host) = (profile.clone(), view.host.clone());
     let unpacked = kit::action(
         "load-unpacked",
         "Choose Folder…",
-        Kind::Default,
+        Kind::Normal,
         true,
-        theme,
+        roles,
         move |_, _, cx| host.load_unpacked_extension(&to, None, cx),
     );
-    out.push(section_header(theme, "Add extensions", None));
+    out.push(section_header(roles, "Add extensions", None));
     out.push(group(
-        theme,
+        roles,
         vec![
             row(
-                theme,
-                "Chrome Web Store",
+                roles,
+                Setting::ChromeWebStore,
                 Some("Browse the store; its Add to Bay button installs here."),
                 Some(store),
             ),
             row(
-                theme,
-                "Add from a link",
+                roles,
+                Setting::AddExtensionLink,
                 Some("Paste a Chrome Web Store link or extension ID."),
                 Some(link),
             ),
             row(
-                theme,
-                "Load unpacked extension",
+                roles,
+                Setting::LoadUnpackedExtension,
                 Some("For developers: load an extension folder with a manifest.json."),
                 Some(unpacked),
             ),
@@ -271,7 +237,6 @@ pub(super) fn pane(
     out
 }
 
-/// One extension's details (ExtensionDetails).
 /// Add (Extensions addLink): the store link typed, once there is one.
 fn add_link(host: &Host, field: &Entity<TextInput>, profile: &str, cx: &mut App) {
     let text = field.read(cx).text().trim().to_owned();
@@ -282,37 +247,39 @@ fn add_link(host: &Host, field: &Entity<TextInput>, profile: &str, cx: &mut App)
     host.add_extension_from_store(&text, profile, cx);
 }
 
+/// One extension's details (ExtensionDetails).
 fn details(
     view: &mut SettingsWindow,
     ext: &Extension,
     profile: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let back = div()
-        .mt(px(18.))
+        .mt(px(space::GROUP))
         .flex()
         .child(
-            crate::controls::button(
+            kit::button(
                 "extensions-back",
                 "All Extensions",
-                crate::controls::ButtonKind::Link,
-                Some("chevron.left"),
+                kit::Kind::Plain,
                 true,
-                theme,
+                roles,
             )
+            .icon("chevron.left")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.data.extension = None;
                 cx.notify();
             })),
         )
         .into_any_element();
-    let picture = icon(view, ext, 48., false, theme);
+    let picture = icon(view, ext, 48., false, roles);
     let heading = div()
-        .mt(px(14.))
+        .mt(px(space::ROW))
+        .px(px(space::ROW))
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(space::ROW))
         .child(centered().size(px(48.)).child(picture))
         .child(
             div()
@@ -320,27 +287,24 @@ fn details(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .text_size(px(17.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(SharedString::from(ext.name.clone())),
-                )
-                .child(kit::note(&ext.detail_line(), 12., &theme.text_secondary).mt(px(2.))),
+                .gap(px(space::HAIR))
+                .child(ui::text(TextRole::Title, roles.text, &ext.name))
+                .child(kit::note(&ext.detail_line(), roles.text_second)),
         )
-        .child(enabled_switch(&ext.id, ext.enabled, profile, theme, cx))
+        .child(enabled_switch(&ext.id, ext.enabled, profile, roles, cx))
         .into_any_element();
     let mut out = vec![back, heading];
     if !ext.description.is_empty() {
         out.push(
-            kit::note(&ext.description, 13., &theme.text_secondary)
-                .mt(px(12.))
+            ui::text(TextRole::Body, roles.text_second, &ext.description)
+                .mt(px(space::ROW))
+                .px(px(space::ROW))
                 .into_any_element(),
         );
     }
     let mut permissions: Vec<AnyElement> = if ext.permissions.is_empty() {
         vec![row(
-            theme,
+            roles,
             "This extension requires no special permissions.",
             None,
             None,
@@ -348,7 +312,7 @@ fn details(
     } else {
         ext.permissions
             .iter()
-            .map(|p| row(theme, p, None, None))
+            .map(|p| row(roles, p, None, None))
             .collect()
     };
     if ext.site_access.is_some() {
@@ -358,13 +322,12 @@ fn details(
             .iter()
             .map(|(v, t, _)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
             .collect();
-        let control = kit::pop_up(
+        let control = kit::pop_up_control(
             "site-access",
+            "Site access",
             options,
             ext.site_access_choice(),
-            150.,
-            false,
-            theme,
+            roles,
             move |choice, cx| {
                 let args = json!({ "id": id, "siteAccess": model::site_access_value(choice) });
                 let p = p.clone();
@@ -372,57 +335,55 @@ fn details(
                     change(this, "nn_extensions_configure", &p, args, cx)
                 });
             },
-        );
+        )
+        .into_any_element();
         permissions.push(row(
-            theme,
+            roles,
             "Site access",
             Some("Which sites the extension can read and change."),
             Some(control),
         ));
     }
-    out.push(section_header(theme, "Permissions", None));
-    out.push(group(theme, permissions));
+    out.push(section_header(roles, "Permissions", None));
+    out.push(group(roles, permissions));
 
-    let configure =
-        |key: &'static str, on: bool, enabled: bool, cx: &mut Context<SettingsWindow>| {
-            let (id, p) = (ext.id.clone(), profile.to_owned());
-            toggle(
-                SharedString::from(format!("extension-{key}")),
-                on,
-                !enabled,
-                theme,
-            )
-            .aria_label(if key == "pinned" {
-                "Pin to toolbar"
-            } else {
-                "Allow in Private Windows"
-            })
-            .when(enabled, |t| {
-                t.on_click(cx.listener(move |this, _, _, cx| {
-                    let mut args = json!({ "id": id });
-                    args[key] = json!(!on);
-                    change(this, "nn_extensions_configure", &p, args, cx);
-                }))
-            })
-            .into_any_element()
-        };
+    let configure = |key: &'static str,
+                     title: &str,
+                     about: &str,
+                     on: bool,
+                     enabled: bool,
+                     cx: &mut Context<SettingsWindow>| {
+        let (id, p) = (ext.id.clone(), profile.to_owned());
+        switch_row(
+            roles,
+            SharedString::from(format!("extension-{key}")),
+            title,
+            Some(about),
+            on,
+            enabled,
+            cx.listener(move |this, _, _, cx| {
+                let mut args = json!({ "id": id });
+                args[key] = json!(!on);
+                change(this, "nn_extensions_configure", &p, args, cx);
+            }),
+        )
+    };
     let mut settings = vec![
-        row(
-            theme,
+        configure(
+            "pinned",
             "Pin to toolbar",
-            Some("Show its button next to the address."),
-            Some(configure("pinned", ext.pinned, true, cx)),
+            "Show its button next to the address.",
+            ext.pinned,
+            true,
+            cx,
         ),
-        row(
-            theme,
-            "Allow in Private Windows",
-            Some(ext.incognito_description()),
-            Some(configure(
-                "incognito",
-                ext.incognito,
-                ext.incognito_editable(),
-                cx,
-            )),
+        configure(
+            "incognito",
+            "Allow in private windows",
+            ext.incognito_description(),
+            ext.incognito,
+            ext.incognito_editable(),
+            cx,
         ),
     ];
     for (title, url) in [
@@ -432,15 +393,15 @@ fn details(
         if let Some(url) = url {
             let host = view.host.clone();
             settings.push(row(
-                theme,
+                roles,
                 title,
                 None,
                 Some(kit::action(
                     SharedString::from(format!("open-{title}")),
                     "Open",
-                    Kind::Default,
+                    Kind::Normal,
                     true,
-                    theme,
+                    roles,
                     move |_, _, cx| open_tab(&host, &url, cx),
                 )),
             ));
@@ -449,15 +410,15 @@ fn details(
     if !ext.from_web_store {
         let (id, p) = (ext.id.clone(), profile.to_owned());
         settings.push(row(
-            theme,
+            roles,
             "Reload",
             ext.path.as_deref(),
             Some(kit::action(
                 "extension-reload",
                 "Reload",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx.listener(move |this, _, _, cx| {
                     change(this, "nn_extensions_reload", &p, json!({ "id": id }), cx)
                 }),
@@ -465,21 +426,13 @@ fn details(
         ));
     }
     if let Some(errors) = ext.errors_text() {
-        settings.push(row(theme, "Errors", Some(&errors), None));
+        settings.push(row(roles, "Errors", Some(&errors), None));
     }
-    settings.push(
-        div()
-            .px(px(12.))
-            .py(px(11.))
-            .child(kit::note(
-                &format!("ID {}", ext.id),
-                13.,
-                &theme.text_tertiary,
-            ))
-            .into_any_element(),
-    );
-    out.push(section_header(theme, "Settings", None));
-    out.push(group(theme, settings));
+    settings.push(row_with(roles, "ID", |row| {
+        row.control(ui::text(TextRole::Support, roles.text_second, &ext.id))
+    }));
+    out.push(section_header(roles, "Settings", None));
+    out.push(group(roles, settings));
     let (id, name, p, may) = (
         ext.id.clone(),
         ext.name.clone(),
@@ -489,7 +442,7 @@ fn details(
     let message = model::remove_message(ext.from_web_store);
     out.push(
         div()
-            .mt(px(18.))
+            .mt(px(space::GROUP))
             .flex()
             .child(
                 kit::button(
@@ -497,20 +450,18 @@ fn details(
                     "Remove Extension…",
                     Kind::Destructive,
                     may,
-                    theme,
+                    roles,
                 )
-                .when(may, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        let options =
-                            ConfirmOptions::new(&format!("Remove “{name}”?"), message, "Remove")
-                                .destructive();
-                        let (id, p) = (id.clone(), p.clone());
-                        this.host.confirm_in(options, cx, move |this, cx| {
-                            this.data.extension = None;
-                            change(this, "nn_extensions_uninstall", &p, json!({ "id": id }), cx);
-                        });
-                    }))
-                }),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let options =
+                        ConfirmOptions::new(&format!("Remove “{name}”?"), message, "Remove")
+                            .destructive();
+                    let (id, p) = (id.clone(), p.clone());
+                    this.host.confirm_in(options, cx, move |this, cx| {
+                        this.data.extension = None;
+                        change(this, "nn_extensions_uninstall", &p, json!({ "id": id }), cx);
+                    });
+                })),
             )
             .into_any_element(),
     );

@@ -2,19 +2,17 @@
 //! and Delete, and the services they read from with who each is connected as, Connect… (its sheet: a token, a site,
 //! GitHub's device flow, Google's sign-in) and Disconnect. The state is crate::live's.
 
-use bay_runtime::settings_panes::live_folders as live_text;
-use bay_theme::Theme;
-use bay_widgets::text_input::TextInput;
-use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
-use std::sync::Arc;
-
 use crate::live;
 use crate::settings::SettingsWindow;
-use crate::settings::controls::{group, icon_row, section_header};
-use crate::settings::kit::{self, push_button, rich_row};
+use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::live_folders as live_text;
+use bay_settings::controls::{Title, group, icon_row, section_header};
+use bay_settings::kit::{self, rich_row};
+use bay_theme::design::{Roles, space};
+use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::ink;
+use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
+use std::sync::Arc;
 
 /// What Live Folders keeps while Settings is open: a service's Connect sheet.
 #[derive(Default)]
@@ -169,37 +167,16 @@ fn sign_in(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     }
 }
 
-fn connect_help(theme: &Theme, text: &str) -> AnyElement {
-    div()
-        .mb(px(10.))
-        .text_size(px(12.))
-        .line_height(px(17.))
-        .text_color(bay_widgets::color(&theme.text_secondary))
-        .child(SharedString::from(text.to_owned()))
-        .into_any_element()
-}
-
-fn connect_field(theme: &Theme, label: &str, field: &Entity<TextInput>) -> AnyElement {
-    div()
-        .mb(px(10.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(bay_widgets::color(&theme.text_primary))
-                .child(SharedString::from(label.to_owned())),
-        )
-        .child(crate::settings::controls::field_box(theme, field, None))
+fn connect_help(roles: &Roles, text: &str) -> AnyElement {
+    kit::note(text, roles.text_second)
+        .mt(px(space::ITEM))
         .into_any_element()
 }
 
 /// The Connect sheet over Settings, when one is open.
 pub(super) fn connect_sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = view.slot::<LivePane>().sheet.as_ref()?;
@@ -213,31 +190,28 @@ pub(super) fn connect_sheet(
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
     let specs = live_text::field_specs(&source, live::read(|s| s.config.clone()));
-    let icon = crate::settings::site_icon_size(&view.host, &info.site, 22., theme, cx);
+    let icon = crate::settings::site_icon_size(&view.host, &info.site, 22., roles, cx);
     let mut body = vec![
         div()
-            .mb(px(12.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(space::ITEM))
             .child(icon)
             .child(kit::sheet_title(format!("Connect {}", info.name)))
             .into_any_element(),
     ];
     let flow = live::sign_in().filter(|f| f.source == source);
-    let actions = |children: Vec<AnyElement>| {
-        div()
-            .mt(px(6.))
-            .flex()
-            .justify_end()
-            .gap(px(8.))
-            .children(children)
-            .into_any_element()
-    };
+    let actions = |children| kit::buttons(Vec::new(), children);
     let cancel = || {
-        crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
-            .on_click(cx.listener(|this, _, _, cx| close_sheet(this, cx)))
-            .into_any_element()
+        let close = cx.listener(|this, _, _, cx| close_sheet(this, cx));
+        kit::sheet_action(
+            "live-sheet-cancel",
+            "Cancel",
+            kit::Kind::Normal,
+            true,
+            roles,
+            close,
+        )
     };
     match (
         source.as_str(),
@@ -247,39 +221,44 @@ pub(super) fn connect_sheet(
             let uri = flow.and_then(|f| f.verification_uri).unwrap_or_default();
             let host = view.host.clone();
             body.push(connect_help(
-                theme,
+                roles,
                 "Enter this code on GitHub (it's on your clipboard), then approve Bay. This sheet closes when you're signed in.",
             ));
             body.push(
                 div()
-                    .my(px(8.))
+                    .mt(px(space::BLOCK))
                     .flex()
                     .justify_center()
                     .text_size(px(26.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .font_family(bay_widgets::tokens::mono_font())
-                    .text_color(gpui::rgb(if theme.dark { 0xffffff } else { 0x000000 }))
+                    .text_color(ink(roles.text))
                     .child(SharedString::from(code))
                     .into_any_element(),
             );
             body.push(actions(vec![
-                crate::settings::controls::push_button("live-sheet-cancel", "Cancel", false, theme)
-                    .on_click(cx.listener(|view, _, _, cx| {
+                kit::sheet_action(
+                    "live-sheet-cancel",
+                    "Cancel",
+                    kit::Kind::Normal,
+                    true,
+                    roles,
+                    cx.listener(|view, _, _, cx| {
                         live::accounts::cancel_flow(&live::host(cx), "github", cx);
                         if let Some(sheet) = view.slot::<LivePane>().sheet.as_mut() {
                             sheet.busy = false;
                             sheet.error = None;
                         }
                         cx.notify();
-                    }))
-                    .into_any_element(),
-                push_button(
+                    }),
+                ),
+                kit::sheet_action(
                     "live-open-github",
                     "Open GitHub",
+                    kit::Kind::Main,
                     true,
-                    false,
-                    theme,
-                    move |_, cx| {
+                    roles,
+                    move |_, _, cx| {
                         let window = host.store(cx).resolve_window_id(None);
                         if let Some(window) = window {
                             live::open_url(&live::host(cx), &window, &uri, cx);
@@ -289,11 +268,11 @@ pub(super) fn connect_sheet(
             ]));
         }
         _ => {
-            body.push(connect_help(theme, live_text::connect_help(&source)));
+            body.push(connect_help(roles, live_text::connect_help(&source)));
             // GitHub's token is the first field; its device flow's client ID comes after a divider.
             let token_fields = if source == "github" { 1 } else { fields.len() };
             for (i, field) in fields.iter().enumerate().take(token_fields) {
-                body.push(connect_field(theme, specs[i].0, field));
+                body.push(kit::labelled_field(roles, specs[i].0, field));
             }
             let (primary, ready) = if source == "gdrive" {
                 (
@@ -314,13 +293,13 @@ pub(super) fn connect_sheet(
             let google = source == "gdrive";
             body.push(actions(vec![
                 cancel(),
-                push_button(
+                kit::sheet_action(
                     "live-sheet-connect",
                     primary,
-                    true,
-                    !ready || busy,
-                    theme,
-                    move |_, cx| {
+                    kit::Kind::Main,
+                    ready && !busy,
+                    roles,
+                    move |_, _, cx| {
                         let _ = this.update(cx, |view, cx| {
                             if google {
                                 sign_in(view, cx)
@@ -334,24 +313,24 @@ pub(super) fn connect_sheet(
             if source == "github" {
                 body.push(
                     div()
-                        .my(px(14.))
+                        .mt(px(space::GROUP))
                         .h(px(1.))
-                        .bg(bay_widgets::color(&theme.divider))
+                        .bg(ink(roles.separator))
                         .into_any_element(),
                 );
                 body.push(connect_help(
-                    theme,
+                    roles,
                     "Or sign in with your own GitHub OAuth app (Settings › Developer settings › OAuth Apps, with Device Flow enabled).",
                 ));
-                body.push(connect_field(theme, specs[1].0, &fields[1]));
+                body.push(kit::labelled_field(roles, specs[1].0, &fields[1]));
                 let this = cx.entity().downgrade();
-                body.push(actions(vec![push_button(
+                body.push(actions(vec![kit::sheet_action(
                     "live-sheet-device",
                     "Sign In with GitHub…",
-                    false,
-                    !filled[1] || busy,
-                    theme,
-                    move |_, cx| {
+                    kit::Kind::Normal,
+                    filled[1] && !busy,
+                    roles,
+                    move |_, _, cx| {
                         let _ = this.update(cx, sign_in);
                     },
                 )]));
@@ -360,18 +339,15 @@ pub(super) fn connect_sheet(
     }
     if let Some(error) = error {
         body.push(
-            div()
-                .mt(px(10.))
-                .text_size(px(12.))
-                .text_color(bay_widgets::color("#E5534B"))
-                .child(SharedString::from(error))
+            kit::note(&error, roles.problem)
+                .mt(px(space::ITEM))
                 .into_any_element(),
         );
     }
     Some(kit::sheet(
         "live-connect-sheet",
         460.,
-        theme,
+        roles,
         body,
         close_sheet,
         cx,
@@ -381,7 +357,7 @@ pub(super) fn connect_sheet(
 fn source_row(
     view: &SettingsWindow,
     id: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let info = bay_live::sources::source_info(id);
@@ -392,35 +368,35 @@ fn source_row(
     );
     let source = id.to_owned();
     let control = if account.is_some() {
-        push_button(
+        kit::action(
             SharedString::from(format!("live-disconnect-{id}")),
             "Disconnect",
-            false,
-            false,
-            theme,
-            move |_, cx| live::accounts::disconnect(&source, cx),
+            kit::Kind::Normal,
+            true,
+            roles,
+            move |_, _, cx| live::accounts::disconnect(&source, cx),
         )
     } else {
         let this = cx.entity().downgrade();
-        push_button(
+        kit::action(
             SharedString::from(format!("live-connect-{id}")),
             "Connect…",
-            false,
-            false,
-            theme,
-            move |window, cx| {
+            kit::Kind::Normal,
+            true,
+            roles,
+            move |_, window, cx| {
                 let _ = this.update(cx, |view, cx| open_sheet(view, &source, window, cx));
             },
         )
     };
-    let icon = crate::settings::site_icon_size(&view.host, &info.site, 18., theme, cx);
-    icon_row(theme, icon, &info.name, Some(&text), Some(control))
+    let icon = crate::settings::site_icon_size(&view.host, &info.site, 18., roles, cx);
+    icon_row(roles, icon, info.name.as_ref(), Some(&text), Some(control))
 }
 
 /// Settings › Live Folders (LiveFoldersPane).
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let folders = live::read(|s| {
@@ -436,8 +412,8 @@ pub(super) fn pane(
             .collect::<Vec<_>>()
     });
     let mut out = vec![section_header(
-        theme,
-        "Live folders",
+        roles,
+        Title::named(Setting::LiveFolders, "Adding one"),
         Some(
             "Right-click empty space in the sidebar and choose New Live Folder to add one. Live folders refresh every few minutes; items open as tabs that stay in the folder.",
         ),
@@ -460,27 +436,29 @@ pub(super) fn pane(
                 let text = format!("{space} · {} · {status}", sources.join(", "));
                 let (refresh_id, delete_id) = (f.id.clone(), f.id.clone());
                 rich_row(
-                    theme,
+                    roles,
                     SharedString::from(f.name.clone()),
-                    Some(kit::description(theme, text, None)),
+                    Some(kit::description(roles, text, None)),
                     vec![
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .gap(px(space::SMALL))
                             .children([
-                                push_button(
+                                kit::action(
                                     SharedString::from(format!("live-refresh-{}", f.id)),
                                     "Refresh",
-                                    false,
-                                    false,
-                                    theme,
-                                    move |_, cx| live::refresh_folder(&refresh_id, cx),
+                                    kit::Kind::Normal,
+                                    true,
+                                    roles,
+                                    move |_, _, cx| live::refresh_folder(&refresh_id, cx),
                                 ),
-                                kit::destructive_button(
+                                kit::action(
                                     SharedString::from(format!("live-delete-{}", f.id)),
                                     "Delete",
-                                    theme,
-                                    move |_, cx| {
+                                    kit::Kind::Destructive,
+                                    true,
+                                    roles,
+                                    move |_, _, cx| {
                                         live::delete_folder(&live::host(cx), &delete_id, cx)
                                     },
                                 ),
@@ -490,23 +468,23 @@ pub(super) fn pane(
                 )
             })
             .collect();
-        out.push(group(theme, rows));
+        out.push(group(roles, rows));
     }
-    out.push(section_header(theme, "Pull Requests", None));
-    let prs = ["github", "gitlab", "bitbucket"].map(|id| source_row(view, id, theme, cx));
-    out.push(group(theme, prs.into()));
-    out.push(section_header(theme, "Documents", None));
-    let docs = ["notion", "confluence", "gdrive"].map(|id| source_row(view, id, theme, cx));
-    out.push(group(theme, docs.into()));
+    out.push(section_header(roles, "Pull requests", None));
+    let prs = ["github", "gitlab", "bitbucket"].map(|id| source_row(view, id, roles, cx));
+    out.push(group(roles, prs.into()));
+    out.push(section_header(roles, "Documents", None));
+    let docs = ["notion", "confluence", "gdrive"].map(|id| source_row(view, id, roles, cx));
+    out.push(group(roles, docs.into()));
     if live::uses_mock() {
         out.push(
-            div()
-                .id("live-mock-note")
-                .mt(px(10.))
-                .text_size(px(11.))
-                .text_color(gpui::rgb(0xD29922))
-                .child("Development build: services are served by BAY_LIVE_MOCK.")
-                .into_any_element(),
+            kit::note(
+                "Development build: services are served by BAY_LIVE_MOCK.",
+                roles.text_second,
+            )
+            .mt(px(space::ITEM))
+            .px(px(space::ROW))
+            .into_any_element(),
         );
     }
     out

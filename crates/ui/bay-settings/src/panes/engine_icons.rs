@@ -1,18 +1,16 @@
 //! Search settings can show an engine's icon before its site has been visited. The cache stays in memory; requests
 //! carry no cookies and native decoding makes a small PNG before GPUI sees it.
 
+use crate::Host;
+use crate::SettingsWindow;
+use base64::Engine as _;
+use bay_platform::{net, services};
+use bay_theme::design::Roles;
+use gpui::{AnyElement, Context, Image, ImageFormat, prelude::*, px};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-
-use base64::Engine as _;
-use bay_platform::{net, services};
-use bay_theme::Theme;
-use gpui::{AnyElement, Context, Image, ImageFormat, IntoElement, Styled, px};
-use serde_json::{Value, json};
-
-use crate::Host;
-use crate::SettingsWindow;
 
 type Icons = HashMap<String, Option<Arc<Image>>>;
 thread_local! { static ICONS: RefCell<Icons> = RefCell::default(); }
@@ -20,7 +18,7 @@ thread_local! { static ICONS: RefCell<Icons> = RefCell::default(); }
 pub(super) fn render(
     host: &Host,
     url: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     if let Some(image) = ICONS.with_borrow(|icons| icons.get(url).cloned().flatten()) {
@@ -42,7 +40,7 @@ pub(super) fn render(
             fetch(url, cx);
         }
     }
-    super::site_icon(host, url, theme, cx)
+    super::site_icon(host, url, roles, cx)
 }
 
 fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {

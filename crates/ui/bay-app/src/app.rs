@@ -3130,7 +3130,8 @@ impl Shell {
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
                     "settings" => {
-                        if command.get("setting").is_some() || command.get("sheet").is_some() {
+                        let asked = ["setting", "sheet", "search", "reduceMotion", "recordMotion"];
+                        if asked.iter().any(|key| command.get(key).is_some()) {
                             let (entity, request) = (cx.entity(), command.clone());
                             cx.defer(move |cx| {
                                 let host = crate::settings_host::host(&entity, cx);

@@ -456,7 +456,17 @@ impl Gallery {
                     )
                     .into_any_element(),
                 Row::new("Search engine", r)
-                    .control(Select::new("row-select", "Search engine", "DuckDuckGo", r))
+                    .control(
+                        Select::new("row-select", "Search engine", "Kagi", r)
+                            .choices(["Google", "DuckDuckGo", "Kagi"].map(SharedString::from))
+                            .size(ButtonSize::Small),
+                    )
+                    .into_any_element(),
+                Row::new("Site rules", r)
+                    .detail("Found by a search")
+                    .opens()
+                    .found(1.)
+                    .on_click("row-found", |_, _, _| {})
                     .into_any_element(),
                 Row::new("Passwords", r)
                     .icon(Icon::new("key").size(14.).color(ink(r.icon)))
@@ -493,9 +503,8 @@ impl Gallery {
                     .into_any_element()
             }),
         );
-        let heading = |title: &'static str, detail: Option<SharedString>, action| {
-            section_header(r, title, detail, action)
-        };
+        let heading =
+            |title: &'static str, detail, action| section_header(r, title, detail, action);
         let change = Button::new("section-action", "Change", r)
             .size(ButtonSize::Small)
             .into_any_element();
@@ -503,7 +512,7 @@ impl Gallery {
             div()
                 .child(heading(
                     "Tabs",
-                    Some("How tabs look and behave".into()),
+                    Some("How tabs look and behave".into_any_element()),
                     Some(change),
                 ))
                 .child(settings)

@@ -1,35 +1,30 @@
 //! Settings › General (components/settings/panes/General.tsx).
 
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+use super::kit;
+use crate::SettingsWindow;
+use crate::controls::{
+    Title, centered, group, pop_up_row, row, section_header, set_setting, setting_on,
+    setting_pop_up, setting_toggle, switch_row, text_in,
 };
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::ink;
+use bay_widgets::{Icon, color};
+use gpui::{AnyElement, Context, div, prelude::*, px};
 use serde_json::Value;
 
-use crate::SettingsWindow;
-use crate::controls::centered;
-use crate::controls::push_button as button;
-use crate::controls::text_in;
-use crate::controls::{
-    group, pop_up_row, row, section_header, set_setting, setting_pop_up, setting_toggle, switch_row,
-};
-
-fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
-    let form = form_colors(theme.dark);
+fn default_browser_banner(roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let is_default = bay_platform::desktop::is_default_browser();
     div()
-        .mt(px(20.))
-        .p(px(14.))
-        .rounded(px(12.))
+        .mt(px(space::GROUP))
+        .p(px(space::ROW))
+        .rounded(px(corner::CARD))
         .flex()
         .items_center()
-        .gap(px(12.))
-        .bg(color(form.group))
+        .gap(px(space::ROW))
+        .bg(ink(roles.group))
         .border(px(1.))
-        .border_color(color(form.group_border))
+        .border_color(ink(roles.group_edge))
         .child(
             centered().flex_none().size(px(28.)).child(
                 Icon::new(if is_default {
@@ -41,12 +36,12 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
                 .color(if is_default {
                     color("#34C759")
                 } else {
-                    color(&theme.icon)
+                    ink(roles.icon)
                 }),
             ),
         )
         .child(
-            text_in(13., &theme.text_primary)
+            text_in(TextRole::Body, roles.text)
                 .flex_1()
                 .child(if is_default {
                     "Bay is your default browser"
@@ -56,21 +51,26 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
         )
         .when(!is_default, |d| {
             d.child(
-                button("default-browser", "Set Bay as Default", true, theme).on_click(cx.listener(
-                    |_, _, _, cx| {
-                        let this = cx.entity().downgrade();
-                        let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-                        bay_platform::desktop::set_default_browser(move |done| {
-                            let _ = tx.send(done);
-                        });
-                        // Asked of the person by macOS: the banner says what came of it.
-                        cx.spawn(async move |_, cx| {
-                            let _ = rx.await;
-                            let _ = this.update(cx, |_, cx| cx.notify());
-                        })
-                        .detach();
-                    },
-                )),
+                kit::button(
+                    "default-browser",
+                    "Set Bay as Default",
+                    kit::Kind::Main,
+                    true,
+                    roles,
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    let this = cx.entity().downgrade();
+                    let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+                    bay_platform::desktop::set_default_browser(move |done| {
+                        let _ = tx.send(done);
+                    });
+                    // Asked of the person by macOS: the banner says what came of it.
+                    cx.spawn(async move |_, cx| {
+                        let _ = rx.await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                })),
             )
         })
         .into_any_element()
@@ -78,7 +78,7 @@ fn default_browser_banner(theme: &Theme, cx: &mut Context<SettingsWindow>) -> An
 
 pub(super) fn general(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     use bay_platform::desktop::LoginItem;
@@ -88,9 +88,9 @@ pub(super) fn general(
     let login = login_item();
     let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
     let login_row = switch_row(
-        theme,
+        roles,
         "setting-launchAtLogin",
-        "Open Bay at login",
+        Setting::LaunchAtLogin,
         (login == LoginItem::NeedsApproval)
             .then_some("Allow it in System Settings › General › Login Items."),
         on,
@@ -101,17 +101,17 @@ pub(super) fn general(
         }),
     );
     let mut out = vec![
-        default_browser_banner(theme, cx),
-        section_header(theme, "General", None),
+        default_browser_banner(roles, cx),
+        section_header(roles, "Opening and closing", None),
         group(
-            theme,
+            roles,
             vec![
                 login_row,
                 setting_toggle(
                     host,
-                    theme,
+                    roles,
                     "warnBeforeQuitting",
-                    "Warn before quitting",
+                    Setting::WarnBeforeQuitting,
                     Some(bay_widgets::tokens::hint(
                         "Asks before Bay quits with ⌘Q.",
                         "Asks before Bay quits.",
@@ -120,9 +120,9 @@ pub(super) fn general(
                 ),
                 setting_toggle(
                     host,
-                    theme,
+                    roles,
                     "warnBeforeClosingWindow",
-                    "Warn before closing a window with multiple tabs",
+                    Setting::WarnBeforeClosingWindow,
                     Some(bay_widgets::tokens::hint(
                         "Asks before ⇧⌘W or the close button closes its tabs.",
                         "Asks before Ctrl+Shift+W or the close button closes its tabs.",
@@ -131,14 +131,14 @@ pub(super) fn general(
                 ),
             ],
         ),
-        section_header(theme, "Performance", None),
+        section_header(roles, "Performance", None),
         group(
-            theme,
+            roles,
             vec![if let Some(enabled) = host.managed_battery_saver(cx) {
                 switch_row(
-                    theme,
+                    roles,
                     "setting-batterySaver",
-                    "Battery saver",
+                    Title::named(Setting::BatterySaver, "Battery saver"),
                     Some("Managed by your organization."),
                     enabled,
                     false,
@@ -147,9 +147,9 @@ pub(super) fn general(
             } else {
                 setting_toggle(
                     host,
-                    theme,
+                    roles,
                     "batterySaver",
-                    "Battery saver below 20%",
+                    Setting::BatterySaver,
                     Some(
                         "When unplugged and below 20%, Chromium limits pages to 30 fps and Bay pauses background previews.",
                     ),
@@ -157,14 +157,14 @@ pub(super) fn general(
                 )
             }],
         ),
-        section_header(theme, "When opening Bay:", None),
+        section_header(roles, "When Bay opens", None),
         group(
-            theme,
+            roles,
             vec![setting_pop_up(
                 host,
-                theme,
+                roles,
                 "launchTab",
-                "Start on",
+                Setting::LaunchTab,
                 Some("Your tabs stay in the sidebar either way."),
                 &[
                     ("newTab", "A new tab"),
@@ -173,15 +173,15 @@ pub(super) fn general(
                 cx,
             )],
         ),
-        section_header(theme, "When quitting Bay:", None),
+        section_header(roles, "When Bay quits", None),
         group(
-            theme,
+            roles,
             vec![{
-                let keep = crate::controls::setting_on(host, "restoreSession", cx);
+                let keep = setting_on(host, "restoreSession", cx);
                 let host = host.clone();
                 pop_up_row(
-                    theme,
-                    "Windows and tabs",
+                    roles,
+                    Setting::RestoreSession,
                     Some(
                         "What you see the next time you open it. Closed windows stay in History › Recently Closed.",
                     ),
@@ -190,40 +190,39 @@ pub(super) fn general(
                         ("close", "Start fresh"),
                     ],
                     if keep { "keep" } else { "close" },
-                    190.,
                     move |v, cx| set_setting(&host, "restoreSession", Value::Bool(v == "keep"), cx),
                 )
             }],
         ),
         section_header(
-            theme,
+            roles,
             "Library",
             Some("Media, downloads, Easels, spaces, Boosts and archived tabs."),
         ),
         group(
-            theme,
+            roles,
             vec![setting_pop_up(
                 host,
-                theme,
+                roles,
                 "libraryIn",
-                "Open Library in",
+                Setting::LibraryIn,
                 Some("With tabs on top or the sidebar hidden, it opens as a page."),
                 &[("sidebar", "The Sidebar"), ("page", "A Page")],
                 cx,
             )],
         ),
         section_header(
-            theme,
+            roles,
             "Command bar",
             Some("What happens when what you type could be a website or a search."),
         ),
         group(
-            theme,
+            roles,
             vec![setting_pop_up(
                 host,
-                theme,
+                roles,
                 "commandBarPreference",
-                "When input looks like a website",
+                Setting::CommandBarPreference,
                 None,
                 &[
                     ("website", "Use Website First"),
@@ -236,46 +235,34 @@ pub(super) fn general(
     if view.host.updates(cx).available {
         out.extend([
         crate::note::header(
-            theme,
+            roles,
             "Downloads",
             "Apple's on-device model writes the new names. Nothing leaves this Mac.",
             "Bay cleans the names on this Mac. Nothing leaves it.",
             cx,
         ),
         group(
-            theme,
-            vec![setting_toggle(
-                host,
-                theme,
-                "tidyDownloads",
-                "Tidy Downloads",
-                Some(
+            roles,
+            vec![setting_toggle(host, roles, "tidyDownloads", Setting::TidyDownloads, Some(
                     "Rename files the web hands over with machine names, like IMG_20261024_8812.pdf, as they finish downloading, so you can find them later. You can undo each rename; files you named yourself are left alone.",
-                ),
-                cx,
-            )],
+                ), cx)],
         ),
         ]);
     }
-    out.extend(super::general_rows::updates(&view.host, theme, cx));
-    out.extend(super::general_rows::spelling(view, theme, cx));
-    out.push(section_header(theme, "Import and export", None));
-    out.push(super::preferences::section(view, theme, cx));
+    out.extend(super::general_rows::updates(&view.host, roles, cx));
+    out.extend(super::general_rows::spelling(view, roles, cx));
+    out.push(section_header(roles, "Import and export", None));
+    out.push(super::preferences::section(view, roles, cx));
     out.push(group(
-        theme,
-        vec![row(
-            theme,
-            "Import from another browser",
-            Some("Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more."),
-            Some(
-                button("general-import", "Import…", false, theme)
+        roles,
+        vec![row(roles, Setting::ImportBrowser, Some("Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more."), Some(
+                kit::button("general-import", "Import…", kit::Kind::Normal, true, roles)
                     .on_click({
                         let host = view.host.clone();
                         move |_, _, cx| host.import(cx)
                     })
                     .into_any_element(),
-            ),
-        )],
+            ))],
     ));
     out
 }

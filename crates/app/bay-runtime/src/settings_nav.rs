@@ -1,5 +1,9 @@
 //! The settings window's panes and its way between them (components/settings/SettingsWindow.tsx, windows.ts
-//! useSettingsNav): the sidebar's sections, the search over them, and Back and Forward.
+//! useSettingsNav): the sidebar's sections, the search over them and their settings, and Back and Forward.
+
+mod entries;
+
+pub use entries::{Need, Only, Setting};
 
 /// A pane in the sidebar: its id, title, symbol, colour and the words a search finds it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,22 +168,6 @@ pub fn item_of(pane: &str) -> PaneItem {
         .unwrap_or(SECTIONS[0][0])
 }
 
-/// The panes a search names (by title or words), in the sidebar's order; every section without one.
-pub fn search(query: &str) -> Vec<Vec<PaneItem>> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return SECTIONS.iter().map(|s| s.to_vec()).collect();
-    }
-    vec![
-        SECTIONS
-            .iter()
-            .flat_map(|s| s.iter())
-            .filter(|i| i.title.to_lowercase().contains(&q) || i.words.contains(q.as_str()))
-            .copied()
-            .collect(),
-    ]
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Place {
     pane: String,
@@ -255,34 +243,16 @@ impl Nav {
     }
 }
 
-/// A setting the sidebar's search can find (definitions.ts SETTINGS): its id, pane, title and the words it's found
-/// by (settings_index.json).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingEntry {
-    pub id: String,
-    pub pane: String,
-    pub title: String,
-    #[serde(default)]
-    pub words: String,
-    #[serde(default)]
-    pub top_tabs_title: Option<String>,
-    /// Shown only while the tabs are in the sidebar.
-    #[serde(default)]
-    pub sidebar_tabs_only: bool,
-}
-
-/// Every setting the search knows.
-pub fn settings() -> &'static [SettingEntry] {
-    static SETTINGS: std::sync::OnceLock<Vec<SettingEntry>> = std::sync::OnceLock::new();
-    SETTINGS.get_or_init(|| {
-        serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
-            .unwrap_or_default()
-    })
+/// What a search leads to: one setting, or a whole pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    Setting(Setting),
+    Pane(PaneItem),
 }
 
 /// A handful at most: typing much of the alphabet shouldn't list half the settings.
-const MAX_RESULTS: usize = 6;
+const MAX_SETTINGS: usize = 6;
+const MAX_FOUND: usize = 9;
 
 fn words_of(text: &str) -> Vec<String> {
     text.to_lowercase()
@@ -292,51 +262,83 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The settings whose words start with each of the query's (findSettings): titles that start with it first, then
-/// titles that have it, then the rest. Only those `offered`: a setting its pane leaves out can't be gone to.
-pub fn find_settings(
-    query: &str,
-    offered: impl Fn(&SettingEntry) -> bool,
-) -> Vec<&'static SettingEntry> {
-    if query.trim().chars().count() < 2 {
-        return Vec::new();
+/// How well something named `title`, also found by `words`, answers `terms`, best first; none when it doesn't have each
+/// of them at the start of a word.
+fn rank(terms: &[String], title: &str, words: &str) -> Option<Rank> {
+    let has = |words: &[String]| {
+        terms
+            .iter()
+            .all(|term| words.iter().any(|word| word.starts_with(term.as_str())))
+    };
+    let mut all = words_of(title);
+    if all == terms {
+        return Some(Rank::Is);
     }
+    if has(&all) {
+        let first = all.first().is_some_and(|word| word.starts_with(&terms[0]));
+        return Some(if first { Rank::Starts } else { Rank::Named });
+    }
+    all.extend(words_of(words));
+    has(&all).then_some(Rank::About)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// It's its title.
+    Is,
+    /// Its title starts with it.
+    Starts,
+    /// Its title has it.
+    Named,
+    /// It's about it.
+    About,
+}
+
+impl Rank {
+    /// Which of the three runs of results it's in: exactly that, named so, about it.
+    const fn run(self) -> u8 {
+        match self {
+            Self::Is => 0,
+            Self::Starts | Self::Named => 1,
+            Self::About => 2,
+        }
+    }
+}
+
+/// What `query` finds, best first: what's called exactly that, then what it's in the name of, then what's about it, each
+/// time settings before panes. Only what `offered` lets through, as a pane or setting that isn't there can't be gone to. One letter finds
+/// panes alone.
+pub fn find(query: &str, offered: impl Fn(Found) -> bool) -> Vec<Found> {
     let terms = words_of(query);
     if terms.is_empty() {
         return Vec::new();
     }
-    let has = |words: &[String]| {
-        terms
+    let mut settings: Vec<(Rank, Setting)> = if query.trim().chars().count() < 2 {
+        Vec::new()
+    } else {
+        Setting::ALL
             .iter()
-            .all(|t| words.iter().any(|w| w.starts_with(t.as_str())))
+            .filter(|setting| offered(Found::Setting(**setting)))
+            .filter_map(|&setting| Some((rank(&terms, setting.title(), setting.words())?, setting)))
+            .collect()
     };
-    let mut scored: Vec<(u8, &'static SettingEntry)> = settings()
-        .iter()
-        .filter(|entry| offered(entry))
-        .filter_map(|entry| {
-            let title = words_of(&entry.title);
-            let mut all = title.clone();
-            all.extend(words_of(&entry.words));
-            if !has(&all) {
-                return None;
-            }
-            let score = if title
-                .first()
-                .is_some_and(|w| w.starts_with(terms[0].as_str()))
-            {
-                0
-            } else if has(&title) {
-                1
-            } else {
-                2
-            };
-            Some((score, entry))
-        })
-        .collect();
-    scored.sort_by_key(|(score, _)| *score);
-    scored
+    settings.sort_by_key(|(rank, _)| *rank);
+    settings.truncate(MAX_SETTINGS);
+    let mut found: Vec<((u8, bool, Rank), Found)> = settings
         .into_iter()
-        .take(MAX_RESULTS)
-        .map(|(_, e)| e)
-        .collect()
+        .map(|(rank, setting)| ((rank.run(), false, rank), Found::Setting(setting)))
+        .collect();
+    found.extend(
+        SECTIONS
+            .iter()
+            .flat_map(|section| section.iter())
+            .filter(|pane| offered(Found::Pane(**pane)))
+            .filter_map(|&pane| {
+                let rank = rank(&terms, pane.title, pane.words)?;
+                Some(((rank.run(), true, rank), Found::Pane(pane)))
+            }),
+    );
+    found.sort_by_key(|(order, _)| *order);
+    found.truncate(MAX_FOUND);
+    found.into_iter().map(|(_, found)| found).collect()
 }

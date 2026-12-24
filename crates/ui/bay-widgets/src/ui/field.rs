@@ -15,7 +15,10 @@ pub fn style_field(field: &Entity<TextInput>, roles: &Roles, cx: &mut App) {
     let r = *roles;
     field.update(cx, |field, cx| {
         field.style(ink(r.text_faint).into(), TextRole::Body.size(), cx);
-        field.set_metrics(TextRole::Body.line(), 0., cx);
+        // A field of several lines sets its own height and padding.
+        if !field.is_multiline() {
+            field.set_metrics(TextRole::Body.line(), 0., cx);
+        }
         let selection = bay_theme::Rgba { a: 0.3, ..r.accent };
         field.set_ink(ink(r.text).into(), ink(selection).into(), cx);
     });

@@ -6,18 +6,19 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use super::{Click, DISABLED, Ring, ink, key_hint, pressable, text};
+use super::{Click, DISABLED, Ring, ink, key_hint, pressable, text, typed};
 use crate::Icon;
 
-/// A heading over a group, with what the group is for under it and an action at its end.
+/// A heading over a group, with what the group is for under it and an action at its end. It starts where the group's
+/// rows do.
 pub fn section_header(
     roles: &Roles,
     title: impl Into<SharedString>,
-    detail: Option<SharedString>,
+    detail: Option<AnyElement>,
     action: Option<AnyElement>,
 ) -> Div {
     div()
-        .px(px(space::HAIR))
+        .px(px(space::ROW))
         .pb(px(space::SMALL))
         .flex()
         .items_end()
@@ -30,7 +31,11 @@ pub fn section_header(
                 .flex_col()
                 .gap(px(space::HAIR))
                 .child(text(TextRole::Section, roles.text, title))
-                .children(detail.map(|detail| text(TextRole::Support, roles.text_second, detail))),
+                .children(detail.map(|detail| {
+                    typed(div(), TextRole::Support)
+                        .text_color(ink(roles.text_second))
+                        .child(detail)
+                })),
         )
         .children(action)
 }
@@ -44,6 +49,8 @@ pub fn group(roles: &Roles, rows: impl IntoIterator<Item = AnyElement>) -> Div {
         .border(px(1.))
         .border_color(ink(r.group_edge))
         .overflow_hidden()
+        // What's cut to its corners could otherwise be squeezed shorter than its rows.
+        .flex_shrink_0()
         .children(rows.into_iter().enumerate().flat_map(move |(index, row)| {
             let line = (index > 0).then(|| {
                 div()
@@ -56,14 +63,35 @@ pub fn group(roles: &Roles, rows: impl IntoIterator<Item = AnyElement>) -> Div {
         }))
 }
 
+/// The tint over what a search led to, `strength` from 0 to 1. It stands in from the edge of what it's in, so it keeps
+/// inside a group's corners.
+pub fn found_tint(roles: &Roles, inset: f32, strength: f32) -> Div {
+    let accent = bay_theme::Rgba {
+        a: FOUND * strength,
+        ..roles.accent
+    };
+    div()
+        .absolute()
+        .inset(px(inset))
+        .rounded(px(corner::nested(corner::CARD, inset)))
+        .bg(ink(accent))
+}
+
+/// How strong the tint over a found row is.
+const FOUND: f32 = 0.18;
+
 /// A row in a group: an icon, a title over what it says, and a control at its end. One that opens something takes a
 /// click and can be the chosen one of a list.
 #[derive(IntoElement)]
 pub struct Row {
     title: SharedString,
-    detail: Option<SharedString>,
+    content: Option<AnyElement>,
+    detail: Option<AnyElement>,
     icon: Option<AnyElement>,
     control: Option<AnyElement>,
+    found: f32,
+    status: Option<SharedString>,
+    opens: bool,
     selected: bool,
     disabled: bool,
     roles: Roles,
@@ -76,9 +104,13 @@ impl Row {
     pub fn new(title: impl Into<SharedString>, roles: &Roles) -> Self {
         Self {
             title: title.into(),
+            content: None,
             detail: None,
             icon: None,
             control: None,
+            found: 0.,
+            status: None,
+            opens: false,
             selected: false,
             disabled: false,
             roles: *roles,
@@ -86,8 +118,15 @@ impl Row {
         }
     }
 
-    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = Some(detail.into());
+    /// What's drawn for the title when it's more than words.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// Words under the title, or an element of them.
+    pub fn detail(mut self, detail: impl IntoElement) -> Self {
+        self.detail = Some(detail.into_any_element());
         self
     }
 
@@ -98,6 +137,24 @@ impl Row {
 
     pub fn control(mut self, control: impl IntoElement) -> Self {
         self.control = Some(control.into_any_element());
+        self
+    }
+
+    /// How strongly it's marked as what a search led to, from 0 to 1.
+    pub fn found(mut self, strength: f32) -> Self {
+        self.found = strength;
+        self
+    }
+
+    /// How things stand, for a screen reader, in a row with no control to say it.
+    pub fn status(mut self, status: impl Into<SharedString>) -> Self {
+        self.status = Some(status.into());
+        self
+    }
+
+    /// It leads somewhere: a chevron at its end.
+    pub fn opens(mut self) -> Self {
+        self.opens = true;
         self
     }
 
@@ -126,40 +183,70 @@ impl Row {
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
+        let title = match self.content {
+            Some(content) => typed(div(), TextRole::Body)
+                .text_color(ink(r.text))
+                .child(content),
+            None => text(TextRole::Body, r.text, self.title.clone()),
+        };
         let words = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(space::HAIR))
-            .child(text(TextRole::Body, r.text, self.title.clone()).truncate())
-            .children(
-                self.detail
-                    .map(|detail| text(TextRole::Support, r.text_second, detail)),
-            );
-        let lead = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(space::ITEM))
-            .when(self.disabled, |d| d.opacity(DISABLED))
-            .children(self.icon)
-            .child(words);
+            .child(title)
+            .children(self.detail.map(|detail| {
+                typed(div(), TextRole::Support)
+                    .text_color(ink(r.text_second))
+                    .child(detail)
+            }));
+        let found = (self.found > 0.).then(|| found_tint(&r, space::TIGHT, self.found));
+        // The words have the room above and below, so a taller control doesn't make its row taller than the others.
+        let lead = move |inset: f32| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(px(space::SMALL - inset))
+                .flex()
+                .items_center()
+                .gap(px(space::ITEM))
+                .when(self.disabled, |d| d.opacity(DISABLED))
+                .children(self.icon)
+                .child(words)
+        };
         let line = |inset: f32| {
             div()
+                .relative()
                 .min_h(px(Self::HEIGHT - 2. * inset))
                 .px(px(space::ROW - inset))
-                .py(px(space::SMALL - inset))
                 .flex()
                 .items_center()
                 .gap(px(space::ROW))
         };
+        let chevron = self.opens.then(|| {
+            div().flex_none().child(
+                Icon::new("chevron.right")
+                    .size(TextRole::Badge.size())
+                    .weight(600)
+                    .color(ink(r.text_faint)),
+            )
+        });
         let Some((id, click)) = self.click else {
-            return line(0.)
-                .child(lead)
+            let row = line(0.)
+                .children(found)
+                .child(lead(0.))
                 .children(self.control)
-                .into_any_element();
+                .children(chevron);
+            return match self.status {
+                Some(status) => row
+                    .id(self.title.clone())
+                    .role(gpui::Role::Group)
+                    .aria_label(self.title)
+                    .aria_description(status)
+                    .into_any_element(),
+                None => row.into_any_element(),
+            };
         };
         // The fill stands in from the group's edge, so the first and last rows keep inside its corners.
         let radius = corner::nested(corner::CARD, space::TIGHT);
@@ -181,18 +268,23 @@ impl RenderOnce for Row {
             &r,
             Some(click),
         )
-        .child(lead)
+        .children(found.map(|tint| tint.inset_0()))
+        .child(lead(space::TIGHT))
         .children(self.control)
+        .children(chevron)
         .into_any_element()
     }
 }
 
-/// A row in a menu, a popover or a palette: a symbol, a title, and its shortcut or a word about it at the end.
+/// A row in a menu, a popover, a palette or a sidebar: a symbol, a title, and its shortcut or a word about it at the
+/// end.
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
     title: SharedString,
-    icon: Option<SharedString>,
+    role: gpui::Role,
+    lead: Option<AnyElement>,
+    under: Option<SharedString>,
     detail: Option<SharedString>,
     keys: Option<SharedString>,
     selected: bool,
@@ -208,7 +300,9 @@ impl MenuRow {
         Self {
             id: id.into(),
             title: title.into(),
-            icon: None,
+            role: gpui::Role::MenuItem,
+            lead: None,
+            under: None,
             detail: None,
             keys: None,
             selected: false,
@@ -218,8 +312,33 @@ impl MenuRow {
         }
     }
 
-    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
-        self.icon = Some(icon.into());
+    pub fn icon(self, icon: impl Into<SharedString>) -> Self {
+        let symbol = Icon::new(icon.into()).size(13.).color(ink(self.roles.icon));
+        self.lead(
+            div()
+                .size(px(space::BLOCK))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(symbol),
+        )
+    }
+
+    /// What stands before the title when it's more than a symbol.
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    /// What it is to a screen reader when it isn't in a menu.
+    pub fn role(mut self, role: gpui::Role) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// A line under the title: where it is. The title takes the lines it needs.
+    pub fn under(mut self, under: impl Into<SharedString>) -> Self {
+        self.under = Some(under.into());
         self
     }
 
@@ -246,9 +365,11 @@ impl MenuRow {
 impl RenderOnce for MenuRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
+        let one_line = self.under.is_none();
         let frame = div()
             .id(self.id)
-            .h(px(Self::HEIGHT))
+            .when(one_line, |d| d.h(px(Self::HEIGHT)))
+            .when(!one_line, |d| d.py(px(space::LABEL)))
             .px(px(space::SMALL))
             .flex()
             .items_center()
@@ -261,27 +382,23 @@ impl RenderOnce for MenuRow {
             .aria_selected(self.selected);
         pressable(
             frame,
-            gpui::Role::MenuItem,
+            self.role,
             self.title.clone(),
             Ring::Around(corner::SMALL),
             self.disabled,
             &r,
             self.click,
         )
-        .children(self.icon.map(|icon| {
-            div()
-                .flex_none()
-                .size(px(space::BLOCK))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(icon).size(13.).color(ink(r.icon)))
-        }))
+        .children(self.lead.map(|lead| div().flex_none().child(lead)))
         .child(
-            text(TextRole::Body, r.text, self.title)
+            div()
                 .flex_1()
                 .min_w_0()
-                .truncate(),
+                .child(text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()))
+                .children(
+                    self.under
+                        .map(|under| text(TextRole::Support, r.text_second, under)),
+                ),
         )
         .children(
             self.detail

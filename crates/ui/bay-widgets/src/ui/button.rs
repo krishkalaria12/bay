@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use super::{Click, Ring, Spinner, ink, pressable, typed};
+use super::{Click, Ring, Spinner, explained, ink, pressable, typed};
 use crate::Icon;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -285,8 +285,11 @@ pub struct Select {
     id: ElementId,
     /// What it chooses, for a screen reader.
     name: SharedString,
+    about: Option<SharedString>,
     value: SharedString,
+    choices: Vec<SharedString>,
     roles: Roles,
+    size: ButtonSize,
     disabled: bool,
     click: Option<Click>,
 }
@@ -301,28 +304,76 @@ impl Select {
         Self {
             id: id.into(),
             name: name.into(),
+            about: None,
             value: value.into(),
+            choices: Vec::new(),
             roles: *roles,
+            size: ButtonSize::default(),
             disabled: false,
             click: None,
         }
+    }
+
+    /// What it does, for a screen reader.
+    pub fn about(mut self, about: Option<SharedString>) -> Self {
+        self.about = about;
+        self
+    }
+
+    /// Everything it can hold: it's as wide as the longest, up to half its row, whichever is chosen.
+    pub fn choices(mut self, choices: impl IntoIterator<Item = SharedString>) -> Self {
+        self.choices = choices.into_iter().collect();
+        self
+    }
+
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// The chevrons at its end.
+    const MARK: f32 = 12.;
+
+    /// How wide it is to hold its longest choice.
+    fn width(&self, window: &Window) -> Option<f32> {
+        let mut style = window.text_style();
+        style.font_weight = gpui::FontWeight(f32::from(TextRole::Body.weight()));
+        let longest = self
+            .choices
+            .iter()
+            .map(|choice| {
+                let run = style.to_run(choice.len());
+                let line = window.text_system().shape_line(
+                    choice.clone(),
+                    px(TextRole::Body.size()),
+                    &[run],
+                    None,
+                );
+                f32::from(line.width)
+            })
+            .reduce(f32::max)?;
+        let room = self.size.padding() + space::LABEL + Self::MARK + space::SMALL;
+        Some((longest + room).ceil())
     }
 
     press_builders!();
 }
 
 impl RenderOnce for Select {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
+        let width = self.width(window);
+        let radius = self.size.corner();
         let frame = typed(div().id(self.id), TextRole::Body)
             .min_w_0()
-            .h(px(ButtonSize::Regular.height()))
-            .pl(px(space::ROW))
+            .when_some(width, |d, width| d.w(px(width)).max_w(gpui::relative(0.5)))
+            .h(px(self.size.height()))
+            .pl(px(self.size.padding()))
             .pr(px(space::SMALL))
             .flex()
             .items_center()
             .gap(px(space::LABEL))
-            .rounded(px(corner::CONTROL))
+            .rounded(px(radius))
             .bg(ink(r.control))
             .text_color(ink(r.text))
             .when(!self.disabled, |d| {
@@ -331,19 +382,21 @@ impl RenderOnce for Select {
             })
             .aria_value(self.value.clone());
         pressable(
-            frame,
+            explained(frame, self.about),
             gpui::Role::Button,
             self.name,
-            Ring::Around(corner::CONTROL),
+            Ring::Around(radius),
             self.disabled,
             &r,
             self.click,
         )
         .child(div().flex_1().min_w_0().truncate().child(self.value))
         .child(
-            Icon::new("chevron.up.chevron.down")
-                .size(TextRole::Badge.size())
-                .color(ink(r.icon)),
+            div().flex_none().w(px(Self::MARK)).child(
+                Icon::new("chevron.up.chevron.down")
+                    .size(TextRole::Badge.size())
+                    .color(ink(r.icon)),
+            ),
         )
     }
 }

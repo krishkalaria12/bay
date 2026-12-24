@@ -1,15 +1,13 @@
 //! What runs the Tidy features, under their settings' title (settings/TidyModelNote.tsx): read again while it shows, so
 //! turning Apple Intelligence on needs no relaunch.
 
+use crate::controls::section_header_action;
+use bay_runtime::tidy_tabs::{ModelStatus, model_note};
+use bay_theme::design::Roles;
+use bay_widgets::ui::ink;
+use gpui::{AnyElement, App, HighlightStyle, InteractiveText, StyledText, prelude::*};
 use std::cell::Cell;
 use std::time::Duration;
-
-use bay_runtime::tidy_tabs::{ModelStatus, model_note};
-use bay_theme::Theme;
-use bay_widgets::color;
-use gpui::{AnyElement, App, HighlightStyle, InteractiveText, StyledText, prelude::*};
-
-use crate::controls::section_header_with;
 
 /// System Settings › Apple Intelligence & Siri.
 const APPLE_INTELLIGENCE_SETTINGS: &str =
@@ -45,7 +43,7 @@ fn read_again(cx: &mut App) {
 
 /// A settings section's title over what writes its results: `available` with the Mac's model, else `fallback` and why.
 pub fn header(
-    theme: &Theme,
+    roles: &Roles,
     title: &str,
     available: &str,
     fallback: &str,
@@ -56,7 +54,7 @@ pub fn header(
     let description = if link {
         let range = note.len()..note.len() + LINK.len();
         let style = HighlightStyle {
-            color: Some(color(&theme.accent).into()),
+            color: Some(ink(roles.link).into()),
             ..Default::default()
         };
         let text =
@@ -69,5 +67,5 @@ pub fn header(
     } else {
         StyledText::new(note).into_any_element()
     };
-    section_header_with(theme, title, Some(description))
+    section_header_action(roles, title, Some(description), None)
 }

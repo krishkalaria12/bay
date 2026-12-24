@@ -4,12 +4,13 @@
 use serde_json::Value;
 
 use super::{flag, grouped, optional_text, text, texts, without_scheme};
+use crate::settings_nav::Setting;
 
-/// A filter-list category: its switch's title (none: only in Advanced), and its title in Advanced.
+/// A filter-list category: its switch's setting (none: only in Advanced), and its title in Advanced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Category {
     pub id: &'static str,
-    pub toggle: Option<&'static str>,
+    pub toggle: Option<Setting>,
     pub section: &'static str,
 }
 
@@ -17,12 +18,12 @@ pub struct Category {
 pub const CATEGORIES: [Category; 6] = [
     Category {
         id: "ads",
-        toggle: Some("Block ads"),
+        toggle: Some(Setting::BlockAds),
         section: "Ad blockers",
     },
     Category {
         id: "trackers",
-        toggle: Some("Block trackers"),
+        toggle: Some(Setting::BlockTrackers),
         section: "Trackers",
     },
     Category {

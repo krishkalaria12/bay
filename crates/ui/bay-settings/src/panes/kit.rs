@@ -1,11 +1,16 @@
-//! Form pieces the panes share beyond the plain rows (settings/controls.tsx): rows with richer descriptions, section
-//! headers with actions, buttons and pop-ups that can be off, the space pop-up, text fields and the sheets.
+//! Form pieces the panes share beyond the plain rows: rows with richer descriptions, section headers with actions,
+//! buttons, the space pop-up, text fields and the sheets.
 
 use std::sync::Arc;
 
 use base64::Engine as _;
-use bay_theme::Theme;
+use bay_theme::Rgba;
+use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
+pub use bay_widgets::ui::ButtonKind as Kind;
+use bay_widgets::ui::{
+    self, Button, ButtonSize, IconButton, IconButtonSize, Surface, SurfaceLook, SurfaceRole, ink,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, Image, ImageFormat, InteractiveElement,
@@ -14,223 +19,127 @@ use gpui::{
 };
 
 use crate::SettingsWindow;
-pub use crate::controls::ButtonKind as Kind;
-use crate::controls::centered;
-use crate::controls::text_in;
 pub use crate::controls::{Choice, pop_up_control};
-use crate::controls::{field_box, row};
-use crate::focus_ring::Focus;
+use crate::controls::{Title, centered, field_box, section_header_action};
 
-/// The orange a clash is written in (#FF9F0A).
-pub const WARNING: &str = "#FF9F0A";
-
-/// A row (Row) whose description is any element, with its controls side by side.
+/// A row whose title and description are any elements, with its controls side by side.
 pub fn rich_row(
-    theme: &Theme,
+    roles: &Roles,
     title: impl IntoElement,
     description: Option<AnyElement>,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
-    div()
-        .min_h(px(40.))
-        .px(px(12.))
-        .py(px(9.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(text_in(13., &theme.text_primary).child(title))
-                .children(description),
-        )
-        .when(!controls.is_empty(), |d| {
-            d.child(
+    ui::Row::new("", roles)
+        .content(title)
+        .when_some(description, ui::Row::detail)
+        .when(!controls.is_empty(), |row| {
+            row.control(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(space::SMALL))
                     .children(controls),
             )
         })
         .into_any_element()
 }
 
-/// A description line under a row's title, in `ink` (the theme's secondary when None).
-pub fn description(theme: &Theme, text: impl Into<SharedString>, ink: Option<&str>) -> AnyElement {
-    div()
-        .mt(px(2.))
-        .text_size(px(11.5))
-        .line_height(px(15.))
-        .text_color(color(ink.unwrap_or(&theme.text_secondary)))
-        .child(text.into())
-        .into_any_element()
+/// A description line under a row's title, in `color` (the second text colour when None).
+pub fn description(
+    roles: &Roles,
+    text: impl Into<SharedString>,
+    color: Option<Rgba>,
+) -> AnyElement {
+    ui::text(TextRole::Support, color.unwrap_or(roles.text_second), text).into_any_element()
 }
 
-/// A section's title, what it's for, and an action at its end (SectionHeader's `action`).
+/// A section's title, what it's for, and an action at its end.
 pub fn header(
-    theme: &Theme,
-    title: &str,
+    roles: &Roles,
+    title: impl Into<Title>,
     description: Option<&str>,
     action: Option<AnyElement>,
 ) -> AnyElement {
-    crate::controls::section_header_action(
-        theme,
-        title,
-        description.map(|text| SharedString::from(text.to_owned()).into_any_element()),
-        action,
-    )
+    let text = description.map(|text| SharedString::from(text.to_owned()).into_any_element());
+    section_header_action(roles, title, text, action)
 }
 
 /// A section header with its actions side by side on the right.
 pub fn header_with_action(
-    theme: &Theme,
-    title: &str,
+    roles: &Roles,
+    title: impl Into<Title>,
     text: Option<&str>,
-    action: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
 ) -> AnyElement {
-    let action = div().flex().gap(px(6.)).children(action).into_any_element();
-    header(theme, title, text, Some(action))
+    let actions = div()
+        .flex_none()
+        .flex()
+        .gap(px(space::SMALL))
+        .children(actions)
+        .into_any_element();
+    header(roles, title, text, Some(actions))
 }
 
-/// A push button, primary, destructive or plain; one that's off is dimmed (and its caller leaves it without a click).
+/// A button in a row or a heading; one that's off takes no clicks.
 pub fn button(
     id: impl Into<gpui::ElementId>,
     title: &str,
     kind: Kind,
     enabled: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    crate::controls::button(id, title, kind, None, enabled, theme)
+    roles: &Roles,
+) -> Button {
+    Button::new(id, title.to_owned(), roles)
+        .kind(kind)
+        .size(ButtonSize::Small)
+        .disabled(!enabled)
 }
 
-/// A push button whose clicks are heard while it's on.
+/// A button in a row or a heading, and what it does.
 pub fn action(
     id: impl Into<gpui::ElementId>,
     title: &str,
     kind: Kind,
     enabled: bool,
-    theme: &Theme,
+    roles: &Roles,
     click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    button(id, title, kind, enabled, theme)
-        .when(enabled, |b| b.on_click(click))
+    button(id, title, kind, enabled, roles)
+        .on_click(click)
         .into_any_element()
 }
 
-/// A push button that may be off: dimmed, and its clicks not heard.
-pub fn push_button(
+/// A button in a sheet's last row, as tall as its fields.
+pub fn sheet_action(
     id: impl Into<gpui::ElementId>,
     title: &str,
-    primary: bool,
-    disabled: bool,
-    theme: &Theme,
-    pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
+    kind: Kind,
+    enabled: bool,
+    roles: &Roles,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
 ) -> AnyElement {
-    let kind = if primary {
-        Kind::Primary
-    } else {
-        Kind::Default
-    };
-    button(id, title, kind, !disabled, theme)
-        .when(!disabled, |d| {
-            d.on_click(move |_, window, cx| pressed(window, cx))
-        })
+    button(id, title, kind, enabled, roles)
+        .size(ButtonSize::Regular)
+        .on_click(click)
         .into_any_element()
 }
 
-/// A destructive push button (Button kind="destructive").
-pub fn destructive_button(
-    id: impl Into<gpui::ElementId>,
-    title: &str,
-    theme: &Theme,
-    pressed: impl Fn(&mut gpui::Window, &mut App) + 'static,
-) -> AnyElement {
-    button(id, title, Kind::Destructive, true, theme)
-        .on_click(move |_, window, cx| pressed(window, cx))
-        .into_any_element()
-}
-
-/// A small square button with a symbol (IconButton), with its tooltip; dimmed and deaf when off.
+/// A small button with a symbol alone; its name is its tooltip.
 pub fn icon_button(
     id: impl Into<SharedString>,
     icon: &str,
-    tip: &str,
+    name: &str,
     disabled: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let hover = color(&theme.toolbar_hover);
-    let pressed = color(&theme.toolbar_pressed);
-    div()
-        .id(id.into())
-        .flex_none()
-        .size(px(24.))
-        .rounded(px(6.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(!disabled, |d| {
-            d.focus_ring(theme.dark)
-                .hover(move |d| d.bg(hover))
-                .active(move |d| d.bg(pressed))
-        })
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(tip.to_owned()))
-        .aria_disabled(disabled)
-        .tooltip(bay_widgets::tooltip(tip.to_owned()))
-        .child(Icon::new(icon).size(11.).color(color(if disabled {
-            &theme.icon_disabled
-        } else {
-            &theme.icon
-        })))
-}
-
-/// A row that opens something: its hover fill and the chevron at its end (Row's `onPress`).
-pub fn pressable_row(
-    id: impl Into<gpui::ElementId>,
-    theme: &Theme,
-    row: AnyElement,
-) -> Stateful<Div> {
-    let form = bay_theme::form::form_colors(theme.dark);
-    div()
-        .id(id.into())
-        .flex()
-        .items_center()
-        .pr(px(12.))
-        .hover(|d| d.bg(color(form.selected)))
-        .role(gpui::Role::Button)
-        .focus_ring(theme.dark)
-        .child(div().flex_1().min_w_0().child(row))
-        .child(
-            centered().w(px(12.)).h(px(14.)).flex_none().child(
-                Icon::new("chevron.right")
-                    .size(11.)
-                    .weight(600)
-                    .color(color(&theme.text_tertiary)),
-            ),
-        )
+    roles: &Roles,
+) -> IconButton {
+    IconButton::new(id.into(), icon.to_owned(), name.to_owned(), roles)
+        .size(IconButtonSize::Small)
+        .disabled(disabled)
 }
 
 /// Owned (value, title) options as a pop-up's choices.
 pub fn choices(options: impl IntoIterator<Item = (String, String)>) -> Vec<Choice> {
     options.into_iter().map(Choice::from).collect()
-}
-
-/// A pop-up (PopUp) of `options`, `current` chosen; `chosen` hears a different one. Dimmed and deaf when off.
-pub fn pop_up(
-    id: impl Into<SharedString>,
-    options: Vec<Choice>,
-    current: &str,
-    min_width: f32,
-    disabled: bool,
-    theme: &Theme,
-    chosen: impl Fn(&str, &mut App) + 'static,
-) -> AnyElement {
-    pop_up_control(id, options, current, min_width, disabled, theme, chosen).into_any_element()
 }
 
 /// The spaces in their order, by id and name.
@@ -266,7 +175,7 @@ pub fn shown_space(view: &SettingsWindow, pane: &'static str, cx: &App) -> Strin
 pub fn space_picker(
     view: &SettingsWindow,
     pane: &'static str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let list = spaces(view, cx);
@@ -275,13 +184,12 @@ pub fn space_picker(
     }
     let current = shown_space(view, pane, cx);
     let this = cx.entity().downgrade();
-    Some(pop_up(
+    let chosen = pop_up_control(
         format!("{pane}-space"),
+        "Space",
         choices(list),
         &current,
-        120.,
-        false,
-        theme,
+        roles,
         move |space, cx| {
             let space = space.to_owned();
             let _ = this.update(cx, |this, cx| {
@@ -289,7 +197,8 @@ pub fn space_picker(
                 cx.notify();
             });
         },
-    ))
+    );
+    Some(chosen.into_any_element())
 }
 
 /// An image from a data: address (an extension's or app's icon), decoded once.
@@ -337,64 +246,78 @@ pub fn text_field(
 }
 
 /// A label over a sheet's control, with help under it.
-pub fn labelled(theme: &Theme, label: &str, control: AnyElement, help: Option<&str>) -> AnyElement {
+pub fn labelled(roles: &Roles, label: &str, control: AnyElement, help: Option<&str>) -> AnyElement {
+    let words = |text: &str| note(text, roles.text_second);
     div()
-        .mt(px(12.))
+        .mt(px(space::ROW))
         .flex()
         .flex_col()
-        .child(
-            text_in(11.5, &theme.text_secondary)
-                .mb(px(5.))
-                .line_height(px(13.))
-                .child(SharedString::from(label.to_owned())),
-        )
+        .gap(px(space::TIGHT))
+        .child(words(label))
         .child(control)
-        .when_some(help, |d, help| {
-            d.child(
-                text_in(11.5, &theme.text_secondary)
-                    .mt(px(5.))
-                    .line_height(px(16.))
-                    .child(SharedString::from(help.to_owned())),
-            )
-        })
+        .children(help.map(words))
         .into_any_element()
 }
 
 /// A labelled text field in a sheet: the label over the field's box.
-pub fn labelled_field(theme: &Theme, label: &str, input: &Entity<TextInput>) -> AnyElement {
-    labelled(theme, label, field_box(theme, input, None), None)
+pub fn labelled_field(roles: &Roles, label: &str, input: &Entity<TextInput>) -> AnyElement {
+    labelled(roles, label, field_box(roles, input, None), None)
 }
 
-/// A sheet's panel `width` wide (Sheet's Surface); a click in it stays in it.
+/// A field of several lines in its box, `height` tall, its edge red while what's in it can't be used.
+pub fn text_area(input: &Entity<TextInput>, height: f32, problem: bool, roles: &Roles) -> Div {
+    let edge = if problem {
+        roles.problem
+    } else {
+        roles.field_edge
+    };
+    div()
+        .h(px(height))
+        .p(px(space::LABEL))
+        .rounded(px(corner::CONTROL))
+        .bg(ink(roles.field))
+        .border(px(1.))
+        .border_color(ink(edge))
+        .child(input.clone())
+}
+
+/// A sheet's panel `width` wide; a click in it stays in it. It's never taller than the window, so what's on it scrolls.
 pub fn sheet_panel(
     id: &'static str,
     probe: &str,
     width: f32,
-    theme: &Theme,
+    roles: &Roles,
     body: Vec<AnyElement>,
 ) -> Stateful<Div> {
+    let look = SurfaceLook {
+        role: SurfaceRole::Sheet,
+        tint: None,
+        roles: *roles,
+    };
+    let surface = Surface::new(SharedString::from(format!("{id}-surface")), &look).child(
+        div()
+            .min_h_0()
+            .p(px(space::GROUP))
+            .flex()
+            .flex_col()
+            .children(body),
+    );
     div()
         .id(id)
         .relative()
         .child(crate::controls::probe(format!("sheet-{probe}")))
         .w(px(width))
         .max_h(gpui::relative(0.9))
-        .p(px(20.))
         .flex()
         .flex_col()
-        .rounded(px(14.))
-        .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow(crate::controls::sheet_shadow(theme))
         .on_click(|_, _, cx| cx.stop_propagation())
-        .children(body)
+        .child(surface)
 }
 
 /// A sheet's panel over the dimmed window, a click on which closes it (`close`).
 pub fn sheet_over(
     id: &str,
-    theme: &Theme,
+    roles: &Roles,
     panel: impl IntoElement,
     close: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
     cx: &mut Context<SettingsWindow>,
@@ -407,7 +330,7 @@ pub fn sheet_over(
                 .id(SharedString::from(format!("{id}-backdrop")))
                 .absolute()
                 .inset_0()
-                .bg(color(if theme.dark {
+                .bg(color(if roles.dark {
                     "rgba(0,0,0,0.35)"
                 } else {
                     "rgba(0,0,0,0.15)"
@@ -425,15 +348,15 @@ pub fn sheet_over(
 pub fn sheet(
     id: &'static str,
     width: f32,
-    theme: &Theme,
+    roles: &Roles,
     body: Vec<AnyElement>,
     close: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     sheet_over(
         id,
-        theme,
-        sheet_panel(id, id, width, theme, body),
+        roles,
+        sheet_panel(id, id, width, roles, body),
         close,
         cx,
     )
@@ -443,41 +366,51 @@ pub fn sheet(
 pub fn sheet_frame(
     id: &'static str,
     width: f32,
-    theme: &Theme,
+    roles: &Roles,
     body: Vec<AnyElement>,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    sheet(id, width, theme, body, |this, _| this.data.sheet = None, cx)
+    sheet(id, width, roles, body, |this, _| this.data.sheet = None, cx)
+}
+
+/// What a sheet holds between its title and its buttons, scrolling when the window hasn't room for it.
+pub fn scrolling(id: &'static str, body: Vec<AnyElement>) -> AnyElement {
+    div()
+        .id(id)
+        .mt(px(space::ROW))
+        .min_h_0()
+        .overflow_y_scroll()
+        .children(body)
+        .into_any_element()
 }
 
 /// A sheet's title line.
 pub fn sheet_title(title: impl Into<SharedString>) -> AnyElement {
-    div()
-        .text_size(px(15.))
-        .line_height(px(18.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+    ui::typed(div(), TextRole::PanelTitle)
         .child(title.into())
         .into_any_element()
 }
 
-/// Small text in a colour (a sheet's line, a status).
-pub fn note(text: &str, size: f32, ink: &str) -> Div {
-    div()
-        .text_size(px(size))
-        .line_height(px(size + 4.5))
-        .text_color(color(ink))
-        .child(SharedString::from(text.to_owned()))
+/// A line of support text (a sheet's note, a status).
+pub fn note(text: &str, color: Rgba) -> Div {
+    ui::text(TextRole::Support, color, text.to_owned())
 }
 
 /// A row of a sheet's buttons: `left` first, then the rest at the end.
 pub fn buttons(left: Vec<AnyElement>, right: Vec<AnyElement>) -> AnyElement {
+    noted_buttons(left, div(), right)
+}
+
+/// A row of a sheet's buttons with words between its two ends.
+pub fn noted_buttons(left: Vec<AnyElement>, note: Div, right: Vec<AnyElement>) -> AnyElement {
     div()
-        .mt(px(18.))
+        .mt(px(space::GROUP))
+        .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(space::SMALL))
         .children(left)
-        .child(div().flex_1())
+        .child(note.flex_1().min_w_0())
         .children(right)
         .into_any_element()
 }
@@ -487,29 +420,14 @@ pub fn close_button(
     id: &'static str,
     title: &str,
     kind: Kind,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    button(id, title, kind, true, theme)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.data.sheet = None;
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
-/// A row with an icon wider than a symbol before its title (a card's badge, sync's circle).
-pub fn wide_icon_row(
-    theme: &Theme,
-    icon: AnyElement,
-    title: &str,
-    description: Option<&str>,
-    control: Option<AnyElement>,
-) -> AnyElement {
-    crate::controls::row_after(
-        div().flex_none().child(icon),
-        row(theme, title, description, control),
-    )
+    let close = cx.listener(|this, _, _, cx| {
+        this.data.sheet = None;
+        cx.notify();
+    });
+    sheet_action(id, title, kind, true, roles, close)
 }
 
 /// A space's round badge (SpaceBadge): its theme's first colour (else its colour's swatch), with its symbol in white
