@@ -1313,6 +1313,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "regex",
+ "same-file",
  "security-framework",
  "semver",
  "serde",

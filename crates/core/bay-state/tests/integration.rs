@@ -6,6 +6,7 @@ mod integration {
     mod history_view;
     mod link_rules;
     mod sidebar;
+    mod store_downloads;
     mod store_engines;
     mod store_folders;
     mod store_organize;

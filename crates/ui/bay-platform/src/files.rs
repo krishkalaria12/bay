@@ -234,6 +234,9 @@ mod chromium {
         result.get()
     }
 
+    /// As many as the app keeps drawn.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    const ICONS_KEPT: usize = 256;
     type IconCache = std::collections::HashMap<(String, u64), Option<Vec<u8>>>;
     thread_local! {
         static ICONS: std::cell::RefCell<IconCache> = std::cell::RefCell::default();
@@ -247,6 +250,9 @@ mod chromium {
             if cache.contains_key(&key) {
                 false
             } else {
+                if cache.len() >= ICONS_KEPT {
+                    cache.clear();
+                }
                 cache.insert(key.clone(), None);
                 true
             }

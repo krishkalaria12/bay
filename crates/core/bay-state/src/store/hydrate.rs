@@ -548,15 +548,6 @@ impl Browser {
         Ok(String::from_utf8(buf).unwrap_or_default())
     }
 
-    /// Serializes the session once and returns both its JSON text and content hash.
-    pub fn to_session_json_and_hash(&self) -> Result<(String, u64), crate::DocumentError> {
-        use std::hash::Hasher;
-        let json = self.to_session_json()?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hasher.write(json.as_bytes());
-        Ok((json, hasher.finish()))
-    }
-
     /// Hashes the serialized session bytes directly without allocating a `Session` or JSON `String`.
     pub fn session_json_hash(&self) -> Result<u64, crate::DocumentError> {
         use std::hash::Hasher;

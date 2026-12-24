@@ -897,8 +897,7 @@ impl BookmarkSync {
             return Ok(false);
         };
         if self.cache_writer.is_none() {
-            self.cache_writer =
-                Writer::start(dir.clone(), CACHE_FILE, "bay-bookmarks-cache", retry_after);
+            self.cache_writer = Writer::start(dir.clone(), CACHE_FILE, retry_after);
         }
         if let Some(writer) = &self.cache_writer {
             return Ok(writer.send(json));

@@ -24,8 +24,13 @@ const ICON: f32 = 28.;
 /// How far the pointer goes, pressed, before it's dragging the file.
 const DRAG: f64 = 4.;
 
-/// The system's icons by file (or kind) and size, drawn once.
-type IconCache = HashMap<(String, u32), Option<Arc<Image>>>;
+/// Every icon is asked for at the largest size one is shown at, and scaled from there.
+const ICON_DRAWN: f64 = 44.;
+/// More than any list shows at once.
+const ICONS_KEPT: usize = 256;
+
+/// The system's icons by file (or kind), drawn once.
+type IconCache = HashMap<String, Arc<Image>>;
 
 thread_local! {
     static ICONS: RefCell<IconCache> = RefCell::new(HashMap::new());
@@ -34,29 +39,25 @@ thread_local! {
 }
 
 /// The system's icon for the file or app; None where it has none to give.
-pub fn file_icon_image(path: &str, size: f32) -> Option<Arc<Image>> {
-    let key = (
-        if path.is_empty() {
-            "file.bin".to_owned()
-        } else {
-            path.to_owned()
-        },
-        size as u32,
-    );
+pub fn file_icon_image(path: &str) -> Option<Arc<Image>> {
+    let path = if path.is_empty() { "file.bin" } else { path };
     ICONS.with_borrow_mut(|icons| {
-        if let Some(Some(image)) = icons.get(&key) {
+        if let Some(image) = icons.get(path) {
             return Some(image.clone());
         }
-        let image = file_icon(&key.0, f64::from(size))
-            .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
-        icons.insert(key, image.clone());
-        image
+        let png = file_icon(path, ICON_DRAWN)?;
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+        if icons.len() >= ICONS_KEPT {
+            icons.clear();
+        }
+        icons.insert(path.to_owned(), image.clone());
+        Some(image)
     })
 }
 
 /// The file's icon as the system draws it, else a document.
 pub fn file_icon_element(path: &str, size: f32, color: gpui::Rgba) -> AnyElement {
-    match file_icon_image(path, size) {
+    match file_icon_image(path) {
         Some(image) => img(image).size(px(size)).into_any_element(),
         None => Icon::new("doc")
             .size(size * 0.62)
