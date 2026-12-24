@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/ui/bay-import-ui/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="crates/ui/bay-parts/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -129,7 +129,7 @@ Download them from [baybrowser.in/downloads](https://baybrowser.in/downloads/#li
 - **Peek.** A link opens over the page. Keep it as a tab or move it beside the page.
 - **Split View.** Two or more tabs side by side in one tab.
 - **Little Bay.** Links from Slack, Mail or Discord open in a small window of their own. Open one from any app
-  with a shortcut or the menu bar (Settings › Links). Use the Space picker to switch Spaces in Little Bay
+  with a shortcut or the menu bar (Settings › Tabs & Windows › Links and Little Bay). Use the Space picker to switch Spaces in Little Bay
   or choose Open in Bay to send the page to a Space in the main window. Idle windows move to the Library's
   archive after six hours.
 - **Command bar.** One place for addresses, searches, open tabs and the ones put away (⌘L, or ⌘T for a
@@ -413,7 +413,7 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 | `app-icons/*.svg` | The icons people can switch to in Settings › Appearance: Navy, Coral, Noir, Cobalt and Bridge (the Golden Gate, Bay's first icon) |
 | `new-tab-bay.svg` | The mark in one colour, on tabs with no page yet |
 
-`crates/ui/bay-import-ui/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
+`crates/ui/bay-parts/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
 task manager. `packaging/macos/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
 `AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons

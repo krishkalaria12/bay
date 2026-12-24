@@ -3,10 +3,13 @@
 
 use std::{collections::HashSet, rc::Rc};
 
+use bay_runtime::sidebar_motion::PEEK_INSET;
+use bay_theme::design::{Ground, TextRole, corner};
 use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::{GlassState, SurfaceLook, SurfaceRole, frame_on_glass, glass_state, ink};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
     WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
@@ -18,6 +21,7 @@ use crate::command_bar::CommandBar;
 use crate::sidebar;
 
 mod drag_input;
+pub(crate) mod find;
 mod outline;
 
 #[path = "tab_switcher.rs"]
@@ -25,22 +29,26 @@ mod switcher;
 pub(crate) use switcher::app_resigned;
 pub(crate) use switcher::{start_switcher_capture, switcher_input};
 
-actions!(
-    bay_window,
-    [
-        CloseFind,
-        FindNext,
-        FindPrevious,
-        CommitRename,
-        CancelRename
-    ]
-);
+actions!(bay_window, [CommitRename, CancelRename]);
 
 pub use bay_widgets::layout;
 
+/// The strip along the window's edge that brings the hidden sidebar or top tabs out.
+const PEEK_EDGE: f32 = 8.;
+const STRIP_PEEK_EDGE: f32 = 6.;
+/// Where the traffic lights end, which the top tabs' edge leaves alone.
+const STRIP_PEEK_LEFT: f32 = 78.;
+/// The top tabs over the page: the window's edge to them, their box, and the tabs in it.
+const STRIP_PEEK_TOP: f32 = 4.;
+const STRIP_PEEK_HEIGHT: f32 = 46.;
+const STRIP_PEEK_PAD: f32 = (STRIP_PEEK_HEIGHT - layout::TOP_STRIP_HEIGHT) / 2.;
+const STRIP_PEEK_FOOT: f32 = STRIP_PEEK_TOP + STRIP_PEEK_HEIGHT;
+/// How far up they slide away.
+const STRIP_PEEK_TRAVEL: f32 = STRIP_PEEK_FOOT + 4.;
+
 pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
-    card::bind_keys(cx);
+    find::bind_keys(cx);
     sidebar::bind_keys(cx);
     crate::space_panel::bind_keys(cx);
     crate::pages::bookmark_dialog::bind_keys(cx);
@@ -62,21 +70,24 @@ pub struct BrowserWindow {
     focus: FocusHandle,
     /// The tab whose page last had the keyboard.
     focused_tab: Option<String>,
-    /// Whether the window's background is see-through now (a glass theme's material needs it).
+    /// Whether the window's background is see-through now, as the glass in it needs.
     see_through: bool,
+    /// Whether this window's tools can be glass, as of its last look.
+    tools: GlassState,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
     pub live_icon: Option<Entity<crate::icon_grid::IconGrid>>,
     /// A bookmark sheet or ⌘D's panel, when the shell asks this window for one.
-    bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
+    pub(crate) bookmark_dialog: Option<Entity<crate::pages::bookmark_dialog::BookmarkDialogView>>,
     /// The app's own pages its tabs show (bay://history…).
     pub pages: crate::pages::Pages,
     /// The store revision `pages` were made for.
     pages_at: Option<u64>,
-    /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx): the recent tabs, the one chosen, and whether it shows yet.
-    switcher: Option<(Vec<String>, usize, bool)>,
+    /// The ⌃⇥ switcher (sidebar/TabSwitcher.tsx), from its first press to letting go of ⌃.
+    switcher: Option<switcher::TabSwitcher>,
+    /// Its panel, which is still there while it fades out.
+    switcher_panel: Option<switcher::Panel>,
     switcher_generation: u64,
-    switcher_focus: Option<FocusHandle>,
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// Escape cancels a drag before any key binding (a focused row's or field's) can take the key.
@@ -91,14 +102,16 @@ pub struct BrowserWindow {
     /// The sidebar's scroll, drag, keyboard and rename state.
     pub sidebar: sidebar::SidebarState,
     pub sidebar_focus: FocusHandle,
+    /// The top tabs' one keyboard stop (`tab_strip`), which Focus Sidebar goes to while tabs are across the top.
+    pub strip_focus: FocusHandle,
     pub rename_field: Entity<TextInput>,
     /// Find on the shown tab: its field, and the request it was last focused for.
     pub find_field: Entity<TextInput>,
     pub replace_field: Entity<TextInput>,
     outline: Option<outline::Outline>,
     find_request: Option<(String, u64)>,
-    /// What the last replace said ("3 replaced", "No matches"), and whether it's an error.
-    pub find_note: Option<(String, bool)>,
+    /// The tab the last replace was in, and what it said ("3 replaced", "No matches").
+    find_note: Option<(String, String)>,
     find_note_version: u64,
     pub(crate) card_size: (f64, f64),
     pub(crate) split_drop: Option<card::split_drop::Preview>,
@@ -119,6 +132,11 @@ pub struct BrowserWindow {
 }
 
 impl BrowserWindow {
+    /// What the tools that float over this window's pages are made of: glass where it's on and can be.
+    pub fn tools_look(&self, theme: &Theme) -> SurfaceLook {
+        theme.surface(SurfaceRole::Popover, self.tools)
+    }
+
     /// Escape during a drag: the strip's or the sidebar's lands back where it started, and an outgoing payload is
     /// dropped so letting go outside the window opens nothing. False when no drag was running.
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -144,9 +162,7 @@ impl BrowserWindow {
     pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({
             "palette": self.command_bar.read(cx).dev_state(cx),
-            "switcher": self.switcher.as_ref().map(|(ids, index, visible)| serde_json::json!({
-                "ids": ids, "index": index, "visible": visible,
-            })),
+            "switcher": self.switcher.as_ref().map(switcher::TabSwitcher::dev_state),
             "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
             "findText": self.find_field.read(cx).text(),
             "replacement": self.replace_field.read(cx).text(),
@@ -179,14 +195,16 @@ impl BrowserWindow {
             }
         })
         .detach();
-        // A plugin can replace the entire layout from a button action. If
-        // that button disappears, Tab still needs a live ancestor to start from.
+        // What had the keyboard is gone: a control that hid the sidebar it was in, or a plugin's button that replaced
+        // the layout. The nearest thing round it takes over, or the page, so Tab has somewhere to start from.
         cx.on_focus_lost(window, |this, window, cx| {
-            if crate::plugins::ui::owns_window(&this.id)
-                && let Some(target) = window.focus_lost_restore_target(cx)
-            {
-                window.focus(&target, cx);
-            }
+            let target = window.focus_lost_restore_target(cx).filter(|target| {
+                *target != this.focus
+                    || crate::plugins::ui::owns_window(&this.id)
+                    || crate::prompts::is_asking(&this.id, cx)
+            });
+            let target = target.unwrap_or_else(|| this.focus_handle_for_page(cx));
+            window.focus(&target, cx);
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -212,8 +230,8 @@ impl BrowserWindow {
             }
         })
         .detach();
-        let find_field = cx.new(|cx| TextInput::new("Find on Page", cx));
-        let replace_field = cx.new(|cx| TextInput::new("Replace", cx));
+        let find_field = cx.new(|cx| TextInput::new(find::QUERY.name, cx));
+        let replace_field = cx.new(|cx| TextInput::new(find::REPLACEMENT.name, cx));
         cx.subscribe_in(
             &find_field,
             window,
@@ -256,6 +274,7 @@ impl BrowserWindow {
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
+            tools: GlassState::Off,
             space_panel: None,
             live_icon: None,
             bookmark_dialog: None,
@@ -264,8 +283,8 @@ impl BrowserWindow {
             pages_at: None,
             swipe: Default::default(),
             switcher: None,
+            switcher_panel: None,
             switcher_generation: 0,
-            switcher_focus: None,
             drag_out: None,
             _drag_escape: drag_escape,
             peek_out: false,
@@ -274,6 +293,7 @@ impl BrowserWindow {
             peek_hide: None,
             sidebar: sidebar::SidebarState::default(),
             sidebar_focus: cx.focus_handle().tab_stop(true),
+            strip_focus: cx.focus_handle().tab_stop(true),
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
@@ -308,6 +328,7 @@ impl BrowserWindow {
         }
         self.refresh_hints(cx);
         crate::ask::follow(self, window, cx);
+        self.follow_closed_find(window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
         let (rename, focus) = self.shell.update(cx, |shell, _| {
             let rename = shell
@@ -321,7 +342,7 @@ impl BrowserWindow {
             (rename, focus)
         });
         if focus {
-            self.focus_sidebar(window, cx);
+            self.focus_tabs(window, cx);
         }
         let switch = self.shell.update(cx, |shell, _| {
             shell
@@ -330,14 +351,9 @@ impl BrowserWindow {
                 .map(|(_, back)| back)
         });
         if let Some(backward) = switch {
-            if self.switcher.is_none() {
-                self.switcher_focus = window.focused(cx);
-            }
-            self.step_switcher(backward, cx);
-            if self.switcher.is_some() {
-                window.focus(&self.focus, cx);
-            }
+            self.step_switcher(backward, window, cx);
         }
+        self.follow_switcher(window, cx);
         // The space panel this window shows, if any.
         let wanted = self
             .shell
@@ -435,6 +451,9 @@ impl BrowserWindow {
                 live.page().find(&query, true, false);
             }
             self.find_request = Some((tab.clone(), request));
+            // It has the keyboard now: the tab's page doesn't take it at the next change.
+            self.focused_tab.clone_from(&active);
+            self.bar_was_open = false;
             self.load_outline(&tab, cx);
             self.find_field
                 .update(cx, |field, cx| field.set_text(query, cx));
@@ -464,8 +483,17 @@ impl BrowserWindow {
             }
             match page {
                 Some(page) => window.focus(&page.focus_handle(cx), cx),
-                None if bar_was_open => window.focus(&self.focus, cx),
-                None => {}
+                None => {
+                    self.make_pages(window, cx);
+                    let page = active.and_then(|id| self.pages.focus_handle(&id));
+                    match page {
+                        // A click in a split's other page has already focused what was clicked.
+                        Some(page) if page.contains_focused(window, cx) => {}
+                        Some(page) => window.focus(&page, cx),
+                        None if bar_was_open => window.focus(&self.focus, cx),
+                        None => {}
+                    }
+                }
             }
         }
     }
@@ -494,208 +522,6 @@ impl BrowserWindow {
         if let Some(step) = self.swipe.push(-dx, crate::motion::now()) {
             self.pager_step(step, cx);
         }
-    }
-
-    /// ⌃⇥ (spaceSwitcher.ts switcherStep): the first press picks the previous tab and shows the list a moment later;
-    /// each next moves along it. Letting go of ⌃ switches.
-    fn step_switcher(&mut self, backward: bool, cx: &mut Context<Self>) {
-        if let Some((ids, index, _)) = self.switcher.as_mut() {
-            let n = ids.len();
-            *index = if backward {
-                (*index + n - 1) % n
-            } else {
-                (*index + 1) % n
-            };
-            return cx.notify();
-        }
-        let ids = self.shell.read(cx).store.recent_tab_ids(&self.id);
-        if ids.len() < 2 {
-            return;
-        }
-        let index = if backward { ids.len() - 1 } else { 1 };
-        self.switcher = Some((ids, index, false));
-        switcher::capture(true);
-        self.switcher_generation += 1;
-        let generation = self.switcher_generation;
-        cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(140))
-                .await;
-            let _ = view.update(cx, |this, cx| {
-                if this.switcher_generation == generation
-                    && let Some((_, _, visible)) = this.switcher.as_mut()
-                {
-                    *visible = true;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn finish_switcher(&mut self, cx: &mut Context<Self>) {
-        let Some((ids, index, _)) = self.switcher.take() else {
-            return;
-        };
-        switcher::capture(false);
-        if let Some(tab) = ids.get(index).cloned() {
-            let (shell, w) = (self.shell.clone(), self.id.clone());
-            update_store(&shell, cx, |b| b.activate(&tab, Some(&w)));
-        }
-        cx.notify();
-    }
-
-    fn render_switcher(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (ids, index, visible) = self.switcher.as_ref()?;
-        if !visible {
-            return None;
-        }
-        let rows: Vec<gpui::AnyElement> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                let (title, profile, url, icon, custom) = {
-                    let b = &self.shell.read(cx).store;
-                    let t = b.tabs.get(id);
-                    (
-                        t.map(sidebar::tab_title).unwrap_or_default(),
-                        t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
-                        t.map(|t| t.url.clone()).unwrap_or_default(),
-                        t.and_then(|t| t.favicon.clone()),
-                        t.and_then(|t| t.custom_icon.clone()),
-                    )
-                };
-                let image = self.shell.update(cx, |shell, _| {
-                    shell.engine.favicon(&profile, &url, icon.as_deref())
-                });
-                let selected = i == *index;
-                div()
-                    .id(("switcher", i))
-                    .h(px(40.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(10.))
-                    .when(selected, |d| {
-                        d.bg(color(if theme.dark {
-                            "rgba(255,255,255,0.3)"
-                        } else {
-                            "rgba(0,0,0,0.18)"
-                        }))
-                        .border(px(0.5))
-                        .border_color(color(if theme.dark {
-                            "rgba(255,255,255,0.15)"
-                        } else {
-                            "rgba(0,0,0,0.1)"
-                        }))
-                    })
-                    .child(crate::command_bar::tab_icon(
-                        custom.as_deref(),
-                        image,
-                        &url,
-                        18.,
-                        theme,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .h(px(17.))
-                                    .text_size(px(13.))
-                                    .font_weight(if selected {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .child(crate::site::fade_text(title)),
-                            )
-                            .when(!url.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .h(px(14.))
-                                        .text_size(px(11.))
-                                        .text_color(color(&theme.text_secondary))
-                                        .child(crate::site::fade_text(
-                                            bay_core::input::suggest::display_url(&url),
-                                        )),
-                                )
-                            }),
-                    )
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered && let Some((_, index, _)) = this.switcher.as_mut() {
-                            *index = i;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some((_, index, _)) = this.switcher.as_mut() {
-                                *index = i;
-                            }
-                            this.commit_switcher(window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        Some(
-            gpui::deferred(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div().w(px(400.)).occlude().child(
-                            div()
-                                .rounded(px(16.))
-                                .bg(color(&theme.panel))
-                                .border(px(0.5))
-                                .border_color(color(&theme.panel_border))
-                                .shadow(vec![gpui::BoxShadow {
-                                    color: gpui::hsla(
-                                        0.,
-                                        0.,
-                                        0.,
-                                        theme.panel_shadow_opacity as f32,
-                                    ),
-                                    offset: gpui::point(px(0.), px(12.)),
-                                    blur_radius: px(28.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
-                                .child(
-                                    div()
-                                        .p(px(8.))
-                                        .flex()
-                                        .flex_col()
-                                        .text_color(color(&theme.text_primary))
-                                        .child(
-                                            div()
-                                                .px(px(8.))
-                                                .pb(px(6.))
-                                                .pt(px(2.))
-                                                .text_size(px(11.))
-                                                .line_height(px(13.))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(color(&theme.text_tertiary))
-                                                .child("Recent Tabs"),
-                                        )
-                                        .children(rows),
-                                ),
-                        ),
-                    ),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
     }
 
     /// Shows the hidden sidebar over the page.
@@ -739,7 +565,7 @@ impl BrowserWindow {
                 self.pointer_in_peek = false;
                 self.hide_peek(cx);
             }
-            Some("focus") => self.focus_sidebar(window, cx),
+            Some("focus") => self.focus_tabs(window, cx),
             Some("reduceMotion") => {
                 cx.set_reduce_motion(command["enabled"].as_bool().unwrap_or(false));
                 cx.notify();
@@ -790,14 +616,41 @@ impl BrowserWindow {
         }
     }
 
+    /// Focus Sidebar: the keyboard goes to the tabs, down the side or across the top, which show if they're hidden.
+    fn focus_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let b = &self.shell.read(cx).store;
+        let top = b.windows.get(&self.id).is_some_and(|w| {
+            w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top")
+        });
+        if !top {
+            return self.focus_sidebar(window, cx);
+        }
+        if crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("tab_strip_focus");
+        }
+        self.shell.update(cx, |shell, cx| {
+            let b = &mut shell.store;
+            if b.windows.get(&self.id).is_some_and(|w| !w.sidebar_open) {
+                b.toggle_sidebar(&self.id);
+            }
+            b.close_panel(&self.id);
+            shell.changed(cx);
+        });
+        // The command bar it may have closed doesn't hand the keyboard back to the page.
+        self.bar_was_open = false;
+        window.focus(&self.strip_focus, cx);
+        cx.notify();
+    }
+
     /// The shown page's keyboard focus, else the window's.
     pub fn focus_handle_for_page(&self, cx: &App) -> FocusHandle {
         let shell = self.shell.read(cx);
-        shell
-            .store
-            .active_tab_id(&self.id, None)
-            .and_then(|id| shell.live(&id))
-            .map_or_else(|| self.focus.clone(), |live| live.native.focus_handle(cx))
+        let tab = shell.store.active_tab_id(&self.id, None);
+        tab.and_then(|id| match shell.live(&id) {
+            Some(live) => Some(live.native.focus_handle(cx)),
+            None => self.pages.focus_handle(&id),
+        })
+        .unwrap_or_else(|| self.focus.clone())
     }
 
     /// Renames the row (`t:`, `g:` or `f:`) in place: its field holds its name, selected, and takes the keyboard.
@@ -893,9 +746,9 @@ impl BrowserWindow {
         };
         self.pages
             .keep(|tab, page| shown.iter().any(|(t, p)| t == tab && *p == page));
-        let host: bay_pages::Host = self.host.clone();
+        let host: bay_parts::page::Host = self.host.clone();
         for (tab, page) in &shown {
-            self.pages.view(&host, &self.id, tab, page, window, cx);
+            self.pages.open(&host, &self.id, tab, page, window, cx);
         }
     }
 
@@ -953,162 +806,6 @@ impl BrowserWindow {
         }
         theme
     }
-
-    fn shown_find_tab(&self, cx: &App) -> Option<String> {
-        let b = &self.shell.read(cx).store;
-        b.active_tab_id(&self.id, None)
-            .filter(|id| b.find.get(id).is_some_and(|f| f.open))
-    }
-
-    /// The query changed: the page looks for it as it's typed.
-    fn find_changed(&mut self, query: String, cx: &mut Context<Self>) {
-        let Some(tab) = self.shown_find_tab(cx) else {
-            return;
-        };
-        let shell = self.shell.clone();
-        shell.update(cx, |shell, cx| {
-            let empty = query.is_empty();
-            shell.store.set_find(&tab, |find| {
-                find.query.clone_from(&query);
-                if empty {
-                    find.count = None;
-                    find.active = 0;
-                }
-            });
-            if let Some(live) = shell.live(&tab) {
-                live.page().find(&query, true, false);
-            }
-            shell.changed(cx);
-        });
-    }
-
-    pub fn find_step(&mut self, tab: &str, forward: bool, cx: &mut Context<Self>) {
-        let shell = self.shell.read(cx);
-        let query = shell
-            .store
-            .find
-            .get(tab)
-            .map(|f| f.query.clone())
-            .unwrap_or_default();
-        if let Some(live) = shell.live(tab) {
-            live.page().find(&query, forward, true);
-        }
-    }
-
-    pub fn close_find(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = tab.to_owned();
-        self.find_request = None;
-        self.outline = None;
-        self.find_note = None;
-        let shell = self.shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.store.set_find(&tab, |find| {
-                find.open = false;
-                find.count = None;
-                find.active = 0;
-            });
-            if let Some(live) = shell.live(&tab) {
-                live.page().stop_finding(false);
-                let native = live.native.clone();
-                window.focus(&native.focus_handle(cx), cx);
-            }
-            shell.changed(cx);
-        });
-    }
-
-    /// Replace (or Replace All) in the page's focused field (site/selection.ts replaceInField).
-    pub fn replace_in_page(&mut self, tab: &str, all: bool, cx: &mut Context<Self>) {
-        let shell = self.shell.read(cx);
-        let Some(query) = shell
-            .store
-            .find
-            .get(tab)
-            .map(|f| f.query.clone())
-            .filter(|q| !q.is_empty())
-        else {
-            return;
-        };
-        let Some(live) = shell.live(tab) else {
-            return;
-        };
-        let replacement = self.replace_field.read(cx).text().to_owned();
-        let args = serde_json::to_string(&(query.clone(), replacement, all)).unwrap_or_default();
-        let code = format!(
-            "({})({})",
-            include_str!(concat!(env!("OUT_DIR"), "/replace.js")),
-            &args[1..args.len() - 1]
-        );
-        let view = cx.entity().downgrade();
-        let tab = tab.to_owned();
-        let async_cx = cx.to_async();
-        live.page().evaluate(&code, move |answer| {
-            let result: Option<serde_json::Value> =
-                answer.and_then(|a| serde_json::from_str(&a).ok());
-            let field = result
-                .as_ref()
-                .and_then(|r| r["field"].as_bool())
-                .unwrap_or(false);
-            let count = result
-                .as_ref()
-                .and_then(|r| r["count"].as_u64())
-                .unwrap_or(0);
-            let note = if !field {
-                Some(("Not in a text field".to_owned(), true))
-            } else if all || count == 0 {
-                Some((
-                    if count > 0 {
-                        format!("{count} replaced")
-                    } else {
-                        "No matches".to_owned()
-                    },
-                    count == 0,
-                ))
-            } else {
-                None
-            };
-            let _ = view.update(&mut async_cx.clone(), |this, cx| {
-                this.find_note = note;
-                this.find_note_version += 1;
-                let version = this.find_note_version;
-                if this.find_note.is_some() {
-                    cx.spawn(async move |view, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(2200))
-                            .await;
-                        let _ = view.update(cx, |this, cx| {
-                            if this.find_note_version == version {
-                                this.find_note = None;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                if let Some(live) = this.shell.read(cx).live(&tab) {
-                    live.page().find(&query, true, false);
-                }
-                cx.notify();
-            });
-        });
-    }
-
-    fn on_close_find(&mut self, _: &CloseFind, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.close_find(&tab, window, cx);
-        }
-    }
-
-    fn on_find_next(&mut self, _: &FindNext, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.find_step(&tab, true, cx);
-        }
-    }
-
-    fn on_find_previous(&mut self, _: &FindPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.shown_find_tab(cx) {
-            self.find_step(&tab, false, cx);
-        }
-    }
 }
 
 impl Focusable for BrowserWindow {
@@ -1133,24 +830,27 @@ impl Render for BrowserWindow {
         // Sample once before deriving the backdrop, rows and footer for this frame.
         self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
-        if theme.glass != self.see_through {
-            self.see_through = theme.glass;
-            window.set_background_appearance(if theme.glass {
+        crate::telemetry::glass_supported(window.liquid_glass_available());
+        let see_through = bay_widgets::ui::see_through(&theme, window);
+        if see_through != self.see_through {
+            self.see_through = see_through;
+            window.set_background_appearance(if see_through {
                 WindowBackgroundAppearance::Transparent
             } else {
                 WindowBackgroundAppearance::Opaque
             });
         }
-        let placeholder = color(&theme.placeholder);
+        self.tools = glass_state(&theme, window);
+        let roles = theme.roles(Ground::Window);
+        let placeholder = ink(roles.text_faint);
         if self.last_placeholder != Some(placeholder) {
             self.last_placeholder = Some(placeholder);
-            for field in [&self.find_field, &self.replace_field] {
-                field.update(cx, |field, cx| field.style(placeholder.into(), 14., cx));
-            }
-            self.rename_field
-                .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
+            self.rename_field.update(cx, |field, cx| {
+                field.style(placeholder.into(), TextRole::Body.size(), cx)
+            });
         }
         let plugin_profile = {
             let shell = self.shell.read(cx);
@@ -1182,7 +882,7 @@ impl Render for BrowserWindow {
                 .flex()
                 .flex_col()
                 .bg(color(&theme.card))
-                .text_color(color(&theme.text_primary))
+                .text_color(ink(roles.text))
                 .key_context(crate::plugins::recovery::window_context(&self.id))
                 .track_focus(&self.focus)
                 .on_key_down(crate::platform::a11y::tab_navigation)
@@ -1191,6 +891,7 @@ impl Render for BrowserWindow {
                     r.child(self.command_bar.clone())
                 })
                 .children(crate::toast::toast_layer(self, &theme, cx))
+                .children(crate::cli::control_pill_layer(&theme, window, cx))
                 .children(crate::onboarding::overlay(&self.id, cx))
                 .children(crate::prompts::dialog_overlay(&self.id, cx))
                 .into_any_element();
@@ -1264,6 +965,12 @@ impl Render for BrowserWindow {
         if dock.moving(now) {
             window.request_animation_frame();
         }
+        // Docked while it's slid out over the page: the same sidebar goes to its place.
+        let settling = self.motion.sidebar_settling.follow(
+            dock_progress,
+            dock.moving(now) && !tab_layout_top && !small && !fullscreen_page,
+            sidebar_open && self.peek_out,
+        );
         let slot = if small && !fullscreen_page {
             crate::little_bay::INSET
         } else if dock_mounted && !tab_layout_top {
@@ -1348,11 +1055,17 @@ impl Render for BrowserWindow {
         }
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
-        if !can_peek {
+        if settling.is_some() {
+            self.peek_target = sidebar_open || self.pointer_in_peek;
+        } else if !can_peek {
             self.peek_target = false;
+            if sidebar_open {
+                // It's docked: nothing is left over the page to slide away.
+                self.motion.sidebar_peek = bay_runtime::sidebar_motion::Slide::new(0.);
+            }
         }
         self.motion.sidebar_peek.set_target(
-            if can_peek && self.peek_target { 1. } else { 0. },
+            if self.peek_target { 1. } else { 0. },
             now,
             cx.reduce_motion(),
         );
@@ -1361,7 +1074,7 @@ impl Render for BrowserWindow {
             serde_json::json!({
                 "at": now, "window": self.id,
                 "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
-                "dock": dock_progress, "peek": peek_progress,
+                "dock": dock_progress, "peek": peek_progress, "settling": settling,
                 "peekLive": self.peek_out, "peekTarget": self.peek_target,
                 "slot": slot, "sidebarWidth": sidebar_width,
                 "reduced": cx.reduce_motion(), "keyboard": self.sidebar.keyboard_row,
@@ -1376,8 +1089,20 @@ impl Render for BrowserWindow {
         // frame where the peek unmounts and there may be no further redraw.
         use bay_runtime::sidebar_motion::SidebarFrame;
         let dock_frame = SidebarFrame::dock(dock_progress, sidebar_width, layout::CARD_INSET);
-        let peek_frame = SidebarFrame::peek(peek_progress, sidebar_width);
-        let peeking = can_peek && self.peek_out;
+        let settled = settling.unwrap_or(0.);
+        let peek_frame = SidebarFrame::peek(peek_progress, sidebar_width).settling(settled);
+        let peek_top = if caption_bar {
+            caption.height
+        } else {
+            layout::CARD_TOP
+        };
+        let docked_top = if caption.sidebar_under_caption {
+            caption.height
+        } else {
+            0.
+        };
+        let peek_top = peek_top + (docked_top - peek_top) * settled;
+        let peeking = (can_peek || settling.is_some()) && self.peek_out;
         let lights = {
             use crate::platform::shell::LightsMode;
             let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
@@ -1400,7 +1125,11 @@ impl Render for BrowserWindow {
                 Some(crate::tab_strip::LIGHTS_CENTER)
             } else if follows_sidebar && opacity > 0. {
                 let left = header.left(right, viewport_width, sidebar_width);
-                let top = if peeking { layout::CARD_TOP } else { 0. };
+                let top = if peeking {
+                    layout::CARD_TOP * (1. - settled)
+                } else {
+                    0.
+                };
                 Some((
                     f64::from(((left + 25.) * 2.).round() / 2.),
                     f64::from(top + 27.),
@@ -1418,11 +1147,12 @@ impl Render for BrowserWindow {
                 },
             }
         };
-        let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
-            let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
-            let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-            self.sidebar_swipe_area(slide, cx)
-        });
+        let sidebar =
+            (dock_mounted && !small && !tab_layout_top && settling.is_none()).then(|| {
+                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
+                self.sidebar_swipe_area(slide, cx)
+            });
         let peek = peeking.then(|| {
             if tab_layout_top {
                 let width = (f32::from(viewport.width) - 13.).max(0.);
@@ -1448,21 +1178,30 @@ impl Render for BrowserWindow {
             self.make_pages(window, cx);
             card::render(self, &theme, &card_layout, window, cx)
         });
-        let switcher = self.render_switcher(&theme, cx);
-        // The hovered row's card, beside the sidebar or its peek.
+        // New Tab starts its motions as it draws.
+        if bay_widgets::motion::moving(&self.id, cx) {
+            window.request_animation_frame();
+        }
+        let switcher = self.render_switcher(&theme, window, cx);
+        // The hovered row's card, beside the sidebar or its peek. A panel or the tab switcher ends it.
+        if !extension_overlays.is_empty() || self.panel_is_open(cx) || self.switcher.is_some() {
+            self.dismiss_hover(cx);
+        }
         let hover_card = if window.is_window_active()
             && (sidebar_open
                 || (can_peek && self.peek_out)
                 || (strip.is_some() && !crate::tab_strip::drag::is_active(&self.id)))
         {
-            let edge = if sidebar_open { 0. } else { 6. };
+            let edge = if sidebar_open { 0. } else { PEEK_INSET };
             let left = if right {
                 viewport_width - edge - sidebar_width
             } else {
                 edge
             };
-            self.render_hover_card(&theme, left, sidebar_width, right, viewport_width, cx)
+            self.render_hover_card(&theme, left, sidebar_width, right, cx)
         } else {
+            // With what it was beside gone, it doesn't come back when that does.
+            self.dismiss_hover(cx);
             None
         };
         let meeting_alert = crate::calendar::alert::render(
@@ -1488,7 +1227,6 @@ impl Render for BrowserWindow {
                 } else {
                     0.
                 };
-                let size = (viewport_width, f32::from(viewport.height));
                 crate::site::sidebar_controls(self, &theme, left, sidebar_width, size, cx)
             })
             .flatten();
@@ -1532,7 +1270,7 @@ impl Render for BrowserWindow {
             .flex()
             .when(right, |root| root.flex_row_reverse())
             .when(!right, |root| root.flex_row())
-            .text_color(color(&theme.text_primary))
+            .text_color(ink(roles.text))
             .key_context(crate::plugins::recovery::window_context(&self.id))
             // Tabs dragged out of the window and let go there: another window takes them, or a new one opens.
             .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
@@ -1568,18 +1306,15 @@ impl Render for BrowserWindow {
                     this.dismiss_hover(cx);
                 }
             }))
-            .on_action(cx.listener(Self::on_close_find))
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.switcher_key(event, window, cx)),
             )
             .on_key_down(crate::platform::a11y::tab_navigation)
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.switcher_mouse_up(cx)))
-            .on_action(cx.listener(Self::on_find_next))
-            .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::undo_edit))
             .on_action(cx.listener(Self::commit_rename))
             .on_action(cx.listener(Self::cancel_rename))
-            .child(WindowBackdrop::new(&theme))
+            .child(WindowBackdrop::new(&theme, frame_on_glass(&theme, window)))
             .track_focus(&self.focus)
             .child(
                 div()
@@ -1590,11 +1325,7 @@ impl Render for BrowserWindow {
                     .children(sidebar.map(|sidebar| {
                         div()
                             .absolute()
-                            .top(px(if caption.sidebar_under_caption {
-                                caption.height
-                            } else {
-                                0.
-                            }))
+                            .top(px(docked_top))
                             .bottom_0()
                             .w(px(sidebar_width))
                             .left(px(if right { 0. } else { dock_frame.inset }))
@@ -1662,12 +1393,15 @@ impl Render for BrowserWindow {
                     .id("peek-strip")
                     .absolute()
                     .when(tab_layout_top, |d| {
-                        d.top_0().left(px(78.)).right_0().h(px(6.))
+                        d.top_0()
+                            .left(px(STRIP_PEEK_LEFT))
+                            .right_0()
+                            .h(px(STRIP_PEEK_EDGE))
                     })
                     .when(!tab_layout_top, |d| {
                         d.top(px(layout::SIDEBAR_HEADER))
                             .bottom_0()
-                            .w(px(8.))
+                            .w(px(PEEK_EDGE))
                             .when(right, |d| d.right_0())
                             .when(!right, |d| d.left_0())
                     })
@@ -1681,7 +1415,34 @@ impl Render for BrowserWindow {
                 root.child(strip)
             })
             .when_some(peek, |root, peek| {
-                let tint = color(&theme.window_tint[0]);
+                // Over the page: glass or solid as the window's tools are, in the frame's own colors, with the edge and
+                // shadow of what floats.
+                // Going to its docked place, it comes down onto the frame it will be part of.
+                let lifted = 1. - settled;
+                let radius = px(corner::CARD * lifted);
+                let edge = if roles.contrast {
+                    px(1.)
+                } else {
+                    px(1. / window.scale_factor())
+                };
+                let rim = div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border(edge)
+                    .border_color(ink(roles.panel_edge).opacity(lifted))
+                    .pointer_events_none();
+                let behind =
+                    bay_parts::page::page_behind(&self.shell.read(cx).store, &self.id, &theme)
+                        .unwrap_or(roles.ground[0]);
+                let backdrop = WindowBackdrop::over_page(
+                    &theme,
+                    self.tools,
+                    frame_on_glass(&theme, window),
+                    behind,
+                    corner::CARD * lifted,
+                    lifted,
+                );
                 if tab_layout_top {
                     return root
                         .child(
@@ -1690,7 +1451,7 @@ impl Render for BrowserWindow {
                                 .absolute()
                                 .left_0()
                                 .right_0()
-                                .top(px(50.))
+                                .top(px(STRIP_PEEK_FOOT))
                                 .bottom_0()
                                 .on_mouse_move(cx.listener(|this, _, _, cx| {
                                     this.pointer_in_peek = false;
@@ -1701,23 +1462,12 @@ impl Render for BrowserWindow {
                             div()
                                 .id("tab-strip-peek")
                                 .absolute()
-                                .left(px(6.))
-                                .right(px(6.))
-                                .top(px(4. - (1. - peek_progress) * 54.))
-                                .h(px(46.))
-                                .rounded(px(12.))
-                                .bg(tint)
-                                .border(px(0.5))
-                                .border_color(color(&theme.panel_border))
-                                .shadow(vec![gpui::BoxShadow {
-                                    color: gpui::black().opacity(theme.panel_shadow_opacity as f32),
-                                    offset: gpui::point(px(0.), px(6.)),
-                                    blur_radius: px(20.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
-                                .opacity(peek_progress)
                                 .occlude()
+                                .left(px(PEEK_INSET))
+                                .right(px(PEEK_INSET))
+                                .top(px(STRIP_PEEK_TOP - (1. - peek_progress) * STRIP_PEEK_TRAVEL))
+                                .h(px(STRIP_PEEK_HEIGHT))
+                                .opacity(peek_progress)
                                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                     this.pointer_in_peek = *hovered;
                                     if *hovered {
@@ -1726,59 +1476,53 @@ impl Render for BrowserWindow {
                                         this.hide_peek(cx);
                                     }
                                 }))
+                                .child(backdrop.top())
                                 .child(
                                     div()
                                         .absolute()
                                         .left_0()
                                         .right_0()
-                                        .top(px(2.))
-                                        .h(px(42.))
+                                        .top(px(STRIP_PEEK_PAD))
+                                        .h(px(layout::TOP_STRIP_HEIGHT))
                                         .child(peek),
-                                ),
+                                )
+                                .child(rim),
                         );
                 }
-                root.child(
+                root.when(settling.is_none(), |root| {
                     // The rest of the window hides it: the pointer reaching the page, or a click there.
-                    div()
-                        .id("peek-away")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .when(right, |d| d.left_0().right(px(6. + sidebar_width)))
-                        .when(!right, |d| d.right_0().left(px(6. + sidebar_width)))
-                        .on_mouse_move(cx.listener(|this, _, _, cx| {
-                            this.pointer_in_peek = false;
-                            this.hide_peek(cx);
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
+                    root.child(
+                        div()
+                            .id("peek-away")
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .when(right, |d| d.left_0().right(px(PEEK_INSET + sidebar_width)))
+                            .when(!right, |d| d.right_0().left(px(PEEK_INSET + sidebar_width)))
+                            .on_mouse_move(cx.listener(|this, _, _, cx| {
                                 this.pointer_in_peek = false;
-                                this.peek_target = false;
-                                cx.notify();
-                            }),
-                        ),
-                )
+                                this.hide_peek(cx);
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.pointer_in_peek = false;
+                                    this.peek_target = false;
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .id("sidebar-peek")
                         .absolute()
-                        .top(px(if caption_bar {
-                            caption.height
-                        } else {
-                            layout::CARD_TOP
-                        }))
-                        .bottom(px(layout::CARD_INSET))
+                        .occlude()
+                        .top(px(peek_top))
+                        .bottom(px(layout::CARD_INSET * lifted))
                         .w(px(sidebar_width))
                         .when(right, |d| d.right(px(peek_frame.inset)))
                         .when(!right, |d| d.left(px(peek_frame.inset)))
-                        .rounded(px(12.))
-                        .overflow_hidden()
-                        .bg(tint)
-                        .border(px(0.5))
-                        .border_color(color(&theme.panel_border))
-                        .shadow_lg()
-                        .occlude()
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             this.pointer_in_peek = *hovered;
                             if *hovered {
@@ -1788,7 +1532,9 @@ impl Render for BrowserWindow {
                             }
                         }))
                         .opacity(peek_frame.opacity)
-                        .child(peek),
+                        .child(backdrop)
+                        .child(div().size_full().overflow_hidden().child(peek))
+                        .child(rim),
                 )
             })
             .on_modifiers_changed(cx.listener(
@@ -1838,6 +1584,18 @@ impl Render for BrowserWindow {
             .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
+            .children(design_samples(&theme, window, cx))
             .into_any_element()
+    }
+}
+
+/// In a development build, the shared glass surfaces over the page (`bay://design`, Material).
+fn design_samples(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement> {
+    #[cfg(debug_assertions)]
+    return bay_widgets::ui::gallery::floating(theme, window, cx);
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (theme, window, cx);
+        None
     }
 }

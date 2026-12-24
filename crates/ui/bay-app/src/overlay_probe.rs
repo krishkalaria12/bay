@@ -159,3 +159,38 @@ pub fn dev(shell: &Entity<Shell>, command: &Value, cx: &mut App) -> Value {
     let state = cx.default_global::<Evidence>();
     json!({"snapshot":state.snapshot,"trace":state.trace})
 }
+
+/// Shows the shared surfaces over every window's page (`"float"`), and lists the Liquid Glass each window last drew.
+#[cfg(debug_assertions)]
+pub fn glass(command: &Value, cx: &mut App) -> Value {
+    if command.get("float").is_some() {
+        bay_widgets::ui::gallery::float(&command["float"], cx);
+    }
+    let mut windows = Vec::new();
+    for handle in cx.windows() {
+        let drawn = handle.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let regions: Vec<Value> = window
+                .drawn_liquid_glass()
+                .iter()
+                .map(|region| {
+                    let bounds = [
+                        region.bounds.origin.x,
+                        region.bounds.origin.y,
+                        region.bounds.size.width,
+                        region.bounds.size.height,
+                    ]
+                    .map(|side| side.as_f32() / scale);
+                    json!({"id": region.id.to_string(), "bounds": bounds, "alpha": region.alpha,
+                        "tint": region.tint.map(|tint| [tint.r, tint.g, tint.b, tint.a]),
+                        "backed": region.backing.is_some()})
+                })
+                .collect();
+            json!({"window": format!("{:?}", handle.window_id()), "glass": regions,
+                "available": window.liquid_glass_available(),
+                "composites": window.composites_liquid_glass()})
+        });
+        windows.extend(drawn.ok());
+    }
+    json!(windows)
+}

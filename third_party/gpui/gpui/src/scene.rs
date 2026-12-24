@@ -5,18 +5,21 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-    TimedTransformation, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, BackdropAppearance, Background, Bounds, ContentMask, Corners, Edges,
+    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels,
+    Size, TimedTransformation, bounds_tree::BoundsTree, point,
 };
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
 };
 
+mod group;
 mod paint_effects;
 mod visual_effect;
 
+use group::OpenGroup;
+pub use group::SceneGroup;
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};
 
@@ -78,6 +81,9 @@ pub struct Scene {
     attached_views: Vec<PaintNativeView>,
     pub liquid_glass_regions: Vec<LiquidGlassRegion>,
     pub visual_effect_regions: Vec<VisualEffectRegion>,
+    pub groups: Vec<SceneGroup>,
+    /// The scene around the group being painted, while there is one.
+    open_group: Option<Box<OpenGroup>>,
     animations: Vec<SpriteAnimation>,
     paint_transform: Option<PaintTransform>,
     fade_ramps: SmallVec<[FadeRamp; 2]>,
@@ -102,6 +108,8 @@ impl Scene {
         self.attached_views.clear();
         self.liquid_glass_regions.clear();
         self.visual_effect_regions.clear();
+        self.groups.clear();
+        self.open_group = None;
         self.animations.clear();
         self.paint_transform = None;
         self.fade_ramps.clear();
@@ -226,6 +234,9 @@ impl Scene {
             };
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
+        for group in &mut self.groups {
+            group.scene.advance_animations(elapsed);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -301,7 +312,10 @@ impl Scene {
                     self.insert_layer_part(std::mem::take(&mut part));
                     self.place_visual_effect(region);
                 }
-                PaintOperation::StartLayer | PaintOperation::EndLayer => {}
+                PaintOperation::StartLayer
+                | PaintOperation::EndLayer
+                | PaintOperation::StartGroup(_)
+                | PaintOperation::EndGroup => {}
             }
         }
         self.insert_layer_part(part);
@@ -480,6 +494,8 @@ impl Scene {
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::StartGroup(opacity) => self.push_group(*opacity),
+                PaintOperation::EndGroup => self.pop_group(),
                 PaintOperation::LiquidGlass(region) => self.insert_liquid_glass(*region),
                 PaintOperation::VisualEffect(region) => self.insert_visual_effect(*region),
             }
@@ -488,6 +504,7 @@ impl Scene {
 
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+        debug_assert!(self.open_group.is_none(), "unbalanced scene groups");
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
@@ -520,6 +537,7 @@ impl Scene {
                 }
             }
         }
+        self.finish_groups();
     }
 
     /// Drops every occurrence of a native view but the one painted first,
@@ -583,6 +601,8 @@ impl Scene {
             surfaces_iter: self.surfaces.iter().peekable(),
             native_views_start: 0,
             native_views_iter: self.native_views.iter().peekable(),
+            groups_start: 0,
+            groups_iter: self.groups.iter().peekable(),
         }
     }
 }
@@ -657,6 +677,7 @@ pub(crate) enum PrimitiveKind {
     PolychromeSprite,
     Surface,
     NativeView,
+    Group,
 }
 
 impl PrimitiveKind {
@@ -682,6 +703,8 @@ pub(crate) enum PaintOperation {
     VisualEffect(VisualEffectRegion),
     StartLayer,
     EndLayer,
+    StartGroup(f32),
+    EndGroup,
 }
 
 #[derive(Clone)]
@@ -783,6 +806,8 @@ struct BatchIterator<'a> {
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
     native_views_start: usize,
     native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
+    groups_start: usize,
+    groups_iter: Peekable<slice::Iter<'a, SceneGroup>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -824,6 +849,10 @@ impl<'a> Iterator for BatchIterator<'a> {
                     .peek()
                     .map(|native_view| native_view.order),
                 PrimitiveKind::NativeView,
+            ),
+            (
+                self.groups_iter.peek().map(|group| group.order),
+                PrimitiveKind::Group,
             ),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
@@ -986,6 +1015,20 @@ impl<'a> Iterator for BatchIterator<'a> {
                     native_views_start..native_views_end,
                 ))
             }
+            PrimitiveKind::Group => {
+                let groups_start = self.groups_start;
+                let mut groups_end = groups_start + 1;
+                self.groups_iter.next();
+                while self
+                    .groups_iter
+                    .next_if(|group| (group.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    groups_end += 1;
+                }
+                self.groups_start = groups_end;
+                Some(PrimitiveBatch::Groups(groups_start..groups_end))
+            }
         }
     }
 }
@@ -1019,6 +1062,8 @@ pub enum PrimitiveBatch {
     },
     Surfaces(Range<usize>),
     NativeViews(Range<usize>),
+    /// [`Scene::groups`], each drawn beforehand and laid in from its picture.
+    Groups(Range<usize>),
 }
 
 impl PrimitiveBatch {
@@ -1052,6 +1097,7 @@ impl PrimitiveBatch {
             }
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
             Self::NativeViews(range) => format!("native views ({})", range.len()),
+            Self::Groups(range) => format!("groups ({})", range.len()),
         }
     }
 }
@@ -1108,7 +1154,23 @@ pub struct Shadow {
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
-    pub pad: u32, // align to 8 bytes
+    /// For a drop shadow kept outside its element, how far the shadow sits from the element, as
+    /// [`Shadow::outside`] packs it. 0 for one that's drawn whole.
+    pub knockout: u32,
+}
+
+impl Shadow {
+    /// The packed offset's steps to a device pixel, as the shaders read them.
+    const KNOCKOUT_STEPS: f32 = 64.;
+
+    /// Packs how far a shadow's shape sits from the element it leaves clear.
+    pub(crate) fn outside(offset: Point<ScaledPixels>) -> u32 {
+        let pack = |value: ScaledPixels| {
+            let steps = (value.0 * Self::KNOCKOUT_STEPS).round();
+            (steps.clamp(-32767., 32767.) as i32 + 32768) as u32
+        };
+        pack(offset.x) | (pack(offset.y) << 16)
+    }
 }
 
 impl From<Shadow> for Primitive {
@@ -1498,6 +1560,10 @@ pub struct LiquidGlassRegion {
     pub group_id: Option<u64>,
     /// The native glass view's alpha, from 0 to 1. Regions with different alphas never merge.
     pub alpha: f32,
+    /// A color under the glass, below the native views it reaches over.
+    pub backing: Option<Rgba>,
+    /// Whether the glass is light or dark, or `None` for the window's own.
+    pub appearance: Option<BackdropAppearance>,
 }
 
 #[allow(missing_docs)]

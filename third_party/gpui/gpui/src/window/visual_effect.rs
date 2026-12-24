@@ -51,7 +51,7 @@ impl Window {
         let id = match effect.id {
             Some(id) => id & !IMPLICIT_ID,
             None => {
-                let index = self.next_frame.scene.visual_effect_regions.len() as u64 + 1;
+                let index = self.next_frame.scene.visual_effect_count() as u64 + 1;
                 let scope = self.element_id_stack.hash().as_u64();
                 IMPLICIT_ID | (scope ^ index.wrapping_mul(0x9e37_79b9_7f4a_7c15))
             }

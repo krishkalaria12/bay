@@ -188,7 +188,7 @@ final class DiaAppleEvents: DiaScriptingSource {
     while true {
       attempt += 1
       if let windows = try readOnce() { return windows }
-      guard attempt < 3 else { throw DiaError.unreadable("Dia's tabs kept changing while they were read. Try again.") }
+      guard attempt < 3 else { throw DiaError.unreadable("Dia’s tabs kept changing while they were read. Try again.") }
     }
   }
 
@@ -346,13 +346,13 @@ enum DiaAutomation {
   static func error(_ code: OSStatus, timeout: TimeInterval) -> DiaError {
     switch code {
     case OSStatus(procNotFound), OSStatus(connectionInvalid):
-      .notRunning("Dia isn't running")
+      .notRunning("Dia isn’t running")
     case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent):
-      .locked("macOS didn't allow Bay to read Dia's tabs")
+      .locked("macOS didn’t allow Bay to read Dia’s tabs")
     case OSStatus(errAETimeout):
-      .unreadable("Dia didn't answer within \(Int(timeout)) seconds")
+      .unreadable("Dia didn’t answer within \(Int(timeout)) seconds")
     default:
-      .unreadable("Dia couldn't list its tabs (error \(code))")
+      .unreadable("Dia couldn’t list its tabs (error \(code))")
     }
   }
 }

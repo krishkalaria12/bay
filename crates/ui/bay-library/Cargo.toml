@@ -14,7 +14,7 @@ doctest = false
 [dependencies]
 base64 = "0.22"
 bay-host.workspace = true
-bay-pages.workspace = true
+bay-parts.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true

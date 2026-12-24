@@ -1,6 +1,6 @@
 //! Layout frames for background capture checks, without system input.
 
-use gpui::{Bounds, Div, Pixels, Stateful, canvas, prelude::*};
+use gpui::{AnyElement, Bounds, Pixels, canvas, div, prelude::*};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -19,21 +19,27 @@ impl Default for Controls {
 }
 
 impl Controls {
-    pub fn track(&self, name: impl Into<String>, element: Stateful<Div>) -> Stateful<Div> {
+    /// Notes where `element` is drawn, as `name`.
+    pub fn track(&self, name: impl Into<String>, element: impl IntoElement) -> AnyElement {
         if !self.enabled {
-            return element;
+            return element.into_any_element();
         }
         let (frames, name) = (self.frames.clone(), name.into());
-        element.relative().child(
-            canvas(
-                move |bounds, _, _| {
-                    frames.borrow_mut().insert(name.clone(), bounds);
-                },
-                |_, _, _, _| {},
+        div()
+            .relative()
+            .flex_none()
+            .child(element)
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        frames.borrow_mut().insert(name.clone(), bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
-            .absolute()
-            .inset_0(),
-        )
+            .into_any_element()
     }
 
     pub fn describe(&self) -> Value {

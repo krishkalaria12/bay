@@ -170,6 +170,25 @@ std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
   return origins;
 }
 
+bool HasExceptionOrigin(HostContentSettingsMap* map,
+                        ContentSettingsType type,
+                        std::string_view origin) {
+  if (!Registered(type)) {
+    return false;
+  }
+  for (const ContentSettingPatternSource& rule :
+       map->GetSettingsForOneType(type)) {
+    if (rule.source != content_settings::mojom::ProviderType::kPrefProvider ||
+        rule.incognito) {
+      continue;
+    }
+    if (OriginOfPattern(rule.primary_pattern) == origin) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Tells the app about content setting changes in the profile.
 class SiteSettingsState : public ProfileState,
                           public content_settings::Observer {
@@ -322,10 +341,11 @@ NN_ENGINE_CALL(nn_site_settings_get) {
   }
   HostContentSettingsMap* map = bay::MapFor(call.profile());
   const std::string origin = bay::Serialize(site);
+  const std::string requested_type = call.String("type");
   base::DictValue settings;
-  for (const bay::SettingType& type : bay::kTypes) {
+  auto add = [&](const bay::SettingType& type) {
     if (!bay::Registered(type.type)) {
-      continue;
+      return;
     }
     settings.Set(
         type.name,
@@ -333,7 +353,18 @@ NN_ENGINE_CALL(nn_site_settings_get) {
             .Set("value", bay::ValueName(
                               map->GetContentSetting(site, site, type.type)))
             .Set("isDefault",
-                 !bay::ExceptionOrigins(map, type.type).contains(origin)));
+                 !bay::HasExceptionOrigin(map, type.type, origin)));
+  };
+  if (!requested_type.empty()) {
+    const bay::SettingType* only = bay::TypeNamed(requested_type);
+    if (!only) {
+      return call.TakeReply().Error("unknown type");
+    }
+    add(*only);
+  } else {
+    for (const bay::SettingType& type : bay::kTypes) {
+      add(type);
+    }
   }
   call.TakeReply().Send(base::DictValue().Set("settings", std::move(settings)));
 }

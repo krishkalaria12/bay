@@ -55,7 +55,7 @@ impl PluginHost for ShellHost {
         )?;
         crate::platform::prepare_embedded_page(&page);
         let native = crate::platform::attach_page(&page, window, cx).ok()?;
-        native.set_background(gpui::rgb(0xffffff), cx);
+        native.set_background(gpui::white(), cx);
         page.set_visible(true);
         Some((page, native))
     }
@@ -85,7 +85,7 @@ pub(crate) fn needs_card(shell: &Shell, tab: &str, cx: &App) -> bool {
         || shell.store.find.get(tab).is_some_and(|find| find.open)
         || cx
             .try_global::<crate::prompts::PromptState>()
-            .is_some_and(|p| p.prompts.has_any(tab))
+            .is_some_and(|p| p.prompts.showing(tab).is_some())
         || shares.request_of(tab).is_some()
         || shares.tab_shares.contains_key(tab)
         || shares.tab_shares.values().any(|s| s.captured_tab_id == tab)

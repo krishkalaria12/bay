@@ -28,7 +28,7 @@ NN_ENGINE_CALL(nn_spell_words) {
   SpellcheckCustomDictionary* dictionary = DictionaryOf(call.profile());
   if (!dictionary) {
     return call.TakeReply().Error(
-        "Spell checking isn't available in this profile");
+        "Spell checking isn’t available in this profile");
   }
   base::ListValue words;
   for (const std::string& word : dictionary->GetWords()) {
@@ -58,7 +58,7 @@ NN_ENGINE_CALL(nn_spell_word) {
   }
   SpellcheckCustomDictionary* dictionary = DictionaryOf(call.profile());
   if (!dictionary || !dictionary->IsLoaded()) {
-    return call.TakeReply().Error("The dictionary isn't loaded yet");
+    return call.TakeReply().Error("The dictionary isn’t loaded yet");
   }
   const bool changed =
       *add ? dictionary->AddWord(word) : dictionary->RemoveWord(word);

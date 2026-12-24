@@ -188,7 +188,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   static var fraudWarnings = true
 
-  /// Settings › Engines › Warn about deceptive sites, for new pages and the open ones: a page's configuration shares
+  /// Settings › Privacy & Passwords › Warn about deceptive sites, for new pages and the open ones: a page's configuration shares
   /// its preferences with the page, which follows a change at its next navigation.
   func setFraudWarnings(_ on: Bool) {
     Self.fraudWarnings = on
@@ -212,7 +212,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     config.preferences.isElementFullscreenEnabled = !Self.background
     Self.allowPictureInPicture(config.preferences)
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
-    // Settings › Engines › Warn about deceptive sites (WebKitModule setFraudWarnings, which also reaches open pages).
+    // Settings › Privacy & Passwords › Warn about deceptive sites (WebKitModule setFraudWarnings, which also reaches open pages).
     config.preferences.isFraudulentWebsiteWarningEnabled = Self.fraudWarnings
     config.defaultWebpagePreferences.preferredContentMode = .desktop
     return config

@@ -68,7 +68,7 @@ fn testing() -> bool {
 }
 
 fn unavailable() -> Failure {
-    Failure::new("notFound", "Browser is unavailable")
+    Failure::new("notFound", "Couldn’t find that browser’s data")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -86,7 +86,7 @@ fn sources() -> Vec<Source> {
 /// Browser `id`'s data folder, to unlock.
 fn source(id: &str) -> Result<Source, Failure> {
     #[cfg(target_os = "macos")]
-    return super::places()
+    return bay_parts::import::places()
         .and_then(|places| places.import_source(id))
         .ok_or_else(unavailable);
     #[cfg(not(target_os = "macos"))]
@@ -99,7 +99,7 @@ fn source(id: &str) -> Result<Source, Failure> {
 /// A browser's profile by id.
 fn resolve(id: &str, profile: &str) -> Result<(Source, Value), Failure> {
     #[cfg(target_os = "macos")]
-    return super::places()
+    return bay_parts::import::places()
         .ok_or_else(unavailable)?
         .resolve(id, profile);
     #[cfg(not(target_os = "macos"))]
@@ -207,7 +207,7 @@ pub fn ask(verb: &str, args: &Value) -> Value {
             Value::Bool(safari_home().is_some_and(|home| bay_import::safari::has_access(&home)))
         }
         _ => {
-            json!({"error": "Import operation requires an asynchronous reply", "code": "async_only"})
+            json!({"error": "This import step can’t answer at once", "code": "async_only"})
         }
     }
 }
@@ -310,7 +310,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                         return bay_import::safari::load_export(Path::new(&path), Cancel(&flag));
                     }
                     let home = safari_home()
-                        .ok_or_else(|| Failure::new("notFound", "No Safari fixture home"))?;
+                        .ok_or_else(|| Failure::new("notFound", "Couldn’t find Safari’s data"))?;
                     bay_import::safari::load(&home, Cancel(&flag))
                 },
                 move |result| done(kept(&job, &cancel, result)),
@@ -318,7 +318,8 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
         }
         "import.write" => {
             let token = text("token");
-            let expired = || json!({"error": "The imported secrets expired. Run the import again", "code": "notFound"});
+            let expired =
+                || json!({"error": "The import took too long. Run it again", "code": "notFound"});
             let Some(kept) = session(&job, |s| s.kept.remove(&token)).flatten() else {
                 return done(expired());
             };
@@ -362,7 +363,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
         }
         "import.extension" => extension(args, job, cancel, Box::new(done)),
         _ => done(
-            json!({"error": "This import operation is unavailable on this desktop", "code": "unsupported"}),
+            json!({"error": "Bay can’t do this import step on this device", "code": "unsupported"}),
         ),
     }
 }
@@ -405,7 +406,7 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
         (text("browser"), text("source"), text("id"), text("profile"));
     if !profile_name(&profile) {
         return done(
-            json!({"error": "Unknown extension or destination profile", "code": "unsupported"}),
+            json!({"error": "Couldn’t find the extension or the profile it goes to", "code": "unsupported"}),
         );
     }
     let imported = imported_extensions(&profile);
@@ -418,7 +419,10 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
                 .into_iter()
                 .find(|e| e["id"] == id.as_str())
                 .ok_or_else(|| {
-                    Failure::new("notFound", "The source extension is no longer installed")
+                    Failure::new(
+                        "notFound",
+                        "The extension is no longer installed in the other browser",
+                    )
                 })?;
             let store = info["webStoreUrl"].is_string();
             let expected = info["destinationId"]
@@ -431,7 +435,7 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
             {
                 return Err(Failure::new(
                     "unsupported",
-                    "The extension has an invalid destination identity",
+                    "The extension’s ID isn’t valid",
                 ));
             }
             let verified = expected.as_ref().is_some_and(|e| {
@@ -440,7 +444,7 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
             if store && !verified {
                 return Err(Failure::new(
                     "unsupported",
-                    "The extension does not have a verified Chrome Web Store identity",
+                    "Couldn’t confirm the extension is from the Chrome Web Store",
                 ));
             }
             let prepared = if store {
@@ -450,7 +454,7 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
                 let root = imported.ok_or_else(|| {
                     Failure::new(
                         "unsupported",
-                        "Unpacked extension import is unavailable on this desktop",
+                        "Bay can’t import unpacked extensions on this device",
                     )
                 })?;
                 Some(bay_import::extensions::prepare(
@@ -541,7 +545,7 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
             let _ = std::fs::remove_dir_all(path);
         }
         return Err(unreadable(
-            "The engine returned an invalid extension import result",
+            "Couldn’t tell whether the extension was imported",
         ));
     };
     if !installed && let Some(path) = &prepared {
@@ -554,11 +558,11 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
     };
     let more = reply["warnings"].as_array().cloned().unwrap_or_default();
     let local = match (mode, store, installed) {
-        ("local", true, false) => Some(
-            "Kept the existing local extension installation. Automatic updates are unavailable.",
-        ),
+        ("local", true, false) => {
+            Some("Kept the copy of this extension you already have. It doesn’t update on its own.")
+        }
         ("local", _, true) if info["source"] != "firefox" => {
-            Some("Imported as a local extension. Automatic updates are unavailable.")
+            Some("Imported as a copy. It doesn’t update on its own.")
         }
         _ => None,
     };
@@ -598,7 +602,19 @@ async fn removable(prepared: &Path, profile: &str) -> bool {
 /// The source browser's Chromium key: DPAPI's on Windows.
 #[cfg(windows)]
 fn chromium_key(source: &Source) -> Result<bay_import::Plain, Failure> {
-    desktop::windows_key(&source.root)
+    let name = &source.name;
+    desktop::windows_key(&source.root).map_err(|e| {
+        let message = if e.code == "appBound" {
+            format!(
+                "{name} keeps its passwords from other apps. Skip the encrypted data, then import a passwords file exported from {name} in Settings."
+            )
+        } else {
+            format!(
+                "Couldn’t read the key {name} encrypts its data with. Try again, or skip the encrypted data."
+            )
+        };
+        Failure::new(e.code, message)
+    })
 }
 
 /// The source browser's Chromium key, from its Safe Storage password (asked only now, on the person's say-so).
@@ -610,7 +626,10 @@ fn chromium_key(source: &Source) -> Result<bay_import::Plain, Failure> {
         .map_err(|_| {
             Failure::new(
                 "locked",
-                "The source browser Safe Storage secret is unavailable",
+                format!(
+                    "Couldn’t read {}’s key from your keyring. Unlock the keyring and try again, or skip the encrypted data.",
+                    source.name
+                ),
             )
         })?;
     Ok(desktop::linux_key(&password))
@@ -627,7 +646,7 @@ fn chromium_key(source: &Source) -> Result<bay_import::Plain, Failure> {
         return Ok(desktop::mac_key(secret.as_bytes()));
     }
     if testing() {
-        return Err(Failure::new("locked", "No fixture keychain secret"));
+        return Err(Failure::new("locked", "No keychain secret for this test"));
     }
     keychain_key(service, account)
 }
@@ -638,15 +657,15 @@ fn keychain_key(service: &str, account: &str) -> Result<bay_import::Plain, Failu
         Ok(Some(secret)) => Ok(desktop::mac_key(&Zeroizing::new(secret))),
         Ok(None) => Err(Failure::new(
             "notFound",
-            format!("No {service} item in the Keychain"),
+            format!("Couldn’t find {service} in the Keychain"),
         )),
         Err(bay_secrets::SecretError::Locked) => Err(Failure::new(
             "locked",
-            format!("Access to {service} was denied"),
+            format!("macOS didn’t allow access to {service}"),
         )),
         Err(_) => Err(Failure::new(
             "locked",
-            format!("The Keychain couldn't read {service}"),
+            format!("Couldn’t read {service} from the Keychain"),
         )),
     }
 }
@@ -791,8 +810,8 @@ async fn write(
             if totals.get("error").is_none() {
                 totals["error"] = match &reply["error"] {
                     Value::String(error) => json!(error),
-                    _ if reply.is_object() => json!("The browser engine refused this import"),
-                    _ => json!("The browser engine could not finish the import"),
+                    _ if reply.is_object() => json!("Bay couldn’t save this data"),
+                    _ => json!("Bay couldn’t finish saving this data"),
                 };
             }
             continue;

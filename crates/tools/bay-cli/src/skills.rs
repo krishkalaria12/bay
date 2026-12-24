@@ -1,17 +1,22 @@
-//! `bay skills install`: put the bay agent skill where coding agents look for it.
-//!
-//! Mirrors apps/cli/src/skills.ts.
+//! `bay skills`: install, check, refresh, and print the self-verifying Bay agent skill
+//! (`SKILL.md` + lazy-loaded `references/*.md` + `.bay-skill.sha256` marker).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
+
+use crate::browse::short_sha256_hex;
 use crate::output::say;
 use crate::util::home_dir;
 
 pub const SKILL_NAME: &str = "bay";
+pub const SHA256_MARKER: &str = ".bay-skill.sha256";
 
-const SKILL_MD: &str = include_str!("skill/SKILL.md");
-const API_MD: &str = include_str!("skill/references/api.md");
+pub const SKILL_MD: &str = include_str!("skill/SKILL.md");
+pub const BROWSE_MD: &str = include_str!("skill/references/browse.md");
+pub const CONTROL_MD: &str = include_str!("skill/references/control.md");
+pub const API_MD: &str = include_str!("skill/references/api.md");
 
 /// Where each agent keeps skills: user level, then project level.
 pub const TARGETS: [(&str, &str, &str); 5] = [
@@ -21,6 +26,28 @@ pub const TARGETS: [(&str, &str, &str); 5] = [
     ("cursor", ".cursor/skills", ".cursor/skills"),
     ("opencode", ".config/opencode/skills", ".opencode/skills"),
 ];
+
+/// Deterministic SHA-256 hex digest covering `SKILL.md` and all bundled `references/*.md`.
+pub fn skill_digest() -> String {
+    let mut material = String::new();
+    material.push_str("SKILL.md\0");
+    material.push_str(SKILL_MD);
+    material.push_str("\0references/browse.md\0");
+    material.push_str(BROWSE_MD);
+    material.push_str("\0references/control.md\0");
+    material.push_str(CONTROL_MD);
+    material.push_str("\0references/api.md\0");
+    material.push_str(API_MD);
+    short_sha256_hex(material.as_bytes(), 64)
+}
+
+/// Prints `SKILL.md` (or `SKILL.md` + all `references/*.md` when `full` is true).
+pub fn get_skill_text(full: bool) -> String {
+    if !full {
+        return SKILL_MD.to_owned();
+    }
+    format!("{SKILL_MD}\n\n---\n\n{BROWSE_MD}\n\n---\n\n{CONTROL_MD}\n\n---\n\n{API_MD}")
+}
 
 pub fn is_ours(folder: &Path) -> bool {
     std::fs::read_to_string(folder.join("SKILL.md"))
@@ -48,6 +75,28 @@ pub fn destination(target: &str, project: bool) -> PathBuf {
     };
 
     base.join(SKILL_NAME)
+}
+
+/// Detects targets whose parent agent directory already exists on this machine (`--auto`).
+pub fn detect_auto_targets(project: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    for (id, user, project_dir) in TARGETS {
+        let base = if project {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(project_dir)
+        } else {
+            home_dir().join(user)
+        };
+        let parent_exists = base.parent().is_some_and(Path::exists) || base.exists();
+        if parent_exists {
+            found.push(id.to_owned());
+        }
+    }
+    if found.is_empty() {
+        found.push("general".to_owned());
+    }
+    found
 }
 
 pub fn install_into(folder: &Path) -> Result<(), String> {
@@ -88,9 +137,13 @@ fn install_into_with(
 
     let result = (|| -> Result<(), String> {
         let fresh = staging.path().join(SKILL_NAME);
-        std::fs::create_dir_all(fresh.join("references")).map_err(|error| error.to_string())?;
+        let refs = fresh.join("references");
+        std::fs::create_dir_all(&refs).map_err(|error| error.to_string())?;
         std::fs::write(fresh.join("SKILL.md"), SKILL_MD).map_err(|error| error.to_string())?;
-        std::fs::write(fresh.join("references").join("api.md"), API_MD)
+        std::fs::write(refs.join("browse.md"), BROWSE_MD).map_err(|error| error.to_string())?;
+        std::fs::write(refs.join("control.md"), CONTROL_MD).map_err(|error| error.to_string())?;
+        std::fs::write(refs.join("api.md"), API_MD).map_err(|error| error.to_string())?;
+        std::fs::write(fresh.join(SHA256_MARKER), format!("{}\n", skill_digest()))
             .map_err(|error| error.to_string())?;
 
         if std::fs::symlink_metadata(folder).is_ok() {
@@ -155,6 +208,131 @@ pub fn install(targets: &[String], project: bool) -> i32 {
     status
 }
 
+/// Reports installation status and SHA-256 freshness across every supported target.
+pub fn status(project: bool, as_json: bool) -> i32 {
+    let expected = skill_digest();
+    let mut rows = Vec::new();
+    for (id, _, _) in TARGETS {
+        let folder = destination(id, project);
+        let installed = folder.join("SKILL.md").is_file() && is_ours(&folder);
+        let marker = std::fs::read_to_string(folder.join(SHA256_MARKER))
+            .ok()
+            .map(|s| s.trim().to_owned());
+        let up_to_date = installed && marker.as_deref() == Some(expected.as_str());
+        rows.push(json!({
+            "target": id,
+            "path": folder.to_string_lossy(),
+            "installed": installed,
+            "upToDate": up_to_date,
+        }));
+    }
+    if as_json {
+        say(
+            &serde_json::to_string_pretty(&json!({ "sha256": expected, "targets": rows }))
+                .unwrap_or_else(|_| "{}".into()),
+        );
+    } else {
+        for row in &rows {
+            let state = if row["upToDate"] == json!(true) {
+                "up-to-date"
+            } else if row["installed"] == json!(true) {
+                "stale"
+            } else {
+                "not-installed"
+            };
+            say(&format!(
+                "{:12} {:14} {}",
+                row["target"].as_str().unwrap_or(""),
+                state,
+                row["path"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    0
+}
+
+/// Refreshes every already-installed Bay skill folder whose SHA-256 marker is outdated.
+pub fn refresh(project: bool) -> i32 {
+    let expected = skill_digest();
+    let mut to_update = Vec::new();
+    for (id, _, _) in TARGETS {
+        let folder = destination(id, project);
+        if folder.join("SKILL.md").is_file() && is_ours(&folder) {
+            let marker = std::fs::read_to_string(folder.join(SHA256_MARKER))
+                .ok()
+                .map(|s| s.trim().to_owned());
+            if marker.as_deref() != Some(expected.as_str()) {
+                to_update.push(id.to_owned());
+            }
+        }
+    }
+    if to_update.is_empty() {
+        say("All installed Bay skills are up to date.");
+        return 0;
+    }
+    install(&to_update, project)
+}
+
+/// Extracts shell-quoted `bay ...` command lines inside fenced `sh` code blocks in markdown,
+/// used by our CI skill-verification test to guarantee every example parses cleanly.
+pub fn extract_shell_bay_commands(markdown: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut in_sh = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if let Some(lang) = trimmed.strip_prefix("```") {
+            let lang = lang.trim();
+            if in_sh {
+                in_sh = false;
+            } else if matches!(lang, "sh" | "bash" | "zsh") {
+                in_sh = true;
+            }
+            continue;
+        }
+        if !in_sh || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Handle `cmd1 && cmd2` by checking the first segment if it starts with `bay `.
+        let segment = trimmed.split("&&").next().unwrap_or(trimmed).trim();
+        if segment.starts_with("bay ") || segment == "bay" {
+            out.push(split_shell_words(segment));
+        }
+    }
+    out
+}
+
+fn split_shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if c == '\\' && q == '"' {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            } else {
+                cur.push(c);
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c.is_whitespace() {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +393,28 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(recovery.join("SKILL.md")).unwrap(),
             "---\nname: bay\nold installation"
+        );
+    }
+
+    #[test]
+    fn install_writes_all_references_and_sha256_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("bay");
+        install_into(&folder).unwrap();
+        assert!(folder.join("SKILL.md").is_file());
+        assert!(folder.join("references/browse.md").is_file());
+        assert!(folder.join("references/control.md").is_file());
+        assert!(folder.join("references/api.md").is_file());
+        assert_eq!(
+            std::fs::read_to_string(folder.join(SHA256_MARKER))
+                .unwrap()
+                .trim(),
+            skill_digest()
+        );
+        assert!(
+            SKILL_MD.len() <= 6 * 1024,
+            "SKILL.md should stay concise (~5 KB, got {} bytes)",
+            SKILL_MD.len()
         );
     }
 }

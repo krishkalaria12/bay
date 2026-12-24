@@ -1,18 +1,18 @@
 //! A local, non-interactive Markdown subset. Links, HTML and image references
 //! stay literal. A single styled run tree bounds GPUI elements independently
 //! of the number of lines.
-use bay_theme::Theme;
-use bay_widgets::color;
+use bay_theme::design::Roles;
+use bay_widgets::ui::ink;
 use gpui::{FontWeight, HighlightStyle, StyledText};
 
-pub(super) fn styled(source: &str, theme: &Theme) -> StyledText {
-    let (out, highlights) = parse(source, theme);
+pub(super) fn styled(source: &str, r: &Roles) -> StyledText {
+    let (out, highlights) = parse(source, r);
     StyledText::new(out).with_highlights(highlights)
 }
 
 type Span = (std::ops::Range<usize>, HighlightStyle);
 
-fn parse(source: &str, theme: &Theme) -> (String, Vec<Span>) {
+fn parse(source: &str, r: &Roles) -> (String, Vec<Span>) {
     let mut out = String::with_capacity(source.len());
     let mut highlights = Vec::new();
     let strong = HighlightStyle {
@@ -20,11 +20,11 @@ fn parse(source: &str, theme: &Theme) -> (String, Vec<Span>) {
         ..Default::default()
     };
     let code = HighlightStyle {
-        background_color: Some(color(&theme.tab_hover).into()),
+        background_color: Some(ink(r.control).into()),
         ..Default::default()
     };
     let quote = HighlightStyle {
-        color: Some(color(&theme.text_secondary).into()),
+        color: Some(ink(r.text_second).into()),
         ..Default::default()
     };
     for (i, line) in source.lines().enumerate() {
@@ -90,7 +90,10 @@ mod tests {
     fn multibyte_spans_are_disjoint_and_external_content_is_literal() {
         let source =
             "# Café\n- **二** and `🔑`\n> text\n![icon](https://example.org) <b>unclosed **";
-        let (out, spans) = parse(source, &bay_theme::theme_for("plum:dark"));
+        let (out, spans) = parse(
+            source,
+            &bay_theme::theme_for("plum:dark").roles(bay_theme::design::Ground::Window),
+        );
         assert_eq!(
             out,
             "Café\n• 二 and 🔑\n│ text\n![icon](https://example.org) <b>unclosed **"

@@ -33,7 +33,7 @@ The program gets BAY_EVENT, BAY_TAB_ID, BAY_URL and BAY_TITLE in its environment
 stdin. It runs as you, outside Bay, and only watches: it can't stop or change the page. Up to --parallel run at once.
 
 Exit status: 0 stopped (or, with --once, the program's own), 1 bad arguments, 2 Bay can't be reached or quit, 130
-interrupted. Needs Settings › Advanced › Let the bay command control Bay, as bay exec does.";
+interrupted. Needs Settings › Extensions & Apps › Let the bay command control Bay, as bay exec does.";
 
 pub const MAX_WAITING: usize = 100;
 

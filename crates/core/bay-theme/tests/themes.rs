@@ -100,3 +100,21 @@ fn backdrop_controls_have_a_solid_fallback_when_the_desktop_or_a_clashing_page_s
     assert!(!theme_for("blue:light@#FAFAFA").backdrop_plate);
     assert!(!theme_for("blue:dark@#141414").backdrop_plate);
 }
+
+#[test]
+fn a_glass_window_runs_the_same_gradient_as_a_solid_one() {
+    let theme = |solid: &str| {
+        bay_theme::theme_for(&format!(
+            "custom|#3A6073,#733A43,#736A3A|0.50|0.30:dark{solid}"
+        ))
+    };
+    let (solid, glass) = (theme(""), theme(":glass"));
+    assert!(glass.glass && !solid.glass);
+    for t in [&solid, &glass] {
+        assert_eq!(t.backdrop.tint_color, "#3A6073", "from the first colour");
+        assert_eq!(t.backdrop.tint_end, "#736A3A", "to the last");
+        assert_ne!(t.window_tint[0], t.window_tint[1]);
+    }
+    let preset = bay_theme::theme_for("blue:light:glass");
+    assert_ne!(preset.backdrop.tint_color, preset.backdrop.tint_end);
+}

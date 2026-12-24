@@ -25,7 +25,7 @@ pub fn page_view(
     let page = PageView::new(token, false, profile, Some(url), None, "", false)?;
     engine::set_host(&page, host);
     let native = bay_platform::attach_page(&page, window, cx).ok()?;
-    native.set_background(gpui::rgb(0xffffff), cx);
+    native.set_background(gpui::white(), cx);
     page.set_visible(true);
     with(cx, |s| {
         s.pages.insert(

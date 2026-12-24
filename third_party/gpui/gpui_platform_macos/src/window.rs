@@ -2513,6 +2513,10 @@ impl PlatformWindow for MacWindow {
         self.0.lock().native_views.focused_callback = Some(callback);
     }
 
+    fn on_native_view_tabbed_out(&self, callback: Box<dyn FnMut(gpui::NativeViewId, bool)>) {
+        self.0.lock().native_views.tabbed_out_callback = Some(callback);
+    }
+
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
         self.0.lock().native_views.key_down_before_callback = Some(callback);
     }
@@ -4168,14 +4172,16 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
-    // AppKit may ask for a layer update while committing a transaction.
-    // Detaching a live link here and calling nextDrawable can wait for a
-    // buffer that this very commit needs to release. Let the link supply it.
-    if let FrameSource::Metal(frames) = &lock.frame_source
-        && (frames.is_attached() || frames.is_in_gesture_mode())
-    {
-        frames.wake();
-        return;
+    // AppKit may ask for a layer update while committing a transaction, and more
+    // than once per commit. Calling nextDrawable here can then wait for a buffer
+    // that this very commit needs to release. Let a running link supply it.
+    match &lock.frame_source {
+        FrameSource::Metal(frames) if frames.is_attached() || frames.is_in_gesture_mode() => {
+            frames.wake();
+            return;
+        }
+        FrameSource::DisplayLink(Some(frame_source)) if frame_source.is_running() => return,
+        FrameSource::Metal(_) | FrameSource::DisplayLink(_) => {}
     }
     if let Some(mut callback) = lock.request_frame_callback.take() {
         lock.renderer.set_presents_with_transaction(true);

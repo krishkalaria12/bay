@@ -251,7 +251,9 @@ impl Document {
         }
         // A timed save goes to the writer; one on quit is written here, after the writer's.
         match &self.writer {
-            Some(writer) if !now => writer.send(json),
+            Some(writer) if !now => {
+                writer.send(json);
+            }
             _ => self.dir.write(self.name, &json)?,
         }
         self.last = Some(hash);
@@ -259,8 +261,8 @@ impl Document {
     }
 }
 
-/// The thread that writes timed saves. It keeps the newest document until that one is on disk.
-struct Writer {
+/// The thread that writes a file's timed saves. It keeps the newest document until that one is on disk.
+pub(crate) struct Writer {
     shared: Arc<(Mutex<Queue>, Condvar)>,
 }
 
@@ -281,7 +283,11 @@ fn locked(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
 }
 
 impl Writer {
-    fn start(dir: DataDir, name: &'static str, retry_after: fn(u32) -> Duration) -> Option<Self> {
+    pub(crate) fn start(
+        dir: DataDir,
+        name: &'static str,
+        retry_after: fn(u32) -> Duration,
+    ) -> Option<Self> {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let theirs = shared.clone();
         std::thread::Builder::new()
@@ -341,15 +347,17 @@ impl Writer {
         locked(&self.shared.0)
     }
 
-    /// Queues the document in place of any older one still waiting.
-    fn send(&self, json: String) {
-        self.lock().next = Some(json);
+    /// Queues the document in place of any older one still waiting. Returns whether an earlier one wasn't written yet.
+    pub(crate) fn send(&self, json: String) -> bool {
+        let mut queue = self.lock();
+        let earlier = queue.next.replace(json).is_some() || queue.writing;
         self.shared.1.notify_all();
+        earlier
     }
 
     /// Waits for the write under way and any that's due, then takes back one that failed: the caller writes a newer
     /// document itself, and the old one must not land over it. Returns whether there was one.
-    fn settle(&self) -> bool {
+    pub(crate) fn settle(&self) -> bool {
         let mut queue = self.lock();
         while queue.writing || (queue.next.is_some() && queue.retry_at.is_none()) {
             queue = self

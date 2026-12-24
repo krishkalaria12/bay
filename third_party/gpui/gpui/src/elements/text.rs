@@ -4,6 +4,7 @@ use crate::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
     WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    window::a11y::debug::DrawnText,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -787,6 +788,25 @@ impl TextMeasure {
 }
 
 impl TextLayoutInner {
+    /// Notes how the text was drawn, for whoever inspects the frame's layout.
+    fn record_drawn(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let mut size = Size::default();
+        for line in &self.lines {
+            let line_size = line.size(self.line_height);
+            size.width = line_size.width.max(size.width);
+            size.height += line_size.height;
+        }
+        let text = self.lines.iter().map(|line| line.text.as_ref());
+        let drawn = DrawnText {
+            text: text.collect::<Vec<_>>().join("\n").into(),
+            bounds,
+            size,
+            line_height: self.line_height,
+            clip: window.content_mask().bounds,
+        };
+        window.a11y.drawn.texts.push(drawn);
+    }
+
     fn clone_measurement(&self) -> Self {
         Self {
             len: self.len,
@@ -897,6 +917,14 @@ impl TextLayout {
             .context("prepaint has not been performed")?;
 
         let line_height = element_state.line_height;
+        if window.a11y.is_active()
+            && window.a11y.captures_debug()
+            && !matches!(pass, TextPaintPass::Background)
+            && window.drawn_part(bounds).is_some()
+        {
+            element_state.record_drawn(bounds, window);
+        }
+
         let mut line_origin = bounds.origin;
         let text_style = window.text_style();
         for line in &element_state.lines {

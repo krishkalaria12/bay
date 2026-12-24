@@ -2,6 +2,7 @@ use super::{
     MacWindowState, WINDOW_STATE_IVAR, drop_window_state,
     native_views::{
         route_key_down, route_make_first_responder, route_perform_key_equivalent, route_send_event,
+        route_tab_out,
     },
     window_did_change_key_status, window_did_change_occlusion_state, window_did_change_screen,
     window_did_move, window_did_resize, window_state_if_set,
@@ -294,6 +295,14 @@ pub unsafe fn make_first_responder(
         )
     }
     .as_bool()
+}
+
+/// Tab has left the page that has the keyboard, or Shift-Tab (`backwards`).
+/// Returns whether GPUI took the keyboard.
+#[allow(clippy::missing_safety_doc)]
+pub unsafe fn tab_out(window: NonNull<c_void>, backwards: bool) -> bool {
+    let window = window.cast::<AnyObject>();
+    unsafe { route_tab_out(window.as_ref(), window_state(window.as_ptr()), backwards) }
 }
 
 #[allow(clippy::missing_safety_doc)]

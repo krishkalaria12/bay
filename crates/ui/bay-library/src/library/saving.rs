@@ -12,7 +12,7 @@ use gpui::{App, Task};
 use super::{LibraryState, data_dir, start};
 
 const REFUSED: &str =
-    "Your last change wasn't made. Check that your disk has free space, then try again.";
+    "Your last change wasn’t made. Check that your disk has free space, then try again.";
 const KEPT: &str = "Your changes stay here while Bay is open, and Bay keeps trying to save them.";
 
 /// A document's place in LibraryState.
@@ -25,7 +25,7 @@ trait Shelved: Document + 'static {
 
 impl Shelved for LibraryData {
     const ICON: &'static str = "books.vertical";
-    const COULDNT_SAVE: &'static str = "Couldn't save your Library";
+    const COULDNT_SAVE: &'static str = "Couldn’t save your Library";
     fn kept(state: &mut LibraryState) -> &mut Kept<Self> {
         &mut state.data
     }
@@ -36,7 +36,7 @@ impl Shelved for LibraryData {
 
 impl Shelved for BoostsDoc {
     const ICON: &'static str = "paintbrush.pointed";
-    const COULDNT_SAVE: &'static str = "Couldn't save your Boosts";
+    const COULDNT_SAVE: &'static str = "Couldn’t save your Boosts";
     fn kept(state: &mut LibraryState) -> &mut Kept<Self> {
         &mut state.boosts
     }
@@ -190,7 +190,7 @@ fn count_save(saved: bool, cx: &App) {
 /// Says once, over the frontmost window, that saving fails; not again until something is saved. It waits for the
 /// update under way, which may hold the store.
 fn couldnt_save<T: Shelved>(error: &str, message: &'static str, cx: &mut App) {
-    eprintln!("bay: {} couldn't be written: {error}", T::FILE);
+    eprintln!("bay: {} couldn’t be written: {error}", T::FILE);
     count_save(false, cx);
     cx.defer(move |cx| {
         let Some(window) = bay_host::host(cx).store(cx).resolve_window_id(None) else {

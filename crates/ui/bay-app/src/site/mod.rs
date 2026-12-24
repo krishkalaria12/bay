@@ -6,7 +6,6 @@ mod address;
 mod controls;
 pub mod developer;
 pub mod palette;
-pub use bay_widgets::popover;
 mod preview;
 mod repair;
 mod selection;
@@ -26,8 +25,10 @@ use crate::prompts::{ConfirmOptions, when_confirmed};
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-pub(crate) use address::{copy_page_url, url_menu};
-pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub(crate) use address::{copy_page_url, toolbar_roles, url_menu};
+pub use address::{
+    label, sidebar_field_accessories, sidebar_label, toolbar_accessories, toolbar_padding,
+};
 pub use bay_widgets::copy_text;
 pub use bay_widgets::{fade_text, fade_text_over};
 pub use controls::sidebar_controls;
@@ -38,7 +39,6 @@ pub use selection::{copy_link_to_selection, quoted};
 pub struct SiteState {
     pub tabs: SiteTabs,
     developer: bay_runtime::site::developer::Developer,
-    developer_offers: std::collections::HashMap<String, Entity<developer::Offer>>,
     shell: Option<Entity<Shell>>,
 }
 
@@ -131,7 +131,6 @@ pub fn page_layer(
     let zoom = if zoom > 0. { zoom } else { 1. };
     let site = tab(tab_id, cx);
     let mut out = Vec::new();
-    out.extend(developer::offer(view, theme, tab_id, area.0, cx));
     out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
     out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
     match site.popover {
@@ -160,7 +159,6 @@ pub struct PopoverSide {
     pub in_sidebar: bool,
 }
 
-/// The engine profile of the tab's space.
 /// The tab's engine profile and its page's origin.
 fn site_of(shell: &Shell, tab_id: &str) -> Option<(String, String)> {
     let t = shell.store.tabs.get(tab_id)?;
@@ -360,7 +358,7 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
                             &window,
                             Toast::new(
                                 "exclamationmark.triangle",
-                                "Couldn't Change the Ad Blocker",
+                                "Couldn’t change the Ad Blocker",
                             )
                             .message(format!("Blocking on {host} is as it was. Try again.")),
                         );
@@ -636,6 +634,11 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
             t.details_open = !t.details_open;
             cx.refresh_windows();
         }
+        "repair" => {
+            let t = state(cx).tabs.tab(&tab_id);
+            t.repair_open = !t.repair_open;
+            cx.refresh_windows();
+        }
         "certificate" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.certificate_open = !t.certificate_open;
@@ -741,6 +744,9 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "toolbar": toolbar::describe(tab_id, cx),
         "developerOffer": cx.try_global::<SiteState>().and_then(|s| s.developer.offer(tab_id)),
         "inspecting": cx.try_global::<SiteState>().is_some_and(|s| s.developer.inspecting(tab_id)),
-        "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
+        "preview": t.preview.as_ref().map(|p| {
+            let summary = p.summary.as_ref();
+            json!({ "url": p.link.url, "title": summary.map(|s| &s.title), "summary": summary.map(|s| &s.text) })
+        }),
     })
 }

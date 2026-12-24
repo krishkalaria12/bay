@@ -1,8 +1,10 @@
-//! Toolbar.tsx ReloadButton and HistoryButton, including modified and middle clicks.
+//! Back, Forward and Reload, in a page's toolbar and in the sidebar's header, with modified and middle clicks.
 
 use bay_runtime::history::{history_items, parse_entries};
 use bay_runtime::open::{OpenMode, open_mode_for, open_url};
-use gpui::{Context, Modifiers};
+use bay_theme::design::Roles;
+use bay_widgets::ui::IconButton;
+use gpui::{AnyElement, Context, Modifiers, MouseButton, SharedString, div, prelude::*};
 
 use crate::app::{Inbound, Shell};
 
@@ -116,6 +118,86 @@ impl Shell {
     }
 }
 
+/// Where Back, Forward and Reload stand: a page's toolbar or the sidebar's header, which their ids begin with.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    pub bar: &'static str,
+    pub shell: &'a gpui::Entity<Shell>,
+    pub window: &'a str,
+    pub tab: Option<&'a str>,
+}
+
+impl Place<'_> {
+    fn id(&self, name: &str) -> SharedString {
+        format!("{}-{name}", self.bar).into()
+    }
+}
+
+/// Back or Forward: a click goes; held or right-clicked, it lists the history; a middle click opens it in a new tab.
+pub fn history_button(place: Place, r: &Roles, back: bool, enabled: bool) -> AnyElement {
+    let (id, hold, symbol, name) = if back {
+        let name = bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
+        ("back", "back-hold", "chevron.left", name)
+    } else {
+        let name = bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
+        ("forward", "forward-hold", "chevron.right", name)
+    };
+    let button = IconButton::new(place.id(id), symbol, name, r);
+    let Some(tab) = place.tab.filter(|_| enabled) else {
+        return button.disabled(true).into_any_element();
+    };
+    let click = (place.shell.clone(), place.window.to_owned(), tab.to_owned());
+    let (menu, middle) = (click.clone(), click.clone());
+    let button = button.on_click(move |event, _, cx| {
+        cx.stop_propagation();
+        let (shell, window, tab) = &click;
+        if held(window, tab, back, cx) {
+            return;
+        }
+        shell.update(cx, |shell, cx| {
+            shell.toolbar_history(tab, back, window, event.modifiers(), false, cx)
+        });
+    });
+    let frame = div().id(place.id(hold));
+    hold_button(frame, place.shell, place.window, tab, back)
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &menu;
+            shell.read(cx).history_menu(window, tab, back);
+        })
+        .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &middle;
+            shell.update(cx, |shell, cx| {
+                shell.toolbar_history(tab, back, window, event.modifiers, true, cx)
+            });
+        })
+        .child(button)
+        .into_any_element()
+}
+
+/// Reload, or Stop while the page loads.
+pub fn reload_button(place: Place, r: &Roles, has_page: bool, loading: bool) -> IconButton {
+    let (symbol, name) = if loading {
+        ("xmark", "Stop Loading This Page")
+    } else {
+        let name = bay_widgets::tokens::hint("Reload (⌘R)", "Reload (Ctrl+R)");
+        ("arrow.clockwise", name)
+    };
+    let (shell, window) = (place.shell.clone(), place.window.to_owned());
+    let tab = place.tab.map(str::to_owned);
+    IconButton::new(place.id("reload"), symbol, name, r)
+        .disabled(!has_page)
+        .on_click(move |event, _, cx| {
+            cx.stop_propagation();
+            if let Some(tab) = &tab {
+                shell.update(cx, |shell, cx| {
+                    shell.toolbar_reload(tab, &window, event.modifiers(), cx)
+                });
+            }
+        })
+}
+
 #[derive(Default)]
 struct Holds {
     ticket: u64,
@@ -136,24 +218,20 @@ pub fn release_holds(window: &str, cx: &mut gpui::App) {
         }
     }
 }
-pub fn hold_button(
+/// Makes `button` list the history while it's held.
+fn hold_button(
     button: gpui::Stateful<gpui::Div>,
     shell: &gpui::Entity<Shell>,
     window: &str,
     tab: &str,
     back: bool,
-    enabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    use gpui::prelude::*;
     let key = (window.to_owned(), tab.to_owned(), back);
     let moved = key.clone();
     let shell = shell.clone();
     button
         .on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
-            if !enabled {
-                return;
-            }
             let state = cx.default_global::<Holds>();
             state.ticket += 1;
             let ticket = state.ticket;

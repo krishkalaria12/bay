@@ -8,9 +8,14 @@ use bay_runtime::telemetry::{
     self as runtime, Client, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids, keys,
 };
 use bay_state::store::Tally;
+use bay_widgets::ui::GlassState;
 use gpui::App;
 use serde_json::{Value, json};
-use std::{cell::RefCell, path::PathBuf, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    time::Instant,
+};
 
 struct Launch {
     period: Option<runtime::Consent>,
@@ -44,6 +49,20 @@ struct Telemetry {
 
 thread_local! {
     static CLIENT:RefCell<Option<Telemetry>>=const {RefCell::new(None)};
+    /// Whether the system has Liquid Glass, once a window has said.
+    static GLASS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+pub fn glass_supported(supported: bool) {
+    GLASS.set(Some(supported));
+}
+
+/// Which material is in use, and why if it isn't the chosen one.
+fn glass_state(b: &bay_state::Browser, supported: bool) -> GlassState {
+    let chosen = b.settings.str("windowMaterial") == Some("glass");
+    let accessibility =
+        crate::platform::a11y::increase_contrast() || bay_widgets::ui::reduce_transparency();
+    GlassState::new(chosen, supported, accessibility)
 }
 
 fn now() -> f64 {
@@ -127,7 +146,7 @@ impl Telemetry {
             let shared = self.client.saved.sharing;
             self.client.set_sharing(false, String::new(), now());
             self.error = Some(format!(
-                "{} could not be saved. Check your data folder and free disk space.",
+                "{} couldn’t be saved. Check your data folder and free disk space.",
                 if shared {
                     "Sharing stopped because the choice"
                 } else {
@@ -163,9 +182,17 @@ impl Telemetry {
             self.opened[2] += now_opened.spaces.saturating_sub(previous.spaces);
         }
         let today = ids::day(now());
-        if self.client.saved.settings_day.as_ref() != Some(&today) {
+        let glass = GLASS.get();
+        // A window that's still opening will say whether there's glass.
+        if self.client.saved.settings_day.as_ref() != Some(&today)
+            && (glass.is_some() || b.windows.is_empty())
+        {
             let there = b.regular_counts();
-            self.record("settings_snapshot",json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces}));
+            self.record(
+                "settings_snapshot",
+                json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces,
+                "setting_glass":glass_state(b, glass.unwrap_or(false)).name()}),
+            );
             self.client.saved.settings_day = Some(today);
         }
     }
@@ -485,6 +512,17 @@ pub fn settings(section: &str) {
     });
 }
 
+/// How a search in Settings ended, never what was searched for.
+pub fn settings_search(end: bay_settings::SearchEnd) {
+    use bay_settings::SearchEnd;
+    let result = match end {
+        SearchEnd::Opened => "opened",
+        SearchEnd::NeedsAnother => "needs_another",
+        SearchEnd::NotFound => "not_found",
+    };
+    record("settings_search_ended", json!({ "result": result }));
+}
+
 fn cancel_request() {
     let token = CLIENT.with_borrow_mut(|c| {
         let c = c.as_mut()?;
@@ -579,7 +617,7 @@ pub fn tick(b: &bay_state::Browser) {
         if c.worker.error().is_some() {
             c.client.set_sharing(false, String::new(), now());
             c.save(true, false);
-            c.error = Some("Sharing stopped because diagnostics could not be saved.".into());
+            c.error = Some("Sharing stopped because diagnostics couldn’t be saved.".into());
             failure = true;
         }
         if diagnostics::painted()

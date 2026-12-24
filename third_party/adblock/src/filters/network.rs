@@ -1124,6 +1124,7 @@ impl fmt::Display for NetworkFilter<'_> {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) trait NetworkMatchable {
     fn matches(&self, request: &request::Request, regex_manager: &mut RegexManager) -> bool;
 }

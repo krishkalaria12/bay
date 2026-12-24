@@ -1,5 +1,5 @@
 //! The editor stores one reversible batch per gesture. A site reset includes
-//! all of that site's Boosts but never rewrites colours, CSS, or scripts.
+//! all of that site's Boosts but never rewrites colors, CSS, or scripts.
 
 use super::{Boost, BoostPages, Editor, boost, model, now_ms};
 use gpui::{App, Context};

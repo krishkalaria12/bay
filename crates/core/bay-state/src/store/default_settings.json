@@ -1,5 +1,6 @@
 {
   "cliControl": false,
+  "showControlPill": true,
   "batterySaver": false,
   "warnBeforeQuitting": false,
   "warnBeforeClosingWindow": true,

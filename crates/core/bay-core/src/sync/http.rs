@@ -91,7 +91,7 @@ pub trait HttpClient: Send + Sync {
 /// Why a request to the relay failed: no answer (status 0), or an answer that says why.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum RelayError {
-    #[error("The sync relay didn't answer")]
+    #[error("The sync relay didn’t answer")]
     Offline,
     #[error("The sync relay said {status} {code}")]
     Refused { status: u16, code: String },

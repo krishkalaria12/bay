@@ -217,7 +217,7 @@ fn kind(name: &str) -> Option<Kind> {
     Some(match name {
         "camera" => noun("video", "camera"),
         "microphone" => noun("mic", "microphone"),
-        "cameraPanTiltZoom" => noun("video", "camera's pan, tilt and zoom"),
+        "cameraPanTiltZoom" => noun("video", "camera’s pan, tilt and zoom"),
         "screen" => question(
             "rectangle.on.rectangle",
             "Allow {site} to share your screen?",
@@ -233,7 +233,7 @@ fn kind(name: &str) -> Option<Kind> {
         "localFonts" => noun("textformat", "fonts"),
         "idleDetection" => question(
             "person.crop.circle.badge.clock",
-            "Allow {site} to know when you're actively using this device?",
+            "Allow {site} to know when you’re actively using this device?",
         ),
         "storageAccess" => question(
             "externaldrive",

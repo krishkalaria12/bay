@@ -107,7 +107,7 @@ pub fn toggle_site(shell: &mut Shell, tab_id: &str, cx: &mut App) {
         crate::toast::show(
             cx,
             &window,
-            crate::toast::Toast::new("circle.lefthalf.filled", "Adaptive Dark Mode Is Full")
+            crate::toast::Toast::new("circle.lefthalf.filled", "Adaptive Dark Mode is full")
                 .message("Adaptive Dark Mode has reached its site limit."),
         );
     }
