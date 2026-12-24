@@ -1,27 +1,25 @@
-//! The Control Pill: a small glass capsule over the page's foot while a command or agent controls Bay. It shows who
+//! The Control Pill: a small panel of tools over the page's foot while a command or agent controls Bay. It shows who
 //! (a badge; the whole sentence is its tooltip) and a Stop button that turns terminal control off at once. A × that
 //! hides the pill slides open under the pointer.
 
 use bay_runtime::control::PillDisplay;
 use bay_runtime::overlay_motion::{Curve, Presence};
 use bay_theme::Theme;
-use bay_theme::design::TextRole;
-use bay_widgets::ui::typed;
-use bay_widgets::{GlassPanel, Icon, color};
+use bay_theme::design::{motion, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::ui::{Button, ButtonSize, IconButton, IconButtonSize, Surface, surface_look};
 use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*, px};
 
 use super::socket;
 use super::{state, with};
 
-const HEIGHT: f32 = 32.;
-const FOOT: f32 = 12.;
+const FOOT: f32 = space::ROW;
 const BADGE: f32 = 20.;
-const CLOSE: f32 = 20.;
 /// How far the pill rises as it comes.
 const RISE: f32 = 6.;
-const ENTER_SECS: f64 = 0.2;
-const LEAVE_SECS: f64 = 0.16;
-const CLOSE_SECS: f64 = 0.14;
+const ENTER_SECS: f64 = motion::PANEL;
+const LEAVE_SECS: f64 = motion::SWITCH;
+const CLOSE_SECS: f64 = motion::SWITCH;
 
 /// The pill as it's drawn: what it last showed stays through its exit.
 #[derive(Default)]
@@ -82,50 +80,25 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
         window.request_animation_frame();
     }
 
+    let look = surface_look(SurfaceRole::Popover, theme, window);
+    let r = &look.roles;
     let badge = div()
         .id("cli-control-pill-caller")
         .tooltip(bay_widgets::tooltip(display.label.clone()))
         .child(super::marks::badge(display.caller.as_ref(), BADGE, theme));
-    let stop = typed(div().id("cli-control-pill-stop"), TextRole::Support)
-        .h(px(BADGE))
-        .px(px(9.))
-        .flex()
-        .items_center()
-        .rounded(px(BADGE / 2.))
-        .bg(color(&theme.url_pill))
-        .hover(|b| b.bg(color(&theme.toolbar_hover)))
-        .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color(&theme.text_primary))
-        .role(Role::Button)
-        .aria_label("Stop terminal control")
-        .tooltip(bay_widgets::tooltip("Turn terminal control off"))
-        .when(live, |b| b.on_click(|_, _, cx| socket::stop_from_pill(cx)))
-        .child("Stop");
+    let stop = Button::new("cli-control-pill-stop", "Stop", r)
+        .size(ButtonSize::Small)
+        .when(live, |b| b.on_click(|_, _, cx| socket::stop_from_pill(cx)));
+    let dismiss = IconButton::new("cli-control-pill-dismiss", "xmark", "Hide", r)
+        .size(IconButtonSize::Small)
+        .when(live, |b| b.on_click(|_, _, cx| socket::dismiss_pill(cx)));
     // Zero-width at rest, so the pill is only as wide as what it says.
     let dismiss = div()
-        .id("cli-control-pill-dismiss")
-        .w(px(CLOSE * close))
-        .ml(px(-6. * (1. - close)))
-        .h(px(CLOSE))
+        .w(px(IconButtonSize::Small.side() * close))
+        .ml(px(-space::LABEL * (1. - close)))
         .overflow_hidden()
         .opacity(close)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(CLOSE / 2.))
-        .hover(|b| b.bg(color(&theme.toolbar_hover)))
-        .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        .role(Role::Button)
-        .aria_label("Hide until terminal control is turned on again")
-        .tooltip(bay_widgets::tooltip("Hide"))
-        .when(live, |b| b.on_click(|_, _, cx| socket::dismiss_pill(cx)))
-        .child(
-            Icon::new("xmark")
-                .size(9.)
-                .weight(600)
-                .color(color(&theme.icon)),
-        );
+        .when(close > 0., |d| d.child(dismiss));
     let pill = div()
         .id("cli-control-pill")
         .role(Role::Alert)
@@ -137,17 +110,19 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
             cx.refresh_windows();
         })
         .child(
-            GlassPanel::new(theme).radius(HEIGHT / 2.).child(
-                div()
-                    .h(px(HEIGHT))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(badge)
-                    .child(stop)
-                    .child(dismiss),
-            ),
+            Surface::new("cli-control-pill-surface", &look)
+                .shown(shown)
+                .child(
+                    div()
+                        .p(px(space::TIGHT))
+                        .pl(px(space::LABEL))
+                        .flex()
+                        .items_center()
+                        .gap(px(space::LABEL))
+                        .child(badge)
+                        .child(stop)
+                        .child(dismiss),
+                ),
         );
     Some(
         div()
@@ -157,7 +132,6 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
             .bottom(px(FOOT - RISE * (1. - shown)))
             .flex()
             .justify_center()
-            .opacity(shown)
             .child(pill)
             .into_any_element(),
     )

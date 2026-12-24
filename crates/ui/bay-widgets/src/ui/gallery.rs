@@ -1,6 +1,9 @@
 //! `bay://design`, in development builds only: every shared control in every state, drawn by the code the app uses, in
 //! any look a window can have.
 
+use std::cell::Cell;
+
+use bay_theme::Theme;
 use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
@@ -8,10 +11,10 @@ use gpui::{
 };
 
 use super::{
-    Button, ButtonKind, ButtonSize, Check, Checkbox, Field, IconButton, IconButtonSize, MenuRow,
-    Notice, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface, SurfaceRole, Switch,
-    focus_ring, group, ink, key_hint, letter_tile, page_header, section_header, shadow,
-    style_field, text,
+    Button, ButtonKind, ButtonSize, Check, Checkbox, Field, GlassState, IconButton, IconButtonSize,
+    MenuRow, Notice, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface, SurfaceLook,
+    SurfaceRole, Switch, focus_ring, glass_state, group, ink, key_hint, letter_tile, page_header,
+    section_header, shadow, style_field, surface_look, surface_presence, text,
 };
 use crate::Icon;
 use crate::text_input::TextInput;
@@ -21,6 +24,8 @@ const COLORS: [&str; 9] = [
 ];
 const GROUNDS: [&str; 3] = ["Page", "Panel", "Window"];
 const WIDTHS: [&str; 2] = ["Wide", "Narrow"];
+/// What glass falls back to, and why.
+const MATERIALS: [&str; 4] = ["This window", "Solid", "Accessibility", "Unsupported"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -29,18 +34,20 @@ enum Part {
     Fields,
     Rows,
     Surfaces,
+    Material,
     Pages,
     Text,
     Colors,
 }
 
 impl Part {
-    const ALL: [(Self, &'static str, &'static str); 8] = [
+    const ALL: [(Self, &'static str, &'static str); 9] = [
         (Self::Buttons, "Buttons", "capsule"),
         (Self::Choices, "Choices", "switch.2"),
         (Self::Fields, "Fields", "character.cursor.ibeam"),
         (Self::Rows, "Rows", "list.bullet"),
         (Self::Surfaces, "Surfaces", "square.on.square"),
+        (Self::Material, "Material", "square.stack"),
         (Self::Pages, "Pages", "doc"),
         (Self::Text, "Text", "textformat"),
         (Self::Colors, "Colors", "paintpalette"),
@@ -54,18 +61,26 @@ struct Look {
     contrast: bool,
     ground: usize,
     width: usize,
+    material: usize,
 }
 
 impl Look {
-    fn roles(&self) -> Roles {
-        let key = format!(
-            "{}:{}{}",
+    fn theme(&self, glass: bool) -> std::rc::Rc<Theme> {
+        bay_theme::theme_for_rc(&format!(
+            "{}:{}{}{}",
             COLORS[self.color],
             if self.dark { "dark" } else { "light" },
+            if glass && !self.contrast {
+                ":glass"
+            } else {
+                ""
+            },
             if self.contrast { "!contrast" } else { "" },
-        );
-        let theme = bay_theme::theme_for_rc(&key);
-        theme.roles(match self.ground {
+        ))
+    }
+
+    fn roles(&self) -> Roles {
+        self.theme(false).roles(match self.ground {
             0 => Ground::Page,
             1 => Ground::Panel,
             _ => Ground::Window,
@@ -113,6 +128,7 @@ impl Gallery {
                 contrast: false,
                 ground: 0,
                 width: 0,
+                material: 0,
             },
             samples: Samples {
                 on: true,
@@ -500,38 +516,7 @@ impl Gallery {
     }
 
     fn surfaces(&self, r: &Roles) -> Vec<AnyElement> {
-        let menu = |role: SurfaceRole| {
-            let name = format!("{role:?}");
-            Surface::new(role, r).child(
-                div()
-                    .w(px(220.))
-                    .p(px(space::SMALL))
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::HAIR))
-                    .child(
-                        text(TextRole::PanelTitle, r.text, name.clone())
-                            .px(px(space::SMALL))
-                            .py(px(space::TIGHT)),
-                    )
-                    .child(
-                        MenuRow::new(id(&format!("{name}-new")), "New Tab", r)
-                            .icon("plus")
-                            .keys("⌘T"),
-                    )
-                    .child(
-                        MenuRow::new(id(&format!("{name}-open")), "Downloads", r)
-                            .icon("arrow.down.circle")
-                            .detail("2 active")
-                            .selected(true),
-                    )
-                    .child(
-                        MenuRow::new(id(&format!("{name}-off")), "Close Split", r)
-                            .icon("xmark")
-                            .disabled(true),
-                    ),
-            )
-        };
+        let theme = self.look.theme(false);
         let depths = Depth::ALL.into_iter().map(|depth| {
             div()
                 .size(px(96.))
@@ -549,10 +534,83 @@ impl Gallery {
                 .flex()
                 .flex_wrap()
                 .gap(px(space::WIDE))
-                .children(SurfaceRole::ALL.map(menu))
+                .children(
+                    SurfaceRole::ALL.map(|role| {
+                        menu("solid", &theme.surface(role, GlassState::Off), "New Tab")
+                    }),
+                )
                 .into_any_element(),
             shown(r, "Depth", depths.collect::<Vec<_>>()),
         ]
+    }
+
+    /// Every role over plain colours, with every reason for it to be solid. Glass can't see what the app draws, so a
+    /// colour here is placed behind it; `Float over pages` shows it over what's really open.
+    fn materials(&self, r: &Roles, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = self.look.theme(true);
+        let state = match self.look.material {
+            0 => glass_state(&theme, window),
+            1 => GlassState::Off,
+            2 => GlassState::Accessibility,
+            _ => GlassState::Unsupported,
+        };
+        let space = bay_theme::parse_color(&theme.backdrop.tint_color).unwrap_or(r.accent);
+        let grounds = [
+            ("White", WHITE),
+            ("Black", BLACK),
+            ("Space color", space),
+            ("Page", r.ground[0]),
+        ];
+        let mut out = vec![
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::ROW))
+                .child(
+                    Segmented::new(
+                        "gallery-material",
+                        "Material",
+                        MATERIALS,
+                        self.look.material,
+                        r,
+                    )
+                    .on_pick(cx.processor(|view, pick, _, cx| {
+                        view.look_at(cx, |look| look.material = pick);
+                    })),
+                )
+                .child(
+                    Checkbox::new("gallery-float", "Float over pages", FLOAT.get().open, r)
+                        .on_click(|_, _, cx| {
+                            let float = FLOAT.get();
+                            FLOAT.set(Float {
+                                open: !float.open,
+                                ..float
+                            });
+                            cx.refresh_windows();
+                        }),
+                )
+                .into_any_element(),
+        ];
+        out.extend(SurfaceRole::ALL.map(|role| {
+            let look = theme.surface(role, state);
+            titled(
+                r,
+                &format!("{role:?}: {}", showing(&look, state)),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(space::ROW))
+                    .children(grounds.map(|(name, color)| {
+                        div()
+                            .p(px(space::GROUP))
+                            .rounded(px(corner::CARD))
+                            .bg(ink(color))
+                            .child(sample(name, &look, name).behind(color))
+                    })),
+            )
+        }));
+        out
     }
 
     fn pages(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -719,6 +777,142 @@ impl Gallery {
     }
 }
 
+const WHITE: bay_theme::Rgba = bay_theme::Rgba {
+    r: 1.,
+    g: 1.,
+    b: 1.,
+    a: 1.,
+};
+const BLACK: bay_theme::Rgba = bay_theme::Rgba {
+    r: 0.,
+    g: 0.,
+    b: 0.,
+    a: 1.,
+};
+
+/// What a surface is really made of, in words.
+fn showing(look: &SurfaceLook, state: GlassState) -> String {
+    if let Some(tint) = look.tint {
+        return format!("Liquid Glass, {:.0}% tint", tint.a * 100.);
+    }
+    if !look.role.can_be_glass() {
+        return "solid, whatever is chosen".to_owned();
+    }
+    match state {
+        GlassState::Off | GlassState::On => "solid, as chosen",
+        GlassState::Unsupported => "solid, this window has no glass",
+        GlassState::Accessibility => "solid, for Reduce Transparency or Increase Contrast",
+    }
+    .to_owned()
+}
+
+/// A short list of tools on a surface.
+fn menu(place: &str, look: &SurfaceLook, first: &'static str) -> Surface {
+    let r = &look.roles;
+    let name = format!("{place}-{:?}", look.role);
+    Surface::new(id(&name), look).child(
+        div()
+            .w(px(220.))
+            .p(px(space::SMALL))
+            .flex()
+            .flex_col()
+            .gap(px(space::HAIR))
+            .child(
+                text(TextRole::PanelTitle, r.text, format!("{:?}", look.role))
+                    .px(px(space::SMALL))
+                    .py(px(space::TIGHT)),
+            )
+            .child(
+                MenuRow::new(id(&format!("{name}-new")), first, r)
+                    .icon("plus")
+                    .keys("⌘T"),
+            )
+            .child(
+                MenuRow::new(id(&format!("{name}-open")), "Downloads", r)
+                    .icon("arrow.down.circle")
+                    .detail("2 active")
+                    .selected(true),
+            )
+            .child(
+                MenuRow::new(id(&format!("{name}-off")), "Close Split", r)
+                    .icon("xmark")
+                    .disabled(true),
+            ),
+    )
+}
+
+/// A surface with a little of each text, small enough to set beside others.
+fn sample(place: &str, look: &SurfaceLook, name: &'static str) -> Surface {
+    let r = &look.roles;
+    Surface::new(id(&format!("{place}-{:?}", look.role)), look).child(
+        div()
+            .w(px(116.))
+            .p(px(space::ROW))
+            .child(text(TextRole::Label, r.text, name))
+            .child(text(TextRole::Support, r.text_second, "Second"))
+            .child(text(TextRole::Support, r.text_faint, "Faint")),
+    )
+}
+
+/// The glass roles floating over whatever a window shows, to judge them over real pages.
+#[derive(Clone, Copy, Default)]
+struct Float {
+    open: bool,
+    /// How far open, in place of the motion.
+    shown: Option<f32>,
+    /// Without anything on them, to measure what they're made of.
+    bare: bool,
+}
+
+thread_local! {
+    static FLOAT: Cell<Float> = const { Cell::new(Float { open: false, shown: None, bare: false }) };
+}
+
+/// Sets the floating samples: `{"open": true, "shown": 0.5, "bare": true}`.
+pub fn float(command: &serde_json::Value, cx: &mut App) {
+    FLOAT.set(Float {
+        open: command["open"].as_bool().unwrap_or(false),
+        shown: command["shown"].as_f64().map(|shown| shown as f32),
+        bare: command["bare"].as_bool().unwrap_or(false),
+    });
+    cx.refresh_windows();
+}
+
+/// The floating samples, over a window's content.
+pub fn floating(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let float = FLOAT.get();
+    let samples = [SurfaceRole::Palette, SurfaceRole::Popover].map(|role| {
+        let key = id(&format!("float-{role:?}"));
+        let shown = surface_presence(key, role, float.open, window, cx)?;
+        let look = surface_look(role, theme, window);
+        let surface = if float.bare {
+            Surface::new(id(&format!("float-{role:?}-bare")), &look)
+                .child(div().w(px(220.)).h(px(160.)))
+        } else {
+            // A second surface on this one is always solid.
+            let inside = surface_look(SurfaceRole::Popover, theme, window);
+            menu("float", &look, "New Tab").child(
+                div()
+                    .p(px(space::ROW))
+                    .child(sample("inner", &inside, "Inside")),
+            )
+        };
+        let page = bay_theme::parse_color(theme.page_color()).unwrap_or(WHITE);
+        Some(surface.shown(float.shown.unwrap_or(shown)).behind(page))
+    });
+    samples.iter().any(Option::is_some).then(|| {
+        div()
+            .absolute()
+            .top(px(120.))
+            .left(px(420.))
+            .flex()
+            .items_start()
+            .gap(px(space::WIDE))
+            .children(samples.into_iter().flatten())
+            .into_any_element()
+    })
+}
+
 fn id(name: &str) -> SharedString {
     SharedString::from(name.to_owned())
 }
@@ -767,7 +961,7 @@ fn focused(control: impl IntoElement, radius: f32, r: &Roles) -> AnyElement {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let r = &self.look.roles();
         let samples = match self.part {
             Part::Buttons => self.buttons(r, cx),
@@ -775,6 +969,7 @@ impl Render for Gallery {
             Part::Fields => self.fields(r, cx),
             Part::Rows => self.rows(r, cx),
             Part::Surfaces => self.surfaces(r),
+            Part::Material => self.materials(r, window, cx),
             Part::Pages => self.pages(r, cx),
             Part::Text => Self::texts(r),
             Part::Colors => Self::colors(r),

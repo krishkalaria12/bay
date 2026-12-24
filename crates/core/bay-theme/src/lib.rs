@@ -8,6 +8,7 @@ mod color;
 pub mod design;
 pub mod form;
 pub mod look;
+pub mod surface;
 mod tint;
 
 use std::cell::RefCell;

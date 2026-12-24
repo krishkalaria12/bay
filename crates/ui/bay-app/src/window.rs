@@ -1133,6 +1133,7 @@ impl Render for BrowserWindow {
         let theme = self.theme(window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
+        crate::telemetry::glass_supported(window.liquid_glass_available());
         if theme.glass != self.see_through {
             self.see_through = theme.glass;
             window.set_background_appearance(if theme.glass {
@@ -1837,6 +1838,18 @@ impl Render for BrowserWindow {
             .children(live_icon)
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
+            .children(design_samples(&theme, window, cx))
             .into_any_element()
+    }
+}
+
+/// In a development build, the shared glass surfaces over the page (`bay://design`, Material).
+fn design_samples(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement> {
+    #[cfg(debug_assertions)]
+    return bay_widgets::ui::gallery::floating(theme, window, cx);
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (theme, window, cx);
+        None
     }
 }

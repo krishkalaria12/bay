@@ -23,6 +23,9 @@ fn publish(value: &Value, cx: &mut App) {
     if let Some(contrast) = value["increaseContrast"].as_bool() {
         CONTRAST.with(|current| current.set(contrast));
     }
+    if let Some(reduced) = value["reduceTransparency"].as_bool() {
+        bay_widgets::ui::set_reduce_transparency(reduced);
+    }
     cx.refresh_windows();
 }
 
@@ -93,7 +96,7 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
             windows.push(value);
         }
     }
-    json!({"reduceMotion":cx.reduce_motion(),"increaseContrast":increase_contrast(),"windows":windows})
+    json!({"reduceMotion":cx.reduce_motion(),"increaseContrast":increase_contrast(),"reduceTransparency":bay_widgets::ui::reduce_transparency(),"windows":windows})
 }
 
 /// Traverses chrome controls after a focused child has declined an unmodified Tab.

@@ -190,6 +190,8 @@ pub const MARK_CONTRAST: f64 = 3.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Roles {
     pub dark: bool,
+    /// Increase Contrast is on.
+    pub contrast: bool,
     /// What's behind, from its top to its foot.
     pub ground: [Rgba; 2],
     pub text: Rgba,
@@ -231,7 +233,7 @@ pub struct Roles {
     pub panel_edge: Rgba,
 }
 
-const fn rgb(hex: u32) -> Rgba {
+pub(crate) const fn rgb(hex: u32) -> Rgba {
     ink(hex, 1.)
 }
 
@@ -274,7 +276,7 @@ pub fn contrast_on(text: Rgba, ground: &[Rgba]) -> f64 {
 }
 
 /// `ink` at the lightest opacity from `alpha` up that keeps `least` contrast on `ground`; solid when none does.
-fn readable(ink: Rgba, alpha: f32, least: f64, ground: &[Rgba]) -> Rgba {
+pub(crate) fn readable(ink: Rgba, alpha: f32, least: f64, ground: &[Rgba]) -> Rgba {
     const STEPS: u8 = 20;
     (0..=STEPS)
         .map(|step| Rgba {
@@ -335,6 +337,7 @@ impl Theme {
         let pick = |d: Rgba, l: Rgba| if dark { d } else { l };
         Roles {
             dark,
+            contrast: more,
             ground,
             text,
             text_second: readable(text, 0.66, least + 1., &ground),

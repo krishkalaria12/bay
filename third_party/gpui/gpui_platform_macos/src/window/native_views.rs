@@ -520,6 +520,7 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
     let glass = GlassLayout::new(
         &scene.liquid_glass_regions,
         glass_occluders(scene),
+        &shown_pages(scene),
         scale_factor,
         gpui_frame,
         state.glass_appearance(),
@@ -580,17 +581,22 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
     }
 }
 
-fn glass_occluders(scene: &Scene) -> Vec<(DrawOrder, Bounds<ScaledPixels>)> {
-    let mut occluders = scene
+/// Where the scene's native views can be seen, back to front.
+fn shown_pages(scene: &Scene) -> Vec<(DrawOrder, Bounds<ScaledPixels>)> {
+    scene
         .attached_native_views()
         .map(|native_view| {
-            (
-                native_view.order,
-                native_view
-                    .bounds
-                    .intersect(&native_view.content_mask.bounds),
-            )
+            let visible = native_view
+                .bounds
+                .intersect(&native_view.content_mask.bounds);
+            (native_view.order, visible)
         })
+        .collect()
+}
+
+fn glass_occluders(scene: &Scene) -> Vec<(DrawOrder, Bounds<ScaledPixels>)> {
+    let mut occluders = shown_pages(scene)
+        .into_iter()
         .chain(
             scene
                 .visual_effect_regions

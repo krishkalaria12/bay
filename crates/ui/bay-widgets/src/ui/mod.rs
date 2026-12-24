@@ -32,16 +32,20 @@ mod page;
 mod row;
 mod surface;
 
+pub use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, style_field};
 pub use mark::{Spinner, key_hint, letter_tile};
 pub use page::{Notice, page_header};
 pub use row::{MenuRow, Row, group, section_header};
-pub use surface::{Surface, SurfaceRole};
+pub use surface::{
+    Surface, glass_state, reduce_transparency, set_reduce_transparency, shadow, surface_look,
+    surface_presence,
+};
 
-use bay_theme::design::{Depth, Roles, TextRole};
-use gpui::{App, BoxShadow, Div, FontWeight, SharedString, Styled, Window, div, px};
+use bay_theme::design::{Roles, TextRole};
+use gpui::{App, Div, FontWeight, SharedString, Styled, Window, div, px};
 
 /// A design colour as GPUI's.
 #[inline]
@@ -68,18 +72,6 @@ pub fn text(role: TextRole, color: bay_theme::Rgba, words: impl Into<SharedStrin
     typed(div(), role)
         .text_color(ink(color))
         .child(words.into())
-}
-
-/// A depth's shadow.
-pub fn shadow(depth: Depth, dark: bool) -> Vec<BoxShadow> {
-    let s = depth.shadow(dark);
-    vec![BoxShadow {
-        color: gpui::hsla(0., 0., 0., s.alpha),
-        offset: gpui::point(px(0.), px(s.down)),
-        blur_radius: px(s.blur),
-        spread_radius: px(0.),
-        inset: false,
-    }]
 }
 
 /// How far the focus outline sits from its control, and how thick it is.
@@ -156,9 +148,21 @@ pub(crate) fn progress(
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
+    progress_from(key, on, on, seconds, window, cx)
+}
+
+/// `progress` for what stands at `first` when it's first drawn.
+pub(crate) fn progress_from(
+    key: impl Into<gpui::ElementId>,
+    first: bool,
+    on: bool,
+    seconds: f64,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
     use bay_runtime::overlay_motion::{Curve, Presence};
     let reduced = cx.reduce_motion();
-    let motion = window.use_keyed_state(key, cx, |_, _| Presence::at_rest(on));
+    let motion = window.use_keyed_state(key, cx, |_, _| Presence::at_rest(first));
     let now = crate::clock::now();
     let (value, moving) = motion.update(cx, |motion, _| {
         if reduced {
